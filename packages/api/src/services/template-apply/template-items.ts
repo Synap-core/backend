@@ -467,21 +467,26 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         id: n.id,
         label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
         suggested: n.suggested,
-        ...(n.sameName
-          ? { note: `You already have a type called "${n.to}"` }
-          : n.otherSpaces
-            ? {
-                note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
-              }
-            : n.suggested
-              ? n.menuFollows
-                ? { note: "The menu and the opening board follow" }
-                : {}
-              : {
-                  note: n.declined
-                    ? "You kept the current name before"
-                    : "This may be a name you chose: tick it only if you want the new one",
-                }),
+        ...(n.sameName || n.otherSpaces
+          ? noteOf([
+              ...(n.sameName
+                ? [`You already have a type called "${n.to}"`]
+                : []),
+              ...(n.otherSpaces
+                ? [
+                    `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+                  ]
+                : []),
+            ])
+          : n.suggested
+            ? n.menuFollows
+              ? { note: "The menu and the opening board follow" }
+              : {}
+            : {
+                note: n.declined
+                  ? "You kept the current name before"
+                  : "This may be a name you chose: tick it only if you want the new one",
+              }),
       })),
     // Never ticked for them: each undoes a removal, or widens who reaches a type.
     ...items.left.map((l) => ({

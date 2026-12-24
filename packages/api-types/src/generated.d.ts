@@ -6665,10 +6665,13 @@ export interface WorkspaceSettings {
 	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
 	 * key to a state's label, "" for anything else. `unsure`: declared by the
 	 * template and not on a space older than the record, so nobody can tell new
-	 * from removed. Server-owned.
+	 * from removed. `knows`: the kinds of key the software that wrote it kept
+	 * (absent = the first ones); a key of another kind that is not listed says
+	 * nothing. Server-owned.
 	 */
 	templateGiven?: Record<string, {
 		given: Record<string, string>;
+		knows?: string[];
 		unsure: string[];
 	}>;
 	/** Who/what created this workspace: user, control-plane provisioning, or plugin seed */

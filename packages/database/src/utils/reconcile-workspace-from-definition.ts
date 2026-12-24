@@ -50,9 +50,12 @@
  */
 
 import { createHash } from "crypto";
+import { isLifecycleCategory } from "./lifecycle-model.js";
 import {
   accessKey,
   carryFormerNames,
+  givenBy,
+  recordKnows,
   recordTemplateGiven,
   templateItemKey,
   templateTextPrint,
@@ -931,7 +934,8 @@ export async function reconcileWorkspaceFromDefinition(
   const whyLeft = (key: string): "removed" | "unsure" | null => {
     if (accepted === "install" || !installer) return null;
     if (!record || record.unsure.includes(key)) return "unsure";
-    return key in record.given ? "removed" : null;
+    if (key in record.given) return "removed";
+    return recordKnows(record, key) ? null : "unsure";
   };
   const declaredKind = (slug: string) =>
     (definition.profiles ?? []).find((p) => p.slug === slug);
@@ -989,7 +993,7 @@ export async function reconcileWorkspaceFromDefinition(
     listed = false
   ): boolean => {
     // With no package there is no record to miss: nothing was ever given.
-    const given = record ? record.given[key] : installer ? "" : undefined;
+    const given = installer ? givenBy(record, key) : undefined;
     // Not here, and never given: it is new, which "" would not say.
     if (here || given !== undefined) hold(key, here === says ? says : "");
     if (here === says || takesAll) return false;
@@ -1363,7 +1367,7 @@ export async function reconcileWorkspaceFromDefinition(
           if (
             record &&
             has[part] === undefined &&
-            !(stateKey(prop.slug, state.key, part) in record.given)
+            givenBy(record, stateKey(prop.slug, state.key, part)) === undefined
           )
             continue;
           hold(
@@ -1547,6 +1551,8 @@ export async function reconcileWorkspaceFromDefinition(
       (prop.constraints as Record<string, unknown> | undefined)?.defaultValue;
     /** The path's first status, when the space already had a starting value. */
     let pathStart: { take: boolean; value: unknown } | undefined;
+    /** The states its field has after this pass, the person's own included. */
+    let pathStates: readonly StoredEnumOption[] | undefined;
     // `getBySlug` FALLS BACK to a pod-wide GLOBAL def (`profile_id IS NULL`)
     // when the profile-scoped lookup misses. Accepting that hit as "the live
     // def" made the enum sync below UNION this template's enum INTO the global
@@ -1690,7 +1696,7 @@ export async function reconcileWorkspaceFromDefinition(
                 live: liveStatesOf(live),
                 template: statesOf(prop),
                 given: (key, part) =>
-                  record ? record.given[stateKey(prop.slug, key, part)] : "",
+                  givenBy(record, stateKey(prop.slug, key, part)),
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
@@ -1814,9 +1820,17 @@ export async function reconcileWorkspaceFromDefinition(
           const here = link ? link.defaultValue : liveConstraints?.defaultValue;
           const startKey = templateItemKey.starts(profile.slug, prop.slug);
           /** The template said one before, or nobody can tell. */
-          const saidBefore = record ? startKey in record.given : !!installer;
+          const saidBefore =
+            !!installer && givenBy(record, startKey) !== undefined;
+          /** The person took the path away: its start is no question either. */
+          const pathTaken =
+            isPath &&
+            !link &&
+            !!record?.given[templateItemKey.path(profile.slug)];
+          if (isPath) pathStates = mergedOptions ?? liveOptions;
           if (
             says != null &&
+            !pathTaken &&
             (isOurs ||
               (!isPath && live.workspaceId === workspaceId) ||
               // Whoever made the type, one a person cleared is not filled in.
@@ -1936,6 +1950,15 @@ export async function reconcileWorkspaceFromDefinition(
       templateItemKey.field(profile.slug, slug) in report.items.left;
     if (profile.lifecycle && leftOut(profile.lifecycle.property))
       lifecycleFolded = false;
+    // A state the person removed is not where new things start, and a start
+    // they chose stays theirs, one of their own states included.
+    const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
+    const keptState = [
+      ...(normalizeEnumOptions(profile.lifecycle?.options) ?? []),
+      ...(pathStates ?? []),
+    ].filter((o) => o.key === kept);
+    // A path starts only on a state with a category.
+    const keptStarts = keptState.some((o) => isLifecycleCategory(o.category));
     // Nor has one the person took off the type.
     if (lifecycleFolded && profile.lifecycle && !isNew) {
       const { property } = profile.lifecycle;
@@ -1950,15 +1973,21 @@ export async function reconcileWorkspaceFromDefinition(
         )
       )
         lifecycleFolded = false;
+      else if (
+        keptState.length > 0 &&
+        !keptStarts &&
+        !links.some((l) => l.isLifecycle)
+      ) {
+        // The path would take their start away: the field stays as it is.
+        lifecycleFolded = false;
+        report.notAdded.push(
+          `The path of "${profile.displayName}": new ones start as "${keptState[0]!.label ?? keptState[0]!.key}", which has no category yet`
+        );
+      }
     }
-    // A state the person removed is not where new things start, and a start
-    // they chose stays theirs.
-    const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
     const firstStatus =
       kept !== undefined
-        ? normalizeEnumOptions(profile.lifecycle?.options)?.some(
-            (o) => o.key === kept
-          )
+        ? keptStarts
           ? (kept as string)
           : undefined
         : profile.lifecycle &&
