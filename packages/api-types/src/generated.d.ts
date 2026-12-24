@@ -2078,6 +2078,11 @@ export type NeedsYouAction = {
 	kind: "door";
 	label: string;
 	secondary?: NeedsYouDoor[];
+	/**
+	 * What the PRIMARY door opens when the row's `target` is not it (an
+	 * access request's id on a session's row). Mirrors `SessionBlock.fix.ref`.
+	 */
+	ref?: string;
 };
 declare const NEEDS_YOU_PRIORITIES: readonly [
 	"P0",
@@ -44135,6 +44140,7 @@ export interface PermissionSessionSignalInput {
 		blockFix?: {
 			door: NeedsYouDoor;
 			label: string;
+			ref?: string;
 		};
 		/** The plain sentence of its newest open block (`blockLine`). */
 		blockWhy?: string;

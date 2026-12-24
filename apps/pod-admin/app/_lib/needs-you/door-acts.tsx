@@ -27,7 +27,13 @@ export function DoorActs({
       {[act, ...act.secondary].map((d, i) => {
         const local = here?.[d.door];
         if (local === null) return null;
-        const href = local ? null : needsYouDoorHref(d.door, context);
+        // `ref` belongs to the primary door; the others stay target-based.
+        const href = local
+          ? null
+          : needsYouDoorHref(
+              d.door,
+              i === 0 && act.ref ? { ...context, ref: act.ref } : context
+            );
         if (!local && href === null) return null;
         const style = {
           size: "sm" as const,
