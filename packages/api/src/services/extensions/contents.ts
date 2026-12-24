@@ -217,6 +217,43 @@ export const liveKindsWhere = (workspaceId: string, slugs: string[]) =>
     )
   );
 
+/**
+ * The live rows of these declared kinds, by slug, in one read: the space's own
+ * or a shared one, never the pod's system kinds.
+ */
+export async function readDeclaredKinds(
+  workspaceId: string,
+  slugs: string[]
+): Promise<Map<string, ExtensionContents["kinds"][number]>> {
+  const kindRows = slugs.length
+    ? await db
+        .select({
+          id: profiles.id,
+          slug: profiles.slug,
+          name: profiles.displayName,
+          scope: profiles.scope,
+          workspaceId: profiles.workspaceId,
+        })
+        .from(profiles)
+        .where(liveKindsWhere(workspaceId, slugs))
+    : [];
+  const kinds = new Map<string, ExtensionContents["kinds"][number]>();
+  // The space's own row first: it is the one the space reads.
+  for (const k of kindRows.sort(
+    (a, b) =>
+      Number(b.workspaceId === workspaceId) -
+      Number(a.workspaceId === workspaceId)
+  )) {
+    // A system kind (company, task…) is the pod's: an extension that adds
+    // fields to it did not bring it.
+    if (k.scope === ProfileScope.SYSTEM || kinds.has(k.slug)) continue;
+    kinds.set(k.slug, { slug: k.slug, name: k.name, id: k.id });
+  }
+  for (const k of kindRows)
+    if (k.scope === ProfileScope.SYSTEM) kinds.delete(k.slug);
+  return kinds;
+}
+
 export async function readExtensionContents(input: {
   workspaceId: string;
   slug: string;
@@ -236,33 +273,10 @@ export async function readExtensionContents(input: {
     others.some((o) => keys.some((k) => o[of].has(k)));
 
   // ── Kinds ───────────────────────────────────────────────────────────────
-  const slugs = [...extension.kinds].filter((k) => !elsewhere("kinds", k));
-  const kindRows = slugs.length
-    ? await db
-        .select({
-          id: profiles.id,
-          slug: profiles.slug,
-          name: profiles.displayName,
-          scope: profiles.scope,
-          workspaceId: profiles.workspaceId,
-        })
-        .from(profiles)
-        .where(liveKindsWhere(workspaceId, slugs))
-    : [];
-  const kinds = new Map<string, { slug: string; name: string; id: string }>();
-  // The space's own row first: it is the one the space reads.
-  for (const k of kindRows.sort(
-    (a, b) =>
-      Number(b.workspaceId === workspaceId) -
-      Number(a.workspaceId === workspaceId)
-  )) {
-    // A system kind (company, task…) is the pod's: an extension that adds
-    // fields to it did not bring it.
-    if (k.scope === ProfileScope.SYSTEM || kinds.has(k.slug)) continue;
-    kinds.set(k.slug, { slug: k.slug, name: k.name, id: k.id });
-  }
-  for (const k of kindRows)
-    if (k.scope === ProfileScope.SYSTEM) kinds.delete(k.slug);
+  const kinds = await readDeclaredKinds(
+    workspaceId,
+    [...extension.kinds].filter((k) => !elsewhere("kinds", k))
+  );
 
   // ── Views ───────────────────────────────────────────────────────────────
   const liveViews = await db
