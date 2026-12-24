@@ -89,6 +89,7 @@ export function adoptReply(
         }
       : {}),
     ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
+    ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
   };
 }
 

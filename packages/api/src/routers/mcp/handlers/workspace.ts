@@ -462,6 +462,7 @@ export const workspaceHandlers = {
           }
         : {}),
       ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
+      ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
     });
   },
   synap_declare_workspace_source: async (ctx) => {

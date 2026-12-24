@@ -192,6 +192,7 @@ async function executeTemplateApplyApproval({
       ? { versionStamped: applied.finished?.versionStamped ?? false }
       : {}),
     ...(refusals.length > 0 ? { refusals } : {}),
+    ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
   };
 }
 
@@ -1110,6 +1111,7 @@ export function registerWorkspaceExecutors(): void {
         success: true,
         primaryId: workspaceId,
         ...(refusals.length > 0 ? { refusals } : {}),
+        ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
       };
     },
   });
@@ -1234,6 +1236,7 @@ export function registerWorkspaceExecutors(): void {
         success: true,
         primaryId: workspaceId,
         ...(refusals.length > 0 ? { refusals } : {}),
+        ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
       };
     },
   });

@@ -1628,9 +1628,9 @@ async function installOne(
   const entry = input.definition
     ? null
     : await lookupCatalogEntry(input.kind, input.slug, source.cacheKey);
-  nameInstalling(entry?.name);
   // The identity everything this install creates is stamped with.
   const pslug = provenanceSlug(source, input.slug);
+  nameInstalling({ slug: pslug, name: entry?.name });
 
   // An approved proposal installs exactly the listing its reviewer was shown.
   if (

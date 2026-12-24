@@ -20,11 +20,18 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { TRPCError } from "@trpc/server";
 import { and, db, drizzleSql, eq, inArray, isNull, or } from "@synap/database";
 import { skills } from "@synap/database/schema";
+import { createLogger } from "@synap-core/core";
+import type { GuidesOff } from "@synap-core/types/package-updates";
 import { auditLog } from "../../utils/audit-log.js";
 import { openLink } from "../../utils/deep-links.js";
 import { holdsSkillAuthority } from "../skills/skill-write-authority.js";
+import { visibleSkillsWhere } from "../skills/visibility.js";
 import { skillScopeReach } from "./install-scope.js";
 import { refuseAgentApprover } from "./set-skill-approved.js";
+
+export type { GuidesOff };
+
+const logger = createLogger({ module: "guides-left-off" });
 
 /**
  * `skills.metadata.cameWith`: the package a guide that landed off came with,
@@ -88,26 +95,21 @@ export async function guideWritten(
     .where(and(eq(skills.id, skillId), isOff));
 }
 
-/** The catalog's own name of the package, once the install has read it. */
-export function nameInstalling(name: string | null | undefined): void {
+/** The package's own address and name, once the install has read them. */
+export function nameInstalling(pack: {
+  slug: string;
+  name?: string | null;
+}): void {
   const now = installing.getStore();
-  if (now && name) now.pack.name = name;
+  if (now) now.pack = { slug: pack.slug, name: pack.name ?? now.pack.name };
 }
 
 const isOff = and(
   eq(skills.kind, "instruction"),
+  // One made inactive is not in use: there is nothing to turn on.
+  eq(skills.status, "active"),
   or(isNull(skills.approved), eq(skills.approved, false))
 )!;
-
-export interface GuidesOff {
-  count: number;
-  /** What the door says, links included. */
-  message: string;
-  /** The ones the reader may turn on, each with its page. */
-  guides: Array<{ id: string; name: string; url: string }>;
-  /** The part of `message` about the ones they may not; null = none. */
-  forOthers: string | null;
-}
 
 /** Run one install; what it left off comes back beside its result. */
 export async function tellGuides<T>(
@@ -124,24 +126,49 @@ export async function tellGuides<T>(
   };
   const result = await installing.run(mine, run);
   if (mine.guideIds.size === 0) return { result, guidesOff: null };
-  const rows = await db
-    .select(guideFields)
-    .from(skills)
-    .where(and(inArray(skills.id, [...mine.guideIds]), isOff, notLeftOff))
-    .orderBy(skills.name);
-  return { result, guidesOff: await guidesOffFor(input.userId, rows) };
+  try {
+    const rows = await db
+      .select(guideFields(input.userId))
+      .from(skills)
+      .where(and(inArray(skills.id, [...mine.guideIds]), isOff, notLeftOff))
+      .orderBy(skills.name);
+    return { result, guidesOff: await guidesOffFor(input.userId, rows) };
+  } catch (err) {
+    // The install is done: this must not turn it into a failed one.
+    logger.error(
+      { err, pack: mine.pack.slug },
+      "installed, but the guides it left off could not be read"
+    );
+    return { result, guidesOff: GUIDES_UNREAD };
+  }
 }
+
+const UNREAD =
+  "Whether guides came with this and are off could not be read. Needs you lists them.";
+const GUIDES_UNREAD: GuidesOff = {
+  count: null,
+  message: UNREAD,
+  guides: [],
+  forOthers: UNREAD,
+};
 
 // ── Who is told ─────────────────────────────────────────────────────────────
 
-const guideFields = {
+/** What this person may open: a guide they may not is never named to them. */
+const mayOpen = (userId: string) =>
+  visibleSkillsWhere(userId, undefined, {
+    allSpaces: true,
+    includeExpired: true,
+  });
+const guideFields = (userId: string) => ({
   id: skills.id,
   name: skills.name,
   description: skills.description,
   workspaceId: skills.workspaceId,
   scope: skills.scope,
   metadata: skills.metadata,
-};
+  mayOpen: drizzleSql<boolean>`(${mayOpen(userId)})`,
+});
 interface GuideRow {
   id: string;
   name: string;
@@ -149,13 +176,18 @@ interface GuideRow {
   workspaceId: string | null;
   scope: string | null;
   metadata: unknown;
+  mayOpen: boolean;
 }
 const notLeftOff = drizzleSql`${skills.metadata} #> '{cameWith,leftOff}' is null`;
 
-/** Is this row one the switch works for, for this person? Asked once a reach. */
+/**
+ * Is this row one the switch works for, for this person, on a page they can
+ * open? The switch's own check, asked once a reach.
+ */
 function mayTurnOn(userId: string): (row: GuideRow) => Promise<boolean> {
   const asked = new Map<string, Promise<boolean>>();
-  return (row) => {
+  return async (row) => {
+    if (!row.mayOpen) return false;
     const key = `${skillScopeReach(row.scope)}:${row.workspaceId}`;
     let answer = asked.get(key);
     if (!answer) asked.set(key, (answer = holdsSkillAuthority(userId, row)));
@@ -235,7 +267,7 @@ export async function listGuidesOff(input: {
   slug?: string;
 }): Promise<PackGuidesOff[]> {
   const rows = await db
-    .select(guideFields)
+    .select(guideFields(input.userId))
     .from(skills)
     .where(
       and(
@@ -281,7 +313,7 @@ export async function leaveGuidesOff(input: {
 }): Promise<{ left: string[] }> {
   refuseAgentApprover(input.agentUserId);
   const rows = await db
-    .select(guideFields)
+    .select(guideFields(input.userId))
     .from(skills)
     .where(
       and(

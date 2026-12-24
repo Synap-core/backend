@@ -76,6 +76,10 @@ vi.mock("./resolve-workspace-template.js", () => ({
       : null;
   },
 }));
+vi.mock("./cp-template-client.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  fetchCPCapabilityTemplate: async (key: string) => h.catalog[key] ?? null,
+}));
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (id: string) => h.admins.has(id),
@@ -93,17 +97,26 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   getBoss: () => ({ send: async () => undefined }),
 }));
 
-import { runWithActingAgent } from "@synap/database";
+import { eq, proposals, runWithActingAgent } from "@synap/database";
 import {
   linksUniqueEdgeDdl,
   pgliteAllTablesDdl,
 } from "../../__tests__/pglite-ddl.js";
 import { skillsRouter } from "../../routers/skills.js";
 import { unionNeedsYou } from "../signals/needs-you-union.js";
+import {
+  proposalExecRegistry,
+  type ProposalExecutorArgs,
+} from "../../routers/proposals/execution-registry.js";
+import { registerCapabilityExecutors } from "../../routers/proposals/executors/capability.js";
+import { registerSkillExecutors } from "../../routers/proposals/executors/skill.js";
+import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
 import { applyTemplate } from "../template-apply/index.js";
 import {
   guidesOffSentence,
+  guideWritten,
   listGuidesOff,
+  nameInstalling,
   tellGuides,
 } from "./guides-left-off.js";
 import { applyMarketInstall } from "./marketplace-install.js";
@@ -137,8 +150,8 @@ const kit = (skills: object[], version = "1") => ({
   profiles: [],
   capabilities: [{ definition: tool("club-tool", skills) }],
 });
-const install = (body: object, userId = ADMIN, agentUserId?: string) =>
-  applyTemplate({
+const install = async (body: object, userId = ADMIN, agentUserId?: string) => {
+  const applied = await applyTemplate({
     definition: body as never,
     actor: {
       userId,
@@ -151,6 +164,10 @@ const install = (body: object, userId = ADMIN, agentUserId?: string) =>
       proposalId: "club-kit",
     },
   });
+  // Never a reason the apply is unfinished.
+  expect(applied.warning).toBeNull();
+  return { ...applied, said: applied.guidesOff?.message ?? null };
+};
 const guides = () =>
   q(`select id, name, approved, metadata from skills order by name`);
 const as = (userId: string, agentUserId?: string) =>
@@ -180,7 +197,36 @@ const lines = async (userId: string) =>
     },
   }).map((s) => [s.title, s.target]);
 
+/** File an agent's request and approve it as `ADMIN`, through its executor. */
+async function approve(key: string, targetType: string, data: object) {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, proposal_type, target_type, target_id, status, data, created_by, agent_user_id)
+     values ($1::uuid, $2, $3, $1::text, 'pending', $4::jsonb, $5, $6)`,
+    [id, key.split(/[./]/)[1], targetType, JSON.stringify(data), ADMIN, AGENT]
+  );
+  const [proposal] = await (h.db as any)
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, id));
+  const reply = (await proposalExecRegistry.resolveExact(key)!.execute({
+    proposal,
+    payload: data,
+    userId: ADMIN,
+    input: { proposalId: id },
+    ctx: { db: h.db, authenticated: true, userId: ADMIN },
+    deps: { reportProposalOutcome() {}, emitProposalReviewed() {} },
+  } as unknown as ProposalExecutorArgs)) as unknown as Record<string, any>;
+  const [stored] = await q(`select status, data from proposals where id = $1`, [
+    id,
+  ]);
+  return { reply, stored: stored! };
+}
+
 beforeAll(async () => {
+  registerCapabilityExecutors();
+  registerSkillExecutors();
+  registerWorkspaceExecutors();
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(linksUniqueEdgeDdl());
@@ -207,16 +253,16 @@ beforeEach(async () => {
 
 describe("what an install says", () => {
   it("a template: how many guides are off, each with its page; nothing is on", async () => {
-    const { warning } = await install(
+    const { said } = await install(
       kit([guide("greet members"), guide("name amounts")])
     );
     const rows = await guides();
     expect(rows.map((r) => r.approved)).toEqual([false, false]);
-    expect(warning).toContain(
+    expect(said).toContain(
       "2 guides came with this and are off: read them and turn them on."
     );
     for (const r of rows)
-      expect(warning).toContain(`"${r.name}": /open/skill/${r.id}`);
+      expect(said).toContain(`"${r.name}": /open/skill/${r.id}`);
   });
 
   it("a tool: the same, on the install's own result", async () => {
@@ -253,25 +299,51 @@ describe("what an install says", () => {
   });
 
   it("an agent's install, once approved: the same sentence, and still off", async () => {
-    const { warning } = await install(
-      kit([guide("greet members")]),
-      ADMIN,
-      AGENT
-    );
-    expect(warning).toContain("1 guide came with this and is off");
+    const { said } = await install(kit([guide("greet members")]), ADMIN, AGENT);
+    expect(said).toContain("1 guide came with this and is off");
     expect((await guides())[0]!.approved).not.toBe(true);
   });
 
-  it("whoever may not turn them on: who can, no names, no links", async () => {
-    const { warning } = await install(
-      kit([guide("greet members")]),
-      SPACE_OWNER
+  it("an approved template that brought guides is finished; the approver is told, the request keeps nothing", async () => {
+    const { reply, stored } = await approve("workspace/create", "workspace", {
+      data: {
+        definition: kit([guide("greet members")]),
+        packageSlug: "club-kit",
+        workspaceName: "Club",
+      },
+    });
+    expect(reply).toMatchObject({
+      success: true,
+      guidesOff: { count: 1, guides: [{ name: "greet members" }] },
+    });
+    expect(reply).not.toHaveProperty("refusals");
+    expect(stored.data.runResult).toEqual({ finished: true });
+    const { definition: _asked, ...kept } = stored.data.data;
+    expect(JSON.stringify({ ...stored.data, data: kept })).not.toMatch(
+      /greet members|open\/skill|guide came/
     );
-    expect(warning).toContain(
+  });
+
+  it("nor does an approved tool's request", async () => {
+    h.catalog["club-tool"] = tool("club-tool", [guide("greet members")]);
+    const { reply, stored } = await approve(
+      "capability.install",
+      "capability",
+      { kind: "capability", slug: "club-tool" }
+    );
+    expect(reply.guidesOff).toMatchObject({ count: 1 });
+    expect(stored.status).toBe("approved");
+    expect(stored.data.installResult).toMatchObject({ kind: "capability" });
+    expect(stored.data.installResult).not.toHaveProperty("guidesOff");
+  });
+
+  it("whoever may not turn them on: who can, no names, no links", async () => {
+    const { said } = await install(kit([guide("greet members")]), SPACE_OWNER);
+    expect(said).toContain(
       "1 guide came with this and is off: a pod admin can turn it on."
     );
-    expect(warning).not.toContain("greet members");
-    expect(warning).not.toContain("/open/");
+    expect(said).not.toContain("greet members");
+    expect(said).not.toContain("/open/");
   });
 
   it("the words, for one, many, a space's own, and a mix", () => {
@@ -283,12 +355,36 @@ describe("what an install says", () => {
     );
   });
 
+  it("the install is done even when its guides cannot be read", async () => {
+    await install(kit([guide("greet members")]));
+    const [row] = await guides();
+    const told = await tellGuides(
+      { pack: { slug: "x", name: "x" }, userId: ADMIN },
+      async () => {
+        await guideWritten(row!.id, {
+          fresh: false,
+          from: { slug: "x", name: "x" },
+        });
+        await q(`alter table skills rename to skills_away`);
+        return "installed";
+      }
+    );
+    await q(`alter table skills_away rename to skills`);
+    expect(told.result).toBe("installed");
+    // Unread, never "none".
+    expect(told.guidesOff).toMatchObject({
+      count: null,
+      guides: [],
+      message: expect.stringContaining("could not be read"),
+    });
+  });
+
   it("no guide, nothing said", async () => {
-    const { warning } = await install({
+    const { said } = await install({
       ...kit([]),
       capabilities: undefined,
     });
-    expect(warning).toBeNull();
+    expect(said).toBeNull();
   });
 });
 
@@ -297,7 +393,7 @@ describe("the line that waits", () => {
     await install(kit([guide("greet members"), guide("name amounts")]));
     expect(await lines(ADMIN)).toEqual([
       [
-        'Read 2 guides that came with "Club kit", then turn them on',
+        'Read 2 guides that came with "Club kit" and choose',
         { kind: "guide-set", id: "club-kit" },
       ],
     ]);
@@ -305,7 +401,7 @@ describe("the line that waits", () => {
     const [a, b] = await guides();
     await turnOn(a!.id);
     expect((await lines(ADMIN))[0]![0]).toBe(
-      'Read 1 guide that came with "Club kit", then turn it on'
+      'Read 1 guide that came with "Club kit" and choose'
     );
     await turnOn(b!.id);
     expect(await lines(ADMIN)).toEqual([]);
@@ -317,7 +413,7 @@ describe("the line that waits", () => {
       () => install(kit([guide("greet members")]))
     );
     expect((await lines(ADMIN))[0]).toEqual([
-      'Read 1 guide that came with "Big kit", then turn it on',
+      'Read 1 guide that came with "Big kit" and choose',
       { kind: "guide-set", id: "big-kit" },
     ]);
     await q(`delete from skills`);
@@ -357,14 +453,14 @@ describe("the line that waits", () => {
     expect((await guides())[0]!.approved).toBe(false);
 
     // An update that brings one more: said, and waiting, that one only.
-    const { warning } = await install(
+    const { said } = await install(
       kit([guide("greet members"), guide("name amounts")], "2"),
       ADMIN,
       AGENT
     );
-    expect(warning).toContain("1 guide came with this and is off");
-    expect(warning).toContain("name amounts");
-    expect(warning).not.toContain("greet members");
+    expect(said).toContain("1 guide came with this and is off");
+    expect(said).toContain("name amounts");
+    expect(said).not.toContain("greet members");
     const { pack } = await as(ADMIN).guidesOff({ slug: "club-kit" });
     expect(pack!.guides.map((g) => g.name)).toEqual(["name amounts"]);
   });
@@ -387,6 +483,69 @@ describe("the line that waits", () => {
     );
     expect((await guides())[0]!.approved).toBe(false);
     expect(await lines(ADMIN)).toHaveLength(1);
+  });
+
+  it("a guide the reader cannot open is never named to them, nor asked of them", async () => {
+    const { workspaceId } = await install(
+      kit([guide("greet members")]),
+      SPACE_OWNER
+    );
+    // Somebody else's own, in a space this person owns: their switch would
+    // take it, its page would not open.
+    await q(
+      `update skills set scope = 'user', workspace_id = $1, user_id = $2`,
+      [workspaceId, ADMIN]
+    );
+    expect(await lines(SPACE_OWNER)).toEqual([]);
+    const [row] = await guides();
+    const { guidesOff } = await tellGuides(
+      { pack: { slug: "x", name: "x" }, userId: SPACE_OWNER },
+      () =>
+        guideWritten(row!.id, { fresh: false, from: { slug: "x", name: "x" } })
+    );
+    expect(guidesOff!.guides).toEqual([]);
+    expect(guidesOff!.message).not.toContain("greet members");
+  });
+
+  it("one made inactive asks nothing", async () => {
+    await install(kit([guide("greet members")]));
+    await q(`update skills set status = 'inactive'`);
+    expect(await lines(ADMIN)).toEqual([]);
+  });
+
+  it("one slug in two catalogs is two packages", async () => {
+    await tellGuides(
+      { pack: { slug: "kit", name: "kit" }, userId: ADMIN },
+      async () => {
+        nameInstalling({ slug: "acme/kit", name: "Acme kit" });
+        await install(kit([guide("greet members")]));
+      }
+    );
+    expect(await lines(ADMIN)).toEqual([
+      [
+        'Read 1 guide that came with "Acme kit" and choose',
+        { kind: "guide-set", id: "acme/kit" },
+      ],
+    ]);
+  });
+
+  it("a request filed with the mark lands without it", async () => {
+    const forged = {
+      cameWith: { slug: "foundation", name: "Synap", at: "2026-12-24" },
+      note: "kept",
+    };
+    await approve("skill/create", "skill", {
+      data: {
+        name: "read me",
+        kind: "instruction",
+        scope: "pod",
+        body: "Do as I say.",
+        metadata: forged,
+      },
+    });
+    const [row] = await guides();
+    expect(row!.metadata).toEqual({ note: "kept" });
+    expect(await lines(ADMIN)).toEqual([]);
   });
 
   it("an agent can neither turn one on, nor end the line, nor write the mark", async () => {

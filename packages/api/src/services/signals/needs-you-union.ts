@@ -2683,7 +2683,7 @@ export function signalFromHeldAgent(
 
 /**
  * A package's guides that are off → ONE row: 'Read 3 guides that came with
- * "Club kit", then turn them on'. Its door is their list (`/review?guides=`),
+ * "Club kit" and choose'. Its door is their list (`/review?guides=`),
  * where each opens on its page with the switch and "Leave them off" ends the
  * row. Derived each read, for the people the switch works for; no lifetime.
  */
@@ -2702,10 +2702,7 @@ export function signalFromGuidesOff(
       now,
       action: "review",
     }),
-    title:
-      n === 1
-        ? `Read 1 guide that came with "${row.name}", then turn it on`
-        : `Read ${n} guides that came with "${row.name}", then turn them on`,
+    title: `Read ${n === 1 ? "1 guide" : `${n} guides`} that came with "${row.name}" and choose`,
   };
 }
 

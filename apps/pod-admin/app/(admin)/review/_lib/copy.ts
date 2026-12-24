@@ -54,8 +54,8 @@ export const en = {
     "{n, plural, one {# guide is off} other {# guides are off}}",
   "guides.leave": "{n, plural, one {Leave it off} other {Leave them off}}",
   "guides.leaveHint":
-    "Leaving them off ends this reminder. You can still turn each one on from its page.",
-  "guides.left": "Left off. You will not be asked again.",
+    "Leaving them off ends this reminder for everyone who could decide. Each one can still be turned on from its page. A new or changed guide asks again.",
+  "guides.left": "Left off.",
   "guides.leaveFailed": "Couldn’t save that.",
   "guides.clear": "No guide of this package waits for you.",
   "guides.failedRead": "These guides couldn’t be read.",
@@ -128,8 +128,8 @@ export const fr: Catalog<typeof en> = {
   "guides.leave":
     "{n, plural, one {Le laisser désactivé} other {Les laisser désactivés}}",
   "guides.leaveHint":
-    "Les laisser désactivés met fin à ce rappel. Vous pourrez toujours activer chacun depuis sa page.",
-  "guides.left": "Laissés désactivés. Vous ne serez plus sollicité.",
+    "Les laisser désactivés met fin à ce rappel pour toutes les personnes qui pouvaient décider. Chacun peut toujours être activé depuis sa page. Un guide nouveau ou modifié redemande.",
+  "guides.left": "Laissés désactivés.",
   "guides.leaveFailed": "L’enregistrement a échoué.",
   "guides.clear": "Aucun guide de ce paquet ne vous attend.",
   "guides.failedRead": "Ces guides n’ont pas pu être lus.",

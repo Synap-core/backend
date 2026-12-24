@@ -1124,6 +1124,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
               }
             : {}),
           ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
+          ...(applied.guidesOff ? { guidesOff: applied.guidesOff } : {}),
         },
         200
       );

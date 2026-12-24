@@ -394,8 +394,11 @@ export async function insertSkillGoverned(
     id: _ignoredId,
     approved: _ignoredApproved,
     status: _ignoredStatus,
-    ...values
+    metadata: sentMetadata,
+    ...sent
   } = input;
+  // A filed request holds whatever its author sent: never the pod's own mark.
+  const values = { ...sent, metadata: withoutCameWith(sentMetadata) };
   let adoptedId: string | null = null;
   // A uuid only: comparing the uuid column to other text throws in Postgres.
   if (adoptId && z.string().uuid().safeParse(adoptId).success) {

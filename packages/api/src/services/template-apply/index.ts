@@ -17,7 +17,7 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
-import { tellGuides } from "../capabilities/guides-left-off.js";
+import { tellGuides, type GuidesOff } from "../capabilities/guides-left-off.js";
 import {
   db,
   layerOneUnconvergedLines,
@@ -194,11 +194,13 @@ export interface TemplateApplyResult {
   dependencies: ResolvedPackageDependency[];
   layer2: LayerTwoReport;
   finished: FinishTemplateApplyResult | null;
-  /**
-   * What a person must know: why the apply is not finished when it is not, what
-   * was left out, and the guides it brought that are off.
-   */
+  /** The pod's one sentence for why the apply is not finished, when it is not. */
   warning: string | null;
+  /**
+   * The guides it brought that are off. Not a reason it is unfinished, and
+   * never stored: names and links are for the person this apply ran for.
+   */
+  guidesOff?: GuidesOff;
 }
 
 /** The catalog package, through the Hub schema's defaults (statuses → active). */
@@ -415,11 +417,7 @@ export async function applyTemplate(
     { pack: { slug, name: name ?? slug }, userId: input.actor.userId },
     () => applyOnce(input)
   );
-  return {
-    ...result,
-    warning:
-      [result.warning, guidesOff?.message].filter(Boolean).join(" ") || null,
-  };
+  return { ...result, ...(guidesOff ? { guidesOff } : {}) };
 }
 
 async function applyOnce(
