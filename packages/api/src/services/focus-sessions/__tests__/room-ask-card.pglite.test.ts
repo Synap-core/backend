@@ -2,8 +2,8 @@
  * EVERY ASK LANDS IN THE ROOM, on PGlite: each door that hands the person a
  * question writes ONE question post into the session's room (`roomPost.kind
  * 'question'` + `slotLabel`), and the `post_message` path, which already wrote
- * one, gets no second. Also the two births with no slot door: an approved
- * session start and a stage entry.
+ * one, gets no second. Also the births with no slot door: an approved session
+ * start, a stage entry, a playbook followed and a start from a playbook.
  *
  * Real: the slot doors, THE locked slot writer, `updateFocusSession`, the
  * `synap_ask_person` handler and `postChannelMessage`. Stubbed: governance
@@ -57,6 +57,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
   db: await h.init(),
   getDb: async () => h.init(),
   oweMessageEvent: async () => null,
+  resolveSessionProjectPlacement: async () => ({ projectId: null }),
   dispatchMessageEvent: async () => undefined,
 }));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
@@ -119,6 +120,8 @@ const { registerFocusSessionExecutors } =
 const { proposalExecRegistry } =
   await import("../../../routers/proposals/execution-registry.js");
 const { mergeEnteredStageSlots } = await import("../stage-slots.js");
+const { followPlaybook } = await import("../follow-playbook.js");
+const { createFocusSession } = await import("../create-session.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -169,6 +172,10 @@ async function expectOneCard(channelId: string, label = LABEL) {
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The follow door's provenance edge is idempotent on this index.
+  await h.client!.exec(
+    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human'), ($2, 'bot@x.test', 'Claude', 'agent')`,
     [OWNER, BOT]
@@ -413,6 +420,71 @@ describe("every ask lands in the room", () => {
 
     expect(await enter()).toEqual({ added: [] });
     await rePose(sessionId);
+    await expectOneCard(channelId);
+  });
+
+  /** A pod-wide playbook whose one deliverable asks the person. */
+  async function seedAskingPlaybook() {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks
+         (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
+       values ($1, null, $2, 'Billing launch', 'Launch billing', 'is-agent',
+               '[]'::jsonb, '[]'::jsonb, $3::jsonb, '[]'::jsonb, 1, 'active', now(), now())`,
+      [
+        id,
+        OWNER,
+        JSON.stringify([
+          {
+            kind: "decision",
+            label: LABEL,
+            owner: "human",
+            blockedReason: "decision",
+            ask: ASK,
+          },
+        ]),
+      ]
+    );
+    return id;
+  }
+
+  it("a followed playbook's declared ask is in the room, once", async () => {
+    const playbookId = await seedAskingPlaybook();
+    const { sessionId, channelId } = await seed([]);
+    const follow = () =>
+      followPlaybook({
+        sessionId,
+        userId: OWNER,
+        followPlaybookId: playbookId,
+      });
+
+    expect((await follow()).status).toBe("ok");
+    await expectOneCard(channelId);
+
+    await follow();
+    await rePose(sessionId);
+    await expectOneCard(channelId);
+  });
+
+  it("a start from a playbook has its declared ask in the room, once", async () => {
+    const playbookId = await seedAskingPlaybook();
+    const channelId = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+      [channelId, OWNER]
+    );
+    const res = await createFocusSession({
+      userId: OWNER,
+      goal: `Launch billing ${channelId}`,
+      templateId: playbookId,
+      channelId,
+      matchTemplate: false,
+      forceCreate: true,
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    await expectOneCard(channelId);
+
+    await rePose(res.session.id);
     await expectOneCard(channelId);
   });
 
