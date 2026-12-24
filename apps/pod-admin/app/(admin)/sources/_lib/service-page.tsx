@@ -165,6 +165,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
           returnTo={pathname}
           onRetry={() => void read.refetch()}
         />
+        <ul>{entry.connections.map((c) => (<li key={c.id}><Link href={`/sources/${c.id}`} data-connection-row={c.id}>{c.name}</Link></li>))}</ul>
       </ObjectPage>
     </PageShell>
   );
