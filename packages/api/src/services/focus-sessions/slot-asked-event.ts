@@ -90,14 +90,20 @@ export function reposedIn(
   };
 }
 
-/** A posed ask's owed fact, and whether it re-posed an open question. */
-export type OwedAsk = OwedEvent & { repose: boolean };
+/**
+ * A posed ask's owed fact, whether it re-posed an open question, and whether a
+ * playbook declared it (no agent's question).
+ */
+export type OwedAsk = OwedEvent & { repose: boolean; playbook?: true };
 
-/** The ids of the owed asks that are NEW questions (a re-pose left out). Pure. */
+/**
+ * The ids of the owed asks that are NEW questions OF THE ACTING AGENT: what
+ * its day count adds. A re-pose is left out, and so is a playbook's ask. Pure.
+ */
 export function newQuestionIds(
-  owed: readonly (OwedEvent & { repose?: boolean })[]
+  owed: readonly (OwedEvent & { repose?: boolean; playbook?: boolean })[]
 ): string[] {
-  return owed.filter((o) => !o.repose).map((o) => o.id);
+  return owed.filter((o) => !o.repose && !o.playbook).map((o) => o.id);
 }
 
 /**
@@ -340,8 +346,13 @@ export async function oweSlotsAsked(
   for (const slot of asked) {
     const repose = reposed(slot);
     const agentUserId = (p.askerOf ? p.askerOf(slot) : p.agentUserId) ?? null;
+    // A playbook's ask is nobody's: the fact names no asker, so neither the
+    // day cap nor `work.asks_per_day` counts it against the agent that wrote
+    // this wording. The event's actor stays that agent.
+    const playbook = slot.askCause?.kind === "playbook";
     owed.push({
       repose,
+      ...(playbook ? { playbook } : {}),
       ...(await oweEvent(tx, {
         subjectType: FOCUS_SESSION_SUBJECT_TYPE,
         action: FOCUS_SESSION_SLOT_ASK_ACTION,
@@ -354,7 +365,7 @@ export async function oweSlotsAsked(
         data: slotAskedEventData(
           p.sessionId,
           slot,
-          agentUserId,
+          playbook ? null : agentUserId,
           repose,
           keys[p.after.indexOf(slot)]
         ),

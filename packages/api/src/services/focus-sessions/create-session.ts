@@ -1585,6 +1585,8 @@ export async function createFocusSession(
     };
 
     let session: typeof focusSessions.$inferSelect | undefined;
+    // What the adopted receipt already asked: never announced again.
+    let adopteeOutputs: ExpectedOutput[] = [];
     if (adoptId) {
       // A name a person or agent chose survives adoption; a DERIVED one does
       // not (it describes the writes that opened the row, not this goal).
@@ -1593,10 +1595,12 @@ export async function createFocusSession(
           title: focusSessions.title,
           metadata: focusSessions.metadata,
           workspaceId: focusSessions.workspaceId,
+          expectedOutputs: focusSessions.expectedOutputs,
         })
         .from(focusSessions)
         .where(eq(focusSessions.id, adoptId))
         .limit(1);
+      adopteeOutputs = (adoptee?.expectedOutputs ?? []) as ExpectedOutput[];
       const adoptKeepsTitle = adoptee ? !canAutoRetitle(adoptee) : false;
       // ADOPT the client's auto-opened session. It stops being a write receipt
       // (the `kind` marker goes) and becomes this unit of work, bound to the
@@ -1778,17 +1782,15 @@ export async function createFocusSession(
       agentUserId,
       reason: { kind: "slots", before: [], after: session!.expectedOutputs },
     });
-    // Each ask BORN on the row, recorded with it. An adopted or deduped start
-    // owes none.
-    const asked = adopted
-      ? []
-      : await oweSlotsAsked(tx, {
-          userId,
-          sessionId: session!.id,
-          before: [],
-          after: (session!.expectedOutputs ?? []) as ExpectedOutput[],
-          askerOf: askerOnSlot,
-        });
+    // Each ask this start CREATES, recorded with the row: all of a new row's,
+    // and on an adopted receipt only those it did not already hold.
+    const asked = await oweSlotsAsked(tx, {
+      userId,
+      sessionId: session!.id,
+      before: adopted ? adopteeOutputs : [],
+      after: (session!.expectedOutputs ?? []) as ExpectedOutput[],
+      askerOf: askerOnSlot,
+    });
     return {
       session: session!,
       adopted,
@@ -1883,7 +1885,7 @@ export async function createFocusSession(
     const grades = await fileDeclaredGradeSlots(sessionOut.id, {
       handOff: { byAgent: !!agentUserId, agentUserId },
       // A grade card is an ask of its own, born after the insert.
-      ...(outcome.adopted ? {} : { asked: { userId, agentUserId: null } }),
+      asked: { userId, agentUserId: null },
     });
     await dispatchOwed(grades.askedOwed);
     await dispatchNeedsYou(grades.needsYou);

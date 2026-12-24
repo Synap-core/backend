@@ -137,6 +137,8 @@ const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
 const { postRoomAskCards } = await import("../room-ask-card.js");
+const { oweSlotsAsked, newQuestionIds } =
+  await import("../slot-asked-event.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -734,9 +736,14 @@ describe("every born ask owes one slot_asked fact", () => {
     expect(await asked(res.session.id)).toHaveLength(1);
   });
 
-  it("an adopted auto-opened session owes none", async () => {
+  it("an adopted receipt: only the ask it did not already hold is announced", async () => {
     const clientKey = `agent:${BOT}|conv:${randomUUID()}`;
-    const { sessionId } = await seed([]);
+    const held = {
+      ...personAsk(),
+      key: "held",
+      owedSince: new Date().toISOString(),
+    };
+    const { sessionId } = await seed([held]);
     await q(`update focus_sessions set metadata = $2::jsonb where id = $1`, [
       sessionId,
       JSON.stringify({ autoOpened: true, clientKey }),
@@ -745,12 +752,46 @@ describe("every born ask owes one slot_asked fact", () => {
       goal: `Adopt ${randomUUID()}`,
       agentUserId: BOT,
       clientKey,
-      expectedOutputs: [personAsk()],
+      expectedOutputs: [personAsk(), { ...personAsk(), label: "DNS record" }],
     });
     if (res.status !== "created") throw new Error(res.status);
     // It really adopted (or this proves nothing).
     expect(res.session.id).toBe(sessionId);
-    expect(await asked(sessionId)).toHaveLength(0);
+    // Control: with an empty `before`, the held ask would be a second fact.
+    expect((await asked(sessionId)).map((f) => f.expectedLabel)).toEqual([
+      "DNS record",
+    ]);
+  });
+
+  it("an agent rewording a playbook's ask is not charged for it; its own is", async () => {
+    const reblock = async (slot: Record<string, unknown>) => {
+      const before = [
+        { ...personAsk(), blockedReason: undefined, ...slot },
+      ] as unknown as ExpectedOutput[];
+      const after = [
+        { ...personAsk(), ask: { ...ASK, prompt: "US then?" }, ...slot },
+      ] as unknown as ExpectedOutput[];
+      const { sessionId } = await seed(after);
+      const owed = await db.transaction((tx) =>
+        oweSlotsAsked(tx, {
+          userId: OWNER,
+          sessionId,
+          before,
+          after,
+          agentUserId: BOT,
+        })
+      );
+      return {
+        counted: newQuestionIds(owed).length,
+        asker: (await asked(sessionId))[0]!.askedByAgentUserId,
+      };
+    };
+    expect(await reblock({ askCause: { kind: "playbook" } })).toEqual({
+      counted: 0,
+      asker: null,
+    });
+    // Control: the same write on an ask no playbook declared is the agent's.
+    expect(await reblock({})).toEqual({ counted: 1, asker: BOT });
   });
 
   it("a start from a playbook: one fact, asked by the playbook, not the agent", async () => {
