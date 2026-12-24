@@ -3869,8 +3869,11 @@ export async function reconcileWorkspaceFromDefinition(
       !(key in report.items.left) &&
       // Read for an older space's record: nothing says these were ever here.
       // The first records (no `knows`) passed them over without a word, also
-      // of a kind they kept: new, or removed before. In doubt, asked.
-      (opts.readsGiven || !stored?.knows || whyLeft(key) === "unsure")
+      // of a kind they kept: new, or removed before. In doubt, asked. With no
+      // record at all `whyLeft` answers: at an install nothing was removed yet.
+      (opts.readsGiven ||
+        (!!stored && !stored.knows) ||
+        whyLeft(key) === "unsure")
   );
   const later = !accepted && partial && !!opts.recordLater;
   if (installer && !dryRun && !later)

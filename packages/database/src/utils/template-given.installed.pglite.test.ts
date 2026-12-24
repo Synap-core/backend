@@ -752,6 +752,23 @@ describe("a space older than the record, on a proven version", () => {
     expect(quote!.d).toBeNull();
   });
 
+  it("a first install names nothing it could not make as removed: it arrives with its type", async () => {
+    const ghost = { slug: "ghost", displayName: "Ghost", properties: [] };
+    const board = { name: "Ghosts", type: "table", scopeProfileSlug: "ghost" };
+    const without = { ...VERSION_1, views: [...VERSION_1.views, board] };
+    await forget();
+    const dry = await apply(without, { accepted: "install", dryRun: true });
+    expect(dry.items.passedOver).toEqual([]);
+    await apply(without, { accepted: "install" });
+    expect((await record()).unsure).toEqual([]);
+
+    const r = await apply(
+      { ...without, profiles: [...VERSION_1.profiles, ghost] },
+      { accepted: "update" }
+    );
+    expect(r.views.added).toEqual(["Ghosts"]);
+  });
+
   it("what a former start put back counts as given", async () => {
     await edit();
     await forget();
