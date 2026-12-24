@@ -718,6 +718,8 @@ export { registerClosingReportReactor } from "./services/session-document/closin
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
+// Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
+export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";

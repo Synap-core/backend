@@ -252,21 +252,22 @@ describe("the pod's own engine", () => {
   it("not switched on: absent, and the words say who switches it on", () => {
     expect(view(true, [])).toMatchObject({ podEngine: null });
     expect(view(false, [])).toMatchObject({ podEngine: null });
-    expect(en["setup.podEngineOff"]).toMatch(/runs this pod’s server/);
+    expect(en["setup.podEngineOff"]).toMatch(/admin has to switch it on/);
   });
 });
 
 describe("the words", () => {
   it("every privacy sentence says where the audio goes and whether it is kept", () => {
-    expect(en["privacy.cloud"]).toMatch(/goes from your pod/);
+    expect(en["privacy.cloud"]).toMatch(
+      /sent to \{name\} through the AI service/
+    );
     expect(en["privacy.cloud"]).toMatch(/keeps/);
-    expect(en["privacy.pod"]).toMatch(/stays on this pod/);
-    expect(en["privacy.pod"]).toMatch(/does not keep/);
+    expect(en["privacy.pod"]).toMatch(/not shared with anyone else/);
   });
 
   it("the engine list says dictation follows its order, and cloud off holds", () => {
     expect(en["engines.order"]).toMatch(/follows this order/);
-    expect(en["cloud.hint"]).toMatch(/never uses the cloud/);
+    expect(en["cloud.hint"]).toMatch(/never leaves for an online service/);
   });
 
   it("no sentence sends the person to a computer tool or the Marketplace", () => {

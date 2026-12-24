@@ -231,7 +231,11 @@ export async function getPackageUpdatePlan(
     );
     if (whole)
       return {
-        ...(await wholePackagePlan(whole, await readableBy(viewer))),
+        ...(await wholePackagePlan(
+          whole,
+          await readableBy(viewer),
+          viewer?.userId
+        )),
         ...waitsForIn(whole, await waitsForOf(whole.workspaceIds)),
       };
   }
@@ -295,8 +299,14 @@ export async function spaceDataChanges(
   }));
 }
 
+/** The preview's rows the page draws as tick boxes instead. */
+const CHOICE_ROWS = new Set(
+  ["names", "itemsMoved", "itemsArchivable"].map((p) => `updatePreview.${p}`)
+);
+
 /**
- * What the update changes on each space holding it, read as the space's owner
+ * What the update changes on each space holding it, read as the person who
+ * asks (what they may move), else the space's owner,
  * by the preview an agent's request carries (`previewSpaceTemplateUpdate`),
  * so a person and an agent's reviewer read the same lines.
  */
@@ -304,6 +314,7 @@ async function spaceChanges(
   p: InstalledPackage,
   hasDataChanges: boolean,
   readable: Readable,
+  readerId: string | undefined,
   /** Read for the space's owner: what it leaves for a pod admin goes here. */
   forAdmin?: string[]
 ): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
@@ -343,7 +354,7 @@ async function spaceChanges(
       continue;
     }
     const preview = await previewSpaceTemplateUpdate({
-      userId: ws.ownerId,
+      userId: readerId ?? ws.ownerId,
       workspaceId: ws.id,
       slug: p.slug,
       installedVersion: p.installedVersion,
@@ -361,8 +372,11 @@ async function spaceChanges(
     const choices = await (
       p.slug === BASE_DEFAULTS_SLUG // they name nothing a space holds
         ? Promise.resolve([])
-        : readSpaceTemplateItems(p.slug, ws.id).then(async ({ items }) =>
-            itemChoices(forAdmin ? (await ownItems(items, ws.id)).items : items)
+        : readSpaceTemplateItems(p.slug, ws.id, readerId ?? ws.ownerId).then(
+            async ({ items }) =>
+              itemChoices(
+                forAdmin ? (await ownItems(items, ws.id)).items : items
+              )
           )
     ).catch((err: unknown) => {
       logger.warn(
@@ -378,7 +392,7 @@ async function spaceChanges(
       changes: (rows ?? []).filter(
         (r) =>
           // Drawn as tick boxes (`choices`).
-          !(choices && r.path === "updatePreview.names") &&
+          !(choices && CHOICE_ROWS.has(r.path)) &&
           // The page shows the versions, and the changes to records, itself.
           r.path !== "updatePreview.version" &&
           !(hasDataChanges && r.path === "updatePreview.records")
@@ -390,12 +404,14 @@ async function spaceChanges(
 
 /**
  * A whole-package update: its versions, what it changes, its data changes.
- * `forOwner`: read for the owner of its one space, with what waits for a pod
- * admin beside it (`owner-update.ts`).
+ * `readerId`: the person asking, who is told what THEY may move. `forOwner`:
+ * read for the owner of its one space, with what waits for a pod admin beside
+ * it (`owner-update.ts`).
  */
 export async function wholePackagePlan(
   p: InstalledPackage,
   readable: Readable,
+  readerId: string | undefined,
   forOwner?: { forAdmin: string[] }
 ): Promise<PackageUpdatePlan> {
   if (p.hasUpdate !== true) {
@@ -415,7 +431,7 @@ export async function wholePackagePlan(
   const forAdmin = forOwner ? [...forOwner.forAdmin] : undefined;
   const spaces =
     p.kind === "workspace"
-      ? await spaceChanges(p, items.length > 0, readable, forAdmin)
+      ? await spaceChanges(p, items.length > 0, readable, readerId, forAdmin)
       : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =

@@ -1516,12 +1516,12 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? undefined,
           description: s.description,
           parameters: s.parameters,
-          scope: skillScopeAfterApply(s.scope, existingSkill.scope),
+          // What the package ASKS for: wider use is the person's to grant, so it
+          // goes in the request. Only a write nobody approves keeps the
+          // narrower one (below).
+          scope: s.scope ?? existingSkill.scope,
           category: s.category,
-          agentTypes: skillAgentTypesToApply(
-            s.agentTypes,
-            existingSkill.agentTypes
-          ),
+          agentTypes: s.agentTypes,
           executionMode: s.executionMode ?? "sync",
           timeoutSeconds: s.timeoutSeconds ?? 30,
           intent: resolveVerbIntent(s, knownIntents),

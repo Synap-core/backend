@@ -28,6 +28,7 @@ import type {
 import type { Context } from "../../types/context.js";
 import {
   applyItemChoices,
+  archiveItemChoices,
   assertItemChoices,
   ownItems,
   readSpaceTemplateItems,
@@ -108,14 +109,21 @@ export async function getOwnSpaceUpdatePlan(
   input: OwnerCall
 ): Promise<PackageUpdatePlan> {
   const { userId, pkg } = await ownedUpdate(ctx, input);
-  const { items } = await readSpaceTemplateItems(pkg.slug, input.workspaceId);
-  return wholePackagePlan(pkg, () => true, {
+  const { items } = await readSpaceTemplateItems(
+    pkg.slug,
+    input.workspaceId,
+    userId
+  );
+  return wholePackagePlan(pkg, () => true, userId, {
     forAdmin: [
       ...(await waitsForAdmin(userId, pkg, input.workspaceId)),
       ...(await ownItems(items, input.workspaceId)).forAdmin,
     ],
   });
 }
+
+const withWarning = (lines: readonly string[]): { warning?: string } =>
+  lines.length > 0 ? { warning: lines.join(" ") } : {};
 
 export async function applyOwnSpaceUpdate(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
@@ -125,17 +133,30 @@ export async function applyOwnSpaceUpdate(
   const { userId, pkg } = await ownedUpdate(ctx, input);
   assertUpdateStillWaits(pkg, input.expectedVersion);
   // Read before the first write: what is ticked must still be offered.
-  const { items: all } = await readSpaceTemplateItems(pkg.slug, workspaceId);
-  const own = await ownItems(all, workspaceId);
-  const space = { workspaceId, items: own.items };
+  const read = async () => {
+    const { items } = await readSpaceTemplateItems(
+      pkg.slug,
+      workspaceId,
+      userId
+    );
+    const own = await ownItems(items, workspaceId);
+    return { own, space: { workspaceId, items: own.items } };
+  };
+  const { own, space } = await read();
   const ids = input.acceptItems ?? [];
   assertItemChoices(ids, [space]);
   const held = [
     ...(await waitsForAdmin(userId, pkg, workspaceId)),
     ...own.forAdmin,
   ];
-  if (input.acceptItems)
-    await applyItemChoices({ userId, ids, spaces: [space] });
+  const notes = input.acceptItems
+    ? await applyItemChoices({
+        userId,
+        packageSlug: pkg.slug,
+        ids,
+        spaces: [space],
+      })
+    : [];
   // Dynamic import: the workspaces router pulls a large graph.
   const { installTemplateFromCatalog } =
     await import("../../routers/workspaces.js");
@@ -148,6 +169,12 @@ export async function applyOwnSpaceUpdate(
       withinSpace: { workspaceId, held },
     }
   );
+  if (ids.length > 0)
+    await archiveItemChoices({
+      userId,
+      ids,
+      spaces: [(await read()).space],
+    });
   const waits = held.length > 0 || !!reply.reconciled?.heldForAdmin?.length;
   const ownPartFailed =
     !!reply.layers || !!reply.reconciled?.properties.lifecycles?.refused.length;
@@ -158,9 +185,10 @@ export async function applyOwnSpaceUpdate(
     receipt: null,
     // What waits for a pod admin was on the page they accepted (`forAdmin`):
     // a warning says only what of their own part did not land.
-    ...(reply.warning && (!waits || ownPartFailed)
-      ? { warning: reply.warning }
-      : {}),
+    ...withWarning([
+      ...notes,
+      ...(reply.warning && (!waits || ownPartFailed) ? [reply.warning] : []),
+    ]),
   };
 }
 

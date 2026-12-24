@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   criterionMove,
   leadPlaybook,
+  passedOver,
   nextCriterion,
   playbookMove,
   type CriterionPlaybookLike,
@@ -123,5 +124,49 @@ describe("leadPlaybook: the pod's order, the first that can start here", () => {
       inputs: [{ name: "headline" }],
     });
     expect(asks("entity")).toEqual({ act: "blocked", why: "input" });
+  });
+
+  it("one that needs a record asks for it first, then for its own inputs, and can lead", () => {
+    const needs = playbook("p", {
+      blocked: "record",
+      record: { kind: "lead", scope: "pod", role: true },
+      params: [{ name: "headline", type: "string", required: true }],
+    });
+    expect(playbookMove(needs)).toMatchObject({
+      act: "ask",
+      inputs: [
+        {
+          field: "record",
+          record: { kind: "lead", scope: "pod", workspaceId: "w" },
+        },
+        { name: "headline" },
+      ],
+    });
+    expect(leadPlaybook([needs, playbook("ok")])!.id).toBe("p");
+    // Something else it needs cannot be asked for: still a reason, not a start.
+    expect(
+      playbookMove({
+        ...needs,
+        params: [{ name: "house", type: "entity", required: true }],
+      })
+    ).toEqual({ act: "blocked", why: "input" });
+  });
+
+  it("names the one passed over for what its form cannot give, only when it comes before the lead", () => {
+    const house = playbook("house", {
+      params: [{ name: "house", type: "entity", required: true }],
+    });
+    const key = playbook("key", {
+      params: [{ name: "api_key", type: "string", required: true }],
+    });
+    expect(passedOver([house, playbook("ok")])).toMatchObject({
+      playbook: { id: "house" },
+      label: "House",
+      what: "record",
+    });
+    expect(passedOver([key])).toMatchObject({ what: "secret" });
+    expect(passedOver([playbook("ok"), house])).toBeNull();
+    // Blocked for another reason: that reason is already said beside it.
+    expect(passedOver([playbook("x", { blocked: "no_access" })])).toBeNull();
   });
 });

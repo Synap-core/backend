@@ -1044,6 +1044,11 @@ function SpaceChanges({
               </span>
             </label>
           ))}
+          {space.choices.some((c) => c.id.startsWith("move:")) && (
+            <p className="pt-1 type-meta text-foreground/65">
+              {t("space.moves")}
+            </p>
+          )}
         </fieldset>
       )}
     </section>

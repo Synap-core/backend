@@ -37,6 +37,7 @@ import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
+import { planItemMoves, withoutItemsElsewhere } from "./template-item-moves.js";
 import {
   planTemplateApply,
   FIRST_INSTALL_FAILED_STEP,
@@ -191,6 +192,23 @@ async function resolveFresh(
   }
 }
 
+/**
+ * The definition without the views that still sit in another template: a copy
+ * made here would double them. The person brings them over from the update.
+ */
+async function withoutViewsElsewhere<T extends WorkspaceDefinitionInput>(
+  definition: T,
+  packageSlug: string | undefined,
+  workspaceId: string | null
+): Promise<T> {
+  const { moves } = await planItemMoves({
+    workspaceId,
+    packageSlug,
+    views: definition.views,
+  });
+  return withoutItemsElsewhere(definition, moves);
+}
+
 function builtOf(result: {
   profileIds: string[];
   viewIds: string[];
@@ -334,7 +352,7 @@ export async function applyLayerOne(
       // from a dependency it `require`s resolves from that dependency's
       // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
       const result = await createWorkspaceFromDefinition({
-        definition,
+        definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
           source: input.catalogSource,
         }),
@@ -427,7 +445,7 @@ export async function applyLayerOne(
             "This space's first setup did not finish: a pod admin finishes it. Nothing was written.",
         });
       const result = await createWorkspaceFromDefinition({
-        definition,
+        definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
           source: input.catalogSource,
         }),
@@ -479,7 +497,12 @@ export async function applyLayerOne(
         validateFlow: unfilteredAiFanoutError,
         workspaceId,
         userId,
-        definition: resyncDefinition,
+        definition: await withoutViewsElsewhere(
+          resyncDefinition,
+          packageSlug,
+          workspaceId
+        ),
+        movedViewsChecked: true,
         installedByPackage: packageSlug,
         stampNames: true,
         // An adopted space keeps the capabilities it had before it was this

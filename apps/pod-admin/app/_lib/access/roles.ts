@@ -17,8 +17,8 @@
  * holder opens its own page. `roleOfAgent` / `heldRoles` read the same
  * answer for one agent (its role chip): the console never matches
  * permissions itself, so it cannot drift from the pod.
- * People's roles come from their space memberships (`listPodMembers`'
- * `primaryRole`): a separate system, shown read-only.
+ * People are listed under their pod role (`access.list`'s `role`); roles in a
+ * space are a separate system, shown read-only with what each allows.
  */
 
 import {
@@ -35,12 +35,12 @@ import {
   type AccessAreaId,
   type AreaLevel,
   type GrantRole,
-  type MemberRole,
   type Place,
   type PlaceScopeLike,
 } from "@synap-core/types/grants";
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
-import type { TFunction } from "@synap-core/types/i18n";
+import type { Locale, TFunction } from "@synap-core/types/i18n";
+import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import { navHref } from "../../../lib/console-nav";
 import { approvalMode } from "../../../lib/governance-rules/approvals-model";
 import type { en } from "./roles-copy";
@@ -366,28 +366,57 @@ export function nextRoleName(t: RolesT, taken: readonly string[]): string {
 
 // ─── People's roles (a separate system, read-only) ──────────────────────
 
-/** The slice of a `workspaces.listPodMembers` row this file reads. */
-export interface RoleMemberLike {
+/**
+ * A person's role over the whole pod, as `access.list` names it (`role
+ * {source:'pod'}`); a role in one space is another thing.
+ */
+export const POD_ROLES = ["owner", "admin", "member"] as const;
+export type PodRole = (typeof POD_ROLES)[number];
+
+/**
+ * What a pod role allows: the owner and admins hold everything; a member's
+ * access comes from their spaces, so there is no one set of levels (null).
+ */
+export function podRoleLevels(
+  role: string
+): Record<AccessAreaId, AreaLevel> | null {
+  return role === "owner" || role === "admin"
+    ? areaLevelsOfPermissions(["*"])
+    : null;
+}
+
+/** A pod role's word: Owner and Admin are the vocabulary's. */
+export function podRoleName(t: RolesT, role: string, locale?: Locale): string {
+  return role === "member"
+    ? t("role.pod.member.name")
+    : resolveMemberRoleLabel(role, locale);
+}
+
+/** The slice of an `access.list` member row this file reads. */
+export interface PodRoleHolderLike {
   readonly id: string;
-  readonly name: string | null;
-  readonly email: string;
-  readonly primaryRole: string;
+  readonly name: string;
+  readonly role: { readonly source: string; readonly role?: string } | null;
 }
 
-export interface MemberRoleView<M extends RoleMemberLike> {
-  readonly role: MemberRole;
-  readonly levels: Record<AccessAreaId, AreaLevel>;
-  readonly holders: M[];
+/** Each pod role with who holds it, highest first. */
+export function podRoleViews<H extends PodRoleHolderLike>(
+  holders: readonly H[]
+) {
+  return POD_ROLES.map((role) => ({
+    role,
+    levels: podRoleLevels(role),
+    holders: holders.filter(
+      (h) => h.role?.source === "pod" && h.role.role === role
+    ),
+  }));
 }
 
-/** Each person's role with what it allows and who holds it, highest first. */
-export function memberRoleViews<M extends RoleMemberLike>(
-  members: readonly M[]
-): MemberRoleView<M>[] {
+/** What each role in a space allows, highest first. */
+export function spaceRoleViews() {
   return MEMBER_ROLES.map((role) => ({
     role,
     levels: areaLevelsOfPermissions(memberRolePermissions(role)),
-    holders: members.filter((m) => m.primaryRole === role),
   }));
 }
 

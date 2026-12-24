@@ -134,6 +134,8 @@ export const en = {
   "edit.label": "{field}, as it will read",
   "space.title": "What changes in {name}",
   "space.choices": "Tick what you want changed",
+  "space.moves":
+    "Items come over one at a time. If one fails, apply again: it finishes the rest.",
   "records.title": "Changes to your records",
   "records.meta": "Runs once, when you apply",
   "records.destructive": "An operator step: an update never runs it.",
@@ -198,7 +200,7 @@ export const en = {
   "bar.package":
     "Applies the catalog’s new version; {edits, select, replaced {your edits are kept, except in what is listed as replaced or as following the template} unread {some of your edits may be replaced: a space could not be read, so what it replaces there is not known} other {your edits are kept}}.",
   "bar.ticked":
-    "Adds what is new {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}. Only what you tick is renamed.",
+    "Adds what is new {edits, select, replaced {and keeps your edits, except in what is listed as replaced or as following the template} unread {but may replace some of your edits: a space could not be read, so what it replaces there is not known} other {and keeps your edits}}. Only what you tick is renamed, moved or archived.",
   "bar.records": "Agree to each change to your records first.",
   "stop.title": "Stop updates for {name}?",
   "stop.body":
@@ -391,6 +393,8 @@ export const fr: Catalog<typeof en> = {
   "edit.label": "{field}, tel qu’il se lira",
   "space.title": "Ce qui change dans {name}",
   "space.choices": "Cochez ce que vous voulez changer",
+  "space.moves":
+    "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
   "records.title": "Changements sur vos fiches",
   "records.meta": "S’exécute une fois, quand vous appliquez",
   "records.destructive":
@@ -457,7 +461,7 @@ export const fr: Catalog<typeof en> = {
   "bar.package":
     "Applique la nouvelle version du catalogue ; {edits, select, replaced {vos modifications sont gardées, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {certaines de vos modifications peuvent être remplacées : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {vos modifications sont gardées}}.",
   "bar.ticked":
-    "Ajoute ce qui est nouveau {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}. Seul ce que vous cochez est renommé.",
+    "Ajoute ce qui est nouveau {edits, select, replaced {et garde vos modifications, sauf dans ce qui est indiqué comme remplacé ou comme suivant le modèle} unread {mais peut remplacer certaines de vos modifications : un espace n’a pas pu être lu, on ne sait donc pas ce qu’elle y remplace} other {et garde vos modifications}}. Seul ce que vous cochez est renommé, déplacé ou archivé.",
   "bar.records":
     "Donnez d’abord votre accord à chaque changement sur vos fiches.",
   "stop.title": "Arrêter les mises à jour de {name} ?",

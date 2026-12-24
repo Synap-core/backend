@@ -63,6 +63,7 @@ import {
 } from "../template-apply/base-defaults.js";
 import {
   applyItemChoices,
+  archiveItemChoices,
   assertItemChoices,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
@@ -234,7 +235,8 @@ export async function applyWholeUpdateAsPerson(
     const readItems = async () => {
       const read = [];
       for (const id of pkg.workspaceIds)
-        if (shown(id)) read.push(await readSpaceTemplateItems(pkg.slug, id));
+        if (shown(id))
+          read.push(await readSpaceTemplateItems(pkg.slug, id, userId));
       return read;
     };
     const waiting = await readItems();
@@ -242,13 +244,20 @@ export async function applyWholeUpdateAsPerson(
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
-          `Not renamed: ${unread}. The template lists too many items, or former names that are too many or too long, so these renames were not read.`
+          `Not renamed or moved: ${unread}. The template lists too many items, or former names that are too many or too long, so these changes were not read.`
         );
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.
     if (input.acceptItems)
-      await applyItemChoices({ userId, ids, spaces: await readItems() });
+      warnings.push(
+        ...(await applyItemChoices({
+          userId,
+          packageSlug: pkg.slug,
+          ids,
+          spaces: await readItems(),
+        }))
+      );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
@@ -265,6 +274,8 @@ export async function applyWholeUpdateAsPerson(
       );
       if (reply.warning) warnings.push(reply.warning);
     }
+    if (ids.length > 0)
+      await archiveItemChoices({ userId, ids, spaces: await readItems() });
     // The pod's admins were told it waits: that is settled now.
     const { syncSpaceUpdateNotices } =
       await import("./space-update-notices.js");
@@ -313,7 +324,7 @@ async function fileWholePackageUpdate(
       throw packageUpdateRefusal(
         "FORBIDDEN",
         "NEEDS_PERSON",
-        `Only a person chooses what "${pkg.slug}" renames, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        `Only a person chooses what "${pkg.slug}" renames, moves or archives, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
         { reviewUrl: packageUpdateReviewPath(pkg.slug) }
       );
     }
