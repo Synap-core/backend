@@ -17390,6 +17390,15 @@ export interface PackageUpdateSummary {
  * whose catalog version moved, and every one whose catalog could not be read
  * (named with the reason, never folded into "nothing waiting").
  */
+/** An old space several templates could have made: a person says which. */
+export interface SpaceToName {
+	workspaceId: string;
+	name: string;
+	templates: Array<{
+		name: string;
+		slug: string;
+	}>;
+}
 /**
  * What a private space's update brings to every space: a pod admin's half of
  * it. Never says which space.
@@ -17628,6 +17637,11 @@ export interface PackageUpdatePlan {
 		name: string;
 		workspaceId: string;
 	}>;
+	/**
+	 * Capability only: its skills the new version lets more people or agents use,
+	 * each the person's to take, like a space's `choices`. Absent = not read.
+	 */
+	choices?: PackageUpdateItemChoice[];
 	/**
 	 * Read for the owner of one space (`packageUpdates.getForSpace`): what this
 	 * update changes for every space, one line each. Their yes leaves it, and it
@@ -18783,10 +18797,12 @@ export interface InstallLayerReport {
 }
 /** Something other spaces read too, that a pass within one space left alone. */
 export interface HeldForAdmin {
-	what: "choices" | "kind" | "link" | "path";
+	what: "choices" | "field" | "kind" | "link" | "path" | "value";
 	profile: string;
-	/** The field (`choices`, `path`) or the other kind (`link`). */
+	/** The field (`field`, `choices`, `path`) or the other kind (`link`). */
 	slug?: string;
+	/** What would change, in words (`value`: its words, its look, a start…). */
+	line?: string;
 }
 export interface ReconcileReport {
 	workspaceId: string;
@@ -68199,6 +68215,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: PackageUpdateList;
+		}>;
+		nameTemplate: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				ok: true;
+			};
 		}>;
 		notNow: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
