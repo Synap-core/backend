@@ -85,14 +85,7 @@ export const settleProposalEffect: ReactionEffect = {
       await getBoss().send(
         PROPOSAL_REVIEWED_NOTIFY_QUEUE,
         { proposalId, status: decided },
-        {
-          id: factJobId(
-            String(write.detail.transitionId),
-            PROPOSAL_SETTLE_REACTION_ID,
-            PROPOSAL_REVIEWED_NOTIFY_QUEUE,
-            0
-          ),
-        }
+        {}
       );
     }
     return { status: "applied", transitionIds: [] };
