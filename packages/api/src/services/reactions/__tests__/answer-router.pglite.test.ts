@@ -74,6 +74,9 @@ const h = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {

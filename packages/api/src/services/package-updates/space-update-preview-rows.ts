@@ -47,6 +47,22 @@ export interface SpaceUpdateChanges {
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Items taken over from another template. */
+  itemsMoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    from: string;
+    /** Why the pod would refuse it: said, never offered. */
+    refused?: string;
+  }>;
+  /** Views the update makes again here: the first cannot be moved. */
+  secondCopies?: Array<{ name: string; from: string }>;
+  /** Items the template removed, all kept unless the person archives one. */
+  itemsRemoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    state: "offer" | "edited" | "no-archive";
+  }>;
   /** `kind.field` whose list of choices the update changes. */
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
@@ -191,6 +207,47 @@ export function spaceUpdatePreviewRows(
     changed = true;
     row(path, label, items);
   }
+  const item = (i: { what: "playbook" | "view"; name: string }) =>
+    `${NAME_NOUN[i.what]} "${i.name}"`;
+  const some = (path: string, label: string, lines: string[]) => {
+    if (lines.length === 0) return;
+    changed = true;
+    row(path, label, lines);
+  };
+  some(
+    "itemsMoved",
+    "Now part of this template (a person brings each over on the update's page)",
+    (c.itemsMoved ?? [])
+      .filter((m) => !m.refused)
+      .map((m) => `${item(m)}, from ${m.from}`)
+  );
+  some(
+    "itemsRefused",
+    "Now part of this template, but cannot come here",
+    (c.itemsMoved ?? []).flatMap((m) =>
+      m.refused ? [`${item(m)}, from ${m.from}: ${m.refused}`] : []
+    )
+  );
+  some(
+    "secondCopies",
+    "A second copy will be added here",
+    (c.secondCopies ?? []).map(
+      (d) =>
+        `View "${d.name}": the one in ${d.from} does not say who made it, so it stays there`
+    )
+  );
+  some(
+    "itemsArchivable",
+    "No longer in the template (a person may archive each on the update's page)",
+    (c.itemsRemoved ?? []).filter((i) => i.state === "offer").map(item)
+  );
+  some(
+    "itemsRemoved",
+    "No longer in the template (kept, and no longer updated)",
+    (c.itemsRemoved ?? [])
+      .filter((i) => i.state !== "offer")
+      .map((i) => `${item(i)}${i.state === "edited" ? ": you changed it" : ""}`)
+  );
   if (c.pathsAdded?.length) {
     changed = true;
     row(
