@@ -73,6 +73,7 @@ import {
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import {
   answerMissingAutomations,
+  assertNothingMadeBeside,
   assertWidenable,
   readSkillReach,
   widenSkills,
@@ -323,6 +324,11 @@ export async function applyWholeUpdateAsPerson(
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
     await assertWidenable(userId, reach, ticked);
+    await assertNothingMadeBeside(
+      { slug: pkg.slug, containerIds: pkg.containerIds },
+      reach,
+      ticked
+    );
     await answerMissingAutomations(reach, ticked);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
