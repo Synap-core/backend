@@ -1705,10 +1705,11 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     });
 
     it("what cannot be opened is refused before the update writes anything", async () => {
-      const { id, cap } = await mail(MINE);
+      const { id } = await mail(MINE);
+      // Every space has another tool of that name: theirs to rename first.
       await q(
-        `insert into links (id, from_type, from_id, link_type, to_type, to_id) values (gen_random_uuid(),'automation',$1,'member_of','capability',$2)`,
-        [randomUUID(), cap]
+        `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+        [randomUUID(), ANN]
       );
       const before = await q(`select settings from workspaces where id = $1`, [
         MINE,

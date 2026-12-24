@@ -460,6 +460,27 @@ describe('the tick "can be used in every space"', () => {
     expect(await asked(ANN)).toEqual({ boxes: [], waits: [] });
   });
 
+  it("a box nobody could get through is not shown; one they can clear the way for is", async () => {
+    const opens = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId })).choices!.filter((c) =>
+        c.id.endsWith(":scope:pod")
+      ).length;
+    // Bob does not own the space the skills live in.
+    expect(await opens(BOB)).toBe(0);
+    expect(await opens(ANN)).toBe(2);
+    // Another tool of that name: renamed, it can be opened.
+    const twin = randomUUID();
+    await q(
+      `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+      [twin, ANN]
+    );
+    expect(await opens(ANN)).toBe(2);
+    await q(`delete from tools where id = $1`, [twin]);
+    // A capability with a playbook stays in its space, whoever asks.
+    await link("playbook", randomUUID(), "member_of", "capability", CAP);
+    expect(await opens(ANN)).toBe(0);
+  });
+
   it("a tool of that name is in every space already: said, and nothing moves", async () => {
     await q(
       `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,

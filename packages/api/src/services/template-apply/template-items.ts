@@ -372,7 +372,7 @@ export async function readTemplateItems(input: {
       userId: input.userId,
     }
   );
-  const reach = askedOf(
+  const reach = await askedOf(
     await readTemplateSkillReach(workspaceId, input.capabilities),
     input.userId
   );

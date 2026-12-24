@@ -35,6 +35,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import {
   assertSkillsCanOpen,
   openSkillEverywhere,
+  SkillStaysError,
 } from "../capabilities/open-skill-everywhere.js";
 import {
   agentTypesWidened,
@@ -70,16 +71,36 @@ export type SkillReach = {
 );
 
 /**
- * What this reader is asked: not a line about another person's own skill, which
- * only that person can tick (`assertWidenable` refuses it from anyone else).
+ * What this reader is asked: not a line they could never tick. That is one
+ * about another person's own skill, and one to every space that is refused
+ * whatever they do (`SkillStaysError`). One they can clear the way for keeps
+ * its box: the refusal says how.
  */
-export const askedOf = (
+export async function askedOf(
   reach: readonly SkillReach[],
   userId: string | undefined
-): SkillReach[] =>
-  reach.filter(
-    (r) => !("set" in r) || r.person === null || r.person === userId
-  );
+): Promise<SkillReach[]> {
+  const out: SkillReach[] = [];
+  for (const r of reach) {
+    if ("set" in r && r.person !== null && r.person !== userId) continue;
+    if (userId && opensEverywhere(r)) {
+      const stays = await assertSkillsCanOpen({
+        skillIds: [r.skillId],
+        userId,
+      }).then(
+        () => false,
+        (err: unknown) => {
+          if (err instanceof SkillStaysError) return true;
+          if (err instanceof TRPCError) return false;
+          throw err;
+        }
+      );
+      if (stays) continue;
+    }
+    out.push(r);
+  }
+  return out;
+}
 
 export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   id: r.id,

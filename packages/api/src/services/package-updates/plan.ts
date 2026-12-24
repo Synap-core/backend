@@ -461,9 +461,11 @@ export async function wholePackagePlan(
   const choices =
     p.kind === "capability"
       ? await readSkillReach([{ slug: p.slug, containerIds: p.containerIds }])
-          .then((reach) =>
+          .then(async (reach) =>
             // With no reader it is the pod's own look: every line.
-            (readerId ? askedOf(reach, readerId) : reach).map(skillReachChoice)
+            (readerId ? await askedOf(reach, readerId) : reach).map(
+              skillReachChoice
+            )
           )
           .catch((err: unknown) => {
             logger.warn(
