@@ -42,6 +42,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     db: null as unknown,
+    /** The answer door's turn cannot be started. */
+    unreachable: false,
     triggers: [] as Array<Record<string, unknown>>,
     /** Runs instead of the next `claimWait` (a race staged between a read and a claim). */
     claimHook: null as
@@ -138,6 +140,7 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
 });
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async (p: Record<string, unknown>) => {
+    if (h.unreachable) return false;
     h.triggers.push(p);
     return true;
   },
@@ -167,6 +170,7 @@ import {
   endAnswerWakes,
   takeAnswerWakes,
 } from "../session-wake-waits.js";
+import { answerSessionSlot } from "../session-answer.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -302,6 +306,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.triggers = [];
+  h.unreachable = false;
 });
 
 describe("a blocker delivered wakes the dependent's agent (D1a step 4)", () => {
@@ -778,6 +783,51 @@ describe("the answer to a run that ended blocked wakes its agent (D4a)", () => {
     const [wake] = await wakeWaitsOf(s);
     expect(await evaluate(wake!.id)).toBe("fired");
     expect(turnsOf(s)).toHaveLength(1);
+  });
+
+  // The rules run on a queued job: the person can answer BEFORE it does.
+  /** The run's end, owed; then the person answers at the REAL door. */
+  async function answeredBeforeTheJob(unreachable: boolean) {
+    const s = await session({ slots: [OWED_SLOT] });
+    const ended = fact(s, "run_ended", {
+      verdict: "blocked",
+      reason: "waits for the Stripe key",
+      personAskOpen: true,
+      endedAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    h.unreachable = unreachable;
+    const answered = await answerSessionSlot({
+      sessionId: s,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      text: "EU",
+    });
+    expect(answered).toMatchObject({
+      status: "answered",
+      triggered: !unreachable,
+    });
+    h.unreachable = false;
+    return { s, ended };
+  }
+
+  it("answered before the job, the door reaching nobody: the job wakes the agent, once", async () => {
+    const { s, ended } = await answeredBeforeTheJob(true);
+    expect(turnsOf(s)).toHaveLength(0);
+    await bindSessionNewsWakes(ended);
+    expect(turnsOf(s)).toHaveLength(1);
+    // The fact delivered again wakes nobody again.
+    await bindSessionNewsWakes(ended);
+    expect(turnsOf(s)).toHaveLength(1);
+    expect(await wakeWaitsOf(s)).toMatchObject([{ state: "fired" }]);
+  });
+
+  it("answered before the job, the door having woken the agent: the job adds no wake", async () => {
+    const { s, ended } = await answeredBeforeTheJob(false);
+    expect(turnsOf(s)).toHaveLength(1);
+    await bindSessionNewsWakes(ended);
+    await bindSessionNewsWakes(ended);
+    expect(turnsOf(s)).toHaveLength(1);
+    expect(await wakeWaitsOf(s)).toEqual([]);
   });
 
   it("an answer that landed before the Wait was made fires it at once, not at the safety net", async () => {

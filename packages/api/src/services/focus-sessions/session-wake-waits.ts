@@ -41,6 +41,10 @@
  *     question that ended without an answer (retired, withdrawn) wakes
  *     nobody: the effect ends such a Wait `no_answer`. A Wait bound after its
  *     answer already landed is judged at once, never left to the safety net.
+ *     The binding runs on the queued rules job, so the answer can land before
+ *     it: a door that carried it to the agent records that
+ *     (`recordAnswerReached`); an answer no door carried still gets its Wait,
+ *     which fires at once.
  *
  * WHAT A NEWS WAIT WAITS ON. The news already happened when the Wait is made,
  * and the one `until` grammar names no link and no run end (a link is never a
@@ -94,6 +98,7 @@ import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn, RUN_VERDICTS } from "@synap-core/types/units";
 import { parseWaitUntil, type WaitUntilInput } from "@synap-core/types/waits";
 import { FOCUS_SESSION_CLOSE_ACTION } from "./close-event.js";
+import { ANSWER_REACHED_META_KEY } from "./session-metadata.js";
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import { newestRunOf } from "../runs/newest-run.js";
 import { runWorkerOf } from "../runs/run-holder.js";
@@ -393,25 +398,97 @@ async function bindLaneWake(
   return true;
 }
 
-/** The owed slots of a session, by the name a wait on its answer gives them. */
-async function owedSlotNames(sessionId: string): Promise<string[]> {
+/**
+ * Record that the slot's agent has this answer: the answer door woke it (or a
+ * turn, a relay or a refused run stands in for that wake). Read by
+ * {@link runEndAskNames}. Best-effort: unrecorded, the agent is at worst woken
+ * once more.
+ */
+export async function recordAnswerReached(
+  sessionId: string,
+  slotName: string,
+  answeredAt: Date
+): Promise<void> {
+  const patch = JSON.stringify({
+    [slotName.trim().toLowerCase()]: answeredAt.toISOString(),
+  });
+  try {
+    await db
+      .update(focusSessions)
+      .set({
+        metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${ANSWER_REACHED_META_KEY}::text, coalesce(${focusSessions.metadata} -> ${ANSWER_REACHED_META_KEY}::text, '{}'::jsonb) || ${patch}::jsonb)`,
+      })
+      .where(eq(focusSessions.id, sessionId));
+    // empty-ok: the answer and its wake stand; a second wake is the worst case
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "answer: recording that the agent has it failed — it may be woken once more"
+    );
+  }
+}
+
+/** When the owner answered this slot (or said "I did this"), if they did. */
+function answeredAtOf(
+  slot: Record<string, unknown>,
+  ownerId: string
+): number | null {
+  const answer = slot.answer as Record<string, unknown> | null | undefined;
+  const times = [
+    answer?.answeredBy === ownerId ? answer.answeredAt : null,
+    slot.attestedBy === ownerId ? slot.attestedAt : null,
+  ]
+    .map((v) => (typeof v === "string" ? Date.parse(v) : NaN))
+    .filter((v) => !Number.isNaN(v));
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/**
+ * The asks a run that ended blocked must be woken on, by the name a wait on
+ * their answer gives them: the slots still owed, AND the ones the person
+ * answered since the run ended that no door has carried to the agent. This
+ * runs on a queued job, so an answer can land first, at a door that found no
+ * Wait to take and nobody to reach: its Wait is bound all the same, judged at
+ * birth, and fires at once.
+ */
+async function runEndAskNames(
+  sessionId: string,
+  ownerId: string,
+  endedAt: Date | null
+): Promise<string[]> {
   const [row] = await db
-    .select({ expectedOutputs: focusSessions.expectedOutputs })
+    .select({
+      expectedOutputs: focusSessions.expectedOutputs,
+      metadata: focusSessions.metadata,
+    })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
   const outputs = Array.isArray(row?.expectedOutputs)
     ? (row.expectedOutputs as Array<Record<string, unknown>>)
     : [];
+  const reached = Object.entries(
+    ((row?.metadata as Record<string, unknown> | null)?.[
+      ANSWER_REACHED_META_KEY
+    ] ?? {}) as Record<string, string>
+  );
   const names: string[] = [];
   for (const slot of outputs) {
-    if (!isOwedByYouIn(slot as Parameters<typeof isOwedByYouIn>[0], outputs)) {
-      continue;
-    }
     // The label is the name the answer doors use (`expectedLabel`); the
     // wait's rule matches the key or the label (`holdWaitSlotMatches`).
     const name = text(slot.label) ?? text(slot.key);
-    if (name) names.push(name);
+    if (!name) continue;
+    if (isOwedByYouIn(slot as Parameters<typeof isOwedByYouIn>[0], outputs)) {
+      names.push(name);
+      continue;
+    }
+    const answered = answeredAtOf(slot, ownerId);
+    if (!endedAt || answered === null || answered < endedAt.getTime()) continue;
+    const has = reached.some(
+      ([at, when]) =>
+        holdWaitSlotMatches(slot, at) && Date.parse(when) >= answered
+    );
+    if (!has) names.push(name);
   }
   return names;
 }
@@ -520,7 +597,12 @@ export async function bindSessionNewsWakes(
     d.personAskOpen === true &&
     session.status === "active"
   ) {
-    for (const slot of await owedSlotNames(sessionId)) {
+    const endedAt = text(d.endedAt);
+    for (const slot of await runEndAskNames(
+      sessionId,
+      session.userId,
+      endedAt ? new Date(endedAt) : null
+    )) {
       const r = await bindAnswerWake(
         sessionId,
         session,
