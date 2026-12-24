@@ -34769,6 +34769,22 @@ export type ReactionDo =
  */
  | {
 	effect: "settle_merged_asks";
+}
+/** Queue the ONE grading of an ended run the pod ran. */
+ | {
+	effect: "grade_ended_run";
+}
+/** Write the closing report into the session's document. */
+ | {
+	effect: "write_closing_report";
+}
+/** Bind the wake Waits a run's end or a close owes (`createWait`). */
+ | {
+	effect: "wake_session_news";
+}
+/** The goal the session was filed into looks again (propose, never start). */
+ | {
+	effect: "run_goal_loop";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",
@@ -34813,7 +34829,9 @@ export interface ReactionDeclaration {
 	 * for the system finishing a structure something DECLARED (a playbook's
 	 * lanes), never for a rule reacting: the cap stops rules from looping, and
 	 * such a rule's loop must be bounded by the structure itself. The same
-	 * exemption as the stage-child settle (#2004, `moves: false`).
+	 * exemption as the stage-child settle (#2004, `moves: false`). Also for
+	 * an ACT that replaced a reactor which heard every close whatever its
+	 * depth (W1 S3): it moves no status, so it cannot extend a chain.
 	 */
 	underChainGuard?: false;
 	/**
