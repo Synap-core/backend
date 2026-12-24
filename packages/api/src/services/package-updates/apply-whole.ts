@@ -64,10 +64,13 @@ import {
 import {
   applyItemChoices,
   archiveItemChoices,
+  schedulesLeftOn,
   assertItemChoices,
+  choicesMoved,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
+import { assertWidenable, readSkillReach, widenSkills } from "./skill-reach.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -241,11 +244,19 @@ export async function applyWholeUpdateAsPerson(
     };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
+    // Every space's ticks together: two may ask for the same place.
+    await assertWidenable(
+      userId,
+      waiting.flatMap(({ items }) => items.reach),
+      new Set(ids)
+    );
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
           `Not renamed or moved: ${unread}. The template lists too many items, or former names that are too many or too long, so these changes were not read.`
         );
+    for (const { items } of waiting)
+      warnings.push(...schedulesLeftOn(items, new Set(ids)));
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
     // Before the template: its automations then find what they name.
     // A list, even an empty one, is the person's answer; no list is none.
@@ -253,7 +264,6 @@ export async function applyWholeUpdateAsPerson(
       warnings.push(
         ...(await applyItemChoices({
           userId,
-          packageSlug: pkg.slug,
           ids,
           spaces: await readItems(),
         }))
@@ -277,12 +287,24 @@ export async function applyWholeUpdateAsPerson(
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
   } else if (pkg.kind === "capability") {
+    // Compared before the first write: a ticked line must still be offered.
+    const ticked = new Set(input.acceptItems);
+    const reach =
+      ticked.size > 0
+        ? await readSkillReach([
+            { slug: pkg.slug, containerIds: pkg.containerIds },
+          ])
+        : [];
+    const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
+    if (gone.length > 0) throw choicesMoved(gone.length);
+    await assertWidenable(userId, reach, ticked);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,
       // The person applying IS the consent a `notify` policy waits for.
       applyNotifyPolicy: true,
     });
+    await widenSkills(userId, reach, ticked);
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }
@@ -342,6 +364,17 @@ async function fileWholePackageUpdate(
       : { status: "applied", receipt: null };
   }
   if (pkg.kind === "capability") {
+    if (input.acceptItems?.length) {
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person lets more people or agents use a skill of "${pkg.slug}", on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
+    }
+    const reach = await readSkillReach([
+      { slug: pkg.slug, containerIds: pkg.containerIds },
+    ]);
     const from = pkg.installedVersion ?? "an unstamped version";
     const proposal = await createPendingProposal({
       userId,
@@ -359,6 +392,10 @@ async function fileWholePackageUpdate(
         // refused when the catalog moved since (asked again).
         toVersion: input.expectedVersion,
         containerIds: pkg.containerIds,
+        // Drawn on the card: approving leaves these as they are.
+        ...(reach.length > 0
+          ? { not_brought_by_this_update: reach.map((r) => r.label) }
+          : {}),
       },
       notificationDescription: `Update the capability "${pkg.name}" from ${from} to ${input.expectedVersion}`,
     });

@@ -50,6 +50,7 @@ export const TRACK_HISTORY_EVENT_KINDS = [
   "paused",
   "resumed",
   "status_changed",
+  "moved",
 ] as const;
 export type TrackHistoryEventKind = (typeof TRACK_HISTORY_EVENT_KINDS)[number];
 
@@ -126,6 +127,11 @@ export type TrackHistoryEvent = TrackHistoryEventBase &
         kind: "status_changed";
         fromStatus: string;
         toStatus: string;
+      }
+    | {
+        /** It changed project, or its last move was taken back. */
+        kind: "moved";
+        undone: boolean;
       }
   );
 
@@ -435,6 +441,16 @@ export function trackHistoryAct(
         outcome: "succeeded",
       };
     }
+    case "moved":
+      return {
+        action: e.undone ? "undo" : "move",
+        // Never which project it left: the reader may not know it exists.
+        title: e.undone
+          ? "the move to another project"
+          : `to this ${resolveObjectNoun("project").toLowerCase()}`,
+        door: track,
+        outcome: "succeeded",
+      };
   }
 }
 

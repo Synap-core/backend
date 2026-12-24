@@ -45,7 +45,9 @@
  * the parent's id (`withoutHiddenParents`, `services/projects/project-parent.ts`).
  *
  * A GOAL proposal that opens a sub-project says it in the viewer's words, with
- * only the spaces they can see (`goalHomesInWords`, `services/tracks/`).
+ * only the spaces they can see (`goalHomesInWords`, `services/tracks/`); one
+ * that moves to another project names it only to who sees it
+ * (`goalMovesInWords`).
  *
  * Every proposal read door runs rows through this ONE function:
  * `enrichProposalsForDisplay` (tRPC list/get, Hub `GET /proposals/:id`, MCP
@@ -299,6 +301,8 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   if (rows.some((r) => r.targetType === "track")) {
     const { goalHomesInWords } = await import("../tracks/goal-home-words.js");
     rows = await goalHomesInWords(rows, reader.userId);
+    const { goalMovesInWords } = await import("../tracks/goal-move-words.js");
+    rows = await goalMovesInWords(rows, reader.userId);
   }
   const [hidden, hiddenDocumentRows] = await Promise.all([
     unreadableTargetSessionIds(rows, reader),

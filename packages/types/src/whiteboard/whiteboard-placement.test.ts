@@ -129,11 +129,13 @@ describe("buildPlacementRecords", () => {
     const built = buildPlacementRecords({
       resources: [
         { kind: "entity", entityId: "e-1", title: "Acme" },
-        { kind: "view", viewId: "v-1" },
+        { kind: "view", viewId: "v-1", viewType: "kanban", title: "Plan" },
         {
           kind: "cellInstance",
           cellInstanceId: "c-1",
           cellKey: "html-embed",
+          props: { url: "https://example.com", sourceDocumentId: "d-1" },
+          title: "Plan",
           defaultSize: { w: 6, h: 4 },
         },
       ],
@@ -177,16 +179,13 @@ describe("buildPlacementRecords", () => {
       h: 400,
       referenceMode: "live",
       viewId: "v-1",
-      viewType: "table",
-      title: "Embedded View",
     });
     expect(cell.props).toEqual({
       w: 360,
       h: 240,
       cellInstanceId: "c-1",
       cellKey: "html-embed",
-      cellProps: "{}",
-      title: "",
+      cellProps: '{"sourceDocumentId":"d-1"}',
     });
     expect(built.shapeIds).toEqual(built.records.map((r) => r.id));
   });
@@ -265,10 +264,14 @@ describe("buildPlacementRecords", () => {
       outputHeight: 1350,
       w: 512,
       h: 640,
-      title: "One",
       background: "paper",
     });
-    expect(boards[1].props).toMatchObject({ title: "Launch" });
+    // Named by format and number; the slide's name is its page's, read by id.
+    expect(boards.map((b) => (b.props as { title: string }).title)).toEqual([
+      expect.stringMatching(/ 4$/),
+      expect.stringMatching(/ 5$/),
+    ]);
+    expect(JSON.stringify(built.records)).not.toMatch(/Launch|"One"/);
     // Left to right from the anchor, DECK_GAP apart.
     expect(boards[0].x).toBe(100);
     expect(boards[1].x).toBe(100 + 512 + 48);
@@ -284,6 +287,7 @@ describe("buildPlacementRecords", () => {
         cellKey: "html-embed",
         cellInstanceId: `c-${i + 1}`,
       });
+      expect(cell.props).not.toHaveProperty("title");
     });
   });
 

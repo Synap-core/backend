@@ -162,6 +162,7 @@ import { JUDGE_RETRY_AFTER_MS } from "../../playbooks/stage-gate.js";
 import {
   eventOutboxDedupeIndexDdl,
   pgliteTableDdl,
+  sessionBlocksOpenIndexDdl,
 } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -322,10 +323,13 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       schema.podSettings,
       // What a gate refused, and in which session (0484).
       schema.accessRefusals,
+      // A run held on AI marks its session blocked.
+      schema.sessionBlocks,
     ]) {
       await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
     }
     await h.client!.exec(eventOutboxDedupeIndexDdl());
+    await h.client!.exec(sessionBlocksOpenIndexDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),
@@ -776,6 +780,18 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
         ]
       );
     };
+    const blocksOf = async (sessionId: string) =>
+      (
+        await q<{
+          what: string;
+          why: { reason: string };
+          fix: Record<string, unknown> | null;
+          lifted_by: string;
+        }>(
+          `select what, why, fix, lifted_by from session_blocks where session_id = $1`,
+          [sessionId]
+        )
+      ).rows;
     /** The hold came due and resumed (what hold-resume does, in short). */
     const resume = (sessionId: string) =>
       q(`update focus_sessions set status = 'active' where id = $1`, [
@@ -841,12 +857,22 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       // An operator state: no payer is asked to act.
       expect(h.notified).toEqual([]);
 
+      // A service's wait: blocked, with no door a person could open.
+      const blocks = await blocksOf(sessionId);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toMatchObject({
+        what: "ai_unavailable",
+        fix: null,
+        lifted_by: "operator",
+      });
+
       // The same turn reported again: nothing held, failed or posted again.
       const again = await completeRun(sessionId, body);
       expect(again.json).toEqual({ status: "duplicate" });
       expect((await runOf(runId)).status).toBe("running");
       expect(await roomOf(channelId)).toHaveLength(1);
       expect(await transitionsOf(sessionId)).toHaveLength(1);
+      expect(await blocksOf(sessionId)).toHaveLength(1);
     });
 
     it("a retried report that arrives after the session resumed neither holds it again nor fails the run", async () => {
@@ -905,6 +931,14 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       expect(room[0]!.content).toContain("This pod is out of AI credits");
       expect(room[0]!.content).toContain("goes on by itself once AI is back");
       expect(h.notified).toEqual([]);
+      // The session says why, with the payer's door: credits.
+      const [block] = await blocksOf(sessionId);
+      expect(block).toMatchObject({
+        what: "ai_unavailable",
+        fix: { door: "target:open", ref: "credits" },
+        lifted_by: "payer",
+      });
+      expect(block!.why.reason.length).toBeGreaterThan(0);
     });
 
     it("out of credits with NO pull yet (no Control Plane door): retries on a date, and the payers get the Needs-you item", async () => {

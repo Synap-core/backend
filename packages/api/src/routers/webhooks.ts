@@ -36,6 +36,7 @@ import { deleteWebhookSubscriptions } from "../services/webhooks/webhook-secret-
 import {
   INBOUND_DELIVERIES_DEFAULT_LIMIT,
   INBOUND_DELIVERIES_MAX_LIMIT,
+  isRealCursorAt,
   listInboundDeliveries,
 } from "../services/webhooks/inbound-deliveries.js";
 
@@ -513,7 +514,7 @@ export const webhooksRouter = router({
             // A `timestamptz::text` (`2026-12-22 10:00:00.123456+00`).
             at: z
               .string()
-              .regex(/^\d{4}-\d{2}-\d{2}[ T][\d:.]+(Z|[+-]\d{2}(:?\d{2})?)$/),
+              .refine(isRealCursorAt, "This cursor is not a real time"),
             id: z.string().uuid(),
           })
           .optional(),

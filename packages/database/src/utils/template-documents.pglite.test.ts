@@ -225,6 +225,7 @@ describe("template documents install like views", () => {
   it("(2) a re-install creates nothing and never rewrites a body", async () => {
     const before = await docsOf(workspaceId);
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: {
@@ -269,6 +270,7 @@ describe("template documents install like views", () => {
       },
     };
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: update,
@@ -286,6 +288,7 @@ describe("template documents install like views", () => {
     expect(sidebar[1]!.documentId).toBe(playbook.id);
 
     await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: update,
@@ -301,6 +304,7 @@ describe("template documents install like views", () => {
     );
     const count = (await docsOf(workspaceId)).length;
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: DEFINITION,
@@ -321,6 +325,7 @@ describe("template documents install like views", () => {
     // … and the template's next update names it again, plus the deleted
     // `plain` (never in the sidebar).
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: {
@@ -340,6 +345,7 @@ describe("template documents install like views", () => {
   it("(5) a dry run reports what it would create and writes nothing", async () => {
     const count = (await docsOf(workspaceId)).length;
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       dryRun: true,

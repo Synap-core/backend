@@ -40,6 +40,7 @@ import {
   isPackOff,
   upsertPack,
   withPack,
+  hasTemplateRecord,
   firstInstallMark,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
@@ -250,10 +251,13 @@ export async function composeOntoBaseWorkspace(
           : applied,
       movedViewsChecked: true,
       mergeCapabilities: true,
-      shareExisting: !landedBefore,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
-      stampNames: true,
+      // The first time this package lands here brings all of it.
+      accepted:
+        landedBefore || hasTemplateRecord(baseWs.settings, overlaySlug)
+          ? "update"
+          : "install",
     });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry
