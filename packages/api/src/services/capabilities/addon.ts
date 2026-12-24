@@ -36,7 +36,7 @@ import {
 } from "@synap/database/schema";
 import type { ToolVerbCatalogEntry } from "@synap/database/schema";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
-import { findContainerByAddress } from "./container-address.js";
+import { findInstalledFor } from "./container-address.js";
 import { mergeVerbCatalog } from "./verb-catalog.js";
 
 type DbLike = typeof Db;
@@ -70,7 +70,9 @@ export interface AddOnDefinitionShape {
 export async function resolveAddOnBase(
   database: DbLike,
   def: AddOnDefinitionShape,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /** The catalog the add-on comes from. */
+  source: string | null
 ): Promise<AddOnBase | null> {
   if (def.extends === undefined || def.extends === null) return null;
   const baseKey = typeof def.extends === "string" ? def.extends.trim() : "";
@@ -92,14 +94,16 @@ export async function resolveAddOnBase(
 
   // A pod-wide base covers every scope; a space's base covers only that space.
   const base =
-    (await findContainerByAddress(database, {
+    (await findInstalledFor(database, {
       templateKey: baseKey,
       workspaceId: null,
+      source,
     })) ??
     (workspaceId
-      ? await findContainerByAddress(database, {
+      ? await findInstalledFor(database, {
           templateKey: baseKey,
           workspaceId,
+          source,
         })
       : undefined);
   if (!base)

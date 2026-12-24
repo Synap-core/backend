@@ -171,6 +171,56 @@ export function provenanceSlug(source: CatalogSource, slug: string): string {
   return source.official ? slug : qualifiedPackageId(source.id, slug);
 }
 
+const VERIFIED_TTL_MS = 5 * 60_000;
+const VERIFIED_MAX = 20;
+/**
+ * Verified contents by their digest: a card is read many times, and the same
+ * digest is the same content. A failed fetch or check is never kept.
+ */
+const verified = new Map<
+  string,
+  { definition: Record<string, unknown>; until: number }
+>();
+
+/** Tests only. */
+export function forgetVerifiedDefinitions(): void {
+  verified.clear();
+}
+
+async function verifiedDefinition(
+  url: string,
+  sha256: string
+): Promise<Record<string, unknown>> {
+  const kept = verified.get(sha256);
+  if (kept && kept.until > Date.now()) return structuredClone(kept.definition);
+  const fetched = await fetchDefinitionBytes(
+    url,
+    MARKETPLACE_DEFINITION_MAX_BYTES
+  );
+  if (!fetched.ok) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: `${fetched.message} Nothing was installed.`,
+    });
+  }
+  const verdict = verifyDefinitionBytes(fetched.bytes, sha256);
+  if (!verdict.ok) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `${verdict.message}`,
+      cause: { code: "MARKET_DEFINITION_REJECTED", reason: verdict.reason },
+    });
+  }
+  verified.delete(sha256);
+  if (verified.size >= VERIFIED_MAX)
+    verified.delete(verified.keys().next().value!);
+  verified.set(sha256, {
+    definition: structuredClone(verdict.definition),
+    until: Date.now() + VERIFIED_TTL_MS,
+  });
+  return verdict.definition;
+}
+
 /**
  * Fetch and verify a third-party package's definition: anonymous GET of the
  * signed `definitionUrl`, sha256 over the exact bytes, then — when the listed
@@ -188,27 +238,13 @@ export async function resolveListedDefinition(entry: {
       message: `"${entry.slug}" has no verified definition address — wait for the next sync.`,
     });
   }
-  const fetched = await fetchDefinitionBytes(
+  const definition = await verifiedDefinition(
     entry.listing.definitionUrl,
-    MARKETPLACE_DEFINITION_MAX_BYTES
+    entry.listing.sha256
   );
-  if (!fetched.ok) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: `${fetched.message} Nothing was installed.`,
-    });
-  }
-  const verdict = verifyDefinitionBytes(fetched.bytes, entry.listing.sha256);
-  if (!verdict.ok) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: `${verdict.message}`,
-      cause: { code: "MARKET_DEFINITION_REJECTED", reason: verdict.reason },
-    });
-  }
   if (
     entry.version?.startsWith("h-") &&
-    appliedPackageVersion(verdict.definition) !== entry.version
+    appliedPackageVersion(definition) !== entry.version
   ) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -216,5 +252,5 @@ export async function resolveListedDefinition(entry: {
       cause: { code: "MARKET_DEFINITION_REJECTED", reason: "version_mismatch" },
     });
   }
-  return verdict.definition;
+  return definition;
 }

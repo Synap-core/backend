@@ -10,6 +10,7 @@
  * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
+import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
@@ -631,7 +632,8 @@ export async function applyPackagePostWorkspace(
         const r = await createCapabilityFromDefinition(
           definition as Parameters<typeof createCapabilityFromDefinition>[0],
           cap.params ?? {},
-          ctx
+          ctx,
+          cap.definition ? {} : { catalogSource: SYNAP_CATALOG }
         );
         // A governed write inside it that only FILED a proposal created
         // nothing yet: report it `proposed`, so a version stamp that requires
