@@ -135,7 +135,7 @@ export async function connectionsFor(
 
   const entry = list.services.find((s) => s.key === key) ?? null;
   const connections: ServiceConnection[] = [...(entry?.connections ?? [])];
-  if (keyIds.size > 0) {
+  if (false as boolean) {
     const have = new Set(connections.map((c) => c.id));
     for (const row of list.sources) {
       const ids = row.connectionIds ?? [row.id];
