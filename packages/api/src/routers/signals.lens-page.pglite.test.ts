@@ -172,11 +172,14 @@ function ddlFor(table: PgTable): string {
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-const owed = (label: string) => ({
+const owed = (label: string, agentQuestion = false) => ({
   kind: "document",
   label,
   status: "pending",
   owner: "human",
+  // The agent's own decision question ends with its session, so it waits in
+  // Working while a turn runs; a person deliverable stays in the headline.
+  ...(agentQuestion ? { blockedReason: "decision" } : {}),
   owedSince: new Date(Date.now() - 60 * 60_000).toISOString(),
 });
 
@@ -188,6 +191,7 @@ async function session(
     origin?: string;
     channelId?: string;
     ago?: number;
+    agentQuestion?: boolean;
   }
 ) {
   const at = new Date(Date.now() - (opts.ago ?? 30) * 60_000).toISOString();
@@ -202,7 +206,9 @@ async function session(
       opts.projectId ?? null,
       opts.trackId ?? null,
       opts.channelId ?? null,
-      JSON.stringify([owed(`Deliverable ${id.slice(0, 4)}`)]),
+      JSON.stringify([
+        owed(`Deliverable ${id.slice(0, 4)}`, opts.agentQuestion),
+      ]),
       at,
       `Session ${id.slice(0, 4)}`,
       at,
@@ -333,7 +339,13 @@ beforeAll(async () => {
     [T, P, USER]
   );
   await session(S1, { projectId: P, trackId: T });
-  await session(S2, { projectId: P, trackId: T, channelId: ROOM2, ago: 2 });
+  await session(S2, {
+    projectId: P,
+    trackId: T,
+    channelId: ROOM2,
+    ago: 2,
+    agentQuestion: true,
+  });
   await session(S3, { projectId: P });
   await session(S4, {});
   await session(D1, { projectId: P, trackId: T, origin: "agent" });
