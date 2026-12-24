@@ -453,8 +453,9 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
   });
 
   // A hosted agent's key never holds more than its computer's (the clip).
+  //  REPLACES the key's grants: name what the computer held before.
   const holdsHealth = (w: { macKey: string; mac: string }) =>
-    grant(w.macKey, w.mac, ["health.read"]);
+    grant(w.macKey, w.mac, ["entity.read", "entity.create", "health.read"]);
 
   const allow = (id: string, levels?: Record<string, string>) =>
     accessRouter
