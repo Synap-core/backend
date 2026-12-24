@@ -914,7 +914,6 @@ describe("the names a person takes", () => {
     const take = (userId: string) =>
       applyItemChoices({
         userId,
-        packageSlug: "brand-library",
         ids,
         spaces: [
           { workspaceId: WS_BRAND, packageSlug: "brand-library", items },

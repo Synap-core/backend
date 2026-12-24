@@ -58,6 +58,9 @@ vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
   readTemplateItems: async () => ({
     names: [],
     left: [],
+    moves: [],
+    removed: [],
+    doubles: [],
     settled: [],
     unread: null,
   }),
