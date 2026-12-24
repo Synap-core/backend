@@ -16,7 +16,11 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { ANOTHER_SPACE, ASKER_CANNOT_MOVE } from "./other-space-words.js";
+import {
+  ANOTHER_SPACE,
+  ASKER_CANNOT_MOVE,
+  THIS_SPACE,
+} from "./other-space-words.js";
 import {
   answerTemplateItems,
   applyTemplateNames,
@@ -899,11 +903,16 @@ export function assertShown(sent: {
   if (unseen.length > 0) throw choicesMoved(unseen.length);
 }
 
+const forAll = (m: TemplateItemMove): TemplateItemMove =>
+  m.stays
+    ? { ...m, fromSpaceName: THIS_SPACE }
+    : withoutItsSpace(m, ANOTHER_SPACE);
+
 /** The items in words any reader may have, whichever spaces they are in. */
 export const forAnyReader = (items: TemplateItems): TemplateItems => ({
   ...items,
   moves: items.moves.map((m) => ({
-    ...withoutItsSpace(m, ANOTHER_SPACE),
+    ...forAll(m),
     refused: m.refused && ASKER_CANNOT_MOVE,
   })),
   doubles: items.doubles.map((d) => ({ ...d, spaceName: ANOTHER_SPACE })),
@@ -935,7 +944,7 @@ export function itemsWaiting(
     // Asked with its move: alone, only once the move is answered. These lines
     // are kept on the space, for all its people: not the other space's words.
     moves: items.moves.map((m) => ({
-      ...withoutItsSpace(m, ANOTHER_SPACE),
+      ...forAll(m),
       own: seen.has(m.id) ? m.own : [],
     })),
     // One it no longer ships stays as it is: nothing waits on that.

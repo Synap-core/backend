@@ -82,6 +82,8 @@ export interface TemplateItemMove {
   fromTemplate: string;
   fromSpaceId: string;
   fromSpaceName: string;
+  /** It is already in this space: only its template changes. */
+  stays?: true;
   /** A playbook's fields the new template changes, and the person's it keeps. */
   updates: string[];
   keeps: string[];
@@ -288,6 +290,7 @@ export async function planItemMoves(
       fromTemplate: item.movedFrom,
       fromSpaceId: hit.space.id,
       fromSpaceName: hit.space.name,
+      ...(stays ? { stays } : {}),
       ...fields,
       refused: base.refused,
       brings: stays

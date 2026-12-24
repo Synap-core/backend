@@ -4,17 +4,21 @@
  * kept before that rule is said that way when it is read; the data stays.
  */
 export const ANOTHER_SPACE = "another space";
+/** An extension takes over an item of the very space it is on. */
+export const THIS_SPACE = "this space";
 /** Why an item cannot come, in a text others read. */
 export const ASKER_CANNOT_MOVE = "the person who asked cannot move it";
 
 const NAMES_ITS_SPACE =
-  /(?:comes here|cannot come) from (?!another space(?:[,:;.)]|$))/;
-const ELSEWHERE =
-  "An item of this template is in another space: see the update's page";
+  /(?:comes here|cannot come) from (?!(?:another|this) space(?:[,:;.)]|$))/;
+const ELSEWHERE = "An item now in this template waits: see the update's page";
 
 /** A kept line, or a kept reason that holds such lines. */
 export const keptLine = (text: string): string =>
   NAMES_ITS_SPACE.test(text) ? ELSEWHERE : text;
+
+const saidNeutrally = (from: unknown) =>
+  from === ANOTHER_SPACE || from === THIS_SPACE;
 
 type Bag = Record<string, unknown>;
 const isBag = (v: unknown): v is Bag =>
@@ -25,13 +29,12 @@ export function keptPreview<T>(preview: T): T {
   if (!isBag(preview) || !isBag(preview.changes)) return preview;
   const { itemsMoved, secondCopies } = preview.changes;
   const named = (list: unknown): list is Bag[] =>
-    Array.isArray(list) &&
-    list.some((i) => isBag(i) && i.from !== ANOTHER_SPACE);
+    Array.isArray(list) && list.some((i) => isBag(i) && !saidNeutrally(i.from));
   if (!named(itemsMoved) && !named(secondCopies)) return preview;
   const neutral = (list: unknown, more: (i: Bag) => Bag) =>
     Array.isArray(list)
       ? list.map((i) =>
-          isBag(i) && i.from !== ANOTHER_SPACE
+          isBag(i) && !saidNeutrally(i.from)
             ? { ...i, from: ANOTHER_SPACE, ...more(i) }
             : i
         )

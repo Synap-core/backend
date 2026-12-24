@@ -2752,6 +2752,25 @@ describe("an item that waits in a space the reader is not in", () => {
     expect(JSON.stringify(await saved())).toContain("Waits for your choice");
     noNames(await saved());
   });
+  it("an item already in this space is never said to come from another", async () => {
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Our copy','g','active','is-agent','{"marketSource":{"packageSlug":"away","key":"run-it"}}'::jsonb)`,
+      [randomUUID(), MINE, ANN]
+    );
+    const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+    const { forAnyReader, itemsWaiting } =
+      await import("../template-apply/template-items.js");
+    const move = forAnyReader(items).moves.find((m) => m.what === "playbook")!;
+    expect(move).toMatchObject({
+      from: "Our copy",
+      fromSpaceName: "this space",
+    });
+    const line = itemsWaiting(items).find((l) => l.includes("Our copy"))!;
+    expect(line).not.toContain("another space");
+    const { keptLine } = await import("../template-apply/other-space-words.js");
+    expect(keptLine(line)).toBe(line);
+  });
+
   it("the preview an agent's request keeps, whoever filed it", async () => {
     await seat(ANN);
     const { previewSpaceTemplateUpdate } =
@@ -2781,7 +2800,7 @@ describe("an item that waits in a space the reader is not in", () => {
       };
       const said = templateApplyWarning("crm", settings, []);
       noNames(said);
-      expect(said).toContain("another space");
+      expect(said).toContain("see the update's page");
       expect(settings.template.failures).toEqual([line]);
     }
     const inner = {

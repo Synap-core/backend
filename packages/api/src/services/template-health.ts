@@ -492,7 +492,8 @@ function failedApplySentence(slug: string | null): string {
 
 /**
  * The template state as a door serves it: the whole state object WITHOUT
- * `error` (the raw cause stays operator data — `templateInstallWire`).
+ * `error` (the raw cause stays operator data — `templateInstallWire`), its
+ * lines as several people may read them.
  */
 export function templateStateWire(state: TemplateState | null):
   | (Omit<TemplateState, "error" | "packs"> & {
@@ -502,7 +503,11 @@ export function templateStateWire(state: TemplateState | null):
   if (!state) return null;
   const { error: _rawCause, packs, ...wire } = state;
   void _rawCause;
-  return { ...wire, ...(packs ? { packs: packs.map(packWire) } : {}) };
+  return {
+    ...wire,
+    ...(wire.failures ? { failures: wire.failures.map(keptLine) } : {}),
+    ...(packs ? { packs: packs.map(packWire) } : {}),
+  };
 }
 
 /** The plain sentence a person reads for an overlay that is not `current`. */
