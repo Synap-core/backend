@@ -1858,10 +1858,12 @@ export async function reconcileWorkspaceFromDefinition(
       // One another space shares is only used where that was granted already.
       // Not recorded as given: it is still new here once a pod admin accepts.
       // One they removed here is theirs to answer, below.
+      // Nor one it gave up, or may have: that has its own question too.
       if (
-        resolution.leftOut ||
+        (resolution.leftOut && !whyLeft(kindKey)) ||
         resolution.promoted ||
         (!resolution.conflict &&
+          !resolution.leftOut &&
           !resolution.profile &&
           !staysHere &&
           !whyLeft(kindKey))
@@ -1878,8 +1880,13 @@ export async function reconcileWorkspaceFromDefinition(
       leave(
         kindKey,
         "access",
-        `"${profile.displayName ?? profile.slug}" can be used in this space`
+        `"${profile.displayName ?? profile.slug}" can be used in this space`,
+        undefined,
+        undefined,
+        `"${profile.displayName ?? profile.slug}" can be used in one more space`
       );
+      const was = whyLeft(kindKey);
+      if (was) report.items.left[kindKey]!.was = was;
       (report.profiles.leftOut ??= []).push({
         slug: profile.slug,
         name: profile.displayName ?? profile.slug,

@@ -15,7 +15,10 @@ import {
   type TemplateItemLeft,
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
-import type { TemplateItems } from "../template-apply/template-items.js";
+import type {
+  LeftItem,
+  TemplateItems,
+} from "../template-apply/template-items.js";
 
 export interface AdminAsk extends PackageUpdateItemChoice {
   /** The id of the change itself, which holds the space's: never sent. */
@@ -30,11 +33,25 @@ const NOTE: Partial<Record<TemplateItemLeft, string>> = {
 /** Also for a reason not said here: nobody knows it was left alone. */
 const NOT_KNOWN = "New, or removed in a space you cannot see";
 
-/** Nobody touched these: the single yes takes them. Any other is asked. */
-const UNTOUCHED: ReadonlySet<string> = new Set<TemplateItemLeft>([
-  "waits",
-  "access",
-]);
+/**
+ * Nobody touched these: the single yes takes them. Any other is asked, and so
+ * is the use of a type this space gave up, or may have.
+ */
+const untouched = (l: LeftItem): boolean =>
+  l.why === "waits" || (l.why === "access" && !l.was);
+
+/** What a yes does to the other spaces, as the person reads it on the line. */
+export function elsewhere(
+  l: Pick<LeftItem, "key" | "why" | "shared">
+): string[] {
+  // The use of a type, or a record of this space: no other one changes.
+  if (!l.shared || l.why === "access" || l.key.startsWith("seed:")) return [];
+  return [
+    l.key.startsWith("kind:")
+      ? "Every space can use it then"
+      : "Also changes it in the other spaces that use it",
+  ];
+}
 
 type Shared = Pick<TemplateItems, "names" | "left" | "reach">;
 
@@ -43,7 +60,7 @@ export const takenByYes = (shared: Shared): string[] => [
   ...shared.names
     .filter((n) => n.outcome === "offered" && n.suggested)
     .map((n) => n.id),
-  ...shared.left.filter((l) => UNTOUCHED.has(l.why)).map((l) => l.id),
+  ...shared.left.filter(untouched).map((l) => l.id),
 ];
 
 /**
@@ -86,13 +103,20 @@ export async function adminAsks(
         )
       ),
     ...shared.left
-      .filter((l) => !UNTOUCHED.has(l.why))
+      .filter((l) => !untouched(l))
       .map((l) =>
         ask(
           l.id,
           [l.says, l.answer],
           l.plain ?? l.label,
-          NOTE[l.why] ?? NOT_KNOWN
+          [
+            l.why === "access"
+              ? l.was === "removed"
+                ? "Given up in a space you cannot see"
+                : "New, or given up in a space you cannot see"
+              : (NOTE[l.why] ?? NOT_KNOWN),
+            ...elsewhere(l),
+          ].join(". ")
         )
       ),
     ...shared.reach.map((r) =>

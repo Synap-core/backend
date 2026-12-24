@@ -156,7 +156,7 @@ import {
   ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
-import { listPackageUpdates } from "./plan.js";
+import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { syncSpaceUpdateNotices } from "./space-update-notices.js";
 import { listSpacePackages } from "./standing.js";
 
@@ -1128,6 +1128,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     terms?: string;
     must?: boolean;
     seed?: string;
+    lead?: boolean;
     about: string;
   };
   const release = async (version: string, says: Says) => {
@@ -1161,6 +1162,16 @@ describe("in the admin's half, what somebody of the space touched has its own bo
               : []),
           ],
         },
+        ...(says.lead
+          ? [
+              {
+                slug: "lead",
+                displayName: "Lead",
+                scope: "shared",
+                properties: [],
+              },
+            ]
+          : []),
       ],
       ...(says.seed
         ? { suggestedEntities: [{ ...SEED, properties: { note: says.seed } }] }
@@ -1242,12 +1253,53 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     );
   });
 
+  const ELSEWHERE = "Also changes it in the other spaces that use it";
+  /** A type of another space, which this one may not use now. */
+  const lead = async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'lead','Lead','shared',$2,'kind','pod',true,'{}'::jsonb)`,
+      [randomUUID(), THEIRS]
+    );
+  };
+  const usesLead = async () =>
+    (
+      await q<{ slug: string }>(
+        `select p.slug from space_access a join profiles p on p.id = a.object_id where p.slug = 'lead' and a.workspace_id = $1`,
+        [MINE]
+      )
+    ).map((x) => x.slug);
   const TOUCHED = {
+    "a shared type the space gave up": {
+      says: { lead: true },
+      later: null,
+      label: '"Lead" can be used in one more space',
+      note: "Given up in a space you cannot see",
+      touch: async () => {
+        await lead();
+        await setRecord({ [templateItemKey.kind("lead")]: "" });
+      },
+      here: usesLead,
+      left: [],
+      taken: ["lead"],
+    },
+    "a shared type, new or given up": {
+      says: { lead: true },
+      later: null,
+      label: '"Lead" can be used in one more space',
+      note: "New, or given up in a space you cannot see",
+      touch: async () => {
+        await lead();
+        await setRecord({}, [templateItemKey.kind("lead")]);
+      },
+      here: usesLead,
+      left: [],
+      taken: ["lead"],
+    },
     "an edited label": {
       says: { label: "Sketch" },
       later: { label: "Outline" },
       label: 'State "Sketch" (Offer)',
-      note: "Changed in a space you cannot see",
+      note: `Changed in a space you cannot see. ${ELSEWHERE}`,
       touch: async () => {
         await setRecord({});
         await q(
@@ -1270,7 +1322,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       // The same words, another field.
       later: { terms: "Terms", must: true },
       label: 'Field "Terms" (Offer)',
-      note: "Removed in a space you cannot see",
+      note: `Removed in a space you cannot see. ${ELSEWHERE}`,
       touch: () => setRecord({ [templateItemKey.field("offer", "terms")]: "" }),
       here: async () =>
         (
@@ -1414,6 +1466,52 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await offered()).toBe(false);
       await release("h-3", { ...t.says, about: "Two" });
       expect(await part()).not.toHaveProperty("choices");
+    });
+  });
+
+  it("a shared type the space never had is a line: the single yes takes it", async () => {
+    await lead();
+    await setRecord({});
+    await release("h-2", { lead: true, about: "One" });
+    const waits = (await part())!;
+    expect(waits.lines).toContain('Kind "Lead", which every space can use');
+    expect(waits).not.toHaveProperty("choices");
+    await own("h-2");
+    await say([]);
+    expect(await usesLead()).toEqual(["lead"]);
+  });
+
+  it("who is owner and admin reads on each line of the whole space what a yes changes elsewhere", async () => {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [randomUUID(), POD, ANN]
+    );
+    await TOUCHED["an edited label"].touch();
+    await lead();
+    await setRecord({
+      [templateItemKey.field("offer", "terms")]: "",
+      [templateItemKey.field("deal", "budget")]: "",
+      [templateItemKey.kind("lead")]: "",
+    });
+    await release("h-2", {
+      label: "Sketch",
+      terms: "Terms",
+      lead: true,
+      about: "One",
+    });
+    const { spaces } = await getPackageUpdatePlan("crm", { userId: ANN });
+    const read = Object.fromEntries(
+      spaces!
+        .find((s) => s.workspaceId === MINE)!
+        .choices!.map((c) => [c.label, c.note])
+    );
+    expect(read).toEqual({
+      'State "Private words" (Offer) becomes "Sketch"': `You changed it: tick it to replace yours with the template's. ${ELSEWHERE}`,
+      'Field "Terms" (Offer)': `Removed here: tick it to bring it back. ${ELSEWHERE}`,
+      // Theirs alone, though the type is every space's.
+      'Field "Budget" (Deal)': "Removed here: tick it to bring it back",
+      '"Lead" can be used in this space':
+        "Given up here: tick it to use it again",
     });
   });
 

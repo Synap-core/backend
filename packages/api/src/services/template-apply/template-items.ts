@@ -60,6 +60,7 @@ import {
 } from "../package-updates/skill-reach.js";
 import {
   adminAsks,
+  elsewhere,
   takenByYes,
   type AdminAsk,
 } from "../package-updates/admin-asks.js";
@@ -104,6 +105,7 @@ export interface LeftItem {
   /** See `TemplateItemsSeen.left`. */
   says?: string;
   plain?: string;
+  was?: "removed" | "unsure";
   /** A yes changes what other spaces read too, or may. */
   shared?: true;
   /** What a tick does, when the reason alone would say it wrong. */
@@ -198,7 +200,7 @@ async function readLeftItems(
     } else here[key] = "";
   return {
     left: Object.entries(items.left).map(
-      ([key, { why, label, now, answer, shared, says, plain }]) => ({
+      ([key, { why, label, now, answer, shared, says, plain, was }]) => ({
         id: idOf(key),
         key,
         why,
@@ -210,6 +212,7 @@ async function readLeftItems(
         ...(shared ? { shared } : {}),
         ...(says ? { says } : {}),
         ...(plain ? { plain } : {}),
+        ...(was ? { was } : {}),
         ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
       })
     ),
@@ -630,7 +633,13 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
       id: l.id,
       label: l.label,
       suggested: false,
-      note: l.note ?? LEFT_NOTE[l.why],
+      ...noteOf([
+        l.note ??
+          (l.why === "access" && l.was === "removed"
+            ? "Given up here: tick it to use it again"
+            : LEFT_NOTE[l.why]),
+        ...elsewhere(l),
+      ]),
     })),
     ...items.reach.map(skillReachChoice),
     ...items.moves
