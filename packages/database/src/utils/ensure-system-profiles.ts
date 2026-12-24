@@ -590,7 +590,7 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       // asks the person to accept it.
       // No migration came with it: a pod without a record of its fields cannot prove it
       // never had it, so it stays away there (added by hand on a pod that wants it).
-      { slug: "realisedBy", required: false, displayOrder: 23, since: 1 },
+      { slug: "realisedBy", required: false, displayOrder: 23 },
     ],
   },
   // Question — what the user is investigating.
