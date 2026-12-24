@@ -362,7 +362,7 @@ async function sayCloses(
     const posted = await roomLine(
       session,
       line,
-      `ask-closed:${session.id}:${keys[i] ?? ""}:${slot.owedSince ?? ""}`
+      `ask-closed:${session.id}:${keys[i] ?? ""}:${Date.now()}`
     );
     if (posted === null) throw new Error("ask close line not posted");
   }
