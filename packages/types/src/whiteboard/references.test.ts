@@ -56,7 +56,11 @@ const BOARD = {
     ...at,
     id: "shape:inline",
     type: "cell",
-    props: { cellKey: "stat-card", cellProps: '{"metric":"m"}', title: "COPY" },
+    props: {
+      cellKey: "document",
+      cellProps: '{"documentId":"d1"}',
+      title: "COPY",
+    },
   },
   "shape:slide": {
     ...at,
@@ -114,7 +118,7 @@ describe("a board as references", () => {
       JSON.stringify({ sourceDocumentId: PAGE })
     );
     // No instance to read them from: the settings are the board's own.
-    expect(out["shape:inline"].props.cellProps).toBe('{"metric":"m"}');
+    expect(out["shape:inline"].props.cellProps).toBe('{"documentId":"d1"}');
     expect(out["shape:slide"].props.title).toBe("Slide 3");
   });
 
@@ -145,6 +149,40 @@ describe("a board as references", () => {
   it("leaves everything a person wrote, record for record", () => {
     expect(boardReferences(WRITTEN)).toEqual(WRITTEN);
   });
+
+  it.each([
+    ["", "a page with an empty title"],
+    [undefined, "a page with no title"],
+    ["Offer", "a page of another name"],
+  ])("keeps a slide's typed title over a page titled %j", (pageTitle) => {
+    const { "shape:slide": slide, "shape:slide-page": page } = BOARD;
+    const props = { ...slide.props, title: "Typed by a person" };
+    const board = {
+      slide: { ...slide, props },
+      page: {
+        ...page,
+        parentId: "slide",
+        props: { ...page.props, title: pageTitle },
+      },
+    };
+    const once = boardReferences(board);
+    expect(once.slide.props.title).toBe("Typed by a person");
+    // And again: its page keeps no title once saved.
+    expect(boardReferences(once).slide.props.title).toBe("Typed by a person");
+  });
+
+  it.each([
+    ["iframe-embed", '{"url":"https://example.com/a"}'],
+    ["html-embed", '{"html":"<p>Hi</p>"}'],
+    ["stat-card", '{"metric":"m"}'],
+  ])(
+    "keeps the title of a %s with no cell of its own",
+    (cellKey, cellProps) => {
+      const props = { cellInstanceId: "", cellKey, cellProps, title: "Typed" };
+      const cell = { ...at, type: "cell", props };
+      expect(boardRecordReference(cell)).toEqual(cell);
+    }
+  );
 
   it("changes nothing it was given, and is the same twice", () => {
     const before = JSON.stringify(BOARD);

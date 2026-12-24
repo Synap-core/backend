@@ -5,13 +5,16 @@
  *
  *   entityCard  title, properties, status, updatedAt, brandMeta go;
  *   view        title, viewType go; a board's card (boardCard) the same;
- *   cell        title goes; with an instance, its settings too (its page's id
- *               stays, and a web page's address);
- *   artboard    a slide still named after its page takes its default name.
+ *   cell        with an instance, title and settings go (its page's id stays,
+ *               and a web page's address); with none, the title goes only when
+ *               the settings name a record;
+ *   artboard    a slide holding the very name its page still stores takes its
+ *               default name.
  *
- * What a person wrote stays: a sticky, a text, a label, a section, an
- * artboard's own title, and a card not created yet (`pending-…`), whose title
- * is being typed. synap-app holds the same rule for what it writes
+ * What a person wrote, or may have written, stays: a sticky, a text, a label, a
+ * section, an artboard's title nothing proves to be a copy, and a card not
+ * created yet (`pending-…`), whose title is being typed. A save stores this:
+ * what goes here is lost. synap-app holds the same rule for what it writes
  * (`whiteboard/shapes/board-reference.ts`).
  */
 import {
@@ -26,12 +29,8 @@ const isRec = (v: unknown): v is Rec =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/**
- * What a cell shape carries beside its instance: its page's id, when it has
- * one, and where a web page is (an http(s) address names nothing in the pod,
- * and an app that reads no cell opens it from here).
- */
-export function cellReference(cellProps: unknown, cellKey: unknown): string {
+/** A cell's settings, stored as JSON text (an old one as an object). */
+function settingsOf(cellProps: unknown): Rec {
   let given = cellProps;
   if (typeof given === "string") {
     try {
@@ -40,7 +39,22 @@ export function cellReference(cellProps: unknown, cellKey: unknown): string {
       given = null;
     }
   }
-  const { sourceDocumentId: id, url } = isRec(given) ? given : {};
+  return isRec(given) ? given : {};
+}
+
+/** Whether a cell's settings name a record (`documentId`, `viewId`, …): its title is that record's. */
+const namesRecord = (cellProps: unknown): boolean =>
+  Object.entries(settingsOf(cellProps)).some(
+    ([key, v]) => /Id$/.test(key) && typeof v === "string" && v !== ""
+  );
+
+/**
+ * What a cell shape carries beside its instance: its page's id, when it has
+ * one, and where a web page is (an http(s) address names nothing in the pod,
+ * and an app that reads no cell opens it from here).
+ */
+export function cellReference(cellProps: unknown, cellKey: unknown): string {
+  const { sourceDocumentId: id, url } = settingsOf(cellProps);
   return JSON.stringify({
     ...(typeof id === "string" && UUID.test(id)
       ? { sourceDocumentId: id }
@@ -76,6 +90,8 @@ export function boardRecordReference<T>(record: T): T {
       props: without(props, ["title", "viewType", "brandMeta"]),
     } as T;
   if (record.type === BOARD_SHAPE_TYPES.cell) {
+    // A cell with no instance and no record has no other home for its title.
+    if (!props.cellInstanceId && !namesRecord(props.cellProps)) return record;
     const rest = without(props, ["title"]);
     if (rest.cellInstanceId)
       rest.cellProps = cellReference(rest.cellProps, rest.cellKey);
@@ -84,7 +100,10 @@ export function boardRecordReference<T>(record: T): T {
   return record;
 }
 
-/** A slide placed under its page's name, or its deck's (its page then has none). */
+/**
+ * A slide holding the very name its page still stores. A page that stores none
+ * proves nothing: the slide's title may be a person's.
+ */
 function namedAfterItsPage(artboard: Rec, children: readonly Rec[]): boolean {
   const title = isRec(artboard.props) ? artboard.props.title : undefined;
   if (typeof title !== "string" || !title) return false;
@@ -94,7 +113,7 @@ function namedAfterItsPage(artboard: Rec, children: readonly Rec[]): boolean {
       isRec(props) &&
       props.cellKey === HTML_CELL_KEY &&
       !!props.cellInstanceId &&
-      (props.title === "" || props.title === title)
+      props.title === title
   );
 }
 

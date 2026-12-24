@@ -220,6 +220,33 @@ describe("a live board holds references only", () => {
     expect(Y.encodeStateVector(room.doc)).toEqual(Y.encodeStateVector(app));
   });
 
+  it("an old slide's typed title survives opening, saving and opening again", async () => {
+    const slide = {
+      typeName: "shape",
+      id: "shape:slide",
+      type: "artboard",
+      props: { presetId: "slide-16-9", pageIndex: 3, title: "My own title" },
+    };
+    const page = {
+      typeName: "shape",
+      id: "shape:page",
+      type: "cell",
+      parentId: "shape:slide",
+      props: { cellInstanceId: "c1", cellKey: "html-embed", title: "" },
+    };
+    const stored = (store: unknown) => Buffer.from(JSON.stringify({ store }));
+    mocks.download.mockResolvedValue(
+      stored({ [slide.id]: slide, [page.id]: page })
+    );
+    const first = await openRoom();
+    await first.s.persistence.writeState(ROOM, first.doc);
+    const saved = JSON.parse(String(mocks.upload.mock.calls[0]![1])).store;
+    expect(saved[slide.id]).toEqual(slide);
+    mocks.download.mockResolvedValue(stored(saved));
+    const again = await openRoom();
+    expect(again.doc.getMap(MAP).get(slide.id)).toEqual(slide);
+  });
+
   it("every record is saved, as a reference", async () => {
     const room = await openRoom();
     room.update(Y.encodeStateAsUpdate(browser(card("b", "COPY b"))));
