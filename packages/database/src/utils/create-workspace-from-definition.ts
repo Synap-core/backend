@@ -37,7 +37,10 @@ import {
   withLifecycleOptions,
   LifecycleDeclarationError,
 } from "../services/lifecycle/declare-lifecycle.js";
-import { buildStoredConstraints } from "./property-enum.js";
+import {
+  buildStoredConstraints,
+  readStoredEnumOptions,
+} from "./property-enum.js";
 import type { PropertyValueType } from "../schema/property-defs.js";
 import { asPropertyInputType } from "../schema/property-defs.js";
 import { PropertyDefRepository } from "../repositories/property-def-repository.js";
@@ -47,6 +50,7 @@ import { views } from "../schema/views.js";
 import { entities, onboardingSeedSystemData } from "../schema/entities.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 import { RelationRepository } from "../repositories/relation-repository.js";
+import { startOfNewPath } from "../services/lifecycle/start-of-new-path.js";
 import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
 import { withRequiredLinkMark } from "./required-link-mark.js";
 import { RelationDefRepository } from "../repositories/relation-def-repository.js";
@@ -433,6 +437,8 @@ export interface CreateFromDefinitionResult {
   profileIds: string[];
   viewIds: string[];
   entityIds: string[];
+  /** What the build left out, and why, one line each. */
+  notAdded?: string[];
   /**
    * The template version this create materialized — NOT written. Layer 1 alone
    * never earns the stamp: the caller runs layer 2 and hands this to the ONE
@@ -992,6 +998,8 @@ export async function createWorkspaceFromDefinition(
     isResume ? "Workspace restored" : "Workspace created"
   );
 
+  /** What the build leaves out, said in the reply. */
+  const notAdded: string[] = [];
   /**
    * Mark the workspace as failed in settings (for inspection / retry),
    * then throw a step-labeled error.
@@ -1446,7 +1454,39 @@ export async function createWorkspaceFromDefinition(
       // the overlay path (deferred, C9). Its existing property def was not
       // converged here, so a refusal on a reused profile is logged, never fatal:
       // the next reconcile converges the options and declares it.
-      if (profile.lifecycle) {
+      // Where new ones start: a birth writes it, since a start only asks. A
+      // field a reused type has takes its own along as it becomes the path.
+      let starts: ReturnType<typeof startOfNewPath> = {
+        start: profile.lifecycle?.initialStatus,
+      };
+      if (profile.lifecycle && profileIsReused) {
+        const { property } = profile.lifecycle;
+        const links = await profilePropRepo.getByProfile(created!.id);
+        const defs = await propDefRepo.getManyByIds(
+          links.map((l) => l.propertyDefId),
+          workspaceId
+        );
+        const field = links.find(
+          (l) => defs.get(l.propertyDefId)?.slug === property
+        );
+        const constraints = field && defs.get(field.propertyDefId)?.constraints;
+        if (field && !links.some((l) => l.isLifecycle))
+          starts = startOfNewPath({
+            type: profile.displayName,
+            own:
+              field.defaultValue ??
+              (constraints as { defaultValue?: unknown } | null)?.defaultValue,
+            says: profile.lifecycle.initialStatus,
+            // As stored: this door does not add the template's to the field.
+            states:
+              readStoredEnumOptions({
+                constraints: constraints as Record<string, unknown> | null,
+              }) ?? [],
+          });
+      }
+      if (starts.blocked) {
+        notAdded.push(starts.blocked);
+      } else if (profile.lifecycle) {
         const declared = await declareLifecycle(dbConn, {
           profileId: created!.id,
           propertySlug: profile.lifecycle.property,
@@ -1464,25 +1504,14 @@ export async function createWorkspaceFromDefinition(
             new LifecycleDeclarationError(declared.reason)
           );
         } else if (
-          // Where new ones start: a birth writes it, since a start only asks.
-          // A path a reused type already had keeps its own, cleared or not.
-          profile.lifecycle.initialStatus &&
+          // A path a reused type already had keeps its start, cleared or not.
+          starts.start &&
           (declared.status === "declared" ||
             (declared.status === "unchanged" && !profileIsReused))
         ) {
-          const own = profileIsReused
-            ? (
-                (await propDefRepo.getManyByIds([declared.propertyDefId])).get(
-                  declared.propertyDefId
-                )?.constraints as { defaultValue?: unknown } | null | undefined
-              )?.defaultValue
-            : undefined;
           const initial = await setLifecycleInitialStatus(dbConn, {
             propertyDefId: declared.propertyDefId,
-            initialStatus:
-              typeof own === "string" && own
-                ? own
-                : profile.lifecycle.initialStatus,
+            initialStatus: starts.start,
             onlyWhenUnset: true,
           });
           if (initial.status === "refused")
@@ -2352,6 +2381,7 @@ export async function createWorkspaceFromDefinition(
     profileIds,
     viewIds,
     entityIds,
+    ...(notAdded.length > 0 ? { notAdded } : {}),
     ...(packageVersion ? { pendingVersionStamp: packageVersion } : {}),
     ...(startPage !== undefined ? { startPage } : {}),
   };
