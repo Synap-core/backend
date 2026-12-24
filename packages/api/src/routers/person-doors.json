@@ -34,6 +34,7 @@
     "connectors.migrateNangoToVault",
     "connectors.saveEnrichmentKeys",
     "connectors.setIntakeRules",
+    "connectors.setLandingSpace",
     "connectors.syncToImport",
     "content.createFromFile",
     "content.createFromText",

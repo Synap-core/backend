@@ -184,6 +184,17 @@ describe("the space chosen for a declared kind (`intake.space`)", () => {
     ).toEqual({ exclude: [] });
   });
 
+  it("clearing it keeps the rules", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    await setKindIntake(key(toolId, conn), PROMOS as never);
+    await setKindLandingSpace(key(toolId, conn), SPACE);
+    await setKindLandingSpace(key(toolId, conn), null);
+    expect(
+      (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
+    ).toEqual(PROMOS);
+  });
+
   it("editing the rules never drops it", async () => {
     const toolId = await tool(CONFIG);
     const conn = await connection();
