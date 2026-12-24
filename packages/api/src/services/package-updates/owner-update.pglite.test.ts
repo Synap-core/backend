@@ -500,7 +500,7 @@ describe("the owner of a space accepts its update", () => {
     }
   );
 
-  it("the look of a shared kind, and whose name it holds, are left as they are", async () => {
+  it("the look of a shared kind, its new field, and whose name it holds, are left as they are", async () => {
     await q(
       `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'{}'::jsonb)`,
       [randomUUID(), MINE]
@@ -517,14 +517,16 @@ describe("the owner of a space accepts its update", () => {
           slug: "offer",
           displayName: "Offer",
           scope: "shared",
-          properties: [],
+          // Made in this space, read by every other: its new field is this
+          // space's until a pod admin says otherwise.
+          properties: [{ slug: "terms", label: "Terms", valueType: "string" }],
         },
       ],
     });
     const before = await everySpaces();
     await accept();
     expect(await everySpaces()).toEqual(before);
-    expect((await mine()).fields).toEqual(["budget"]);
+    expect((await mine()).fields).toEqual(["budget", "terms"]);
   });
 
   it("their notice is settled, even while a part waits for a pod admin", async () => {
