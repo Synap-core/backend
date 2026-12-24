@@ -93,7 +93,7 @@ export interface InboundWebhookSource {
   lastTriggeredAt: Date | null;
   /**
    * The service the source belongs to (`github`): its deliveries are typed by
-   * that service's package map and recorded as facts in the space (0576).
+   * that service's package map and recorded as facts in the space (0577).
    * Null = a plain source.
    */
   service: InboundSourceService | null;

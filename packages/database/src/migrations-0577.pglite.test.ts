@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0576: an inbound source can belong
+ * REAL-POSTGRES (PGlite) test for migration 0577: an inbound source can belong
  * to a service (`webhook_subscriptions.service`) and a delivery keeps what it
  * became (`inbound_deliveries.arrival`). Additive and idempotent; a fresh
  * install gets both from the baseline; the coherence list names both.
@@ -19,7 +19,7 @@ import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (file: string) =>
   readFileSync(resolve(HERE, "../migrations", file), "utf8");
-const M0576 = read("0576_inbound_source_service.sql");
+const M0577 = read("0577_inbound_source_service.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 /** The two tables as 0575 left them: today's columns, minus the new two. */
@@ -39,14 +39,14 @@ const columns = async (pg: PGlite, table: string) =>
     )
   ).rows.map((r) => r.column_name);
 
-describe("migration 0576: inbound source service and delivery arrival", () => {
+describe("migration 0577: inbound source service and delivery arrival", () => {
   it("adds both columns, and a second run changes nothing", async () => {
     const pg = new PGlite();
     await pg.exec(BEFORE);
     expect(await columns(pg, "webhook_subscriptions")).not.toContain("service");
     expect(await columns(pg, "inbound_deliveries")).not.toContain("arrival");
-    await pg.exec(M0576);
-    await pg.exec(M0576);
+    await pg.exec(M0577);
+    await pg.exec(M0577);
     expect(await columns(pg, "webhook_subscriptions")).toContain("service");
     expect(await columns(pg, "inbound_deliveries")).toContain("arrival");
   });

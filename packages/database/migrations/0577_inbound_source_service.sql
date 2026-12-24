@@ -1,4 +1,4 @@
--- Migration: 0576_inbound_source_service.sql
+-- Migration: 0577_inbound_source_service.sql
 --
 -- GitHub events go straight to the pod (founder, 24 Dec 2026, Sources v3 lane
 -- B): an inbound webhook source can BELONG to a service. `service = 'github'`

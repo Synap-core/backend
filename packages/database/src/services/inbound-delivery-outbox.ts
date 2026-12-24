@@ -169,7 +169,7 @@ export async function settleInboundDelivery(
     delivered: string[];
     complete: boolean;
     error?: string | null;
-    /** What a service's typed act made of it (0576); kept across a retry. */
+    /** What a service's typed act made of it (0577); kept across a retry. */
     arrival?: InboundArrival | null;
   }
 ): Promise<void> {

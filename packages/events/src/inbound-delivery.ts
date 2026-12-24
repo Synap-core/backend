@@ -77,7 +77,7 @@ export function registerInboundSourceHandler(
 
 /**
  * What a SERVICE does with a delivery of an inbound source that belongs to it
- * (`webhook_subscriptions.service`, 0576), beside the automation fan-out: it
+ * (`webhook_subscriptions.service`, 0577), beside the automation fan-out: it
  * returns what the delivery became (`null` = the source belongs to no service,
  * nothing typed). The arrival is kept on the row. A throw, or a `failed`
  * arrival with `retry`, leaves the row owed (the fan-out is not repeated: its

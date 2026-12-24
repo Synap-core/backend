@@ -26,7 +26,7 @@ import { sql } from "drizzle-orm";
 import { webhookSubscriptions } from "./webhook_subscriptions.js";
 
 /**
- * What a delivery of a source that belongs to a service BECAME (0576): the
+ * What a delivery of a source that belongs to a service BECAME (0577): the
  * typed arrival a page lists. `fact` = the typed fact recorded (type, subject,
  * a link to the thing); `not_used` = the service's map does not cover the
  * event, kept as received ("not used yet"); `failed` = the act could not be
@@ -71,7 +71,7 @@ export const inboundDeliveries = pgTable(
     event: text("event"),
     /** The body: parsed JSON, or the raw text when it is not JSON. */
     payload: jsonb("payload").notNull(),
-    /** What it became, for a source that belongs to a service (0576). */
+    /** What it became, for a source that belongs to a service (0577). */
     arrival: jsonb("arrival").$type<InboundArrival>(),
     /** Reactors already delivered, so a retry never re-sends one. */
     delivered: text("delivered").array().notNull().default([]),

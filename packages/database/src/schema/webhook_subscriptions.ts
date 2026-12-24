@@ -11,7 +11,7 @@ import { events } from "./events.js";
 import { workspaces } from "./workspaces.js";
 import { apiKeys } from "./api-keys.js";
 
-/** The services an inbound source can belong to (0576). */
+/** The services an inbound source can belong to (0577). */
 export const INBOUND_SOURCE_SERVICES = ["github"] as const;
 export type InboundSourceService = (typeof INBOUND_SOURCE_SERVICES)[number];
 
@@ -65,7 +65,7 @@ export const webhookSubscriptions = pgTable("webhook_subscriptions", {
    */
   secretRef: text("secret_ref"),
   /**
-   * The service an INBOUND source belongs to (0576): `github` = its
+   * The service an INBOUND source belongs to (0577): `github` = its
    * deliveries are typed by the map the GitHub package declares, as facts in
    * the source's space (`services/github/github-webhook-delivery.ts`). NULL =
    * a plain source (its deliveries only fire automations). Set only by the

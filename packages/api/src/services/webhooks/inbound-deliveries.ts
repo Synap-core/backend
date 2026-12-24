@@ -93,7 +93,7 @@ export interface InboundDeliveryItem {
   attempts: number;
   lastError: string | null;
   /**
-   * What it became, for a source that belongs to a service (0576): a typed
+   * What it became, for a source that belongs to a service (0577): a typed
    * fact (type, subject, link), "not used yet", or a failure. Null = a plain
    * source, or the act has not run.
    */

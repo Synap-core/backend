@@ -44,7 +44,7 @@ export interface InboundWebhookSourceRow {
   active: boolean;
   createdAt: Date;
   lastTriggeredAt: Date | null;
-  /** The service the source belongs to (0576), or null. */
+  /** The service the source belongs to (0577), or null. */
   service: "github" | null;
 }
 

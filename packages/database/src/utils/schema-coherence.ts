@@ -2612,18 +2612,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "source",
     addedBy: "0500_inbound_deliveries_source.sql",
   },
-  // A source that belongs to a service, and what its delivery became (0576).
+  // A source that belongs to a service, and what its delivery became (0577).
   // Absence means the inbound door's source read selects a missing column
   // (every inbound webhook answers 500) and the typed act cannot record.
   {
     table: "webhook_subscriptions",
     column: "service",
-    addedBy: "0576_inbound_source_service.sql",
+    addedBy: "0577_inbound_source_service.sql",
   },
   {
     table: "inbound_deliveries",
     column: "arrival",
-    addedBy: "0576_inbound_source_service.sql",
+    addedBy: "0577_inbound_source_service.sql",
   },
   {
     table: "observation_keys",
