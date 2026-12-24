@@ -355,7 +355,7 @@ describe("the list never invites when a store could not be read", () => {
   );
   it("an empty list with an unreadable store is the failed state with Try again", () => {
     const failed = src.indexOf("cards.length === 0 && unavailable.length > 0");
-    const invite = src.indexOf("<Invitation />");
+    const invite = src.indexOf("<Invitation whose={whose} />");
     expect(failed).toBeGreaterThan(-1);
     expect(failed).toBeLessThan(invite);
   });

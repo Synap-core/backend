@@ -9,8 +9,11 @@ import {
   serviceCrumbOf,
   serviceKeyOfConnection,
 } from "./service-page-model";
+import { objectPage } from "../../../_lib/object/content/markdown-model";
 import { SERVICE_PAGE_CATALOGS } from "./service-page-copy";
 import type { ConnectionInput, ServiceInput } from "./source-list-model";
+
+const TOOL_ID = "7d1e3a52-4b6c-4f0a-9c2d-8e5f1a3b6c70";
 
 const conn = (over: Partial<ConnectionInput>): ConnectionInput => ({
   id: "c1",
@@ -128,7 +131,7 @@ describe("the service page lists each connection with its kind and its own door"
         ...google,
         connections: [
           conn({
-            id: "t1",
+            id: TOOL_ID,
             store: "tool_webhook",
             kind: "webhook",
             href: null,
@@ -137,7 +140,8 @@ describe("the service page lists each connection with its kind and its own door"
       },
       { isAdmin: false, mineIds: new Set() }
     );
-    expect(row!.href).toBe("/open/tool/t1");
+    expect(row!.href).not.toBeNull();
+    expect(row!.href).toBe(objectPage("tool", TOOL_ID));
   });
 });
 
