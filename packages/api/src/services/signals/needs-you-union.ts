@@ -867,13 +867,15 @@ function isCard(signal: Signal): signal is NeedsYouCard<Signal> {
 function doorTo(
   door: NeedsYouDoor,
   label: string,
-  secondary?: NeedsYouDoor
+  secondary?: NeedsYouDoor,
+  ref?: string
 ): NeedsYouAction {
   return {
     kind: "door",
     door,
     label,
     ...(secondary ? { secondary: [secondary] } : {}),
+    ...(ref ? { ref } : {}),
   };
 }
 
@@ -934,6 +936,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
   "system.capability_update_available": { door: "capabilities:updates" },
+  "space.update_waiting": { door: "capabilities:updates" },
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
     status: "An invite is its own `space-invite` row, read from the table.",
@@ -1050,14 +1053,15 @@ function owedSlotAction(signal: Signal, now: Date): NeedsYouAction {
  */
 function notRunningAction(
   code: ReturnType<typeof heldCannotRunCode>,
-  blockFix: { door: NeedsYouDoor; label: string } | undefined
+  blockFix: { door: NeedsYouDoor; label: string; ref?: string } | undefined
 ): NeedsYouAction {
   const fix = (code && blockOfCannotRun(code, "run_refused")?.fix) || blockFix;
   if (!fix) return doorTo("session:hand-off", HAND_OFF_LABEL, "session:cancel");
   return doorTo(
     fix.door,
     fix.label,
-    fix.door === "session:hand-off" ? "session:cancel" : "session:hand-off"
+    fix.door === "session:hand-off" ? "session:cancel" : "session:hand-off",
+    fix.ref
   );
 }
 
@@ -2062,7 +2066,7 @@ export interface PermissionSessionSignalInput {
     /** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
     cannotRun?: string;
     /** The fix of its newest open block that has one (`readOpenBlocks`). */
-    blockFix?: { door: NeedsYouDoor; label: string };
+    blockFix?: { door: NeedsYouDoor; label: string; ref?: string };
     /** The plain sentence of its newest open block (`blockLine`). */
     blockWhy?: string;
     /** The last line an agent wrote in its room, when nothing else says why. */
@@ -2418,6 +2422,8 @@ function accessRequestSignal(args: {
   now: Date;
   /** What approving it does (default `connect`; a key request CREATES a key). */
   action?: string;
+  /** The card's own action, when the target and verb do not say it. */
+  does?: NeedsYouAction;
 }): Signal {
   const signal: Signal = {
     id: args.id,
@@ -2445,7 +2451,7 @@ function accessRequestSignal(args: {
   };
   return built(
     signal,
-    accessAction(args.target.kind, args.action ?? "connect")
+    args.does ?? accessAction(args.target.kind, args.action ?? "connect")
   );
 }
 
@@ -2613,7 +2619,8 @@ export function signalFromBrokenConnection(
  * A landed object whose next step is the person's → one row: "Turn on
  * Automation "Weekly digest"", "Decide Decision "Pricing model"". Its door is
  * the object, where that step is taken; it stays while the step does (the
- * read derives it each time), with no lifetime.
+ * read derives it each time), with no lifetime. A decision whose work was seen
+ * done is accepted from the card itself (never auto-accepted: e82f81f4).
  */
 export function signalFromLandedNeed(
   row: LandedNeedSignalInput,
@@ -2628,6 +2635,15 @@ export function signalFromLandedNeed(
     lifetimeHours: null,
     now,
     action: row.action,
+    ...(row.realised
+      ? {
+          does: doorTo(
+            "decision:accept",
+            resolveActionLabel("accept"),
+            "target:open"
+          ),
+        }
+      : {}),
   });
 }
 

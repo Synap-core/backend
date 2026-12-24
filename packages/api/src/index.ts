@@ -133,6 +133,8 @@ export {
   notifyCapabilityUpdatesAvailable,
   CAPABILITY_UPDATE_GROUP_KEY,
 } from "./services/capabilities/notify-capability-updates.js";
+// What waits for a space's owner: told once per version, closed when settled.
+export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
 export {
   syncRendererBundleUpdates,
@@ -719,6 +721,8 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
 export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
+export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
+export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";

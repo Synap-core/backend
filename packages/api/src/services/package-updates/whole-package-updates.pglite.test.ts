@@ -1303,7 +1303,7 @@ describe("a skill the new version lets more people or agents use", () => {
     skills: [{ name: "send_mail", scope: "pod", agentTypes: [] }],
   };
   const LABELS = [
-    'Skill "send_mail" can be used in every space',
+    'Skill "send_mail" can be used in every space, and its capability\'s tools with it',
     'Skill "send_mail" can be used by every agent',
   ];
 

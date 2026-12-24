@@ -735,6 +735,12 @@ export function packageUpdateLink(slug: string): string {
   return origin ? `${origin}${path}` : path;
 }
 
+/** The page of every update that waits (`/open/updates`), by the same rule. */
+export function packageUpdatesLink(): string {
+  const origin = podPublicOrigin();
+  return origin ? `${origin}/open/updates` : "/open/updates";
+}
+
 /** How many recorded reasons the sentence names before "and N more". */
 const REASONS_SHOWN = 3;
 

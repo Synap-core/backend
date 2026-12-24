@@ -117,6 +117,19 @@ describe("a frame's note of a page's start", () => {
     ).toBe(1);
   });
 
+  it("leaving the page while it starts takes the note back", async () => {
+    await boardStartsAPage({});
+    act(() => root.unmount());
+    expect(Object.keys(localStorage)).toEqual([]);
+    root = createRoot(host);
+  });
+
+  it("closing the tab while it starts takes the note back", async () => {
+    await boardStartsAPage({});
+    window.dispatchEvent(new Event("pagehide"));
+    expect(Object.keys(localStorage)).toEqual([]);
+  });
+
   it.each([
     ["another bundle's cell", { cellKey: "cell:acme:whiteboard" }],
     ["a board in review", { review: true }],

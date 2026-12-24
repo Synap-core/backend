@@ -73,6 +73,7 @@ import {
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import {
   answerMissingAutomations,
+  assertWidenable,
   readSkillReach,
   widenSkills,
 } from "./skill-reach.js";
@@ -251,6 +252,12 @@ export async function applyWholeUpdateAsPerson(
     };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
+    // Every space's ticks together: two may ask for the same place.
+    await assertWidenable(
+      userId,
+      waiting.flatMap(({ items }) => items.reach),
+      new Set(ids)
+    );
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(
@@ -303,6 +310,10 @@ export async function applyWholeUpdateAsPerson(
       );
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
+    // The pod's admins were told it waits: that is settled now.
+    const { syncSpaceUpdateNotices } =
+      await import("./space-update-notices.js");
+    await syncSpaceUpdateNotices();
   } else if (pkg.kind === "capability") {
     // Compared before the first write: a ticked line must still be offered.
     const ticked = new Set(input.acceptItems);
@@ -315,6 +326,7 @@ export async function applyWholeUpdateAsPerson(
         : [];
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
+    await assertWidenable(userId, reach, ticked);
     await answerMissingAutomations(reach, ticked);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
@@ -322,7 +334,7 @@ export async function applyWholeUpdateAsPerson(
       // The person applying IS the consent a `notify` policy waits for.
       applyNotifyPolicy: true,
     });
-    await widenSkills(reach, ticked);
+    await widenSkills(userId, reach, ticked);
     for (const c of [...report.conflicts, ...report.updatesAvailable]) {
       warnings.push(`${c.name}: ${c.reason}`);
     }

@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BOARD_CELL_KEY,
+  START_UNDECIDED_MS,
   keepsPageStarts,
   pageStartsKey,
   pageStartsOf,
@@ -67,6 +68,30 @@ describe("one person's record", () => {
     const paul = pageStartsOf("paul", store);
     expect(paul.held()).toEqual({});
     paul.note(answered);
+    expect(marie.held()).toEqual({ heldPages: [PAGE] });
+  });
+
+  it("leaving the board while a page starts counts for nothing, however often; a page that stayed silent does", () => {
+    const store = memory();
+    let now = 1_800_000_000_000;
+    const marie = pageStartsOf("marie", store, () => now);
+    for (let i = 0; i < 3; i += 1) {
+      marie.note(starting);
+      now += START_UNDECIDED_MS - 1;
+      marie.left();
+    }
+    expect(marie.held()).toEqual({});
+    expect(store.items.size).toBe(0);
+    // Silent past the time every healthy page answers in: that is a freeze,
+    // and leaving early afterwards does not wash it off.
+    for (let i = 0; i < 2; i += 1) {
+      marie.note(starting);
+      now += START_UNDECIDED_MS;
+      marie.left();
+      marie.note(starting);
+      now += 1_000;
+      marie.left();
+    }
     expect(marie.held()).toEqual({ heldPages: [PAGE] });
   });
 

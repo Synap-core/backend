@@ -1469,6 +1469,16 @@ export function ModuleFrame({
     pageStarts,
   ]);
 
+  // Leaving the board while a page starts is no freeze (`page-starts.ts`).
+  useEffect(() => {
+    if (!pageStarts) return;
+    window.addEventListener("pagehide", pageStarts.left);
+    return () => {
+      window.removeEventListener("pagehide", pageStarts.left);
+      pageStarts.left();
+    };
+  }, [pageStarts]);
+
   // A fresh start of the same cell: a new run of the frame.
   const restart = () => {
     loads.current = 0;

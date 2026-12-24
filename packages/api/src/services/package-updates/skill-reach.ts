@@ -6,7 +6,9 @@
  *   readSkillReach   what the update of these capabilities leaves narrow. The
  *                    page's boxes, the approval card's lines and the write all
  *                    come from it.
- *   widenSkills      writes the ticked ones, and nothing else on the skill.
+ *   widenSkills      writes the ticked ones. "In every space" opens the skill
+ *                    with what it needs to run (`openSkillEverywhere`).
+ *   assertWidenable  the same, asked before an update writes anything.
  */
 import {
   and,
@@ -25,6 +27,10 @@ import {
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
+import {
+  assertSkillsCanOpen,
+  openSkillEverywhere,
+} from "../capabilities/open-skill-everywhere.js";
 import {
   agentTypesWidened,
   skillScopeAfterApply,
@@ -84,7 +90,7 @@ export function skillReachOf(
         skillId: skill.id,
         label:
           def.scope === "pod"
-            ? `Skill "${skill.name}" can be used in every space`
+            ? `Skill "${skill.name}" can be used in every space, and its capability's tools with it`
             : `Skill "${skill.name}" can be used by everyone in its space`,
         set: { scope: def.scope as SkillScope },
       });
@@ -281,12 +287,34 @@ export async function answerMissingAutomations(
   }
 }
 
+const opensEverywhere = (r: SkillReach) =>
+  "set" in r && "scope" in r.set && r.set.scope === "pod";
+
+/** Throws when the ticked lines could not all be written, naming why. */
+export async function assertWidenable(
+  userId: string,
+  reach: readonly SkillReach[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  await assertSkillsCanOpen({
+    skillIds: reach
+      .filter((r) => ticked.has(r.id) && opensEverywhere(r))
+      .map((r) => r.skillId),
+    userId,
+  });
+}
+
+/** `userId`: the person who ticked them. */
 export async function widenSkills(
+  userId: string,
   reach: readonly SkillReach[],
   ticked: ReadonlySet<string>
 ): Promise<void> {
   for (const r of reach)
-    if ("set" in r && ticked.has(r.id))
+    if (!("set" in r) || !ticked.has(r.id)) continue;
+    else if (opensEverywhere(r))
+      await openSkillEverywhere({ skillId: r.skillId, userId });
+    else
       await db
         .update(skills)
         .set({ ...r.set, updatedAt: new Date() })

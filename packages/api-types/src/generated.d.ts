@@ -2056,6 +2056,7 @@ declare const CARD_DOORS: readonly [
 	"invite:accept",
 	"goals:convert",
 	"target:open",
+	"decision:accept",
 	"pod-admin:health",
 	"connections:open",
 	"capabilities:updates"
@@ -2077,6 +2078,11 @@ export type NeedsYouAction = {
 	door: NeedsYouDoor;
 	kind: "door";
 	label: string;
+	/**
+	 * What the PRIMARY door opens when the row's `target` is not it (an
+	 * access request's id on a session's row). Mirrors `SessionBlock.fix.ref`.
+	 */
+	ref?: string;
 	secondary?: NeedsYouDoor[];
 };
 declare const NEEDS_YOU_PRIORITIES: readonly [
@@ -6806,6 +6812,15 @@ export interface WorkspaceSettings {
 		/** Who can approve AI proposals. Default: "owner_and_admins" */
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
 	};
+	/**
+	 * The updates the pod's admins were told of: template slug to the version and
+	 * who was told (`services/package-updates/space-update-notices.ts`,
+	 * @synap/api). Server-owned.
+	 */
+	updateNotices?: Record<string, {
+		to: string[];
+		version: string;
+	}>;
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
 		/**
@@ -20410,6 +20425,29 @@ export interface ServedEventDefinition extends Omit<EventDefinition, "filterKeys
 	payloadSchema: Record<string, unknown>;
 }
 declare const OperationalEventTypes: {
+	readonly ACCESS_REQUEST_DECIDED: {
+		readonly class: "fact";
+		readonly description: "A person allowed or dismissed an access request.";
+		readonly domain: "Access";
+		readonly label: "Access request decided";
+		readonly payload: import("zod").ZodObject<{
+			decidedByUserId: import("zod").ZodString;
+			requestId: import("zod").ZodString;
+			status: import("zod").ZodEnum<{
+				allowed: "allowed";
+				dismissed: "dismissed";
+			}>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the request";
+			readonly type: "access_request";
+		};
+		readonly type: "access_request.decided.completed";
+		readonly waitable: true;
+	};
 	readonly AGENT_ADD_QUEUED: {
 		readonly class: "fact";
 		readonly description: "Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).";
@@ -21558,6 +21596,7 @@ declare const OperationalEventTypes: {
 			fix: import("zod").ZodNullable<import("zod").ZodObject<{
 				door: import("zod").ZodString;
 				label: import("zod").ZodString;
+				ref: import("zod").ZodOptional<import("zod").ZodString>;
 			}, import("zod/v4/core").$strip>>;
 			liftedBy: import("zod").ZodString;
 			openedAt: import("zod").ZodString;
@@ -34828,6 +34867,22 @@ export interface CapabilityComposition {
 		reactCapture?: boolean;
 	} | null;
 }
+export interface KeyRepointOutcome {
+	/** Tools now reading the new key. */
+	repointed: string[];
+	/** Tools whose re-point waits for a person's approval (an agent asked). */
+	proposed: {
+		proposalId: string;
+		toolId: string;
+	}[];
+	/** Tools still on their own live fixed key: nothing was replaced. */
+	keptFixedKey: string[];
+	/** Tools the re-point could not be written for, and why. */
+	failed: {
+		reason: string;
+		toolId: string;
+	}[];
+}
 /** A credential as surfaced to callers — NEVER carries the secret value. */
 export interface CapabilityCredentialView {
 	/** Real `secrets.id` for a persisted row; synthetic `nango:<connectionId>`
@@ -34868,22 +34923,6 @@ export interface CapabilityCredentialView {
 	 * persist it, or Nango reported it after the last reconcile pass).
 	 */
 	persisted: boolean;
-}
-export interface KeyRepointOutcome {
-	/** Tools now reading the new key. */
-	repointed: string[];
-	/** Tools whose re-point waits for a person's approval (an agent asked). */
-	proposed: {
-		proposalId: string;
-		toolId: string;
-	}[];
-	/** Tools still on their own live fixed key: nothing was replaced. */
-	keptFixedKey: string[];
-	/** Tools the re-point could not be written for, and why. */
-	failed: {
-		reason: string;
-		toolId: string;
-	}[];
 }
 export type AutomationCardStatus = "available" | "installed";
 export interface AutomationCard {
@@ -44153,6 +44192,7 @@ export interface PermissionSessionSignalInput {
 		blockFix?: {
 			door: NeedsYouDoor;
 			label: string;
+			ref?: string;
 		};
 		/** The plain sentence of its newest open block (`blockLine`). */
 		blockWhy?: string;
@@ -44567,6 +44607,8 @@ export interface MarketConnectWay {
 	kind: "provider" | "vault";
 	/** kind provider: the broker's provider key (`github`). */
 	provider: string | null;
+	/** Set when it connects through the person's verified GitHub (`code-host://`), not the broker. */
+	codeHost?: true;
 	/** Who acts once connected: the service's bot (an App) or the person. */
 	acts: ToolAuthMethodActs | null;
 	/** What it adds beyond the actions (e.g. `events`). */
@@ -49605,19 +49647,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					value?: string | undefined;
 				};
 				meta: object;
-				output: {
-					accountHint: string | null;
-					contextId: string | null;
-					contextType: string | null;
-					health: "connected" | "needs_reauth";
-					id: string;
-					isDefault: boolean;
-					isPodWide: boolean;
+				output: CapabilityCredentialView & {
 					keyUse: KeyRepointOutcome;
-					kind: "nango" | "source" | "vault";
-					label: string;
-					persisted: boolean;
-					provider: string | null;
 				};
 			}>;
 			disconnect: import("@trpc/server").TRPCMutationProcedure<{
@@ -52120,6 +52151,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				config: Record<string, unknown>;
 				id: string;
+				replace?: boolean | undefined;
 			};
 			meta: object;
 			output: {
@@ -54637,6 +54669,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				services: {
+					connections: {
+						account: string | null;
+						binding: string | null;
+						href: string | null;
+						id: string;
+						intakes: {
+							lastArrivalAt: string | null;
+							mode: "feed" | "pull" | "push";
+							state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+							type: string;
+						}[];
+						kind: "account" | "feed" | "key" | "webhook";
+						name: string;
+						ownerUserId: string | null;
+						provider: string;
+						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+						store: "code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+						workspaceId: string | null;
+					}[];
+					key: string;
+					kind: "address" | "service";
+					name: string;
+					provider: string;
+					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+				}[];
 				sources: {
 					binding: string | null;
 					connectionIds?: string[] | undefined;
@@ -71241,7 +71299,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 		connectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
-			input: void;
+			input: {
+				returnTo?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: {
 				authorizeUrl: string;

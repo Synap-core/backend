@@ -173,6 +173,7 @@ export const NEEDS_YOU_DOOR_LABELS: Readonly<Record<NeedsYouDoor, string>> = {
   "invite:accept": resolveActionLabel("accept", "imperative"),
   "goals:convert": resolveActionLabel("review", "imperative"),
   "target:open": resolveActionLabel("open", "imperative"),
+  "decision:accept": resolveActionLabel("accept", "imperative"),
   "pod-admin:health": "Open Pod health",
   "connections:open": "Open connections",
   "capabilities:updates": "See updates",
@@ -185,6 +186,8 @@ export interface LensRowDoorAct {
   label: string;
   /** The smaller buttons beside it; empty = none. */
   secondary: { door: NeedsYouDoor; label: string }[];
+  /** What the primary door opens when the row's target is not it (`NeedsYouAction.ref`). */
+  ref?: string;
 }
 
 export interface LensRow {
@@ -830,6 +833,7 @@ function doorActOf(s: LensNeedsYouSignal): LensRowDoorAct | null {
       door,
       label: NEEDS_YOU_DOOR_LABELS[door] ?? resolveActionLabel("open"),
     })),
+    ...(action.ref ? { ref: action.ref } : {}),
   };
 }
 

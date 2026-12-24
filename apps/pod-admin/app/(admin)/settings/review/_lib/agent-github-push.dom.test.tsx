@@ -17,8 +17,6 @@ const h = vi.hoisted(() => ({
   grant: null as null | { repositories: string[]; grantedAt: string },
   sent: [] as unknown[],
   connections: { connected: false, connections: [] as unknown[] },
-  connects: 0,
-  disconnects: [] as unknown[],
 }));
 
 vi.mock("../../../../../lib/trpc", () => ({
@@ -36,20 +34,6 @@ vi.mock("../../../../../lib/trpc", () => ({
           isError: false,
           error: null,
           refetch: () => undefined,
-        }),
-      },
-      connectCodeHost: {
-        useMutation: () => ({
-          mutate: () => {
-            h.connects += 1;
-          },
-          isPending: false,
-        }),
-      },
-      disconnectCodeHost: {
-        useMutation: () => ({
-          mutate: (input: unknown) => h.disconnects.push(input),
-          isPending: false,
         }),
       },
       agentGithubPush: {
@@ -119,8 +103,6 @@ afterEach(() => {
   h.grant = null;
   h.sent = [];
   h.connections = { connected: false, connections: [] };
-  h.connects = 0;
-  h.disconnects = [];
 });
 
 const ready = (repositories: string[] | null): AgentGithubPushState => ({
@@ -133,9 +115,6 @@ const ready = (repositories: string[] | null): AgentGithubPushState => ({
 const notConnected: CodeHostState = {
   kind: "ready",
   connections: [],
-  pending: false,
-  onConnect: () => {},
-  onDisconnect: () => {},
   onRetry: () => {},
 };
 const render = (
@@ -287,14 +266,16 @@ const filled = (out: string) =>
   );
 
 describe("the code-host place: each state", () => {
-  it("not connected: Connect GitHub is the one filled button; the connection is marked missing", () => {
+  it("not connected: the way to connect is a link to Sources, not a button here; the connection is marked missing", () => {
     const out = render(ready(null));
     expect(out).toContain("GitHub not connected");
-    expect(out).toContain(">Connect GitHub<");
+    expect(out).toContain('href="/sources/add"');
+    expect(out).toContain(">Connect GitHub in Sources<");
+    expect(out).not.toMatch(/<button[^>]*>Connect GitHub/);
     expect(mark(out, "connection")).toBe("missing");
     expect(mark(out, "grant")).toBe("missing");
     expect(mark(out, "passes")).toBe("unknown");
-    expect(filled(out)).toEqual(["Connect GitHub"]);
+    expect(filled(out)).toEqual([]);
   });
 
   it("connected while passes are off: who and where, the passes line, Allow… is the next move", () => {
@@ -306,8 +287,11 @@ describe("the code-host place: each state", () => {
     expect(out).toContain("an organization you administer");
     expect(out).toContain("Verified ");
     expect(out).toContain("Passes are switched off on Synap Cloud.");
-    expect(out).toContain(">Disconnect<");
-    expect(out).not.toContain(">Connect GitHub<");
+    // One Sources place: the account page there disconnects; no button here.
+    expect(out).toContain('href="/sources/code_host%3A4242"');
+    expect(out).toContain(">Manage in Sources<");
+    expect(out).not.toContain("Disconnect");
+    expect(out).not.toContain(">Connect GitHub in Sources<");
     expect(mark(out, "connection")).toBe("ok");
     expect(mark(out, "passes")).toBe("missing");
     expect(filled(out)).toEqual(["Allow…"]);
@@ -366,22 +350,7 @@ describe("the code-host place: each state", () => {
     expect(out).toContain("isn’t linked to Synap Cloud");
     expect(out).toContain(">Try again<");
     expect(out).not.toContain("GitHub not connected");
-    expect(out).not.toContain(">Connect GitHub<");
+    expect(out).not.toContain("Connect GitHub");
     expect(mark(out, "connection")).toBe("unknown");
-  });
-});
-
-describe("the code-host place: each verb reaches its door", () => {
-  it("Connect GitHub calls the connect door", () => {
-    mount(<AgentGithubPushCard />);
-    act(() => button("Connect GitHub")!.click());
-    expect(h.connects).toBe(1);
-  });
-
-  it("Disconnect names the installation", () => {
-    h.connections = { connected: true, connections: [CONNECTION] };
-    mount(<AgentGithubPushCard />);
-    act(() => button("Disconnect")!.click());
-    expect(h.disconnects).toEqual([{ installationId: "4242" }]);
   });
 });
