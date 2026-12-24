@@ -52,6 +52,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
+  askedOf,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -347,8 +348,9 @@ export async function readTemplateItems(input: {
       userId: input.userId,
     }
   );
-  const reach = (
-    await readTemplateSkillReach(workspaceId, input.capabilities)
+  const reach = askedOf(
+    await readTemplateSkillReach(workspaceId, input.capabilities),
+    input.userId
   ).map((r) => ({ ...r, declined: declined.has(r.id) }));
   return {
     names: names.changes,
