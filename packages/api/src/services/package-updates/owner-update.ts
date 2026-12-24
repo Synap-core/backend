@@ -103,7 +103,7 @@ export async function getOwnSpaceUpdatePlan(
 ): Promise<PackageUpdatePlan> {
   const { userId, pkg } = await ownedUpdate(ctx, input);
   const { items } = await readSpaceTemplateItems(pkg.slug, input.workspaceId);
-  return wholePackagePlan(pkg, {
+  return wholePackagePlan(pkg, () => true, {
     forAdmin: [
       ...(await waitsForAdmin(userId, pkg, input.workspaceId)),
       ...(await ownItems(items, input.workspaceId)).forAdmin,

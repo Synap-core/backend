@@ -36,6 +36,10 @@ export interface SpaceUpdateChanges {
   documentsAdded: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
+  /** Synap's defaults only: automations nobody changed, brought up to date. */
+  automationsUpdated?: string[];
+  /** Synap's defaults only. */
+  commandsAdded?: string[];
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
@@ -173,6 +177,12 @@ export function spaceUpdatePreviewRows(
     ["documentsAdded", "Documents added", c.documentsAdded],
     ["automationsAdded", "Automations added", c.automationsAdded],
     ["playbooksAdded", "Playbooks added", c.playbooksAdded],
+    ["commandsAdded", "Commands added", c.commandsAdded ?? []],
+    [
+      "automationsUpdated",
+      "Automations updated (nobody changed them here)",
+      c.automationsUpdated ?? [],
+    ],
   ];
   let changed = false;
   const names = c.names ?? [];

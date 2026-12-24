@@ -18,7 +18,7 @@
  * no space to report on — with the typed errors the doors already map.
  */
 import {
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -511,13 +511,13 @@ export async function applyTemplate(
   // outcome is the pack's — never recorded as the base's own (the finisher).
   const overlay = core.status === "composed" && !core.reconcile.identityStamped;
   // What layer 1 itself did not converge (a template lifecycle the re-sync or
-  // the compose could not declare): the finisher withholds the stamp for it,
+  // the compose could not declare, a kind it left out): the finisher withholds the stamp for it,
   // like a layer-2 item that did not land.
   const layerOneReport =
     layerOne?.reconciled ??
     (core.status === "composed" ? core.reconcile : undefined);
   const layerOneFailures = [
-    ...lifecycleRefusalLines(layerOneReport),
+    ...layerOneUnconvergedLines(layerOneReport),
     ...[
       ...heldForAdminLines(layerOneReport?.heldForAdmin, definition),
       ...(input.withinSpace?.held ?? []),
@@ -633,7 +633,8 @@ export async function applyTemplate(
           workspaceId,
           finished,
           identity.packageSlug,
-          overlay
+          overlay,
+          layerOneFailures
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
@@ -674,7 +675,9 @@ export async function unfinishedWarning(
   finished: Pick<FinishTemplateApplyResult, "state">,
   slug: string | undefined,
   /** An overlay pack: the base's record is not its own — never read. */
-  overlay = false
+  overlay = false,
+  /** What layer 1 did not converge: said when the space's record is not read. */
+  reasons: readonly string[] = []
 ): Promise<string | null> {
   let read: string | null = null;
   // Nothing read (an overlay, or a read that threw) is never "none pending".
@@ -689,6 +692,8 @@ export async function unfinishedWarning(
     );
   }
   if (read) return read;
+  if (reasons.length > 0)
+    return `Not finished: part of ${slug ?? "the template"} did not apply (${reasons.join("; ")}).`;
   if (finished.state === "awaiting-approval")
     return unread
       ? "Waiting for approval of the proposals this update filed."

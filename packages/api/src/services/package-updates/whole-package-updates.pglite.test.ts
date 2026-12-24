@@ -102,6 +102,12 @@ vi.mock("../capabilities/resolve-workspace-template.js", () => ({
     },
   }),
 }));
+// Synap's defaults have their own suite (`base-defaults.pglite.test.ts`): here
+// every space is current with them.
+vi.mock("../template-apply/base-defaults.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  latestBaseDefaultsVersion: async () => "h-base",
+}));
 vi.mock("../../routers/workspaces.js", () => ({
   installTemplateFromCatalog: async (
     _ctx: unknown,
@@ -227,7 +233,12 @@ async function seedWorkspace(
 ) {
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,$4::jsonb)`,
-    [id, name, OWNER, JSON.stringify({ template })]
+    [
+      id,
+      name,
+      OWNER,
+      JSON.stringify({ template, baseDefaults: { version: "h-base" } }),
+    ]
   );
 }
 
@@ -367,6 +378,7 @@ describe("one rule, every installed kind", () => {
       "capability:calendar": false,
       "capability:gmail": true,
       "capability:maps": null,
+      "workspace:base": false,
       "workspace:brand-library": true,
       "workspace:business-model": true,
       "workspace:crm": true,
@@ -424,7 +436,8 @@ describe("one rule, every installed kind", () => {
       );
       await seedCache("template", subtype, "h-1");
       return (await listInstalledPackages()).filter(
-        (p) => p.kind === "workspace"
+        // Synap's defaults have their own row on every space.
+        (p) => p.kind === "workspace" && p.slug !== "base"
       );
     };
 
@@ -478,7 +491,7 @@ describe("one rule, every installed kind", () => {
           ]
         );
         return (await listInstalledPackages()).filter(
-          (p) => p.kind === "workspace"
+          (p) => p.kind === "workspace" && p.slug !== "base"
         );
       };
       for (const [extra, key] of [
@@ -772,6 +785,63 @@ describe("the names a person takes", () => {
     expect(h.installCalls).toEqual([
       expect.objectContaining({ itemChoicesMade: true }),
     ]);
+  });
+
+  it("an extension on a private space and on one's own: the ticks on one's own still arrive", async () => {
+    const packs = `'[{"slug":"business-model","version":"h-p1","installedAt":""}]'::jsonb`;
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{template,packs}', ${packs})`
+    );
+    await q(`update workspaces set owner_id = $2 where id = $1`, [
+      WS_OPS,
+      SOMEONE,
+    ]);
+    await q(
+      `update views set metadata = '{"installedByPackage":"business-model","nameFromTemplate":"Assets"}'::jsonb`
+    );
+    // The private space has the same rename to choose.
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata)
+       select gen_random_uuid(), $1, user_id, name, type, metadata from views`,
+      [WS_OPS]
+    );
+    const plan = await getPackageUpdatePlan("business-model", {
+      userId: OWNER,
+    });
+    const own = plan.spaces!.find((s) => s.workspaceId === WS_BRAND)!;
+    const theirs = plan.spaces!.find((s) => s.workspaceId === WS_OPS)!;
+    expect(theirs).toMatchObject({
+      name: "A space you are not in",
+      choices: [],
+    });
+    // The page sends ticks only when every space has its list (`applyInput`).
+    expect(plan.spaces!.every((s) => s.choices)).toBe(true);
+    const ids = own.choices!.map((c) => c.id);
+    expect(ids).toHaveLength(1);
+
+    await applyPackageUpdate(person(), {
+      slug: "business-model",
+      expectedVersion: plan.latestVersion!,
+      choices: {},
+      acceptItems: ids,
+    });
+    expect(await names()).toMatchObject({ view: "All assets" });
+    // Nobody saw it there, so nobody said no: it keeps waiting, and the apply
+    // is told that no choice was made.
+    const { rows } = await q(
+      `select v.name, w.settings #> '{template,declinedItems}' as declined
+       from workspaces w join views v on v.workspace_id = w.id where w.id = $1`,
+      [WS_OPS]
+    );
+    expect(rows).toEqual([{ name: "Assets", declined: null }]);
+    expect(
+      Object.fromEntries(
+        h.installCalls.map((c) => [
+          c.workspaceId,
+          (c as { itemChoicesMade?: boolean }).itemChoicesMade,
+        ])
+      )
+    ).toMatchObject({ [WS_BRAND]: true, [WS_OPS]: false });
   });
 
   it("an adopted playbook is not ticked for the person", async () => {

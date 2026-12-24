@@ -57,11 +57,16 @@ import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
 import {
+  acceptBaseDefaultsOn,
+  BASE_DEFAULTS_NAME,
+  BASE_DEFAULTS_SLUG,
+} from "../template-apply/base-defaults.js";
+import {
   applyItemChoices,
   assertItemChoices,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
-import { pendingSpaceDataChanges } from "./plan.js";
+import { pendingSpaceDataChanges, readableBy } from "./plan.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -203,14 +208,35 @@ export async function applyWholeUpdateAsPerson(
     return { status: "applied", receipt };
   }
 
+  if (pkg.slug === BASE_DEFAULTS_SLUG && pkg.kind === "workspace") {
+    const { failed } = await acceptBaseDefaultsOn({
+      workspaceIds: pkg.workspaceIds,
+      version: input.expectedVersion,
+    });
+    return {
+      status: "applied",
+      receipt: null,
+      ...(failed > 0
+        ? {
+            warning: `${failed} of ${pkg.workspaceIds.length} spaces did not take the defaults. Nothing of theirs is lost: apply again to finish them.`,
+          }
+        : {}),
+    };
+  }
+
   if (pkg.kind === "workspace") {
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
     const ids = input.acceptItems ?? [];
-    const readItems = () =>
-      Promise.all(
-        pkg.workspaceIds.map((id) => readSpaceTemplateItems(pkg.slug, id))
-      );
+    // Only the spaces this person was shown (`spaceChanges`): the others had
+    // no box to tick, so nothing there is a no.
+    const shown = await readableBy({ userId });
+    const readItems = async () => {
+      const read = [];
+      for (const id of pkg.workspaceIds)
+        if (shown(id)) read.push(await readSpaceTemplateItems(pkg.slug, id));
+      return read;
+    };
     const waiting = await readItems();
     assertItemChoices(ids, waiting);
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
@@ -233,7 +259,8 @@ export async function applyWholeUpdateAsPerson(
         {
           slug: pkg.slug,
           workspaceId,
-          itemChoicesMade: input.acceptItems !== undefined,
+          itemChoicesMade:
+            input.acceptItems !== undefined && shown(workspaceId),
         }
       );
       if (reply.warning) warnings.push(reply.warning);
@@ -274,6 +301,14 @@ async function fileWholePackageUpdate(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   if (pkg.kind === "workspace") {
+    // Its filing door installs a template: these are none.
+    if (pkg.slug === BASE_DEFAULTS_SLUG)
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person accepts ${BASE_DEFAULTS_NAME}, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
     if (input.acceptItems?.length) {
       throw packageUpdateRefusal(
         "FORBIDDEN",

@@ -48,12 +48,16 @@ import { setRendererBundleUpdatesPaused } from "../services/renderers/renderer-b
 
 export const packageUpdatesRouter = router({
   /** Every installed package whose catalog moved, and those it could not read. */
-  list: podAdminProcedure.query(() => listPackageUpdates()),
+  list: podAdminProcedure.query(({ ctx }) =>
+    listPackageUpdates({ userId: ctx.userId as string })
+  ),
 
   /** One update, field by field, with the values and the merges. */
   get: podAdminProcedure
     .input(z.object({ slug: z.string().min(1) }))
-    .query(({ input }) => getPackageUpdatePlan(input.slug)),
+    .query(({ ctx, input }) =>
+      getPackageUpdatePlan(input.slug, { userId: ctx.userId as string })
+    ),
 
   /**
    * Apply with a choice per field; CONFLICT when the catalog moved since
