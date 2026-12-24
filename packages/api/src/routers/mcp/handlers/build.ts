@@ -1430,27 +1430,46 @@ export const buildHandlers = {
       });
     }
     const version = args.version;
-    // Semantic: an optimistic-lock version starts at 1.
-    if (version <= 0) {
-      return ok({
-        error:
-          "version is required and must be a positive number — it is the optimistic-locking version of the view's current content.",
-      });
+    // The content FORMAT version (`ViewContentSchema`: literal 1). It never
+    // was a lock: `baseContentVersion` is.
+    if (version !== 1) {
+      return toolError(
+        `Tool '${toolName}': version is the content format version and is always 1 (it does not protect against overwriting; baseContentVersion does).`
+      );
+    }
+    const baseContentVersion = args.baseContentVersion.trim();
+    if (!baseContentVersion) {
+      return toolError(
+        `Tool '${toolName}': baseContentVersion is required: read the board first (synap_read_board) and pass its contentVersion, so a board changed since is never overwritten.`
+      );
     }
     const store = args.store;
-    const result = await caller.views.updateContent({
-      userId,
-      viewId,
-      store,
-      ...(args.elements !== undefined ? { elements: args.elements } : {}),
-      ...(args.embeddedEntities !== undefined
-        ? { embeddedEntities: args.embeddedEntities }
-        : {}),
-      version,
-      ...(agentUserId ? { agentUserId } : {}),
-      ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
-    });
-    return ok(result);
+    try {
+      const result = await caller.views.updateContent({
+        userId,
+        viewId,
+        store,
+        ...(args.elements !== undefined ? { elements: args.elements } : {}),
+        ...(args.embeddedEntities !== undefined
+          ? { embeddedEntities: args.embeddedEntities }
+          : {}),
+        version,
+        baseContentVersion,
+        ...(agentUserId ? { agentUserId } : {}),
+        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+      });
+      return ok(result);
+    } catch (err) {
+      // A changed or unreadable board: the reason and the current version,
+      // as words the agent acts on (nothing was written).
+      if (
+        err instanceof TRPCError &&
+        (err.code === "CONFLICT" || err.code === "PRECONDITION_FAILED")
+      ) {
+        return toolError(`Tool '${toolName}' wrote nothing: ${err.message}`);
+      }
+      throw err;
+    }
   },
   /**
    * THE board write — the twin of Hub `POST /whiteboards/:viewId/placements`:

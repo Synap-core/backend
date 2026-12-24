@@ -12,7 +12,7 @@
 
 import { useParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
-import { agentHref, navHref } from "../../../../lib/console-nav";
+import { agentHref, navHref, personHref } from "../../../../lib/console-nav";
 import { navWord } from "../../components/copy";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
@@ -30,7 +30,7 @@ const FRAME = consoleFrame({
 const LINKS: ComputerLinks = {
   agentHref,
   keyHref: (keyId) => navHref("keys", { focus: keyId }),
-  ownerHref: (userId) => navHref("members", { focus: userId }),
+  ownerHref: personHref,
 };
 
 export default function ComputerPage() {

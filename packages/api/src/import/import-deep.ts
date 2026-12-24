@@ -1013,7 +1013,11 @@ export async function deepStructureImportItems(
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
       inventedFieldsDropped += verdict.inventedFields.length;
-      if (!verdict.keep || overCap.has(k)) {
+      // A record the pod already holds is linked to it, passage or not.
+      const held =
+        verdict.describedOnly &&
+        Boolean(await opts.resolveExisting?.(verdict.slug, title));
+      if ((!verdict.keep && !held) || overCap.has(k)) {
         extractedDropped[
           verdict.keep
             ? "over-note-cap"

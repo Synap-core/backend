@@ -5,13 +5,13 @@
  * USER id. The body is `AgentObject`, the same page `/open/agent/:id` draws
  * in the receiver card for a member (a pod admin who follows that link is
  * sent here, `openRedirect`); this route supplies the console frame (crumb
- * back to Agents), the link to its owner's Members row, and the way back to
+ * back to Agents), the link to its owner's page, and the way back to
  * the list once its creator's agents are removed. Its computer and its keys
  * are facts of the body already.
  */
 
 import { useParams, useRouter } from "next/navigation";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { navWord } from "../../components/copy";
 import { AgentObject } from "../../../_lib/object/views/agent-object";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
@@ -23,8 +23,6 @@ const FRAME = consoleFrame({
   href: navHref("agents"),
 });
 
-const ownerHref = (userId: string) => navHref("members", { focus: userId });
-
 export default function AgentPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -34,7 +32,7 @@ export default function AgentPage() {
       frame={FRAME}
       // The console is pod-admin only (`proxy.ts`).
       viewerIsPodAdmin
-      ownerHref={ownerHref}
+      ownerHref={personHref}
       onRemoved={() => router.replace(navHref("agents"))}
     />
   );
