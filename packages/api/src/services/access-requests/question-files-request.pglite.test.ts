@@ -1,0 +1,473 @@
+/**
+ * A PERMISSION QUESTION FILES ITS OWN ACCESS REQUEST, and Allow closes the
+ * questions that waited on it (plan 54c5b2d0 section 2, option A), through
+ * the REAL services and router on PGlite (same stubs as
+ * `routers/access-requests.pglite.test.ts`).
+ *
+ * Negative control: make `fileRequestForPermissionQuestions` return
+ * undefined, or drop `closeQuestionsAllowedBy` from the router's
+ * `onAllowed`, and the matching rows go red.
+ */
+
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+  admins: new Set<string>(),
+  /** The agent-limit governance check's answer (granted by default). */
+  limitVerdict: "granted" as "granted" | "propose" | "deny",
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  h.db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db: h.db,
+    getDb: async () => h.db,
+    eventRepository: { append: async () => undefined },
+    EventRepository: class {
+      async append() {
+        return undefined;
+      }
+    },
+  };
+});
+
+vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+}));
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (id: string) => h.admins.has(id),
+  getPodAdminRole: async (id: string) => (h.admins.has(id) ? "admin" : null),
+}));
+const LIMIT_PROPOSAL = "00000000-0000-4000-8000-00000000aaaa";
+const isLimitCheck = (o: { subjectType?: string; action?: string }) =>
+  o.subjectType === "agent" && o.action === "updateCapabilities";
+vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async (o: {
+    subjectType?: string;
+    action?: string;
+  }) =>
+    !isLimitCheck(o) || h.limitVerdict === "granted"
+      ? { granted: true }
+      : h.limitVerdict === "propose"
+        ? { granted: false, proposalId: LIMIT_PROPOSAL }
+        : { denied: true, reason: "Only a pod admin changes a limit." },
+  previewPermissionDecision: async (o: {
+    subjectType?: string;
+    action?: string;
+  }) =>
+    !isLimitCheck(o) || h.limitVerdict === "granted"
+      ? { decision: "execute" }
+      : h.limitVerdict === "propose"
+        ? { decision: "propose" }
+        : { decision: "deny", reason: "Only a pod admin changes a limit." },
+}));
+
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import {
+  GrantRepository,
+  runWithCallingKey,
+  runWithNamedSession,
+} from "@synap/database";
+import type { ExpectedOutput } from "@synap/playbooks";
+import { accessRouter } from "../../routers/access.js";
+import { noteAccessRefusal, resetRefusalWindow } from "./refusals.js";
+import { readFileAskContext } from "../focus-sessions/file-ask-context.js";
+import {
+  accessRequestFoldedInto,
+  fileAskList,
+} from "../focus-sessions/file-ask-list.js";
+import { projectOwedSlots } from "../focus-sessions/owed-outputs.js";
+import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
+
+const OWNER = "owner-p3";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = t.endsWith("[]")
+      ? t
+      : BASIC.test(t)
+        ? t.replace(/\(.*\)/, "")
+        : "text";
+    const key = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    const def =
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : "";
+    return `"${c.name}" ${type}${key}${def}`;
+  });
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const repo = () =>
+  new GrantRepository(h.db as ConstructorParameters<typeof GrantRepository>[0]);
+
+async function addUser(
+  id: string,
+  fields: {
+    userType?: string;
+    agentType?: string | null;
+    hostUserId?: string | null;
+    createdBy?: string | null;
+    name?: string;
+  } = {}
+) {
+  await h.client!.query(
+    `insert into users (id, email, name, user_type, agent_type, host_user_id,
+       created_by_user_id, agent_metadata)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      id,
+      `${id}@pod.test`,
+      fields.name ?? id,
+      fields.userType ?? "human",
+      fields.agentType ?? null,
+      fields.hostUserId ?? null,
+      fields.createdBy ?? null,
+      JSON.stringify({ capabilities: ["entity.create"] }),
+    ]
+  );
+}
+
+async function addKey(userId: string, name: string, linked = OWNER) {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into api_keys
+       (id, user_id, linked_user_id, key_name, key_prefix, key_hash, key_type,
+        scope, is_active, usage_count, created_at)
+     values ($1, $2, $3, $4, 'synap_user_', $5, 'user_pat',
+        '{hub-protocol.read,hub-protocol.write}', true, 0, now())`,
+    [id, userId, linked, name, `hash-${id}`]
+  );
+  return id;
+}
+
+async function grant(keyId: string, principal: string, permissions: string[]) {
+  await repo().attach({
+    apiKeyId: keyId,
+    principalUserId: principal,
+    onBehalfOf: OWNER,
+    permissions,
+    workspaceIds: null,
+    expiresAt: null,
+    createdBy: OWNER,
+    clientId: null,
+  });
+}
+
+async function openRequests(keyId: string) {
+  return (
+    await h.client!.query<{ id: string; permissions: string[] }>(
+      `select id, permissions from access_requests
+       where api_key_id = $1 and status = 'open'`,
+      [keyId]
+    )
+  ).rows;
+}
+
+/** A fresh Mac (computer) hosting claude-code, both owned by OWNER. */
+async function world() {
+  const mac = `mac-${randomUUID()}`;
+  const agent = `agent-${randomUUID()}`;
+  await addUser(mac, {
+    userType: "agent",
+    agentType: "machine",
+    createdBy: OWNER,
+    name: "Mac",
+  });
+  await addUser(agent, {
+    userType: "agent",
+    agentType: "claude-code",
+    hostUserId: mac,
+    createdBy: OWNER,
+    name: "claude-code",
+  });
+  const macKey = await addKey(mac, "Mac worker");
+  const agentKey = await addKey(agent, "claude-code@Mac");
+  await grant(macKey, mac, ["entity.read", "entity.create"]);
+  await grant(agentKey, agent, ["entity.read", "entity.create"]);
+  const device = randomUUID();
+  await h.client!.query(
+    `insert into devices (id, owner_user_id, belongs_to, kind, name,
+       principal_user_id, connection, capability_reports, labels)
+     values ($1, $2, 'person', 'computer', 'Mac', $3, '{"mode":"manual"}',
+       '{}', '{}')`,
+    [device, OWNER, mac]
+  );
+  return { mac, agent, macKey, agentKey, device };
+}
+
+const permissionQuestion = (
+  extra: Partial<ExpectedOutput> = {}
+): ExpectedOutput =>
+  ({
+    kind: "decision",
+    label: "Look at the health page for me",
+    owner: "human",
+    blockedReason: "permission",
+    blockerKey: "health.read",
+    why: "The key cannot read health.",
+    ask: {
+      mode: "choose",
+      options: [{ label: "Allow health.read" }, { label: "Skip it" }],
+    },
+    ...extra,
+  }) as ExpectedOutput;
+
+const owedCards = (slots: ExpectedOutput[]) =>
+  projectOwedSlots({
+    id: "s1",
+    goal: "g",
+    status: "active",
+    workspaceId: null,
+    projectId: null,
+    expectedOutputs: slots,
+  } as never);
+
+beforeAll(async () => {
+  for (const value of Object.values(schema)) {
+    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+  }
+  await h.client!.exec(
+    `create unique index if not exists access_requests_open_key_uidx
+       on access_requests (api_key_id) where status = 'open';
+     create unique index if not exists access_refusals_key_set_uidx
+       on access_refusals (api_key_id, permissions_key);`
+  );
+  await addUser(OWNER);
+});
+
+beforeEach(() => {
+  resetRefusalWindow();
+  h.limitVerdict = "granted";
+});
+
+async function sessionWith(slots: ExpectedOutput[]): Promise<string> {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into focus_sessions (id, user_id, expected_outputs) values ($1, $2, $3::jsonb)`,
+    [id, OWNER, JSON.stringify(slots)]
+  );
+  return id;
+}
+
+/** The `slot_asked` fact the asking agent's write leaves. */
+async function askedBy(agentUserId: string, sessionId: string, label: string) {
+  await h.client!.query(
+    `insert into events (id, timestamp, type, subject_id, subject_type, data)
+     values ($1, now(), $2, $3, 'focus_session', $4::jsonb)`,
+    [
+      randomUUID(),
+      FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE,
+      sessionId,
+      JSON.stringify({
+        sessionId,
+        expectedLabel: label,
+        blockedReason: "permission",
+        askedByAgentUserId: agentUserId,
+      }),
+    ]
+  );
+}
+
+const read = (keyId: string, sessionId: string, slots: ExpectedOutput[]) =>
+  runWithCallingKey(keyId, () =>
+    readFileAskContext({ userId: OWNER, sessionId, slots })
+  );
+
+async function slotsOf(sessionId: string): Promise<ExpectedOutput[]> {
+  const [row] = (
+    await h.client!.query<{ expected_outputs: ExpectedOutput[] }>(
+      `select expected_outputs from focus_sessions where id = $1`,
+      [sessionId]
+    )
+  ).rows;
+  return row!.expected_outputs;
+}
+
+describe("a permission question files its own request (step 1)", () => {
+  it("an unrefused key + a structured permission files ONE request and the question joins it", async () => {
+    const w = await world();
+    const q = permissionQuestion();
+    const ctx = await read(w.agentKey, await sessionWith([]), [q]);
+    const [open] = await openRequests(w.agentKey);
+    expect(open?.permissions).toEqual(["health.read"]);
+    expect(ctx.openAccessRequestId).toBe(open!.id);
+    const after = fileAskList([], [q], {
+      door: "output_mutations",
+      context: ctx,
+    });
+    expect(accessRequestFoldedInto(after[0])).toBe(open!.id);
+    // Reachability: the person's one card is the request, not the question.
+    expect(owedCards(after)).toEqual([]);
+  });
+
+  it("a second question for the same key joins that request, never a second one", async () => {
+    const w = await world();
+    const first = await read(w.agentKey, await sessionWith([]), [
+      permissionQuestion(),
+    ]);
+    const second = await read(w.agentKey, await sessionWith([]), [
+      permissionQuestion({ label: "Another look", blockerKey: "agent.read" }),
+    ]);
+    const rows = await openRequests(w.agentKey);
+    expect(rows).toHaveLength(1);
+    expect([...rows[0]!.permissions].sort()).toEqual([
+      "agent.read",
+      "health.read",
+    ]);
+    expect(second.openAccessRequestId).toBe(first.openAccessRequestId);
+  });
+
+  it("files nothing for a prose-only question, an invalid or full-access name, or a permission the key already holds", async () => {
+    const w = await world();
+    const session = await sessionWith([]);
+    for (const q of [
+      permissionQuestion({ blockerKey: undefined }),
+      permissionQuestion({ blockerKey: "needs the health page" }),
+      permissionQuestion({ blockerKey: "*" }),
+      // `entity.read` is held: nothing to grant (the refusal was about where).
+      permissionQuestion({ blockerKey: "entity.read" }),
+    ]) {
+      const ctx = await read(w.agentKey, session, [q]);
+      expect(ctx.openAccessRequestId).toBeUndefined();
+      expect(
+        owedCards(
+          fileAskList([], [q], { door: "output_mutations", context: ctx })
+        )
+      ).toHaveLength(1);
+    }
+    expect(await openRequests(w.agentKey)).toEqual([]);
+  });
+
+  it("leaves a question with real choices alone", async () => {
+    const w = await world();
+    const q = permissionQuestion({
+      ask: {
+        mode: "choose",
+        options: [
+          { label: "Allow health.read" },
+          { label: "Use the summary instead" },
+          { label: "Skip it" },
+        ],
+      },
+    } as never);
+    const ctx = await read(w.agentKey, await sessionWith([]), [q]);
+    expect(ctx.openAccessRequestId).toBeUndefined();
+    expect(await openRequests(w.agentKey)).toEqual([]);
+  });
+
+  it("files nothing when no key asks (a person in the app)", async () => {
+    const w = await world();
+    const ctx = await readFileAskContext({
+      userId: OWNER,
+      sessionId: await sessionWith([]),
+      slots: [permissionQuestion()],
+    });
+    expect(ctx.openAccessRequestId).toBeUndefined();
+    expect(await openRequests(w.agentKey)).toEqual([]);
+  });
+});
+
+describe("Allow closes the questions that waited on it (step 2)", () => {
+  const allow = (id: string) =>
+    accessRouter
+      .createCaller({
+        db: h.db,
+        authenticated: true,
+        userId: OWNER,
+        session: { identity: { id: OWNER } },
+      } as never)
+      .requests.allow({ id });
+
+  it("closes the key's open question for that permission, with a receipt; not another permission, another key, or a question with choices", async () => {
+    const w = await world();
+    const other = await world();
+    const mine = permissionQuestion();
+    const otherPermission = permissionQuestion({
+      label: "Read the agents",
+      blockerKey: "agent.read",
+    });
+    const withChoices = permissionQuestion({
+      label: "Which way for health?",
+      ask: {
+        mode: "choose",
+        options: [{ label: "a" }, { label: "b" }, { label: "c" }],
+      },
+    } as never);
+    const s = await sessionWith([mine, otherPermission, withChoices]);
+    for (const q of [mine, otherPermission, withChoices])
+      await askedBy(w.agent, s, q.label);
+    // Another key's agent asked the same permission in its own session.
+    const foreign = await sessionWith([permissionQuestion()]);
+    await askedBy(other.agent, foreign, mine.label);
+    // The request that asks only `health.read`.
+    await read(w.agentKey, await sessionWith([]), [mine]);
+    const [open] = await openRequests(w.agentKey);
+    expect(open!.permissions).toEqual(["health.read"]);
+
+    await allow(open!.id);
+
+    const slots = await slotsOf(s);
+    expect(slots.find((x) => x.label === mine.label)).toMatchObject({
+      retiredReason: "resolved",
+      resolvedBy: { ref: `access_request:${open!.id}`, to: "allowed" },
+    });
+    expect(
+      slots.find((x) => x.label === otherPermission.label)?.retiredAt
+    ).toBeUndefined();
+    expect(
+      slots.find((x) => x.label === withChoices.label)?.retiredAt
+    ).toBeUndefined();
+    expect((await slotsOf(foreign))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("closes a question of a session the key was refused in, even with no name on it", async () => {
+    const w = await world();
+    const s = await sessionWith([
+      permissionQuestion({ blockerKey: undefined }),
+    ]);
+    await runWithNamedSession(s, () =>
+      noteAccessRefusal({
+        keyId: w.agentKey,
+        permissions: ["health.read"],
+        door: "synap_get_health",
+      })
+    );
+    const [open] = await openRequests(w.agentKey);
+    await allow(open!.id);
+    expect((await slotsOf(s))[0]).toMatchObject({ retiredReason: "resolved" });
+  });
+});

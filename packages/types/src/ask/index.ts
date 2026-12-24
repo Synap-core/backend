@@ -1926,6 +1926,7 @@ export {
   chooseRecommendation,
   type ChooseRecommendation,
   type ActView,
+  askAllowedRoomLine,
 } from "./card.js";
 
 /**

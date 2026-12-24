@@ -47,6 +47,7 @@ import {
   askNotAskedOnFileRoomLine,
 } from "@synap-core/types/ask";
 import { isUuid } from "@synap-core/types/property-render";
+import { fileRequestForPermissionQuestions } from "../access-requests/question-permission.js";
 import {
   ASK_OPEN_PER_SESSION_CAP,
   ASK_PER_AGENT_PER_DAY_CAP,
@@ -276,7 +277,9 @@ const logger = createLogger({ module: "file-ask-context" });
  * The request counts only when this session carries a refusal of this key
  * (`access_refusals.last_session_id`, 0484) whose permissions overlap the
  * request's: a `permission` ask about anything else (a governance rule, a
- * permission nothing refused here) stays a card. The key is the request's
+ * permission nothing refused here) stays a card unless it NAMES its permission
+ * and the key never had it (`fileRequestForPermissionQuestions`: the pod files
+ * the request itself, then the question joins it). The key is the request's
  * own (`getRequestApiKeyId`): a session login reads nothing. A failed read
  * files the question as asked (logged), never stops the write.
  */
@@ -285,12 +288,23 @@ async function readOpenAccessRequestFor(
   slots: readonly ExpectedOutput[]
 ): Promise<string | undefined> {
   if (
-    !sessionId ||
     !slots.some((s) => s.owner === "human" && s.blockedReason === "permission")
   )
     return undefined;
   const keyId = getRequestApiKeyId();
   if (!keyId) return undefined;
+  // No refusal of this session to join: a question that NAMES the permission
+  // (structured, never prose) files the key's request itself, then joins it.
+  const joined = sessionId
+    ? await readRefusedRequest(sessionId, keyId)
+    : undefined;
+  return joined ?? (await fileRequestForPermissionQuestions(slots));
+}
+
+async function readRefusedRequest(
+  sessionId: string,
+  keyId: string
+): Promise<string | undefined> {
   try {
     const [open] = await db
       .select({ id: accessRequests.id })

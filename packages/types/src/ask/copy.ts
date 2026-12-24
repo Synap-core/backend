@@ -146,6 +146,9 @@ export const en = {
   // said where it is shown, from its fate's end time.
   "ask.ends.line": "Ends {date} if nobody decides",
   "ask.closed.room": "“{question}” closed on its own: {why}.",
+  // A permission question its request's Allow closed (`askAllowedRoomLine`).
+  "ask.allowed.room":
+    "“{question}” closed: you allowed “{permission}” for this key. What it blocked can run again.",
   // A question whose fact had ALREADY happened when it was filed (the birth
   // policy): the door's reply to the asker. It was never put to the person.
   "ask.notAsked": "Not asked: {why}, before the question was filed.",
@@ -299,6 +302,8 @@ export const fr: Catalog<typeof en> = {
   "ask.closed.line": "Fermée d’elle-même : {why}",
   "ask.ends.line": "Se termine le {date} si personne ne décide",
   "ask.closed.room": "« {question} » s’est fermée d’elle-même : {why}.",
+  "ask.allowed.room":
+    "« {question} » est fermée : vous avez autorisé « {permission} » pour cette clé. Ce qu’elle bloquait peut reprendre.",
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
