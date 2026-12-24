@@ -29,7 +29,7 @@ import {
 } from "./connection-row-model";
 
 const TILE =
-  "flex w-44 shrink-0 flex-col items-start justify-center gap-1.5 rounded-lg border border-dashed border-divider p-3 text-left text-[13px] font-medium text-primary hover:bg-foreground/5";
+  "flex w-44 shrink-0 flex-col items-start justify-center gap-1.5 rounded-lg border border-dashed border-divider p-3 text-left type-caption font-medium text-primary hover:bg-foreground/5";
 
 export function ConnectionRow({
   read,
@@ -57,7 +57,7 @@ export function ConnectionRow({
       aria-busy={view.view === "loading" ? true : undefined}
       className="flex flex-col gap-2"
     >
-      <h2 className="text-[13px] font-medium text-foreground">
+      <h2 className="type-caption font-medium text-foreground">
         {t("row.label")}
       </h2>
       {view.view === "loading" && (
@@ -108,7 +108,7 @@ export function ConnectionRow({
             </li>
           </ul>
           {view.partial && (
-            <p role="status" className="text-[12px] text-foreground/65">
+            <p role="status" className="type-meta text-foreground/65">
               {t("row.partial")}
             </p>
           )}
