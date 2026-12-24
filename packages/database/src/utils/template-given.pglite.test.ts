@@ -982,6 +982,65 @@ describe("a pod start asks first", () => {
       }
     });
 
+    it("a colour, a category or a person-only mark the person cleared stays cleared, and a tick brings it back", async () => {
+      const id = await space();
+      const option = (tone: string) => ({
+        key: "won",
+        label: "Won",
+        category: "done",
+        tone,
+        humanOnly: true,
+      });
+      const def = (tone: string) => ({
+        profiles: [
+          {
+            slug: "ab-cleared",
+            displayName: "Deal",
+            properties: [
+              {
+                ...field("stage"),
+                enumValues: ["won"],
+                enumOptions: [option(tone)],
+              },
+            ],
+          },
+        ],
+      });
+      const stored = async () =>
+        (
+          await q<{ o: unknown }>(
+            `select constraints->'enumOptions'->0 as o from property_defs d join profiles p on p.id = d.profile_id where p.slug = 'ab-cleared' and d.slug = 'stage'`
+          )
+        )[0]!.o;
+      await pass(id, def("green"), { accepted: "install" });
+      const bare = { key: "won", label: "Won" };
+      await q(
+        `update property_defs d set constraints = jsonb_set(constraints, '{enumOptions,0}', $1::jsonb) from profiles p
+         where p.id = d.profile_id and p.slug = 'ab-cleared' and d.slug = 'stage'`,
+        [JSON.stringify(bare)]
+      );
+      const report = await pass(id, def("blue"), { accepted: "update" });
+      expect(await stored()).toEqual(bare);
+      expect(Object.values(report.items.left).map((l) => l.why)).toEqual([
+        "removed",
+        "removed",
+        "removed",
+      ]);
+      expect(Object.values(report.items.left).map((l) => l.label)).toContain(
+        'State "Won" (Deal), Color: "blue"'
+      );
+      // Theirs for sure: it waits for nobody.
+      expect(templateWaits(report)).toEqual([]);
+      await answerTemplateItems(h.db, {
+        workspaceId: id,
+        packageSlug: "tpl",
+        left: report.items.left,
+        ticked: (k) => k.startsWith("tone:"),
+      });
+      await pass(id, def("blue"), { accepted: "update" });
+      expect(await stored()).toEqual({ ...bare, tone: "blue" });
+    });
+
     it("the first status is not one the person removed, and the update still finishes", async () => {
       const id = await space();
       await pass(id, deal("zulu", V1), { accepted: "install" });
