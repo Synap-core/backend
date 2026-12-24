@@ -1064,6 +1064,21 @@ export async function setProfilePresentation(
   return rows.length > 0;
 }
 
+/** What a type says it is for: that key only, every other hint is kept. */
+export async function setProfileDescription(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  description: string
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('description', ${description}::text)`,
+      updatedAt: new Date(),
+    })
+    .where(eq(profiles.id, profileId));
+}
+
 /**
  * `ui_hints` key holding the presentation the CATALOG last wrote (see
  * `setProfilePresentation`). Server-owned: `profiles.update` carries it over

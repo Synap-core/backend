@@ -67,6 +67,7 @@ vi.mock("../../routers/hub-protocol/rest/packages.js", () => ({
   },
 }));
 
+import { openPackage } from "./package-element.js";
 import { applyMarketInstall } from "./marketplace-install.js";
 
 const USER = "user-1";
@@ -192,7 +193,7 @@ const install = () =>
     source: "acme",
     userId: USER,
     workspaceId: null,
-    verifiedDefinition: TEMPLATE,
+    verifiedDefinition: openPackage("template", TEMPLATE),
   });
 
 /** The takeover refusal's sentence, or null when the install went through. */

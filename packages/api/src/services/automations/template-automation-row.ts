@@ -59,6 +59,8 @@ export async function findTemplateAutomationRow(
           : isNull(automationsTable.workspaceId)
       )
     )
+    // The app's delete archives: one still there comes before one put away.
+    .orderBy(drizzleSql`${automationsTable.status} = 'archived'`)
     .limit(1);
   return (row as unknown as TemplateAutomationRow | undefined) ?? null;
 }
@@ -125,9 +127,11 @@ export async function judgeTemplateAutomation(
 
 async function judgeRow(input: AutomationToJudge): Promise<Judged> {
   const { workspaceId, packageSlug, automation: a } = input;
-  const row = await findTemplateAutomationRow(workspaceId, a);
+  const found = await findTemplateAutomationRow(workspaceId, a);
   if (!packageSlug || !workspaceId)
-    return { row, verdict: row ? "replace" : "create" };
+    return { row: found, verdict: found ? "replace" : "create" };
+  // Archived is what the app's delete does: the person took it away.
+  const row = found?.status === "archived" ? null : found;
   if (!row) {
     const { db, eq, workspaces, templateItemKey, AUTOMATIONS_LISTED } =
       await import("@synap/database");

@@ -971,6 +971,7 @@ describe("the names a person takes", () => {
       playbooks: h.playbooks,
       capabilities: undefined,
       automations: undefined,
+      rules: undefined,
     });
     const ids = items.names.map((n) => n.id);
     expect(ids).toHaveLength(3);
@@ -979,6 +980,7 @@ describe("the names a person takes", () => {
     const take = (userId: string) =>
       applyItemChoices({
         userId,
+        packageSlug: "brand-library",
         ids,
         spaces: [
           { workspaceId: WS_BRAND, packageSlug: "brand-library", items },
@@ -1000,7 +1002,7 @@ describe("the names a person takes", () => {
     ];
     expect(await update([])).toMatchObject({
       status: "applied",
-      warning: expect.stringContaining('Not renamed: "Build a kit"'),
+      warning: expect.stringContaining('Not renamed or moved: "Build a kit"'),
     });
     h.playbooks = [{ name: "Build a kit", formerNames: ["Make a kit"] }];
     expect(await update([])).not.toHaveProperty("warning");
@@ -1322,6 +1324,23 @@ describe("a skill the new version lets more people or agents use", () => {
     expect((await plan()).choices!.map((c) => c.label)).toEqual([LABELS[1]]);
   });
 
+  it("an automation of its own that is missing is asked about; a no is remembered, a yes brings it", async () => {
+    h.capability = { automations: [{ name: "Weekly sync" }] };
+    const boxes = async () =>
+      ((await plan()).choices ?? []).map((c) => [c.label, c.note]);
+    const LINE = 'Automation "Weekly sync"';
+    expect(await boxes()).toEqual([
+      [LINE, expect.stringMatching(/^New, or removed by you/)],
+    ]);
+    await take([]);
+    expect(await boxes()).toEqual([
+      [LINE, expect.stringMatching(/^You removed it/)],
+    ]);
+    await take([(await plan()).choices![0]!.id]);
+    // From here on it counts as new: the apply makes it.
+    expect(await boxes()).toEqual([]);
+  });
+
   it("a line that is no longer offered refuses the whole update", async () => {
     const [box] = (await plan()).choices!;
     h.capability = { skills: [{ name: "send_mail", scope: "user" }] };
@@ -1363,6 +1382,7 @@ describe("a skill the new version lets more people or agents use", () => {
         playbooks: undefined,
         capabilities: [{ templateKey: "gmail" }],
         automations: undefined,
+        rules: undefined,
       });
     const answer = async (ids: string[]) =>
       applyItemChoices({

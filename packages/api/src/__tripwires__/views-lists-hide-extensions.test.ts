@@ -208,9 +208,13 @@ const READERS: Record<string, Reader> = {
     reads: 3,
     why: "the template reconcile matches live views by name: a hidden one missed would be made a second time",
   },
-  "packages/database/src/utils/template-names.ts": {
+  "packages/api/src/services/template-apply/template-item-moves.ts": {
     reads: 2,
-    why: "which view is which template item, and the lock on the one renamed: a hidden one is still the template's",
+    why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
+  },
+  "packages/database/src/utils/template-names.ts": {
+    reads: 4,
+    why: "which view is which template item, the lock on the one renamed and on its space, and whether another view has its old name: a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,

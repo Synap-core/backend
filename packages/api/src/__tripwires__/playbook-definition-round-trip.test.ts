@@ -71,7 +71,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     orderBy: () => chain,
     limit: async () => [] as unknown[],
   };
-  return { ...actual, db: { select: () => chain } };
+  // The permissions given are noted on the row.
+  const update = () => ({ set: () => ({ where: async () => undefined }) });
+  return { ...actual, db: { select: () => chain, update } };
 });
 
 import { PackageApplySchema } from "../routers/hub-protocol/rest/packages.js";

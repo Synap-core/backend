@@ -82,6 +82,7 @@ describe("planPlaybookReconcile", () => {
         applied: [],
         ownerOwned: [],
         held: [],
+        toolsAdded: [],
       });
   });
 

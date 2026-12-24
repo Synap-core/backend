@@ -46,7 +46,12 @@ export interface SpaceUpdateChanges {
   capabilitiesRemoved: string[];
   playbooksAdded: string[];
   /** Fields the template changed that the update writes. */
-  playbooksUpdated: Array<{ name: string; fields: string[] }>;
+  playbooksUpdated: Array<{
+    name: string;
+    fields: string[];
+    /** What it may use from then on, each by its name. */
+    toolsAdded?: string[];
+  }>;
   /** Fields edited on this space: kept, never overwritten. */
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** The template's playbooks whose name one here already has: left as it is. */
@@ -55,6 +60,22 @@ export interface SpaceUpdateChanges {
   names?: TemplateNameChange[];
   /** Removed here, or widening who reaches a type: only a person's own tick. */
   leftForThem?: string[];
+  /** Items taken over from another template. */
+  itemsMoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    from: string;
+    /** Why the pod would refuse it: said, never offered. */
+    refused?: string;
+  }>;
+  /** Views the update makes again here: the first cannot be moved. */
+  secondCopies?: Array<{ name: string; from: string }>;
+  /** Items the template removed, all kept unless the person archives one. */
+  itemsRemoved?: Array<{
+    what: "playbook" | "view";
+    name: string;
+    state: "offer" | "edited" | "no-archive";
+  }>;
   /** `kind.field` whose list of choices the update changes. */
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
@@ -64,7 +85,7 @@ export interface SpaceUpdateChanges {
   /** Left out with no choice to make, one line each with why. */
   notAdded?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
-  layerTwo?: { applied: string[]; replaced: string[] };
+  layerTwo?: { applied: string[]; replaced: string[]; leftOut?: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -213,6 +234,47 @@ export function spaceUpdatePreviewRows(
     changed = true;
     row(path, label, items);
   }
+  const item = (i: { what: "playbook" | "view"; name: string }) =>
+    `${NAME_NOUN[i.what]} "${i.name}"`;
+  const some = (path: string, label: string, lines: string[]) => {
+    if (lines.length === 0) return;
+    changed = true;
+    row(path, label, lines);
+  };
+  some(
+    "itemsMoved",
+    "Now part of this template (a person brings each over on the update's page)",
+    (c.itemsMoved ?? [])
+      .filter((m) => !m.refused)
+      .map((m) => `${item(m)}, from ${m.from}`)
+  );
+  some(
+    "itemsRefused",
+    "Now part of this template, but cannot come here",
+    (c.itemsMoved ?? []).flatMap((m) =>
+      m.refused ? [`${item(m)}, from ${m.from}: ${m.refused}`] : []
+    )
+  );
+  some(
+    "secondCopies",
+    "A second copy will be added here",
+    (c.secondCopies ?? []).map(
+      (d) =>
+        `View "${d.name}": the one in ${d.from} does not say who made it, so it stays there`
+    )
+  );
+  some(
+    "itemsArchivable",
+    "No longer in the template (a person may archive each on the update's page)",
+    (c.itemsRemoved ?? []).filter((i) => i.state === "offer").map(item)
+  );
+  some(
+    "itemsRemoved",
+    "No longer in the template (kept, and no longer updated)",
+    (c.itemsRemoved ?? [])
+      .filter((i) => i.state !== "offer")
+      .map((i) => `${item(i)}${i.state === "edited" ? ": you changed it" : ""}`)
+  );
   if (c.pathsAdded?.length) {
     changed = true;
     row(
@@ -248,6 +310,10 @@ export function spaceUpdatePreviewRows(
       "Replaced by the template's copy (this space's differs)",
       c.layerTwo.replaced
     );
+  }
+  if (c.layerTwo?.leftOut?.length) {
+    changed = true;
+    row("layerTwoLeftOut", "Left out", c.layerTwo.leftOut);
   }
   if (c.fieldsLeft.length > 0) {
     changed = true;
@@ -299,7 +365,12 @@ export function spaceUpdatePreviewRows(
     row(
       "playbooksUpdated",
       "Playbooks updated from the template",
-      c.playbooksUpdated.map((p) => `${p.name} (${fieldList(p.fields)})`)
+      c.playbooksUpdated.map((p) => {
+        const line = `${p.name} (${fieldList(p.fields)})`;
+        return p.toolsAdded?.length
+          ? `${line}. It may also use: ${list(p.toolsAdded)}`
+          : line;
+      })
     );
   }
   if (c.playbooksKept.length > 0) {

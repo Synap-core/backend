@@ -45,7 +45,11 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
-import { failedItemLines } from "../capabilities/install-layers.js";
+import {
+  failedItemLines,
+  leftOutLines,
+  madeAgainLines,
+} from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
@@ -506,10 +510,10 @@ export async function applyTemplate(
   // What layer 1 itself did not converge (a template lifecycle the re-sync or
   // the compose could not declare, a kind it left out): the finisher withholds the stamp for it,
   // like a layer-2 item that did not land.
-  const layerOneFailures = layerOneUnconvergedLines(
+  const resync =
     layerOne?.reconciled ??
-      (core.status === "composed" ? core.reconcile : undefined)
-  );
+    (core.status === "composed" ? core.reconcile : undefined);
+  const layerOneFailures = layerOneUnconvergedLines(resync);
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
@@ -531,6 +535,8 @@ export async function applyTemplate(
               capabilities: layerTwo.capabilities,
               automations: layerTwo.automations as
                 DeclaredAutomation[] | undefined,
+              rules: layerTwo.rules,
+              userId,
             })
           );
     return finishWithTruth(
@@ -639,6 +645,15 @@ export async function applyTemplate(
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
         : null;
+  // What a person took away and the update left so: nothing is unfinished.
+  const leftOut = [
+    ...(resync?.passedOver ?? []).map((line) => `Not added: ${line}.`),
+    ...leftOutLines(layer2.status === "applied" ? layer2.post : undefined),
+    // A space just built had nothing to delete.
+    ...(outcome === "created"
+      ? []
+      : madeAgainLines(layer2.status === "applied" ? layer2.post : undefined)),
+  ];
 
   return {
     workspaceId,
@@ -657,7 +672,7 @@ export async function applyTemplate(
     ...(pendingVersionStamp ? { pendingVersionStamp } : {}),
     layer2,
     finished,
-    warning,
+    warning: [...(warning ? [warning] : []), ...leftOut].join(" ") || null,
   };
 }
 
