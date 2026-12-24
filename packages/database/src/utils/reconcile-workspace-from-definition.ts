@@ -1003,14 +1003,6 @@ export function resolveDefinitionViewRef(
   return { skip: "unknown", candidateIds: [] };
 }
 
-/** `: adds "A", "B", "C" and 2 more` (at most three names), or nothing. */
-function addedStatesWords(added: Array<{ label: string }>): string {
-  if (added.length === 0) return "";
-  const names = added.slice(0, 3).map((a) => `"${a.label}"`);
-  const more = added.length - names.length;
-  return `: adds ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-}
-
 /**
  * The space's capability list after a reconcile (section 1), and the live
  * capabilities it drops. `null` = the definition declares none: the live list
@@ -2524,7 +2516,7 @@ export async function reconcileWorkspaceFromDefinition(
             } else if (
               changed &&
               mayChange(
-                `States of "${prop.label}" (${profile.displayName})${addedStatesWords(added)}`,
+                `States of "${prop.label}" (${profile.displayName})`,
                 true
               )
             ) {

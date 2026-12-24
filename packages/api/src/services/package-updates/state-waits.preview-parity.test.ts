@@ -39,6 +39,9 @@ vi.mock("@synap/database", async (importOriginal) => ({
   },
   readTemplateState: () => ({ slug: "crm" }),
   reconcileWorkspaceFromDefinition: h.reconcile,
+  // The pass leaves out the items that follow a type deleted on the pod: none.
+  leaveOutDeletedTypes: async () => ({ types: [] }),
+  withoutAutomationsOn: (automations: unknown) => ({ kept: automations }),
   nextWorkspaceCapabilities: () => null,
 }));
 vi.mock("./standing.js", () => ({
@@ -57,9 +60,11 @@ vi.mock("../template-apply/template-items.js", () => ({
     layerOne: DEFINITION,
     layerTwo: {},
   }),
+  forAnyReader: (items: unknown) => items,
   readTemplateItems: async () => ({
     names: [],
     left: [],
+    reach: [],
     settled: [],
     moves: [],
     removed: [],
