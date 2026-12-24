@@ -413,7 +413,13 @@ export const SessionBlockedPayload = z.looseObject({
     z.object({ code: z.string() }),
     z.object({ reason: z.string() }),
   ]),
-  fix: z.object({ door: z.string(), label: z.string() }).nullable(),
+  fix: z
+    .object({
+      door: z.string(),
+      label: z.string(),
+      ref: z.string().optional(),
+    })
+    .nullable(),
   /** A `BLOCK_LIFTERS` word. */
   liftedBy: z.string(),
   agentUserId: id.nullable(),
@@ -426,6 +432,13 @@ export const SessionBlockLiftedPayload = z.looseObject({
   blockId: id,
   cause: z.enum(BLOCK_LIFT_CAUSES),
   liftedAt: z.string(),
+});
+
+/** `access_request.decided`: a person allowed or dismissed an access request. */
+export const AccessRequestDecidedPayload = z.looseObject({
+  requestId: id,
+  status: z.enum(["allowed", "dismissed"]),
+  decidedByUserId: id,
 });
 
 export const RelayCorrectedPayload = z.looseObject({
