@@ -501,6 +501,8 @@ const pausedAsked = new Map<
   EditRow,
   Array<{ label: string; suggested?: boolean }>
 >();
+/** Every line of the page, template → its labels. */
+const asked = new Map<string, string[]>();
 const pausedNow = new Map<EditRow, Array<{ state: string; cron?: string }>>();
 const pausedIn = (slug: string) =>
   rows.flatMap((row) =>
@@ -530,6 +532,10 @@ async function answers(
       (c) =>
         `box ${slug}: ${c.suggested ? "[x]" : "[ ]"} ${c.label}${notedOn(c)}`
     )
+  );
+  asked.set(
+    slug,
+    offered.map((c) => c.label)
   );
   const hours = new Set<string>();
   for (const { row, playbook } of pausedIn(slug)) {
@@ -929,6 +935,21 @@ export function trial(
       }
     );
 
+    it.for(
+      rows.flatMap((row) =>
+        row.template === slug && row.edit.do === "archiveAutomation"
+          ? [{ row, automation: row.edit.automation }]
+          : []
+      )
+    )(
+      "archived $automation stays away, and nobody is asked",
+      ({ row, automation }, ctx) => {
+        if (!seen.has(row)) ctx.skip();
+        expect(
+          (asked.get(slug) ?? []).filter((l) => l.includes(`"${automation}"`))
+        ).toEqual([]);
+      }
+    );
     it.for(pausedIn(slug))(
       "the new hour of paused $playbook is offered, never taken alone",
       ({ row, playbook }, ctx) => {

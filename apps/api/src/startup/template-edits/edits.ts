@@ -821,6 +821,23 @@ export const ROWS_MORE: EditRow[] = [
     },
   },
   {
+    template: "brand-library",
+    edit: { do: "clearType", kind: "brand-color", clear: "description" },
+  },
+  {
+    template: "brand-library",
+    edit: { do: "clearType", kind: "brand-asset", clear: "presentation" },
+  },
+  {
+    // The new version starts it as a draft.
+    template: "foundation",
+    edit: { do: "clearStart", kind: "narrative", field: "status" },
+  },
+  {
+    template: "builder-workspace",
+    edit: { do: "clearStart", kind: "ui-design", field: "design-status" },
+  },
+  {
     // The new version names "Engagement" so.
     template: "operations",
     edit: { do: "ownType", slug: "job", name: "Job" },
