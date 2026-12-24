@@ -477,6 +477,92 @@ describe("a space older than the record, on a proven version", () => {
     expect(deal!.h).not.toHaveProperty("presentation");
   });
 
+  it("where a field points, a type's path, a kind of link, a required mark: cleared where the former software refilled them, else asked", async () => {
+    const one = {
+      profiles: [
+        {
+          slug: "ticket",
+          displayName: "Ticket",
+          properties: [
+            {
+              slug: "parent",
+              label: "Parent",
+              valueType: "entity_id",
+              targetProfileSlug: "ticket",
+              relation: "follows",
+            },
+            {
+              slug: "status",
+              label: "Status",
+              valueType: "string",
+              enumValues: ["todo", "done"],
+            },
+          ],
+          lifecycle: {
+            property: "status",
+            initialStatus: "todo",
+            options: [
+              { key: "todo", label: "To do", category: "open" },
+              { key: "done", label: "Done", category: "done" },
+            ],
+          },
+        },
+      ],
+      relationDefs: [{ slug: "follows", displayName: "Follows" }],
+      entityLinks: [
+        {
+          sourceProfileSlug: "ticket",
+          targetProfileSlug: "ticket",
+          type: "follows",
+          required: true,
+        },
+      ],
+    };
+    await apply(one, { accepted: "install" });
+    const now = async () =>
+      (
+        await q<Record<string, unknown>>(
+          `select (select target_profile_id is not null from property_defs where slug = 'parent') as points,
+                  (select relation_def_id is not null from property_defs where slug = 'parent') as links,
+                  (select bool_or(is_lifecycle) from profile_properties l join profiles p on p.id = l.profile_id where p.slug = 'ticket') as path,
+                  (select metadata->>'required' from profile_relations limit 1) as required`
+        )
+      )[0]!;
+    expect(await now()).toEqual({
+      points: true,
+      links: true,
+      path: true,
+      required: "true",
+    });
+    await q(
+      `update property_defs set target_profile_id = null, relation_def_id = null where slug = 'parent'`
+    );
+    await q(
+      `update profile_properties set is_lifecycle = false, default_value = null`
+    );
+    await q(`update profile_relations set metadata = '{}'::jsonb`);
+    const cleared = await now();
+    await forget();
+    await firstStart(one, { definition: one as never });
+
+    const required = key.required("ticket->ticket:follows");
+    expect((await record()).given).toMatchObject({
+      [key.points("ticket", "parent")]: "ticket",
+      [key.path("ticket")]: "status",
+      [key.links("ticket", "parent")]: "",
+      [required]: "",
+    });
+    const r = await apply(one, { accepted: "update" });
+    expect(lines(r)).toMatchObject({
+      [key.links("ticket", "parent")]: "unsure",
+      [required]: "unsure",
+    });
+    // The template says what it said before: these stay away, with no line.
+    expect(lines(r)).not.toHaveProperty([key.points("ticket", "parent")]);
+    expect(lines(r)).not.toHaveProperty([key.path("ticket")]);
+    expect(await now()).toEqual(cleared);
+  });
+
   it("a board that comes from another template, and is not here, is asked about", async () => {
     await forget();
     const withMoved = {
