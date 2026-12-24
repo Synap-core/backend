@@ -113,7 +113,8 @@ export function watchReads(page, state) {
     if (!isRead(req)) return;
     state.open.delete(req);
     // our own aborts are already in state.violations
-    if (!/aborted/i.test(req.failure()?.errorText ?? ""))
+    // exact: a dropped connection is ERR_CONNECTION_ABORTED
+    if (req.failure()?.errorText !== "net::ERR_ABORTED")
       state.failedReads.push(`failed ${pathOf(req)}`);
   });
 }

@@ -137,6 +137,23 @@ describe("failed pod reads", () => {
     expect(await settleReads(state, 50)).toEqual(["/trpc/views.execute"]);
   });
 
+  it("a dropped connection is a failed read, our own abort is not", () => {
+    const listeners: Record<string, (arg: unknown) => void> = {};
+    const page = {
+      on: (event: string, fn: unknown) => {
+        listeners[event] = fn as (arg: unknown) => void;
+      },
+    };
+    const state: ReadState = { failedReads: [], open: new Set() };
+    watchReads(page, state);
+    for (const errorText of ["net::ERR_ABORTED", "net::ERR_CONNECTION_ABORTED"])
+      listeners.requestfailed!({
+        url: () => `https://pod.test/trpc/${errorText.slice(5)}`,
+        failure: () => ({ errorText }),
+      });
+    expect(state.failedReads).toEqual(["failed /trpc/ERR_CONNECTION_ABORTED"]);
+  });
+
   it("a run with an unfinished read is an error, never ok", () => {
     const clean = { violations: [], failedReads: [], unread: [] };
     const ok = { status: "ok" as const, ms: 900 };
