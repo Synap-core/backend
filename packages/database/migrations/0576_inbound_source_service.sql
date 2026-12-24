@@ -15,4 +15,4 @@
 -- 0000_baseline_schema.sql and schema-coherence.ts.
 
 ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "service" text;
-ALTER TABLE "inbound_deliveries" ADD COLUMN IF NOT EXISTS "arrival" jsonb;
+SELECT 1;
