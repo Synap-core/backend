@@ -2333,6 +2333,10 @@ export type TrackHistoryEvent = TrackHistoryEventBase & ({
 	/** Any other status move (complete, reopen, archive). */
 	kind: "status_changed";
 	toStatus: string;
+} | {
+	/** It changed project, or its last move was taken back. */
+	kind: "moved";
+	undone: boolean;
 });
 /** The `tracks.history` read. Newest first. */
 export interface TrackHistoryWire {
@@ -42247,6 +42251,8 @@ export interface TrackView {
 	verdictBy: string | null;
 	/** ISO-8601 — when it was closed; `null` when not recorded (before 0344). */
 	verdictAt: string | null;
+	/** ISO-8601 — when it last changed project; `null` or absent = it never did. */
+	movedAt?: string | null;
 	/** What "done" looks like, in words (0345) — `null` when unsaid. */
 	endState: string | null;
 	/**
@@ -42417,6 +42423,16 @@ export interface CriterionPlaybooks {
 	 */
 	subjectId: string | null;
 }
+/**
+ * What a preview never looks at. What it counted and this reader cannot open
+ * is a `notVisible` beside its count.
+ */
+export type GoalMoveUnlisted = 
+/**
+ * Blocks that read the project it leaves, on this goal's Home, that
+ * project's Home or in a document: to check after the move.
+ */
+"blocks_on_pages";
 /** How many there are, and how many of those the reader cannot open. */
 export interface GoalMoveCount {
 	total: number;
@@ -42459,6 +42475,8 @@ export interface GoalMoveCuts {
 export interface GoalMovePeople {
 	/** They see the project it leaves and not the one it goes to. */
 	lose: number;
+	/** The names of those among them who share a space with the reader. */
+	loseNamed: string[];
 	/** They see the project it goes to and not the one it leaves. */
 	gain: number;
 }
@@ -42511,8 +42529,8 @@ export interface GoalMovePreview {
 	leftEmpty: string | null;
 	/** Empty = nothing known stands in the way. */
 	blockers: GoalMoveBlocker[];
-	/** What this answer does not cover, in words. */
-	leftOut: string[];
+	/** What this answer does not cover. */
+	leftOut: GoalMoveUnlisted[];
 	/**
 	 * What would move and where, as one opaque value: the move takes it back,
 	 * and is refused when it is no longer true (`goal-move-plan.ts`).
@@ -42568,7 +42586,22 @@ export interface GoalMoveUndoPreview {
 	refusals: string[];
 	/** Workers the move left paused, still to rebuild. */
 	pausedWorkers: number;
+	/** What this answer does not cover. */
+	leftOut: GoalMoveUnlisted[];
 	fingerprint: string;
+}
+/** What a goal's page says of its last move. */
+export interface GoalMoveState {
+	/**
+	 * `yes`: this person may take the last move back. `gone`: they could have,
+	 * but this pod has cleaned up its record. `no`: nothing to undo, or not
+	 * theirs to.
+	 */
+	undo: "gone" | "no" | "yes";
+	/** ISO-8601: how long they can, on a pod that cleans up its events. */
+	undoUntil: string | null;
+	/** Workers a move left paused; `null` = one they cannot open. */
+	pausedWorkers: Array<string | null>;
 }
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
@@ -73520,8 +73553,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				editable?: true | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				search?: string | undefined;
 				status?: "active" | "archived" | "completed" | undefined;
 			} | undefined;
 			meta: object;
@@ -80239,6 +80274,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: GoalMovePreview;
 		}>;
+		moveState: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: GoalMoveState;
+		}>;
 		ofSession: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				sessionId: string;
@@ -80274,6 +80316,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			}) | {
 				status: "exists" | "started";
 				track: TrackView;
+			};
+		}>;
+		requestedMove: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				proposalId: string;
+			};
+			meta: object;
+			output: {
+				asAsked: boolean;
+				preview: GoalMovePreview;
 			};
 		}>;
 		setDirection: import("@trpc/server").TRPCMutationProcedure<{
