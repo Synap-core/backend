@@ -859,8 +859,99 @@ export function nextWorkspaceCapabilities(
   return { next, removed: current.filter((c) => !kept.has(c)) };
 }
 
+/**
+ * A board the person renamed on a pod older than the name marks: the event log
+ * says it was created here under the template's name, and it is still here. It
+ * is marked as the template's, so it is known under its new name; unmarked,
+ * its old name read as missing, and a yes added a second one.
+ *
+ * The former software left no mark on its boards, so a person's own board of
+ * that name and type, renamed since, is taken for it too: then the template's
+ * is not offered, and nothing of theirs changes.
+ */
+async function markRenamedBoards(
+  dbConn: any,
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    declared: ReadonlyArray<{
+      name?: string;
+      displayName?: string;
+      type: string;
+    }>;
+  }
+): Promise<void> {
+  const { workspaceId, packageSlug } = input;
+  const live: Array<{
+    id: string;
+    name: string;
+    type: string;
+    stamp: string | null;
+  }> = await dbConn
+    .select({
+      id: views.id,
+      name: views.name,
+      type: views.type,
+      stamp: drizzleSql<
+        string | null
+      >`${views.metadata} ->> ${VIEW_NAME_STAMP_KEY}`,
+    })
+    .from(views)
+    .where(eq(views.workspaceId, workspaceId));
+  const known = new Set(live.flatMap((v) => [v.name, v.stamp]));
+  const missing = input.declared.flatMap((v) => {
+    const name = v.name ?? v.displayName;
+    return name && !known.has(name) ? [{ name, type: v.type }] : [];
+  });
+  if (missing.length === 0) return;
+  const born: Array<{ id: string; name: string; by: string | null }> =
+    await readEvents(
+      { types: ["view.create.completed"], since: eventsSince() },
+      ({ from, c, where }) =>
+        dbConn
+          .select({
+            id: c.subjectId,
+            name: drizzleSql<string>`${c.data} ->> 'name'`,
+            by: drizzleSql<
+              string | null
+            >`${c.data} #>> '{metadata,installedByPackage}'`,
+          })
+          .from(from)
+          .where(
+            and(
+              where,
+              drizzleSql`coalesce(${c.workspaceId}, ${c.data} ->> 'workspaceId') = ${workspaceId}`,
+              inArray(
+                drizzleSql`${c.data} ->> 'name'`,
+                missing.map((v) => v.name)
+              )
+            )
+          )
+          // The last one made: a former start made it again after a rename.
+          .orderBy(desc(c.timestamp))
+    );
+  for (const { name, type } of missing) {
+    const row = born
+      .filter((b) => b.name === name && (!b.by || b.by === packageSlug))
+      .map((b) => live.find((v) => v.id === b.id))
+      .find((v) => v && v.type === type && !v.stamp);
+    if (!row) continue;
+    await dbConn
+      .update(views)
+      .set({
+        metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${name}::text)`,
+      })
+      .where(eq(views.id, row.id));
+    logger.info(
+      { workspaceId, packageSlug, board: name, now: row.name },
+      "a board of the template was renamed here: known under its new name"
+    );
+  }
+}
+
 /** How far back that is read. Older: it is asked about, like any other. */
 const ONCE_HERE_DAYS = 180;
+const eventsSince = () => new Date(Date.now() - ONCE_HERE_DAYS * 86_400_000);
 
 /**
  * Which of these missing items were here once: the event log says a board or a
@@ -879,7 +970,7 @@ async function readOnceHere(
   const rows: Array<{ key: string }> = await readEvents(
     {
       types: ["view.create.completed", "entity.create.completed"],
-      since: new Date(Date.now() - ONCE_HERE_DAYS * 86_400_000),
+      since: eventsSince(),
     },
     ({ from, c, where }) => {
       const key = drizzleSql<string>`case when ${c.subjectType} = 'view'
@@ -1008,6 +1099,8 @@ async function recordInstalled(
         installedByPackage: packageSlug,
         accepted: "update",
         dryRun: true,
+        // One that is nowhere is missing like any other, never left unsaid.
+        movedViewsChecked: true,
         readsGiven: true,
       })
     ).items;
@@ -1141,6 +1234,12 @@ export async function reconcileWorkspaceFromDefinition(
     : installer
       ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
       : undefined;
+  if (!stored && installer && !dryRun && accepted !== "install")
+    await markRenamedBoards(dbConn, {
+      workspaceId,
+      packageSlug: installer,
+      declared: (opts.installed?.definition ?? definition).views ?? [],
+    });
   if (!stored && installer && opts.installed && !dryRun) {
     const wrote = await recordInstalled(
       dbConn,

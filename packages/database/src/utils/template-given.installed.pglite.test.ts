@@ -537,8 +537,49 @@ describe("a space older than the record, on a proven version", () => {
     await forget();
     expect(await offered()).toEqual([["Deals", false]]);
     await firstStart();
-    expect(await offered()).toEqual([["Deals", true]]);
+    expect(await offered()).toEqual([
+      ["Deals", true],
+      // Theirs: its new name in the template is never proposed ticked.
+      ["My notes", false],
+    ]);
   });
+
+  it.each([
+    ["the version is known", true],
+    ["no version is known", false],
+  ])(
+    "a board they renamed is known under its new name, and never made again: %s",
+    async (_, known) => {
+      // As the former software left them: no mark, and "Notes" made again by
+      // a start after a first rename, then renamed too.
+      const strip = () =>
+        q(`update views set metadata = metadata - $1::text`, [
+          VIEW_NAME_STAMP_KEY,
+        ]);
+      await q(`update views set name = 'First name' where name = 'Notes'`);
+      await strip();
+      await forget();
+      await apply(VERSION_1, { accepted: "install" });
+      await q(`update views set name = 'My notes' where name = 'Notes'`);
+      // Of another sort: no trace of the template's.
+      await q(`update views set name = 'My deals' where name = 'Deals'`);
+      await q(`update views set type = 'list' where name = 'My deals'`);
+      await strip();
+      await forget();
+      const count = async () =>
+        (await q(`select 1 from views where type = 'whiteboard'`)).length;
+      const before = await count();
+      await (known ? firstStart() : apply(VERSION_1));
+
+      const r = await apply(VERSION_1, { accepted: "update", dryRun: true });
+      expect(lines(r)).toEqual({ [key.view("Deals")]: "unsure" });
+      await apply(VERSION_1, { accepted: "update" });
+      expect(await count()).toBe(before);
+      expect(
+        await q(`select name from views where name = 'My notes'`)
+      ).toHaveLength(1);
+    }
+  );
 
   it("one start is enough, and says what it recorded; the next one records nothing", async () => {
     await edit();
