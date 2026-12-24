@@ -281,6 +281,15 @@ describe("Needs tidying sits beside the kinds", () => {
     expect(list.contains(aside)).toBe(false);
   });
 
+  it("is left out inside a space: its list and Retire are the whole pod's", async () => {
+    pod.tidy = true;
+    await open(inside(SPACE_A));
+    expect(cards()).toEqual(["deal", "note"]);
+    expect(
+      document.querySelector('aside[aria-label="Needs tidying"]')
+    ).toBeNull();
+  });
+
   it("is omitted when nothing needs tidying", async () => {
     await open("");
     expect(

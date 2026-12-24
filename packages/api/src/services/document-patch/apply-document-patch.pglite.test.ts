@@ -55,8 +55,6 @@ const h = vi.hoisted(() => ({
   /** The agent is at its pending-proposal cap. */
   atCap: false,
   previews: 0,
-  /** The facts a patch OWED (`oweEvent`), in order. */
-  owed: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -115,17 +113,16 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
+// The write owes its `document.update` fact in its transaction; this PGlite
+// has no `event_outbox` (`documents.doors-owe-facts` reads the real rows).
 vi.mock("@synap/events", () => ({
   emitSideEffects: async () => undefined,
-  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
-    h.owed.push(fact);
-    return {
-      id: randomUUID(),
-      at: new Date(),
-      type: `${String(fact.subjectType)}.${String(fact.action)}.completed`,
-      duplicate: false,
-    };
-  },
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "document.update.completed",
+    duplicate: false,
+  }),
   dispatchOwed: async () => 0,
 }));
 
@@ -253,6 +250,7 @@ import {
   documents,
   documentVersions,
   focusSessions,
+  users,
 } from "@synap/database/schema";
 import {
   applyDocumentPatch,
@@ -349,7 +347,14 @@ async function row(id: string) {
 }
 
 beforeAll(async () => {
-  for (const t of [documents, documentVersions, focusSessions, automationRuns])
+  for (const t of [
+    documents,
+    documentVersions,
+    focusSessions,
+    automationRuns,
+    // Who an agent writes for (`documentWriteActor`).
+    users,
+  ])
     await h.client!.exec(ddlFor(t as PgTable));
 });
 
@@ -369,7 +374,6 @@ beforeEach(() => {
   h.denyGateOnly = false;
   h.atCap = false;
   h.previews = 0;
-  h.owed = [];
 });
 
 describe("applyDocumentPatch — a person's patch applies", () => {
@@ -565,23 +569,6 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
     expect(applied.revision).toBe(2);
     expect((await row(id)).content).toContain("on Monday");
     expect(h.replaced).toEqual([{ documentId: id, revision: 2 }]);
-  });
-
-  it("owes document.update.completed naming the agent that wrote it, so the timeline reads the edit", async () => {
-    const id = await newDocument();
-    const proposal = await proposalFor(id, [
-      { op: "replace_text", old: "on Friday", new: "on Monday" },
-    ]);
-    h.owed = [];
-    await applyApprovedDocumentPatch(proposal, USER);
-    expect(h.owed).toHaveLength(1);
-    expect(h.owed[0]).toMatchObject({
-      subjectType: "document",
-      action: "update",
-      subjectId: id,
-      agentUserId: AGENT,
-      delivery: "full",
-    });
   });
 
   it("a person's save elsewhere after filing no longer fails it: both land, merged line by line", async () => {

@@ -31,10 +31,12 @@ import {
   findProjectDedupCandidates,
   getDb,
   inArray,
+  isNull,
   links,
   liveLinkWhere,
   or,
   projects,
+  type SQL,
 } from "@synap/database";
 import {
   LINK_PRIMARY_KEY,
@@ -154,7 +156,10 @@ export async function readVisibleProjectRefs(
 }
 
 /** May this person edit the project? (an editor of its space, or its owner) */
-async function mayEditProject(id: string, userId: string): Promise<boolean> {
+export async function mayEditProject(
+  id: string,
+  userId: string
+): Promise<boolean> {
   const [row] = await db
     .select({ workspaceId: projects.workspaceId, ownerId: projects.userId })
     .from(projects)
@@ -168,6 +173,41 @@ async function mayEditProject(id: string, userId: string): Promise<boolean> {
     if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
     throw err;
   }
+}
+
+/**
+ * Among the projects `visible` selects, those this person can edit
+ * ({@link mayEditProject}'s rule), as a condition: a page of them is full and
+ * a search reaches every one. One read per space; a project in no space is its
+ * owner's.
+ */
+export async function editableProjectsWhere(
+  visible: SQL,
+  userId: string
+): Promise<SQL> {
+  const owner = drizzleSql<
+    string | null
+  >`case when ${projects.workspaceId} is null then ${projects.userId} end`;
+  const places = await db
+    .selectDistinct({ workspaceId: projects.workspaceId, ownerId: owner })
+    .from(projects)
+    .where(visible);
+  const spaces: string[] = [];
+  const owners: string[] = [];
+  for (const place of places) {
+    try {
+      await assertWorkspaceWrite(db, userId, place);
+    } catch (err) {
+      if (err instanceof TRPCError && err.code === "FORBIDDEN") continue;
+      throw err;
+    }
+    if (place.workspaceId) spaces.push(place.workspaceId);
+    else if (place.ownerId) owners.push(place.ownerId);
+  }
+  return or(
+    inArray(projects.workspaceId, spaces),
+    and(isNull(projects.workspaceId), inArray(projects.userId, owners))
+  )!;
 }
 
 /** The live parent edges (`up`) or sub-project edges (`down`) of these projects. */

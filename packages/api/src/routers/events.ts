@@ -743,17 +743,15 @@ export const eventsRouter = router({
                 : null,
             workspaceId: e.workspaceId ?? null,
             sessionId: e.sessionId ?? null,
-            // An event that NAMES its agent is the agent's: the repository
-            // echo and the owed facts carry `agentUserId` and never claim
-            // `isAgent` (the ungoverned-write ceiling counts that flag), so
-            // the name alone says who acted.
+            // `agent_user_id` names the agent that acted; the person is
+            // `user_id` (the owner). `is_agent` alone is not the test: the
+            // repository echo and the owed delivery set the id without the
+            // flag (the flag feeds the daily ungoverned-write ceiling).
             actor: e.agentUserId
               ? { kind: "agent" as const, id: e.agentUserId }
-              : e.isAgent
-                ? null
-                : e.userId
-                  ? { kind: "person" as const, id: e.userId }
-                  : null,
+              : !e.isAgent && e.userId
+                ? { kind: "person" as const, id: e.userId }
+                : null,
           })),
         nextCursor:
           rows.length > input.limit && last?.cursorAt

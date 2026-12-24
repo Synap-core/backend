@@ -20,6 +20,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.3-4.4).
  */
 
+import type { OwedEvent } from "@synap/events";
 import {
   getDb,
   eq,
@@ -65,7 +66,10 @@ import {
   ONE_LIVE_RUN_INDEX,
 } from "@synap/database/schema";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
-import { notifySessionNeedsYou } from "../focus-sessions/notify-needs-you.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../focus-sessions/needs-you-raised.js";
 import {
   addCreateTimeBlockers,
   type CreateTimeBlockerReport,
@@ -164,6 +168,12 @@ import {
   type AlreadyRunningReason,
   type LiveRunOfSubject,
 } from "./live-run-of-subject.js";
+import {
+  goalForRun,
+  goalRefusedRun,
+  recordRunGoalFiling,
+  type RunGoalFiling,
+} from "./run-goal-filing.js";
 
 const logger = createLogger({ module: "run-playbook" });
 
@@ -504,6 +514,8 @@ type PlaybookRunStarted = {
    * when nobody was, and on a reused session (the hand-off did not apply).
    */
   handedTo?: RunHandedTo;
+  /** The run named no goal and a goal's check names its playbook (`run-goal-filing.ts`). */
+  goalFiling?: RunGoalFiling;
   /** Present only on the no-subject branch, so both union members share the key. */
   skipped?: undefined;
   /** Present only on a one-shot run (`executor: "generate"`). */
@@ -1837,6 +1849,54 @@ export async function runPlaybook(
     if (live) return alreadyRunningResult(live);
   }
 
+  // A run that names no goal, when ONE goal's own check names its playbook.
+  // Not a part of another run (its parent's filing is its own), a trial or a
+  // one-shot. Decided here, past the worker's set: a set is listed under the
+  // project the caller named, never narrowed by this.
+  let goalChoice =
+    filing.trackId || oneShot || input.trial || input.stageOf || input.stageOnly
+      ? null
+      : await goalForRun({
+          playbook,
+          userId: input.userId,
+          projectId: filing.projectId,
+          subjectId: runInput.subjectId ?? null,
+        });
+  let placed = filing;
+  if (goalChoice?.status === "filed") {
+    try {
+      placed = await resolveRunFiling({
+        ...input,
+        projectId: goalChoice.goal.projectId,
+        trackId: goalChoice.goal.trackId,
+        trackStage: undefined,
+        goalCriterionKeys: goalChoice.goal.criterionKeys,
+      });
+    } catch (err) {
+      // The goal ended or changed since it was read: the run goes on, in none.
+      logger.warn({ err, playbookId: playbook.id }, "goal of the run refused");
+      goalChoice = await goalRefusedRun(goalChoice.goal, input.userId);
+    }
+  }
+  /** A session this call started: its filing recorded and said. */
+  const told = async (result: RunPlaybookResult): Promise<RunPlaybookResult> =>
+    goalChoice &&
+    result.session &&
+    !result.reused &&
+    !result.alreadyRunning &&
+    !result.generated
+      ? {
+          ...(result as PlaybookRunStarted),
+          goalFiling: await recordRunGoalFiling({
+            choice: goalChoice,
+            session: result.session,
+            projectIdBefore: filing.projectId,
+            userId: input.userId,
+            agentUserId: input.agentUserId ?? null,
+          }),
+        }
+      : result;
+
   // S9: resolve the input strategy into per-run param payloads. The first item
   // is the primary (returned) run; the rest fan out as side effects.
   const { items: runItems, advanceCursor } = await resolveInputItems(
@@ -1853,7 +1913,7 @@ export async function runPlaybook(
       playbook,
       runInput,
       runItems[0] ?? {},
-      filing,
+      placed,
       undefined,
       handOff,
       runOn
@@ -1866,6 +1926,7 @@ export async function runPlaybook(
   // call fans out the other items.
   if (primary.alreadyRunning) return primary;
   await advanceCursor();
+  primary = await told(primary);
 
   // Fan-out: additional items each get their own session/channel/run. Failures
   // are logged but never abort the primary result. A trial is ONE run. Only
@@ -1873,14 +1934,16 @@ export async function runPlaybook(
   // same click, never a second run of it.
   for (let i = 1; !input.trial && i < runItems.length; i++) {
     try {
-      await executeSingleRun(
-        playbook,
-        { ...runInput, oneLivePerSubject: false },
-        runItems[i],
-        filing,
-        undefined,
-        handOff,
-        runOn
+      await told(
+        await executeSingleRun(
+          playbook,
+          { ...runInput, oneLivePerSubject: false },
+          runItems[i],
+          placed,
+          undefined,
+          handOff,
+          runOn
+        )
       );
     } catch (err) {
       logger.error(
@@ -2196,6 +2259,7 @@ async function executeSingleRun(
   // the race on the 0427 index has written nothing and answers with the run
   // that won.
   const oneLive = input.oneLivePerSubject === true && !!input.subjectId;
+  let needsYou: OwedEvent | null = null;
   const born = await instantiateSession({
     ...(oneLive ? { oneLivePerSubject: true } : {}),
     playbookId: playbook.id,
@@ -2248,6 +2312,20 @@ async function executeSingleRun(
         ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
         : undefined),
     metadata: sessionMetadata,
+    // A run born owing the person something (a playbook step declared
+    // `owner: "human"`, an unanswered required param on the `owe` path) tells
+    // them when nobody is in front of it: an agent started it, or a HEADLESS
+    // door did (`owe` is declared exactly for those, see
+    // `RunPlaybookInput.onMissingRequired`). The PERSON is the recipient.
+    owe: async (tx, row) => {
+      needsYou = await oweSessionNeedsYou(tx, {
+        sessionId: row.id,
+        byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
+        agentUserId: input.agentUserId,
+        recipientUserId: input.userId,
+        reason: { kind: "slots", before: [], after: row.expectedOutputs },
+      });
+    },
   }).then(
     (created) => ({ created }),
     async (err: unknown) => {
@@ -2284,21 +2362,7 @@ async function executeSingleRun(
     });
   }
 
-  // A run born owing the person something (a playbook step declared
-  // `owner: "human"`, an unanswered required param on the `owe` path) tells
-  // them — once per session window — when nobody is in front of it: an agent
-  // started it, or a HEADLESS door did (`owe` is declared exactly for those,
-  // see `RunPlaybookInput.onMissingRequired`). The PERSON owns the run and is
-  // the recipient.
-  if (session) {
-    await notifySessionNeedsYou({
-      sessionId: session.id,
-      byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
-      agentUserId: input.agentUserId,
-      recipientUserId: input.userId,
-      reason: { kind: "slots", before: [], after: session.expectedOutputs },
-    });
-  }
+  await dispatchNeedsYou(needsYou);
 
   // Lineage: the session this run was started FROM. AFTER the row exists and
   // outside any transaction — a bad parent handle must never cost the run. The

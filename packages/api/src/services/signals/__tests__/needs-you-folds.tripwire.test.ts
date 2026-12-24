@@ -98,8 +98,8 @@ const NOTIFICATIONS: NotificationSignalInput[] = [
     id: "n-sync",
     title: "Sync failed",
     category: "system",
-    sourceType: "connector",
-    sourceId: "conn-1",
+    sourceType: "entity",
+    sourceId: "e-1",
     createdAt: ago(DAY),
   },
 ];

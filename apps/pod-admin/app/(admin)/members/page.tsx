@@ -10,20 +10,26 @@
  *
  * `listPodMembers` is lifted to the page so the first two sections share the
  * same data and a single member drawer. `?focus=<userId>` (⌘K) is received
- * by the `data-row-id` wrappers in both lists.
+ * by the `data-row-id` wrappers in both lists. `?space=<id>` (a space's
+ * People door) narrows the list to that space's people; the pod admins block,
+ * which is not a space's, is then left out.
  */
 
 import { Button, useDisclosure } from "@heroui/react";
 import { Plus } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import { useFocusRow } from "../components/use-focus-row";
+import { FilterChip } from "../components/filter-chip";
+import { spaceOf } from "../components/access-grid/who-can-model";
 import { AddPeopleModal } from "./_lib/add-people-modal";
-import type { PodMember } from "./_lib/helpers";
+import { memberSpaces, membersOfSpace, type PodMember } from "./_lib/helpers";
 import { MemberDrawer } from "./_lib/member-drawer";
-import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./_lib/copy";
 import { MembersByRoleSection } from "./_lib/members-by-role-section";
 import { PendingInvitesSection } from "./_lib/pending-invites-section";
@@ -57,9 +63,17 @@ function MembersInner() {
 
   useFocusRow({ ready: !podMembersQuery.isLoading });
 
-  // Single shared drawer for every member row.
+  const locale = useConsoleLocale();
+  const people = podMembersQuery.data ?? [];
+  const spaces = memberSpaces(people);
+  const asked = useSearchParams().get("space");
+  // Until the people are read the address is taken as asked.
+  const space = podMembersQuery.data ? spaceOf(asked, spaces) : asked;
+
+  // Single shared drawer for every member row. The member is re-read from the
+  // list, so a seat removed in the drawer leaves it.
   const [selected, setSelected] = useState<{
-    member: PodMember;
+    id: string;
     isPodAdmin: boolean;
   } | null>(null);
   const drawerDisclosure = useDisclosure();
@@ -71,7 +85,7 @@ function MembersInner() {
   const isAdmin = useConsoleRole() === "admin";
 
   function openMember(member: PodMember, isPodAdmin: boolean) {
-    setSelected({ member, isPodAdmin });
+    setSelected({ id: member.id, isPodAdmin });
     drawerDisclosure.onOpen();
   }
 
@@ -96,15 +110,26 @@ function MembersInner() {
         }
       />
 
+      {spaces.length > 0 ? (
+        <div className="mb-4">
+          <FilterChip
+            label={resolveObjectNoun("workspace", locale)}
+            param="space"
+            value={space}
+            options={spaces.map((s) => ({ id: s.id, label: s.name }))}
+          />
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-4">
-        {isAdmin && (
+        {isAdmin && !space && (
           <PodAdminsSection
             podMembers={podMembersQuery.data}
             onOpenMember={openMember}
           />
         )}
         <MembersByRoleSection
-          members={podMembersQuery.data ?? []}
+          members={membersOfSpace(people, space)}
           isLoading={podMembersQuery.isLoading || isAuthRedirecting}
           isError={podMembersQuery.isError}
           onRetry={() => void podMembersQuery.refetch()}
@@ -116,13 +141,18 @@ function MembersInner() {
       {isAdmin && (
         <>
           <MemberDrawer
-            member={selected?.member ?? null}
+            member={people.find((m) => m.id === selected?.id) ?? null}
             isPodAdmin={selected?.isPodAdmin ?? false}
-            isOpen={drawerDisclosure.isOpen}
+            isOpen={
+              drawerDisclosure.isOpen &&
+              people.some((m) => m.id === selected?.id)
+            }
             onClose={drawerDisclosure.onClose}
           />
 
           <AddPeopleModal
+            key={space ?? "pod"}
+            spaceId={space}
             isOpen={inviteDisclosure.isOpen}
             onClose={inviteDisclosure.onClose}
           />

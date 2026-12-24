@@ -188,6 +188,8 @@ export async function applyTemplateSkills(input: {
   workspaceId: string;
   userId: string;
   skills: unknown;
+  /** Answer what would be linked, or linked differently, and write nothing. */
+  dryRun?: boolean;
 }): Promise<TemplateSkillOutcome[]> {
   const { decls, invalid } = readTemplateSkills(input.skills);
   if (decls.length === 0) return invalid;
@@ -259,6 +261,16 @@ export async function applyTemplateSkills(input: {
       mode: decl.mode,
       ...(decl.when ? { when: decl.when } : {}),
     });
+  }
+
+  if (input.dryRun) {
+    const now = new Map((brief?.skills ?? []).map((r) => [r.slug, r]));
+    for (const l of linked) {
+      const held = now.get(l.slug);
+      if (held?.mode !== l.mode || held?.when !== l.when)
+        outcomes.push({ slug: l.slug, status: "linked" });
+    }
+    return outcomes;
   }
 
   if (linked.length) {

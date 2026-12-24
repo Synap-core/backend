@@ -48,8 +48,11 @@ const CATALOGS = { en, fr };
  */
 const STEP_NAME = {
   "start:intent": "setup.step.intent",
+  "start:tools": "setup.step.tools",
+  "start:projects": "setup.step.projects",
+  "start:apps": "setup.step.apps",
+  "start:ai": "setup.step.ai",
   "start:access": "setup.step.access",
-  "start:defaults": "setup.step.defaults",
 } as const satisfies Record<
   Exclude<StartStepId, "start:done">,
   keyof typeof en
@@ -91,8 +94,7 @@ export function ContinueSetupLine() {
         href={line.href}
         prefetch={false}
         size="sm"
-        variant="flat"
-        color="primary"
+        variant="light"
         radius="md"
       >
         {t("setup.continue")}

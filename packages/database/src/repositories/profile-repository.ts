@@ -5,6 +5,10 @@
  */
 
 import {
+  KIND_NAME_STAMP_KEY,
+  KIND_PACKAGE_STAMP_KEY,
+} from "../utils/template-item-name.js";
+import {
   eq,
   and,
   or,
@@ -952,6 +956,31 @@ export async function markProfileRetired(
 }
 
 /**
+ * Move a kind out of a space that is being deleted, to `workspaceId` (null = no
+ * space owns it). A workspace-owned row follows its home. Which kinds move, and
+ * where, is decided by `keepKindsUsedElsewhere`.
+ */
+export async function moveProfileHome(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  move: { from: string; workspaceId: string | null; scope: ProfileScope }
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      workspaceId: move.workspaceId,
+      scope: move.scope,
+      ...(move.workspaceId
+        ? {
+            ownerId: drizzleSql`case when ${profiles.ownerKind} = 'workspace' and ${profiles.ownerId} = ${move.from} then ${move.workspaceId} else ${profiles.ownerId} end`,
+          }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(profiles.id, profileId));
+}
+
+/**
  * THE ONE write of a profile's `ui_hints.presentation` (a kind's presentation
  * family + media source, declared on its catalog profile — config, not
  * renderer code — and stored in `uiHints` so no migration is needed).
@@ -978,7 +1007,7 @@ export async function markProfileRetired(
  * what those doors already accepted.
  */
 export async function setProfilePresentation(
-  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  db: Pick<PostgresJsDatabase<typeof schema>, "update" | "select">,
   profileId: string,
   presentation: Record<string, unknown>,
   opts: {
@@ -988,25 +1017,31 @@ export async function setProfilePresentation(
      * `person` adds its avatar) is never flipped back on the next boot.
      */
     onlyIfAbsent?: boolean;
+    /** Answer whether it would write, and write nothing. */
+    dryRun?: boolean;
   } = {}
 ): Promise<boolean> {
   const json = JSON.stringify(presentation);
   const stored = drizzleSql`(${profiles.uiHints} -> 'presentation')`;
   const stamp = drizzleSql`(${profiles.uiHints} -> ${PRESENTATION_FROM_CATALOG_KEY}::text)`;
+  const writable = and(
+    eq(profiles.id, profileId),
+    opts.onlyIfAbsent
+      ? drizzleSql`${stored} IS NULL`
+      : drizzleSql`${stored} IS DISTINCT FROM ${json}::jsonb AND (${stored} IS NULL OR ${stored} = ${stamp})`
+  );
+  if (opts.dryRun)
+    return (
+      (await db.select({ id: profiles.id }).from(profiles).where(writable))
+        .length > 0
+    );
   const rows = await db
     .update(profiles)
     .set({
       uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('presentation', ${json}::jsonb, ${PRESENTATION_FROM_CATALOG_KEY}::text, ${json}::jsonb)`,
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(profiles.id, profileId),
-        opts.onlyIfAbsent
-          ? drizzleSql`${stored} IS NULL`
-          : drizzleSql`${stored} IS DISTINCT FROM ${json}::jsonb AND (${stored} IS NULL OR ${stored} = ${stamp})`
-      )
-    )
+    .where(writable)
     .returning({ id: profiles.id });
   return rows.length > 0;
 }
@@ -1019,8 +1054,8 @@ export async function setProfilePresentation(
 export const PRESENTATION_FROM_CATALOG_KEY = "presentationFromCatalog";
 
 /**
- * A caller's full `uiHints` replacement, with the server-owned catalog stamp
- * carried over from the stored row when the caller did not send it. Without
+ * A caller's full `uiHints` replacement, with the server-owned catalog stamps
+ * (its presentation, its name) carried over from the stored row when the caller did not send it. Without
  * this, a client that round-trips uiHints without the stamp would make the
  * stored presentation read as "never written by the catalog" — and the
  * catalog could no longer update an UNEDITED one.
@@ -1029,14 +1064,17 @@ export function withCatalogPresentationStamp(
   stored: unknown,
   next: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined {
-  if (!next || PRESENTATION_FROM_CATALOG_KEY in next) return next;
-  const stamp =
-    stored && typeof stored === "object"
-      ? (stored as Record<string, unknown>)[PRESENTATION_FROM_CATALOG_KEY]
-      : undefined;
-  return stamp === undefined
-    ? next
-    : { ...next, [PRESENTATION_FROM_CATALOG_KEY]: stamp };
+  if (!next || !stored || typeof stored !== "object") return next;
+  let out = next;
+  for (const key of [
+    PRESENTATION_FROM_CATALOG_KEY,
+    KIND_NAME_STAMP_KEY,
+    KIND_PACKAGE_STAMP_KEY,
+  ]) {
+    const stamp = (stored as Record<string, unknown>)[key];
+    if (stamp !== undefined && !(key in out)) out = { ...out, [key]: stamp };
+  }
+  return out;
 }
 
 /**

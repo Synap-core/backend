@@ -146,6 +146,12 @@ x-backend-env: &backend-env
   # here at it; empty = the engine is off and the pdf.* verbs say so.
   # STIRLING_URL set by hand points at an engine elsewhere (operator config).
   STIRLING_URL: ${STIRLING_URL:-${SYNAP_PDF_ENGINE:+http://stirling-pdf:8080}}
+  # Dictation engine (pod session 12230630): SYNAP_TRANSCRIPTION_ENGINE=1 in
+  # deploy/.env starts the `transcription` service (profile `transcription`)
+  # and points here at it; empty = the pod has no engine of its own and
+  # dictation uses the AI service. TRANSCRIPTION_URL set by hand points at an
+  # engine elsewhere (operator config). The backend reads only this URL.
+  TRANSCRIPTION_URL: ${TRANSCRIPTION_URL:-${SYNAP_TRANSCRIPTION_ENGINE:+http://transcription:8080}}
   # UI lab pod marker (`isLabPod()`): written only by the control plane's lab
   # provisioning (see env.schema). Empty = a normal pod.
   SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
@@ -326,12 +332,14 @@ services:
     # docker-compose.override.yml, which also declares the network. Keeping it
     # out of THIS file is what lets a host without Eve start the backend.
     # ory-admin: KRATOS_ADMIN_URL. sandbox: RSSHUB_URL. pdf-engine:
-    # STIRLING_URL (see the `networks:` block at the end).
+    # STIRLING_URL. transcription-engine: TRANSCRIPTION_URL (see the
+    # `networks:` block at the end).
     networks:
       - synap-net
       - ory-admin
       - sandbox
       - pdf-engine
+      - transcription-engine
 
   # ============================================================================
   # BACKEND WORKER (pod resilience plan P6 — opt-in, profile `workers`)
@@ -386,12 +394,14 @@ services:
       retries: 3
       start_period: 60s
     # The jobs reach the same hosts as the API: Ory admin, RSSHub (sandbox),
-    # the PDF engine (an automation runs the pdf.* verbs in a job).
+    # the PDF engine (an automation runs the pdf.* verbs in a job), the
+    # speech engine (same env anchor).
     networks:
       - synap-net
       - ory-admin
       - sandbox
       - pdf-engine
+      - transcription-engine
     profiles:
       - workers
 
@@ -436,6 +446,7 @@ services:
       - ory-admin
       - sandbox
       - pdf-engine
+      - transcription-engine
     profiles:
       - canary
 
@@ -548,6 +559,9 @@ services:
       # enforce (default) | report-only | off. Rollback: set it to off and
       # restart this container.
       POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
+      # Origins that may frame the console besides itself, space-separated.
+      # Empty = the Hub (https://hub.synap.live).
+      POD_ADMIN_FRAME_ANCESTORS: ${POD_ADMIN_FRAME_ANCESTORS:-}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
     # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.
@@ -1243,6 +1257,50 @@ services:
       start_period: 120s
 
   # ============================================================================
+  # TRANSCRIPTION — the pod's own speech engine (optional, profile `transcription`)
+  # On with SYNAP_TRANSCRIPTION_ENGINE=1 in deploy/.env: `synap` (install,
+  # update, apply) adds `--profile transcription`, and the backend's
+  # TRANSCRIPTION_URL points here. faster-whisper `small` on the CPU, French
+  # first; the model is baked into the image, so it never downloads anything
+  # and the audio never leaves the pod. Built by
+  # .github/workflows/transcription-engine-image.yml (deploy/transcription-engine/,
+  # which carries the notices for its GPL parts). It has NO auth: it sits alone
+  # with its callers on `transcription-engine` (internal, no egress),
+  # publishes no port, and decodes untrusted audio (FFmpeg), hence the sandbox
+  # label. Stateless, read-only, runs as 10001. The smoke test of the image
+  # ran with exactly these limits (no network, read-only, /tmp in memory, 2 GB).
+  # ============================================================================
+  transcription:
+    logging: *default-logging
+    image: ghcr.io/synap-core/transcription-engine:1.0.0-small@sha256:c8736c030c628ec7c925e51d4f261a4526c5a6c0f9499b08a5beccd7546f135b
+    container_name: ${COMPOSE_PROJECT_NAME:-synap}-transcription
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    # One clip at a time (the engine answers `busy` to the next); a bigger
+    # clip fails inside this box, never by starving the pod.
+    mem_limit: 2g
+    profiles:
+      - transcription
+    labels:
+      synap.network.zone: sandbox
+    networks:
+      - transcription-engine
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # ============================================================================
   # MONITORING — Dozzle log viewer (optional)
   # Enable with: docker compose --profile monitoring up -d
   # ============================================================================
@@ -1451,7 +1509,10 @@ volumes:
 #              No database, redis, MinIO, Ory or docker.sock holder.
 #   pdf-engine stirling-pdf (also labelled sandbox: it parses untrusted files)
 #              with ONLY its callers: backend, backend-worker, backend-canary.
-# Only pdf-engine is `internal: true` (the engine needs no egress): kratos needs
+#   transcription-engine  transcription (also labelled sandbox: it decodes
+#              untrusted audio) with ONLY its callers: the same three.
+# pdf-engine and transcription-engine are `internal: true` (an engine needs no
+# egress): kratos needs
 # SMTP/OIDC egress, the sandbox needs the web. A new service joins synap-net
 # unless it calls/serves one of the above.
 # ============================================================================
@@ -1463,5 +1524,8 @@ networks:
   sandbox:
     driver: bridge
   pdf-engine:
+    driver: bridge
+    internal: true
+  transcription-engine:
     driver: bridge
     internal: true

@@ -28,9 +28,13 @@
  * looking — no identity, no judge verb), `projects.get` (the project's name),
  * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
  * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
- * `tracks.reopen`. Editing the goal, staffing it and its loop are not on
+ * `tracks.reopen`; moving it to another project, and back (`goal-move/`), from
+ * ⋯. Editing the goal, staffing it and its loop are not on
  * this page. Its pillars and KPI sit among the header facts
- * (`goal-standing.tsx`, founder 9 Dec 2026). The goals MAP is the project's
+ * (`goal-standing.tsx`, founder 9 Dec 2026). Under each open criterion of an
+ * open goal: who works on it, or the playbook that can move it and Start
+ * (`goal-criterion-next.tsx`); the first of them holds the page's filled
+ * button (`nextCriterion`). The goals MAP is the project's
  * Goals page, not this one.
  */
 
@@ -52,8 +56,16 @@ import {
 } from "@heroui/react";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState, type MouseEvent } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type MouseEvent,
+  type SetStateAction,
+} from "react";
 import {
   goalViewFor,
   goalWriteFailure,
@@ -70,22 +82,36 @@ import {
 } from "@synap-core/types/goal";
 import type { TrackVerdict } from "@synap-core/types/units";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
 import { usePushParams } from "../../../../lib/use-replace-params";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
-import { ResourceRowSkeleton } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../../(admin)/components/resource-row";
 import { SegmentedChoice } from "../../../(admin)/components/segmented-choice";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
-import { goalPill, goalSummaryText, goalWriteNotice } from "../goal-page-model";
+import {
+  goalPill,
+  goalStatusPill,
+  goalSummaryText,
+  goalWriteNotice,
+} from "../goal-page-model";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
   ASK_VERB_KEY,
   goalPageLayout,
   type GoalSectionKey,
 } from "../goal-sections-model";
+import {
+  criterionMove,
+  nextCriterion,
+  type NextCriterion,
+} from "../goal-next-model";
 import {
   GOAL_TABS,
   goalHomeAct,
@@ -102,17 +128,29 @@ import {
   type HomeControl,
   type HomeScope,
 } from "../../scope-home/scope-home";
+import { afterMenu } from "../../after-menu";
 import { opensBesideOnClick } from "../../beside/beside-model";
 import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
-import { isGoalPage } from "../../lens/hrefs";
+import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import { GOAL_MOVE_CATALOGS } from "../goal-move/copy";
+import { GoalMoveSheet } from "../goal-move/goal-move-sheet";
+import {
+  GoalMovedLines,
+  UndoGoalMoveSheet,
+  useUndoGoalMove,
+} from "../goal-move/goal-moved";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
 import type { HomeState } from "../../scope-home/model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
+import { CriterionNext } from "./goal-criterion-next";
 import { GoalGallery } from "./goal-gallery";
 import { GoalProgress } from "./goal-progress";
 import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
 import type { ObjectFrame } from "./object-frame";
+
+/** `?moved=1`: the reader just moved it here. */
+const MOVED_PARAM = "moved";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const router = useRouter();
@@ -131,9 +169,32 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const t = useT(GOAL_WORK_CATALOGS);
   const tHome = useT(SCOPE_HOME_CATALOGS);
   const [declaring, setDeclaring] = useState(false);
+  /** The criterion whose start form is open: the page keeps to that one job. */
+  const [startingKey, setStartingKey] = useState<string | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [movingAway, setMovingAway] = useState(false);
+  const tMove = useT(GOAL_MOVE_CATALOGS);
+  const pathname = usePathname();
   useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
+  const moveState = trpc.tracks.moveState.useQuery(
+    { id },
+    { enabled: Boolean(goal?.movedAt), retry: false }
+  );
+  /** It now sits in another project: read it, and its page, there. */
+  const landIn = (projectId: string, justMoved: boolean) => {
+    void utils.tracks.invalidate();
+    void utils.projects.invalidate();
+    const page = pathname?.startsWith("/projects/")
+      ? projectGoalHref(projectId, id)
+      : (pathname ?? "");
+    router.replace(justMoved ? `${page}?${MOVED_PARAM}=1` : page);
+  };
+  const undoMove = useUndoGoalMove({
+    goalId: id,
+    onUndone: (to) => landIn(to.id, false),
+  });
   const homeScope: HomeScope = {
     of: "track",
     id,
@@ -147,7 +208,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   // one that can only fail (as `/open/project/<id>`).
   const canPickView = useConsoleRole() === "admin";
   const tabParam = frame.tabParam ?? OBJECT_TAB_PARAM;
-  const asked = useSearchParams()?.get(tabParam);
+  const searchParams = useSearchParams();
+  const asked = searchParams?.get(tabParam);
   const pushParams = usePushParams();
   const selectTab = useCallback(
     (tab: GoalTab) => pushParams((p) => p.set(tabParam, tab)),
@@ -265,10 +327,12 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
 
   // ONE derivation of what the page shows and its one filled button.
   const ready = sessions.status === "ready" ? sessions : null;
+  const next = nextCriterion(view.criteria);
   const layout = goalPageLayout({
     status: goal.status,
     criteria: { met: view.count.met, total: view.count.total },
     mayDeclare: view.declare !== null,
+    next,
     sessions: ready
       ? {
           total: ready.rows.length,
@@ -279,6 +343,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   });
   const closed = layout.state === "closed";
   const { tabs, shown } = goalTabs({ home: home.state, closed, asked });
+  const criterionLeads = layout.primary?.kind === "criterion";
 
   const startGoalWork = async () => {
     try {
@@ -355,6 +420,29 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : []),
     ...homeMenu,
+    {
+      key: "move-project",
+      label: tMove("move.menu"),
+      run: () => setMovingAway(true),
+    },
+    ...(moveState.data?.undo === "yes" || moveState.data?.undo === "gone"
+      ? [
+          {
+            key: "undo-move",
+            // Never gone without a word: how long, or why it no longer can.
+            label:
+              moveState.data.undo === "gone"
+                ? tMove("undo.menu.gone")
+                : moveState.data.undoUntil
+                  ? tMove("undo.menu.until", {
+                      date: formatDate(moveState.data.undoUntil),
+                    })
+                  : tMove("undo.menu"),
+            disabled: moveState.data.undo === "gone" || undoMove.pending,
+            run: undoMove.start,
+          },
+        ]
+      : []),
     { key: "copy", label: t("goal.menu.copy"), run: () => void copySummary() },
   ];
 
@@ -391,6 +479,20 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     }
     if (!tabs || !primary) return undefined;
     if (primary.kind === "start") return startButton;
+    // Its button is in its row, on Progress: from the Home, the way there.
+    if (primary.kind === "criterion") {
+      return shown === "progress" ? undefined : (
+        <Button size="sm" radius="md" color="primary" onPress={toProgress}>
+          <span className="max-w-[14rem] truncate sm:max-w-[20rem]">
+            {t("goal.next.see", {
+              what:
+                view.criteria.find((c) => c.key === primary.next.key)
+                  ?.statement ?? "",
+            })}
+          </span>
+        </Button>
+      );
+    }
     if (primary.kind === "ask") {
       const verb = resolveActionLabel(
         ASK_VERB_KEY[primary.reason],
@@ -404,10 +506,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           size="sm"
           radius="md"
           color="primary"
-          aria-label={about ? `${verb}: ${about}` : undefined}
           onPress={() => openSession(primary.sessionId)}
         >
-          {verb}
+          <span className="max-w-[14rem] truncate sm:max-w-[20rem]">
+            {about ? `${verb}: ${about}` : verb}
+          </span>
         </Button>
       );
     }
@@ -423,6 +526,32 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             view={view}
             onJudge={judge}
             onOpenSession={openSession}
+            work={
+              closed
+                ? null
+                : {
+                    goalId: id,
+                    startingKey,
+                    onStarting: setStartingKey,
+                    projectId: goal.projectId,
+                    next,
+                    leads: criterionLeads,
+                    judgeName:
+                      (view.header.ownerJudges
+                        ? view.header.owner
+                        : view.header.judge
+                      )?.name ?? null,
+                    judgedByPerson: new Set(
+                      goal.criteria
+                        .filter((c) => c.check.kind === "human")
+                        .map((c) => c.key)
+                    ),
+                    onStarted: (sessionId) => {
+                      void refresh();
+                      openSession(sessionId);
+                    },
+                  }
+            }
           />
         );
       case "needs-you":
@@ -440,8 +569,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             key={key}
             sessions={sessions}
             onOpen={openSession}
+            aside={startingKey !== null}
             nothingWaits={
-              layout.state === "moving" && ready?.work.asks.length === 0
+              layout.state === "moving" &&
+              ready?.work.asks.length === 0 &&
+              next?.act !== "accept"
             }
           />
         );
@@ -494,8 +626,9 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         header: {
           kind: "track",
           title: goal.name,
-          summary: (onProgress && header.purpose) || undefined,
-          status: goalPill(header.status),
+          // On both tabs, so they stay in place when the reader switches.
+          summary: header.purpose || undefined,
+          status: goalStatusPill(header.status),
           breadcrumb: frame.breadcrumb?.(goal.name),
           primaryAction: headerAction(),
           overflow: (
@@ -506,6 +639,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   size="sm"
                   radius="md"
                   variant="light"
+                  ref={moreRef}
                   isLoading={moving || reopen.isPending}
                   aria-label={t("goal.menu.aria")}
                 >
@@ -515,7 +649,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               <DropdownMenu
                 aria-label={t("goal.menu.aria")}
                 disabledKeys={menu.filter((m) => m.disabled).map((m) => m.key)}
-                onAction={(key) => menu.find((m) => m.key === key)?.run()}
+                onAction={(key) =>
+                  afterMenu(moreRef.current, () =>
+                    menu.find((m) => m.key === key)?.run()
+                  )
+                }
               >
                 {menu.map((m) => (
                   <DropdownItem key={m.key}>{m.label}</DropdownItem>
@@ -592,6 +730,25 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ),
         children: (
           <div className="flex flex-col gap-6">
+            {goal.movedAt && moveState.isError && (
+              <ResourceRowError
+                compact
+                message={tMove("state.failed")}
+                onRetry={() => void moveState.refetch()}
+                retrying={moveState.isFetching}
+              />
+            )}
+            {moveState.data && (
+              <GoalMovedLines
+                goalId={id}
+                projectName={projectName}
+                justMoved={searchParams?.get(MOVED_PARAM) === "1"}
+                state={moveState.data}
+                pausedWorkers={moveState.data.pausedWorkers}
+                undo={undoMove}
+                onRetried={() => moveState.refetch()}
+              />
+            )}
             {tabStrip}
             {shown === "home" && !project.isLoading ? (
               <GoalHome
@@ -623,6 +780,17 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         scope={homeScope}
         control={homeControl}
         canPickView={canPickView}
+      />
+      <GoalMoveSheet
+        goal={goal}
+        open={movingAway}
+        onClose={() => setMovingAway(false)}
+        onMoved={(to) => landIn(to.id, true)}
+      />
+      <UndoGoalMoveSheet
+        undo={undoMove}
+        goalName={goal.name}
+        projectName={projectName}
       />
       {view.declare && (
         <DeclareDone
@@ -704,10 +872,27 @@ function GoalHome({
 
 // ── Done when ───────────────────────────────────────────────────────────────
 
+/** What the rows of an open goal need to offer their next move. */
+interface CriterionWork {
+  goalId: string;
+  projectId: string;
+  /** The criterion with the next move, if any. */
+  next: NextCriterion | null;
+  /** It leads the page: open at rest, its button the one filled one. */
+  leads: boolean;
+  judgeName: string | null;
+  judgedByPerson: ReadonlySet<string>;
+  onStarted: (sessionId: string) => void;
+  /** The criterion whose start form is open; the others step back meanwhile. */
+  startingKey: string | null;
+  onStarting: Dispatch<SetStateAction<string | null>>;
+}
+
 function DoneWhen({
   view,
   onJudge,
   onOpenSession,
+  work,
 }: {
   view: GoalView;
   onJudge: (
@@ -716,6 +901,8 @@ function DoneWhen({
     note?: string
   ) => Promise<unknown>;
   onOpenSession: (id: string) => void;
+  /** `null`: a closed goal, nothing is next. */
+  work: CriterionWork | null;
 }) {
   const { doneWhen, criteria, count, period, dropConditions } = view;
   const t = useT(GOAL_WORK_CATALOGS);
@@ -756,6 +943,7 @@ function DoneWhen({
               row={row}
               onJudge={onJudge}
               onOpenSession={onOpenSession}
+              work={work}
             />
           ))}
         </ol>
@@ -783,6 +971,7 @@ function CriterionItem({
   row,
   onJudge,
   onOpenSession,
+  work,
 }: {
   row: GoalCriterionRow;
   onJudge: (
@@ -791,7 +980,30 @@ function CriterionItem({
     note?: string
   ) => Promise<unknown>;
   onOpenSession: (id: string) => void;
+  work: CriterionWork | null;
 }) {
+  const t = useT(GOAL_WORK_CATALOGS);
+  const move = work ? criterionMove(row) : null;
+  // The page leads with this row: it is open at rest and holds the filled
+  // button. Every other one is a press away, and so are they all while
+  // something waits on the person first.
+  const filled = work?.leads === true && work.next?.key === row.key;
+  const [shown, setShown] = useState(false);
+  const open = filled || shown;
+  // One start form at a time: while another check's is open this one only
+  // steps back, kept as it was (what a start answered is not lost). The open
+  // form then holds the filled button, unless a claim waits on the person.
+  const starting = work?.startingKey ?? null;
+  const steppedBack = starting !== null && starting !== row.key;
+  const formLeads =
+    starting === row.key && work?.leads === true && work.next?.act === "start";
+  const onStarting = work?.onStarting;
+  const key = row.key;
+  const onAsking = useCallback(
+    (on: boolean) =>
+      onStarting?.((was) => (on ? key : was === key ? null : was)),
+    [onStarting, key]
+  );
   // The note the judge is writing: sending back (what should change) or
   // accepting an outside decision (who or what decided it).
   const [asking, setAsking] = useState<"send_back" | "source" | null>(null);
@@ -820,6 +1032,43 @@ function CriterionItem({
         {row.aboutMethod && <span>{GOAL_VIEW_COPY.aboutMethod}</span>}
         {!row.required && <span>{GOAL_VIEW_COPY.optional}</span>}
         {row.currentValue && <span>{row.currentValue}</span>}
+        {move?.kind === "start" && row.servedByLabel && (
+          <span>{row.servedByLabel}</span>
+        )}
+        {move?.kind === "working" &&
+          (move.session ? (
+            <span>
+              {t("goal.next.workedIn")}{" "}
+              <button
+                type="button"
+                onClick={() => onOpenSession(move.session!.sessionId)}
+                className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                {row.servedByLabel}
+              </button>
+            </span>
+          ) : (
+            <span>{t("goal.next.working")}</span>
+          ))}
+        {move?.kind === "judge" && (
+          <span>
+            {t("goal.next.judge", {
+              named: work?.judgeName ? "yes" : "no",
+              name: work?.judgeName ?? "",
+            })}
+          </span>
+        )}
+        {move?.kind === "start" && !filled && starting === null && (
+          <button
+            type="button"
+            aria-expanded={shown}
+            aria-label={`${t("goal.next.how")}: ${row.statement}`}
+            onClick={() => setShown(!shown)}
+            className="underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {t("goal.next.how")}
+          </button>
+        )}
       </div>
       {row.acceptance && (
         <p className="text-[12.5px] text-foreground/80">
@@ -856,41 +1105,60 @@ function CriterionItem({
           )}
         </div>
       )}
-      {(row.judgeable || row.acceptWithSource) && asking === null && (
-        <div className="flex flex-wrap gap-2">
-          {row.judgeable && (
-            <>
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                isLoading={busy}
-                onPress={() => void run("accepted")}
-              >
-                Accept
-              </Button>
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                onPress={() => setAsking("send_back")}
-              >
-                Send back
-              </Button>
-            </>
-          )}
-          {row.acceptWithSource && (
-            <Button
-              size="sm"
-              radius="md"
-              variant="flat"
-              onPress={() => setAsking("source")}
-            >
-              {GOAL_VIEW_COPY.acceptWithSource}
-            </Button>
-          )}
+      {work && move?.kind === "start" && open && asking === null && (
+        <div hidden={steppedBack}>
+          <CriterionNext
+            onAsking={onAsking}
+            goalId={work.goalId}
+            projectId={work.projectId}
+            row={row}
+            judgedByPerson={work.judgedByPerson.has(row.key)}
+            primary={filled || formLeads}
+            onStarted={work.onStarted}
+            onAcceptWithSource={
+              row.acceptWithSource ? () => setAsking("source") : undefined
+            }
+          />
         </div>
       )}
+      {(row.judgeable || (row.acceptWithSource && !(work && open))) &&
+        asking === null && (
+          <div className="flex flex-wrap gap-2">
+            {row.judgeable && (
+              <>
+                <Button
+                  size="sm"
+                  radius="md"
+                  {...(filled
+                    ? { color: "primary" as const }
+                    : { variant: "flat" as const })}
+                  isLoading={busy}
+                  onPress={() => void run("accepted")}
+                >
+                  {resolveActionLabel("accept", "imperative")}
+                </Button>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="flat"
+                  onPress={() => setAsking("send_back")}
+                >
+                  Send back
+                </Button>
+              </>
+            )}
+            {row.acceptWithSource && (
+              <Button
+                size="sm"
+                radius="md"
+                variant="flat"
+                onPress={() => setAsking("source")}
+              >
+                {GOAL_VIEW_COPY.acceptWithSource}
+              </Button>
+            )}
+          </div>
+        )}
       {asking && (
         <div className="flex flex-col gap-2">
           <Textarea
@@ -908,7 +1176,9 @@ function CriterionItem({
             <Button
               size="sm"
               radius="md"
-              color="primary"
+              {...(filled
+                ? { color: "primary" as const }
+                : { variant: "flat" as const })}
               isDisabled={!note.trim()}
               isLoading={busy}
               onPress={() =>

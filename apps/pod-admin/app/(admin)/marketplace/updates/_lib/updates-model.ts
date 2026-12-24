@@ -586,6 +586,63 @@ export function decisionOf(
 }
 
 /**
+ * A version as a person may read it, or null: a content fingerprint
+ * (`h-1a2b3c`) names nothing to them, so it is never shown.
+ */
+export function readableVersion(version: string | null): string | null {
+  return version && !/^h-[0-9a-f]+$/i.test(version) ? version : null;
+}
+
+/**
+ * Does this update have anything to say before its review: the catalog's
+ * notes, fields that changed, a capability's actions? A space's template has
+ * none of them, so its first step was an empty box.
+ */
+export function hasNews(
+  plan: Pick<PackageUpdatePlan, "notes" | "counts" | "actions">
+): boolean {
+  return (
+    (plan.notes?.length ?? 0) > 0 ||
+    plan.actions !== undefined ||
+    stateCounts(plan.counts).length > 0
+  );
+}
+
+/** The rows whose content the update writes over a person's edit. */
+const REPLACED_ROWS = [
+  "updatePreview.automationsReplaced",
+  "updatePreview.choicesChanged",
+  "updatePreview.layerTwoReplaced",
+];
+
+/**
+ * What the page may promise about a person's edits. The pod lists what the
+ * update writes over: automations, and the labels of a field's choices. A
+ * space it could not read has no list to point to.
+ */
+export function editsOf(
+  plan: Pick<PackageUpdatePlan, "spaces">
+): "kept" | "replaced" | "unread" {
+  const paths = (plan.spaces ?? []).flatMap((s) =>
+    s.changes.map((c) => c.path)
+  );
+  if (paths.includes("updatePreview.unread")) return "unread";
+  return paths.some((p) => REPLACED_ROWS.includes(p)) ? "replaced" : "kept";
+}
+
+/** The boxes ticked when the page opens: only what nobody changed. */
+export function initialAccepted(
+  plan: Pick<PackageUpdatePlan, "spaces" | "choices">
+): ReadonlySet<string> {
+  return new Set(
+    [plan, ...(plan.spaces ?? [])]
+      .flatMap((s) => s.choices ?? [])
+      .filter((c) => c.suggested)
+      .map((c) => c.id)
+  );
+}
+
+/**
  * The apply door's input for what the page shows chosen. Every both-changed
  * field carries its choice; the others take the pod's default (`updates` →
  * the catalog's, `yours` stays).
@@ -593,7 +650,7 @@ export function decisionOf(
 export function applyInput(
   plan: Pick<
     PackageUpdatePlan,
-    "slug" | "latestVersion" | "rows" | "dataChanges"
+    "slug" | "latestVersion" | "rows" | "dataChanges" | "spaces" | "choices"
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
@@ -607,6 +664,7 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
+  const withBoxes = plan.choices ? [plan] : (plan.spaces ?? []);
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -617,6 +675,15 @@ export function applyInput(
           acceptDataChanges: consentable
             .filter((c) => accepted.has(c.id))
             .map((c) => c.id),
+        }
+      : {}),
+    // Only when every space's boxes were shown: a list says the person chose.
+    ...(withBoxes.length > 0 && withBoxes.every((s) => s.choices)
+      ? {
+          acceptItems: withBoxes
+            .flatMap((s) => s.choices ?? [])
+            .map((c) => c.id)
+            .filter((id) => accepted.has(id)),
         }
       : {}),
   };

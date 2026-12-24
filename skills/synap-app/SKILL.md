@@ -28,7 +28,7 @@ metadata:
 
 ## Apps are views of pod state
 
-Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from `flow.of` (the kind's lifecycle in order, the playbook stage that owns each status, the things in each with who works them and their next step; tRPC `flow.of`, Hub `GET /api/hub/flow`, MCP `synap_get_flow`), and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it. Load `rules/apps-are-views-of-pod-state` (founder, 6 Nov 2026).
+Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from `flow.of` (the kind's lifecycle in order, the playbook stage that owns each status, the things in each with who works them and their next step; tRPC `flow.of`, Hub `GET /api/hub/flow`, MCP `synap_get_flow`), and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it.
 
 ## Pod-native first (founder, 9 Nov 2026)
 
@@ -368,7 +368,9 @@ components/layout/
    two Synap apps don't share state in one browser. The README lists every key.
 2. Replace `app/(app)/home/page.tsx` with your dashboard.
 3. Pass your sidebar: `<AppShell leftNav={<MySidebar />}>`.
-4. Register app-specific Cmd+K commands with `useRegisterCommand([...])`.
+4. Register app-specific Cmd+K commands with `useRegisterCommand([...])`. This
+   palette is deprecated (kept in existing projects): a new app uses the one ⌘K
+   bar, `@synap-core/react/command-bar` (founder, 22 Dec 2026).
 5. Register only the cells you need in `lib/registerAll.ts` (a lean template
    registers fewer than the full set).
 

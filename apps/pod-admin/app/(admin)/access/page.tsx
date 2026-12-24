@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * Who can do what — every holder of the pod against every area, the first
+ * Who can do what — every holder of the pod against every area, a full page
+ * on the shared grid (`components/access-grid`; founder, 22 Dec 2026: no
+ * card around it), the first
  * page of the Access group (Access in pod admin P4, design 8a6437cb §4,
  * variant 4A, founder approval of 29 Nov 2026). A Collection with one filter
  * row (page grammar):
@@ -12,6 +14,10 @@
  *                as a door, Change); a holder's name opens its page;
  *   ?view=who    "Who can [Change] [Tasks]?": the holders that reach it,
  *                widest first (`?level=`, `?ask=area:<id>|kind:<slug>`).
+ *
+ * Group by Type | Role (`?group=role`): grouped by role, a role heads its
+ * holders with its levels; people group by pod role, or by their role in the
+ * chosen space.
  *
  * The filter row: one chip per filter, Type (the holder types the pod has)
  * and Space (`?space=`: the holders whose access reaches that space, each
@@ -29,7 +35,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import type { AccessAreaId, HolderKind } from "@synap-core/types/grants";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { useReplaceParams } from "../../../lib/use-replace-params";
 import { FilterChip, ListToolbar, PageHeader } from "../components/list-page";
@@ -39,22 +45,27 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
-import { SectionCard } from "../components/section-card";
 import { SegmentedChoice } from "../components/segmented-choice";
-import { AccessGrid } from "./_lib/access-grid";
+import { AccessGrid } from "../components/access-grid/access-grid";
 import { AccessWhyDrawer, type WhyTarget } from "./_lib/access-why";
-import { WHO_CAN_CATALOGS } from "./_lib/copy";
+import { ROLES_CATALOGS } from "../../_lib/access/roles-copy";
+import { useRolesData } from "../permissions/_lib/use-roles";
+import { WHO_CAN_CATALOGS } from "../components/access-grid/copy";
 import { HolderList, WhoCanView } from "./_lib/who-can-view";
 import {
   ACCESS_VIEWS,
   ASK_PARAM,
   FOLDED_AT_START,
+  GROUP_PARAM,
   LEVEL_PARAM,
   SPACE_PARAM,
   TYPE_PARAM,
   VIEW_PARAM,
   gridRows,
+  groupByOf,
   readQuestion,
+  roleGroups,
+  roleRows,
   shownHolders,
   spaceOf,
   spaceOptions,
@@ -63,7 +74,8 @@ import {
   typeOptions,
   type AccessGridRow,
   type AccessPageView,
-} from "./_lib/who-can-model";
+  type GroupBy,
+} from "../components/access-grid/who-can-model";
 
 export default function AccessPage() {
   return (
@@ -75,12 +87,15 @@ export default function AccessPage() {
 
 function AccessInner() {
   const t = useT(WHO_CAN_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
   const wide = useMediaQuery(MD_UP);
   const asked = params.get(VIEW_PARAM);
   const view: AccessPageView = ACCESS_VIEWS.find((v) => v === asked) ?? "grid";
   const type = typeOf(params.get(TYPE_PARAM));
+  const groupBy = groupByOf(params.get(GROUP_PARAM));
+  const byRole = groupBy === "role";
 
   const list = trpc.access.list.useQuery(undefined, { staleTime: 30_000 });
   // The kinds the question can ask about (the pod's own, never a hand list).
@@ -89,11 +104,25 @@ function AccessInner() {
     enabled: view === "who",
   });
 
-  useEffect(() => {
-    if (list.error) redirectToLoginIfUnauthorized(list.error);
-  }, [list.error]);
+  const spaces = useMemo(() => list.data?.spaces ?? [], [list.data]);
+  const space = spaceOf(params.get(SPACE_PARAM), spaces);
+  // Grouped by role with a space chosen, people are read by their role
+  // THERE: the pod names it (`access.list({ space })`), never derived here.
+  const inSpaceRoles = byRole && space !== null;
+  const spaced = trpc.access.list.useQuery(
+    { space: space ?? "" },
+    { staleTime: 30_000, enabled: inSpaceRoles }
+  );
+  const read = inSpaceRoles ? spaced : list;
+  // The roles themselves (their names and levels), for the role rows.
+  const { roles } = useRolesData({ people: false, enabled: byRole });
 
-  const holders = useMemo(() => list.data?.holders ?? [], [list.data]);
+  useEffect(() => {
+    const err = list.error ?? spaced.error;
+    if (err) redirectToLoginIfUnauthorized(err);
+  }, [list.error, spaced.error]);
+
+  const holders = useMemo(() => read.data?.holders ?? [], [read.data]);
   const spaceNames = useMemo(
     () =>
       Object.fromEntries(
@@ -101,8 +130,6 @@ function AccessInner() {
       ),
     [list.data]
   );
-  const spaces = useMemo(() => list.data?.spaces ?? [], [list.data]);
-  const space = spaceOf(params.get(SPACE_PARAM), spaces);
   const shown = useMemo(
     () => shownHolders(holders, type, space),
     [holders, type, space]
@@ -126,7 +153,25 @@ function AccessInner() {
       return next;
     });
   }, [type]);
-  const rows = useMemo(() => gridRows(t, shown, folded), [t, shown, folded]);
+  const locale = useConsoleLocale();
+  const [foldedRoles, setFoldedRoles] = useState<Set<string>>(() => new Set());
+  const groups = useMemo(
+    () =>
+      byRole
+        ? roleGroups(t, tr, shown, roles, {
+            spaceChosen: space !== null,
+            locale,
+          })
+        : null,
+    [byRole, t, tr, shown, roles, space, locale]
+  );
+  const rows = useMemo(
+    () =>
+      groups
+        ? roleRows(groups, foldedRoles)
+        : gridRows(t, shown, folded, locale),
+    [groups, foldedRoles, t, shown, folded, locale]
+  );
   const [why, setWhy] = useState<WhyTarget | null>(null);
   // The drawer re-reads its holder from the CURRENT list after a change.
   const whyTarget = useMemo<WhyTarget | null>(() => {
@@ -167,6 +212,27 @@ function AccessInner() {
     />
   );
 
+  const groupSwitch = (
+    <div className="flex items-center gap-2">
+      <span className="type-meta text-foreground/65">{t("group.label")}</span>
+      <SegmentedChoice<GroupBy>
+        ariaLabel={t("group.label")}
+        radio
+        options={[
+          { key: "type", label: t("filter.type") },
+          { key: "role", label: t("group.role") },
+        ]}
+        active={groupBy}
+        onSelect={(next) =>
+          replaceParams((p) => {
+            if (next === "type") p.delete(GROUP_PARAM);
+            else p.set(GROUP_PARAM, next);
+          })
+        }
+      />
+    </div>
+  );
+
   const clearFilters = (
     <Button
       size="sm"
@@ -184,7 +250,7 @@ function AccessInner() {
   );
 
   return (
-    <PageShell>
+    <PageShell width="wide">
       <PageHeader title={t("page.title")} description={t("page.description")} />
 
       <ListToolbar
@@ -196,7 +262,7 @@ function AccessInner() {
               allCount={list.data ? inSpace.length : null}
               param={TYPE_PARAM}
               value={type}
-              options={typeOptions(t, holders, inSpace)}
+              options={typeOptions(t, holders, inSpace, locale)}
             />
             {spaces.length > 0 ? (
               <FilterChip
@@ -208,51 +274,51 @@ function AccessInner() {
                 options={spaceOptions(spaces, ofType)}
               />
             ) : null}
+            {view === "grid" ? groupSwitch : null}
           </>
         }
         tabs={viewSwitch}
       />
 
-      <SectionCard
-        title={view === "who" ? t("view.whoCan") : t("page.title")}
-        count={list.data ? shown.length : null}
-      >
-        {list.isLoading ? (
-          <div role="status" aria-label={t("state.loading")}>
-            <ResourceRowSkeleton count={6} />
-          </div>
-        ) : list.error || !list.data ? (
-          <ResourceRowError
-            message={t("state.failed")}
-            onRetry={() => void list.refetch()}
-          />
-        ) : shown.length === 0 ? (
-          <div className="flex flex-col items-center gap-2">
-            <ResourceRowEmpty message={t("state.noMatch")} />
-            {type || space ? clearFilters : null}
-          </div>
-        ) : view === "who" ? (
-          <WhoCanView
-            holders={shown}
-            question={question}
-            kinds={kinds}
-            spaceNames={spaceNames}
-          />
-        ) : wide ? (
-          <AccessGrid
-            rows={rows}
-            onToggle={(key) => {
-              const row = rows.find((r) => r.key === key);
-              if (row?.isGroup) setFolded((f) => toggleFolded(f, row.kind));
-            }}
-            onWhy={(row: AccessGridRow, area: AccessAreaId) =>
-              row.holder ? setWhy({ row, area }) : undefined
-            }
-          />
-        ) : (
-          <HolderList holders={shown} />
-        )}
-      </SectionCard>
+      {list.isLoading || read.isLoading ? (
+        <div role="status" aria-label={t("state.loading")}>
+          <ResourceRowSkeleton count={6} />
+        </div>
+      ) : read.error || !read.data ? (
+        <ResourceRowError
+          message={t("state.failed")}
+          onRetry={() => void read.refetch()}
+        />
+      ) : shown.length === 0 ? (
+        <div className="flex flex-col items-center gap-2">
+          <ResourceRowEmpty message={t("state.noMatch")} />
+          {type || space ? clearFilters : null}
+        </div>
+      ) : view === "who" ? (
+        <WhoCanView
+          holders={shown}
+          question={question}
+          kinds={kinds}
+          spaceNames={spaceNames}
+        />
+      ) : wide ? (
+        <AccessGrid
+          rows={rows}
+          groupBy={groupBy}
+          onToggle={(key) => {
+            const row = rows.find((r) => r.key === key);
+            if (!row?.isGroup) return;
+            const kind = row.kind;
+            if (kind) setFolded((f) => toggleFolded(f, kind));
+            else setFoldedRoles((f) => toggleFolded(f, row.key));
+          }}
+          onWhy={(row: AccessGridRow, area: AccessAreaId) =>
+            setWhy({ row, area })
+          }
+        />
+      ) : (
+        <HolderList holders={shown} groups={groups ?? undefined} />
+      )}
 
       <AccessWhyDrawer
         target={whyTarget}

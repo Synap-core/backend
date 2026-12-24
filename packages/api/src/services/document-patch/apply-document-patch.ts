@@ -57,6 +57,7 @@ import {
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { documentWriteActor } from "./document-write-actor.js";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
@@ -412,6 +413,10 @@ export async function writePatch(args: {
   rename: PatchRename | null;
   /** Scope / refresher the patch sets, already read through the floor. */
   fields?: DocumentScopeFields;
+  /** The session the write belongs to. */
+  sessionId?: string | null;
+  /** The request the write went through, and the person who decided it. */
+  decision?: { proposalId: string; reviewedBy?: string };
 }): Promise<AppliedPatchWrite> {
   const { doc, base, baseContent, newContent, author, message, rename } = args;
   const fields = args.fields ?? {};
@@ -419,7 +424,8 @@ export async function writePatch(args: {
   if ((rename || hasFields) && newContent === baseContent) {
     return writeFieldsOnly({ doc, base, rename, fields });
   }
-  const claimed = await db.transaction(async (tx) => {
+  const actor = await documentWriteActor(db, doc.userId, author);
+  const { claimed, owed } = await db.transaction(async (tx) => {
     // The name first: compare-and-set on the name renamed from (row-locking
     // it), so a refusal lands BEFORE the claim uploads any content.
     if (rename) {
@@ -435,17 +441,21 @@ export async function writePatch(args: {
     if (hasFields) {
       await tx.update(documents).set(fields).where(eq(documents.id, doc.id));
     }
-    // THE FACT: `document.update.completed`, owed in the write's own
-    // transaction (before the claim, whose upload is the last step) so the
-    // timeline reads this edit, and names the agent that wrote it.
+    // THE FACT: the new version and its `document.update.completed` commit
+    // together. Owed BEFORE the claim, whose body upload is the last step.
     const owedUpdate = await oweEvent(tx, {
       subjectType: "document",
       action: "update",
       subjectId: doc.id,
-      userId: doc.userId,
-      workspaceId: doc.workspaceId,
-      ...(author.kind === "ai" ? { agentUserId: author.id } : {}),
-      data: { id: doc.id, title: rename?.after ?? doc.title },
+      userId: actor.userId,
+      agentUserId: actor.agentUserId,
+      workspaceId: doc.workspaceId ?? null,
+      sessionId: args.sessionId ?? null,
+      data: {
+        id: doc.id,
+        title: rename?.after ?? doc.title,
+        ...args.decision,
+      },
       delivery: "full",
     });
     const revision = await claimDocumentRevision(
@@ -461,7 +471,7 @@ export async function writePatch(args: {
         checkpoint: { message },
       }
     );
-    return { ...revision, owedUpdate };
+    return { claimed: revision, owed: owedUpdate };
   });
   // A checkpointed claim always cuts (or reuses) the pre-image and cuts the
   // new row; their absence would be a broken door, not an empty result.
@@ -482,6 +492,8 @@ export async function writePatch(args: {
       "document:content-replaced emit failed after a document patch — open editors were not told"
     );
   }
+  // Deliver it (the events row, search re-index, webhooks, automations).
+  await dispatchOwed(owed);
   if (args.diagnostics.items) {
     const stamped = await storeDocumentDiagnostics(
       doc.id,
@@ -496,16 +508,15 @@ export async function writePatch(args: {
       );
     }
   }
-  // Re-index the new text (search reads the stored body) and re-diagnose:
-  // the owed fact's delivery (a throw leaves it owed for the sweeper).
-  try {
-    await dispatchOwed(claimed.owedUpdate);
-  } catch (error) {
-    logger.warn(
-      { documentId: doc.id, err: error },
-      "document.update delivery failed after a document patch (left owed)"
-    );
-  }
+  // Re-index the new text (search reads the stored body) and re-diagnose.
+  void emitSideEffects({
+    subjectType: "document",
+    action: "update",
+    subjectId: doc.id,
+    userId: doc.userId,
+    workspaceId: claimed.workspaceId,
+    data: { id: doc.id, title: rename?.after ?? doc.title },
+  });
   return {
     revision: claimed.revision,
     version: claimed.currentVersion,
@@ -1146,6 +1157,8 @@ export async function applyDocumentPatch(
     diagnostics,
     rename,
     fields,
+    sessionId: provenanceSessionId ?? null,
+    ...(receiptId ? { decision: { proposalId: receiptId } } : {}),
   });
   // The auto-approved receipt records what this write changed, so its Undo
   // puts back exactly that (decision 6c5e9642). Best-effort: the write is
@@ -1494,6 +1507,10 @@ export async function applyApprovedDocumentPatch(
     diagnostics,
     rename,
     fields,
+    sessionId: proposal.sessionId ?? null,
+    ...(proposal.id
+      ? { decision: { proposalId: proposal.id, reviewedBy: approverUserId } }
+      : {}),
   });
   return {
     ...applied,

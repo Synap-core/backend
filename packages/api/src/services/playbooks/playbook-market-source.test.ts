@@ -5,9 +5,8 @@
  *
  * The discriminating rows (guards-and-tests: a fixture row must rule a wrong
  * rule OUT):
- *  - the grants repair — an UNSTAMPED row installed by the old stripping doors
- *    (stages [] / scope null) must ADOPT the template's 6 steps + project scope,
- *    while an owner-edited goal stays untouched (rules out "adopt = overwrite");
+ *  - an UNSTAMPED row is the person's own, whatever it holds (rules out "a
+ *    name is enough to take a playbook over");
  *  - a STAMPED row whose owner edited stages must keep them when the template
  *    changes (rules out "reconcile = overwrite");
  *  - a STAMPED row whose baseline predates `scope` gets `scope` via the
@@ -64,30 +63,27 @@ const plan = (r: Record<string, unknown>, tpl: unknown = TEMPLATE) =>
     templateElement: tpl,
     packageSlug: "grants",
     packageVersion: "h-2",
-    installedAt: "2026-09-25T00:00:00.000Z",
   });
 const baselineOf = (tpl: unknown) =>
   projectPlaybookDefinition(packagePlaybookDefinitionSchema.parse(tpl));
 
 describe("planPlaybookReconcile", () => {
-  it("ADOPTS an unstamped stageless row: fills scope + stages, stamps the link", () => {
-    const p = plan(row());
-    expect(p.kind).toBe("adopted");
-    expect(p.patch).toEqual({ scope: "project", stages: STAGES });
-    expect(p.ownerOwned).toEqual([]);
-    const ms = p.metadata!.marketSource as {
-      packageSlug: string;
-      baseline: Record<string, unknown>;
-    };
-    expect(ms.packageSlug).toBe("grants");
-    expect(ms.baseline.stages).toEqual(STAGES);
-  });
-
-  it("ADOPT never overwrites an owner-authored value (reported instead)", () => {
-    const p = plan(row({ goalTemplate: "My own goal." }));
-    expect(p.patch.goalTemplate).toBeUndefined();
-    expect(p.ownerOwned).toEqual(["goalTemplate"]);
-    expect(p.patch.stages).toEqual(STAGES);
+  it("a playbook with no source link is the person's own: not filled, not marked", () => {
+    for (const own of [
+      row(),
+      row({ goalTemplate: "My own goal." }),
+      row({ scope: "project", stages: withLessons(STAGES) }),
+      row({ runner: "synap_ai", work: "code" }),
+    ])
+      expect(plan(own)).toEqual({
+        kind: "yours",
+        patch: {},
+        metadata: null,
+        applied: [],
+        ownerOwned: [],
+        held: [],
+        toolsAdded: [],
+      });
   });
 
   it("a stamped, untouched row advances to a changed template", () => {
@@ -233,13 +229,6 @@ describe("planPlaybookReconcile", () => {
     expect(p.ownerOwned).toEqual([]);
   });
 
-  it("ADOPT reads lessons as the pod's: stages equal to the template but for lessons are not owner-owned", () => {
-    const p = plan(row({ scope: "project", stages: withLessons(STAGES) }));
-    expect(p.kind).toBe("adopted");
-    expect(p.ownerOwned).toEqual([]);
-    expect(p.patch.stages).toBeUndefined();
-  });
-
   it("a baseline that predates `scope` still gets it (newly-managed field)", () => {
     const oldBaseline = baselineOf({ ...TEMPLATE, scope: undefined });
     delete (oldBaseline as Record<string, unknown>).scope;
@@ -333,15 +322,6 @@ describe("planPlaybookReconcile", () => {
     expect(p.applied).toContain("inputStrategy");
     expect(p.patch.inputStrategy).toMatchObject({ kind: "pinned" });
     expect(p.metadata).toMatchObject({ pinnedEntityIds: [PIN] });
-  });
-
-  it("an unstamped row that already chose a strategy keeps it", () => {
-    const p = plan(row({ inputStrategy: { kind: "static", items: [1] } }), {
-      ...TEMPLATE,
-      inputStrategy: PINNED,
-    });
-    expect(p.ownerOwned).toContain("inputStrategy");
-    expect(p.patch.inputStrategy).toBeUndefined();
   });
 });
 
@@ -471,15 +451,6 @@ describe("planPlaybookReconcile — runners are the pod's", () => {
     });
     expect(p.held).toEqual([]);
     expect(p.patch).toEqual({ goalTemplate: "Edit the take, then export." });
-  });
-
-  it("adoption fills an empty runner from the template, and holds one the pod set", () => {
-    expect(plan(row({ stages: V1.stages }), V1).patch.runner).toEqual({
-      engine: "claude-code",
-    });
-    const held = plan(row({ runner: "synap_ai", stages: V1.stages }), V1);
-    expect(held.patch).not.toHaveProperty("runner");
-    expect(held.held).toEqual(["runner"]);
   });
 });
 
@@ -652,20 +623,6 @@ describe("planPlaybookReconcile — the declared work type (0501)", () => {
         { key: "submit", name: "Submit", category: "started" },
       ],
     });
-    expect(p.patch.work).toBeUndefined();
-    expect(baselineWork(p)).toBe("code");
-  });
-
-  it("an unstamped row at the default adopts the template's declaration", () => {
-    const p = plan(row({ work: "work-folder" }), CODE_TEMPLATE);
-    expect(p.kind).toBe("adopted");
-    expect(p.patch.work).toBe("code");
-    expect(baselineWork(p)).toBe("code");
-  });
-
-  it("an adoption from a template that declares none records the row's work", () => {
-    const p = plan(row({ work: "code" }));
-    expect(p.kind).toBe("adopted");
     expect(p.patch.work).toBeUndefined();
     expect(baselineWork(p)).toBe("code");
   });

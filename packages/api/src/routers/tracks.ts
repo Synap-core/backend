@@ -24,6 +24,7 @@ import {
   listTracksPage,
   TRACK_LIST_PAGE_DEFAULT,
   TRACK_LIST_PAGE_MAX,
+  loadTrackForWrite,
   loadTrackView,
   loadTrackViews,
   loadWrittenTrackView,
@@ -36,11 +37,27 @@ import {
   reopenTrack,
   startOperationFrom,
   acceptGoalCriterion,
+  previewGoalHome,
   startStageSession,
   startTrack,
   type TrackActor,
 } from "../services/tracks/tracks-service.js";
+import { readCriterionPlaybooks } from "../services/tracks/goal-criterion-playbooks.js";
+import { listMemberWorkspaces } from "../utils/workspace-membership.js";
+import {
+  compactPlaybookMatches,
+  MATCH_PLAYBOOKS_MAX_LIMIT,
+} from "./mcp/handlers/match-playbooks-compact.js";
 import { readTrackHistory } from "../services/tracks/track-history.js";
+import { previewGoalMove } from "../services/tracks/goal-move.js";
+import {
+  moveGoal,
+  previewRequestedMove,
+  previewUndoGoalMove,
+  readGoalMoveState,
+  rebuildWorkersOf,
+  undoGoalMove,
+} from "../services/tracks/goal-move-apply.js";
 import { goalRunsOf } from "../services/playbooks/workers.js";
 import type { GoalRunsRollup } from "@synap-core/types/workers/goal";
 import {
@@ -49,6 +66,7 @@ import {
 } from "../services/tracks/convert-to-goal.js";
 import { trackGoalInputSchema } from "../services/tracks/goal-content.js";
 import { goalPlacementInputSchema } from "../services/tracks/goal-placement.js";
+import { goalHomeChoiceSchema } from "../services/tracks/goal-home-input.js";
 import { GOAL_ACCEPTANCE_DECISIONS } from "@synap-core/types/units";
 import {
   changeTrackParticipants,
@@ -172,6 +190,73 @@ export const tracksRouter = router({
     }),
 
   /**
+   * The goal of ONE of the caller's own sessions: where it is filed, with the
+   * receipt to undo when the pod filed it, or the goals that name its playbook
+   * to choose from (`run-goal-filing.ts`).
+   */
+  ofSession: podProcedure
+    .input(z.object({ sessionId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const { readSessionGoalFiling } =
+        await import("../services/playbooks/run-goal-filing.js");
+      return readSessionGoalFiling({
+        sessionId: input.sessionId,
+        userId: ctx.userId,
+      });
+    }),
+
+  /**
+   * Which playbooks can move ONE criterion of a goal, and how each would start
+   * from it (`goal-criterion-playbooks.ts`): what the goal or its template
+   * declares, then what the ONE matcher finds for the criterion's words.
+   * Suggestions only: the start is `playbooks.run` with `goalCriterionKeys`.
+   */
+  criterionPlaybooks: podProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        criterionKey: z.string().min(1).max(80),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const read = await readCriterionPlaybooks({
+        trackId: input.id,
+        criterionKey: input.criterionKey,
+        actor: actorOf(ctx),
+        match: async ({ intentText, workspaceId, projectId, subject }) => {
+          // The lens the matcher asks for, as `playbooks.match` picks it.
+          const space =
+            workspaceId ?? (await listMemberWorkspaces(ctx.userId))[0]?.id;
+          if (!space) return [];
+          const { matchPlaybooks } = await import("./playbooks.js");
+          return compactPlaybookMatches(
+            await matchPlaybooks(
+              { ...ctx, workspaceId: space },
+              {
+                intentText: intentText.slice(0, 2000),
+                workspaceId: space,
+                projectId,
+                ...(subject
+                  ? {
+                      entityId: subject.entityId,
+                      ...(subject.profileSlug
+                        ? { profileSlug: subject.profileSlug }
+                        : {}),
+                    }
+                  : {}),
+              }
+            ),
+            MATCH_PLAYBOOKS_MAX_LIMIT
+          );
+        },
+      });
+      if (!read) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+      }
+      return read;
+    }),
+
+  /**
    * Everything that happened to ONE track, newest first, actors named by the
    * pod (`TrackHistoryWire`, @synap-core/types/units). Group it with
    * `trackHistoryGroups` — never on the surface's own rule.
@@ -184,6 +269,112 @@ export const tracksRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
       }
       return history;
+    }),
+
+  /**
+   * The sub-project a goal template would open, the homes that may already be
+   * there and the spaces it cannot use: shown before the start. Reads only.
+   */
+  homePreview: podProcedure
+    .input(
+      z.object({
+        projectId: z.string().uuid(),
+        playbookId: z.string().uuid(),
+        params: params.optional(),
+      })
+    )
+    .query(({ ctx, input }) =>
+      previewGoalHome({ ...input, actor: actorOf(ctx) })
+    ),
+
+  /**
+   * What moving a goal to another project would change: the counts, what is
+   * cut, what stands in the way. Reads only.
+   */
+  movePreview: podProcedure
+    .input(z.object({ id: z.string().uuid(), toProjectId: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewGoalMove({
+        trackId: input.id,
+        toProjectId: input.toProjectId,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /**
+   * Move a goal to another project, exactly as `movePreview` said:
+   * `fingerprint` is the preview's, and a move that would touch anything else
+   * is refused. An agent's is a request.
+   */
+  move: podProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        toProjectId: z.string().uuid(),
+        fingerprint: z.string().min(1),
+        reasoning,
+      })
+    )
+    .mutation(({ ctx, input }) =>
+      moveGoal({
+        trackId: input.id,
+        toProjectId: input.toProjectId,
+        fingerprint: input.fingerprint,
+        actor: actorOf(ctx, input.reasoning),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Whether the reader may undo the last move, and what it left paused. */
+  moveState: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      readGoalMoveState({ trackId: input.id, actor: actorOf(ctx) })
+    ),
+
+  /** What a yes to an agent's request to move a goal would do, as things are. */
+  requestedMove: podProcedure
+    .input(z.object({ proposalId: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewRequestedMove({
+        proposalId: input.proposalId,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** What undoing the goal's last move would take back. Reads only. */
+  undoMovePreview: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }) =>
+      previewUndoGoalMove({
+        trackId: input.id,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Take the goal's last move back, as `undoMovePreview` said. */
+  undoMove: podProcedure
+    .input(z.object({ id: z.string().uuid(), fingerprint: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      undoGoalMove({
+        trackId: input.id,
+        fingerprint: input.fingerprint,
+        actor: actorOf(ctx),
+        keyWorkspaceId: ctx.keyWorkspaceId,
+      })
+    ),
+
+  /** Try again the workers a move left paused; returns those that stay so. */
+  rebuildWorkers: podProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const { track } = await loadTrackForWrite(input.id, actorOf(ctx));
+      return {
+        pausedWorkers: await rebuildWorkersOf(track, ctx.userId),
+      };
     }),
 
   /**
@@ -202,6 +393,8 @@ export const tracksRouter = router({
           direction: z.string().max(280).optional(),
           /** The number it steers by (0302) — a whole KPI: label + target. */
           kpi: trackKpiInputSchema.optional(),
+          /** The choice of home, for a template that opens a sub-project. */
+          home: goalHomeChoiceSchema.optional(),
           reasoning,
         })
         // What the goal holds (0345): end state, criteria (none or 2–5),
@@ -216,6 +409,7 @@ export const tracksRouter = router({
       if (result.status === "proposed") return result;
       return {
         status: result.status,
+        ...(result.home ? { home: result.home } : {}),
         track: await loadWrittenTrackView(result.track, ctx),
       };
     }),

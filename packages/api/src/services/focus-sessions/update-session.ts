@@ -18,6 +18,7 @@ import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -136,10 +137,7 @@ import {
   type SessionFilingDecision,
   type SessionFilingPatch,
 } from "./session-filing-gate.js";
-import {
-  isUndoableSessionPatch,
-  trackFilingStampsUses,
-} from "./session-undo.js";
+import { isUndoableSessionPatch } from "./session-undo.js";
 import {
   fileFollowingSubSessions,
   findFollowingSubSessions,
@@ -172,10 +170,7 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import {
-  notifySessionNeedsYou,
-  settleSessionNeedsYou,
-} from "./notify-needs-you.js";
+import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -213,6 +208,8 @@ import {
   foldedBeforeFiling,
   mergedIntoAccessRequestBeforeFiling,
   mergedIntoAccessRequestMessage,
+  mergedIntoOpenAskBeforeFiling,
+  mergedIntoOpenAskMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -227,6 +224,7 @@ import {
   readFileAskContext,
   tellRoomNotAskedAgain,
 } from "./file-ask-context.js";
+import { recheckMergedAsks } from "./merged-asks.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -248,6 +246,7 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
+import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -3891,17 +3890,6 @@ const applySessionUpdate = async (
       },
       criteriaChange
     );
-  // A goal filing's Undo restores its columns only when it stamps no
-  // `project --uses--> space` (`session-undo.ts`). The session's space is
-  // decided by this patch's move when it has one (a move is never undoable).
-  const trackFilingWithoutUses =
-    !!trackFiling &&
-    !trackFilingStampsUses(
-      trackFiling,
-      params.workspaceId !== undefined
-        ? params.workspaceId
-        : (existing.workspaceId ?? null)
-    );
   // A GRANTED filing beside other fields is applied NOW, on its own receipt,
   // and leaves the patch: the gate already minted that receipt as applied, so
   // the rest's own verdict (a criteria change that proposes, a session that
@@ -4025,8 +4013,7 @@ const applySessionUpdate = async (
   // An UNCHANGED criteria list (an MCP `outcomes` attach re-sends it) changes
   // nothing and is not written, so it must not cost the write its Undo.
   const undoable = isUndoableSessionPatch(
-    criteriaChange ? params : { ...params, criteria: undefined },
-    { trackFilingWithoutUses }
+    criteriaChange ? params : { ...params, criteria: undefined }
   );
   // The patch files the session into or out of a project (or a goal of one).
   const filesIntoProject = params.projectId !== undefined || !!trackFiling;
@@ -4243,6 +4230,8 @@ const applySessionUpdate = async (
   // The agent's own question withdrawn (`retireOutput`): its fact, owed with
   // the slot write, its room question closed in the same transaction.
   let ownAskWithdrawnOwed: OwedEvent | undefined;
+  // An AGENT's hand-off to the person, owed with the slot write.
+  let needsYouOwed: OwedEvent | null = null;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -4379,7 +4368,7 @@ const applySessionUpdate = async (
         });
       }
       // The one session status write when `set` carries a status.
-      return writeSessionPatch(tx, {
+      const rows = await writeSessionPatch(tx, {
         sessionId,
         set,
         actor: workUnitActorOf(userId, agentUserId),
@@ -4392,6 +4381,13 @@ const applySessionUpdate = async (
           ? { expectedStage: existing.currentStage ?? null }
           : {}),
       });
+      needsYouOwed = await oweSessionNeedsYou(tx, {
+        sessionId,
+        byAgent: !!agentUserId,
+        agentUserId,
+        reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
+      });
+      return rows;
     })
     .catch((err: unknown) => {
       // Moved between the read above and the write: the same conflict.
@@ -4421,7 +4417,9 @@ const applySessionUpdate = async (
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
     const grades = await fileDeclaredGradeSlots(sessionId, {
       asked: { userId, agentUserId: agentUserId ?? null },
+      handOff: { byAgent: !!agentUserId, agentUserId },
     });
+    await dispatchNeedsYou(grades.needsYou);
     askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
@@ -4431,6 +4429,15 @@ const applySessionUpdate = async (
       }
       outputsAfter = grades.outputs;
     }
+  }
+  // A link this write recorded on an output says so in the room.
+  if (outputsAfter.length > 0) {
+    const { recordLinkLines } = await import("./session-record-line.js");
+    await recordLinkLines({
+      sessionId,
+      before: outputsBefore,
+      after: outputsAfter,
+    });
   }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
@@ -4684,6 +4691,12 @@ const applySessionUpdate = async (
       sessionWorkspaceId: updated.workspaceId ?? null,
       projectId: updated.projectId ?? null,
       userId,
+      // The receipt that holds this filing's Undo.
+      receiptId: appliedTrackFiling
+        ? filingReceiptId
+        : undoable
+          ? receiptId
+          : undefined,
     });
     trackFilingOutcome = {
       trackId: trackFiling.set.trackId,
@@ -4718,6 +4731,9 @@ const applySessionUpdate = async (
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
   // The questions the checks answered before filing (A4): said, never silent.
   const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  // The ones merged into another session's ask (check 1d).
+  const joinedAsks = mergedIntoOpenAskBeforeFiling(outputsBefore, outputsAfter);
+  await recheckMergedAsks(joinedAsks.map((j) => j.into));
   const notAskedLabels = new Set(
     notAsked.map((q) => normalizeExpectedLabel(q.label))
   );
@@ -4761,6 +4777,7 @@ const applySessionUpdate = async (
         ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
           mergedIntoAccessRequestMessage
         ),
+        ...joinedAsks.map(mergedIntoOpenAskMessage),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>
@@ -4806,14 +4823,15 @@ const applySessionUpdate = async (
     onFile: onFile.filter((f) => f.skipped),
   });
 
-  // An AGENT that handed the person a slot tells them — once per session
-  // window. A no-op for the person's own write and for an unchanged array.
-  await notifySessionNeedsYou({
+  // Its question cards in the room (`outputsBefore` empty = nothing posed).
+  await postRoomAskCards({
     sessionId,
-    byAgent: !!agentUserId,
+    before: outputsBefore,
+    after: outputsAfter,
     agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
   });
+
+  await dispatchNeedsYou(needsYouOwed);
 
   // The row the FOLLOW wrote wins when there was one — it is strictly later
   // than `updated` and carries the `playbookId`, the merged criteria and the
