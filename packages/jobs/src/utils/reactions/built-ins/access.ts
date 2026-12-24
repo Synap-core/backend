@@ -21,7 +21,6 @@ export const ACCESS_REACTIONS: readonly BuiltInReaction<"access">[] = [
     hearsUnchained: true,
     // Not under the chain cap: it lifts the open blocks once, through
     // `session-blocks.ts`. Capped, a decided request left its session blocked.
-    underChainGuard: false,
     alwaysOn: {
       why: "Without it a session stays blocked on a request you already decided.",
     },
