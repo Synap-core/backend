@@ -149,7 +149,7 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { claimWait, setSessionStatus } from "@synap/database";
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
-import type { ReactorPayload } from "@synap/events";
+import { oweEvent, type ReactorPayload } from "@synap/events";
 import { releaseLinkWaitEffect } from "../../links/blocked-by-waits.js";
 import { addSessionBlocker } from "../session-blocked-by.js";
 import { wakeSessionWaitEffect } from "../wake-session-wait.js";
@@ -788,13 +788,27 @@ describe("the answer to a run that ended blocked wakes its agent (D4a)", () => {
   // The rules run on a queued job: the person can answer BEFORE it does.
   /** The run's end, owed; then the person answers at the REAL door. */
   async function answeredBeforeTheJob(unreachable: boolean) {
-    const s = await session({ slots: [OWED_SLOT] });
-    const ended = fact(s, "run_ended", {
+    // A plain ask (a decision slot takes no free text at the door).
+    const s = await session({
+      slots: [{ ...OWED_SLOT, blockedReason: undefined }],
+    });
+    const data = {
       verdict: "blocked",
       reason: "waits for the Stripe key",
       personAskOpen: true,
       endedAt: new Date(Date.now() - 1000).toISOString(),
+    };
+    // The run's end is OWED (the job's fact), and the job has not run yet.
+    const owed = await oweEvent(h.db as never, {
+      subjectType: "focus_session",
+      action: "run_ended",
+      subjectId: s,
+      userId: OWNER,
+      data,
+      source: "api",
+      delivery: "full",
     });
+    const ended = fact(s, "run_ended", data, owed.id);
     h.unreachable = unreachable;
     const answered = await answerSessionSlot({
       sessionId: s,

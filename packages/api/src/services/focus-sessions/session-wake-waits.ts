@@ -79,6 +79,7 @@ import {
   db,
   drizzleSql,
   eq,
+  eventOutbox,
   focusSessions,
   getParentSessionId,
   waits,
@@ -98,6 +99,7 @@ import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn, RUN_VERDICTS } from "@synap-core/types/units";
 import { parseWaitUntil, type WaitUntilInput } from "@synap-core/types/waits";
 import { FOCUS_SESSION_CLOSE_ACTION } from "./close-event.js";
+import { FOCUS_SESSION_RUN_ENDED_EVENT_TYPE } from "./lifecycle-events.js";
 import { ANSWER_REACHED_META_KEY } from "./session-metadata.js";
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import { newestRunOf } from "../runs/newest-run.js";
@@ -401,8 +403,10 @@ async function bindLaneWake(
 /**
  * Record that the slot's agent has this answer: the answer door woke it (or a
  * turn, a relay or a refused run stands in for that wake). Read by
- * {@link runEndAskNames}. Best-effort: unrecorded, the agent is at worst woken
- * once more.
+ * {@link runEndAskNames}. Written only for a session that owes a run's end
+ * (its fact, owed with the end itself): with none, no job can be pending, and
+ * a later run's end is newer than this answer. Best-effort: unrecorded, the
+ * agent is at worst woken once more.
  */
 export async function recordAnswerReached(
   sessionId: string,
@@ -418,7 +422,12 @@ export async function recordAnswerReached(
       .set({
         metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object(${ANSWER_REACHED_META_KEY}::text, coalesce(${focusSessions.metadata} -> ${ANSWER_REACHED_META_KEY}::text, '{}'::jsonb) || ${patch}::jsonb)`,
       })
-      .where(eq(focusSessions.id, sessionId));
+      .where(
+        and(
+          eq(focusSessions.id, sessionId),
+          drizzleSql`EXISTS (SELECT 1 FROM ${eventOutbox} WHERE ${eventOutbox.subjectKey} = ${`focus_session:${sessionId}`} AND ${eventOutbox.type} = ${FOCUS_SESSION_RUN_ENDED_EVENT_TYPE})`
+        )
+      );
     // empty-ok: the answer and its wake stand; a second wake is the worst case
   } catch (err) {
     logger.warn(
