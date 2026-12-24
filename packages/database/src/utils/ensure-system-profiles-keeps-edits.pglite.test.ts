@@ -75,7 +75,12 @@ async function linked(profileId: string, propertySlug: string) {
       )
     );
   return rows[0]?.def as
-    { id: string; constraints: Record<string, unknown> } | undefined;
+    | {
+        id: string;
+        constraints: Record<string, unknown>;
+        uiHints?: Record<string, unknown>;
+      }
+    | undefined;
 }
 const states = async (slug: string, field: string) => {
   const p = await profile(slug);
@@ -154,18 +159,87 @@ describe("a start keeps what a person did to a built-in type", () => {
     expect(after[1]!.label).toBe("Parked");
   }, 120_000);
 
-  it("a category a person cleared on a built-in state stays away: it waits, never refilled", async () => {
+  const waitingOf = (r: Awaited<ReturnType<typeof ensureSystemProfiles>>) =>
+    (
+      (r.lifecycles as {
+        waiting?: Array<{ propertySlug: string; parts?: string[] }>;
+      }) ?? {}
+    ).waiting ?? [];
+  const hintsOf = async (slug: string, field: string) =>
+    ((await linked((await profile(slug)).id, field))?.uiHints ?? {}) as Record<
+      string,
+      unknown
+    >;
+
+  it("a category a person cleared on a built-in state stays away; it is offered once, and the log speaks only when the offer changes", async () => {
     const q = await states("question", "questionStatus");
-    const cleared = q.map((o) => {
-      if (o.key !== "exploring") return o;
-      const { category: _gone, ...rest } = o as Record<string, unknown>;
-      return rest as typeof o;
-    });
-    await setStates("question", "questionStatus", cleared);
-    const r = await ensureSystemProfiles();
-    expect(r.error, r.error).toBeUndefined();
+    await setStates(
+      "question",
+      "questionStatus",
+      q.map((o) => {
+        if (o.key !== "exploring") return o;
+        const { category: _gone, ...rest } = o as Record<string, unknown>;
+        return rest as typeof o;
+      })
+    );
+    const first = await ensureSystemProfiles();
+    expect(first.error, first.error).toBeUndefined();
     const after = await states("question", "questionStatus");
     expect(after.find((o) => o.key === "exploring")?.category).toBeUndefined();
+    // Offered once: recorded on the def, named in the log.
+    expect(
+      (await hintsOf("question", "questionStatus")).systemStatesOffered
+    ).toEqual(["exploring.category"]);
+    expect(
+      waitingOf(first).find((w) => w.propertySlug === "questionStatus")?.parts
+    ).toEqual(["exploring.category"]);
+    // The next start: the same offer, no new line.
+    const second = await ensureSystemProfiles();
+    expect(
+      waitingOf(second).find((w) => w.propertySlug === "questionStatus")
+    ).toBeUndefined();
+  }, 120_000);
+
+  it("a part a person said no to is not offered again", async () => {
+    const def = await linked((await profile("question")).id, "questionStatus");
+    await db
+      .update(schema.propertyDefs)
+      .set({
+        uiHints: {
+          ...((def as { uiHints?: Record<string, unknown> }).uiHints ?? {}),
+          systemStatesDeclined: ["exploring.category"],
+          systemStatesOffered: [],
+        },
+      })
+      .where(eq(schema.propertyDefs.id, def!.id));
+    const r = await ensureSystemProfiles();
+    expect(
+      waitingOf(r).find((w) => w.propertySlug === "questionStatus")
+    ).toBeUndefined();
+    expect(
+      (await hintsOf("question", "questionStatus")).systemStatesOffered
+    ).toBeUndefined();
+  }, 120_000);
+
+  it("a part equal to what an earlier version of Synap shipped arrives by itself, with no question", async () => {
+    // Before the approval marks existed, `accepted` and `rejected` had none.
+    const d = await states("decision", "decisionStatus");
+    await setStates(
+      "decision",
+      "decisionStatus",
+      d.map((o) => {
+        const { humanOnly: _h, ...rest } = o as Record<string, unknown>;
+        return rest as typeof o;
+      })
+    );
+    const r = await ensureSystemProfiles();
+    expect(r.error, r.error).toBeUndefined();
+    const after = await states("decision", "decisionStatus");
+    expect(after.find((o) => o.key === "accepted")?.humanOnly).toBe(true);
+    expect(after.find((o) => o.key === "rejected")?.humanOnly).toBe(true);
+    expect(
+      waitingOf(r).find((w) => w.propertySlug === "decisionStatus")
+    ).toBeUndefined();
   }, 120_000);
 
   it("Issue: an added state keeps its place", async () => {

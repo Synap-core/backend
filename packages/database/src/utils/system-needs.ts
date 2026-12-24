@@ -113,3 +113,25 @@ export function lostNeededStates(
     ),
   ];
 }
+
+/**
+ * `ui_hints` keys on a built-in field's def (server-owned, carried through a
+ * settings save): the state parts (`key.part`) a start found different from
+ * Synap's and could not tell were untouched, offered once in Synap's defaults
+ * (unticked); and the ones a person said no to.
+ */
+export const SYSTEM_STATES_OFFERED_KEY = "systemStatesOffered";
+export const SYSTEM_STATES_DECLINED_KEY = "systemStatesDeclined";
+
+/**
+ * What a state part said in EARLIER shipped versions of Synap's own
+ * declaration (`SYSTEM_LIFECYCLES`), when it differs from today's. A pod whose
+ * part equals one of these was never touched: the new value arrives by itself.
+ * "" = the part was absent. Read from the code's history; add a line here
+ * whenever a shipped declaration changes a part.
+ */
+export const FORMER_STATE_PARTS: Readonly<Record<string, readonly string[]>> = {
+  // The approval marks were added with "approve a decision on the decision".
+  "decision.decisionStatus.accepted.humanOnly": [""],
+  "decision.decisionStatus.rejected.humanOnly": [""],
+};
