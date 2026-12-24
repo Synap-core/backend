@@ -177,7 +177,8 @@ describe("a role edit can reach the agents that hold it", () => {
   it("unchecked, only the role is saved", async () => {
     answer(["holds"]);
     mount();
-    await act(async () => box()!.click());
+    act(() => box()!.click());
+    expect(box()?.checked).toBe(false);
     await changeALevel();
     expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
   });

@@ -218,7 +218,12 @@ function RoleBody({
           color: "warning",
         });
     } catch (e) {
-      if (redirectToLoginIfUnauthorized(e as Error)) return;
+      if (
+        redirectToLoginIfUnauthorized(
+          e as Parameters<typeof redirectToLoginIfUnauthorized>[0]
+        )
+      )
+        return;
       setBehind(previous);
       addToast({
         title: t("role.reapply.failed"),
