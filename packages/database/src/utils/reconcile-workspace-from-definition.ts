@@ -54,17 +54,39 @@ import { startOfNewPath } from "../services/lifecycle/start-of-new-path.js";
 import {
   accessKey,
   carryFormerNames,
+  countOfInstalled,
+  fillTemplateGiven,
   givenBy,
+  recordIsWhole,
   recordKnows,
   recordTemplateGiven,
+  seenOfInstalled,
+  TEMPLATE_RECORD_KINDS,
   templateItemKey,
   templateTextPrint,
   type TemplateItemLeft,
+  type TemplateGiven,
   type TemplateItemsSeen,
 } from "./template-given.js";
+import { readEvents } from "../events/read-events.js";
 import { stableStringify } from "./stable-stringify.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 import { getDb, sql } from "../client-pg.js";
-import { eq, and, sql as drizzleSql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  or,
+  sql as drizzleSql,
+} from "drizzle-orm";
+import {
+  entities,
+  onboardingSeedSystemData,
+  ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY,
+  ONBOARDING_SEED_KEY_SYSTEM_DATA_KEY,
+} from "../schema/entities.js";
 import { automations, type FlowDefinition } from "../schema/automations.js";
 import {
   intelligenceCommands,
@@ -118,7 +140,6 @@ import { ProfileKindTwinError } from "./profile-slug-precedence.js";
 import { views } from "../schema/views.js";
 import { profileRelations } from "../schema/profile-relations.js";
 import { workspaces } from "../schema/workspaces.js";
-import { entities } from "../schema/entities.js";
 import {
   convergeSpaceBrief,
   projectTemplateBrief,
@@ -179,6 +200,7 @@ import {
   type StatePart,
 } from "./merge-template-states.js";
 import { readLegacyBlock } from "@synap-core/types/blocks";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   humanizeToken,
   resolvePackageFieldLabel,
@@ -280,6 +302,27 @@ export interface ReconcileOptions {
    * nobody changed it since Synap wrote it.
    */
   seedAutomations?: true | "untouched";
+  /**
+   * What this space last received WHOLE from this package, when the caller has
+   * proven it (`@synap/api` `installedTemplateOf`: the recorded version is the
+   * hash of this very content, and that apply was finished). Read once, on a
+   * space older than the record (`settings.templateGiven`): the record is then
+   * written from it, instead of asking the person about everything.
+   */
+  installed?: {
+    definition: WorkspaceDefinitionInput;
+    /** Its automations, by `templateItemKey.automation`: with a row, or none. */
+    automations: { here: readonly string[]; missing: readonly string[] };
+    /** It is also what this pass applies: nothing newer was ever here. */
+    current: boolean;
+  };
+  /**
+   * What the space last received could not be read NOW (the catalog did not
+   * answer): a start writes no record, so the next one tries again.
+   */
+  recordLater?: boolean;
+  /** Internal: read what `definition` gives, as on a space given nothing. */
+  readsGiven?: true;
 }
 
 /**
@@ -571,6 +614,12 @@ export interface ReconcileReport {
    * only channel the caller has back to the installer.
    */
   layers?: InstallLayerReport[];
+  /**
+   * Set by the one pass that wrote the record of a space older than it
+   * (`ReconcileOptions.installed`): how many items it says the person changed,
+   * how many they removed, and how many nobody can tell about.
+   */
+  recorded?: { given: number; edited: number; removed: number; unsure: number };
 }
 
 type TemplateLink = NonNullable<
@@ -631,14 +680,28 @@ export type ViewRefResolution =
  * A home cell tile's identity in either spelling (legacy `widgetType` +
  * `config`, the one Block's `cellKey` + `props`): the same tile matches. Read
  * by the home merge below and by the extension switch, which takes out what
- * this merge put in.
+ * this merge put in. The order of its settings says nothing: the database
+ * stores them in its own.
  */
-export function homeTileKey(b: Record<string, unknown>): string {
+export function homeTileKey(
+  b: Record<string, unknown>,
+  print: (settings: unknown) => string = stableStringify
+): string {
   const block = readLegacyBlock(b);
   return block?.kind === "cell"
-    ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
-    : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+    ? `${block.cellKey ?? block.instanceId}:${print(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${print(b.config ?? b.props ?? {})}`;
 }
+
+/** The template's tiles as the first records spelled them, and as now. */
+const formerTileKeys = (definition: WorkspaceDefinitionInput) =>
+  (definition.bentoLayout ?? []).map((widget) => {
+    const tile = { ...widget, kind: "widget", config: widget.config ?? {} };
+    return [
+      templateItemKey.home(homeTileKey(tile, JSON.stringify)),
+      templateItemKey.home(homeTileKey(tile)),
+    ] as const;
+  });
 
 /**
  * The Home tiles of a template that take the place of one the space has: the
@@ -889,6 +952,293 @@ export function nextWorkspaceCapabilities(
   return { next, removed: current.filter((c) => !kept.has(c)) };
 }
 
+/**
+ * A board the person renamed on a pod older than the name marks: the event log
+ * says it was created here under the template's name, and it is still here. It
+ * is marked as the template's, so it is known under its new name; unmarked,
+ * its old name read as missing, and a yes added a second one.
+ *
+ * The former software left no mark on its boards, so a person's own board of
+ * that name and type, renamed since, is taken for it too: then the template's
+ * is not offered, and nothing of theirs changes.
+ */
+async function markRenamedBoards(
+  dbConn: any,
+  input: {
+    workspaceId: string;
+    packageSlug: string;
+    declared: ReadonlyArray<{
+      name?: string;
+      displayName?: string;
+      type: string;
+    }>;
+  }
+): Promise<void> {
+  const { workspaceId, packageSlug } = input;
+  const live: Array<{
+    id: string;
+    name: string;
+    type: string;
+    stamp: string | null;
+  }> = await dbConn
+    .select({
+      id: views.id,
+      name: views.name,
+      type: views.type,
+      stamp: drizzleSql<
+        string | null
+      >`${views.metadata} ->> ${VIEW_NAME_STAMP_KEY}`,
+    })
+    .from(views)
+    .where(eq(views.workspaceId, workspaceId));
+  const known = new Set(live.flatMap((v) => [v.name, v.stamp]));
+  const missing = input.declared.flatMap((v) => {
+    const name = v.name ?? v.displayName;
+    return name && !known.has(name) ? [{ name, type: v.type }] : [];
+  });
+  if (missing.length === 0) return;
+  const born: Array<{ id: string; name: string; by: string | null }> =
+    await readEvents(
+      { types: ["view.create.completed"], since: eventsSince() },
+      ({ from, c, where }) =>
+        dbConn
+          .select({
+            id: c.subjectId,
+            name: drizzleSql<string>`${c.data} ->> 'name'`,
+            by: drizzleSql<
+              string | null
+            >`${c.data} #>> '{metadata,installedByPackage}'`,
+          })
+          .from(from)
+          .where(
+            and(
+              where,
+              drizzleSql`coalesce(${c.workspaceId}, ${c.data} ->> 'workspaceId') = ${workspaceId}`,
+              inArray(
+                drizzleSql`${c.data} ->> 'name'`,
+                missing.map((v) => v.name)
+              )
+            )
+          )
+          // The last one made: a former start made it again after a rename.
+          .orderBy(desc(c.timestamp))
+    );
+  for (const { name, type } of missing) {
+    const row = born
+      .filter((b) => b.name === name && (!b.by || b.by === packageSlug))
+      .map((b) => live.find((v) => v.id === b.id))
+      .find((v) => v && v.type === type && !v.stamp);
+    if (!row) continue;
+    await dbConn
+      .update(views)
+      .set({
+        metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${name}::text)`,
+      })
+      .where(eq(views.id, row.id));
+    logger.info(
+      { workspaceId, packageSlug, board: name, now: row.name },
+      "a board of the template was renamed here: known under its new name"
+    );
+  }
+}
+
+/** How far back that is read. Older: it is asked about, like any other. */
+const ONCE_HERE_DAYS = 180;
+const eventsSince = () => new Date(Date.now() - ONCE_HERE_DAYS * DAY_MS);
+
+/**
+ * Which of these missing items were here once: the event log says a board or a
+ * starting record of that name was created in this space BY THE TEMPLATE. A
+ * person's own of the same name proves nothing, nor does a board that is still
+ * here under another name. No other sort of item leaves such a trace.
+ */
+async function readOnceHere(
+  dbConn: any,
+  workspaceId: string,
+  packageSlug: string,
+  missing: Record<string, string>
+): Promise<Set<string>> {
+  const keys = Object.keys(missing).filter((k) => /^(view|seed):/.test(k));
+  if (keys.length === 0) return new Set();
+  const rows: Array<{ key: string }> = await readEvents(
+    {
+      types: ["view.create.completed", "entity.create.completed"],
+      since: eventsSince(),
+    },
+    ({ from, c, where }) => {
+      const key = drizzleSql<string>`case when ${c.subjectType} = 'view'
+        then 'view:' || (${c.data} ->> 'name')
+        else 'seed:' || (${c.data} ->> 'type') || ':' || (${c.data} ->> 'title') end`;
+      return dbConn
+        .select({ key })
+        .from(from)
+        .where(
+          and(
+            where,
+            drizzleSql`coalesce(${c.workspaceId}, ${c.data} ->> 'workspaceId') = ${workspaceId}`,
+            // The marks an install writes on a board, and on a starting record.
+            drizzleSql`(${c.data} #>> '{metadata,installedByPackage}' = ${packageSlug}
+              or (${c.data} ->> 'createdByKind' = 'system'
+                and ${c.data} #>> array['systemData', ${ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY}::text] = 'true'))`,
+            inArray(key, keys),
+            drizzleSql`not exists (select 1 from ${views} where ${views.id} = ${uuidFromTextSql(drizzleSql`${c.subjectId}`)})`
+          )
+        );
+    }
+  );
+  return new Set(rows.map((r) => r.key));
+}
+
+/**
+ * Which starting records of an extension the space has, deleted ones included:
+ * by the installer's mark (`seedKey`, which a rename leaves), else by title,
+ * the applying person's own or one the installer made here. `mark`: one the
+ * installer made and never marked is marked now, so a later rename is known.
+ */
+async function readStartingRecords(
+  dbConn: any,
+  input: {
+    workspaceId: string;
+    userId: string;
+    seeds: ReadonlyArray<{ profileSlug: string; title: string }>;
+    mark: boolean;
+  }
+): Promise<Set<string>> {
+  const { workspaceId, userId, seeds } = input;
+  const keyOf = (s: { profileSlug: string; title: string }) =>
+    `${s.profileSlug}:${s.title}`;
+  const seedKeyOf = drizzleSql<
+    string | null
+  >`${entities.systemData} ->> ${ONBOARDING_SEED_KEY_SYSTEM_DATA_KEY}`;
+  const byInstaller = drizzleSql<boolean>`(${entities.createdByKind} = 'system' and ${entities.systemData} ->> ${ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY} = 'true')`;
+  const rows: Array<{
+    id: string;
+    type: string;
+    title: string | null;
+    mark: string | null;
+    byInstaller: boolean | null;
+  }> = await dbConn
+    .select({
+      id: entities.id,
+      type: entities.type,
+      title: entities.title,
+      mark: seedKeyOf,
+      byInstaller,
+    })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.type, [...new Set(seeds.map((s) => s.profileSlug))]),
+        or(
+          and(
+            inArray(entities.title, [...new Set(seeds.map((s) => s.title))]),
+            or(
+              eq(entities.workspaceId, workspaceId),
+              isNull(entities.workspaceId)
+            ),
+            or(
+              eq(entities.userId, userId),
+              and(eq(entities.workspaceId, workspaceId), byInstaller)
+            )
+          ),
+          and(
+            eq(entities.workspaceId, workspaceId),
+            inArray(seedKeyOf, seeds.map(keyOf))
+          )
+        )
+      )
+    );
+  const here = new Set<string>();
+  const known = new Set(seeds.map(keyOf));
+  for (const row of rows) {
+    // A marked row answers to its mark alone: its title may be a person's now.
+    const key = row.mark ?? `${row.type}:${row.title}`;
+    if (!known.has(key)) continue;
+    here.add(`seed:${key}`);
+    if (input.mark && !row.mark && row.byInstaller)
+      await dbConn
+        .update(entities)
+        .set({
+          systemData: drizzleSql`${entities.systemData} || ${JSON.stringify(onboardingSeedSystemData(key))}::jsonb`,
+        })
+        .where(eq(entities.id, row.id));
+  }
+  return here;
+}
+
+/**
+ * The record of a space older than it, written from what the space last
+ * received whole. Read as this pass reads any definition, on a space given
+ * nothing: what is here was given, what is not was removed by a person, and
+ * what says something else was changed by them.
+ */
+async function recordInstalled(
+  dbConn: unknown,
+  opts: ReconcileOptions,
+  packageSlug: string,
+  installed: NonNullable<ReconcileOptions["installed"]>
+): Promise<{
+  record: TemplateGiven;
+  recorded: NonNullable<ReconcileReport["recorded"]>;
+}> {
+  const { workspaceId } = opts;
+  const read = async (definition: WorkspaceDefinitionInput) =>
+    (
+      await reconcileWorkspaceFromDefinition({
+        workspaceId,
+        userId: opts.userId,
+        definition,
+        mergeCapabilities: opts.mergeCapabilities,
+        installedByPackage: packageSlug,
+        accepted: "update",
+        dryRun: true,
+        // One that is nowhere is missing like any other, never left unsaid.
+        movedViewsChecked: true,
+        readsGiven: true,
+      })
+    ).items;
+  const reading = await read(installed.definition);
+  const onceHere = await readOnceHere(
+    dbConn,
+    workspaceId,
+    packageSlug,
+    reading.added
+  );
+  const seen = seenOfInstalled(
+    reading,
+    // Starts of the former software brought parts of a newer version without
+    // moving the recorded one: what only that version has may have been here.
+    installed.current ? undefined : await read(opts.definition),
+    installed.automations,
+    onceHere
+  );
+  // A name that is still the template's is known as the template's.
+  await stampTemplateNames(
+    dbConn,
+    await readTemplateNames(dbConn, {
+      workspaceId,
+      packageSlug,
+      template: installed.definition,
+    })
+  );
+  // LAST: a space with a record is never read this way again, so a start that
+  // stops before this line does it all again next time, to the same end.
+  const record = (await fillTemplateGiven(dbConn, {
+    workspaceId,
+    packageSlug,
+    seen,
+    listed: installed.current,
+  })) ?? { given: {}, unsure: [] };
+  return {
+    record,
+    recorded: {
+      ...countOfInstalled(reading, onceHere),
+      given: Object.keys(record.given).length,
+      unsure: record.unsure.length,
+    },
+  };
+}
+
 export async function reconcileWorkspaceFromDefinition(
   opts: ReconcileOptions
 ): Promise<ReconcileReport> {
@@ -922,6 +1272,7 @@ export async function reconcileWorkspaceFromDefinition(
       formerNames: readFormerNames(v.formerNames),
     }))
   );
+  const formerKeys = formerTileKeys(definition);
   const templateViews = normalizedViews.flatMap((v, i) =>
     formerViewNames[i]!.length > 0
       ? [{ name: v.name, formerNames: formerViewNames[i]! }]
@@ -962,7 +1313,13 @@ export async function reconcileWorkspaceFromDefinition(
     layout: { sidebarItemsAdded: [], primarySurfaceChanged: false },
     automations: { created: [], updated: [], skipped: [] },
     commands: { created: [], skipped: [] },
-    items: { held: {}, added: {}, left: {}, views: templateViews },
+    items: {
+      held: {},
+      added: {},
+      left: {},
+      views: templateViews,
+      formerKeys,
+    },
     waiting: [],
     alsoChanged: [],
     notAdded: [],
@@ -971,10 +1328,30 @@ export async function reconcileWorkspaceFromDefinition(
 
   const { accepted } = opts;
   const installer = opts.installedByPackage ?? opts.packageSlug;
-  const stored = installer
-    ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
-    : undefined;
-  const record = stored && carryFormerNames(stored, templateViews);
+  let stored: TemplateGiven | undefined = opts.readsGiven
+    ? { given: {}, unsure: [], knows: [...TEMPLATE_RECORD_KINDS] }
+    : installer
+      ? (ws.settings as WorkspaceSettings | null)?.templateGiven?.[installer]
+      : undefined;
+  // None, or one an earlier software wrote with only some kinds of key.
+  const partial = !!installer && !opts.readsGiven && !recordIsWhole(stored);
+  if (partial && !dryRun && accepted !== "install")
+    await markRenamedBoards(dbConn, {
+      workspaceId,
+      packageSlug: installer,
+      declared: (opts.installed?.definition ?? definition).views ?? [],
+    });
+  if (partial && opts.installed && !dryRun) {
+    const wrote = await recordInstalled(
+      dbConn,
+      opts,
+      installer,
+      opts.installed
+    );
+    stored = wrote.record;
+    report.recorded = wrote.recorded;
+  }
+  const record = stored && carryFormerNames(stored, templateViews, formerKeys);
   const hold = (key: string, label = "") => {
     report.items.held[key] = label;
   };
@@ -982,9 +1359,15 @@ export async function reconcileWorkspaceFromDefinition(
     key: string,
     why: TemplateItemLeft,
     label: string,
-    now?: string
+    now?: string,
+    says?: string
   ): false => {
-    report.items.left[key] = { why, label, ...(now ? { now } : {}) };
+    report.items.left[key] = {
+      why,
+      label,
+      ...(now ? { now } : {}),
+      ...(says && opts.readsGiven ? { says } : {}),
+    };
     return false;
   };
   /** An install, or a caller with no package: nothing is weighed. */
@@ -1061,9 +1444,16 @@ export async function reconcileWorkspaceFromDefinition(
     if (!here && given !== undefined)
       return leave(key, given ? "removed" : "unsure", line);
     if (here && given !== here)
-      return leave(key, given ? "edited" : "maybe-edited", line, here);
+      return leave(key, given ? "edited" : "maybe-edited", line, here, says);
     if (!mayChange(line, listed)) return false;
-    hold(key, says);
+    // Read for the record of an older space: the former software wrote these
+    // when it made the type or the field, or only since v1.2.13. One that is
+    // not here may never have come: not known, so it is asked.
+    const mayNeverHaveCome =
+      !!opts.readsGiven &&
+      !here &&
+      /^(about|starts|role|links|required):/.test(key);
+    hold(key, mayNeverHaveCome ? "" : says);
     return true;
   };
   /** `follow` for a value that comes with something this pass just made. */
@@ -1788,6 +2178,11 @@ export async function reconcileWorkspaceFromDefinition(
                 mayAdd: (o) => {
                   const itemKey = stateKey(prop.slug, o.key);
                   const line = `State "${o.label ?? o.key}" (${profile.displayName})`;
+                  // Creating a space never adds to a type another one made.
+                  if (opts.readsGiven && !isOurs) {
+                    absentStates.add(`${prop.slug}.${o.key}`);
+                    return leave(itemKey, "unsure", line);
+                  }
                   if (mayAdd(itemKey, "other", line)) {
                     addState(prop.slug, o);
                     return true;
@@ -1819,7 +2214,8 @@ export async function reconcileWorkspaceFromDefinition(
               k.part === "label"
                 ? `${state} becomes "${k.next}"`
                 : `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.now}" becomes "${k.next}"`,
-              k.now
+              k.now,
+              k.next
             );
           }
           const mergedOptions = weighed
@@ -2871,7 +3267,7 @@ export async function reconcileWorkspaceFromDefinition(
         const baseWidgetSigs = new Set(
           baseBlocks
             .filter((b) => readLegacyBlock(b)?.kind === "cell")
-            .map(homeTileKey)
+            .map((b) => homeTileKey(b))
         );
         const dedupedWidgets = overlayWidgetBlocks.filter(
           (b) => !baseWidgetSigs.has(homeTileKey(b))
@@ -3027,7 +3423,9 @@ export async function reconcileWorkspaceFromDefinition(
           continue;
         const k = sidebarItemKey(item);
         const menuKey = templateMenuKey(raw);
-        if (baseKeys.has(k)) {
+        // A space is created before its boards: its item may only have the
+        // board's name.
+        if (baseKeys.has(k) || baseKeys.has(sidebarItemKey(raw))) {
           hold(menuKey);
           continue;
         }
@@ -3320,6 +3718,11 @@ export async function reconcileWorkspaceFromDefinition(
         report.relationDefs.skipped.push(rd.slug);
         continue;
       }
+      // Creating a space makes no kind of link that no link of it names.
+      if (opts.readsGiven) {
+        leave(relationKey, "unsure", `Kind of link "${rd.displayName}"`);
+        continue;
+      }
       const comesWithNew =
         addedLinkTypes.has(rd.slug) ||
         [...addedFieldRelations].some((r) => r.endsWith(`:${rd.slug}`));
@@ -3428,6 +3831,30 @@ export async function reconcileWorkspaceFromDefinition(
       "property relations refused — those properties link nothing"
     );
   }
+  // ── 11. An extension's starting records. Read here, created by the door that
+  // applies it (`applyDefinitionSeeds`), which creates what `added` lists. One
+  // the record has and the space lacks was renamed or deleted by a person: it
+  // stays as they left it, and nothing is said about it.
+  const seeds = (
+    (definition.suggestedEntities ??
+      (definition as { seedEntities?: unknown }).seedEntities ??
+      []) as Array<{ profileSlug: string; title: string }>
+  ).filter(() => installer && !ownTemplate);
+  if (seeds.length > 0) {
+    const here = await readStartingRecords(dbConn, {
+      workspaceId,
+      userId,
+      seeds,
+      mark: !dryRun,
+    });
+    for (const seed of seeds) {
+      const key = templateItemKey.seed(seed);
+      if (here.has(key)) hold(key);
+      else if (whyLeft(key) !== "removed")
+        mayAdd(key, "other", `Starting record "${seed.title}"`, true);
+    }
+  }
+
   const names = await readTemplateNames(dbConn, {
     workspaceId,
     packageSlug: installer,
@@ -3440,13 +3867,25 @@ export async function reconcileWorkspaceFromDefinition(
       !(key in report.items.held) &&
       !(key in report.items.added) &&
       !(key in report.items.left) &&
-      whyLeft(key) === "unsure"
+      // Read for an older space's record: nothing says these were ever here.
+      // The first records (no `knows`) passed them over without a word, also
+      // of a kind they kept: new, or removed before. In doubt, asked.
+      (opts.readsGiven || !stored?.knows || whyLeft(key) === "unsure")
   );
-  if (installer && !dryRun)
+  const later = !accepted && partial && !!opts.recordLater;
+  if (installer && !dryRun && !later)
     await recordTemplateGiven(dbConn, {
       workspaceId,
       packageSlug: installer,
-      seen: report.items,
+      // A starting record is recorded once it was created (`addTemplateGiven`).
+      seen: {
+        ...report.items,
+        added: Object.fromEntries(
+          Object.entries(report.items.added).filter(
+            ([key]) => !key.startsWith("seed:")
+          )
+        ),
+      },
       install: accepted === "install",
     });
 
