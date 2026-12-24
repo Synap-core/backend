@@ -1284,6 +1284,13 @@ export function readFailedPlanRun(
   return FAILED_PLAN_BY_ERROR.get(err);
 }
 
+/** How compensation names an edge a `remove_link` op dropped. */
+export function linkRemovalId(
+  r: Pick<MaterializeLinkRemovalResult, "fromSessionId" | "toKind" | "toId">
+): string {
+  return `${r.fromSessionId}>${r.toKind}:${r.toId}`;
+}
+
 /** The ids a partial result names — what compensation must account for. */
 function appliedRowsOf(
   result: MaterializeResult
@@ -1347,7 +1354,7 @@ function appliedRowsOf(
       .filter((r) => r.removed)
       .map((r) => ({
         kind: "link_removal",
-        id: `${r.fromSessionId}>${r.toKind}:${r.toId}`,
+        id: linkRemovalId(r),
       })),
   ];
 }

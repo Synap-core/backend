@@ -42,6 +42,7 @@ import { readMaterializedOps } from "@synap-core/types/proposals/landed";
 import { createLogger } from "@synap-core/core";
 import {
   CompositePlanApplyError,
+  linkRemovalId,
   readFailedPlanRun,
   readPartialMaterialization,
   type MaterializeResult,
@@ -927,7 +928,13 @@ function mergeReceipt(
   );
   for (const [key, row] of Object.entries(older.byOp ?? {})) {
     if (row.revertedAt || row.linked || row.preExisting) continue;
-    if (opRowIds(row).some((id) => live.has(id))) landedBefore.add(key);
+    // Nothing undoes a declared lifecycle, so no list names one.
+    if (
+      row.op === "declare_lifecycle" ||
+      opRowIds(row).some((id) => live.has(id))
+    ) {
+      landedBefore.add(key);
+    }
   }
   return newer.map((entry) =>
     entry.state !== "landed" && landedBefore.has(entry.key)
@@ -953,6 +960,7 @@ function opRowIds(row: MaterializedOpRecord): string[] {
     row.playbookId,
     row.workspaceId,
     row.profileId,
+    row.propertyDefId,
     row.viewId,
     row.cellId,
     row.rendererBindingId,
@@ -1383,7 +1391,8 @@ export function buildStoppedRunRecord(
  * The record of a connected PLAN that failed: the row's own record with the
  * receipt, and no rows, because every step that had applied was rolled back.
  * The step that failed says why; the others name it. A row compensation could
- * NOT take back is still live, so its op reads `landed`, with that reason.
+ * NOT take back is still live, so its op reads `landed`, with that reason; one
+ * an earlier attempt left live keeps reading `landed` (`mergeReceipt`).
  */
 export function failedPlanRecord(
   err: CompositePlanApplyError,
@@ -1395,36 +1404,45 @@ export function failedPlanRecord(
   const run = readFailedPlanRun(err);
   const stayed = new Set(err.compensation.notCompensated.map((r) => r.id));
   const byOp = run && stayed.size > 0 ? buildByOp(run.applied, keys) : {};
+  // A dropped edge has no `byOp` row: its op is found by the id it is named by.
+  const edgesStillGone = new Set(
+    (run?.applied.linkRemovals ?? []).flatMap((r) =>
+      r.removed && stayed.has(linkRemovalId(r)) ? [r.opIndex] : []
+    )
+  );
   const failedAt = err.steps[0]?.opIndex ?? -1;
   const failedOp = ops[failedAt];
   const others = failedOp
     ? `The plan applies as a whole, and "${opTitle(failedOp) ?? keys[failedAt]}" failed.`
     : "The plan applies as a whole, and a step of it failed.";
-  return {
-    ...(older && typeof older === "object"
+  const before =
+    older && typeof older === "object"
       ? (older as CompleteMaterializedRecord)
-      : {}),
-    receipt: ops.map((op, opIndex): MaterializedReceiptEntry => {
-      const base = { key: keys[opIndex]!, opIndex, op: op.op };
-      if (opIndex === failedAt) {
-        return {
-          ...base,
-          state: "not_run",
-          reason: run?.shown ?? "This step failed.",
-          failed: true,
-        };
-      }
-      const row = byOp[base.key];
-      if (row && opRowIds(row).some((id) => stayed.has(id))) {
-        return {
-          ...base,
-          state: "landed",
-          reason: "The plan failed, and this could not be rolled back.",
-        };
-      }
-      return { ...base, state: "not_run", reason: others };
-    }),
-  };
+      : undefined;
+  const receipt = ops.map((op, opIndex): MaterializedReceiptEntry => {
+    const base = { key: keys[opIndex]!, opIndex, op: op.op };
+    if (opIndex === failedAt) {
+      return {
+        ...base,
+        state: "not_run",
+        reason: run?.shown ?? "This step failed.",
+        failed: true,
+      };
+    }
+    const row = byOp[base.key];
+    if (
+      edgesStillGone.has(opIndex) ||
+      (row && opRowIds(row).some((id) => stayed.has(id)))
+    ) {
+      return {
+        ...base,
+        state: "landed",
+        reason: "The plan failed, and this could not be rolled back.",
+      };
+    }
+    return { ...base, state: "not_run", reason: others };
+  });
+  return { ...before, receipt: mergeReceipt(before, receipt) };
 }
 
 /**

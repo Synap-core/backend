@@ -101,7 +101,8 @@ function apply(
 
 /** A connected plan whose session step is refused, after its project landed. */
 async function failedPlan(
-  notCompensated: Array<{ kind: string; id: string; reason: string }> = []
+  notCompensated: Array<{ kind: string; id: string; reason: string }> = [],
+  older: CompleteMaterializedRecord = { entityIds: [] }
 ): Promise<CompleteMaterializedRecord> {
   const err = await materializeCompositeGraph(
     [
@@ -134,7 +135,7 @@ async function failedPlan(
     err,
     { errorClass: "unknown" } as never,
     "It could not be filed.",
-    { entityIds: [] }
+    older
   )!;
 }
 
@@ -459,6 +460,71 @@ describe("the apply receipt", () => {
       ["p", "landed"],
       ["s0", "not_run"],
       ["s1", "not_run"],
+    ]);
+  });
+
+  it("a second failure keeps what the first could not roll back", async () => {
+    const first = await failedPlan([
+      { kind: "project", id: "project-1", reason: "edited since" },
+    ]);
+    expect(states(await failedPlan([], first))).toEqual([
+      ["p", "landed"],
+      ["s0", "not_run"],
+      ["s1", "not_run"],
+    ]);
+  });
+
+  it("a lifecycle that was kept and an edge that was not put back read `landed`", async () => {
+    const err = await materializeCompositeGraph(
+      [
+        {
+          op: "declare_lifecycle",
+          ref: "l",
+          // An existing kind: no step of this plan made it.
+          profileId: "profile-1",
+          options: [],
+        },
+        {
+          op: "remove_link",
+          fromSessionId: "session-1",
+          toSessionId: "session-2",
+        },
+        { op: "create_document", ref: "d", title: "Spec", content: "x" },
+      ] as unknown as CompositeProposalOperation[],
+      {} as never,
+      {} as never,
+      undefined,
+      {
+        lifecycleCaller: {
+          declare: async () => ({ propertyDefId: "status-1" }),
+        },
+        planCallers: {
+          linkCaller: { remove: async () => ({ removed: true }) },
+          documentCaller: {
+            create: async () => {
+              throw new Error("refused");
+            },
+          },
+          // Every applied row is then named as kept, by the materializer.
+          compensate: async () => {
+            throw new Error("the undo failed");
+          },
+        },
+      } as never
+    ).then(
+      () => null,
+      (e: unknown) => e
+    );
+    const record = stoppedRunRecordOf(
+      err,
+      { errorClass: "unknown" } as never,
+      "It could not be filed.",
+      undefined
+    )!;
+    expect(states(record)).toEqual([
+      ["l", "landed"],
+      ["$remove_link1", "landed"],
+      ["d", "not_run"],
     ]);
   });
 });
