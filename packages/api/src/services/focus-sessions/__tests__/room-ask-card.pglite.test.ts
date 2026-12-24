@@ -137,6 +137,8 @@ const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
 const { postRoomAskCards } = await import("../room-ask-card.js");
+const { oweSlotsAsked, newQuestionIds } =
+  await import("../slot-asked-event.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -650,4 +652,239 @@ describe("every ask lands in the room", () => {
     });
     await expectOneCard(channelId);
   });
+});
+
+/**
+ * EVERY ASK BORN ON A SLOT IS ANNOUNCED (`focus_session.slot_asked`), once,
+ * with the slot's key, by whichever door wrote it: what one room projector
+ * reads. The person is still pushed once (the needs-you fact, recorded here);
+ * `slot_asked` pushes nothing.
+ */
+describe("every born ask owes one slot_asked fact", () => {
+  const asked = async (sessionId: string) =>
+    (
+      await q<{ data: Record<string, unknown> }>(
+        `select payload->'data' as data from event_outbox
+          where subject_key = $1 and type = 'focus_session.slot_asked.completed'
+          order by seq`,
+        [`focus_session:${sessionId}`]
+      )
+    ).rows.map((r) => r.data);
+  const slotsOf = async (sessionId: string) =>
+    (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows[0]!.expected_outputs;
+  const pushes = () =>
+    h.needsYou.flatMap((r) =>
+      r.kind === "slots"
+        ? newlyOwedSlots(
+            r.before as ExpectedOutput[],
+            r.after as ExpectedOutput[]
+          ).map((o) => o.label)
+        : []
+    );
+  const personAsk = () => ({
+    kind: "decision",
+    label: LABEL,
+    owner: "human" as const,
+    blockedReason: "decision" as const,
+    ask: ASK,
+  });
+  const room_ = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, title) values ($1, $2, 'group', 'Room')`,
+      [id, OWNER]
+    );
+    return id;
+  };
+  const start = async (extra: Record<string, unknown>) =>
+    createFocusSession({
+      userId: OWNER,
+      channelId: await room_(),
+      matchTemplate: false,
+      ...extra,
+    } as Parameters<typeof createFocusSession>[0]);
+
+  it("a started session: one fact with the slot's key and its agent, one push, none on the dedupe", async () => {
+    h.needsYou.length = 0;
+    const goal = `Set up billing ${randomUUID()}`;
+    const params = {
+      goal,
+      agentUserId: BOT,
+      expectedOutputs: [personAsk()],
+    };
+    const res = await start(params);
+    if (res.status !== "created") throw new Error(res.status);
+    const [slot] = await slotsOf(res.session.id);
+    const facts = await asked(res.session.id);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({
+      slotKey: slot!.key,
+      expectedLabel: LABEL,
+      askedByAgentUserId: BOT,
+    });
+    expect(slot!.key).toBeTruthy();
+    // The agent asked it, not a playbook.
+    expect(slot!.askCause).toBeUndefined();
+    expect(pushes()).toEqual([LABEL]);
+
+    expect((await start(params)).status).toBe("deduped");
+    expect(await asked(res.session.id)).toHaveLength(1);
+  });
+
+  it("an adopted receipt: only the ask it did not already hold is announced", async () => {
+    const clientKey = `agent:${BOT}|conv:${randomUUID()}`;
+    const held = {
+      ...personAsk(),
+      key: "held",
+      owedSince: new Date().toISOString(),
+    };
+    const { sessionId } = await seed([held]);
+    await q(`update focus_sessions set metadata = $2::jsonb where id = $1`, [
+      sessionId,
+      JSON.stringify({ autoOpened: true, clientKey }),
+    ]);
+    const res = await start({
+      goal: `Adopt ${randomUUID()}`,
+      agentUserId: BOT,
+      clientKey,
+      expectedOutputs: [personAsk(), { ...personAsk(), label: "DNS record" }],
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    // It really adopted (or this proves nothing).
+    expect(res.session.id).toBe(sessionId);
+    // Control: with an empty `before`, the held ask would be a second fact.
+    expect((await asked(sessionId)).map((f) => f.expectedLabel)).toEqual([
+      "DNS record",
+    ]);
+  });
+
+  it("an agent rewording a playbook's ask is not charged for it; its own is", async () => {
+    const reblock = async (slot: Record<string, unknown>) => {
+      const before = [
+        { ...personAsk(), blockedReason: undefined, ...slot },
+      ] as unknown as ExpectedOutput[];
+      const after = [
+        { ...personAsk(), ask: { ...ASK, prompt: "US then?" }, ...slot },
+      ] as unknown as ExpectedOutput[];
+      const { sessionId } = await seed(after);
+      const owed = await db.transaction((tx) =>
+        oweSlotsAsked(tx, {
+          userId: OWNER,
+          sessionId,
+          before,
+          after,
+          agentUserId: BOT,
+        })
+      );
+      return {
+        counted: newQuestionIds(owed).length,
+        asker: (await asked(sessionId))[0]!.askedByAgentUserId,
+      };
+    };
+    expect(await reblock({ askCause: { kind: "playbook" } })).toEqual({
+      counted: 0,
+      asker: null,
+    });
+    // Control: the same write on an ask no playbook declared is the agent's.
+    expect(await reblock({})).toEqual({ counted: 1, asker: BOT });
+  });
+
+  it("a start from a playbook: one fact, asked by the playbook, not the agent", async () => {
+    const playbookId = await seedAsking();
+    const res = await start({
+      goal: `Launch billing ${randomUUID()}`,
+      templateId: playbookId,
+      agentUserId: BOT,
+      forceCreate: true,
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    const [slot] = await slotsOf(res.session.id);
+    expect(slot!.askCause).toEqual({ kind: "playbook" });
+    const facts = await asked(res.session.id);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({
+      slotKey: slot!.key,
+      askedByAgentUserId: null,
+    });
+  });
+
+  it("a stage entry: one fact and one push, none on re-entry", async () => {
+    h.needsYou.length = 0;
+    const { sessionId } = await seed([]);
+    const enter = () =>
+      mergeEnteredStageSlots({
+        sessionId,
+        stageKey: "setup",
+        stages: [
+          { key: "setup", name: "Setup", expectedOutputs: [personAsk()] },
+        ],
+        byAgent: true,
+      });
+    await enter();
+    await enter();
+    const [slot] = await slotsOf(sessionId);
+    expect(slot!.askCause).toEqual({ kind: "playbook" });
+    const facts = await asked(sessionId);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ slotKey: slot!.key });
+    expect(pushes()).toEqual([LABEL]);
+  });
+
+  it("a followed playbook: one fact, none on a second follow", async () => {
+    const playbookId = await seedAsking();
+    const { sessionId } = await seed([]);
+    const follow = () =>
+      followPlaybook({
+        sessionId,
+        userId: OWNER,
+        followPlaybookId: playbookId,
+      });
+    expect((await follow()).status).toBe("ok");
+    await follow();
+    const [slot] = await slotsOf(sessionId);
+    expect(slot!.askCause).toEqual({ kind: "playbook" });
+    const facts = await asked(sessionId);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ slotKey: slot!.key });
+  });
+
+  it("a start whose grade card is filed after the insert: one fact per slot", async () => {
+    const res = await start({
+      goal: `Grade it ${randomUUID()}`,
+      agentUserId: BOT,
+      expectedOutputs: [{ ...personAsk(), key: "billing" }],
+      criteria: [
+        {
+          key: "tone",
+          statement: "The tone is right",
+          check: { kind: "human" },
+          outputKey: "billing",
+        },
+      ],
+    });
+    if (res.status !== "created") throw new Error(res.status);
+    const slots = await slotsOf(res.session.id);
+    // The grade card really was filed (or this proves nothing).
+    expect(slots).toHaveLength(2);
+    expect((await asked(res.session.id)).map((f) => f.slotKey).sort()).toEqual(
+      slots.map((o) => o.key).sort()
+    );
+  });
+
+  async function seedAsking() {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks
+         (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
+       values ($1, null, $2, 'Billing launch', 'Launch billing', 'is-agent',
+               '[]'::jsonb, '[]'::jsonb, $3::jsonb, '[]'::jsonb, 1, 'active', now(), now())`,
+      [id, OWNER, JSON.stringify([personAsk()])]
+    );
+    return id;
+  }
 });
