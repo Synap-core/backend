@@ -1723,10 +1723,15 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
         [randomUUID(), ANN]
       );
+      // Another tick beside it, that would be written first.
+      await setRecord({}, [templateItemKey.field("deal", "budget")]);
+      const field = (await owners()).find(
+        (c) => c.label === 'Field "Budget" (Deal)'
+      )!;
       const before = await q(`select settings from workspaces where id = $1`, [
         MINE,
       ]);
-      await expect(answers([id])).rejects.toThrow(/can't be opened/);
+      await expect(answers([id, field.id])).rejects.toThrow(/can't be opened/);
       expect(await reach()).toEqual(HOME);
       expect((await mine()).fields).toEqual([]);
       expect(
