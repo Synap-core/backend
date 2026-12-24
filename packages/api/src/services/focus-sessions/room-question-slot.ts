@@ -231,7 +231,8 @@ export async function checkRoomQuestionSlot(p: {
     : [];
   // WHAT IT UNBLOCKS (decision E) is ADVISED, never refused (rv-be-needs
   // F1): the filing (`blockExpectedOutput`) stamps the default and says so.
-  const existing = label ? slots[findSlotIndex(slots, label)] : undefined;
+  const at = label ? findSlotIndex(slots, label) : -1;
+  const existing = slots[at];
   if (label && !existing) {
     const keys = deriveSlotKeys(slots);
     return {
@@ -258,7 +259,12 @@ export async function checkRoomQuestionSlot(p: {
     });
     if (stop) return { status: "stopped", reason: stop.reason };
   }
-  return { status: "ok" };
+  if (!label || !existing) return { status: "ok" };
+  const key = deriveSlotKeys(slots)[at];
+  return {
+    status: "ok",
+    slotNames: [...new Set([existing.label, ...(key ? [key] : []), label])],
+  };
 }
 
 /**
