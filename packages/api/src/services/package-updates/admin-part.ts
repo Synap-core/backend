@@ -18,7 +18,7 @@ import { finishBothHalves, ownerPlan } from "./owner-update.js";
 import { refuseAgentCaller } from "./refusals.js";
 import { presentOwners, waitsForOf } from "./space-writers.js";
 import { listSpacePackages, type InstalledPackage } from "./standing.js";
-import { shownAsk } from "./admin-asks.js";
+import { isFor, shownAsk } from "./admin-asks.js";
 import {
   notAnswered,
   answeredPart,
@@ -151,13 +151,33 @@ async function finish(
   return false;
 }
 
-/** The same, as an admin reads it: the lines, and no space. */
-export const partsForAdmins = async (): Promise<PackageUpdatePart[]> =>
-  (await waitingParts()).map(({ id, open: { lines, asks } }) => ({
-    id,
-    lines,
-    ...(asks.length > 0 ? { choices: asks.map(shownAsk) } : {}),
-  }));
+/** What of it this admin reads. */
+const openFor = (part: Part, userId: string | undefined): AdminHalf => ({
+  lines: part.open.lines,
+  asks: part.open.asks.filter((a) => isFor(a, userId)),
+  folded: part.open.folded.filter((a) => isFor(a, userId)),
+});
+
+/** What waits for the answer of this one. */
+export const partsWaitingFor = (
+  parts: readonly Part[],
+  userId: string | undefined
+): Part[] => parts.filter((p) => !isEmpty(openFor(p, userId)));
+
+/** The same, as this admin reads it: the lines, and no space. */
+export const partsForAdmins = async (
+  userId?: string
+): Promise<PackageUpdatePart[]> =>
+  partsWaitingFor(await waitingParts(), userId).map((p) => {
+    const { lines, asks, folded } = openFor(p, userId);
+    return {
+      id: p.id,
+      lines,
+      ...(asks.length + folded.length > 0
+        ? { choices: [...asks, ...folded].map(shownAsk) }
+        : {}),
+    };
+  });
 
 /** A pod admin's answer. The door proved they are one. */
 export async function answerAdminPart(
@@ -206,7 +226,8 @@ async function answerUnderLock(
   // Answered, and still here: the space's owner has not finished theirs.
   if (part.adminSaid) return { outcome: "already-waits" };
   const { workspaceId, version, lines, pkg, open, answer: before } = part;
-  const boxes = new Set(open.asks.map((a) => a.id));
+  const mine = openFor(part, userId);
+  const boxes = new Set([...mine.asks, ...mine.folded].map((a) => a.id));
   const shown = new Set(shownItems);
   if (
     [...shown].some((s) => !boxes.has(s)) ||

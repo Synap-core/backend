@@ -110,13 +110,16 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
   const owners = await presentOwners(ids.filter((id) => !byAdmins.has(id)));
 
   // What a private space's update brings to every space is the admins' half.
-  const { waitingParts } = await import("./admin-part.js");
-  const forPod = (owners.size > 0 ? await waitingParts() : []).flatMap((p) =>
-    own.filter((w) => w.workspaceId === p.workspaceId && w.slug === p.pkg.slug)
-  );
+  const { partsWaitingFor, waitingParts } = await import("./admin-part.js");
+  const parts = owners.size > 0 ? await waitingParts() : [];
 
   const out: Notice[] = [];
   for (const userId of admins) {
+    const forPod = partsWaitingFor(parts, userId).flatMap((p) =>
+      own.filter(
+        (w) => w.workspaceId === p.workspaceId && w.slug === p.pkg.slug
+      )
+    );
     const open = (list: readonly Wait[]) =>
       list.filter((w) => !w.notNow.includes(userId));
     const theirs = open(own.filter((w) => byAdmins.has(w.workspaceId)));

@@ -506,7 +506,11 @@ export {
   recordIsWhole,
   TEMPLATE_RECORD_KINDS,
   nextTemplateGiven,
+  leftSays,
   recordTemplateGiven,
+  saidNoTo,
+  saysPrint,
+  undatedNos,
   templateItemChoiceId,
   templateItemKey,
   templateTextPrint,
@@ -521,7 +525,18 @@ export {
   type RequiredLinkMark,
 } from "./utils/required-link-mark.js";
 export {
+  leaveOutDeletedTypes,
+  restorableType,
+  restoreDeletedType,
+  leftOutItems,
+  sayLeftOut,
+  withoutAutomationsOn,
+  type LeftOutItems,
+  type LeftOutOfInstall,
+} from "./utils/leave-out-deleted-types.js";
+export {
   resolveProfileForApply,
+  DELETED_BY_A_PERSON,
   readProfileRetirement,
   type ProfileApplyResolution,
   type ProfileRetirement,

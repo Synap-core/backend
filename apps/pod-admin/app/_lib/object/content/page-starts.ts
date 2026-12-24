@@ -27,7 +27,16 @@ export interface PageStarts {
   held: () => { [HELD_PAGES_FILTER]?: string[] };
   /** A `synap:context-update` of the frame. */
   note: (meta: unknown) => void;
+  /** The person leaves the board (another page, a closed tab). */
+  left: () => void;
 }
+
+/**
+ * A page answers within this of its start, or the board gives up on it: about
+ * 7 s (`page-starts.ts` in the renderer bundle). A person who leaves sooner has
+ * seen no freeze: that start is taken back, so leaving twice accuses nobody.
+ */
+export const START_UNDECIDED_MS = 8_000;
 
 /**
  * Is this cell Synap's own board, as installed? Its stored row must still be
@@ -86,6 +95,20 @@ export function pageStartsOf(
       return {};
     }
   };
+  /** Starts not answered yet, and what was remembered of the page before. */
+  const open = new Map<
+    string,
+    { at: number; before?: PageStartMemory[string] }
+  >();
+  const save = (next: PageStartMemory) => {
+    try {
+      if (Object.keys(next).length > 0)
+        storage?.setItem(key, JSON.stringify(next));
+      else storage?.removeItem(key);
+    } catch {
+      // No room or no storage: the page starts by itself, as before.
+    }
+  };
   return {
     held: () => {
       const pages = heldPagesOf(memory());
@@ -94,14 +117,20 @@ export function pageStartsOf(
     note: (meta) => {
       const note = parsePageStart(meta);
       if (!note || !storage) return;
-      const next = pageStartsAfter(memory(), note, now());
-      try {
-        if (Object.keys(next).length > 0)
-          storage.setItem(key, JSON.stringify(next));
-        else storage.removeItem(key);
-      } catch {
-        // No room or no storage: the page starts by itself, as before.
+      const was = memory();
+      if (note.state === "answered") open.delete(note.page);
+      else open.set(note.page, { at: now(), before: was[note.page] });
+      save(pageStartsAfter(was, note, now()));
+    },
+    left: () => {
+      const next = memory();
+      for (const [page, start] of open) {
+        if (now() - start.at >= START_UNDECIDED_MS) continue;
+        if (start.before) next[page] = start.before;
+        else delete next[page];
       }
+      if (open.size > 0) save(next);
+      open.clear();
     },
   };
 }

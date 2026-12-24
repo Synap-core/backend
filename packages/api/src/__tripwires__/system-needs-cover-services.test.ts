@@ -6,6 +6,7 @@ import {
   WRITTEN_SYSTEM_FIELDS_BY_CODE,
   NEEDED_SYSTEM_STATES,
 } from "../../../database/src/utils/system-needs.js";
+import { KNOWLEDGE_FORMS } from "../../../database/src/utils/knowledge-contract.js";
 
 /**
  * TRIPWIRE — what Synap's own code writes or tests on a built-in type is on
@@ -25,7 +26,8 @@ import {
  * of their `*_FIELDS` constant arrays), and the app fields `appType` /
  * `madeBy` for the choices code writes. Comments are stripped first.
  *
- * What this does NOT see, measured: a state or choice built from a variable
+ * What this does NOT see, measured: a choice written through a constant
+ * (the knowledge forms: pinned by their own test below, by name); a state or choice built from a variable
  * or a template string; a field written through a helper or an object spread
  * (`...relayFields(answer)`) that names it nowhere in these files (the spread's
  * own file is scanned, a spread from another package is not); a constant that
@@ -145,6 +147,19 @@ describe("what Synap's code writes on a built-in type is on the needed list", ()
     }
     expect(seen).toBeGreaterThan(1);
     expect(missing, missing.join("\n")).toEqual([]);
+  });
+
+  it("every form the knowledge door writes is listed (a constant, not a literal)", () => {
+    // The door normalises a write to one of KNOWLEDGE_FORMS and never writes the
+    // literal beside `knowledgeForm`, so the literal scan above cannot see it:
+    // that is how an old pod (list still insight/caution) was missed.
+    expect(KNOWLEDGE_FORMS.length).toBeGreaterThan(2);
+    expect(
+      KNOWLEDGE_FORMS.filter(
+        (k) =>
+          !(NEEDED_SYSTEM_CHOICES["knowledge.knowledgeForm"] ?? []).includes(k)
+      )
+    ).toEqual([]);
   });
 
   it("every member of a decision `*_FIELDS` constant is listed", () => {

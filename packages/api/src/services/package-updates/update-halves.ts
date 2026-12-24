@@ -13,7 +13,7 @@ import {
   workspaces,
   type WorkspaceSettings,
 } from "@synap/database";
-import type { AdminAsk } from "./admin-asks.js";
+import { isFor, type AdminAsk } from "./admin-asks.js";
 
 /** One update of a template at a time, whoever accepts it. */
 export const UPDATE_LOCK = "space-update";
@@ -68,19 +68,20 @@ export async function recordHalf(
 export interface AdminHalf {
   lines: string[];
   asks: AdminAsk[];
+  /** Refused before: shown folded, still theirs to tick, and never waited for. */
+  folded: AdminAsk[];
 }
 
 /** What of it they have not answered yet: a box they did not see, or all. */
 export function notAnswered(
   answer: AdminAnswer | undefined,
-  { lines, asks }: AdminHalf
+  half: AdminHalf
 ): AdminHalf {
-  if (!answer || !lines.every((l) => answer.lines.includes(l)))
-    return { lines, asks };
-  return {
-    lines: [],
-    asks: asks.filter((a) => !answer.choices?.includes(a.id)),
-  };
+  if (!answer || !half.lines.every((l) => answer.lines.includes(l)))
+    return half;
+  const open = (list: AdminAsk[]) =>
+    list.filter((a) => !answer.choices?.includes(a.id));
+  return { lines: [], asks: open(half.asks), folded: open(half.folded) };
 }
 
 /**
@@ -95,7 +96,9 @@ export const answerFor = (
   lines.every((l) => answer.lines.includes(l)) &&
   // A no leaves the whole part out: a box they did not see is asked with the
   // next version. A yes waits until each was seen.
-  (answer.said === "no" || asks.every((a) => answer.choices?.includes(a.id)))
+  // One that was not for them holds nothing: it comes with the next version.
+  (answer.said === "no" ||
+    asks.every((a) => !isFor(a, answer.by) || answer.choices?.includes(a.id)))
     ? answer.said
     : undefined;
 
