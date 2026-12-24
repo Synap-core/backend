@@ -52,6 +52,7 @@ import { getPackageUpdatePlan } from "../../../../../packages/api/src/services/p
 import { applyPackageUpdate } from "../../../../../packages/api/src/services/package-updates/apply.js";
 import { listInstalledPackages } from "../../../../../packages/api/src/services/package-updates/standing.js";
 import type { Context } from "../../../../../packages/api/src/types/context.js";
+import { appliedPackageVersion } from "../../../../../packages/api/src/services/applied-package-version.js";
 import { appOf } from "./doors.js";
 import { redOf, type EditRow, type WholeSpaceRed } from "./edits.js";
 import {
@@ -130,8 +131,8 @@ async function catalogServes(which: Which): Promise<void> {
         officialCatalogUrl(),
         slug,
         String(body.workspaceName),
-        // A catalog version is a content hash; only its prefix matters here.
-        `h-${which}`,
+        // As the catalog names it: the hash of what it serves.
+        appliedPackageVersion(body),
         JSON.stringify(body),
       ]
     );
@@ -184,6 +185,8 @@ let stopFirstYes = false;
  * at its first start on the new version.
  */
 let madeBefore = false;
+/** The new software starts once on the version the pod has. */
+let ownStart = false;
 const stopped = new Map<string, boolean>();
 const finishedAfterStop = new Map<string, boolean>();
 /** The new version's own playbooks that the space does not have. */
@@ -479,10 +482,25 @@ async function answers(
   return { acceptItems: [], acceptDataChanges };
 }
 
+/** Exact versions the pod asked the catalog for. */
+const versionsAsked = new Set<string>();
+function versionOf(slug: string, version: string): object | undefined {
+  return (["october", "december", "live", "next"] as const)
+    .filter((which) => hasBody(slug, which))
+    .map((which) => templateBody(slug, which))
+    .find((body) => appliedPackageVersion(body) === version);
+}
+
 async function play(): Promise<void> {
-  // Nothing outside answers: a start and an update must not depend on it.
-  vi.stubGlobal("fetch", async () => {
-    throw new Error("no network in this test");
+  // Nothing outside answers, but the catalog about one exact version.
+  vi.stubGlobal("fetch", async (url: unknown) => {
+    const asked = /\/api\/packages\/([^/]+)\/(h-[0-9a-f]{12})$/.exec(
+      String(url)
+    );
+    const body = asked && versionOf(asked[1]!, asked[2]!);
+    if (!body) throw new Error("no network in this test");
+    versionsAsked.add(`${asked[1]} ${asked[2]}`);
+    return new Response(JSON.stringify({ package: { definition: body } }));
   });
   let installed = new Map<string, Map<string, string>>();
   let wanted = new Map<EditRow, string>();
@@ -512,6 +530,13 @@ async function play(): Promise<void> {
     await q(
       `update entities set system_data = system_data - 'seedKey' where system_data ? 'seedKey'`
     );
+  }
+
+  // An old pod first starts on the new software, then the catalog moves.
+  if (ownStart) {
+    await catalogServes("live");
+    await start();
+    notes.push("the new software started once before the new version came");
   }
 
   // 3. The catalog moved; the pod starts.
@@ -701,6 +726,9 @@ function report(): void {
     "## Updates that did not finish",
     ...[...broken].map(([slug, why]) => `${slug}: ${why}`),
     "",
+    "## Exact versions asked from the catalog",
+    ...versionsAsked,
+    "",
     "## Paused schedules after the update",
     ...[...pausedNow].map(
       ([row, now]) =>
@@ -746,6 +774,8 @@ export function trial(
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
+    /** Default: yes for an old pod. No: software and version come at once. */
+    ownStart?: boolean;
     /** The new version runs every schedule three hours later. */
     laterHours?: boolean;
   } = {}
@@ -753,6 +783,7 @@ export function trial(
   boxes = opts.boxes ?? "page";
   stopFirstYes = opts.stopFirstYes ?? false;
   madeBefore = opts.madeBefore ?? false;
+  ownStart = opts.ownStart ?? !!(opts.madeBefore || opts.oldPod);
   oldPod = opts.oldPod;
   runLater(opts.laterHours ?? false);
   rows = theRows;

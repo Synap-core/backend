@@ -28,8 +28,8 @@ const SLUGS = (
   arg("only") ??
   "foundation,business-model,marketing-campaign,brand-library,crm,content-os,operations,finance,ecosystem,life-os,meetings-knowledge,builder-workspace,design-system,research-base,research-decision"
 ).split(",");
-/** Its connector (Unipile) is not on the trial's pod. */
-const NEEDS_A_CONNECTOR = ["Publish due posts"];
+/** Their connector (Unipile) is not on the trial's pod. */
+const NEEDS_A_CONNECTOR = ["Publish due posts", "LinkedIn conversation ingest"];
 const out = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 for (const which of ["october", "december", "live", "next"]) {
