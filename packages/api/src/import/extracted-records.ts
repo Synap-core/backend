@@ -1959,16 +1959,11 @@ export function reviewExtractedRecord(
     ...(urlKey ? { urlKey } : {}),
     copiedSection,
   };
-  if (!own) {
-    return {
-      ...base,
-      keep: false,
-      dropReason: copiedSection ? "section-copy" : "no-own-content",
-      ...(describedOnly ? { describedOnly } : {}),
-    };
-  }
-  // 6, atomic note: asked last, so a section copy stays a section copy.
+  // 6, atomic note: asked of a record that would be kept, a description alone
+  // included (it folds into the note, it is not "nothing of its own"), so a
+  // section copy stays a section copy.
   if (
+    (own || (describedOnly && !copiedSection)) &&
     context.sourceTitle !== undefined &&
     restatesAtomicNote({ slug, ...(urlKey ? { urlKey } : {}), source })
   ) {
@@ -1976,6 +1971,14 @@ export function reviewExtractedRecord(
     // and a rewording may say what the note does not.
     const { description: _restated, ...rest } = base;
     return { ...rest, keep: false, dropReason: "restates-note" };
+  }
+  if (!own) {
+    return {
+      ...base,
+      keep: false,
+      dropReason: copiedSection ? "section-copy" : "no-own-content",
+      ...(describedOnly ? { describedOnly } : {}),
+    };
   }
   return { ...base, keep: true };
 }

@@ -87,6 +87,20 @@ describe("a record drawn out of a note carries its passage", () => {
     expect(out.drawn.map((o) => o.content)).toEqual([passage]);
   });
 
+  it("in an atomic note it restates the note, it is not merely empty", () => {
+    const v = reviewExtractedRecord(
+      {
+        slug: "knowledge",
+        title: "Keys are split",
+        description: "A rewording of the note.",
+      },
+      sourceText("Each key is split in two parts."),
+      SLUGS,
+      { sourceTitle: "Keys" }
+    );
+    expect(v.dropReason).toBe("restates-note");
+  });
+
   it("one the pod already holds is still linked to it", async () => {
     const out = await run([AMBITIONS], async () => "held-1");
     expect(out.drawn.map((o) => o.existingEntityId)).toEqual(["held-1"]);
