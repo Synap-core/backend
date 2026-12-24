@@ -197,6 +197,44 @@ export function missingParamsRefusal(
 }
 
 /**
+ * The declared params still written as a PLACEHOLDER (`{name}` or
+ * `@{arg:name}`) in the text a run reads: its goal, title or rendered prompt.
+ * A placeholder left in is a run that starts reading "about {count} accounts"
+ * (live: two prospect-list runs, sessions a43c5ed9 and d3cae694, then asked the
+ * person to confirm the agent's guess). `{{mustache}}` is another grammar and
+ * never counts.
+ */
+export function unfilledPlaceholders(
+  texts: ReadonlyArray<string | null | undefined>,
+  declared: readonly PlaybookParam[]
+): PlaybookParam[] {
+  const text = texts.filter((t): t is string => !!t).join("\n");
+  if (!text.includes("{")) return [];
+  return declared.filter((p) => {
+    const name = p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(
+      `(?<!\\{)\\{${name}\\}(?!\\})|@\\{arg:${name}(?::[^}]*)?\\}`
+    ).test(text);
+  });
+}
+
+/**
+ * The refusal for a start whose goal or title still holds `{input}`: which
+ * input, and how to give it. Same voice as {@link missingParamsRefusal}.
+ */
+export function unfilledPlaceholderRefusal(
+  found: readonly PlaybookParam[],
+  sourceName: string,
+  door: "start" | "follow" = "start"
+): string {
+  const named = found.map((p) => `{${p.name}}`).join(", ");
+  const them = found.length === 1 ? "it" : "them";
+  return door === "follow"
+    ? `"${sourceName}": the goal still reads ${named}. Nothing was changed: write the value in the goal (synap_update_session goal), pass ${them} in params, and follow again.`
+    : `"${sourceName}": the goal still reads ${named}. Nothing was started: write the value in the goal, pass ${them} in params, and start again.`;
+}
+
+/**
  * The params a slot still asks the person for: its form's fields that open
  * empty, else its one `paramName`. Empty when it asks nothing any more. Pure.
  */

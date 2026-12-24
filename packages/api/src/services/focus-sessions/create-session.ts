@@ -131,8 +131,11 @@ import {
   missingParamsRefusal,
   PARAM_SLOT_CIRCUMSTANCE,
   paramOwedSlots,
+  unfilledPlaceholderRefusal,
+  unfilledPlaceholders,
 } from "./param-slots.js";
 import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
 import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
@@ -1300,6 +1303,19 @@ export async function createFocusSession(
         { code: "BAD_REQUEST" }
       );
     }
+    // A goal or title that still reads `{input}` is a run that starts on a
+    // placeholder: refused too, naming the input (the missing-value rule above
+    // is about the VALUE, this one about the TEXT the run reads).
+    const unfilled = unfilledPlaceholders(
+      [goal, title],
+      readPlaybookParams(playbook.params)
+    );
+    if (unfilled.length > 0) {
+      throw Object.assign(
+        new Error(unfilledPlaceholderRefusal(unfilled, playbook.name)),
+        { code: "BAD_REQUEST" }
+      );
+    }
   }
 
   const perm = await checkPermissionOrPropose({
@@ -2015,6 +2031,21 @@ export async function createFocusSession(
   // is the floor if this enqueue drops. An ADOPTED session is a start too: the
   // auto-opened receipt only now becomes a unit of work with a goal.
   void enqueueSessionRecall(sessionOut.id, "start");
+
+  // The inputs a playbook start used that nobody gave (a declared default, a
+  // value its subject holds): one plain line in the room, never a question.
+  if (playbook && playbookFill) {
+    await announceRunInputs({
+      session: {
+        id: sessionOut.id,
+        userId,
+        channelId: sessionOut.channelId ?? null,
+      },
+      declared: readPlaybookParams(playbook.params),
+      supplied: params.params,
+      fill: playbookFill,
+    });
+  }
 
   // BIND ON FACTS (d01–d03): the explicit bind is recorded; otherwise the
   // ladder decides from facts and binds through the follow door. A courtesy
