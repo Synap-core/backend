@@ -267,7 +267,7 @@ export async function ensureSystemLifecycles(
             // No record of what Synap gave a built-in type is kept: a part
             // the list lacks is "not known" (it stays away and is asked
             // about), never "new" (that would refill what a person cleared).
-            given: () => "",
+            given: () => undefined,
             mayAdd: (o) => needed.has(o.key),
           });
     const merged = states;
