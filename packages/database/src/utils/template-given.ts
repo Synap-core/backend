@@ -10,9 +10,11 @@
  * and once at birth. A record only grows: an item given and no longer held
  * stays listed, and that is what says a person removed it.
  *
- * A space older than the record: its first pass lists what it holds as given,
- * and what the template has and the space lacks as `unsure`: nobody can tell,
- * so it is asked about once, never brought back in silence.
+ * A space older than the record: when the version it last received whole can be
+ * read again, the record is written from that version (`seenOfInstalled`).
+ * Else its first pass lists what it holds as given, and what the template has
+ * and the space lacks as `unsure`: nobody can tell, so it is asked about once,
+ * never brought back in silence.
  *
  * Every key is what the TEMPLATE calls the item, never a row's id: a view
  * deleted or made again keeps its key. A view the template renames carries its
@@ -91,6 +93,9 @@ export const templateItemKey = {
   /** A tile's identity carries its whole config: kept as a fingerprint. */
   home: (identity: string) => `home:${templateTextPrint(identity)}`,
   menu: (identity: string) => `menu:${identity}`,
+  /** A starting record, by the title the template gives it. */
+  seed: (s: { profileSlug: string; title: string }) =>
+    `seed:${s.profileSlug}:${s.title}`,
 };
 
 /**
@@ -125,6 +130,8 @@ export interface TemplateItemsSeen {
       now?: string;
       /** What a yes writes under its key: the template's version they took. */
       answer?: string;
+      /** What the template says there. Only when read for the record. */
+      says?: string;
     }
   >;
   /** The template's views and the names it gave them before. */
@@ -172,6 +179,12 @@ export function hasTemplateRecord(
  */
 export const AUTOMATIONS_LISTED = "automations:";
 
+/**
+ * Its value from a first install until its automations have come: the record is
+ * written before them, so "is there a record" cannot say it is an install.
+ */
+export const AUTOMATIONS_TO_COME = "to-come";
+
 /** The mark a yes to a kind's `access` leaves on the record until it is used. */
 export const accessKey = (kindKey: string) => `access:${kindKey}`;
 
@@ -209,6 +222,73 @@ export function nextTemplateGiven(
     if (key.startsWith("kind:")) delete given[accessKey(key)];
   }
   return { given, unsure: [...unsure].sort() };
+}
+
+/** Items a pass adds, by their key; the rest of the keys say something of one. */
+const ITEM =
+  /^(kind|field|state|view|document|link|relation|home|menu|automation|seed):/;
+
+/**
+ * What a space older than the record was given, from the version it last
+ * received whole, as one pass read it on a space given nothing. Pure.
+ *
+ * `installed` lists what is here: that was given. A value of theirs is
+ * recorded as what the TEMPLATE said, which is what shows it was changed.
+ *
+ * What is NOT here is unsure, unless `onceHere` proves it was. The recorded
+ * version does not: until 14 October 2026 (80b62f29df) a start wrote it before
+ * it made anything, and never looked at the automations. An item it failed to
+ * make would read as removed, and never be offered: a loss nobody sees.
+ *
+ * `later` is the version the space did not finish: what it alone has, and the
+ * space lacks, may have been brought by a start and removed since. Unsure.
+ */
+export function seenOfInstalled(
+  installed: TemplateItemsSeen,
+  later: TemplateItemsSeen | undefined,
+  automations: { here: readonly string[]; missing: readonly string[] },
+  onceHere: ReadonlySet<string>
+): TemplateItemsSeen {
+  const held: Record<string, string> = { ...installed.held };
+  const left: TemplateItemsSeen["left"] = {};
+  for (const [key, item] of Object.entries(installed.left)) {
+    if (item.why === "access" || item.why === "unsure") left[key] = item;
+    // A state's label is kept on the state itself (`templateItemKey`).
+    else held[key.replace(/^label:/, "state:")] = item.says ?? "";
+  }
+  for (const key of automations.here) held[key] = "";
+  const added: Record<string, string> = {};
+  for (const [key, says] of Object.entries(installed.added))
+    if (!ITEM.test(key) || onceHere.has(key)) added[key] = says;
+    else {
+      left[key] = { why: "unsure", label: key };
+      // A state such a pass adds is listed as held too, with its label.
+      delete held[key];
+    }
+  for (const key of [
+    ...automations.missing,
+    ...Object.keys(later?.added ?? {}).filter((k) => ITEM.test(k)),
+  ])
+    if (!(key in held) && !(key in added))
+      left[key] = { why: "unsure", label: key };
+  return { held, added, left, views: installed.views };
+}
+
+/** What such a reading says of the person: what they changed and removed. */
+export function countOfInstalled(
+  installed: TemplateItemsSeen,
+  onceHere: ReadonlySet<string>
+): {
+  edited: number;
+  removed: number;
+} {
+  return {
+    edited: Object.values(installed.left).filter(
+      (i) => i.why !== "access" && i.why !== "unsure"
+    ).length,
+    removed: Object.keys(installed.added).filter((key) => onceHere.has(key))
+      .length,
+  };
 }
 
 /**
@@ -283,11 +363,14 @@ export const recordTemplateGiven = (
     seen: TemplateItemsSeen;
     /** The template's first time here: its automations are all new. */
     install?: boolean;
+    /** The space has them already, and `seen` lists them. */
+    listed?: boolean;
   }
 ): Promise<void> =>
   changeRecord(db, input, (before) => {
     const next = nextTemplateGiven(before, input.seen);
-    if (input.install) next.given[AUTOMATIONS_LISTED] = "";
+    if (input.install) next.given[AUTOMATIONS_LISTED] ??= AUTOMATIONS_TO_COME;
+    if (input.listed) next.given[AUTOMATIONS_LISTED] = "";
     return next;
   });
 

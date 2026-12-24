@@ -209,8 +209,8 @@ const READERS: Record<string, Reader> = {
   },
   // ── Structure: a hidden view must be found, or it would be made twice ────
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
-    reads: 3,
-    why: "the template reconcile matches live views by name: a hidden one missed would be made a second time",
+    reads: 4,
+    why: "the template reconcile matches live views by name, and knows a renamed one: a hidden one missed would be made a second time",
   },
   "packages/api/src/services/template-apply/template-item-moves.ts": {
     reads: 2,
