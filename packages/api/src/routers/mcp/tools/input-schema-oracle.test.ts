@@ -148,6 +148,9 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
+const STANDING_VERSION =
+  "the standing rules' version the caller already holds, so they are not sent again (K2 W1, founder decision k2-outside-agents, 22 Dec 2026), after the manifest was frozen";
+
 const FROM_ANSWER =
   "a decision recorded from the person's answer carries their words, for one tap (needs-you B5), after the manifest was frozen";
 
@@ -155,6 +158,8 @@ const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  "synap_orient.properties.standingVersion": STANDING_VERSION,
+  "synap_start_session.properties.standingVersion": STANDING_VERSION,
   "synap_capture.properties.fromAnswer": FROM_ANSWER,
   "synap_create_entity.properties.fromAnswer": FROM_ANSWER,
   "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
