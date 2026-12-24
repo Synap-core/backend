@@ -170,6 +170,7 @@ import {
 import { postChannelMessage } from "../../messaging/post-message.js";
 import { FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE } from "../lifecycle-events.js";
 import { recordOwnerRoomReply } from "../session-answer.js";
+import { answerExpectedOutput } from "../answer-slot.js";
 import {
   RUN_CONTINUE_SLOT_LABEL,
   RUN_TURNS_META_KEY,
@@ -824,6 +825,150 @@ describe("the answer loop", () => {
     });
     expect((await slot(sessionId)).answer).toMatchObject({ text: "EU" });
     expect(h.triggers).toHaveLength(0);
+  });
+
+  // ── a revised ask (decision 36d5d901, D6 a) ────────────────────────────
+
+  /** The first slot (LABEL) moved to ask version `n`, under its card. */
+  const reviseSlot = (sessionId: string, n: number) =>
+    q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,askVersion}', to_jsonb($2::int), true) where id = $1`,
+      [sessionId, n]
+    );
+  const changedLines = async (channelId: string) =>
+    (
+      await q<{ content: string }>(
+        `select content from messages where channel_id = $1 and content like 'The question changed%'`,
+        [channelId]
+      )
+    ).rows;
+  const reply = (channelId: string, content = "EU", messageId = randomUUID()) =>
+    recordOwnerRoomReply({
+      channelId,
+      messageId,
+      content,
+      userId: OWNER,
+      wake: false,
+    });
+  const cardOf = async (questionId: string) =>
+    (await metaOf(questionId))!.roomPost as Record<string, unknown>;
+
+  it("a typed answer to a revised ask is refused, at the door and under the lock: slot owed, card open", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU", askVersion: 1 }
+    );
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "ask_changed: This question was changed after you opened it. Read the new version and answer again."
+    );
+    // The lock's own comparison. CONTROL: without it this answers.
+    expect(
+      await answerExpectedOutput({
+        sessionId,
+        userId: OWNER,
+        expectedLabel: LABEL,
+        text: "EU",
+        messageId: null,
+        askVersion: 1,
+      })
+    ).toEqual({ status: "ask_revised" });
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect((await cardOf(qid)).answer).toBeUndefined();
+    expect(answeredEvents()).toHaveLength(0);
+
+    const seen = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU", askVersion: 2 }
+    );
+    expect(seen.status).toBe(200);
+  });
+
+  it("two concurrent owner replies are ONE answer", async () => {
+    const { sessionId, channelId } = await seed();
+    await hubQuestion(channelId, IS_AGENT);
+    // CONTROL: without `requireUnanswered` both answer.
+    const results = await Promise.all([
+      reply(channelId, "EU"),
+      reply(channelId, "US"),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      "answered",
+      "no_open_question",
+    ]);
+    expect(answeredEvents()).toHaveLength(1);
+    expect((await slot(sessionId)).answerHistory).toBeUndefined();
+  });
+
+  it("a room reply to a revised card records nothing and says so ONCE", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+    const messageId = randomUUID();
+    const refused = { status: "ask_revised", questionId: qid };
+    expect(await reply(channelId, "EU", messageId)).toEqual(refused);
+    // CONTROL: with no line key a redelivery says it twice.
+    expect(await reply(channelId, "EU", messageId)).toEqual(refused);
+    expect(await changedLines(channelId)).toEqual([
+      {
+        content: "The question changed while you replied; here is the new one.",
+      },
+    ]);
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect((await cardOf(qid)).answer).toBeUndefined();
+    expect(answeredEvents()).toHaveLength(0);
+    expect(h.triggers).toHaveLength(0);
+  });
+
+  it("a reply to the version the card shows is answered, and the card stamped from the slot", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+    await q(
+      `update messages set metadata = jsonb_set(metadata, '{roomPost,askVersion}', '2'::jsonb, true) where id = $1`,
+      [qid]
+    );
+    const messageId = randomUUID();
+    expect(await reply(channelId, "EU", messageId)).toMatchObject({
+      status: "answered",
+      slot: "answered",
+    });
+    expect(await cardOf(qid)).toMatchObject({
+      state: "answered",
+      answer: { messageId, text: "EU" },
+    });
+    expect(await changedLines(channelId)).toHaveLength(0);
+  });
+
+  it("the person's own words still settle a relay waiting for their tap", async () => {
+    const { sessionId, channelId } = await seed();
+    await hubQuestion(channelId, IS_AGENT);
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,pendingRelay}', $2::jsonb, true) where id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          text: "US",
+          relayedBy: IS_AGENT,
+          quote: "US",
+          relayedAt: "2026-09-25T10:00:00.000Z",
+        }),
+      ]
+    );
+    expect(await reply(channelId)).toMatchObject({ slot: "answered" });
+    expect((await slot(sessionId)).pendingRelay).toBeUndefined();
   });
 
   // ── the direct door ──────────────────────────────────────────────────────

@@ -13,7 +13,7 @@
  *   ASKED    an askable slot with no card for this `owedSince` cycle gets one,
  *            under an id derived from the slot and that cycle. A card already
  *            there without the slot's key (an agent's own post) is adopted.
- *   REVISED  an open card behind its slot's `askVersion` is edited in place.
+ *   REVISED  an open card off its slot's `askVersion` is edited in place.
  *            An agent's card keeps the agent's words.
  *
  * A card is a COPY of the slot, never a second ask (`roomPost.slotCopy`): it
@@ -42,8 +42,8 @@
  *            the nearest old word. A `lapsed` / `resolved` close also says one
  *            line in the room.
  *
- * Still written by their own doors: the owner's room reply (its claim is the
- * reply's exactly-once guard), a question about no slot, an agent's own word
+ * Still written by their own doors: a room reply that answers no slot (a
+ * question about none, or one whose slot stays owed), an agent's own word
  * on a question (its note is on no slot), and "Not what I said" (an un-stamp).
  */
 
@@ -548,7 +548,12 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
     // An external tool call's approval card is never touched.
     if (card.meta.confirmationId) continue;
 
-    if (isOpen(card) && (slot.askVersion ?? 1) > (card.meta.askVersion ?? 1)) {
+    // Either way: a slot posed anew starts over at 1, under a card that may
+    // carry the earlier episode's number.
+    if (
+      isOpen(card) &&
+      (slot.askVersion ?? 1) !== (card.meta.askVersion ?? 1)
+    ) {
       const owed = await db.transaction((tx) =>
         door.editRoomAskCard(tx, {
           messageId: card.id,

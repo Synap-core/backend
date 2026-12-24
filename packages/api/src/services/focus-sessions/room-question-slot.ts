@@ -136,7 +136,11 @@ export async function fileRoomQuestionOnSlot(p: {
       .set({
         metadata: withRoomPostSlotRef(
           drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},slotLabel}`}::text[], to_jsonb(${filed.deduped.label}::text), true)`,
-          roomPostSlotRef(undefined, filed.deduped.key)
+          // With that slot's version: a reply is checked against it.
+          roomPostSlotRef(
+            slots[findSlotIndex(slots, filed.deduped.key)],
+            filed.deduped.key
+          )
         ),
       })
       .where(

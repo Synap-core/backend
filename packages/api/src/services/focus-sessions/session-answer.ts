@@ -22,10 +22,12 @@
  * No client sends a reply-to today (`channelSendMessageInputSchema` carries
  * only `anchor`; `messages.parentId` is message BRANCHING, not reply). So the
  * rule is: the owner's next message in the room answers the NEWEST OPEN agent
- * question there. "Open" is a server-owned marker — `metadata.roomPost.answer`
- * is claimed atomically (`UPDATE … WHERE NOT (… ? 'answer')`), so each question
- * is answered exactly once and each reply answers at most one question, even
- * under concurrent sends. Limit, stated: with two open questions a plain reply
+ * question there. "Open" is a server-owned marker (`metadata.roomPost.answer`).
+ * Each question is answered exactly once and each reply answers at most one,
+ * even under concurrent sends: a reply that answers a slot is guarded by the
+ * slot's lock (and refused when the question was revised since the card's
+ * `askVersion`); any other claims the card atomically
+ * (`UPDATE … WHERE NOT (… ? 'answer')`). Limit, stated: with two open questions a plain reply
  * answers the newer one (chat semantics — you reply to what is last); a future
  * reply-to on the send input would make it exact, and `findOpenQuestion` is
  * the one place to teach it.
@@ -252,6 +254,8 @@ export interface OpenQuestion {
    * slot settles it — never a reply in words.
    */
   confirmationId: string | null;
+  /** The ask version the card shows (`roomPost.askVersion`; absent = 1). */
+  askVersion: number;
   timestamp: Date;
 }
 
@@ -309,6 +313,7 @@ export async function findOpenQuestion(
       agentUserId: row.routedTeammateId ?? null,
       slotLabel: meta.slotLabel ?? null,
       confirmationId: meta.confirmationId ?? null,
+      askVersion: meta.askVersion ?? 1,
       timestamp: row.timestamp,
     };
   }
@@ -493,6 +498,7 @@ async function findRoomQuestion(
     agentUserId: row.routedTeammateId ?? null,
     slotLabel: meta.slotLabel ?? null,
     confirmationId: meta.confirmationId ?? null,
+    askVersion: meta.askVersion ?? 1,
     timestamp: row.timestamp,
     meta,
   };
@@ -1032,7 +1038,13 @@ export type OwnerRoomReplyResult =
       /** The slot outcome when the question named one; absent otherwise. */
       slot?: OwnerRoomReplySlotStatus;
       woke: boolean;
-    };
+    }
+  /** The question was revised while they replied: nothing was recorded. */
+  | { status: "ask_revised"; questionId: string };
+
+/** The pod's one line for a reply to a question revised meanwhile. */
+const ASK_REVISED_ROOM_LINE =
+  "The question changed while you replied; here is the new one.";
 
 /**
  * May the owner's plain room reply ANSWER the slot the agent's question named,
@@ -1063,6 +1075,8 @@ async function readRoomReplyAsAnswer(p: {
   | { keepOwed: true }
   | {
       keepOwed: false;
+      /** No slot the answer door would take: it names the refusal. */
+      noSlot?: true;
       text: string;
       value?: SlotAnswerValue;
       askFingerprint?: string;
@@ -1078,7 +1092,9 @@ async function readRoomReplyAsAnswer(p: {
   const chosen = selectSlotToAnswer(outputs, p.slotLabel);
   // A refused slot (unknown / done / retired) is reported by the answer door
   // itself, exactly as before.
-  if ("refused" in chosen) return { keepOwed: false, text: p.text };
+  if ("refused" in chosen) {
+    return { keepOwed: false, noSlot: true, text: p.text };
+  }
   const slot = outputs[chosen.index]!;
 
   if (slot.owner === "human") {
@@ -1189,52 +1205,80 @@ export async function recordOwnerRoomReply(p: {
 
     const answeredAt = new Date();
     const text = p.content.trim().slice(0, SLOT_ANSWER_TEXT_MAX);
-    // step 4b: this claim is still the room reply's exactly-once guard (and the
-    // only answer stamp of a slotless question or a reply that keeps the slot
-    // owed), so it is not the projector's yet.
-    const claimed = await claimQuestionAnswered(question.id, {
-      messageId: p.messageId,
-      answeredBy: p.userId,
-      answeredAt: answeredAt.toISOString(),
-      text,
-    });
-    if (!claimed) return { status: "no_open_question" };
+    const reading = question.slotLabel
+      ? await readRoomReplyAsAnswer({
+          channelId: p.channelId,
+          sessionId: session.id,
+          userId: p.userId,
+          slotLabel: question.slotLabel,
+          questionAt: question.timestamp,
+          text,
+        })
+      : null;
+    // A reply that answers a slot is exactly-once under the SLOT's lock, and
+    // the room projector stamps the card from the slot. Any other reply (no
+    // slot, or one that stays owed) claims the card itself.
+    const bySlot = !!reading && !reading.keepOwed && !reading.noSlot;
+    if (!bySlot) {
+      const claimed = await claimQuestionAnswered(question.id, {
+        messageId: p.messageId,
+        answeredBy: p.userId,
+        answeredAt: answeredAt.toISOString(),
+        text,
+      });
+      if (!claimed) return { status: "no_open_question" };
+    }
 
     let slot: OwnerRoomReplySlotStatus | undefined;
     let answeredValue: SlotAnswerValue | undefined;
-    if (question.slotLabel) {
-      const reading = await readRoomReplyAsAnswer({
-        channelId: p.channelId,
+    if (reading?.keepOwed) {
+      // The reply answered the agent's QUESTION (claimed above, and the
+      // asker is still woken below) — but it is not an answer the slot's
+      // ask accepts, or it is conversation inside an "ask about it"
+      // thread. The slot stays the person's; the step itself is where
+      // they answer it.
+      slot = "kept_owed";
+    } else if (reading && question.slotLabel) {
+      const answered = await answerExpectedOutput({
         sessionId: session.id,
         userId: p.userId,
-        slotLabel: question.slotLabel,
-        questionAt: question.timestamp,
-        text,
+        expectedLabel: question.slotLabel,
+        text: reading.text,
+        messageId: p.messageId,
+        question: question.content,
+        now: answeredAt,
+        ...(reading.value ? { value: reading.value } : {}),
+        ...(reading.askFingerprint !== undefined
+          ? { askFingerprint: reading.askFingerprint }
+          : {}),
+        ...(bySlot
+          ? { requireUnanswered: true, askVersion: question.askVersion }
+          : {}),
       });
-      if (reading.keepOwed) {
-        // The reply answered the agent's QUESTION (claimed above, and the
-        // asker is still woken below) — but it is not an answer the slot's
-        // ask accepts, or it is conversation inside an "ask about it"
-        // thread. The slot stays the person's; the step itself is where
-        // they answer it.
-        slot = "kept_owed";
-      } else {
-        const answered = await answerExpectedOutput({
-          sessionId: session.id,
-          userId: p.userId,
-          expectedLabel: question.slotLabel,
-          text: reading.text,
-          messageId: p.messageId,
-          question: question.content,
-          now: answeredAt,
-          ...(reading.value ? { value: reading.value } : {}),
-          ...(reading.askFingerprint !== undefined
-            ? { askFingerprint: reading.askFingerprint }
-            : {}),
-        });
-        slot = answered.status;
-        if (answered.status === "answered") answeredValue = reading.value;
+      // Another reply answered first.
+      if (bySlot && answered.status === "not_open") {
+        return { status: "no_open_question" };
       }
+      if (
+        answered.status === "ask_revised" ||
+        answered.status === "ask_changed"
+      ) {
+        // Lazy: the stage runner imports the session doors.
+        const { roomLine } = await import("../playbooks/stage-child.js");
+        await roomLine(
+          {
+            id: session.id,
+            userId: session.userId,
+            channelId: p.channelId,
+          },
+          ASK_REVISED_ROOM_LINE,
+          `ask-stale:${p.messageId}`
+        );
+        return { status: "ask_revised", questionId: question.id };
+      }
+      slot = answered.status;
+      if (answered.status === "answered") answeredValue = reading.value;
+      if (bySlot) await projectRoomAsksNow(session.id);
     }
 
     const wakeInput = p.wake
@@ -1447,6 +1491,12 @@ export async function answerSessionSlot(p: {
    * first. Absent: a re-answer archives the first, as on the session page.
    */
   requireOpenAsk?: boolean;
+  /**
+   * The `askVersion` of the card the person answered (the card's or slot's;
+   * absent there = 1). A revised question refuses (`ask_revised`), here
+   * before anything is granted or posted, and again under the lock.
+   */
+  askVersion?: number;
 }): Promise<AnswerSessionSlotResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -1484,6 +1534,9 @@ export async function answerSessionSlot(p: {
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
+  if (p.askVersion !== undefined && (slot.askVersion ?? 1) !== p.askVersion) {
+    return { status: "ask_revised" };
+  }
   if (p.askFingerprint !== undefined && p.askFingerprint !== seenAsk) {
     return { status: "ask_changed" };
   }
@@ -1676,6 +1729,7 @@ export async function answerSessionSlot(p: {
     ...(pending ? { confirmsRelayAt: pending.relayedAt } : {}),
     // Only an open question, re-checked under the lock (a block's action).
     ...(p.requireOpenAsk ? { requireOpenAsk: true } : {}),
+    ...(p.askVersion !== undefined ? { askVersion: p.askVersion } : {}),
   });
   if (answered.status !== "answered") {
     await withdrawProvidedSecretGrant(createdGrantId);
@@ -2100,6 +2154,12 @@ export function describeAnswerRefusal(
       return {
         code: "CONFLICT",
         message: `${ASK_CHANGED_PREFIX} the question on "${expectedLabel}" changed since you opened it — here is the current one`,
+      };
+    // The `ask_changed:` prefix: clients already refetch and redraw on it.
+    case "ask_revised":
+      return {
+        code: "CONFLICT",
+        message: `${ASK_CHANGED_PREFIX} This question was changed after you opened it. Read the new version and answer again.`,
       };
     case "ask_invalid":
       return {
