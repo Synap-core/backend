@@ -267,15 +267,15 @@ export async function answerTemplateItems(
       // From here on it reads as what the template gave: the pass takes the new.
       if (yes && now) given[key.replace(/^label:/, "state:")] = now;
       if (yes && answer) given[key] = answer;
+      // Taken off the record below: missing, it must read as new.
+      if (yes) knows.add(key);
       if (why === "access" && yes) given[accessKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
         unsure.delete(key);
         // A yes makes it new: the pass brings it.
-        if (yes) {
-          delete given[key];
-          knows.add(key);
-        } else given[key] = "";
+        if (yes) delete given[key];
+        else given[key] = "";
       }
     }
     return { given, unsure: [...unsure].sort(), knows: [...knows] };
