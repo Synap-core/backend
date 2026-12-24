@@ -525,14 +525,19 @@ export function safeFailureSentence(
   return redactForStorage(rawFailureSentence(err, meta), SAFE_SENTENCE_MAX);
 }
 
-/** True for an error whose message is the database's: its SQL, its values. */
+/**
+ * True for an error whose message IS the database's (its SQL, its values). A
+ * sentence an author wrote over a database cause ("One of the new names was
+ * just taken…") is not: it stays. Nor is a plain error's own sentence re-thrown
+ * by tRPC, so an equal message counts only when the cause is the database's.
+ */
 function quotesDatabaseError(err: TRPCError): boolean {
   const cause = err.cause as
     { query?: unknown; severity?: unknown } | undefined;
   return (
     /\bFailed query:/.test(err.message) ||
-    typeof cause?.query === "string" ||
-    typeof cause?.severity === "string"
+    (err.message === err.cause?.message &&
+      (typeof cause?.query === "string" || typeof cause?.severity === "string"))
   );
 }
 
