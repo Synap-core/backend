@@ -17,6 +17,8 @@ import { makeLifecyclePglite } from "../services/lifecycle/__tests__/lifecycle-p
 import * as schema from "../schema/index.js";
 import { ProfileScope } from "../schema/profiles.js";
 import { readStoredEnumOptions } from "./property-enum.js";
+import { SYSTEM_LIFECYCLES } from "./ensure-system-lifecycles.js";
+import { statePartValue, statePartsOf } from "./merge-template-states.js";
 
 const h = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("../client-pg.js", async (importOriginal) => {
@@ -28,6 +30,7 @@ import {
   ensureSystemProfiles as startOnce,
   ensureDevplaneProfiles,
   SYSTEM_PROFILE_PROPERTY_LINKS,
+  SYSTEM_PROFILE_PRESENTATIONS,
 } from "./ensure-system-profiles.js";
 
 /** A start, twice: what the first judged the second must not undo. */
@@ -129,9 +132,36 @@ const given = async (slug: string) =>
   ((await profile(slug)).uiHints?.systemFieldsGiven ?? null) as string[] | null;
 
 describe("a start keeps what a person did to a built-in type", () => {
-  it("first start on a new pod: fields and states arrive, and what it gave is recorded", async () => {
-    const r = await ensureSystemProfiles();
+  /** Every kind, every part of every state: exactly what Synap ships. */
+  const expectShipped = async (when: string) => {
+    for (const decl of SYSTEM_LIFECYCLES) {
+      const live = await states(decl.profileSlug, decl.propertySlug);
+      for (const t of decl.options) {
+        const o = live.find((x) => x.key === t.key);
+        expect(o, `${when}: ${decl.profileSlug} has ${t.key}`).toBeDefined();
+        for (const part of statePartsOf(t as never))
+          expect(
+            statePartValue((o as Record<string, unknown>)[part]),
+            `${when}: ${decl.profileSlug}.${t.key}.${part}`
+          ).toBe(statePartValue((t as Record<string, unknown>)[part]));
+      }
+    }
+    for (const [slug, presentation] of Object.entries(
+      SYSTEM_PROFILE_PRESENTATIONS
+    ))
+      expect(
+        ((await profile(slug)).uiHints as Record<string, unknown>).presentation,
+        `${when}: ${slug} presentation`
+      ).toEqual(presentation);
+  };
+
+  it("first start on a new pod: fields and states arrive, with every part Synap ships, and what it gave is recorded", async () => {
+    const r = await startOnce();
     expect(r.error, r.error).toBeUndefined();
+    await expectShipped("after one start");
+    const r2 = await startOnce();
+    expect(r2.error, r2.error).toBeUndefined();
+    await expectShipped("after a second start");
     expect(await has("decision", "alternatives")).toBe(true);
     expect(
       (await states("question", "questionStatus")).map((o) => o.key)
@@ -442,5 +472,99 @@ describe("a start keeps what a person did to a built-in type", () => {
     expect(r.scopeWaiting).toContainEqual(
       expect.objectContaining({ profileSlug: "note" })
     );
+  }, 120_000);
+
+  it("a part still equal to what Synap gave takes Synap's change; one the person changed stays", async () => {
+    const def = (await linked(
+      (await profile("question")).id,
+      "questionStatus"
+    ))!;
+    const q = await states("question", "questionStatus");
+    // `open` is untouched but Synap once said "lost"; `exploring` is the
+    // person's (they made it "done"; Synap gave "active").
+    await setStates(
+      "question",
+      "questionStatus",
+      q.map((o) =>
+        o.key === "open"
+          ? { ...o, category: "lost" }
+          : o.key === "exploring"
+            ? { ...o, category: "done" }
+            : o
+      )
+    );
+    await db
+      .update(schema.propertyDefs)
+      .set({
+        uiHints: {
+          ...(def.uiHints ?? {}),
+          systemStatesGiven: {
+            ...((def.uiHints?.systemStatesGiven as Record<string, string>) ??
+              {}),
+            "open.category": "lost",
+            "exploring.category": "active",
+          },
+        },
+      })
+      .where(eq(schema.propertyDefs.id, def.id));
+    await ensureSystemProfiles();
+    const after = await states("question", "questionStatus");
+    expect(after.find((o) => o.key === "open")?.category).toBe("open");
+    expect(after.find((o) => o.key === "exploring")?.category).toBe("done");
+  }, 120_000);
+
+  it("whatever a start can write, cleared by a person, is not written back over two starts", async () => {
+    // Derived from what the start writes, never a list: every part of every
+    // shipped state, every presentation, every parent link.
+    for (const decl of SYSTEM_LIFECYCLES) {
+      const live = await states(decl.profileSlug, decl.propertySlug);
+      await setStates(
+        decl.profileSlug,
+        decl.propertySlug,
+        live.map((o) => ({ key: o.key }))
+      );
+    }
+    for (const slug of Object.keys(SYSTEM_PROFILE_PRESENTATIONS)) {
+      const p = await profile(slug);
+      const { presentation: _gone, ...rest } = (p.uiHints ?? {}) as Record<
+        string,
+        unknown
+      >;
+      await db
+        .update(schema.profiles)
+        .set({ uiHints: rest })
+        .where(eq(schema.profiles.id, p.id));
+    }
+    const parented = (await db.select().from(schema.profiles)).filter(
+      (p) => p.scope === ProfileScope.SYSTEM && p.parentProfileId
+    );
+    expect(parented.length).toBeGreaterThan(0);
+    for (const p of parented)
+      await db
+        .update(schema.profiles)
+        .set({ parentProfileId: null })
+        .where(eq(schema.profiles.id, p.id));
+
+    for (let i = 0; i < 2; i++) {
+      const r = await startOnce();
+      expect(r.error, r.error).toBeUndefined();
+      for (const decl of SYSTEM_LIFECYCLES)
+        for (const o of await states(decl.profileSlug, decl.propertySlug))
+          expect(
+            statePartsOf(o),
+            `${decl.profileSlug}.${o.key} stays bare (start ${i + 1})`
+          ).toEqual([]);
+      for (const slug of Object.keys(SYSTEM_PROFILE_PRESENTATIONS))
+        expect(
+          ((await profile(slug)).uiHints as Record<string, unknown>)
+            .presentation,
+          `${slug} presentation (start ${i + 1})`
+        ).toBeUndefined();
+      for (const p of parented)
+        expect(
+          (await profile(p.slug)).parentProfileId,
+          `${p.slug} parent (start ${i + 1})`
+        ).toBeNull();
+    }
   }, 120_000);
 });

@@ -3,7 +3,6 @@
  * holds it. Pure. The person's words stay: every display hint they have (label,
  * help text, input type, anything else), and the choices of a select. What the
  * start still does:
- *   - fills a hint the pod does not have;
  *   - brings a choice back only when Synap's code needs it (`needed`), and
  *     brings in a choice that is NEW to the pod (not on the def's record of the
  *     choices it was given, `systemChoicesGiven`) unless it was removed;
@@ -83,7 +82,10 @@ export function mergeSystemDef<
     // No choices stored: nothing of the person's to keep.
   }
 
-  const hints: Json = { ...dh, ...eh };
+  // The pod's hints as they are: one a person cleared stays cleared (an absent
+  // hint is never proof of an older version). A field is created with Synap's
+  // hints; a start never writes one back.
+  const hints: Json = { ...eh };
   for (const k of Object.keys(dh)) {
     if (eh[k] !== undefined && JSON.stringify(eh[k]) !== JSON.stringify(dh[k]))
       waiting.hints.push(k);

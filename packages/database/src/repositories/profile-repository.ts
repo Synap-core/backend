@@ -4,7 +4,10 @@
  * Handles CRUD operations for profiles (entity types).
  */
 
-import { SYSTEM_STATES_LOGGED_KEY } from "../utils/system-needs.js";
+import {
+  SYSTEM_STATES_GIVEN_KEY,
+  SYSTEM_STATES_LOGGED_KEY,
+} from "../utils/system-needs.js";
 import {
   KIND_NAME_STAMP_KEY,
   KIND_PACKAGE_STAMP_KEY,
@@ -1078,6 +1081,7 @@ export function withCatalogPresentationStamp(
   for (const key of [
     PRESENTATION_FROM_CATALOG_KEY,
     SYSTEM_FIELDS_GIVEN_KEY,
+    SYSTEM_STATES_GIVEN_KEY,
     SYSTEM_STATES_LOGGED_KEY,
     KIND_NAME_STAMP_KEY,
     KIND_PACKAGE_STAMP_KEY,

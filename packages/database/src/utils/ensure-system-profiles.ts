@@ -8,6 +8,8 @@
  */
 
 import { getDb } from "../client-pg.js";
+import { inArray } from "drizzle-orm";
+import { propertyDefs as propertyDefsTable } from "../schema/property-defs.js";
 import {
   PropertyDefRepository,
   ProfileRepository,
@@ -826,6 +828,25 @@ export interface SystemProfilesBootLogger {
   error(obj: object, msg: string): void;
 }
 
+const lastWarned = new Map<string, string>();
+
+/** A warning that names a standing difference: said again only when it changes. */
+function warnOnChange(
+  logger: SystemProfilesBootLogger,
+  key: string,
+  items: readonly unknown[] | undefined,
+  message: string
+): void {
+  if (!items || items.length === 0) {
+    lastWarned.delete(key);
+    return;
+  }
+  const now = JSON.stringify(items);
+  if (lastWarned.get(key) === now) return;
+  lastWarned.set(key, now);
+  logger.warn({ [key]: items }, message);
+}
+
 /**
  * Log an `ensureSystemProfiles` result HONESTLY.
  *
@@ -850,36 +871,36 @@ export function reportEnsureSystemProfilesResult(
     result.lifecycles && "waiting" in result.lifecycles
       ? result.lifecycles.waiting
       : [];
-  if (result.linksWaiting && result.linksWaiting.length > 0) {
-    logger.warn(
-      { linksWaiting: result.linksWaiting },
-      "Synap's seed differs on a built-in type's field setting (required, default or order): the pod's stays, nothing was changed (offered in Synap's defaults)"
-    );
-  }
-  if (result.defsWaiting && result.defsWaiting.length > 0) {
-    logger.warn(
-      { defsWaiting: result.defsWaiting },
-      "Synap declares choices or display hints on a built-in field that differ from the pod's: the pod's stays, nothing was changed (offered in Synap's defaults)"
-    );
-  }
-  if (result.scopeWaiting && result.scopeWaiting.length > 0) {
-    logger.warn(
-      { scopeWaiting: result.scopeWaiting },
-      "A built-in kind's entity scope differs from Synap's: the pod's stays"
-    );
-  }
-  if (result.retiredAgain && result.retiredAgain.length > 0) {
-    logger.warn(
-      { retiredAgain: result.retiredAgain },
-      "A start took away again a field Synap has retired (it was linked back): its retirement table applies at every start"
-    );
-  }
-  if (waiting.length > 0) {
-    logger.warn(
-      { waiting },
-      "Synap declares states a built-in type's list does not hold: they wait (nothing was added, nothing is recorded as done)"
-    );
-  }
+  warnOnChange(
+    logger,
+    "linksWaiting",
+    result.linksWaiting,
+    "Synap's seed differs on a built-in type's field setting (required, default or order): the pod's stays, nothing was changed"
+  );
+  warnOnChange(
+    logger,
+    "defsWaiting",
+    result.defsWaiting,
+    "Synap declares choices or display hints on a built-in field that differ from the pod's: the pod's stays, nothing was changed"
+  );
+  warnOnChange(
+    logger,
+    "scopeWaiting",
+    result.scopeWaiting,
+    "A built-in kind's entity scope differs from Synap's: the pod's stays"
+  );
+  warnOnChange(
+    logger,
+    "retiredAgain",
+    result.retiredAgain,
+    "A start took away again a field Synap has retired (it was linked back): its retirement table applies at every start"
+  );
+  warnOnChange(
+    logger,
+    "waiting",
+    waiting,
+    "Synap declares states a built-in type's list does not hold: they wait (nothing was added, nothing is recorded as done)"
+  );
   if (result.retirementsRefused && result.retirementsRefused.length > 0) {
     logger.warn(
       { retirementsRefused: result.retirementsRefused },
@@ -1460,6 +1481,23 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         },
       },
     ];
+
+    // The lifecycle fields' defs that exist before this start creates any: a
+    // def made below is new (full shipped list and record), one that was here
+    // is a pod's own to keep.
+    const lifecycleDefsBefore = new Set(
+      (
+        await db
+          .select({ id: propertyDefsTable.id })
+          .from(propertyDefsTable)
+          .where(
+            inArray(
+              propertyDefsTable.slug,
+              SYSTEM_LIFECYCLES.map((d) => d.propertySlug)
+            )
+          )
+      ).map((r) => r.id)
+    );
 
     const createdPropertyDefs = new Map<string, string>();
 
@@ -2727,9 +2765,10 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         newProfileSlugs.add(profile.slug);
         profilesCreated++;
       }
-      // Presentation backfill — new AND existing rows, only where absent.
+      // Presentation: written when the kind is created, never again (one a
+      // person cleared stays cleared).
       const presentation = SYSTEM_PROFILE_PRESENTATIONS[profile.slug];
-      if (presentation) {
+      if (presentation && newProfileSlugs.has(profile.slug)) {
         await setProfilePresentation(
           db,
           createdProfiles.get(profile.slug)!,
@@ -2932,11 +2971,10 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       if (!parentSlug) continue;
       const profileId = createdProfiles.get(profile.slug);
       const parentId = createdProfiles.get(parentSlug);
-      if (profileId && parentId) {
+      if (profileId && parentId && newProfileSlugs.has(profile.slug)) {
         try {
-          // Fill-only: a kind a person re-parented keeps its parent.
-          if ((await profileRepo.getBySlug(profile.slug))?.parentProfileId)
-            continue;
+          // Set when the kind is created, never again: a kind a person
+          // re-parented or un-parented keeps what they did.
           await profileRepo.update(profileId, { parentProfileId: parentId });
         } catch {
           // Ignore if already set
@@ -3138,7 +3176,9 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // The core kinds' ONE lifecycle each (work model L1) — its own file.
     let lifecycles: EnsureSystemLifecyclesResult | { error: string };
     try {
-      lifecycles = await ensureSystemLifecycles(db);
+      lifecycles = await ensureSystemLifecycles(db, {
+        existedBefore: lifecycleDefsBefore,
+      });
     } catch (err) {
       lifecycles = { error: err instanceof Error ? err.message : String(err) };
     }

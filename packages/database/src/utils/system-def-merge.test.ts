@@ -11,7 +11,7 @@ const desired = {
 };
 
 describe("mergeSystemDef", () => {
-  it("keeps every hint the person has and fills one they lack", () => {
+  it("keeps every hint the person has and writes none back: a hint they cleared stays cleared", () => {
     const { value, waiting } = mergeSystemDef(
       {
         constraints: { enum: ["site", "private-app", "landing"] },
@@ -23,9 +23,32 @@ describe("mergeSystemDef", () => {
       label: "Kind",
       inputType: "radio",
       color: "red",
-      helpText: "x",
     });
+    expect(value.uiHints).not.toHaveProperty("helpText");
     expect(waiting.hints.sort()).toEqual(["inputType", "label"]);
+  });
+
+  it("no hint Synap declares is written back, whichever one a person cleared", () => {
+    // Derived from the declared hints, never a list: clear each in turn.
+    const synap = {
+      ...desired,
+      uiHints: { ...desired.uiHints, helpText: "x", displayAs: "badge" },
+    };
+    for (const cleared of Object.keys(synap.uiHints)) {
+      const pod = Object.fromEntries(
+        Object.entries(synap.uiHints).filter(([k]) => k !== cleared)
+      );
+      const { value } = mergeSystemDef(
+        {
+          constraints: { enum: ["site", "private-app", "landing"] },
+          uiHints: pod,
+        },
+        synap
+      );
+      expect(value.uiHints, `${cleared} stays cleared`).not.toHaveProperty(
+        cleared
+      );
+    }
   });
 
   it("brings back a needed choice, its label free; the rest waits when no record", () => {

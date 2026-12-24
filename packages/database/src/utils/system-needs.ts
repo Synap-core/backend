@@ -115,10 +115,15 @@ export function lostNeededStates(
 }
 
 /**
- * `ui_hints` key on a built-in field's def (server-owned, carried through a
- * settings save): the state parts (`key.part`) where a start found the pod
- * different from Synap's and left it as it is. It only lets the start's log
- * speak when that set changes, instead of at every start; nothing is asked and
- * nothing is refilled.
+ * `ui_hints` keys on a built-in lifecycle field's def (server-owned, carried
+ * through a settings save).
+ *   - `systemStatesGiven`: what Synap gave each state part, `{"state.part":
+ *     value}`, written when the field is created and after every start. It is
+ *     the proof a part was never touched: equal to it, Synap's change arrives;
+ *     different, the person's stays. A field with no record (an older pod) is
+ *     "not known": every difference stays.
+ *   - `systemStatesLogged`: the differences the start's log last named, so it
+ *     speaks again only when that set changes.
  */
+export const SYSTEM_STATES_GIVEN_KEY = "systemStatesGiven";
 export const SYSTEM_STATES_LOGGED_KEY = "systemStatesLogged";
