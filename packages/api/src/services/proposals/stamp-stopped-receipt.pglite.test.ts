@@ -29,7 +29,12 @@ beforeAll(async () => {
   );
 }, 60_000);
 
-async function stampOn(status: string, data: Record<string, unknown> | null) {
+async function stampOn(
+  status: string,
+  data: Record<string, unknown> | null,
+  /** The record the attempt loaded, before the row became what it is now. */
+  older: unknown = data?.materialized
+) {
   const id = randomUUID();
   await client.query(
     `insert into proposals (id, status, data) values ($1, $2, $3::jsonb)`,
@@ -51,7 +56,7 @@ async function stampOn(status: string, data: Record<string, unknown> | null) {
   await stampStoppedReceipt({
     proposalId: id,
     err,
-    older: data?.materialized,
+    older,
     database: drizzle(client, { schema }) as never,
   });
   const { rows } = await client.query<{ data: Record<string, any> }>(
@@ -89,9 +94,22 @@ describe("stampStoppedReceipt", () => {
         receipt: [
           { key: "a", opIndex: 0, op: "create_entity", state: "landed" },
           { key: "b", opIndex: 1, op: "create_entity", state: "landed" },
+          // On no plan of the stopped attempt: its receipt could never hold it,
+          // so any write to this row loses it.
+          {
+            key: "approved-only",
+            opIndex: 9,
+            op: "create_entity",
+            state: "landed",
+          },
         ],
       },
     };
-    expect(await stampOn("approved", approved)).toEqual(approved);
+    // The losing attempt loaded the row while it was pending, with no record
+    // (`null`): its own receipt says "b" did not run. Loading the approved
+    // record instead must not matter either.
+    for (const older of [null, approved.materialized]) {
+      expect(await stampOn("approved", approved, older)).toEqual(approved);
+    }
   });
 });
