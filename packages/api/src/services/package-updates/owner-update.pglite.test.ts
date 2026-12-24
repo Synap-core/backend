@@ -1123,7 +1123,13 @@ describe("in the admin's half, what somebody of the space touched has its own bo
   const OFFER = randomUUID();
   const STATUS = randomUUID();
   const SEED = { profileSlug: "deal", title: "First deal" };
-  type Says = { label?: string; terms?: string; seed?: string; about: string };
+  type Says = {
+    label?: string;
+    terms?: string;
+    must?: boolean;
+    seed?: string;
+    about: string;
+  };
   const release = async (version: string, says: Says) => {
     const definition = {
       ...IN_THE_SPACE,
@@ -1144,7 +1150,14 @@ describe("in the admin's half, what somebody of the space touched has its own bo
               enumValues: ["draft"],
             },
             ...(says.terms
-              ? [{ slug: "terms", label: says.terms, valueType: "string" }]
+              ? [
+                  {
+                    slug: "terms",
+                    label: says.terms,
+                    valueType: "string",
+                    required: says.must ?? false,
+                  },
+                ]
               : []),
           ],
         },
@@ -1254,7 +1267,8 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     },
     "a removed field": {
       says: { terms: "Terms" },
-      later: { terms: "Conditions" },
+      // The same words, another field.
+      later: { terms: "Terms", must: true },
       label: 'Field "Terms" (Offer)',
       note: "Removed in a space you cannot see",
       touch: () => setRecord({ [templateItemKey.field("offer", "terms")]: "" }),
@@ -1402,6 +1416,21 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       await expect(say(boxes)).rejects.toMatchObject({ code: "CONFLICT" });
     expect((await part())!.choices).toHaveLength(1);
     expect(await about()).toBeNull();
+  });
+
+  it("something touched after the admin's answer: they are asked again, and nothing is written over it", async () => {
+    await setRecord({});
+    await release("h-2", { label: "Sketch", about: "One" });
+    expect(await part()).not.toHaveProperty("choices");
+    await say([]);
+    await TOUCHED["an edited label"].touch();
+    await own("h-2");
+    expect((await part())!.choices).toHaveLength(1);
+    expect(await offered()).toBe(true);
+    expect(await TOUCHED["an edited label"].here()).toEqual(["Private words"]);
+    expect(await say([])).toEqual({ outcome: "added" });
+    expect(await TOUCHED["an edited label"].here()).toEqual(["Private words"]);
+    expect(await offered()).toBe(false);
   });
 
   it("a box alone, left unticked: left out, and the update is done", async () => {
