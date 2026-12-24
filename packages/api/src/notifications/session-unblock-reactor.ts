@@ -446,7 +446,7 @@ export async function unblockAfterClose(closedId: string): Promise<number> {
           )
         )
         .limit(1);
-      if (already) continue;
+      
       freed++;
 
       await NotificationService.create({
