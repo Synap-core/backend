@@ -38,6 +38,14 @@ export type Edit =
   /** Anything else of a state: its category, its colour. */
   | { do: "editState"; kind: string; field: string; state: string; set: Json }
   | { do: "removeState"; kind: string; field: string; state: string }
+  /** What a state says about itself, taken off: its colour, its category. */
+  | {
+      do: "clearState";
+      kind: string;
+      field: string;
+      state: string;
+      clear: string[];
+    }
   | { do: "removeBoard"; board: string }
   | { do: "renameBoard"; board: string; to: string }
   | { do: "removeMenuItem"; item: string }
@@ -52,6 +60,8 @@ export type Edit =
   | { do: "deleteField"; kind: string; field: string }
   | { do: "addField"; kind: string; field: string; label: string }
   | { do: "deleteType"; kind: string }
+  /** Their own type, with a name the new version also gives to one. */
+  | { do: "ownType"; slug: string; name: string }
   | { do: "editPlaybook"; playbook: string; set: Json }
   | { do: "archivePlaybook"; playbook: string }
   /** The person's own playbook of that name, with no template mark on it. */
@@ -379,6 +389,23 @@ export async function make(s: Space, e: Edit): Promise<void> {
         );
         return options.map((o) => (o.key === e.state ? { ...o, ...e.set } : o));
       });
+    case "clearState":
+      return changeStates(s, e, (options) => {
+        const it = one(
+          options.filter((o) => o.key === e.state),
+          `state "${e.state}"`
+        );
+        const said = e.clear.filter((k) => it[k] == null);
+        if (said.length > 0)
+          throw new Error(`edits: "${e.state}" says no ${said.join(", ")}`);
+        return options.map((o) =>
+          o.key === e.state
+            ? (Object.fromEntries(
+                Object.entries(o).filter(([k]) => !e.clear.includes(k))
+              ) as Option)
+            : o
+        );
+      });
     case "removeState":
       return changeStates(s, e, (options) => {
         one(
@@ -484,6 +511,9 @@ export async function make(s: Space, e: Edit): Promise<void> {
       });
       return;
     }
+    case "ownType":
+      await s.app.profiles.create({ slug: e.slug, displayName: e.name });
+      return;
     case "deleteType":
       await s.app.profiles.delete({ id: await kindId(s, e.kind) });
       return;
@@ -585,6 +615,11 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
         const o = options.find((x) => x.key === e.state);
         return Object.keys(e.set).map((k) => o?.[k] ?? null);
       });
+    case "clearState":
+      return (await statesOf(s, e)).map((options) => {
+        const o = options.find((x) => x.key === e.state);
+        return o ? e.clear.map((k) => o[k] ?? null) : "gone";
+      });
     case "removeState":
       return (await statesOf(s, e)).some((options) =>
         options.some((o) => o.key === e.state)
@@ -637,6 +672,11 @@ export async function see(s: Space, e: Edit): Promise<unknown> {
           join profile_properties l on l.property_def_id = d.id
          where d.slug = $1 and d.workspace_id = $2`,
         [e.field, s.id]
+      );
+    case "ownType":
+      return s.q(
+        `select slug, display_name from profiles where slug = $1 and workspace_id = $2 and is_active`,
+        [e.slug, s.id]
       );
     case "deleteType":
       return (
