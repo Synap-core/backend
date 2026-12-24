@@ -968,8 +968,13 @@ export async function reconcileWorkspaceFromDefinition(
   /**
    * One value the space and the template both hold, `here` and `says` as the
    * record keeps them ("" = none). It follows the template while it is still
-   * what the template gave; a person's own stays, and is asked about. True:
-   * this pass writes the template's.
+   * what the template gave; a person's own stays, and is asked about. So does
+   * one that says nothing here, unless the record proves the template never
+   * gave it. True: this pass writes the template's.
+   *
+   * EVERY value a pass fills in because the space has none goes through here,
+   * or it brings back what a person cleared. A part of a state has the same
+   * rule in `mergeTemplateStates`.
    */
   const follow = (
     key: string,
@@ -977,12 +982,14 @@ export async function reconcileWorkspaceFromDefinition(
     here: string,
     says: string
   ): boolean => {
-    hold(key, here === says ? says : "");
+    const given = record ? record.given[key] : "";
+    // Not here, and never given: it is new, which "" would not say.
+    if (here || given !== undefined) hold(key, here === says ? says : "");
     if (here === says || takesAll) return false;
-    const given = record?.given[key];
     // The template says what it said before: the person's simply stays.
     if (given === says) return false;
-    if (!here && given) return leave(key, "removed", line);
+    if (!here && given !== undefined)
+      return leave(key, given ? "removed" : "unsure", line);
     if (here && given !== here)
       return leave(key, given ? "edited" : "maybe-edited", line, here);
     if (!mayChange(line)) return false;
@@ -1462,7 +1469,18 @@ export async function reconcileWorkspaceFromDefinition(
     // gates it — this pass runs every boot and the comparator is the stored
     // value itself (IS DISTINCT FROM), so there is no stamp to outrun.
     const presentation = declaredProfilePresentation(profile);
-    if (
+    const lookKey = templateItemKey.look(profile.slug);
+    const look =
+      presentation && templateTextPrint(stableStringify(presentation));
+    const lookHere = (resolved.uiHints as Record<string, unknown> | null)
+      ?.presentation;
+    if (presentation && !isNew && !lookHere && !takesAll) {
+      if (follow(lookKey, `How "${profile.displayName}" looks`, "", look!)) {
+        if (!dryRun)
+          await setProfilePresentation(dbConn, resolved.id, presentation);
+        (report.profiles.presentations ??= []).push(profile.slug);
+      }
+    } else if (
       presentation &&
       (await setProfilePresentation(dbConn, resolved.id, presentation, {
         dryRun: dryRun || !(accepted || isNew),
@@ -1470,6 +1488,15 @@ export async function reconcileWorkspaceFromDefinition(
       (isNew || mayChange(`How "${profile.displayName}" looks`))
     )
       (report.profiles.presentations ??= []).push(profile.slug);
+    if (look && (isNew || lookHere))
+      hold(
+        lookKey,
+        isNew ||
+          stableStringify(lookHere) === stableStringify(presentation) ||
+          report.profiles.presentations?.includes(profile.slug)
+          ? look
+          : ""
+      );
 
     const isOurs = madeHere(resolved);
     if (isOurs && resolvedDescription) {
@@ -1771,9 +1798,12 @@ export async function reconcileWorkspaceFromDefinition(
           const here = link?.defaultValue ?? liveConstraints?.defaultValue;
           if (
             says != null &&
-            (isOurs || (!isPath && live.workspaceId === workspaceId)) &&
-            // A path with no first status yet gets it below.
-            !(isPath && here == null) &&
+            (isOurs ||
+              (!isPath && live.workspaceId === workspaceId) ||
+              // Whoever made the type, one a person cleared is not filled in.
+              (link && here == null)) &&
+            // A field that is no path yet gets both below.
+            !(isPath && here == null && (!link || takesAll)) &&
             !absentStates.has(`${prop.slug}.${String(says)}`)
           ) {
             const word =
@@ -1785,7 +1815,8 @@ export async function reconcileWorkspaceFromDefinition(
               here == null ? "" : statePartValue(here),
               statePartValue(says)
             );
-            if (isPath) pathStart = { take, value: take ? says : here };
+            if (isPath)
+              pathStart = { take, value: take ? says : (here ?? null) };
             if (take && !dryRun)
               await propDefRepo.update(live.id, {
                 constraints: { ...(liveConstraints ?? {}), defaultValue: says },
@@ -2013,23 +2044,36 @@ export async function reconcileWorkspaceFromDefinition(
         },
         into
       );
-    const now =
-      accepted || isNew ? withRole : withRole.filter((p) => justAdded(p));
+    const existing = isNew ? [] : withRole.filter((p) => !justAdded(p));
+    const would = emptyTemplatePropertyRolesReport();
+    if (existing.length > 0) await giveRoles(existing, would, true);
+    /** Fields that have no role here, and get none by this pass. */
+    const without = new Set<string>();
+    for (const p of existing) {
+      const role = String(p.role);
+      const key = templateItemKey.role(profile.slug, p.slug);
+      const line = `${fieldName(profile.slug, p.slug)} is its ${humanizeToken(role).toLowerCase()}`;
+      const of = (list: ReadonlyArray<{ property: string }>) =>
+        list.some((r) => r.property === p.slug);
+      if (of(would.refused) || role === "status") continue;
+      if (!of(would.declared)) hold(key, of(would.kept) ? "" : role);
+      else if (takesAll) mayChange(line);
+      else if (!follow(key, line, "", role)) without.add(p.slug);
+    }
+    for (const p of withRole)
+      if (isNew || justAdded(p))
+        report.items.added[templateItemKey.role(profile.slug, p.slug)] = String(
+          p.role
+        );
+    const now = (
+      accepted || isNew ? withRole : withRole.filter((p) => justAdded(p))
+    ).filter((p) => !without.has(p.slug));
     if (!dryRun && now.length > 0)
       await giveRoles(
         now,
         (report.properties.roles ??= emptyTemplatePropertyRolesReport()),
         false
       );
-    const existing = withRole.filter((p) => !justAdded(p));
-    if ((dryRun || !accepted) && !isNew && existing.length > 0) {
-      const would = emptyTemplatePropertyRolesReport();
-      await giveRoles(existing, would, true);
-      for (const { property, role } of would.declared)
-        mayChange(
-          `${fieldName(profile.slug, property)} is its ${humanizeToken(role).toLowerCase()}`
-        );
-    }
   }
 
   // A start completes the fields it just added, and no other.

@@ -1192,6 +1192,147 @@ describe("a pod start asks first", () => {
     });
   });
 
+  describe("a value the person cleared", () => {
+    /** 0: the template says nothing yet. */
+    const def = (kind: string, v: 0 | 1 | 2) => {
+      const of = <T>(one: T, two: T) => (v === 1 ? one : two);
+      const pick = (key: string) =>
+        v === 0 ? {} : { constraints: { defaultValue: key } };
+      return {
+        profiles: [
+          {
+            slug: kind,
+            displayName: "Story",
+            ...(v === 0
+              ? {}
+              : {
+                  description: of("Old words", "New words"),
+                  uiHints: {
+                    presentation: { density: of("compact", "full") },
+                  },
+                }),
+            properties: [
+              {
+                ...field("code"),
+                ...(v === 0 ? {} : { role: of("reference", "identifier") }),
+              },
+              {
+                ...field("size"),
+                enumValues: ["s", "l"],
+                ...pick(of("s", "l")),
+              },
+              { ...field("status"), enumValues: ["draft", "active"] },
+            ],
+            lifecycle: {
+              property: "status",
+              ...(v === 0 ? {} : { initialStatus: of("active", "draft") }),
+              options: [
+                { key: "draft", category: "open" },
+                { key: "active", category: "active" },
+              ],
+            },
+          },
+        ],
+      };
+    };
+    const link = (slug: string, column: string) => ({
+      clear: `update profile_properties l set ${column} = null from property_defs d join profiles p on p.id = d.profile_id
+              where l.property_def_id = d.id and p.slug = $1 and d.slug = '${slug}'`,
+      read: `select l.${column}::text as v from profile_properties l join property_defs d on d.id = l.property_def_id
+             join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = '${slug}'`,
+    });
+    /** Every value an update fills in when the space has none. */
+    const VALUES = {
+      "a type's description": {
+        key: (kind: string) => key.about(kind),
+        clear: `update profiles set ui_hints = ui_hints - 'description' where slug = $1`,
+        read: `select ui_hints->>'description' as v from profiles where slug = $1`,
+        next: "New words",
+      },
+      "a type's look": {
+        key: (kind: string) => key.look(kind),
+        clear: `update profiles set ui_hints = ui_hints - 'presentation' where slug = $1`,
+        read: `select ui_hints->'presentation'->>'density' as v from profiles where slug = $1`,
+        next: "full",
+      },
+      "a field's starting value": {
+        key: (kind: string) => key.starts(kind, "size"),
+        clear: `update property_defs d set constraints = d.constraints - 'defaultValue' from profiles p
+                where p.id = d.profile_id and p.slug = $1 and d.slug = 'size'`,
+        read: `select d.constraints->>'defaultValue' as v from property_defs d join profiles p on p.id = d.profile_id
+               where p.slug = $1 and d.slug = 'size'`,
+        next: "l",
+      },
+      "a path's first status": {
+        key: (kind: string) => key.starts(kind, "status"),
+        ...link("status", "default_value"),
+        next: '"draft"',
+      },
+      "a field's role": {
+        key: (kind: string) => key.role(kind, "code"),
+        ...link("code", "semantic_role"),
+        next: "identifier",
+      },
+    };
+    const names = Object.keys(VALUES) as Array<keyof typeof VALUES>;
+    let k = 0;
+
+    it.each(
+      names.flatMap((what) =>
+        (["proven", "no record", "no record, then a start"] as const).map(
+          (when) => [what, when] as const
+        )
+      )
+    )("%s stays cleared, and is asked about (%s)", async (what, when) => {
+      const { clear, read, next, key: keyOf } = VALUES[what];
+      const kind = `cleared-${++k}`;
+      const value = async () => (await q<{ v: string }>(read, [kind]))[0]!.v;
+      const id = await space();
+      await pass(id, def(kind, 1), { accepted: "install" });
+      expect(await value()).toBeTruthy();
+      await q(clear, [kind]);
+      if (when !== "proven")
+        await q(
+          `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+          [id]
+        );
+      if (when === "no record, then a start") await pass(id, def(kind, 1));
+
+      const report = await pass(id, def(kind, 2), { accepted: "update" });
+      expect(await value()).toBeNull();
+      expect(report.items.left[keyOf(kind)]?.why).toBe(
+        when === "proven" ? "removed" : "unsure"
+      );
+      // Said once, as a question: never also as something the yes changes.
+      const { label } = report.items.left[keyOf(kind)]!;
+      expect(report.alsoChanged).not.toContain(label);
+
+      await answerTemplateItems(h.db, {
+        workspaceId: id,
+        packageSlug: "tpl",
+        left: report.items.left,
+        ticked: (one) => one === keyOf(kind),
+      });
+      await pass(id, def(kind, 2), { accepted: "update" });
+      expect(await value()).toBe(next);
+    });
+
+    it("one the template starts to say arrives with no question, also after a start", async () => {
+      const id = await space();
+      await pass(id, def("cleared-none", 0), { accepted: "install" });
+      await pass(id, def("cleared-none", 2));
+      const report = await pass(id, def("cleared-none", 2), {
+        accepted: "update",
+      });
+      expect(report.items.left).toEqual({});
+      for (const what of names)
+        expect(
+          (await q<{ v: string }>(VALUES[what].read, ["cleared-none"]))[0]!.v,
+          what
+        ).toBe(VALUES[what].next);
+    });
+  });
+
   describe("what the space and the template both say", () => {
     const def = (
       kind: string,
