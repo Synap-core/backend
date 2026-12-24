@@ -2755,12 +2755,7 @@ describe("an item that waits in a space the reader is not in", () => {
       } as never)
     );
     await syncSpaceUpdateNotices();
-    noNames(
-      await q(
-        `select title, body, data from notifications where user_id <> $1`,
-        [CAT]
-      )
-    );
+    noNames(await q(`select * from notifications where user_id <> $1`, [CAT]));
   });
   it("one who is in both spaces reads the names; what is saved on the space holds none", async () => {
     await seat(ANN);
@@ -2834,6 +2829,18 @@ describe("an item that waits in a space the reader is not in", () => {
         installedVersion: "h-1",
         targetVersion: "h-2",
         changes: {
+          kindsAdded: [],
+          fieldsAdded: [],
+          fieldsLeft: [],
+          viewsAdded: [],
+          linksAdded: [],
+          documentsAdded: [],
+          automationsAdded: [],
+          automationsReplaced: [],
+          capabilitiesRemoved: [],
+          playbooksAdded: [],
+          playbooksUpdated: [],
+          playbooksKept: [],
           itemsMoved: [
             { what: "playbook", name: "Our own plan", from: "Quiet room" },
             {
