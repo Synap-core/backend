@@ -284,9 +284,12 @@ const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
  */
 const OWN_SPACE_UPDATE = /^\/workspaces\/[^/]+\/updates\/[^/]+$/;
 
+export function isOwnSpaceUpdatePath(path: string): boolean {
+  return OWN_SPACE_UPDATE.test(path);
+}
+
 export function isMemberConsolePath(path: string): boolean {
-  if (MEMBER_CONSOLE_PATHS.has(path) || OWN_SPACE_UPDATE.test(path))
-    return true;
+  if (MEMBER_CONSOLE_PATHS.has(path) || isOwnSpaceUpdatePath(path)) return true;
   return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
     if (!path.startsWith(`${parent}/`)) return false;
     const rest = path.slice(parent.length + 1);

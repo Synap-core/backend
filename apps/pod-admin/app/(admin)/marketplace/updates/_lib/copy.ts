@@ -197,6 +197,12 @@ export const en = {
   "stop.done": "Updates stopped. {name} is fully yours now.",
   "stop.failed": "Couldn’t stop updates. Nothing changed.",
   "apply.failed": "The update didn’t apply. Nothing was written.",
+  "mark.partly": "Your part is done",
+  "after.package.partly":
+    "The update stays open until a pod admin takes what is listed for them.",
+  "receipt.partly": "Your part is updated in {name}.",
+  "receipt.partly.detail":
+    "{n, plural, one {One change waits} other {# changes wait}} for a pod admin, so the update stays open. Your edits were kept.",
   "receipt.applied": "Updated. {name} follows the catalog’s version {version}.",
   "receipt.changed": "Changed: {fields}. What it replaced is kept for 30 days.",
   "receipt.nothing": "Your choice is recorded; nothing on the pod changed.",
@@ -440,6 +446,12 @@ export const fr: Catalog<typeof en> = {
   "stop.done": "Mises à jour arrêtées. {name} est entièrement à vous.",
   "stop.failed": "Impossible d’arrêter les mises à jour. Rien n’a changé.",
   "apply.failed": "La mise à jour ne s’est pas appliquée. Rien n’a été écrit.",
+  "mark.partly": "Votre part est faite",
+  "after.package.partly":
+    "La mise à jour reste ouverte jusqu’à ce qu’un administrateur du pod prenne ce qui lui revient.",
+  "receipt.partly": "Votre part est à jour dans {name}.",
+  "receipt.partly.detail":
+    "{n, plural, one {Un changement attend} other {# changements attendent}} un administrateur du pod : la mise à jour reste donc ouverte. Vos modifications sont conservées.",
   "receipt.applied":
     "Mis à jour. {name} suit la version {version} du catalogue.",
   "receipt.changed":

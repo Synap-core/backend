@@ -351,7 +351,8 @@ describe("the owner of a space accepts its update", () => {
     ]);
     const done = await accept();
     expect(done).toMatchObject({ status: "applied" });
-    expect((done as { warning?: string }).warning).toContain("pod admin");
+    // The page they accepted lists what waits: no second telling of it.
+    expect(done).not.toHaveProperty("warning");
     expect(await mine()).toEqual({
       fields: ["budget"],
       kinds: ["sponsor"],

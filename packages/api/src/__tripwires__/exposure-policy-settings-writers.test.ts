@@ -103,6 +103,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "settings || {corsAllowedOrigins}",
   },
+  "packages/api/src/services/package-updates/space-update-notices.ts": {
+    sites: 1,
+    why: "jsonb_set on the fixed `updateNotices` key",
+  },
   "packages/api/src/routers/workspaces/mcp-servers.ts": {
     sites: 1,
     why: "settings || {mcpServers}",

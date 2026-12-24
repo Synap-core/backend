@@ -913,6 +913,10 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
   "system.capability_update_available": { door: "capabilities:updates" },
+  "space.update_waiting": {
+    status:
+      "A heads-up, nothing is blocked. Its own link opens the update: a pod admin's list, or the page of the owner's space.",
+  },
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
     status: "An invite is its own `space-invite` row, read from the table.",

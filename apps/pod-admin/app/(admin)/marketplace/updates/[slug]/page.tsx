@@ -115,7 +115,7 @@ function useCrumbs(last?: string) {
   const { space, backHref } = useSpace();
   return [
     space
-      ? { label: navLabel("workspaces"), href: navHref("workspaces") }
+      ? { label: navLabel("spaces"), href: navHref("spaces") }
       : { label: navLabel("marketplace"), href: navHref("marketplace") },
     {
       label: space ? t("review.trail.space") : t("review.trail"),
@@ -283,11 +283,16 @@ function ReviewUpdate({
   }
 
   const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
+  // What waits for a pod admin keeps the update open after the owner's yes.
+  const partly = (plan.forAdmin?.length ?? 0) > 0;
   const header = {
     kind: plan.kind,
     noun: (
       <span className="flex flex-wrap items-center gap-2">
-        {outcome.kind === "receipt" && outcome.result.status === "applied" ? (
+        {outcome.kind === "receipt" && partly ? (
+          <UpdateMark mark={groupMark("approval")} label={t("mark.partly")} />
+        ) : outcome.kind === "receipt" &&
+          outcome.result.status === "applied" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
         ) : (
           <UpdateMark mark={groupMark(group)} label={markLabel} />
@@ -624,7 +629,9 @@ function ReviewUpdate({
                   edits: editsOf(plan),
                 })}
               </li>
-              <li>{t("after.package.stamp")}</li>
+              <li>
+                {t(partly ? "after.package.partly" : "after.package.stamp")}
+              </li>
               {/* A renderer bundle keeps the version it replaces on the pod. */}
               <li>
                 {plan.kind === "renderer-bundle"
@@ -1079,17 +1086,29 @@ function Receipt({
     const changed = [
       ...new Set((r?.changes ?? []).map((c) => packageFieldLabel(c.field))),
     ];
-    headline = t("receipt.applied", {
-      name: plan.name,
-      version: r?.toVersion ?? plan.latestVersion ?? "",
-    });
-    detail = isWholePackage(plan)
-      ? [t("receipt.package", { edits: editsOf(plan) }), outcome.result.warning]
-          .filter(Boolean)
-          .join(" ")
-      : outcome.changedNothing || changed.length === 0
-        ? t("receipt.nothing")
-        : t("receipt.changed", { fields: changed.join(", ") });
+    const waiting = plan.forAdmin?.length ?? 0;
+    headline =
+      waiting > 0
+        ? t("receipt.partly", { name: plan.name })
+        : t("receipt.applied", {
+            name: plan.name,
+            version: r?.toVersion ?? plan.latestVersion ?? "",
+          });
+    detail =
+      waiting > 0
+        ? [t("receipt.partly.detail", { n: waiting }), outcome.result.warning]
+            .filter(Boolean)
+            .join(" ")
+        : isWholePackage(plan)
+          ? [
+              t("receipt.package", { edits: editsOf(plan) }),
+              outcome.result.warning,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : outcome.changedNothing || changed.length === 0
+            ? t("receipt.nothing")
+            : t("receipt.changed", { fields: changed.join(", ") });
     undoable = r && changed.length > 0 ? r.id : null;
   }
 

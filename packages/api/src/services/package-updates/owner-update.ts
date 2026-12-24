@@ -142,6 +142,9 @@ export async function applyOwnSpaceUpdate(
       withinSpace: { workspaceId, held },
     }
   );
+  const waits = held.length > 0 || !!reply.reconciled?.heldForAdmin?.length;
+  const ownPartFailed =
+    !!reply.layers || !!reply.reconciled?.properties.lifecycles?.refused.length;
   const { syncSpaceUpdateNotices, settleOwnerNotice } =
     await import("./space-update-notices.js");
   await settleOwnerNotice(userId, workspaceId);
@@ -149,6 +152,10 @@ export async function applyOwnSpaceUpdate(
   return {
     status: "applied",
     receipt: null,
-    ...(reply.warning ? { warning: reply.warning } : {}),
+    // What waits for a pod admin was on the page they accepted (`forAdmin`):
+    // a warning says only what of their own part did not land.
+    ...(reply.warning && (!waits || ownPartFailed)
+      ? { warning: reply.warning }
+      : {}),
   };
 }
