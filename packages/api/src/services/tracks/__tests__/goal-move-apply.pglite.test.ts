@@ -120,6 +120,8 @@ import { enrichProposalsForDisplay } from "../../../routers/proposals/display.js
 import { mergeProposalRevision } from "../../proposals/proposals-service.js";
 import { enableWorker } from "../../playbooks/workers.js";
 import { eventVisibleWhere } from "../../../access/event-visibility.js";
+import { AccessContext } from "../../../access/index.js";
+import { resolveAvailableTriggerEvents } from "../../../routers/automations.js";
 import { projectsRouter } from "../../../routers/projects.js";
 import { tracksRouter } from "../../../routers/tracks.js";
 import {
@@ -618,6 +620,12 @@ describe("the move", () => {
     });
     expect(replayed.map((e) => e.id)).toContain(seen);
     expect(replayed.map((e) => e.id)).not.toContain(kept!.id);
+    // Nor is it offered as a trigger, though the fact beside it is.
+    const offered = (
+      await resolveAvailableTriggerEvents(AccessContext.from({ userId: U }), {})
+    ).filter((e) => e.source === "observed" || e.observedCount);
+    expect(offered.map((e) => e.pattern)).toContain("track.update.completed");
+    expect(offered.map((e) => e.pattern)).not.toContain("track.move.recorded");
     expect(await log.findById(kept!.id)).toBeNull();
     expect(await log.findById(seen)).not.toBeNull();
   });

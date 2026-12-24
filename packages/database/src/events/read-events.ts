@@ -40,7 +40,7 @@
  * retention. Neither holds today.
  */
 
-import { and, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, gte, inArray, lt, notInArray, sql, type SQL } from "drizzle-orm";
 import {
   subjectTypesOfStreams,
   type EventStream,
@@ -127,6 +127,10 @@ export function eventsReadWhere(read: EventsRead): SQL {
   }
   const parts: SQL[] = [gte(events.timestamp, since)];
   if (until) parts.push(lt(events.timestamp, until));
+  // A record with a reader of its own is read only by naming its type.
+  if (!read.types) {
+    parts.push(notInArray(events.type, [...OWN_READER_EVENT_TYPES]));
+  }
   if (read.types) {
     // An empty list selects nothing, never everything.
     parts.push(
