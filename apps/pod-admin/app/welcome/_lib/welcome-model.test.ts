@@ -12,7 +12,7 @@ import {
   type AccountsFact,
   type WelcomeStepId,
 } from "./welcome-model";
-import type { AccountsRead } from "../../accounts/_lib/accounts-model";
+import type { AccountsRead } from "./accounts-model";
 
 const gmailTool = {
   id: "t1",

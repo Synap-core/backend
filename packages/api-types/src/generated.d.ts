@@ -2078,6 +2078,11 @@ export type NeedsYouAction = {
 	door: NeedsYouDoor;
 	kind: "door";
 	label: string;
+	/**
+	 * What the PRIMARY door opens when the row's `target` is not it (an
+	 * access request's id on a session's row). Mirrors `SessionBlock.fix.ref`.
+	 */
+	ref?: string;
 	secondary?: NeedsYouDoor[];
 };
 declare const NEEDS_YOU_PRIORITIES: readonly [
@@ -44145,6 +44150,7 @@ export interface PermissionSessionSignalInput {
 		blockFix?: {
 			door: NeedsYouDoor;
 			label: string;
+			ref?: string;
 		};
 		/** The plain sentence of its newest open block (`blockLine`). */
 		blockWhy?: string;
@@ -44559,6 +44565,8 @@ export interface MarketConnectWay {
 	kind: "provider" | "vault";
 	/** kind provider: the broker's provider key (`github`). */
 	provider: string | null;
+	/** Set when it connects through the person's verified GitHub (`code-host://`), not the broker. */
+	codeHost?: true;
 	/** Who acts once connected: the service's bot (an App) or the person. */
 	acts: ToolAuthMethodActs | null;
 	/** What it adds beyond the actions (e.g. `events`). */
@@ -71271,7 +71279,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 		connectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
-			input: void;
+			input: {
+				returnTo?: string | undefined;
+			} | undefined;
 			meta: object;
 			output: {
 				authorizeUrl: string;
