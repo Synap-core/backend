@@ -28,6 +28,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     owed: [] as Array<Record<string, unknown>>,
+    /** Every stored file a door deleted. */
+    removed: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -81,7 +83,9 @@ vi.mock("@synap/events", async (importOriginal) => ({
   },
   dispatchOwed: async () => 0,
 }));
-vi.mock("@synap/storage", () => ({ storage: {} }));
+vi.mock("@synap/storage", () => ({
+  storage: { delete: async (key: string) => void h.removed.push(key) },
+}));
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
@@ -97,6 +101,7 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import { deleteDocumentAndBlobs } from "../../utils/delete-document-and-blobs.js";
 import {
   DocumentDeleteRefusedError,
   applyDocumentDelete,
@@ -286,6 +291,47 @@ describe("requestDocumentDelete: each refusal is named and files nothing", () =>
         documentId: id,
       })
     ).rejects.toMatchObject({ code: "library_item" });
+  });
+});
+
+describe("a board's file and the copies kept beside it", () => {
+  const KEY = "users/u/whiteboards/b.json";
+  async function seedBoard(withView: boolean): Promise<string> {
+    const id = await seedDocument("Board");
+    await q(
+      `update documents set type = 'whiteboard', storage_key = $2 where id = $1`,
+      [id, KEY]
+    );
+    if (withView)
+      await q(
+        `insert into views (id, user_id, name, type, document_id) values ($1, $2, 'Board', 'whiteboard', $3)`,
+        [randomUUID(), OWNER, id]
+      );
+    h.removed = [];
+    return id;
+  }
+
+  it("a live board does not go to the trash: nothing is removed", async () => {
+    const id = await seedBoard(true);
+    await expect(
+      applyDocumentDelete({ documentId: id, userId: OWNER })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await deletedAtOf(id)).toBeNull();
+    expect(h.removed).toEqual([]);
+  });
+
+  it("in the trash, from where it can come back: every file stays", async () => {
+    const id = await seedBoard(false);
+    await applyDocumentDelete({ documentId: id, userId: OWNER });
+    expect(await deletedAtOf(id)).not.toBeNull();
+    expect(h.removed).toEqual([]);
+  });
+
+  it("deleted for good: the board and its copies go together", async () => {
+    const id = await seedBoard(false);
+    await deleteDocumentAndBlobs(id);
+    expect(await q(`select id from documents where id = $1`, [id])).toEqual([]);
+    expect(h.removed.sort()).toEqual([KEY, `${KEY}.bak`, `${KEY}.original`]);
   });
 });
 
