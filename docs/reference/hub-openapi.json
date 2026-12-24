@@ -50889,7 +50889,7 @@
                         },
                         "blockerKey": {
                           "type": "string",
-                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                          "pattern": "^[a-z][a-z0-9_]{0,63}(?:\\.(?:\\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$"
                         },
                         "clearedBy": {
                           "anyOf": [
@@ -53643,7 +53643,7 @@
                         },
                         "blockerKey": {
                           "type": "string",
-                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                          "pattern": "^[a-z][a-z0-9_]{0,63}(?:\\.(?:\\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$"
                         },
                         "clearedBy": {
                           "anyOf": [
@@ -55849,7 +55849,7 @@
                         },
                         "blockerKey": {
                           "type": "string",
-                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                          "pattern": "^[a-z][a-z0-9_]{0,63}(?:\\.(?:\\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$"
                         },
                         "clearedBy": {
                           "anyOf": [
@@ -58603,7 +58603,7 @@
                         },
                         "blockerKey": {
                           "type": "string",
-                          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                          "pattern": "^[a-z][a-z0-9_]{0,63}(?:\\.(?:\\*|[a-z0-9][a-z0-9_-]{0,63})){0,2}$"
                         },
                         "clearedBy": {
                           "anyOf": [

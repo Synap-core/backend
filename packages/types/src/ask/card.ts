@@ -684,7 +684,7 @@ export function askClosedRoomLine(
   );
 }
 
-/** Its room's line when the person ALLOWED the permission it waited on. */
+/** Its room's line when the permission it waited on was allowed, by anyone. */
 export function askAllowedRoomLine(
   question: string,
   permission: string,

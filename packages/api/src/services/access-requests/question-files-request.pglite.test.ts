@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  /** What each session's room was told. */
+  lines: [] as { sessionId: string; line: string }[],
   /** The agent-limit governance check's answer (granted by default). */
   limitVerdict: "granted" as "granted" | "propose" | "deny",
 }));
@@ -46,6 +48,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+vi.mock("../playbooks/stage-child.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  roomLine: async (s: { id: string }, line: string) => {
+    h.lines.push({ sessionId: s.id, line });
+    return null;
+  },
+}));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: async () => null }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -88,16 +97,30 @@ import {
   runWithNamedSession,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
+import { askAllowedRoomLine } from "@synap-core/types/ask";
 import { accessRouter } from "../../routers/access.js";
 import { noteAccessRefusal, resetRefusalWindow } from "./refusals.js";
 import { readFileAskContext } from "../focus-sessions/file-ask-context.js";
 import {
   accessRequestFoldedInto,
   fileAskList,
+  mergedIntoAccessRequestBeforeFiling,
+  mergedIntoAccessRequestMessage,
 } from "../focus-sessions/file-ask-list.js";
 import { projectOwedSlots } from "../focus-sessions/owed-outputs.js";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
 import { oweSlotsAsked } from "../focus-sessions/slot-asked-event.js";
+import {
+  addOutputWireSchema,
+  expectedOutputWireSchema,
+  slotBlockerKeyWireSchema,
+} from "../focus-sessions/update-session.js";
+import {
+  mergeOutcomesForStart,
+  outcomeDeclarationsSchema,
+} from "../focus-sessions/outcome-declarations.js";
+import { FENCED_RAW_VERB_PERMISSIONS } from "../../access/grant-door-fence.js";
+import { grantVocabulary } from "../key-request-permissions.js";
 
 const OWNER = "owner-p3";
 
@@ -308,6 +331,75 @@ describe("a permission question files its own request (step 1)", () => {
     expect(owedCards(after)).toEqual([]);
   });
 
+  it("through the wire: every slot door takes a permission name, and the parsed outcome files its request", async () => {
+    const w = await world();
+    const wire = JSON.parse(JSON.stringify(permissionQuestion()));
+    expect(expectedOutputWireSchema.parse(wire).blockerKey).toBe("health.read");
+    expect(addOutputWireSchema.parse(wire).blockerKey).toBe("health.read");
+    const { expectedOutputs } = mergeOutcomesForStart({
+      outcomes: outcomeDeclarationsSchema.parse([wire]),
+    });
+    const ctx = await read(w.agentKey, await sessionWith([]), expectedOutputs!);
+    const [open] = await openRequests(w.agentKey);
+    expect(open?.permissions).toEqual(["health.read"]);
+    expect(ctx.openAccessRequestId).toBe(open!.id);
+  });
+
+  it("the wire takes every permission the pod grants, and no malformed name", () => {
+    const names = [
+      ...Object.values(FENCED_RAW_VERB_PERMISSIONS),
+      ...[...grantVocabulary()].flatMap(([subject, verbs]) =>
+        ["read", ...verbs].map((verb) => `${subject}.${verb}`)
+      ),
+      "entity.*.update",
+      "entity.public-contract.read",
+      "not_connected",
+    ];
+    expect(
+      names.filter((n) => !slotBlockerKeyWireSchema.safeParse(n).success)
+    ).toEqual([]);
+    for (const bad of ["*", "health.", "Health.read", "a.b.c.d", "no token"])
+      expect(slotBlockerKeyWireSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("an ordinary blocker name, a bare subject or a typo is no permission: nothing filed, the question stays the person's card", async () => {
+    const w = await world();
+    const session = await sessionWith([]);
+    for (const blockerKey of [
+      "no_token",
+      "not_connected",
+      "entity",
+      "health",
+      "entity.note",
+      "entitty.read",
+    ]) {
+      const q = permissionQuestion({ blockerKey });
+      const ctx = await read(w.agentKey, session, [q]);
+      expect(ctx.openAccessRequestId, blockerKey).toBeUndefined();
+      expect(
+        owedCards(
+          fileAskList([], [q], { door: "output_mutations", context: ctx })
+        )
+      ).toHaveLength(1);
+    }
+    expect(await openRequests(w.agentKey)).toEqual([]);
+  });
+
+  it("the agent's reply is true when the question filed the request: no refusal, no promised re-run", async () => {
+    const w = await world();
+    const q = permissionQuestion();
+    const ctx = await read(w.agentKey, await sessionWith([]), [q]);
+    const [merged] = mergedIntoAccessRequestBeforeFiling(
+      [],
+      fileAskList([], [q], { door: "output_mutations", context: ctx })
+    );
+    const said = mergedIntoAccessRequestMessage(merged!);
+    expect(said).toContain(ctx.openAccessRequestId);
+    expect(said).not.toContain("session was refused");
+    expect(said).not.toContain("If this is an automation's run");
+    expect(said).toContain("Only an automation whose run was refused");
+  });
+
   it("a second question for the same key joins that request, never a second one", async () => {
     const w = await world();
     const first = await read(w.agentKey, await sessionWith([]), [
@@ -457,13 +549,17 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
   const holdsHealth = (w: { macKey: string; mac: string }) =>
     grant(w.macKey, w.mac, ["entity.read", "entity.create", "health.read"]);
 
-  const allow = (id: string, levels?: Record<string, string>) =>
+  const allow = (
+    id: string,
+    levels?: Record<string, string>,
+    by: string = OWNER
+  ) =>
     accessRouter
       .createCaller({
         db: h.db,
         authenticated: true,
-        userId: OWNER,
-        session: { identity: { id: OWNER } },
+        userId: by,
+        session: { identity: { id: by } },
       } as never)
       .requests.allow({ id, ...(levels ? { levels: levels as never } : {}) });
 
@@ -570,6 +666,57 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
       slots.find((x) => x.label === notGot.label)?.retiredAt
     ).toBeUndefined();
     expect((await slotsOf(unnamed))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("an unnamed question stays when its refusal was seen again in a later session", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, ["agent.read"]);
+    const s = await sessionWith([
+      permissionQuestion({ blockerKey: undefined }),
+    ]);
+    await refuse(w.agentKey, s, ["document.update"]);
+    await refuse(w.agentKey, s, ["agent.read"]);
+    // The same refusal elsewhere: its row now names that session, not `s`.
+    resetRefusalWindow();
+    await refuse(w.agentKey, await sessionWith([]), ["document.update"]);
+    const [open] = await openRequests(w.agentKey);
+
+    await allow(open!.id, { agents: "see" });
+
+    expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("an admin allows a member's agent: the member's room never says they allowed it", async () => {
+    const ADMIN = "admin-p3";
+    await addUser(ADMIN);
+    h.admins.add(ADMIN);
+    h.admins.delete(OWNER);
+    try {
+      const w = await world();
+      await holdsHealth(w);
+      const q = permissionQuestion();
+      const s = await sessionWith([q]);
+      await h.client!.query(
+        `update focus_sessions set channel_id = $2 where id = $1`,
+        [s, randomUUID()]
+      );
+      await askedBy(w.agent, s, q.label, w.agentKey);
+      await read(w.agentKey, await sessionWith([]), [q]);
+      const [open] = await openRequests(w.agentKey);
+
+      await allow(open!.id, undefined, ADMIN);
+
+      expect((await slotsOf(s))[0]).toMatchObject({
+        retiredReason: "resolved",
+      });
+      const told = h.lines.filter((l) => l.sessionId === s);
+      expect(told.map((l) => l.line).join()).toContain(q.label);
+      for (const { line } of told) expect(line).not.toMatch(/\byou\b/i);
+      const fr = askAllowedRoomLine(q.label, "x", { locale: "fr" });
+      expect(fr).not.toMatch(/\bvous\b/i);
+    } finally {
+      h.admins.add(OWNER);
+    }
   });
 
   it("the same agent's other key: its question stays, and so does one whose key is not on file", async () => {

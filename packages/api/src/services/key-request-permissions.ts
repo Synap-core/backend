@@ -45,6 +45,7 @@ import {
   type GrantDraft,
   type KeyCeiling,
 } from "@synap-core/types/grants";
+import { FENCED_RAW_VERB_PERMISSIONS } from "../access/grant-door-fence.js";
 import { GRANT_READ_SPECS } from "../access/grant-read.js";
 
 /**
@@ -140,6 +141,19 @@ export function requestedPermissionProblems(
       `A key holds at most ${MAX_GRANT_PERMISSIONS} permissions; this asks for ${count}.`
     );
   return problems;
+}
+
+/**
+ * Is this ONE name a permission the pod grants, naming its action? One a door
+ * checks by name (`health.read`, `market.install`), or a known subject with
+ * an action it takes. A bare subject (`entity`) or an ordinary slug
+ * (`no_token`) parses in the grammar and is none.
+ */
+export function isGrantablePermission(name: string): boolean {
+  if (Object.values(FENCED_RAW_VERB_PERMISSIONS).includes(name)) return true;
+  if (requestedPermissionProblems([name]).length > 0) return false;
+  const segs = parsePermission(name);
+  return segs.length === (isQualifiedGrantSubject(segs[0]!) ? 3 : 2);
 }
 
 /**

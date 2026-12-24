@@ -50,6 +50,7 @@ import { isOwedByYouIn } from "@synap-core/types/units";
 import { accessGapOf, fileAccessRequest, loadKeyGates } from "./refusals.js";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../focus-sessions/lifecycle-events.js";
 import { closeAsk, ownerWords } from "../focus-sessions/close-ask.js";
+import { isGrantablePermission } from "../key-request-permissions.js";
 
 const logger = createLogger({ module: "permission-question" });
 
@@ -77,12 +78,13 @@ const isPermissionQuestion = (slot: ExpectedOutput): boolean =>
 /**
  * The permission a question names in its STRUCTURED field (`blockerKey`, in
  * the grant grammar), in the canonical spelling every request stores
- * (`entity.update` is `entity.*.update`), or null. Never guessed from `why`,
- * the label or the ask. Pure.
+ * (`entity.update` is `entity.*.update`), or null: an ordinary blocker name
+ * (`no_token`) is no permission, though the grammar parses it. Never guessed
+ * from `why`, the label or the ask. Pure.
  */
 export function permissionNamedBy(slot: ExpectedOutput): string | null {
   const key = typeof slot.blockerKey === "string" ? slot.blockerKey.trim() : "";
-  if (!key) return null;
+  if (!key || !isGrantablePermission(key)) return null;
   const valid = normalizeRequestPermissions([key]);
   return valid.length === 1 ? valid[0]! : null;
 }
@@ -169,7 +171,9 @@ interface WaitingQuestion {
  *    another key) or was refused it in this session;
  *  - one that names none: only in a session this key was refused in
  *    (`access_refusals.last_session_id`), once the key holds everything it
- *    was refused there. Nothing else says what it asked, so it stays.
+ *    was refused since that session began, wherever: a refusal keeps only its
+ *    LAST session, so one made here may be filed under a later one. Nothing
+ *    else says what it asked, so it stays.
  *
  * Granted = the request asked it and the key holds it now. Each closes
  * through the one slot door with a receipt (`resolvedBy.ref`
@@ -251,6 +255,7 @@ export async function closeQuestionsAllowedBy(
       .select({
         sessionId: accessRefusals.lastSessionId,
         permissions: accessRefusals.permissions,
+        lastSeenAt: accessRefusals.lastSeenAt,
       })
       .from(accessRefusals)
       .where(eq(accessRefusals.apiKeyId, req.apiKeyId))
@@ -271,6 +276,7 @@ export async function closeQuestionsAllowedBy(
         id: focusSessions.id,
         userId: focusSessions.userId,
         channelId: focusSessions.channelId,
+        createdAt: focusSessions.createdAt,
         outputs: focusSessions.expectedOutputs,
       })
       .from(focusSessions)
@@ -282,6 +288,9 @@ export async function closeQuestionsAllowedBy(
       const outputs = Array.isArray(s.outputs)
         ? (s.outputs as ExpectedOutput[])
         : [];
+      const holdsAllRefusedSince = refused.every(
+        (r) => r.lastSeenAt < s.createdAt || r.permissions.every(holdsNow)
+      );
       for (const slot of outputs) {
         if (!slot || !isPermissionQuestion(slot) || offersRealChoices(slot))
           continue;
@@ -302,7 +311,7 @@ export async function closeQuestionsAllowedBy(
           ? granted(named)
             ? named
             : undefined
-          : refusedHere.every(holdsNow)
+          : holdsAllRefusedSince
             ? refusedHere.find(granted)
             : undefined;
         if (!permission) continue;
