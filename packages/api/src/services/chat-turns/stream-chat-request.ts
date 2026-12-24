@@ -47,6 +47,7 @@ import { createSseReplyCollector } from "./sse-reply-collector.js";
 import { ensurePersonalAgentUser } from "../../utils/personal-agent-user.js";
 import { synapAiGate } from "../synap-ai-ceiling.js";
 import { listEnabledModels } from "./enabled-models.js";
+import { createTurnTimer, type TurnTimer } from "./chat-turn-timing.js";
 import { resolveTurnPersonalityForDoor } from "../personalities/personalities.js";
 
 const logger = createLogger({ module: "external-chat" });
@@ -139,6 +140,26 @@ export async function handleChatStream<E extends Env>(
   c: Context<E>,
   opts: ChatStreamOptions
 ): Promise<Response> {
+  const timer = createTurnTimer({ appTurn: opts.appTurn ?? false });
+  let res: Response;
+  try {
+    res = await runChatStream(c, opts, timer);
+  } catch (err) {
+    timer.finish("threw", null);
+    throw err;
+  }
+  // A streamed turn writes its own line when the stream ends.
+  if (!timer.isStreaming()) {
+    timer.finish(res.status >= 400 ? "refused" : "replayed", res.status);
+  }
+  return res;
+}
+
+async function runChatStream<E extends Env>(
+  c: Context<E>,
+  opts: ChatStreamOptions,
+  timer: TurnTimer
+): Promise<Response> {
   const { userId, authorizeTarget, appTurn = false } = opts;
 
   // Parse + validate request body
@@ -167,11 +188,13 @@ export async function handleChatStream<E extends Env>(
   // The ONE resolver, shared with `/api/chat/stream`: an explicit channelId
   // must be an ACTIVE channel the caller can read (never resolved by id
   // alone), and a refusal is a 404 that does not reveal the channel exists.
-  const target = await resolveChatTarget(db, userId, {
-    workspaceId: input.workspaceId,
-    channelId: input.channelId,
-    newChannelId: input.newChannelId,
-  });
+  const target = await timer.step("target", () =>
+    resolveChatTarget(db, userId, {
+      workspaceId: input.workspaceId,
+      channelId: input.channelId,
+      newChannelId: input.newChannelId,
+    })
+  );
   if (!target.ok) {
     return c.json({ error: target.error }, target.status);
   }
@@ -188,9 +211,8 @@ export async function handleChatStream<E extends Env>(
   // An app's turn runs through the person's connected Synap AI (the grant they set once on its Your AI tab): not
   // connected (or paused) is refused BEFORE the turn starts, with the page where they connect it.
   if (appTurn) {
-    const gate = await synapAiGate(
-      userId,
-      process.env.PUBLIC_URL || new URL(c.req.url).origin
+    const gate = await timer.step("gate", () =>
+      synapAiGate(userId, process.env.PUBLIC_URL || new URL(c.req.url).origin)
     );
     if (!gate.open) return c.json(gate.body, gate.status);
   }
@@ -204,15 +226,17 @@ export async function handleChatStream<E extends Env>(
   const agentType = input.agentType ?? "meta";
   let turnOverrides: Awaited<ReturnType<typeof agentOverridesForTurn>>;
   if (!input.model) {
-    turnOverrides = await agentOverridesForTurn({
-      userId,
-      workspaceId: resolvedWorkspaceId,
-      agentType,
-    });
+    turnOverrides = await timer.step("overrides", () =>
+      agentOverridesForTurn({
+        userId,
+        workspaceId: resolvedWorkspaceId,
+        agentType,
+      })
+    );
   } else {
     let enabled: Awaited<ReturnType<typeof listEnabledModels>>;
     try {
-      enabled = await listEnabledModels();
+      enabled = await timer.step("model_check", () => listEnabledModels());
     } catch (err) {
       logger.error(
         { err: err instanceof Error ? err.message : String(err) },
@@ -229,11 +253,13 @@ export async function handleChatStream<E extends Env>(
         400
       );
     }
-    turnOverrides = await agentOverridesForTurn({
-      userId,
-      workspaceId: resolvedWorkspaceId,
-      agentType,
-    });
+    turnOverrides = await timer.step("overrides", () =>
+      agentOverridesForTurn({
+        userId,
+        workspaceId: resolvedWorkspaceId,
+        agentType,
+      })
+    );
     if (turnOverrides === undefined) {
       return c.json({ error: "Could not read this agent's settings" }, 503);
     }
@@ -242,18 +268,20 @@ export async function handleChatStream<E extends Env>(
   // The personality the turn wears (pick › channel › space › the default of
   // the person's Synap AI › none), read
   // BEFORE a turn is reserved: a refused pick leaves no turn row.
-  const personality = await resolveTurnPersonalityForDoor(
-    {
-      userId,
-      pick: input.personality,
-      channelId: resolvedChannelId,
-      workspaceId: resolvedWorkspaceId,
-    },
-    (err) =>
-      logger.error(
-        { err: err instanceof Error ? err.message : String(err) },
-        "Failed to read the turn's personality"
-      )
+  const personality = await timer.step("personality", () =>
+    resolveTurnPersonalityForDoor(
+      {
+        userId,
+        pick: input.personality,
+        channelId: resolvedChannelId,
+        workspaceId: resolvedWorkspaceId,
+      },
+      (err) =>
+        logger.error(
+          { err: err instanceof Error ? err.message : String(err) },
+          "Failed to read the turn's personality"
+        )
+    )
   );
   if (!personality.ok) {
     return c.json({ error: personality.error }, personality.status);
@@ -264,12 +292,14 @@ export async function handleChatStream<E extends Env>(
   if (target.create) {
     let made: boolean;
     try {
-      made = await createChatThread(db, {
-        id: resolvedChannelId,
-        userId,
-        workspaceId: resolvedWorkspaceId,
-        title: chatThreadTitle(input.query),
-      });
+      made = await timer.step("thread_create", () =>
+        createChatThread(db, {
+          id: resolvedChannelId,
+          userId,
+          workspaceId: resolvedWorkspaceId,
+          title: chatThreadTitle(input.query),
+        })
+      );
     } catch (err) {
       logger.error(
         { err: err instanceof Error ? err.message : String(err) },
@@ -289,14 +319,17 @@ export async function handleChatStream<E extends Env>(
   let durableTurn: Awaited<ReturnType<typeof beginExternalDurableTurn>>["turn"];
   let turnCreated: boolean;
   try {
-    const claimed = await beginExternalDurableTurn({
-      channelId: resolvedChannelId,
-      userId,
-      requestId,
-      content: input.query,
-      source: "external_chat",
-    });
+    const claimed = await timer.step("durable_turn", () =>
+      beginExternalDurableTurn({
+        channelId: resolvedChannelId,
+        userId,
+        requestId,
+        content: input.query,
+        source: "external_chat",
+      })
+    );
     durableTurn = claimed.turn;
+    timer.identify({ channelId: resolvedChannelId, turnId: durableTurn.id });
     turnCreated = claimed.created;
   } catch (err) {
     logger.error(
@@ -417,10 +450,12 @@ export async function handleChatStream<E extends Env>(
   let isUrl: string;
   let isApiKey: string;
   try {
-    const resolved = await resolveIntelligenceService({
-      userId,
-      workspaceId: resolvedWorkspaceId,
-    });
+    const resolved = await timer.step("resolve_is", () =>
+      resolveIntelligenceService({
+        userId,
+        workspaceId: resolvedWorkspaceId,
+      })
+    );
     isUrl = resolved.endpoint;
     isApiKey = resolved.serviceApiKey;
   } catch (err) {
@@ -449,7 +484,9 @@ export async function handleChatStream<E extends Env>(
   // the person.
   let actingAgentUserId: string;
   try {
-    actingAgentUserId = await ensurePersonalAgentUser(userId);
+    actingAgentUserId = await timer.step("agent_user", () =>
+      ensurePersonalAgentUser(userId)
+    );
   } catch (err) {
     logger.error(
       { err: err instanceof Error ? err.message : String(err) },
@@ -507,11 +544,13 @@ export async function handleChatStream<E extends Env>(
       channelId: resolvedChannelId,
       runId: durableTurn.id,
     };
-    delegationHeaders = await chatTurnDelegation({
-      appTurn,
-      agentUserId: actingAgentUserId,
-      turn,
-    });
+    delegationHeaders = await timer.step("delegation", () =>
+      chatTurnDelegation({
+        appTurn,
+        agentUserId: actingAgentUserId,
+        turn,
+      })
+    );
   } catch (err) {
     logger.error(
       { err: err instanceof Error ? err.message : String(err) },
@@ -531,7 +570,9 @@ export async function handleChatStream<E extends Env>(
 
   // ── Step 6: Proxy to IS and stream SSE back ──────────────────────────────
   let isResponse: Response;
+  timer.mark("prepared");
   try {
+    timer.mark("is_called");
     isResponse = await fetch(`${isUrl}/api/chat/stream`, {
       method: "POST",
       headers: {
@@ -617,13 +658,31 @@ export async function handleChatStream<E extends Env>(
   // person finds the answer when they come back.
   const turn = durableTurn;
   const reply = createSseReplyCollector();
+  timer.mark("is_responded");
+  timer.streaming();
+  const decoder = new TextDecoder();
+  let sawFirstEvent = false;
+  let sawFirstText = false;
   const body = wrapUpstreamStreamWithTurnLifecycle({
     upstream: isResponse.body,
     turnId: turn.id,
     leadingSseFrame,
     keepRunningWhenClientGoes: true,
-    onChunk: reply.feed,
-    beforeFinish: async () => {
+    onChunk: (chunk) => {
+      reply.feed(chunk);
+      if (sawFirstText) return;
+      if (!sawFirstEvent) {
+        sawFirstEvent = true;
+        timer.mark("first_event");
+      }
+      // The IS frames its answer text as `{"type":"content",...}`.
+      if (/"type"\s*:\s*"content"/.test(decoder.decode(chunk, { stream: true }))) {
+        sawFirstText = true;
+        timer.mark("first_token");
+      }
+    },
+    beforeFinish: async (outcome) => {
+      timer.finish(outcome, 200);
       const { text, completed } = reply.result();
       if (!text.trim()) return;
       await persistAssistantReply({
