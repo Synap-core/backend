@@ -27,8 +27,6 @@ export interface MarketConnectWay {
   kind: "provider" | "vault";
   /** kind provider: the broker's provider key (`github`). */
   provider: string | null;
-  /** Set when it connects through the person's verified GitHub (`code-host://`), not the broker. */
-  codeHost?: true;
   /** Who acts once connected: the service's bot (an App) or the person. */
   acts: ToolAuthMethodActs | null;
   /** What it adds beyond the actions (e.g. `events`). */
@@ -94,7 +92,6 @@ export function marketConnectWays(definition: unknown): MarketConnectWay[] {
               label: m.label,
               kind: m.kind,
               provider: m.provider ?? null,
-              ...(m.codeHost ? { codeHost: true as const } : {}),
               acts: m.acts,
               gives: m.gives,
               podWide: m.podWide,
@@ -113,7 +110,6 @@ export function marketConnectWays(definition: unknown): MarketConnectWay[] {
       label: null,
       kind: auth.kind,
       provider: auth.provider ?? null,
-      ...(auth.codeHost ? { codeHost: true as const } : {}),
       acts: null,
       gives: [],
       podWide: false,
@@ -151,15 +147,7 @@ export function marketConnectOf(
 
   const setup: MarketSetupNeed[] = [];
   const first = ways[0]!;
-  // GitHub (`code-host://`) connects through the Control Plane's verified
-  // code-host connection, not the broker: the broker not offering it, or
-  // being absent, is no setup need (finding 63c42dc7).
-  if (
-    connected === false &&
-    first.kind === "provider" &&
-    first.provider &&
-    !first.codeHost
-  ) {
+  if (connected === false && first.kind === "provider" && first.provider) {
     if (facts.broker === false) {
       setup.push({ need: "no_broker", provider: first.provider, who: "admin" });
     } else if (
