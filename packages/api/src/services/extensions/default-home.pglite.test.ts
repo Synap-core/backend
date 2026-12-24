@@ -589,12 +589,19 @@ describe("workspaces.defaultHome", () => {
     expect(own).toMatchObject({ incomplete: true, failed: false });
   });
 
-  it("nor are those of a template that cannot be read", async () => {
-    await q(`delete from cp_catalog_cache where slug = 'grants'`);
-    const { extensions, own } = await read(OWNER);
-    expect(extensions[0]).toMatchObject({ slug: "grants", failed: true });
-    expect(own.types.map((t) => t.slug)).toEqual(["supplier"]);
-    expect(own.incomplete).toBe(true);
+  it("nor is a kind that may be an unreadable template's", async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, ui_hints, scope, workspace_id, is_active)
+       values ($1,'spectre','Spectre','kind','{}'::jsonb,'workspace',$2,true)`,
+      [randomUUID(), WS]
+    );
+    const slugs = async () =>
+      (await read(OWNER)).own.types.map((t) => t.slug).sort();
+    // Every extension is read: nothing else brings it, so it is the space's.
+    expect(await slugs()).toEqual(["spectre", "supplier"]);
+    await setPacks([...PACKS, pack("ghost", 4)]);
+    expect(await slugs()).toEqual(["supplier"]);
+    expect((await read(OWNER)).own.incomplete).toBe(true);
   });
 
   it("a kind two extensions bring is each one's, never the space's", async () => {
