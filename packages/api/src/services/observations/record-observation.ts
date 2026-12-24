@@ -373,7 +373,7 @@ async function decideCopy(
   // post the same run first, and "already recorded" would then hide the real
   // report (`PRODUCER_KEY_STAMP`).
   const unstamped =
-    byProducer &&
+    false &&
     !!holder &&
     !(await isRecordedByProducer(tx, eventId, holder, occurredAt));
   // Whose fact is recorded. A key claimed before 0555 names no principal: its
