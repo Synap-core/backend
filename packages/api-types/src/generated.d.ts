@@ -29868,6 +29868,11 @@ export interface DocumentExportStatus {
 	 */
 	keep: "ok" | "read_only" | "unread";
 }
+export interface MakePageResult {
+	pageId: string;
+	/** "created" = a new page; "regenerated" = a new version of the page made before. */
+	outcome: "created" | "regenerated";
+}
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -55558,10 +55563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				look: "page" | "report" | "slides";
 			};
 			meta: object;
-			output: {
-				outcome: "created" | "regenerated";
-				pageId: string;
-			};
+			output: MakePageResult;
 		}>;
 		pageSource: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -55569,7 +55571,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				changed?: undefined;
 				madeFrom: null;
+				source?: undefined;
 			} | {
 				changed: boolean;
 				madeFrom: {
