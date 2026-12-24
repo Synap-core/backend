@@ -202,8 +202,8 @@ export class ViewRepository extends BaseRepository<
   async delete(
     id: string,
     ownerUserId: string,
-    echo?: EchoReceipt,
-    actorUserId: string = ownerUserId
+    actorUserId: string = ownerUserId,
+    echo?: EchoReceipt
   ): Promise<void> {
     const result = await this.db
       .delete(views)

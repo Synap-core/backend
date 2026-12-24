@@ -2100,8 +2100,8 @@ export const viewsRouter = router({
         await new ViewRepository(tx, echoes.repo).delete(
           input.id,
           view.userId,
-          fact,
-          ctx.userId
+          ctx.userId,
+          fact
         );
         return oweEvent(tx, {
           ...owedOf(fact),
