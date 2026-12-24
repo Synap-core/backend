@@ -72,6 +72,8 @@ describe("a drawn record's body is the note's own words", () => {
   const passage = [
     "Créer une plateforme avec des organisations de partage de fichier pour les",
     "entreprises, les particuliers et les bibliothèques.",
+    "Les fichiers ajoutés sont monétisés.",
+    "Les lecteurs de fichiers intègrent une IA.",
   ].join("\n");
   const body = `## Ambitions\n${passage}\n\n## Suite\n${FILLER}`;
   const paraphrase =
