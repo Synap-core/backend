@@ -1443,7 +1443,23 @@ export function registerThreadsRoutes(app: HubHono): void {
       // post gets its kind (+ the slot a question is about) persisted, so the
       // owner's reply can answer it — and, for a coordination post, the stamp
       // the codec built.
-      const owed = await db.transaction(async (tx) => {
+      // An agent's question to the person: who it needs is read here, and
+      // owed with the message below.
+      const roomQuestion =
+        ctxAgentUserId && body.kind === "question" && !sessionPost
+          ? await import("../../../services/messaging/room-question-needs-you.js")
+          : null;
+      const questionPlan = roomQuestion
+        ? await roomQuestion.planRoomQuestion({
+            channelId: threadId,
+            content: body.content,
+            userId,
+            agentUserId: ctxAgentUserId,
+            kind: body.kind,
+          })
+        : null;
+
+      const { owed, needsYou } = await db.transaction(async (tx) => {
         // The wake is decided HERE, in the insert's transaction, under the
         // pair lock (`ResolvedSessionPost.settle`).
         if (sessionPost) await sessionPost.settle(tx, msgId);
@@ -1484,13 +1500,17 @@ export function registerThreadsRoutes(app: HubHono): void {
         // posted into the channel, so it is always `message.sent` regardless
         // of the chat-render `role`. No workspaceId/entityId lookup here —
         // honest absence over a per-post query (mirrors post-message.ts).
-        return oweMessageEvent(tx, {
+        const owed = await oweMessageEvent(tx, {
           type: "message.sent",
           userId,
           channelId: threadId,
           messageId: msgId,
           data: { role: body.role },
         });
+        const needsYou = roomQuestion
+          ? await roomQuestion.owePlannedRoomQuestion(tx, questionPlan)
+          : null;
+        return { owed, needsYou };
       });
       await dispatchMessageEvent(owed);
 
@@ -1505,9 +1525,14 @@ export function registerThreadsRoutes(app: HubHono): void {
         messageId: msgId,
         userId,
         agentUserId: ctxAgentUserId,
-        kind: body.kind,
         sessionPost: Boolean(sessionPost),
       });
+      // After the mentions, so one person hears once about this post.
+      if (needsYou) {
+        const { dispatchNeedsYou } =
+          await import("../../../services/focus-sessions/needs-you-raised.js");
+        await dispatchNeedsYou(needsYou);
+      }
 
       // THE ANSWER LOOP: a HUMAN key's post (never an agent's) may be the
       // session owner answering an agent's open question in its room — the

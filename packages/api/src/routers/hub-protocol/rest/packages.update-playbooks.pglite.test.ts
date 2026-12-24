@@ -125,7 +125,10 @@ vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => {},
+}));
 vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async (i: {
     playbookId: string;
@@ -137,6 +140,7 @@ vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { automationDefinitionHash, TEMPLATE_ITEMS_MAX } from "@synap/database";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerPackagesRoutes } from "./packages.js";
@@ -147,6 +151,13 @@ import {
   stampPlaybookMarketSource,
 } from "../../../services/playbooks/playbook-market-source.js";
 import { withLivePlaybookNames } from "../../../services/playbooks/template-playbook-names.js";
+import {
+  applyItemChoices,
+  archiveItemChoices,
+  assertItemChoices,
+  itemChoices,
+  readTemplateItems,
+} from "../../../services/template-apply/template-items.js";
 import {
   playbookReportConverged,
   reconcileWorkspacePlaybooksToTemplate,
@@ -213,13 +224,17 @@ const V2_PLAYBOOKS = [
 async function insertInstalled(
   def: Record<string, unknown>,
   live: Record<string, unknown> = {},
-  status = "active"
+  status = "active",
+  at: { workspaceId: string; packageSlug: string } = {
+    workspaceId: WS,
+    packageSlug: SLUG,
+  }
 ): Promise<string> {
   const id = randomUUID();
   const projected = projectPlaybookDefinition(def) as Record<string, unknown>;
   const row = { ...projected, ...live };
   const metadata = stampPlaybookMarketSource({}, projected, {
-    packageSlug: SLUG,
+    packageSlug: at.packageSlug,
     packageVersion: "h-v1",
     installedAt: "2026-09-01T00:00:00.000Z",
   });
@@ -228,7 +243,7 @@ async function insertInstalled(
      values ($1,$2,$3,$4,$5,$6,$7::jsonb,'{"kind":"none"}'::jsonb,'{}'::jsonb,'[]'::jsonb,$8::jsonb,'[]'::jsonb,$9,'is-agent',$10::jsonb,$11::jsonb,1)`,
     [
       id,
-      WS,
+      at.workspaceId,
       OWNER,
       def.name,
       (row.description as string | undefined) ?? null,
@@ -729,5 +744,326 @@ describe("a template rename reaches an existing space's playbooks (after the upd
         { ...placement, ref: "Win a deal" },
       ],
     });
+  });
+});
+
+describe("a playbook that changes template, or leaves one", () => {
+  const MARKETING = randomUUID();
+  const CAMPAIGN = {
+    name: "Run a campaign",
+    description: "Run it",
+    goalTemplate: "The campaign ran",
+  };
+  const TAKEN = {
+    ...CAMPAIGN,
+    description: "Run it and measure it",
+    movedFrom: "marketing-campaign",
+  };
+  const from = { workspaceId: MARKETING, packageSlug: "marketing-campaign" };
+  let campaign = "";
+  const apply = (playbooks: unknown[]) =>
+    buildApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        _meta: { slug: SLUG, version: "h-v4" },
+        workspaceName: "CRM",
+        profiles: [{ slug: "deal", displayName: "Deal" }],
+        playbooks,
+      }),
+    });
+  const campaigns = async () =>
+    (
+      await q(
+        `select id, workspace_id, description, goal_template, metadata from playbooks
+          where lower(name) = 'run a campaign' and status <> 'archived'`
+      )
+    ).rows as Array<Record<string, any>>;
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Marketing',$2,'marketing-campaign','{}'::jsonb)`,
+      [MARKETING, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), MARKETING, OWNER]
+    );
+    // Installed by Marketing; the person rewrote its goal.
+    campaign = await insertInstalled(
+      CAMPAIGN,
+      { goalTemplate: "Our own goal" },
+      "active",
+      from
+    );
+  });
+
+  const itemsOf = async (
+    playbooks: unknown[],
+    more: { userId?: string; removedItems?: unknown } = {}
+  ) => ({
+    workspaceId: WS,
+    packageSlug: SLUG,
+    items: await readTemplateItems({
+      workspaceId: WS,
+      packageSlug: SLUG,
+      definition: {},
+      playbooks,
+      userId: OWNER,
+      ...more,
+    }),
+  });
+  const take = (spaces: Array<Awaited<ReturnType<typeof itemsOf>>>) =>
+    applyItemChoices({
+      userId: OWNER,
+      packageSlug: SLUG,
+      ids: spaces.flatMap(({ items }) => itemChoices(items).map((c) => c.id)),
+      spaces,
+    });
+
+  it("no pass moves it, start-up or apply: it stays, no second one, and the stamp waits", async () => {
+    const boot = await reconcileWorkspacePlaybooksToTemplate({
+      workspaceId: WS,
+      userId: OWNER,
+      templatePlaybooks: [TAKEN],
+      packageSlug: SLUG,
+      packageVersion: "h-v4",
+      installedAt: new Date().toISOString(),
+    });
+    expect([boot.moves, boot.missing]).toEqual([["Run a campaign"], []]);
+    expect(playbookReportConverged(boot)).toBe(false);
+    const res = await apply([TAKEN]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    expect(await campaigns()).toMatchObject([
+      { id: campaign, workspace_id: MARKETING, description: "Run it" },
+    ]);
+  });
+
+  it("the box says what the update then does: the move, the new name, what changes, what is kept", async () => {
+    const { items } = await itemsOf([
+      { ...TAKEN, name: "Launch it", formerNames: ["Run a campaign"] },
+    ]);
+    expect(itemChoices(items)).toEqual([
+      {
+        id: `move:playbook:${campaign}`,
+        label:
+          'Playbook "Run a campaign" comes here from Marketing, and becomes "Launch it"',
+        suggested: false,
+        note: expect.stringMatching(
+          /Its past runs stay in Marketing\. Also updated: .*Description.*Your changes kept: .*Goal/
+        ),
+      },
+    ]);
+  });
+
+  it("a move the pod would refuse is said with its reason, never offered, and a tick for it writes nothing", async () => {
+    const waits = await itemsOf([TAKEN], { userId: randomUUID() });
+    expect(waits.items.moves[0]!.refused).toEqual(expect.any(String));
+    expect(itemChoices(waits.items)).toEqual([]);
+    expect(() =>
+      assertItemChoices([`move:playbook:${campaign}`], [waits])
+    ).toThrow(/Nothing was written/);
+  });
+
+  it("ticked twice at once, the same playbook comes over once, with the person's edit, and keeps updating", async () => {
+    const waits = [await itemsOf([TAKEN])];
+    await Promise.all([take(waits), take(waits)]);
+    const res = await apply([TAKEN]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    expect(await campaigns()).toMatchObject([
+      {
+        id: campaign, // the same row: its runs point at it
+        workspace_id: WS,
+        goal_template: "Our own goal",
+        description: "Run it and measure it",
+        metadata: { marketSource: { packageSlug: SLUG } },
+      },
+    ]);
+    // Nothing left to move, and the same tick sent again passes.
+    const after = await itemsOf([TAKEN]);
+    expect(after.items.moves).toEqual([]);
+    assertItemChoices([`move:playbook:${campaign}`], [after]);
+  });
+
+  it("a move names the automations it brings and what lapses; the person's own stay and keep running it, unless ticked", async () => {
+    const LAUNCH = { name: "Plan a launch", goalTemplate: "g" };
+    const launch = await insertInstalled(LAUNCH, {}, "active", from);
+    const agent = randomUUID();
+    const automation = async (
+      name: string,
+      o: { role?: string; metadata?: object; approved?: boolean } = {}
+    ) => {
+      const id = randomUUID();
+      const flow = {
+        nodes: [
+          { id: "n", type: "playbook_run", data: { playbookId: launch } },
+        ],
+        edges: [],
+      };
+      const config = { expression: "0 9 * * 1" };
+      await q(
+        `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata, agent_user_id, approved_by_user_id, approved_definition_hash)
+         values ($1,$2,$3,$4,'cron',$5::jsonb,$6::jsonb,'active',$7::jsonb,$8,$9,$10)`,
+        [
+          id,
+          MARKETING,
+          o.approved ? "someone-else" : OWNER,
+          name,
+          JSON.stringify(config),
+          JSON.stringify(flow),
+          JSON.stringify(o.metadata ?? {}),
+          o.approved ? agent : null,
+          o.approved ? "someone-else" : null,
+          o.approved
+            ? automationDefinitionHash({
+                flowDefinition: flow,
+                triggerType: "cron",
+                triggerConfig: config,
+                workspaceId: MARKETING,
+              })
+            : null,
+        ]
+      );
+      await q(
+        `insert into playbook_automations (id, playbook_id, automation_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), launch, id, o.role ?? null]
+      );
+      return id;
+    };
+    const its = await automation("Every Monday", { role: "activator" });
+    const shipped = await automation("From the template", {
+      metadata: { installedByPackage: "marketing-campaign" },
+      approved: true,
+    });
+    const kept = await automation("My reminder");
+    const taken = await automation("My recap");
+
+    const waits = await itemsOf([
+      { ...LAUNCH, movedFrom: "marketing-campaign" },
+    ]);
+    const choices = itemChoices(waits.items);
+    expect(choices.map((c) => [c.id, c.suggested]).sort()).toEqual(
+      [
+        [`move:playbook:${launch}`, false],
+        [`carry:automation:${kept}`, false],
+        [`carry:automation:${taken}`, false],
+      ].sort()
+    );
+    const move = choices.find((c) => c.id.startsWith("move:"))!;
+    expect(move.note).toContain("Every Monday");
+    expect(move.note).toContain("From the template");
+    expect(move.note).not.toContain("My reminder");
+    expect(move.note).toMatch(/runs under its agent's rules until/);
+    expect(
+      choices.find((c) => c.id === `carry:automation:${kept}`)!.note
+    ).toContain("stays in Marketing and keeps running the playbook");
+
+    const ids = [move.id, `carry:automation:${taken}`];
+    const warnings = await applyItemChoices({
+      userId: OWNER,
+      packageSlug: SLUG,
+      ids,
+      spaces: [waits],
+    });
+    // What the move door says is passed on, never dropped.
+    expect(warnings.join(" ")).toContain("From the template");
+    const { rows } = await q(
+      `select id, workspace_id from automations where id = any($1::uuid[])`,
+      [[its, shipped, kept, taken]]
+    );
+    expect(
+      Object.fromEntries(
+        (rows as Array<{ id: string; workspace_id: string }>).map((r) => [
+          r.id,
+          r.workspace_id,
+        ])
+      )
+    ).toEqual({ [its]: WS, [shipped]: WS, [taken]: WS, [kept]: MARKETING });
+    // The one left behind still reaches its playbook.
+    expect(
+      (
+        await q(
+          `select workspace_id from space_access where object_type = 'playbook' and object_id = $1`,
+          [launch]
+        )
+      ).rows
+    ).toEqual([{ workspace_id: MARKETING }]);
+    // The same ticks sent again pass.
+    assertItemChoices(ids, [
+      await itemsOf([{ ...LAUNCH, movedFrom: "marketing-campaign" }]),
+    ]);
+  });
+
+  it("a view that does not say who made it stays, and the page says a second copy is added", async () => {
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata) values ($1,$2,$3,'Campaign board','table','{}'::jsonb)`,
+      [randomUUID(), MARKETING, OWNER]
+    );
+    const items = await readTemplateItems({
+      workspaceId: WS,
+      packageSlug: SLUG,
+      definition: {
+        views: [{ name: "Campaign board", movedFrom: "marketing-campaign" }],
+      },
+      playbooks: [],
+      userId: OWNER,
+    });
+    expect([items.moves, items.doubles]).toEqual([
+      [],
+      [{ name: "Campaign board", spaceName: "Marketing" }],
+    ]);
+  });
+
+  it("a playbook that does not say who made it is the person's, even in the other template's space", async () => {
+    const id = await insertInstalled(
+      { ...CAMPAIGN, name: "Mine" },
+      {},
+      "active",
+      from
+    );
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [id]);
+    expect((await itemsOf([{ ...TAKEN, name: "Mine" }])).items.moves).toEqual(
+      []
+    );
+  });
+
+  it("a removed playbook: unedited is offered, edited is kept, the person's own is not listed; only a ticked one is archived", async () => {
+    const quiet = await insertInstalled({ name: "Quiet", goalTemplate: "g" });
+    const edited = await insertInstalled(
+      { name: "Edited", goalTemplate: "g" },
+      { goalTemplate: "mine" }
+    );
+    const own = await insertInstalled({ name: "Own", goalTemplate: "g" });
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [own]);
+    const read = () =>
+      itemsOf([], {
+        removedItems: { playbooks: ["Quiet", "Edited", "Own", "Never there"] },
+      });
+    const waits = await read();
+    // A long list is read up to the limit: each name is its own look-up.
+    const far = [...Array(TEMPLATE_ITEMS_MAX).fill(""), "Quiet"];
+    const cut = await itemsOf([], { removedItems: { playbooks: far } });
+    expect(cut.items.removed).toEqual([]);
+    expect(waits.items.removed.map((i) => [i.rowId, i.state])).toEqual([
+      [quiet, "offer"],
+      [edited, "edited"],
+    ]);
+    const tick = `archive:playbook:${quiet}`;
+    expect(itemChoices(waits.items).map((c) => c.id)).toEqual([tick]);
+    expect(() =>
+      assertItemChoices([tick, `archive:playbook:${edited}`], [waits])
+    ).toThrow(/Nothing was written/);
+    const statusOf = async (id: string) =>
+      (
+        (await q(`select status from playbooks where id = $1`, [id]))
+          .rows[0] as { status: string }
+      ).status;
+    await archiveItemChoices({ userId: OWNER, ids: [], spaces: [waits] });
+    expect(await statusOf(quiet)).toBe("active");
+    await archiveItemChoices({ userId: OWNER, ids: [tick], spaces: [waits] });
+    expect(await statusOf(quiet)).toBe("archived");
+    expect(await statusOf(edited)).toBe("active");
+    // A retry after it is archived passes.
+    assertItemChoices([tick], [await read()]);
   });
 });
