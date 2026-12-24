@@ -721,6 +721,8 @@ export { registerDocumentDiagnosticsReactor } from "./services/document-patch/di
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
 // Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
 export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
+export { registerAccessBlockReactor } from "./services/access-requests/access-block.js";
+export { sweepSessionBlocks } from "./services/focus-sessions/session-block-sweep.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
 export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
@@ -845,6 +847,7 @@ export {
   reconcileBaseDefaults,
 } from "./services/template-apply/base-defaults.js";
 export { installedForStart } from "./services/template-apply/installed-template.js";
+export { dateOldNos } from "./services/template-apply/template-items.js";
 export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

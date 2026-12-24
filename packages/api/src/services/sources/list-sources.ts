@@ -31,6 +31,9 @@
  *     secret, a token or a vault reference), one query per store, no N+1.
  *   - A tool webhook's address carries its token, so it is never a `binding`.
  *
+ * `services` groups the same rows: one entry per service (or per unattached
+ * address), each way in (account, key, webhook, feed) a connection of it.
+ *
  * Additive: `connectors.syncStatus`, `allConnections`, `adminListInboundSources`
  * and `sourceConfigs.list` are untouched.
  */
@@ -63,7 +66,10 @@ import { resolveIntakeType } from "@synap-core/types/capability-intents";
 import { remedyWaits } from "@synap-core/types/failures";
 import {
   normalizeServiceId,
+  resolveServiceFamily,
   resolveServiceIdFor,
+  resolveServiceIdForHookName,
+  stripConnectionBroker,
   resolveServiceName,
   sourceDisplayName,
 } from "@synap-core/types/service-marks";
@@ -133,6 +139,47 @@ export const SourceRowSchema = z.object({
   keyOnly: z.literal(true).optional(),
 });
 
+/** How a person reaches a service: each is a CONNECTION inside its source. */
+export const CONNECTION_KINDS = ["account", "key", "webhook", "feed"] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+
+export const ServiceConnectionSchema = z.object({
+  /** The row id (its page's id): a merged connection's first id. */
+  id: z.string(),
+  store: z.enum(SOURCE_STORES),
+  /** Its own exact mark id (`google-calendar`), for its icon and chips; `generic` when it names none. */
+  provider: z.string(),
+  /** account = sign in, key = a credential, webhook = an address that receives, feed = a feed followed. */
+  kind: z.enum(CONNECTION_KINDS),
+  /** What this way in is: its package for a key, the service for an account, the hook's own name. */
+  name: z.string(),
+  /**
+   * The account it signs in as, only when the row holds a real label (an
+   * email or a login) and the caller owns it; never a broker's connection id.
+   */
+  account: z.string().nullable(),
+  binding: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  ownerUserId: z.string().nullable(),
+  intakes: z.array(SourceIntakeSchema),
+  /** Its health. */
+  state: z.enum(SOURCE_STATES),
+  href: z.string().nullable(),
+});
+
+export const ServiceEntrySchema = z.object({
+  /** The service's family id (`google`), `capability:<id>` for a service the marks do not know, or `address:<id>`. */
+  key: z.string(),
+  /** service = a service you reach; address = one address you follow, naming no service. */
+  kind: z.enum(["service", "address"]),
+  /** The family's `SERVICE_MARKS` id (`google` for Gmail, Calendar, Drive), or `generic`: the entry's mark. */
+  provider: z.string(),
+  name: z.string(),
+  /** The worst state of its connections. */
+  state: z.enum(SOURCE_STATES),
+  connections: z.array(ServiceConnectionSchema).min(1),
+});
+
 export const SourcesInputSchema = z.object({
   whose: z.enum(["mine", "everyone"]).default("mine"),
   workspaceId: z.string().uuid().optional(),
@@ -140,12 +187,20 @@ export const SourcesInputSchema = z.object({
 
 export const SourcesResultSchema = z.object({
   sources: z.array(SourceRowSchema),
+  /**
+   * The same rows grouped: one entry per service (or per unattached address),
+   * each way in a connection of it. Built from the rows above, so it shows
+   * exactly what they show.
+   */
+  services: z.array(ServiceEntrySchema),
   /** Stores whose read failed: their rows are MISSING, not absent. */
   unavailable: z.array(z.enum(SOURCE_STORES)),
 });
 
 export type SourceIntake = z.infer<typeof SourceIntakeSchema>;
 export type SourceRow = z.infer<typeof SourceRowSchema>;
+export type ServiceConnection = z.infer<typeof ServiceConnectionSchema>;
+export type ServiceEntry = z.infer<typeof ServiceEntrySchema>;
 export type SourcesResult = z.infer<typeof SourcesResultSchema>;
 
 export interface SourcesScope {
@@ -161,6 +216,13 @@ export interface SourcesScope {
 type ReadRow = SourceRow & {
   /** A key-only row: the member tools of its capability. */
   keyToolIds?: string[];
+  /** A connection row: its stored account hint and its package. Neither stays on a row. */
+  accountHint?: string | null;
+  capabilityId?: string | null;
+  /** The package's own name (broker prefix removed): what a key is called. */
+  packageName?: string | null;
+  /** A hand-made hook: the service its NAME says (`services[]` only; `provider` is unchanged). */
+  groupProvider?: string | null;
 };
 
 export type SourceReader = (scope: SourcesScope) => Promise<ReadRow[]>;
@@ -414,6 +476,9 @@ export const readConnections: SourceReader = async (scope) => {
       ...(keyCapability
         ? { keyOnly: true as const, keyToolIds: keyCapability.toolIds }
         : {}),
+      accountHint: head.accountHint,
+      capabilityId: head.capabilityId ?? null,
+      packageName: stripConnectionBroker(capName),
     };
   });
 };
@@ -447,13 +512,18 @@ export const readWebhookSubscriptions: SourceReader = async (scope) => {
           : undefined
       )
     );
-  return rows.map((r): SourceRow => {
+  return rows.map((r): ReadRow => {
     const state: SourceState = r.active ? "live" : "paused";
     return {
       id: r.id,
       store: "webhook_subscription",
-      // No host is stored on the row (the connect card keeps none): generic.
-      provider: GENERIC_PROVIDER,
+      // No provider or host is stored on the row: a hand-made hook joins a
+      // service only when its own name says which ("GitHub changes" is
+      // github): the rule is the name, never a guess.
+      provider: resolveServiceIdFor({ provider: r.name }) ?? GENERIC_PROVIDER,
+      // `services[]` joins a hook to a service only on a stricter rule (the
+      // name is the service's name plus filler), never on its first word.
+      groupProvider: resolveServiceIdForHookName(r.name) ?? GENERIC_PROVIDER,
       name: r.name,
       // The path carries the row id only; the secret is never read here.
       binding: inboundWebhookAddress(r.id).path,
@@ -671,7 +741,7 @@ export const readCodeHost: SourceReader = async (scope) => {
   const landings = await readCodeHostLandings(scope.access);
   return (
     read.connections
-      .map((c): SourceRow => {
+      .map((c): ReadRow => {
         // The CP's read says nothing about a suspended installation, so a
         // verified one reads `live`; `needs_you` waits for the CP to expose it
         // (GitHub's `suspended_at` per installation on its connections read).
@@ -683,6 +753,7 @@ export const readCodeHost: SourceReader = async (scope) => {
           provider: "github",
           name: `${resolveServiceName("github")} · ${c.account.login}`,
           binding: c.account.login,
+          accountHint: c.account.login,
           // null = no space chosen yet: the page asks "Choose a space".
           workspaceId: landings.get(c.installationId) ?? null,
           ownerUserId: scope.userId,
@@ -746,9 +817,9 @@ export async function listSources(
       .map((r) => [`${r.id}|${r.ownerUserId}`, r])
   );
   const merged = new Set<string>();
-  const sources = read
-    .map(({ keyToolIds, ...row }): ReadRow => {
-      const twins = (keyToolIds ?? []).flatMap(
+  const kept = read
+    .map((row): ReadRow => {
+      const twins = (row.keyToolIds ?? []).flatMap(
         (t) => webhooks.get(`${t}|${row.ownerUserId}`) ?? []
       );
       for (const twin of twins) merged.add(twin.id);
@@ -760,5 +831,106 @@ export async function listSources(
           };
     })
     .filter((r) => r.store !== "tool_webhook" || !merged.has(r.id));
-  return { sources, unavailable };
+  return {
+    sources: kept.map(
+      ({
+        keyToolIds,
+        accountHint,
+        capabilityId,
+        packageName,
+        groupProvider,
+        ...row
+      }) => row
+    ),
+    services: groupByService(kept, scope.userId),
+    unavailable,
+  };
+}
+
+/** An email-shaped hint (a label a person recognises), not a broker's id. */
+const EMAIL_SHAPED = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * The account a connection signs in as, for a person to read. A code host's
+ * login is one. A mirrored broker account's hint is the broker's connection
+ * id: shown only if it is an email. Another member's label never shows, an
+ * admin's `everyone` read included.
+ */
+function accountLabelOf(row: ReadRow, callerId: string): string | null {
+  if (row.ownerUserId !== callerId) return null;
+  const hint = row.accountHint?.trim();
+  if (!hint) return null;
+  if (row.store === "code_host") return hint;
+  return row.store === "connection" && EMAIL_SHAPED.test(hint) ? hint : null;
+}
+
+const connectionKindOf = (row: ReadRow): ConnectionKind =>
+  row.store === "webhook_subscription" || row.store === "tool_webhook"
+    ? "webhook"
+    : row.store === "source_config"
+      ? "feed"
+      : row.store === "code_host" || !row.keyOnly
+        ? "account"
+        : "key";
+
+/**
+ * One entry per service, each way in a connection of it (Sources R2a). A row
+ * joins the service its stored data resolved (`provider`); a row that names
+ * none stays its own entry ("an address you follow"), except a connection
+ * whose package is not a known service: its package is its entry. Built only
+ * from the rows the caller may see, so grouping widens nothing. First-seen
+ * order, so the list does not move.
+ */
+function groupByService(
+  rows: readonly ReadRow[],
+  callerId: string
+): ServiceEntry[] {
+  const entries = new Map<string, ServiceEntry>();
+  for (const row of rows) {
+    // One row per service FAMILY (the marks declare it once): Gmail, Calendar
+    // and a Google account are one Google; each connection keeps its own mark.
+    const provider =
+      row.store === "webhook_subscription"
+        ? (row.groupProvider ?? GENERIC_PROVIDER)
+        : row.provider;
+    const family = resolveServiceFamily(provider);
+    const known = family !== null;
+    const kind = connectionKindOf(row);
+    const key = known
+      ? family
+      : row.store === "connection" && row.capabilityId
+        ? `capability:${row.capabilityId}`
+        : `address:${row.id}`;
+    const connection: ServiceConnection = {
+      id: row.id,
+      store: row.store,
+      provider,
+      kind,
+      // A key is its package, never its vault id; an account is the service's
+      // own name; a hook or a feed keeps the name it was given.
+      name: kind === "key" ? (row.packageName ?? row.name) : row.name,
+      account: accountLabelOf(row, callerId),
+      binding: row.binding,
+      workspaceId: row.workspaceId,
+      ownerUserId: row.ownerUserId,
+      intakes: row.intakes,
+      state: row.state,
+      href: row.href,
+    };
+    const entry = entries.get(key);
+    if (entry) {
+      entry.connections.push(connection);
+      entry.state = worstState([entry.state, row.state]);
+    } else {
+      entries.set(key, {
+        key,
+        kind: key.startsWith("address:") ? "address" : "service",
+        provider: known ? family : GENERIC_PROVIDER,
+        name: known ? resolveServiceName(family) : row.name,
+        state: row.state,
+        connections: [connection],
+      });
+    }
+  }
+  return [...entries.values()];
 }

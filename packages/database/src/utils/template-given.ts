@@ -102,6 +102,8 @@ export const templateItemKey = {
  * Why a pass left an item the template declares and the space does not hold:
  *   removed — the template gave it, so a person removed it;
  *   unsure  — the space is older than the record: new or removed, not known;
+ *   deleted — a type of the pod a person deleted, never given here: a yes
+ *             restores it, also in the spaces that used it;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
  *             who reaches it;
@@ -110,7 +112,13 @@ export const templateItemKey = {
  *   maybe-edited — held, and written before the pod kept what it wrote.
  */
 export type TemplateItemLeft =
-  "removed" | "unsure" | "waits" | "access" | "edited" | "maybe-edited";
+  | "removed"
+  | "unsure"
+  | "deleted"
+  | "waits"
+  | "access"
+  | "edited"
+  | "maybe-edited";
 
 /**
  * One pass's reading: what the space held before it, what the pass added
@@ -253,10 +261,68 @@ export const AUTOMATIONS_TO_COME = "to-come";
 /** The mark a yes to a kind's `access` leaves on the record until it is used. */
 export const accessKey = (kindKey: string) => `access:${kindKey}`;
 
+/**
+ * The mark a yes to a deleted kind leaves until the kind is restored. It opens
+ * it to no other space: one this space never used asks for its own yes
+ * (`accessKey`).
+ */
+export const bringBackKey = (kindKey: string) => `back:${kindKey}`;
+
 /** The id of the tick box of one left item, on one space. */
 export function templateItemChoiceId(workspaceId: string, key: string): string {
   const print = createHash("sha256").update(key).digest("hex").slice(0, 16);
   return `item:${workspaceId}:${print}`;
+}
+
+/** What the template says of an item, short: a no is said to that, and no more. */
+export const saysPrint = (...says: ReadonlyArray<string | undefined>): string =>
+  templateTextPrint(JSON.stringify(says));
+
+/** The same for a left item, by the template's words alone. */
+export const leftSays = (
+  l: Pick<
+    TemplateItemsSeen["left"][string],
+    "label" | "plain" | "says" | "answer"
+  >
+): string => saysPrint(l.plain ?? l.label, l.says, l.answer);
+
+const datedNo = (id: string) => `${id}=`;
+
+/**
+ * Did the person say no to what the template says NOW? Their no is kept as the
+ * item's id, and beside it what the template said then (`<id>=<print>`). One
+ * from before that was kept counts for today's value (`dateOldNos` gives it one
+ * at the next start).
+ */
+export function saidNoTo(
+  declined: readonly string[],
+  id: string,
+  says: string
+): boolean {
+  if (!declined.includes(id)) return false;
+  const dated = declined.filter((d) => d.startsWith(datedNo(id)));
+  return dated.length === 0 || dated.includes(datedNo(id) + says);
+}
+
+/** The items a no was said to with no value beside it. */
+export const undatedNos = (declined: readonly string[]): string[] =>
+  declined.filter(
+    (d) => !d.includes("=") && !declined.some((o) => o.startsWith(datedNo(d)))
+  );
+
+/** The list after an answer: the last no only, and none for a yes. Pure. */
+export function nextDeclined(
+  before: readonly string[],
+  offered: ReadonlyArray<{ id: string; says: string }>,
+  ticked: ReadonlySet<string>
+): string[] {
+  const next = new Set(before);
+  for (const { id, says } of offered) {
+    for (const d of before)
+      if (d === id || d.startsWith(datedNo(id))) next.delete(d);
+    if (!ticked.has(id)) next.add(id).add(datedNo(id) + says);
+  }
+  return [...next];
 }
 
 /** The record after a pass. Pure. */
@@ -279,14 +345,20 @@ export function nextTemplateGiven(
     ...(seen.passedOver ?? []),
     ...Object.keys(seen.left).filter(
       (k) =>
-        ["unsure", "access"].includes(seen.left[k]!.why) ||
+        ["unsure", "deleted", "access"].includes(seen.left[k]!.why) ||
         (seen.left[k]!.why === "maybe-edited" && k.startsWith("home:"))
     ),
   ]);
+  // It is on the pod again, for other spaces: the yes to it is used.
+  for (const [key, { why }] of Object.entries(seen.left))
+    if (why === "access") delete given[bringBackKey(key)];
   for (const key of Object.keys(given)) {
     unsure.delete(key);
-    // The kind is here: the yes to its access is used.
-    if (key.startsWith("kind:")) delete given[accessKey(key)];
+    // The kind is here: a yes to it is used.
+    if (key.startsWith("kind:")) {
+      delete given[accessKey(key)];
+      delete given[bringBackKey(key)];
+    }
   }
   // What it could not tell is among the unsure now: from here on it knows.
   return {
@@ -444,8 +516,9 @@ export async function answerTemplateItems(
       // Taken off the record below: missing, it must read as new.
       if (yes) knows.add(key);
       if (why === "access" && yes) given[accessKey(key)] = "";
+      if (why === "deleted" && yes) given[bringBackKey(key)] = "";
       if (why === "removed" && yes) delete given[key];
-      if (why === "unsure") {
+      if (why === "unsure" || why === "deleted") {
         unsure.delete(key);
         // A yes makes it new: the pass brings it.
         if (yes) delete given[key];
@@ -471,10 +544,14 @@ export function templateWaits(
 ): string[] {
   const left = Object.entries(report.items?.left ?? {})
     .filter(
-      ([key, { why }]) =>
-        why !== "removed" &&
-        why !== "edited" &&
-        !declined.includes(templateItemChoiceId(report.workspaceId, key))
+      ([key, item]) =>
+        item.why !== "removed" &&
+        item.why !== "edited" &&
+        !saidNoTo(
+          declined,
+          templateItemChoiceId(report.workspaceId, key),
+          leftSays(item)
+        )
     )
     .map(([, { label }]) => label);
   return [...(report.waiting ?? []), ...left];

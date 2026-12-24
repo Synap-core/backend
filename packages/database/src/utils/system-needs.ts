@@ -79,6 +79,10 @@ export const NEEDED_SYSTEM_CHOICES: Readonly<
 > = {
   "app.appType": ["private-app"],
   "app.madeBy": ["playbook"],
+  // The entity door normalises every write to one of these three
+  // (`knowledge-contract.ts`; `insight` is aliased to `fact`), so an old pod
+  // whose list is still insight/caution must hold them or its writes are refused.
+  "knowledge.knowledgeForm": ["fact", "caution", "convention"],
 };
 
 export const neededSystemChoiceKeys = (

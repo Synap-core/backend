@@ -4608,7 +4608,7 @@ const viewUpdateHandler: BuiltinVerbHandler = async (params, ctx) => {
  * patch of an existing placement"), in contrast to `cell/create` and
  * `cell/define`, which are "floored".
  *
- * `config` REPLACES the stored config wholesale — `updateConfig` does no merge.
+ * `config` REPLACES the stored config wholesale (`replace: true`), no merge.
  * Callers must read the instance first and send the full object.
  */
 const cellUpdateParams = z
@@ -4635,6 +4635,7 @@ const cellUpdateHandler: BuiltinVerbHandler = async (params, ctx) => {
   return caller.updateConfig({
     id: input.cellInstanceId,
     config: input.config,
+    replace: true,
   });
 };
 

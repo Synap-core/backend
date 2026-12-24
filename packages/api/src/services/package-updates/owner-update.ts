@@ -15,13 +15,13 @@
  * refused, in one sentence that says nothing about the space.
  */
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
   eq,
   isNull,
   readTemplateState,
-  rememberDeclinedItems,
   withAdvisoryLock,
   workspaces,
 } from "@synap/database";
@@ -32,14 +32,19 @@ import {
 } from "./owner-update-needs.js";
 import type {
   ApplySpacePackageUpdateInput,
+  PackageDataChange,
   PackageUpdateApplyResult,
   PackageUpdatePlan,
 } from "@synap-core/types/package-updates";
 import type { Context } from "../../types/context.js";
 import {
+  answeredItems,
   applyItemChoices,
   archiveItemChoices,
   assertItemChoices,
+  assertShown,
+  itemChoices,
+  itemsWaiting,
   ownItems,
   readSpaceTemplateItems,
   templateLayersFor,
@@ -56,18 +61,25 @@ import {
   type AdminHalf,
 } from "./update-halves.js";
 import { takenByYes } from "./admin-asks.js";
+import { assertWidenable } from "./skill-reach.js";
 import {
   pendingSpaceDataChanges,
   spaceDataChanges,
   wholePackagePlan,
 } from "./plan.js";
-import { actingAgentOf, refuseAgentCaller } from "./refusals.js";
+import {
+  actingAgentOf,
+  packageUpdateRefusal,
+  refuseAgentCaller,
+} from "./refusals.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { recordRefusedVersion } from "../template-apply-finisher.js";
 import { templateApplyWarningFor } from "../template-health.js";
 import { presentOwners } from "./space-writers.js";
 import { listSpacePackages, type InstalledPackage } from "./standing.js";
+
+const logger = createLogger({ module: "owner-update" });
 
 interface OwnerCall {
   workspaceId: string;
@@ -107,6 +119,24 @@ async function ownedUpdate(
   return { userId, pkg };
 }
 
+const saidToOperator = new Set<string>();
+/**
+ * A change that also retires a type: no update runs it, an operator does. It
+ * is on nobody's page and holds nothing; the log says it once.
+ */
+function operatorStep(slug: string, change: PackageDataChange): boolean {
+  if (!change.destructive) return false;
+  const key = `${slug}:${change.id}`;
+  if (!saidToOperator.has(key)) {
+    saidToOperator.add(key);
+    logger.warn(
+      { slug, change: change.id },
+      "a template's record change retires a type: an operator runs it, no update does"
+    );
+  }
+  return true;
+}
+
 /** What waits for a pod admin, but for the kinds (layer one says those). */
 async function waitsForAdmin(
   userId: string,
@@ -125,7 +155,7 @@ async function waitsForAdmin(
     }),
   ]);
   return [
-    ...records.map((c) => c.sentence),
+    ...records.filter((c) => !operatorStep(pkg.slug, c)).map((c) => c.sentence),
     ...capabilities.map((c) => `Capability "${capabilityDisplayName(c)}"`),
     ...needs,
   ];
@@ -142,17 +172,24 @@ export async function ownerPlan(
     workspaceId,
     ownerId
   );
-  const { forAdmin, asks } = await ownItems(items, workspaceId);
+  const { forAdmin, asks } = await ownItems(items, workspaceId, ownerId);
   const plan = await wholePackagePlan(pkg, () => true, ownerId, {
     forAdmin: [
       ...(await waitsForAdmin(ownerId, pkg, workspaceId)),
       ...forAdmin,
     ],
   });
-  const lines = plan.forAdmin ?? [];
+  const half = {
+    lines: plan.forAdmin ?? [],
+    asks: asks.filter((a) => !a.saidNo),
+    folded: asks.filter((a) => a.saidNo),
+  };
   return {
-    plan: { ...plan, forAdmin: [...lines, ...asks.map((a) => a.label)] },
-    half: { lines, asks },
+    plan: {
+      ...plan,
+      forAdmin: [...half.lines, ...half.asks.map((a) => a.label)],
+    },
+    half,
   };
 }
 
@@ -239,9 +276,21 @@ async function writeAsOwner(input: {
       ownerId
     );
     // Theirs alone: the owner's own lines are not answered here.
-    const { shared, asks } = await ownItems(items, workspaceId);
+    const { shared, asks } = await ownItems(items, workspaceId, ownerId);
     const shown = asks.filter((a) => answer.choices?.includes(a.id));
     const ticked = new Set(answer.ticked);
+    // One that cannot be opened is named and left; the rest goes on.
+    for (const r of shared.reach) {
+      const box = shown.find((a) => a.itemId === r.id && ticked.has(a.id));
+      if (!box) continue;
+      try {
+        await assertWidenable(ownerId, [r], new Set([r.id]));
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        ticked.delete(box.id);
+        notes.push(err.message);
+      }
+    }
     const taken = admin === "yes" ? takenByYes(shared) : [];
     // Only what they were shown is answered; the rest stays a question.
     const answered = new Set([...taken, ...shown.map((a) => a.itemId)]);
@@ -269,17 +318,6 @@ async function writeAsOwner(input: {
           ],
         }))
       );
-    await rememberDeclinedItems(db, workspaceId, {
-      offered: [
-        ...shown.map((a) => a.id),
-        // Not seen before their no: it does not hold this version, and is
-        // asked with the next (its own id is not among the remembered).
-        ...(admin === "no"
-          ? asks.filter((a) => !shown.includes(a)).map((a) => a.itemId)
-          : []),
-      ],
-      ticked,
-    });
   }
   // Dynamic import: the workspaces router pulls a large graph.
   const { installTemplateFromCatalog } =
@@ -352,15 +390,28 @@ async function applyOwnUnderLock(
       workspaceId,
       userId
     );
-    const own = await ownItems(items, workspaceId);
+    const own = await ownItems(items, workspaceId, userId);
     return {
       own,
       space: { workspaceId, packageSlug: pkg.slug, items: own.items },
     };
   };
   const { own, space } = await read();
+  // Their page could not read the boxes, or is an old one: such a yes would
+  // land the version with their questions unanswered.
+  if (!input.acceptItems && itemChoices(own.items).some((c) => !c.saidNo))
+    throw packageUpdateRefusal(
+      "PRECONDITION_FAILED",
+      "PAGE_OUT_OF_DATE",
+      "Reload the page: there are choices for you. Nothing was written."
+    );
   const ids = input.acceptItems ?? [];
+  assertShown(input);
   assertItemChoices(ids, [space]);
+  const { answered, open } = answeredItems(own.items, input);
+  const unseen = itemsWaiting(open);
+  // It can refuse: before the first write.
+  await assertWidenable(userId, own.items.reach, new Set(ids));
   // An admin who answered first was shown every line: nothing else is theirs.
   const admin = said.admin
     ? answerFor(said.admin, (await ownerPlan(userId, pkg, workspaceId)).half)
@@ -370,13 +421,13 @@ async function applyOwnUnderLock(
     : [
         ...(await waitsForAdmin(userId, pkg, workspaceId)),
         ...own.forAdmin,
-        ...own.asks.map((a) => a.label),
+        ...own.asks.filter((a) => !a.saidNo).map((a) => a.label),
       ];
   const ticked = input.acceptItems
     ? await applyItemChoices({
         userId,
         ids,
-        spaces: [space],
+        spaces: [{ ...space, items: answered }],
       })
     : [];
   const { reply, notes } = await writeAsOwner({
@@ -385,7 +436,7 @@ async function applyOwnUnderLock(
     workspaceId,
     held,
     ...(admin ? { answer: said.admin } : {}),
-    itemChoicesMade: input.acceptItems !== undefined,
+    itemChoicesMade: unseen.length === 0,
   });
   if (ids.length > 0)
     await archiveItemChoices({
@@ -399,7 +450,10 @@ async function applyOwnUnderLock(
     !!reply.layers || !!reply.reconciled?.properties.lifecycles?.refused.length;
   // Their half is done: landed, or only an admin's answer is missing. Else it
   // stays theirs, to finish.
-  if ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
+  if (
+    unseen.length === 0 &&
+    ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
+  )
     await recordHalf(at, {
       owner: { said: "yes", by: userId, at: new Date().toISOString() },
     });
@@ -411,6 +465,9 @@ async function applyOwnUnderLock(
     ...withWarning([
       ...ticked,
       ...notes,
+      ...(unseen.length > 0
+        ? ["Reload the page: there are new choices for you."]
+        : []),
       ...(reply.warning && (!waits || ownPartFailed) ? [reply.warning] : []),
     ]),
   };

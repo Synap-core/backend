@@ -53,6 +53,9 @@ export interface ProfileRetirement {
   mergedInto?: string;
 }
 
+/** The reason `ProfileRepository.delete` writes: a person deleted the type. */
+export const DELETED_BY_A_PERSON = "deleted";
+
 /**
  * Read a row's tombstone. Any non-null object under `ui_hints.retired` counts —
  * a malformed tombstone fails CLOSED (never revived), because reviving is the

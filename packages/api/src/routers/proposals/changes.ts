@@ -106,6 +106,7 @@ const ENTITY_SHAPE_KEYS = new Set([
   "profileSlug",
   "documentId",
   "properties",
+  "notAdded",
 ]);
 
 export function buildProposalChanges(
@@ -289,6 +290,16 @@ export function buildProposalChanges(
       // The live row was read: a key it lacks is a READING ("empty now").
       { read: !!liveProps, value: liveProps?.[key] }
     );
+
+  // A template that would leave something out says it before the yes.
+  if (Array.isArray(data.notAdded) && data.notAdded.length > 0)
+    changes.push({
+      path: "notAdded",
+      label: "Not added",
+      operation,
+      after: data.notAdded,
+      valueType: "array",
+    });
 
   for (const key of ["title", "description", "profileSlug", "documentId"]) {
     if (data[key] !== undefined) {

@@ -233,7 +233,7 @@ import {
   readTemplateItems,
 } from "../template-apply/template-items.js";
 import { buildProposalChanges } from "../../routers/proposals/changes.js";
-import { applyPackageUpdate } from "./apply.js";
+import { applyPackageUpdate as applySent } from "./apply.js";
 import { refusalReasonOf } from "./refusals.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerPackageUpdateExecutors } from "../../routers/proposals/executors/package-update.js";
@@ -318,6 +318,19 @@ async function seedCapability(id: string, templateKey: string, hash: string) {
 
 const person = (): Context =>
   ({ db, authenticated: true, userId: OWNER }) as unknown as Context;
+/** As their page sends it: with a list of ticks goes what it showed. */
+const applyPackageUpdate: typeof applySent = async (ctx, input) => {
+  if (!input.acceptItems || input.shownItems) return applySent(ctx, input);
+  const plan = await getPackageUpdatePlan(input.slug, {
+    userId: ctx.userId as string,
+  });
+  return applySent(ctx, {
+    ...input,
+    shownItems: [plan, ...(plan.spaces ?? [])].flatMap((p) =>
+      (p.choices ?? []).map((c) => c.id)
+    ),
+  });
+};
 const agent = (): Context =>
   ({ ...person(), agentUserId: randomUUID() }) as unknown as Context;
 
@@ -1055,6 +1068,20 @@ describe("the names a person takes", () => {
     expect(await update([])).not.toHaveProperty("warning");
   });
 
+  it("a yes that does not say what was shown turns nothing into a no", async () => {
+    const before = await choices();
+    await applySent(person(), {
+      slug: "brand-library",
+      expectedVersion: "h-336546",
+      choices: {},
+      acceptItems: [],
+    });
+    expect(await choices()).toEqual(before);
+    // The same from a page that shows them all: remembered, and folded.
+    await update([]);
+    expect((await choices()).every((c) => c.saidNo && !c.suggested)).toBe(true);
+  });
+
   it("an agent may not take them", async () => {
     const ids = (await choices()).map((c) => c.id);
     const err = await applyPackageUpdate(agent(), {
@@ -1333,7 +1360,7 @@ describe("a skill the new version lets more people or agents use", () => {
     skills: [{ name: "send_mail", scope: "pod", agentTypes: [] }],
   };
   const LABELS = [
-    'Skill "send_mail" can be used in every space',
+    'Skill "send_mail" can be used in every space, and its capability\'s tools with it',
     'Skill "send_mail" can be used by every agent',
   ];
 
@@ -1421,6 +1448,40 @@ describe("a skill the new version lets more people or agents use", () => {
     ).toEqual(LABELS);
   });
 
+  it("a skill of the pod, with no person behind it: every admin reads its two lines, on each page", async () => {
+    await q(
+      `update skills set scope = 'workspace', workspace_id = null where id = $1`,
+      [SKILL]
+    );
+    await q(`update capabilities set template_key = 'gmail' where id = $1`, [
+      CAP_GMAIL,
+    ]);
+    const boxes = async (userId: string | undefined) => ({
+      capability: (
+        await getPackageUpdatePlan("gmail", userId ? { userId } : undefined)
+      ).choices!.map((c) => c.label),
+      space: itemChoices(
+        await readTemplateItems({
+          workspaceId: WS_BRAND,
+          packageSlug: "brand-library",
+          definition: {},
+          playbooks: undefined,
+          capabilities: [{ templateKey: "gmail" }],
+          automations: undefined,
+          rules: undefined,
+          userId,
+        })
+      ).map((c) => c.label),
+    });
+    const both = { capability: LABELS, space: LABELS };
+    for (const reader of [OWNER, randomUUID(), undefined])
+      expect(await boxes(reader)).toEqual(both);
+    // The same skill, once it is a person's own: that person alone.
+    await q(`update skills set scope = 'user' where id = $1`, [SKILL]);
+    expect(await boxes(OWNER)).toEqual(both);
+    expect(await boxes(randomUUID())).toEqual({ capability: [], space: [] });
+  });
+
   it("a space's template that sets the capability up: the same line, and a no is remembered so the update can finish", async () => {
     await q(`update capabilities set template_key = 'gmail' where id = $1`, [
       CAP_GMAIL,
@@ -1434,6 +1495,8 @@ describe("a skill the new version lets more people or agents use", () => {
         capabilities: [{ templateKey: "gmail" }],
         automations: undefined,
         rules: undefined,
+        // The skill is this person's own: only they are asked about it.
+        userId: OWNER,
       });
     const answer = async (ids: string[]) =>
       applyItemChoices({

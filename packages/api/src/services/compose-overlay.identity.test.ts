@@ -35,6 +35,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: { select: () => chain },
     reconcileWorkspaceFromDefinition: reconcileMock,
+    // No type was deleted here (its own suite: removed-type-left-out).
+    leaveOutDeletedTypes: async (_db: unknown, i: { definition: unknown }) => ({
+      definition: i.definition,
+      types: new Set(),
+      known: new Set(),
+      lines: [],
+      keys: [],
+    }),
     // The template-state writer, applied to the stored row with the REAL
     // merge (`withPack`) so the ledger it would write is asserted.
     upsertPack: upsertPackMock.mockImplementation(

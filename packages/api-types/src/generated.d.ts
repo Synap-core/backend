@@ -2057,6 +2057,7 @@ declare const CARD_DOORS: readonly [
 	"goals:convert",
 	"target:open",
 	"link:open",
+	"decision:accept",
 	"pod-admin:health",
 	"connections:open",
 	"capabilities:updates"
@@ -17585,6 +17586,13 @@ export interface PackageUpdateItemChoice {
 	note?: string;
 	/** Start ticked: the template named it and nobody changed it since. */
 	suggested: boolean;
+	/** A yes also changes it in the other spaces that use it: the page says so. */
+	reachesOthers?: true;
+	/**
+	 * They said no to it before, and the template says the same since: folded,
+	 * still theirs to tick, and never counted as a choice.
+	 */
+	saidNo?: true;
 }
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
@@ -18410,6 +18418,12 @@ export interface WorkspacePreflightReport {
 	 * apply still succeeds) and do NOT flip this false.
 	 */
 	ok: boolean;
+	/**
+	 * What the install will leave out because a person deleted a type on this
+	 * pod, one line each. The person reads it before they say yes; it does not
+	 * flip `ok`. Absent: nothing is.
+	 */
+	notAdded?: string[];
 	/** Structural / cross-reference errors (same set the create door throws on). */
 	validationErrors: string[];
 	profiles: {
@@ -18619,6 +18633,8 @@ export interface PropertyRelationResolutionReport {
  * Why a pass left an item the template declares and the space does not hold:
  *   removed — the template gave it, so a person removed it;
  *   unsure  — the space is older than the record: new or removed, not known;
+ *   deleted — a type of the pod a person deleted, never given here: a yes
+ *             restores it, also in the spaces that used it;
  *   waits   — new, and only an update a person accepts brings it;
  *   access  — it exists elsewhere on the pod, and using it here would widen
  *             who reaches it;
@@ -18626,7 +18642,7 @@ export interface PropertyRelationResolutionReport {
  *             wrote it;
  *   maybe-edited — held, and written before the pod kept what it wrote.
  */
-export type TemplateItemLeft = "access" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
+export type TemplateItemLeft = "access" | "deleted" | "edited" | "maybe-edited" | "removed" | "unsure" | "waits";
 /**
  * One pass's reading: what the space held before it, what the pass added
  * (would add, in a dry run) and what it left. The value is what the template
@@ -18648,6 +18664,8 @@ export interface TemplateItemsSeen {
 		says?: string;
 		/** A yes changes what other spaces read too, or may. */
 		shared?: true;
+		/** "access": this space used it before and gave it up, or may have. */
+		was?: "removed" | "unsure";
 		why: TemplateItemLeft;
 	}>;
 	/**
@@ -20526,6 +20544,29 @@ export interface ServedEventDefinition extends Omit<EventDefinition, "filterKeys
 	payloadSchema: Record<string, unknown>;
 }
 declare const OperationalEventTypes: {
+	readonly ACCESS_REQUEST_DECIDED: {
+		readonly class: "fact";
+		readonly description: "A person allowed or dismissed an access request.";
+		readonly domain: "Access";
+		readonly label: "Access request decided";
+		readonly payload: import("zod").ZodObject<{
+			decidedByUserId: import("zod").ZodString;
+			requestId: import("zod").ZodString;
+			status: import("zod").ZodEnum<{
+				allowed: "allowed";
+				dismissed: "dismissed";
+			}>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the request";
+			readonly type: "access_request";
+		};
+		readonly type: "access_request.decided.completed";
+		readonly waitable: true;
+	};
 	readonly AGENT_ADD_QUEUED: {
 		readonly class: "fact";
 		readonly description: "Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).";
@@ -21674,6 +21715,7 @@ declare const OperationalEventTypes: {
 			fix: import("zod").ZodNullable<import("zod").ZodObject<{
 				door: import("zod").ZodString;
 				label: import("zod").ZodString;
+				ref: import("zod").ZodOptional<import("zod").ZodString>;
 			}, import("zod/v4/core").$strip>>;
 			liftedBy: import("zod").ZodString;
 			openedAt: import("zod").ZodString;
@@ -52234,6 +52276,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				config: Record<string, unknown>;
 				id: string;
+				replace?: boolean | undefined;
 			};
 			meta: object;
 			output: {
@@ -54751,6 +54794,32 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				services: {
+					connections: {
+						account: string | null;
+						binding: string | null;
+						href: string | null;
+						id: string;
+						intakes: {
+							lastArrivalAt: string | null;
+							mode: "feed" | "pull" | "push";
+							state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+							type: string;
+						}[];
+						kind: "account" | "feed" | "key" | "webhook";
+						name: string;
+						ownerUserId: string | null;
+						provider: string;
+						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+						store: "code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+						workspaceId: string | null;
+					}[];
+					key: string;
+					kind: "address" | "service";
+					name: string;
+					provider: string;
+					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+				}[];
 				sources: {
 					binding: string | null;
 					connectionIds?: string[] | undefined;

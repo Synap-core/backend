@@ -232,9 +232,6 @@ export const answerPackageUpdatePartInputSchema = z.object({
   acceptItems: z.array(z.string().max(64)).max(1000).optional(),
   shownItems: z.array(z.string().max(64)).max(1000).optional(),
 });
-export type AnswerPackageUpdatePartInput = z.input<
-  typeof answerPackageUpdatePartInputSchema
->;
 
 /**
  * `added` with the owner's half done; `agreed`, it comes with the owner's own
@@ -422,8 +419,8 @@ export interface PackageUpdateItemChoice {
   /** A yes also changes it in the other spaces that use it: the page says so. */
   reachesOthers?: true;
   /**
-   * Somebody already said no to this line as the template still has it: the
-   * page folds it, asks nothing, and a tick takes it after all.
+   * They said no to it before, and the template says the same since: folded,
+   * still theirs to tick, and never counted as a choice.
    */
   saidNo?: true;
 }
@@ -550,6 +547,11 @@ export const applyPackageUpdateInputSchema = z.object({
    * offered until they choose.
    */
   acceptItems: z.array(z.string().min(1).max(200)).max(500).optional(),
+  /**
+   * Ids of every box that was on their page. Only one of these, left unticked,
+   * is a no; any other stays a question.
+   */
+  shownItems: z.array(z.string().min(1).max(200)).max(500).optional(),
 });
 export type ApplyPackageUpdateInput = z.input<
   typeof applyPackageUpdateInputSchema
@@ -570,6 +572,7 @@ export const applySpacePackageUpdateInputSchema =
   spacePackageUpdateInputSchema.extend({
     expectedVersion: z.string().min(1),
     acceptItems: applyPackageUpdateInputSchema.shape.acceptItems,
+    shownItems: applyPackageUpdateInputSchema.shape.shownItems,
   });
 export type ApplySpacePackageUpdateInput = z.input<
   typeof applySpacePackageUpdateInputSchema

@@ -5,7 +5,7 @@
  * and the catalog is served from a map.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -139,13 +139,14 @@ vi.mock("../playbooks/playbook-activators.js", () => ({
 }));
 
 import {
+  DELETED_BY_A_PERSON,
   runWithActingAgent,
   TEMPLATE_RECORD_KINDS,
   templateItemKey,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
-  applyOwnSpaceUpdate,
+  applyOwnSpaceUpdate as applySent,
   getOwnSpaceUpdatePlan,
   sayNotNow,
   skipOwnSpaceUpdate,
@@ -153,6 +154,7 @@ import {
 import { answerAdminPart } from "./admin-part.js";
 import {
   assertItemChoices,
+  dateOldNos,
   ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
@@ -310,6 +312,18 @@ beforeEach(async () => {
 
 const as = (userId: string) => ({ userId });
 const at = { workspaceId: MINE, slug: "crm" };
+/** As their page sends it: with a list of ticks goes what it showed. */
+const applyOwnSpaceUpdate: typeof applySent = async (ctx, input) => {
+  const shownItems =
+    input.acceptItems && !input.shownItems
+      ? await getOwnSpaceUpdatePlan(ctx, input).then(
+          (plan) =>
+            plan.spaces!.flatMap((s) => (s.choices ?? []).map((c) => c.id)),
+          () => undefined
+        )
+      : input.shownItems;
+  return applySent(ctx, { ...input, ...(shownItems ? { shownItems } : {}) });
+};
 const accept = (userId = ANN) =>
   applyOwnSpaceUpdate(as(userId), {
     ...at,
@@ -703,7 +717,7 @@ describe("the owner of a space accepts its update", () => {
       "settled",
       "unread",
     ]);
-    const split = await ownItems(all, MINE);
+    const split = await ownItems(all, MINE, ANN);
     expect(split.items.names.map((n) => n.what)).toEqual([
       "space",
       "view",
@@ -1129,6 +1143,9 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     must?: boolean;
     seed?: string;
     lead?: boolean;
+    audience?: boolean;
+    /** Its capability lets this skill be used in every space. */
+    opens?: boolean;
     about: string;
   };
   const release = async (version: string, says: Says) => {
@@ -1162,6 +1179,16 @@ describe("in the admin's half, what somebody of the space touched has its own bo
               : []),
           ],
         },
+        ...(says.audience
+          ? [
+              {
+                slug: "audience",
+                displayName: "Audience",
+                scope: "shared",
+                properties: [],
+              },
+            ]
+          : []),
         ...(says.lead
           ? [
               {
@@ -1182,7 +1209,23 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       version,
       dependencies: [],
       workspaceDefinition: definition,
-      packageDefinition: { _meta: { slug: "crm" }, ...definition },
+      packageDefinition: {
+        _meta: { slug: "crm" },
+        ...definition,
+        ...(says.opens
+          ? {
+              capabilities: [
+                {
+                  templateKey: "mail",
+                  definition: {
+                    key: "mail",
+                    skills: [{ name: "send_mail", scope: "pod" }],
+                  },
+                },
+              ],
+            }
+          : {}),
+      },
     });
     await q(`update cp_catalog_cache set version = $1 where slug = 'crm'`, [
       version,
@@ -1353,6 +1396,14 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       ...(shownItems === null ? {} : { shownItems: shown }),
     });
   };
+  /** The boxes still asked, and those folded as refused before. */
+  const boxes = async () => {
+    const all = (await part())?.choices ?? [];
+    return {
+      asked: all.filter((c) => !c.saidNo),
+      folded: all.filter((c) => c.saidNo),
+    };
+  };
   const own = (expectedVersion: string) =>
     applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems: [] });
   const about = async () =>
@@ -1408,7 +1459,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         await release("h-3", { ...t.says, about: "Two" });
         const next = (await part())!;
         expect(next.lines).toHaveLength(1);
-        expect(next).not.toHaveProperty("choices");
+        expect(await boxes()).toMatchObject({
+          asked: [],
+          folded: [{ label: t.label, suggested: false, saidNo: true }],
+        });
         await both("h-3");
         expect(await t.here()).toEqual(t.left);
         expect(await about()).toBe("Two");
@@ -1423,9 +1477,34 @@ describe("in the admin's half, what somebody of the space touched has its own bo
 
         if (!t.later) return;
         await release("h-5", { ...t.later, about: "Two" });
-        expect((await part())!.choices).toHaveLength(1);
+        expect(await boxes()).toMatchObject({
+          asked: [{ label: expect.any(String) }],
+          folded: [],
+        });
       }
     );
+
+    it("left once, they change their mind: ticked in the fold, it is written", async () => {
+      await own("h-2");
+      await say([]);
+      await release("h-3", { ...t.says, about: "Two" });
+      await own("h-3");
+      const [folded] = (await boxes()).folded;
+      expect(await say([folded!.id])).toEqual({ outcome: "added" });
+      expect(await t.here()).toEqual(t.taken);
+      expect(await offered()).toBe(false);
+    });
+
+    it("folded and not opened, it holds nothing and stays refused", async () => {
+      await own("h-2");
+      await say([]);
+      await release("h-3", { ...t.says, about: "Two" });
+      await own("h-3");
+      expect(await say([], "yes", [])).toEqual({ outcome: "added" });
+      expect(await t.here()).toEqual(t.left);
+      await release("h-4", { ...t.says, about: "Three" });
+      expect((await boxes()).folded).toHaveLength(1);
+    });
 
     it.each(["the owner first", "the admin first"])(
       "ticked, it is written once (%s)",
@@ -1453,7 +1532,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await t.here()).toEqual(t.left);
       expect(await offered()).toBe(false);
       await release("h-3", { ...t.says, about: "Two" });
-      expect(await part()).not.toHaveProperty("choices");
+      expect(await boxes()).toMatchObject({
+        asked: [],
+        folded: [{ label: t.label }],
+      });
     });
   });
 
@@ -1510,6 +1592,293 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         true,
       ],
     ]);
+  });
+
+  describe("a skill the template opens to every space", () => {
+    const LABEL =
+      'Skill "send_mail" can be used in every space, and its capability\'s tools with it';
+    /** A capability with one skill and one tool, in `home`; null = the pod's. */
+    const mail = async (
+      home: string | null,
+      whose: { scope: string; userId: string } = {
+        scope: "workspace",
+        userId: ANN,
+      }
+    ) => {
+      const [cap, skill, tool] = [randomUUID(), randomUUID(), randomUUID()];
+      await h.client!.exec(
+        `delete from links; delete from skills; delete from tools`
+      );
+      await q(
+        `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) values ($1,'Mail',$2,$3,'mail','{"templateKey":"mail"}'::jsonb)`,
+        [cap, home, ANN]
+      );
+      await q(
+        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status, provider_spec, metadata) values ($1,'send_mail','declarative',$4,$2,$3,true,'active','{}'::jsonb,'{}'::jsonb)`,
+        [skill, home, whose.userId, whose.scope]
+      );
+      await q(
+        `insert into tools (id, name, kind, executor, workspace_id, created_by, approved, config) values ($1,'mail','external','is-agent',$2,$3,true,'{}'::jsonb)`,
+        [tool, home, ANN]
+      );
+      for (const [type, id] of [
+        ["skill", skill],
+        ["tool", tool],
+      ])
+        await q(
+          `insert into links (id, from_type, from_id, link_type, to_type, to_id) values (gen_random_uuid(),$1,$2,'member_of','capability',$3)`,
+          [type, id, cap]
+        );
+      await setRecord({});
+      await release("h-2", { opens: true, about: "One" });
+      return { cap, skill, id: `reach:${skill}:scope:pod` };
+    };
+    beforeEach(async () => {
+      await q(`delete from capabilities`);
+    });
+    const reach = async () =>
+      (
+        await q<{ scope: string; workspace_id: string | null }>(
+          `select scope, workspace_id from skills`
+        )
+      ).map((x) => [x.scope, x.workspace_id]);
+    const HOME = [["workspace", MINE]];
+    const owners = async () =>
+      (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+        (s) => s.choices ?? []
+      );
+    const answers = (acceptItems: string[], expectedVersion = "h-2") =>
+      applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems });
+
+    it("of the space: its owner's own box, unticked, that says what goes with it", async () => {
+      const { id } = await mail(MINE);
+      expect(await owners()).toEqual([
+        {
+          id,
+          label: LABEL,
+          note: "Every space on this pod can then use it, with its tools and connection. This can't be undone here yet.",
+          suggested: false,
+        },
+      ]);
+      // Not a word of it to an admin, nor among what waits for one.
+      expect(JSON.stringify(await part())).not.toMatch(
+        /send_mail|every space, /
+      );
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).forAdmin
+      ).not.toContainEqual(LABEL);
+    });
+
+    it("only the owner's own tick opens it", async () => {
+      const { id } = await mail(MINE);
+      await answers([]);
+      await say([]);
+      expect(await reach()).toEqual(HOME);
+      expect(await offered()).toBe(false);
+      await release("h-3", { opens: true, about: "Two" });
+      expect(await owners()).toMatchObject([{ id, saidNo: true }]);
+      await answers([id], "h-3");
+      expect(await reach()).toEqual([["pod", null]]);
+    });
+
+    it("an admin's yes, or its id slipped into their answer, opens nothing", async () => {
+      const { id, skill } = await mail(MINE);
+      const print = createHash("sha256")
+        .update(JSON.stringify([MINE, id, LABEL]))
+        .digest("hex")
+        .slice(0, 32);
+      for (const forged of [id, skill, print])
+        for (const shown of [[], [forged]])
+          await expect(say([forged], "yes", shown)).rejects.toMatchObject({
+            code: "CONFLICT",
+          });
+      // And as if the owner sent it: they are not that.
+      await expect(
+        applyOwnSpaceUpdate(as(BOB), {
+          ...at,
+          expectedVersion: "h-2",
+          acceptItems: [id],
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await say([]);
+      await answers([]);
+      expect(await reach()).toEqual(HOME);
+    });
+
+    it("an answer kept with such an id opens nothing when the owner accepts", async () => {
+      const { id } = await mail(MINE);
+      await say([]);
+      await q(
+        `update workspaces set settings = jsonb_set(jsonb_set(settings, '{updateParts,crm,admin,ticked}', $2::jsonb), '{updateParts,crm,admin,choices}', $2::jsonb) where id = $1`,
+        [MINE, JSON.stringify([id])]
+      );
+      await answers([]);
+      expect(await reach()).toEqual(HOME);
+    });
+
+    it("what cannot be opened is refused before the update writes anything", async () => {
+      const { id } = await mail(MINE);
+      // Every space has another tool of that name: theirs to rename first.
+      await q(
+        `insert into tools (id, name, kind, executor, created_by, approved, config) values ($1,'mail','external','is-agent',$2,true,'{}'::jsonb)`,
+        [randomUUID(), ANN]
+      );
+      const before = await q(`select settings from workspaces where id = $1`, [
+        MINE,
+      ]);
+      await expect(answers([id])).rejects.toThrow(/can't be opened/);
+      expect(await reach()).toEqual(HOME);
+      expect((await mine()).fields).toEqual([]);
+      expect(
+        await q(`select settings from workspaces where id = $1`, [MINE])
+      ).toEqual(before);
+    });
+
+    it("a person's own: that person's box alone, and nobody's when they are not the owner", async () => {
+      const eves = await mail(MINE, { scope: "user", userId: EVE });
+      expect(await owners()).toEqual([]);
+      expect(await part()).not.toHaveProperty("choices");
+      await expect(answers([eves.id])).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      expect(await reach()).toEqual([["user", MINE]]);
+      await q(`delete from capabilities`);
+      const anns = await mail(MINE, { scope: "user", userId: ANN });
+      expect(await owners()).toMatchObject([{ id: anns.id }]);
+      expect(await part()).not.toHaveProperty("choices");
+      await answers([anns.id]);
+      expect(await reach()).toEqual([["pod", null]]);
+    });
+
+    it("of the whole pod: an admin's box, never the owner's", async () => {
+      const { id } = await mail(null);
+      expect(await owners()).toEqual([]);
+      await expect(answers([id])).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      const [box] = (await part())!.choices!;
+      expect(box).toMatchObject({ label: LABEL, suggested: false });
+      await answers([]);
+      expect(await reach()).toEqual([["workspace", null]]);
+      await say([box!.id]);
+      expect(await reach()).toEqual([["pod", null]]);
+    });
+  });
+
+  describe("a shared type a person deleted on this pod", () => {
+    const NOTE =
+      "Removed on this pod. A yes brings it back, also in the spaces that used it";
+    /** Ann's type. Used by `space`, whose people could see it. */
+    const audience = async (space: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into profiles (id, slug, display_name, scope, user_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'audience','Audience','shared',$2,'kind','pod',false,$3::jsonb)`,
+        [id, ANN, JSON.stringify({ retired: { reason: DELETED_BY_A_PERSON } })]
+      );
+      await q(
+        `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+        [id, space]
+      );
+      await setRecord({}, [templateItemKey.kind("audience")]);
+      await release("h-2", { audience: true, about: "One" });
+    };
+    const active = async () =>
+      (
+        await q<{ is_active: boolean }>(
+          `select is_active from profiles where slug = 'audience'`
+        )
+      ).map((p) => p.is_active);
+
+    it("is the admin's question; ticked, it is back once", async () => {
+      await audience(THEIRS);
+      const shown = (await part())!;
+      expect(shown.choices).toEqual([
+        {
+          id: expect.any(String),
+          label: 'Type "Audience"',
+          note: NOTE,
+          suggested: false,
+        },
+      ]);
+      // Never among the owner's own boxes.
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+          (s) => s.choices ?? []
+        )
+      ).toEqual([]);
+      await own("h-2");
+      expect(await active()).toEqual([false]);
+      await say([shown.choices![0]!.id]);
+      expect(await active()).toEqual([true]);
+    });
+
+    it("an admin who could never see it reads nothing of it, and it holds nothing", async () => {
+      await audience(MINE);
+      const shown = (await part())!;
+      expect(shown).not.toHaveProperty("choices");
+      expect(JSON.stringify(shown)).not.toMatch(/audience|removed/i);
+      await own("h-2");
+      expect(await say([])).toEqual({ outcome: "added" });
+      expect(await offered()).toBe(false);
+      expect(await active()).toEqual([false]);
+      // Nothing else is new: they are not asked, nor told that anything waits.
+      await release("h-3", { audience: true, about: "One" });
+      expect(await part()).toBeUndefined();
+      await own("h-3");
+      expect(await offered()).toBe(false);
+    });
+
+    it("of two admins, only the one who could see it is asked; the other's yes does not wait for it", async () => {
+      await audience(MINE);
+      // Eve only reads Ann's space, and is an admin of the pod.
+      await q(
+        `update workspace_members set role = 'viewer' where workspace_id = $1 and user_id = $2`,
+        [MINE, EVE]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+        [randomUUID(), POD, EVE]
+      );
+      const read = async (userId: string) =>
+        (await listPackageUpdates({ userId })).parts;
+      const [eves] = await read(EVE);
+      expect(eves!.choices).toMatchObject([{ label: 'Type "Audience"' }]);
+      const [bobs] = await read(BOB);
+      expect(bobs).not.toHaveProperty("choices");
+      // The id he never got is refused from him.
+      await expect(
+        say([eves!.choices![0]!.id], "yes", [eves!.choices![0]!.id])
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await own("h-2");
+      expect(await say([])).toEqual({ outcome: "added" });
+      expect(await offered()).toBe(false);
+      // Alone, it is only hers to read.
+      await release("h-3", { audience: true, about: "One" });
+      expect(await read(BOB)).toEqual([]);
+      expect(await read(EVE)).toHaveLength(1);
+    });
+
+    it("the owner's yes alone never brings it back, whatever the record holds", async () => {
+      await audience(THEIRS);
+      await setRecord({ "back:kind:audience": "" });
+      await own("h-2");
+      expect(await active()).toEqual([false]);
+    });
+
+    it("refused, it is folded, and theirs to take back", async () => {
+      await audience(THEIRS);
+      await own("h-2");
+      await say([]);
+      expect(await active()).toEqual([false]);
+      expect(await offered()).toBe(false);
+      await release("h-3", { audience: true, about: "Two" });
+      await own("h-3");
+      const { asked, folded } = await boxes();
+      expect(asked).toEqual([]);
+      expect(folded).toMatchObject([{ label: 'Type "Audience"', note: NOTE }]);
+      await say([folded[0]!.id]);
+      expect(await active()).toEqual([true]);
+    });
   });
 
   it("a box that is not the part's, or ticked and not shown: refused, and nothing is kept", async () => {
@@ -1594,7 +1963,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await about()).toBe("One");
       expect(await offered()).toBe(false);
       await release("h-3", { label: "Sketch", terms: "Terms", about: "Two" });
-      expect(await part()).not.toHaveProperty("choices");
+      expect(await boxes()).toMatchObject({
+        asked: [],
+        folded: [{ id: box.field }],
+      });
     }
   );
 
@@ -1607,7 +1979,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     expect(await about()).toBeNull();
     expect(await offered()).toBe(false);
     await release("h-3", { label: "Sketch", terms: "Terms", about: "Two" });
-    expect((await part())!.choices!.map((c) => c.id)).toEqual([box.field]);
+    expect(await boxes()).toMatchObject({
+      asked: [{ id: box.field }],
+      folded: [{ id: box.label }],
+    });
   });
 
   it("a page that does not say what it showed answers no box", async () => {
@@ -1665,10 +2040,29 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       await say([]);
       expect(await offered()).toBe(false);
       await release("h-3", { seed: "one", about: "Two" });
-      expect(await box()).toBeUndefined();
+      // Refused, it is folded; made, there is nothing left to say.
+      expect(await box()).toEqual(
+        said === "ticked"
+          ? undefined
+          : expect.objectContaining({ saidNo: true })
+      );
       await answers("h-3", []);
       await say([]);
       expect(await records()).toEqual(made);
+    });
+
+    it("refused, then taken back from the fold: it is made once", async () => {
+      await asExtension();
+      await setRecord({}, [templateItemKey.seed(SEED)]);
+      await release("h-2", { seed: "one", about: "One" });
+      await answers("h-2", []);
+      await say([]);
+      await release("h-3", { seed: "one", about: "Two" });
+      await answers("h-3", [(await box())!.id]);
+      await say([]);
+      expect(await records()).toEqual([["First deal", MINE]]);
+      await release("h-4", { seed: "one", about: "Three" });
+      expect(await box()).toBeUndefined();
     });
 
     it("one known to be removed is not asked, nor brought back", async () => {
@@ -1680,5 +2074,323 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       await say([]);
       expect(await records()).toEqual([]);
     });
+  });
+
+  describe("on the page of the whole space and of its owner, a no is folded", () => {
+    const BUDGET = 'Field "Budget" (Deal)';
+    const VIEW = 'View "All deals"';
+    /** Another version: `budget` and `view` are what the template says there. */
+    const serve = async (version: string, must = false, view = "table") => {
+      const definition = {
+        ...IN_THE_SPACE,
+        profiles: [
+          {
+            ...IN_THE_SPACE.profiles[0]!,
+            properties: [
+              {
+                slug: "budget",
+                label: "Budget",
+                valueType: "number",
+                required: must,
+              },
+              {
+                slug: `new_${version.slice(2)}`,
+                label: version,
+                valueType: "string",
+              },
+            ],
+          },
+        ],
+        views: [{ name: "All deals", type: view, scopeProfileSlug: "deal" }],
+      };
+      h.catalog.set("crm", {
+        source: "cache",
+        version,
+        dependencies: [],
+        workspaceDefinition: definition,
+        packageDefinition: { _meta: { slug: "crm" }, ...definition },
+      });
+      await q(`update cp_catalog_cache set version = $1 where slug = 'crm'`, [
+        version,
+      ]);
+    };
+    const pages = {
+      "the owner's page": async () =>
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces![0]!.choices!,
+      "the whole-space page": async () =>
+        (await getPackageUpdatePlan("crm", { userId: ANN })).spaces!.find(
+          (s) => s.workspaceId === MINE
+        )!.choices!,
+    };
+    const accepts = (expectedVersion: string, acceptItems: string[]) =>
+      applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems });
+    const nos = async () =>
+      (
+        await q<{ d: string[] | null }>(
+          `select settings #> '{template,declinedItems}' as d from workspaces where id = $1`,
+          [MINE]
+        )
+      )[0]!.d ?? [];
+    const here = async () => [
+      ...(await mine()).fields,
+      ...(await mine()).views,
+    ];
+
+    beforeEach(async () => {
+      await setRecord({
+        [templateItemKey.field("deal", "budget")]: "",
+        [templateItemKey.view("All deals")]: "",
+      });
+      await serve("h-2");
+    });
+
+    describe.each(Object.entries(pages))("%s", (_page, read) => {
+      const lines = async () =>
+        (await read()).map((c) => [c.label, c.saidNo ?? false]).sort();
+
+      it("two versions in a row ask it once; a change of the template opens that line alone", async () => {
+        expect(await lines()).toEqual([
+          [BUDGET, false],
+          [VIEW, false],
+        ]);
+        await accepts("h-2", []);
+        for (const version of ["h-3", "h-4"]) {
+          await serve(version);
+          // Nothing to choose, and it still waits for its yes.
+          expect(await lines()).toEqual([
+            [BUDGET, true],
+            [VIEW, true],
+          ]);
+          expect(await offered()).toBe(true);
+          await accepts(version, []);
+          expect(await offered()).toBe(false);
+        }
+        await serve("h-5", true);
+        expect(await lines()).toEqual([
+          [BUDGET, false],
+          [VIEW, true],
+        ]);
+        await accepts("h-5", []);
+        await serve("h-6", true, "list");
+        expect(await lines()).toEqual([
+          [BUDGET, true],
+          [VIEW, false],
+        ]);
+        expect(await here()).not.toContain("budget");
+        expect(await here()).not.toContain("All deals");
+      });
+
+      it("they change their mind: ticked in the fold, it is made", async () => {
+        await accepts("h-2", []);
+        await serve("h-3");
+        const folded = (await read()).find((c) => c.label === BUDGET)!;
+        await accepts("h-3", [folded.id]);
+        expect(await here()).toContain("budget");
+        expect(await here()).not.toContain("All deals");
+        await serve("h-4");
+        expect(await lines()).toEqual([[VIEW, true]]);
+      });
+
+      it("a no from before its value was kept: a start gives it today's, and a later change opens it", async () => {
+        await accepts("h-2", []);
+        const old = (await nos()).filter((d) => !d.includes("="));
+        expect(old).toHaveLength(2);
+        const [space] = await q<{ settings: Record<string, unknown> }>(
+          `update workspaces set settings = jsonb_set(settings, '{template,declinedItems}', $2::jsonb) where id = $1 returning settings`,
+          [MINE, JSON.stringify([...old, "item:gone"])]
+        );
+        await serve("h-3");
+        expect(await lines()).toEqual([
+          [BUDGET, true],
+          [VIEW, true],
+        ]);
+        const at2 = { id: MINE, ownerId: ANN, settings: space!.settings };
+        expect(await dateOldNos(at2)).toBe(3);
+        const [after] = await q<{ settings: unknown }>(
+          `select settings from workspaces where id = $1`,
+          [MINE]
+        );
+        // Once: the next start has nothing left to date.
+        expect(await dateOldNos({ ...at2, settings: after!.settings })).toBe(0);
+        await serve("h-4", true);
+        expect(await lines()).toEqual([
+          [BUDGET, false],
+          [VIEW, true],
+        ]);
+      });
+    });
+
+    it("a template that does not resolve at that start dates nothing", async () => {
+      await accepts("h-2", []);
+      const old = (await nos()).filter((d) => !d.includes("="));
+      const [space] = await q<{ settings: unknown }>(
+        `update workspaces set settings = jsonb_set(settings, '{template,declinedItems}', $2::jsonb) where id = $1 returning settings`,
+        [MINE, JSON.stringify(old)]
+      );
+      h.catalog.delete("crm");
+      expect(
+        await dateOldNos({ id: MINE, ownerId: ANN, settings: space!.settings })
+      ).toBe(0);
+      expect(await nos()).toEqual(old);
+    });
+  });
+
+  describe("only what their page showed is answered", () => {
+    const FIELD = 'Field "Budget" (Deal)';
+    const VIEW = 'View "All deals"';
+    beforeEach(async () => {
+      await setRecord({}, [
+        templateItemKey.field("deal", "budget"),
+        templateItemKey.view("All deals"),
+      ]);
+      await release("h-2", { about: "One" });
+    });
+    const page = async () =>
+      (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+        (s) => s.choices ?? []
+      );
+    const boxOf = async (label: string) =>
+      (await page()).find((c) => c.label === label)!;
+    const sent = (more: object, expectedVersion = "h-2") =>
+      applySent(as(ANN), { ...at, expectedVersion, ...more });
+
+    it.each(["the admin has not answered", "the admin said yes"])(
+      "a yes with no list, while there are choices for them, is not recorded (%s)",
+      async (when) => {
+        expect((await part())!.lines).not.toEqual([]);
+        if (when === "the admin said yes") await say([]);
+        await expect(sent({})).rejects.toMatchObject({
+          message:
+            "Reload the page: there are choices for you. Nothing was written.",
+          cause: { reasonCode: "PAGE_OUT_OF_DATE" },
+        });
+        expect(
+          (await getOwnSpaceUpdatePlan(as(ANN), at)).answered
+        ).not.toHaveProperty("owner");
+        if (when === "the admin has not answered") await say([]);
+        expect(await offered()).toBe(true);
+        expect((await page()).map((c) => c.saidNo ?? false)).toEqual([
+          false,
+          false,
+        ]);
+        expect(await about()).toBeNull();
+      }
+    );
+
+    it("a box that came after their page is no no of theirs: it is asked, and the update waits for it", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await say([]);
+      const answer = await sent({ acceptItems: [], shownItems: [field.id] });
+      expect(answer).toMatchObject({
+        warning: expect.stringContaining(
+          "Reload the page: there are new choices for you."
+        ),
+      });
+      expect(await offered()).toBe(true);
+      expect(await boxOf(VIEW)).not.toHaveProperty("saidNo");
+      expect(await boxOf(FIELD)).toMatchObject({ saidNo: true });
+      await sent({ acceptItems: [], shownItems: [view.id] });
+      expect(await offered()).toBe(false);
+    });
+
+    it("ticks with no word of what was shown: written, and nothing else is a no", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await sent({ acceptItems: [view.id] });
+      expect((await mine()).views).toEqual(["All deals"]);
+      expect(await boxOf(FIELD)).toMatchObject({ id: field.id });
+      expect(await boxOf(FIELD)).not.toHaveProperty("saidNo");
+      expect(await offered()).toBe(true);
+    });
+
+    it("a tick that was not on the page: refused, nothing written", async () => {
+      const [field, view] = [await boxOf(FIELD), await boxOf(VIEW)];
+      await expect(
+        sent({ acceptItems: [view.id], shownItems: [field.id] })
+      ).rejects.toMatchObject({ cause: { reasonCode: "PAGE_OUT_OF_DATE" } });
+      expect((await mine()).views).toEqual([]);
+    });
+  });
+
+  it("a record change that retires a type is on nobody's page, and holds no update", async () => {
+    await setRecord({});
+    await release("h-2", { about: "One" });
+    h.pending = [
+      {
+        opKey: "retire",
+        description: "Old notes become notes",
+        affected: 3,
+        destructive: true,
+      },
+    ];
+    const plan = await getOwnSpaceUpdatePlan(as(ANN), at);
+    expect(JSON.stringify([plan, await part()])).not.toContain("Old notes");
+    await own("h-2");
+    await say([]);
+    expect(h.ran).toEqual([]);
+    expect(await offered()).toBe(false);
+  });
+
+  it("nothing an admin gets back holds a word of the private space", async () => {
+    const PRIVATE = ["Our own label", "Our own text", "Our quiet board"];
+    await setRecord({
+      [templateItemKey.field("offer", "terms")]: "",
+      [templateItemKey.about("offer")]: "One",
+    });
+    await q(
+      `update property_defs set constraints = '{"enum":["draft"],"enumOptions":[{"key":"draft","label":"Our own label"}]}'::jsonb where id = $1`,
+      [STATUS]
+    );
+    await q(
+      `update profiles set ui_hints = ui_hints || '{"description":"Our own text"}'::jsonb where id = $1`,
+      [OFFER]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type) values ($1,$2,$3,'Our quiet board','table')`,
+      [randomUUID(), MINE, ANN]
+    );
+    const renamed = async () => {
+      await release("h-2", { label: "Sketch", terms: "Terms", about: "Two" });
+      const entry = h.catalog.get("crm") as {
+        workspaceDefinition: { profiles: Array<Record<string, unknown>> };
+      };
+      for (const p of entry.workspaceDefinition.profiles)
+        if (p.slug === "offer")
+          Object.assign(p, { displayName: "Proposal", formerNames: ["Offer"] });
+    };
+    await renamed();
+    const alone = await part();
+    // Their own type has the very name the shared one would take.
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'our-proposal','Proposal','workspace',$2,$3,'kind','workspace',true,'{}'::jsonb)`,
+      [randomUUID(), MINE, ANN]
+    );
+    const beside = await part();
+    expect(beside!.choices!.map((c) => c.label)).toContain(
+      'Kind "Offer" becomes "Proposal"'
+    );
+    // Not told apart, by any word.
+    expect(beside!.choices!.map((c) => [c.label, c.note])).toEqual(
+      alone!.choices!.map((c) => [c.label, c.note])
+    );
+    await own("h-2");
+    const said = [
+      alone,
+      beside,
+      await listPackageUpdates({ userId: BOB }),
+      await say([]),
+      await q(`select title, body from notifications where user_id = $1`, [
+        BOB,
+      ]),
+    ];
+    const all = JSON.stringify(said);
+    for (const hidden of [
+      ...PRIVATE,
+      "Space of crm",
+      "our-proposal",
+      MINE,
+      ANN,
+    ])
+      expect(all).not.toContain(hidden);
+    expect(all).not.toMatch(/already a type/i);
   });
 });
