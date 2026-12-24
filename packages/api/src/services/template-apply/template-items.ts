@@ -50,7 +50,6 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
-  isSettledReach,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -548,7 +547,7 @@ export function itemsWaiting(items: TemplateItems): string[] {
           (l.why === "edited" && !isMovedSchedule(l)) ||
           l.declined
       ),
-      ...items.reach.filter((r) => r.declined || isSettledReach(r)),
+      ...items.reach.filter((r) => r.declined),
     ].map((l) => l.id)
   );
   // One it no longer ships stays as it is: nothing waits on that.
