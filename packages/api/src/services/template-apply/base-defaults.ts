@@ -173,11 +173,6 @@ export interface BaseDefaultsChanges {
   automationsUpdated: string[];
   commandsAdded: string[];
   relationDefsAdded: string[];
-  /**
-   * Built-in states a start could not decide, for a pod admin on one space
-   * (`package-updates/builtin-states.ts`). Absent here; the preview adds it.
-   */
-  builtinStates?: Array<{ id: string; line: string }>;
   /** What the space was given up to now, for the record. */
   given: Given;
   /** The part that never creates an automation, and the automations it creates. */

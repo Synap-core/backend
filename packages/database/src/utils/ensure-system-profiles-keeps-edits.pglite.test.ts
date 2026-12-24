@@ -17,10 +17,6 @@ import { makeLifecyclePglite } from "../services/lifecycle/__tests__/lifecycle-p
 import * as schema from "../schema/index.js";
 import { ProfileScope } from "../schema/profiles.js";
 import { readStoredEnumOptions } from "./property-enum.js";
-import {
-  answerBuiltinStateOffers,
-  readBuiltinStateOffers,
-} from "./builtin-state-offers.js";
 
 const h = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("../client-pg.js", async (importOriginal) => {
@@ -186,7 +182,7 @@ describe("a start keeps what a person did to a built-in type", () => {
         return rest as typeof o;
       })
     );
-    const first = await startOnce();
+    const first = await ensureSystemProfiles();
     expect(first.error, first.error).toBeUndefined();
     const after = await states("question", "questionStatus");
     expect(after.find((o) => o.key === "exploring")?.category).toBeUndefined();
@@ -198,79 +194,30 @@ describe("a start keeps what a person did to a built-in type", () => {
       waitingOf(first).find((w) => w.propertySlug === "questionStatus")?.parts
     ).toEqual(["exploring.category"]);
     // The next start: the same offer, no new line.
-    const second = await startOnce();
+    const second = await ensureSystemProfiles();
     expect(
       waitingOf(second).find((w) => w.propertySlug === "questionStatus")
     ).toBeUndefined();
   }, 120_000);
 
-  it("an offered difference is listed, in the kind's and the state's words", async () => {
-    const offers = await readBuiltinStateOffers(db);
-    expect(offers).toEqual([
-      expect.objectContaining({
-        id: "question.questionStatus.exploring.category",
-        state: "exploring",
-        part: "category",
-        now: "",
-        next: "active",
-      }),
-    ]);
-  }, 120_000);
-
-  it("a yes writes Synap's value once; the next start has nothing to offer or to say", async () => {
-    const id = "question.questionStatus.exploring.category";
-    const done = await answerBuiltinStateOffers(db, { accept: [id] });
-    expect(done).toEqual({ taken: 1, declined: 0 });
-    expect(
-      (await states("question", "questionStatus")).find(
-        (o) => o.key === "exploring"
-      )?.category
-    ).toBe("active");
-    expect(await readBuiltinStateOffers(db)).toEqual([]);
+  it("a part a person said no to is not offered again", async () => {
+    const def = await linked((await profile("question")).id, "questionStatus");
+    await db
+      .update(schema.propertyDefs)
+      .set({
+        uiHints: {
+          ...((def as { uiHints?: Record<string, unknown> }).uiHints ?? {}),
+          systemStatesDeclined: ["exploring.category"],
+          systemStatesOffered: [],
+        },
+      })
+      .where(eq(schema.propertyDefs.id, def!.id));
     const r = await ensureSystemProfiles();
     expect(
       waitingOf(r).find((w) => w.propertySlug === "questionStatus")
     ).toBeUndefined();
-    // Answering again changes nothing.
-    expect(await answerBuiltinStateOffers(db, { accept: [id] })).toEqual({
-      taken: 0,
-      declined: 0,
-    });
-  }, 120_000);
-
-  it("nothing is listed when nothing differs", async () => {
-    expect(await readBuiltinStateOffers(db)).toEqual([]);
-  }, 120_000);
-
-  it("a no is remembered over two starts: the part stays cleared and is not offered again", async () => {
-    const q = await states("question", "questionStatus");
-    await setStates(
-      "question",
-      "questionStatus",
-      q.map((o) => {
-        if (o.key !== "exploring") return o;
-        const { category: _gone, ...rest } = o as Record<string, unknown>;
-        return rest as typeof o;
-      })
-    );
-    await ensureSystemProfiles();
-    expect((await readBuiltinStateOffers(db)).length).toBe(1);
-    // The admin leaves it unticked: a no.
-    expect(await answerBuiltinStateOffers(db, { accept: [] })).toEqual({
-      taken: 0,
-      declined: 1,
-    });
-    for (let i = 0; i < 2; i++) {
-      const r = await ensureSystemProfiles();
-      expect(
-        waitingOf(r).find((w) => w.propertySlug === "questionStatus")
-      ).toBeUndefined();
-      expect(await readBuiltinStateOffers(db)).toEqual([]);
-    }
     expect(
-      (await states("question", "questionStatus")).find(
-        (o) => o.key === "exploring"
-      )?.category
+      (await hintsOf("question", "questionStatus")).systemStatesOffered
     ).toBeUndefined();
   }, 120_000);
 

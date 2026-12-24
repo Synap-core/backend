@@ -315,11 +315,6 @@ export {
   lostNeededStates,
 } from "./utils/system-needs.js";
 export {
-  readBuiltinStateOffers,
-  answerBuiltinStateOffers,
-  type BuiltinStateOffer,
-} from "./utils/builtin-state-offers.js";
-export {
   systemLifecycleKeyIn,
   systemLifecycleKeys,
 } from "./utils/ensure-system-lifecycles.js";
