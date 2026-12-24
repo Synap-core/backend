@@ -682,6 +682,7 @@ export function reviewRows(
       doorContext: {
         rowKey: s.id,
         target: s.target ?? null,
+        link: s.link ?? null,
         sessionId,
         inviteToken: s.invite?.token ?? null,
         entityId: s.convertible?.entities[0]?.entityId ?? null,

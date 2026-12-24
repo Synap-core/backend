@@ -186,7 +186,7 @@ function summaryHead(planned: PlannedRow[]) {
 /**
  * The person the plan is drawn for. A pod admin updates every space, and is not
  * in every one: of a space they cannot read, no name and no content is told.
- * Absent = the pod's own read, shown to nobody.
+ * They are told what THEY may move. Absent = the pod's own read, shown to nobody.
  */
 export interface UpdateViewer {
   userId: string;
