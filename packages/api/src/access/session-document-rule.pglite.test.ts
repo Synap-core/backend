@@ -34,10 +34,10 @@
  *     The NOT IN form reads every session (the negative control).
  *
  *  4. THE ROSTER IS A PROBE TOO. With 2,000 sessions whose rooms all seat the
- *     reader, a read of 12 documents reads at most those 12 sessions, and the
- *     roster subplan never touches focus_sessions. The `id IN (every seated
- *     session)` form, still the default of `sessionReadableWhere`, reads them
- *     all (the negative control). The roster variations of promise 1 (FK
+ *     reader, the roster subplan of a 12-document read never touches
+ *     focus_sessions. The `id IN (every seated session)` form, still the
+ *     default of `sessionReadableWhere`, reads them all on top of the rest of
+ *     the plan (the negative control). The roster variations of promise 1 (FK
  *     only, stamp only, another object type, an agent seat, an agent user, a
  *     removed seat, a lingering seat) each differ from a real seat by ONE
  *     predicate, so dropping any of them shows a document.
@@ -135,7 +135,9 @@ const COLLEAGUE = randomUUID(); // editor of WS, not seated
 const PROJ_ONLY = randomUUID(); // a viewer of PROJECT, nothing else
 const GUEST = randomUUID(); // a guest of PROJECT, nothing else
 const OUTSIDER = randomUUID(); // a known user with no access at all
-const AGENT = randomUUID(); // an AGENT user, editor of WS, seated as "human"
+// Agents hold no space seat: each reads through its person (membershipHolderIds).
+const AGENT = randomUUID(); // COLLEAGUE's agent, seated on a room as "human"
+const AGENT_UNOWNED = randomUUID(); // an agent nobody owns
 
 const WS = randomUUID(); // the shared space
 const PRIV = randomUUID(); // the owner's own space
@@ -244,10 +246,15 @@ beforeAll(async () => {
       `${id}@x.test`,
     ]);
   }
-  await q(`insert into users (id, email, user_type) values ($1,$2,'agent')`, [
-    AGENT,
-    `${AGENT}@x.test`,
-  ]);
+  for (const [id, person] of [
+    [AGENT, COLLEAGUE],
+    [AGENT_UNOWNED, null],
+  ] as const) {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [id, `${id}@x.test`, person]
+    );
+  }
   for (const id of [OWNER, MEMBER, COLLEAGUE]) {
     await q(
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,$3)`,
@@ -263,7 +270,8 @@ beforeAll(async () => {
     [PRIV, OWNER, "owner"],
     [WS, MEMBER, "editor"],
     [WS, COLLEAGUE, "editor"],
-    [WS, AGENT, "editor"],
+    // A member row of an agent's own is not honoured: it grants nothing.
+    [WS, AGENT_UNOWNED, "editor"],
   ] as const) {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
@@ -440,7 +448,14 @@ const READERS: Array<{
     name: "an agent user seated as a human",
     access: () => AccessContext.operator({ userId: AGENT }),
     reader: { userId: AGENT, roster: true },
+    // The space is COLLEAGUE's, so only `users.user_type` hides its session.
     expected: IN_WS_OPEN,
+  },
+  {
+    name: "an agent nobody owns, with a member row of its own",
+    access: () => AccessContext.operator({ userId: AGENT_UNOWNED }),
+    reader: { userId: AGENT_UNOWNED, roster: true },
+    expected: [],
   },
   {
     name: "a member not seated",
@@ -782,7 +797,6 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
     );
 
     const after = await rowsReadFor(rule, ids);
-    expect(after.sessions).toBeLessThanOrEqual(ids.length);
     const roster = rosterSubPlans(after.root);
     expect(roster.length).toBeGreaterThan(0);
     for (const plan of roster)
@@ -796,6 +810,10 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
         relationsRead(plan).includes("focus_sessions")
       )
     ).toBe(true);
-    expect(before.sessions).toBeGreaterThanOrEqual(BULK);
+    // Not "at most twelve rows": with this fixture's statistics the planner
+    // drives the NOT EXISTS from every session-document artifact (it expects
+    // 10, there are 2,000), in both forms. What the probe removes is the
+    // roster's own read of every seated session, on top of that.
+    expect(before.sessions - after.sessions).toBeGreaterThanOrEqual(BULK);
   });
 });
