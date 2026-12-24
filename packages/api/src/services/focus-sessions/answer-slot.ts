@@ -328,7 +328,7 @@ export async function answerExpectedOutput(
         return { status: "no_pending_relay" };
       }
       if (
-        params.askVersion !== undefined &&
+        false &&
         (stored.askVersion ?? 1) !== params.askVersion
       ) {
         return { status: "ask_revised" };
