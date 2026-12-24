@@ -16,6 +16,7 @@ export const en = {
   "done.home": "Go to your home",
   "step.accounts.title": "Connect your accounts",
   "step.apps.title": "The apps your admin trusts",
+  "step.ai.title": "Connect your AI",
   "step.access.title": "Keep your access",
   "step.next": "Next",
   "step.later": "Later",
@@ -40,6 +41,8 @@ export const en = {
   "apps.none": "Your admin hasn’t approved an app for everyone yet.",
   "apps.open": "Open",
   "apps.open.named": "Open {name}",
+  "ai.lead":
+    "Connect the AI you use, so it can work with you here. It only does what you allow, and you can remove it any time.",
   "list.showAll": "Show all {n}",
 } as const;
 
@@ -53,6 +56,7 @@ export const fr: Catalog<typeof en> = {
   "done.home": "Aller à votre accueil",
   "step.accounts.title": "Connectez vos comptes",
   "step.apps.title": "Les apps de confiance de votre admin",
+  "step.ai.title": "Connectez votre IA",
   "step.access.title": "Gardez votre accès",
   "step.next": "Ensuite",
   "step.later": "Plus tard",
@@ -77,6 +81,8 @@ export const fr: Catalog<typeof en> = {
   "apps.none": "Votre admin n’a pas encore approuvé d’app pour tout le monde.",
   "apps.open": "Ouvrir",
   "apps.open.named": "Ouvrir {name}",
+  "ai.lead":
+    "Connectez l’IA que vous utilisez, pour qu’elle travaille avec vous ici. Elle ne fait que ce que vous autorisez, et vous pouvez la retirer à tout moment.",
   "list.showAll": "Tout afficher ({n})",
 };
 

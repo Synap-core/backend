@@ -45,6 +45,9 @@ vi.mock("../../../services/template-apply/template-items.js", async (o) => ({
     names: [],
     reach: [],
     left: [],
+    moves: [],
+    removed: [],
+    doubles: [],
     settled: [],
     unread: null,
   }),
@@ -317,11 +320,15 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
       missing: { kind: "playbook", ref: "Nurture a lead" },
     });
     expect(body.error).toContain('missing playbook "Nurture a lead"');
-    // A failed layer 2 earns no stamp: the version layer 1 deferred is not
-    // written, and the failure is recorded durably.
+    // One item that cannot be made earns no stamp, and stops nothing else:
+    // the space stays in use, and the update stays offered with the reason.
     const s = await settings();
     expect(s.packageVersion).toBe("h-v1");
-    expect(s.provisioningStatus).toBe("failed");
+    expect(s.provisioningStatus).toBe("active");
+    expect(s.template).toMatchObject({
+      state: "partial",
+      failures: [expect.stringContaining("Nurture a lead")],
+    });
   });
 
   it("(3a) a button on a playbook the person archived is left out and named; the rest arrives, and it is offered again once the playbook is back", async () => {
@@ -373,6 +380,10 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
         (p) => p.ref
       )
     ).toEqual([kept, gone]);
+    await q(
+      `update workspaces set settings = settings - 'actionPlacements' where id = $1`,
+      [WS]
+    );
   });
 
   it("(3b) health reads a FAILED space as drifted even when its stamp equals the catalog (founder pod state)", async () => {
@@ -402,10 +413,10 @@ describe("an action placement waiting on a proposed playbook is deferred", () =>
 
   it("(4) once the playbook exists, the next apply places it and earns the stamp", async () => {
     h.proposedName = "";
-    // (3)'s 422 left the space "failed"; the real wrapper RESUMES a failed
-    // space (outcome "created"), which this suite's layer-1 stub does not
-    // model — and the finisher never stamps over a "failed" record. Start (4)
-    // from the resumed state.
+    // (3b) left the space "failed"; the real wrapper RESUMES a failed space
+    // (outcome "created"), which this suite's layer-1 stub does not model — and
+    // the finisher never stamps over a "failed" record. Start (4) from the
+    // resumed state.
     await q(
       `update workspaces set provisioning_status = 'active', settings = (settings - 'template') || '{"provisioningStatus":"active"}'::jsonb where id = $1`,
       [WS]

@@ -6,6 +6,7 @@ import {
   eq,
   and,
   transitionProposal,
+  runWithActingAgent,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
@@ -161,29 +162,35 @@ export function registerDocumentExecutors(): void {
       }
       const created = existing
         ? { id: documentId }
-        : await materializeApprovedDocument({
-            documentId,
-            title: (data.title as string) || "Untitled",
-            type: (data.type as string) || "markdown",
-            content: (data.content as string) || "",
-            url: typeof data.url === "string" ? data.url : null,
-            userId: docUserId,
-            workspaceId: proposal.workspaceId,
-            sourceProposalId: input.proposalId,
-            fields,
-            // The drafting agent: a proposal filed before its door filed or
-            // refused question definitions is refused here, never stored raw.
-            // A key with no agent identity files the person as its "agent":
-            // their own bytes are kept (`draftingAgentOf`).
-            draftedByAgentUserId: draftingAgentOf(
-              proposal.agentUserId,
-              docUserId
-            ),
-            // An html page's declared reads (`documents.metadata.reads`),
-            // carried by the create door; re-checked against the ceiling,
-            // never trusted.
-            ...declaredPageReadsOf(data),
-          });
+        : // The create's fact names the drafting agent as its actor; the
+          // person stays its owner.
+          await runWithActingAgent(
+            draftingAgentOf(proposal.agentUserId, docUserId) ?? undefined,
+            () =>
+              materializeApprovedDocument({
+                documentId,
+                title: (data.title as string) || "Untitled",
+                type: (data.type as string) || "markdown",
+                content: (data.content as string) || "",
+                url: typeof data.url === "string" ? data.url : null,
+                userId: docUserId,
+                workspaceId: proposal.workspaceId,
+                sourceProposalId: input.proposalId,
+                fields,
+                // The drafting agent: a proposal filed before its door filed or
+                // refused question definitions is refused here, never stored raw.
+                // A key with no agent identity files the person as its "agent":
+                // their own bytes are kept (`draftingAgentOf`).
+                draftedByAgentUserId: draftingAgentOf(
+                  proposal.agentUserId,
+                  docUserId
+                ),
+                // An html page's declared reads (`documents.metadata.reads`),
+                // carried by the create door; re-checked against the ceiling,
+                // never trusted.
+                ...declaredPageReadsOf(data),
+              })
+          );
 
       // A page filed by the html-embed cell routes is placed as its cell now,
       // under the id reserved at filing (idempotent: a re-approval finds it).
