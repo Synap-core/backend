@@ -502,7 +502,7 @@ describe("the owner of a space accepts its update", () => {
 
   it("the look of a shared kind, its new field, and whose name it holds, are left as they are", async () => {
     await q(
-      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'{}'::jsonb)`,
+      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, origin, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'template','{"nameFromPackage":"crm"}'::jsonb)`,
       [randomUUID(), MINE]
     );
     await q(
@@ -517,8 +517,9 @@ describe("the owner of a space accepts its update", () => {
           slug: "offer",
           displayName: "Offer",
           scope: "shared",
-          // Made in this space, read by every other: its new field is this
-          // space's until a pod admin says otherwise.
+          // Made by this template in this space, and read by every other: its
+          // words and its new field are not its owner's to change alone.
+          description: "What we propose",
           properties: [{ slug: "terms", label: "Terms", valueType: "string" }],
         },
       ],
