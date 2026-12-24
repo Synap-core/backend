@@ -893,7 +893,7 @@ function groupByService(
       row.store === "webhook_subscription"
         ? (row.groupProvider ?? GENERIC_PROVIDER)
         : row.provider;
-    const family = resolveServiceFamily(provider);
+    const family = provider === GENERIC_PROVIDER ? null : provider;
     const known = family !== null;
     const kind = connectionKindOf(row);
     const key = known
