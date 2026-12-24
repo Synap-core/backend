@@ -27,7 +27,7 @@ import { addToast, Button, Checkbox, Input } from "@heroui/react";
 import { ArrowLeft, ChevronRight, LayoutGrid, Lock, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
@@ -178,6 +178,13 @@ function RoleBody({
     (h) => h.kind === "agent" && h.state === "holds"
   ).length;
   const [alsoAgents, setAlsoAgents] = useState(true);
+  // Read at save time: the level control can call an earlier `save`, which
+  // would still see the box as it was when that render ran.
+  const alsoAgentsNow = useRef(true);
+  const chooseAlsoAgents = (on: boolean) => {
+    alsoAgentsNow.current = on;
+    setAlsoAgents(on);
+  };
   const reapply = useReapplyRole();
   // What the agents still hold when giving them the edit did not go through.
   const [behind, setBehind] = useState<GrantRole["grant"] | null>(null);
@@ -268,7 +275,7 @@ function RoleBody({
     );
     // A new name or line changes what nobody holds.
     const previous = role.grant;
-    const follow = !!next.permissions && alsoAgents && following > 0;
+    const follow = !!next.permissions && alsoAgentsNow.current && following > 0;
     update.mutate(
       {
         id: role.id,
@@ -429,7 +436,7 @@ function RoleBody({
           <Checkbox
             size="sm"
             isSelected={alsoAgents}
-            onValueChange={setAlsoAgents}
+            onValueChange={chooseAlsoAgents}
             isDisabled={update.isPending || reapply.isPending}
           >
             {t("role.reapply", { n: following })}
