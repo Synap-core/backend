@@ -59,6 +59,10 @@ export const templateItemKey = {
   about: (kind: string) => `about:${kind}`,
   /** What a new record says in a field; its value is that value. */
   starts: (kind: string, field: string) => `starts:${kind}.${field}`,
+  /** How a type is drawn; its value is a `templateTextPrint`. */
+  look: (kind: string) => `look:${kind}`,
+  /** What a field is for its type (its reference, its amount). */
+  role: (kind: string, field: string) => `role:${kind}.${field}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
