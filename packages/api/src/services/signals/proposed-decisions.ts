@@ -45,6 +45,7 @@ import {
   ACCESS_REQUEST_SCAN_LIMIT,
   type AccessRequestHalf,
 } from "./access-requests.js";
+import { nameRealisedDecisions } from "./decision-realised.js";
 
 export async function listProposedDecisionsPerson(args: {
   userId: string;
@@ -109,6 +110,8 @@ export async function listProposedDecisionsPerson(args: {
       .filter((s) => s?.decisionId && isOpenDecisionAsk(s, s.decisionId))
       .map((s) => s.decisionId!)
   );
+
+  await nameRealisedDecisions(args.userId, scanned);
 
   return {
     rows: scanned

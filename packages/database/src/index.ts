@@ -549,6 +549,7 @@ export {
   claimTransitionOutbox,
   settleTransitionOutbox,
   listDueTransitions,
+  listUndeliveredTransitionsOf,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {

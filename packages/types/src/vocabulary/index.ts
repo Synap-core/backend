@@ -1467,6 +1467,8 @@ export function buildObjectActionTitle(params: {
   // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
   // wrapping it again read "Create Create Knowledge …".
   if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
+  if (actionToken === "decide" && REALISED_DECISION_NAME.test(objectName ?? ""))
+    return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
     return lead ? t("vocabulary.title.lead", { verb, name: lead }) : verb;
@@ -1619,6 +1621,17 @@ export function isMachineToken(raw: string, noun = ""): boolean {
     noun === resolveObjectNoun("capability")
   );
 }
+
+/**
+ * The name of a proposed decision whose realising fact was seen: the whole
+ * row title ({@link buildObjectActionTitle} does not wrap it in "Decide").
+ */
+export function realisedDecisionName(ref: string, title: string): string {
+  const name = title.trim();
+  return `Done in ${ref}: accept it?${name ? ` "${name}"` : ""}`;
+}
+
+const REALISED_DECISION_NAME = /^Done in .+?: accept it\?( ".*")?$/s;
 
 /**
  * `<Verb> [<Noun>] "<name>"[ + N more]`: the shape a title door writes, handed

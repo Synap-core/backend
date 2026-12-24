@@ -21,6 +21,8 @@ import {
   type LifecycleTransitionOutboxRow,
 } from "../../schema/lifecycle-transition-outbox.js";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
+import { MINUTE_MS } from "@synap-core/types/time";
+import { and, gt, isNull, sql } from "drizzle-orm";
 import {
   claimOutboxRow,
   defineOutboxStore,
@@ -144,4 +146,29 @@ export async function listDueTransitions(
   limit = 100
 ): Promise<string[]> {
   return listDueOutboxRows(TRANSITION_OUTBOX, db, limit);
+}
+
+/**
+ * The transitions of one subject still owed, oldest first: for a caller whose
+ * move was written by a statement that does not hand its id back
+ * (`transitionProposal`), to deliver it right after the commit instead of at
+ * the next sweep. Read on the subject index, bounded in time.
+ */
+export async function listUndeliveredTransitionsOf(
+  db: Db,
+  subjectId: string,
+  withinMs = 10 * MINUTE_MS
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: lifecycleTransitionOutbox.transitionId })
+    .from(lifecycleTransitionOutbox)
+    .where(
+      and(
+        sql`coalesce(${lifecycleTransitionOutbox.transition} ->> 'subjectId', ${lifecycleTransitionOutbox.transition} ->> 'entityId') = ${subjectId}`,
+        isNull(lifecycleTransitionOutbox.emittedAt),
+        gt(lifecycleTransitionOutbox.createdAt, new Date(Date.now() - withinMs))
+      )
+    )
+    .orderBy(lifecycleTransitionOutbox.createdAt);
+  return rows.map((r) => r.id);
 }
