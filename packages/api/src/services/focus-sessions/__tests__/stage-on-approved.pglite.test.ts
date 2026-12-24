@@ -149,6 +149,7 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { updateFocusSession } from "../update-session.js";
 import {
   writeGatePassStatuses,
@@ -168,6 +169,9 @@ import { reachStageStatusReactionEffect } from "../../reactions/reach-stage-stat
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(reachStageStatusReactionEffect);
+// W1 S2's built-ins hear these moves too; their effects are not under
+// test here (`inert-proposal-rules.ts`).
+registerInertProposalRules();
 const REACH = "builtin:approved-output-reaches-status";
 
 const migration = (f: string) =>

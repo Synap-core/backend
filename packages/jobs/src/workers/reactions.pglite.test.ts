@@ -8,7 +8,15 @@
  * delivery (`@synap/events`), and — for the guard cases only — an effect, so
  * a conflict or a done move can be planned on purpose.
  */
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -67,11 +75,14 @@ import {
   type ReactionEffect,
 } from "../utils/reaction-effects.js";
 import {
+  BUILT_IN_REACTIONS,
+  reactionMatches,
   registerReactionSource,
   registerReactionStateSource,
   resetReactionRegistryForTests,
   type ReactionDeclaration,
 } from "../utils/reactions.js";
+import { MOOT_PROPOSALS_REACTION_ID } from "../utils/reactions/built-ins/proposals.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -179,10 +190,44 @@ beforeAll(async () => {
   }
 }, 120_000);
 
+/**
+ * W1 S2's built-ins (a decided proposal settles, a move retires what it made
+ * moot, a declined import run closes) match the moves these cases drive.
+ * Their effects are api-side, not under test here: stand-ins that plan
+ * nothing keep each case's counts and log its own rule's.
+ */
+function registerW1S2StandIns(): void {
+  for (const key of [
+    "settle_proposal",
+    "retire_moot",
+    "close_declined_import_run",
+  ] as const) {
+    registerReactionEffect({
+      key,
+      plan: async () => [],
+      apply: async () => ({ status: "unchanged" }),
+    });
+  }
+}
+
+beforeEach(() => registerW1S2StandIns());
+
 afterEach(() => {
   resetReactionRegistryForTests();
   resetReactionEffectsForTests();
 });
+
+/** The built-ins a move payload matches (what queues its job), by id. */
+const rulesHearing = (data: Record<string, unknown>, subjectType: string) =>
+  BUILT_IN_REACTIONS.filter((r) =>
+    reactionMatches(r, {
+      subjectType: subjectType as never,
+      to: String(data.to),
+      category: data.category as never,
+      role: (data.role as string | null | undefined) ?? null,
+      fromCategory: (data.fromCategory as never) ?? null,
+    })
+  ).map((r) => r.id);
 
 describe("the reactor", () => {
   it("queues ONE job per move some rule listens to, deduped on the move's id", async () => {
@@ -206,20 +251,26 @@ describe("the reactor", () => {
         singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
       }
     );
-    // A move no rule listens to (a run back to running), or not a move at
-    // all: no job.
-    expect(
-      reactionsReactor.match!({
-        ...payload,
-        data: { transitionId: "t-9", to: "running", category: "active" },
-      } as never)
-    ).toBe(false);
+    // Not a move at all: no job.
     expect(
       reactionsReactor.match!({ ...payload, action: "update" } as never)
     ).toBe(false);
+    // A move no other rule listens to (a run back to running, a goal's
+    // move) queues its job for the one rule that hears every move (W1 S2,
+    // `builtin:moot-proposals-retire`), and for no other.
+    const running = { transitionId: "t-9", to: "running", category: "active" };
+    expect(
+      reactionsReactor.match!({ ...payload, data: running } as never)
+    ).toBe(true);
+    expect(rulesHearing(running, "playbook_run")).toEqual([
+      MOOT_PROPOSALS_REACTION_ID,
+    ]);
     expect(
       reactionsReactor.match!({ ...payload, subjectType: "track" } as never)
-    ).toBe(false);
+    ).toBe(true);
+    expect(rulesHearing(payload.data, "track")).toEqual([
+      MOOT_PROPOSALS_REACTION_ID,
+    ]);
   });
 
   it("a thing's own close queues a job (recurring items); a role's close or a move between closed options does not", () => {
@@ -238,23 +289,28 @@ describe("the reactor", () => {
       },
     };
     expect(reactionsReactor.match!(close as never)).toBe(true);
+    // A role's close and a move between closed options still queue a job,
+    // for the one rule that hears every move (W1 S2), and the repeat rule's
+    // filters keep it out of both.
+    const roleClose = { ...close.data, role: "client" };
     expect(
-      reactionsReactor.match!({
-        ...close,
-        data: { ...close.data, role: "client" },
-      } as never)
-    ).toBe(false);
+      reactionsReactor.match!({ ...close, data: roleClose } as never)
+    ).toBe(true);
+    expect(rulesHearing(roleClose, "entity")).toEqual([
+      MOOT_PROPOSALS_REACTION_ID,
+    ]);
+    const betweenClosed = {
+      ...close.data,
+      to: "dropped",
+      category: "lost",
+      fromCategory: "done",
+    };
     expect(
-      reactionsReactor.match!({
-        ...close,
-        data: {
-          ...close.data,
-          to: "dropped",
-          category: "lost",
-          fromCategory: "done",
-        },
-      } as never)
-    ).toBe(false);
+      reactionsReactor.match!({ ...close, data: betweenClosed } as never)
+    ).toBe(true);
+    expect(rulesHearing(betweenClosed, "entity")).toEqual([
+      MOOT_PROPOSALS_REACTION_ID,
+    ]);
   });
 });
 

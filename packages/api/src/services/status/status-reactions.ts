@@ -80,6 +80,11 @@ const EFFECT_TARGET: Record<
   route_answer: null,
   // S4's act: the merged asks' own doors move them.
   settle_merged_asks: null,
+  // W1 S2's acts: a bell settled and a room told; the moot proposals' own
+  // door retires them; an import run's own doors close or commit it.
+  settle_proposal: null,
+  retire_moot: null,
+  close_declined_import_run: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */

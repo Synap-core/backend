@@ -480,8 +480,10 @@ export async function handleReactions(
 /**
  * Does some rule listen to this move? The built-ins are matched exactly (their
  * WHEN is static, `"*"` included); a declared rule by its subject type (a
- * source listing `"*"` hears every move). Most moves (a run
- * flipping running ↔ stale, a proposal expiring) queue no job at all.
+ * source listing `"*"` hears every move). Since W1 S2 a built-in hears every
+ * move (`builtin:moot-proposals-retire`, which was a hand-wired reactor on
+ * every transition), so every move queues one job, as it queues one
+ * hold-resume job and one Waits job.
  */
 function someRuleListens(payload: {
   subjectType: string;

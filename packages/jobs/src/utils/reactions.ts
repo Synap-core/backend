@@ -309,7 +309,30 @@ export type ReactionDo =
    * them becomes the card (api `focus-sessions/merged-asks.ts`). An act: the
    * asks' own doors move them.
    */
-  | { effect: "settle_merged_asks" };
+  | { effect: "settle_merged_asks" }
+  // ── W1 S2 (areas `proposals`, `imports`): the hand-wired proposal reactors,
+  // declared. Each is an act: what it moves goes through that thing's own door.
+  /**
+   * A decided proposal settles (api `proposal-settle-reactor.ts`): its bell
+   * rows are actioned (THE bell-settle door) and, for an approval, a
+   * rejection or a withdrawal, the room it came from is told (one
+   * `proposal-reviewed-notify` job, its id derived from the move).
+   */
+  | { effect: "settle_proposal" }
+  /**
+   * The undecided proposals the move made moot are retired, with their
+   * reason (`retireProposalsSatisfiedBy`, through the proposal door), and
+   * leave the bell (api `retire-satisfied-reactor.ts`). Its target is the
+   * thing that moved; the proposals' own door moves them.
+   */
+  | { effect: "retire_moot" }
+  /**
+   * A declined proposal's import run closes when every proposal of it was
+   * declined, or reaches `commit` when another one was applied (api
+   * `import-run-declined-reactor.ts`): the run's own rules, through the
+   * close door and the run's stage door.
+   */
+  | { effect: "close_declined_import_run" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 

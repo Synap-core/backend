@@ -193,7 +193,7 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { withAgentOutputsLanding } from "../../../routers/proposals/session-before.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 import { answerExpectedOutput } from "../answer-slot.js";
-import { retireSatisfiedProposalsReactor } from "../../proposals/retire-satisfied-reactor.js";
+import { retireMootEffect } from "../../proposals/retire-satisfied-reactor.js";
 import { fileEntitiesGoverned } from "../../projects/file-entities.js";
 import { ownWorkOrganiseForFiling } from "../../governance/own-organise.js";
 import { updateEntities } from "../../entities/update-entities.js";
@@ -2473,7 +2473,10 @@ describe("M9: a withdrawal request ends with the step it names", () => {
     expect(row.status).toBe("pending");
     return row;
   }
-  /** Deliver every owed slot move to the reactor; how many there were. */
+  /**
+   * Deliver every owed slot move to the retire rule (W1 S2: it was a
+   * reactor), as the reactions job hands it a move; how many there were.
+   */
   async function deliverSlotMoves(sessionId: string): Promise<number> {
     const { rows } = await q<{ transition: Record<string, unknown> }>(
       `select transition from lifecycle_transition_outbox
@@ -2482,16 +2485,14 @@ describe("M9: a withdrawal request ends with the step it names", () => {
       [`${sessionId}/%`]
     );
     for (const { transition } of rows) {
-      await retireSatisfiedProposalsReactor.handler(
-        {
-          subjectType: "slot",
-          action: "transition",
-          subjectId: transition.subjectId,
-          userId: USER,
-          data: transition,
-        } as never,
-        {} as never
-      );
+      const t = transition as never;
+      for (const w of await retireMootEffect.plan(t, {} as never)) {
+        await retireMootEffect.apply(w, {
+          transition: t,
+          reaction: {} as never,
+          cause: {} as never,
+        });
+      }
     }
     return rows.length;
   }

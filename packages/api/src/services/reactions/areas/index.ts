@@ -6,6 +6,7 @@
  */
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import type { ReactionArea } from "@synap/jobs/utils/reactions.js";
+import { IMPORTS_REACTION_EFFECTS } from "./imports.js";
 import { PROPOSALS_REACTION_EFFECTS } from "./proposals.js";
 import { QUESTIONS_REACTION_EFFECTS } from "./questions.js";
 import { SESSIONS_REACTION_EFFECTS } from "./sessions.js";
@@ -19,6 +20,7 @@ export const REACTION_EFFECTS_BY_AREA: {
   sessions: SESSIONS_REACTION_EFFECTS,
   questions: QUESTIONS_REACTION_EFFECTS,
   things: THINGS_REACTION_EFFECTS,
+  imports: IMPORTS_REACTION_EFFECTS,
   shared: SHARED_REACTION_EFFECTS,
 };
 

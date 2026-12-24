@@ -152,6 +152,7 @@ vi.mock("../../lib/event-helpers.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../__tests__/inert-proposal-rules.js";
 import { completeFocusSession } from "./complete-session.js";
 import {
   checkSpawnTarget,
@@ -178,6 +179,9 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   // The rule's effect, as apps/api registers it at boot.
   registerReactionEffect(rollUpReactionEffect);
+  // W1 S2's built-ins hear these moves too; their effects are not under
+  // test here (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   await q(
     `insert into users (id, email, name, timezone, user_type) values
       ($1, 'a@example.test', 'Owner', 'UTC', 'human'),

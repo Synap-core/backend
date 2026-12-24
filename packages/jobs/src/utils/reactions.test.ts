@@ -38,6 +38,11 @@ import {
   type PlannedWrite,
   type ReactionDeclaration,
 } from "./reactions.js";
+import {
+  MOOT_PROPOSALS_REACTION_ID,
+  PROPOSAL_SETTLE_REACTION_ID,
+} from "./reactions/built-ins/proposals.js";
+import { DECLINED_IMPORT_RUN_REACTION_ID } from "./reactions/built-ins/imports.js";
 
 const rule = (
   id: string,
@@ -125,6 +130,22 @@ describe("the built-in rules", () => {
         ENDED_SESSION_MERGED_REACTION_ID,
         "A session that ends hands its shared card to the next that asked",
         91,
+      ],
+      // W1 S2: the hand-wired proposal reactors, declared.
+      [
+        PROPOSAL_SETTLE_REACTION_ID,
+        "A decided proposal leaves your bell, and its room hears the decision",
+        100,
+      ],
+      [
+        MOOT_PROPOSALS_REACTION_ID,
+        "A request a change made unnecessary is closed",
+        110,
+      ],
+      [
+        DECLINED_IMPORT_RUN_REACTION_ID,
+        "An import whose every proposal you declined closes",
+        120,
       ],
     ]);
   });
@@ -265,6 +286,8 @@ describe("the built-in rules", () => {
       isFactWhen(r.when) ? `fact:${r.when.type.join(",")}` : r.when.subjectType
     );
     expect([...new Set(heard)].sort()).toEqual([
+      // W1 S2: the retire rule hears any subject's move.
+      "*",
       "entity",
       "fact:focus_session.slot_answered.completed",
       "focus_session",
@@ -403,6 +426,8 @@ describe("the one list", () => {
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      // W1 S2: paused, a decided proposal would stay in the bell.
+      PROPOSAL_SETTLE_REACTION_ID,
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();

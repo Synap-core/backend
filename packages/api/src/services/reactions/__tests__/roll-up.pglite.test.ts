@@ -154,6 +154,8 @@ import {
 } from "../relation-reactions.js";
 import { reactionEnabledStates } from "../reaction-rule-rows.js";
 import { readStatusReactions } from "../../status/status-reactions.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
+import { MOOT_PROPOSALS_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/proposals.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -401,6 +403,9 @@ beforeEach(async () => {
   resetReactionEffectsForTests();
   registerReactionSource(relationReactionSource);
   registerReactionEffect(rollUpReactionEffect);
+  // W1 S2's built-ins hear these moves too; their effects are not under
+  // test here (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   await declare(POST, CAMPAIGN, null);
   await declare(CAMPAIGN, SERIES, null);
 });
@@ -676,12 +681,21 @@ describe('statusOf include "reactions"', () => {
         }),
         last: expect.objectContaining({ outcome: "applied" }),
       }),
+      // W1 S2: the rule that hears every move fires on each thing.
+      expect.objectContaining({
+        ruleId: MOOT_PROPOSALS_REACTION_ID,
+        role: "fires",
+      }),
     ]);
     expect(read.get(last)).toEqual([
       expect.objectContaining({
         ruleId: POST_RULE,
         role: "fires",
         whenWords: "A post moves to done or lost",
+      }),
+      expect.objectContaining({
+        ruleId: MOOT_PROPOSALS_REACTION_ID,
+        role: "fires",
       }),
     ]);
   });

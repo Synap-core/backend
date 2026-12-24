@@ -5,6 +5,7 @@
  * the wrong area's file does not build either (`BuiltInReaction<A>`).
  */
 import type { BuiltInReaction, ReactionArea } from "../../reactions.js";
+import { IMPORTS_REACTIONS } from "./imports.js";
 import { PROPOSALS_REACTIONS } from "./proposals.js";
 import { QUESTIONS_REACTIONS } from "./questions.js";
 import { SESSIONS_REACTIONS } from "./sessions.js";
@@ -19,8 +20,7 @@ export const BUILT_INS_BY_AREA: {
   goals: [],
   questions: QUESTIONS_REACTIONS,
   things: THINGS_REACTIONS,
-  // No built-in rule yet: a declined import (W1 S2) lands here.
-  imports: [],
+  imports: IMPORTS_REACTIONS,
   // No built-in rule yet: an access block lifted (W1 S4) lands here.
   access: [],
 };
