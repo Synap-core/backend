@@ -139,6 +139,8 @@ export interface TemplateItemsSeen {
    * here) and the record says nothing of: they stay unknown, by name.
    */
   passedOver?: readonly string[];
+  /** Items only a version newer than the installed one has (`seenOfInstalled`). */
+  onlyLater?: readonly string[];
   /** The template's views and the names it gave them before. */
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
   /** Keys an earlier software spelled otherwise: as it wrote them, as now. */
@@ -329,10 +331,14 @@ export function seenOfInstalled(
       // A state such a pass adds is listed as held too, with its label.
       delete held[key];
     }
-  for (const key of [
-    ...automations.missing,
-    ...Object.keys(later?.added ?? {}).filter((k) => ITEM.test(k)),
-  ])
+  const onlyLater = Object.keys(later?.added ?? {}).filter(
+    (key) =>
+      ITEM.test(key) &&
+      !(key in held) &&
+      !(key in installed.added) &&
+      !(key in installed.left)
+  );
+  for (const key of [...automations.missing, ...onlyLater])
     if (!(key in held) && !(key in added))
       left[key] = { why: "unsure", label: key };
   // One value only that version says something of: new, or a start wrote it and
@@ -340,8 +346,12 @@ export function seenOfInstalled(
   // nor removed for sure. One that is here is known again by this same start.
   for (const key of Object.keys({ ...later?.added, ...later?.held }))
     if (!ITEM.test(key) && !(key in held) && !(key in added)) held[key] = "";
-  const { views, formerKeys, passedOver } = installed;
-  return { held, added, left, views, formerKeys, passedOver };
+  const { views, formerKeys } = installed;
+  const passedOver = [
+    ...(installed.passedOver ?? []),
+    ...(later?.passedOver ?? []),
+  ];
+  return { held, added, left, views, formerKeys, passedOver, onlyLater };
 }
 
 /** Does the record tell new from cleared for every kind of key there is? */
@@ -353,15 +363,20 @@ export const recordIsWhole = (record: TemplateGiven | undefined): boolean =>
  * A record an earlier software wrote, with what it does not list, taken from
  * the installed version (`filled`). A key it lists stays as it is. Any other is
  * filled, also of a kind it kept: it passed over the items of a type that was
- * not here without a word, and the version it has is known to hold them. Pure.
+ * not here without a word, and the version it has is known to hold them.
+ *
+ * But not one that only the newer version has (`onlyLater`), of a kind it kept:
+ * a start on that version would have listed it, so it is really new. Pure.
  */
 export function completeTemplateGiven(
   before: TemplateGiven | undefined,
-  filled: TemplateGiven
+  filled: TemplateGiven,
+  onlyLater: readonly string[] = []
 ): TemplateGiven {
   if (!before) return filled;
   const listed = new Set([...Object.keys(before.given), ...before.unsure]);
-  const missing = (key: string) => !listed.has(key);
+  const isNew = new Set(onlyLater.filter((key) => recordKnows(before, key)));
+  const missing = (key: string) => !listed.has(key) && !isNew.has(key);
   return {
     ...before,
     given: {
@@ -496,7 +511,7 @@ export async function fillTemplateGiven(
       input.seen.formerKeys
     );
     if (input.listed) filled.given[AUTOMATIONS_LISTED] = "";
-    written = completeTemplateGiven(before, filled);
+    written = completeTemplateGiven(before, filled, input.seen.onlyLater);
     return written;
   });
   return written;
