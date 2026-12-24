@@ -59,6 +59,7 @@ import {
 } from "../playbooks/template-playbook-names.js";
 import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
 import {
+  forAnyReader,
   readTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
@@ -234,6 +235,8 @@ export async function previewSpaceTemplateUpdate(input: {
   body: Record<string, unknown>;
   /** Read for the space's owner, who writes in this space alone. */
   withinSpace?: boolean;
+  /** It is kept, and others read it: no words of another space. */
+  anyReader?: true;
 }): Promise<SpaceUpdatePreview> {
   const head = {
     installedVersion: input.installedVersion,
@@ -248,7 +251,7 @@ export async function previewSpaceTemplateUpdate(input: {
       automations?: DeclaredAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
-    const items = await readTemplateItems({
+    const read = await readTemplateItems({
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       definition: layerOne,
@@ -259,6 +262,7 @@ export async function previewSpaceTemplateUpdate(input: {
       removedItems: layers.layerTwo.removedItems,
       userId: input.userId,
     });
+    const items = input.anyReader ? forAnyReader(read) : read;
     // As the apply: an item that waits in another template is not made here.
     // Nor is one that follows a type deleted on this pod.
     const { types } = await leaveOutDeletedTypes(db, {

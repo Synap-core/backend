@@ -613,6 +613,7 @@ async function fileSpaceUpdate(
           installedVersion: pkg.installedVersion,
           targetVersion: expectedVersion,
           body: body as unknown as Record<string, unknown>,
+          anyReader: true,
         });
     const filed = await proposeTemplateApply({
       userId,
