@@ -45,6 +45,8 @@ vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 
 import {
   answerTemplateItems,
+  AUTOMATIONS_LISTED,
+  homeTileKey,
   reconcileWorkspaceFromDefinition,
   templateItemKey as key,
 } from "@synap/database";
@@ -52,6 +54,7 @@ import {
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import type { ResolvedWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
+import { judgeTemplateAutomation } from "../automations/template-automation-row.js";
 import { installedForStart } from "./installed-template.js";
 
 const q = async <T = Record<string, unknown>>(
@@ -76,10 +79,23 @@ const link = (type: string) => ({
   targetProfileSlug: "deal",
   type,
 });
+const chore = (name: string) => ({
+  key: name,
+  name,
+  triggerType: "manual",
+  triggerConfig: {},
+  flowDefinition: { nodes: [], edges: [] },
+});
+const tile = (text: string) => ({
+  widgetType: "text",
+  pos: { x: 0, y: 0, w: 2, h: 2 },
+  config: { text },
+});
 const template = (
   fields: string[],
   views: object[],
   links: string[],
+  more: { states: string[]; tiles: string[]; menu: string[]; chores: string[] },
   types: object[] = []
 ) => ({
   workspaceName: "Sales",
@@ -88,7 +104,18 @@ const template = (
       slug: "deal",
       displayName: "Deal",
       description: "What you sell",
-      properties: fields.map(field),
+      properties: [
+        ...fields.map(field),
+        {
+          ...field("stage"),
+          enumValues: more.states,
+          enumOptions: more.states.map((k) => ({
+            key: k,
+            label: k,
+            tone: "success",
+          })),
+        },
+      ],
     },
     RECIPE,
     ...types,
@@ -96,12 +123,27 @@ const template = (
   views: [view("Deals"), ...views],
   relationDefs: links.map((slug) => ({ slug, displayName: slug })),
   entityLinks: links.map(link),
+  bentoLayout: more.tiles.map(tile),
+  layoutConfig: {
+    sidebarItems: more.menu.map((appId) => ({
+      kind: "app",
+      appId,
+      label: appId,
+    })),
+  },
+  automations: more.chores.map(chore),
   dependencies: [],
 });
 const OLD = template(
   ["kept", "note", "dropped"],
   [view("Notes"), view("Recipes", "recipe")],
-  ["follows"]
+  ["follows"],
+  {
+    states: ["open", "won", "lost"],
+    tiles: ["hello", "bye"],
+    menu: ["home", "inbox"],
+    chores: ["chase", "digest"],
+  }
 );
 const NEW = template(
   ["kept", "note", "source"],
@@ -112,6 +154,12 @@ const NEW = template(
     view("Recipe board", "recipe"),
   ],
   ["follows", "near"],
+  {
+    states: ["open", "won", "lost", "paused"],
+    tiles: ["hello", "bye", "news"],
+    menu: ["home", "inbox", "board"],
+    chores: ["chase", "digest", "report"],
+  },
   [{ slug: "invoice", displayName: "Invoice", properties: [] }]
 );
 
@@ -127,6 +175,20 @@ const ITEMS = {
   "removed: view": key.view("Notes"),
   "removed: link": key.link("deal->deal:follows"),
   "removed: value": key.about("deal"),
+  "only new: state": key.state("deal", "stage", "paused"),
+  "removed: state": key.state("deal", "stage", "lost"),
+  "removed: a state's colour": key.statePart("tone", "deal", "stage", "won"),
+  "only new: Home tile": key.home(
+    homeTileKey({ kind: "widget", ...tile("news") })
+  ),
+  "removed: Home tile": key.home(
+    homeTileKey({ kind: "widget", ...tile("bye") })
+  ),
+  "only new: menu item": key.menu("app:board"),
+  "removed: menu item": key.menu("app:inbox"),
+  "only new: automation": key.automation(chore("report")),
+  "deleted: automation": key.automation(chore("digest")),
+  "archived: automation": key.automation(chore("chase")),
   "passed over: view": key.view("Recipes"),
   "passed over, only new: view": key.view("Recipe board"),
 };
@@ -167,61 +229,11 @@ afterAll(() => vi.unstubAllGlobals());
 
 const KINDS_OF_MAIN = /^(kind|field|state|view|home|menu):/;
 
-async function meets(
-  record: (typeof RECORDS)[number],
-  version: string
-): Promise<Record<Item, string>> {
-  const { recorded, own } = VERSIONS[version]!;
-  answers = VERSIONS[version]!.answers;
-  for (const t of [
-    "events",
-    "views",
-    "profile_relations",
-    "relation_defs",
-    "profile_properties",
-    "property_defs",
-    "space_access",
-    "profiles",
-    "workspaces",
-  ])
-    await q(`delete from ${t}`);
-  const id = randomUUID();
-  const made = async (space: string, slug: string, version: string) =>
-    q(
-      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,$2,$3,$2,$4::jsonb)`,
-      [
-        space,
-        slug,
-        OWNER,
-        JSON.stringify({
-          template: { slug, version, state: "active", at: "t" },
-        }),
-      ]
-    );
-  const pass = (
-    definition: object,
-    more: object = {},
-    space = id,
-    slug = "crm"
-  ) =>
-    reconcileWorkspaceFromDefinition({
-      workspaceId: space,
-      userId: OWNER,
-      definition: definition as never,
-      installedByPackage: slug,
-      ...more,
-    });
-  const kitchen = randomUUID();
-  await made(kitchen, "kitchen", "k");
-  await pass(
-    { profiles: [RECIPE] },
-    { accepted: "install" },
-    kitchen,
-    "kitchen"
-  );
-  await made(id, "crm", recorded);
-  await pass(OLD, { accepted: "install" });
-
+/** The space as the person left it, with the record of that sort. */
+async function removeOneOfEach(
+  id: string,
+  record: (typeof RECORDS)[number]
+): Promise<void> {
   // The type of the other space is not usable here, nor what is on it.
   await q(`delete from views where name = 'Recipes'`);
   await q(
@@ -245,7 +257,12 @@ async function meets(
       unsure: [key.kind("recipe")],
     },
     complete: {
-      given,
+      given: {
+        ...given,
+        [AUTOMATIONS_LISTED]: "",
+        [key.automation(chore("chase"))]: "",
+        [key.automation(chore("digest"))]: "",
+      },
       unsure: [...unsure, key.kind("recipe"), key.view("Recipes")].sort(),
       knows,
     },
@@ -272,6 +289,98 @@ async function meets(
     `update profiles set ui_hints = ui_hints - 'description' where slug = 'deal'`
   );
 
+  await q(
+    `update property_defs set constraints = constraints || $1::jsonb where slug = 'stage'`,
+    [
+      JSON.stringify({
+        enum: ["open", "won"],
+        enumOptions: [
+          { key: "open", label: "open", tone: "success" },
+          { key: "won", label: "won" },
+        ],
+      }),
+    ]
+  );
+  await q(
+    `update views set config = jsonb_set(config, '{blocks}', (select jsonb_agg(b) from jsonb_array_elements(config->'blocks') b where b::text not like '%bye%')) where type = 'bento' and workspace_id = $1`,
+    [id]
+  );
+  await q(
+    `update workspaces set settings = jsonb_set(settings, '{layout,sidebarItems}', (select jsonb_agg(m) from jsonb_array_elements(settings->'layout'->'sidebarItems') m where m->>'appId' <> 'inbox')) where id = $1`,
+    [id]
+  );
+  // The app's delete archives; one deleted for good leaves no row.
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, status, trigger_type, trigger_config, flow_definition, metadata)
+     values (gen_random_uuid(), $1, $2, 'chase', 'archived', 'manual', '{}'::jsonb, '{"nodes":[],"edges":[]}'::jsonb,
+             '{"templateKey":"chase","installedByPackage":"crm"}'::jsonb)`,
+    [id, OWNER]
+  );
+}
+
+async function meets(
+  record: (typeof RECORDS)[number] | "first install",
+  version: string,
+  asExtension: boolean
+): Promise<Record<Item, string>> {
+  const { recorded, own } = VERSIONS[version]!;
+  answers = VERSIONS[version]!.answers;
+  for (const t of [
+    "events",
+    "views",
+    "profile_relations",
+    "relation_defs",
+    "profile_properties",
+    "property_defs",
+    "space_access",
+    "profiles",
+    "automations",
+    "workspaces",
+  ])
+    await q(`delete from ${t}`);
+  const id = randomUUID();
+  const made = async (space: string, slug: string, state: object) =>
+    q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,$2,$3,$2,$4::jsonb)`,
+      [
+        space,
+        slug,
+        OWNER,
+        JSON.stringify({
+          template: { slug, version: "v", state: "active", at: "t", ...state },
+        }),
+      ]
+    );
+  const pass = (
+    definition: object,
+    more: object = {},
+    space = id,
+    slug = "crm"
+  ) =>
+    reconcileWorkspaceFromDefinition({
+      workspaceId: space,
+      userId: OWNER,
+      definition: definition as never,
+      installedByPackage: slug,
+      ...more,
+    });
+  const kitchen = randomUUID();
+  await made(kitchen, "kitchen", {});
+  await pass(
+    { profiles: [RECIPE] },
+    { accepted: "install" },
+    kitchen,
+    "kitchen"
+  );
+  await (asExtension
+    ? made(id, "sales", {
+        packs: [{ slug: "crm", version: recorded, installedAt: "t" }],
+      })
+    : made(id, "crm", { version: recorded }));
+  if (record !== "first install") await pass(OLD, { accepted: "install" });
+
+  if (record !== "first install") await removeOneOfEach(id, record);
+
   const start = async (definition: object) =>
     pass(
       definition,
@@ -282,8 +391,11 @@ async function meets(
         layer: (d) => d,
       })
     );
-  if (own) await start(OLD);
-  await start(NEW);
+  if (record === "first install") await pass(NEW, { accepted: "install" });
+  else {
+    if (own) await start(OLD);
+    await start(NEW);
+  }
 
   const really = async (item: string): Promise<boolean> => {
     const [sort, rest] = [
@@ -296,7 +408,21 @@ async function meets(
       view: `select 1 from views where name = $1`,
       link: `select 1 from profile_relations r join relation_defs d on d.id = r.relation_def_id where 'deal->deal:' || d.slug = $1`,
       about: `select 1 from profiles where slug = $1 and ui_hints ? 'description'`,
+      state: `select 1 from property_defs d, jsonb_array_elements(d.constraints->'enumOptions') o where 'deal.' || d.slug || '.' || (o->>'key') = $1`,
+      tone: `select 1 from property_defs d, jsonb_array_elements(d.constraints->'enumOptions') o where 'deal.' || d.slug || '.' || (o->>'key') = $1 and o ? 'tone'`,
+      home: `select 1 from views where type = 'bento' and $1::text <> '' and config::text like $2::text`,
+      menu: `select 1 from workspaces, jsonb_array_elements(settings->'layout'->'sidebarItems') m where 'app:' || (m->>'appId') = $1`,
     }[sort]!;
+    if (!sql) return false;
+    if (sort === "home")
+      return (
+        (
+          await q(sql, [
+            rest,
+            item === ITEMS["removed: Home tile"] ? "%bye%" : "%news%",
+          ])
+        ).length > 0
+      );
     return (await q(sql, [rest])).length > 0;
   };
   const out = {} as Record<Item, string>;
@@ -307,12 +433,32 @@ async function meets(
   await pass(NEW, { accepted: "update" });
   for (const [item, k] of entries) {
     if (item.startsWith("passed over")) continue;
+    if (item.endsWith("automation")) {
+      // Layer 2 brings them, by this verdict, which the page reads too.
+      const name = k.slice(k.indexOf(":") + 1);
+      const { verdict } = await judgeTemplateAutomation({
+        workspaceId: id,
+        packageSlug: "crm",
+        automation: chore(name),
+        playbooks: [],
+        beforeUpdate: record !== "first install",
+      });
+      out[item] =
+        verdict === "create"
+          ? "arrives"
+          : verdict === "unsure"
+            ? "asks"
+            : "stays away";
+      continue;
+    }
     out[item] = item.startsWith("both")
       ? (await really(k))
         ? "here"
         : "LOST"
       : alone.has(k)
-        ? "arrives alone"
+        ? record === "first install"
+          ? "arrives"
+          : "arrives alone"
         : (await really(k))
           ? "arrives"
           : page.left[k]?.why === "unsure"
@@ -343,7 +489,7 @@ async function meets(
 const HERE = "here";
 /** At the start, with no yes (founder: new types and fields arrive alone). */
 const ALONE = "arrives alone";
-/** With the update a person accepts, and nothing ticked. */
+/** With the install, or the update a person accepts and nothing ticked. */
 const YES = "arrives";
 const ASKS = "asks";
 const AWAY = "stays away";
@@ -414,6 +560,66 @@ const EXPECTED: Record<Item, string[][]> = {
     [ASKS, ASKS, AWAY],
     [ASKS, ASKS, AWAY],
   ],
+  "only new: state": [
+    [YES, YES, YES],
+    [ASKS, YES, YES],
+    [ASKS, YES, YES],
+    [ASKS, YES, YES],
+  ],
+  "removed: state": [
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+  ],
+  "removed: a state's colour": [
+    [OFFERED, OFFERED, OFFERED],
+    [OFFERED, OFFERED, OFFERED],
+    [ASKS, ASKS, OFFERED],
+    [ASKS, ASKS, OFFERED],
+  ],
+  "only new: Home tile": [
+    [YES, YES, YES],
+    [ASKS, YES, YES],
+    [ASKS, YES, YES],
+    [ASKS, YES, YES],
+  ],
+  "removed: Home tile": [
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+  ],
+  "only new: menu item": [
+    [YES, YES, YES],
+    [ASKS, YES, YES],
+    [ASKS, YES, YES],
+    [ASKS, YES, YES],
+  ],
+  "removed: menu item": [
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+    [ASKS, OFFERED, OFFERED],
+  ],
+  "only new: automation": [
+    [YES, YES, YES],
+    [ASKS, ASKS, YES],
+    [ASKS, ASKS, YES],
+    [ASKS, ASKS, YES],
+  ],
+  "deleted: automation": [
+    [ASKS, ASKS, AWAY],
+    [ASKS, ASKS, AWAY],
+    [ASKS, ASKS, AWAY],
+    [ASKS, ASKS, AWAY],
+  ],
+  "archived: automation": [
+    [AWAY, AWAY, AWAY],
+    [AWAY, AWAY, AWAY],
+    [AWAY, AWAY, AWAY],
+    [AWAY, AWAY, AWAY],
+  ],
   "passed over: view": [
     [ASKS, ASKS, ASKS],
     [ASKS, ASKS, ASKS],
@@ -428,7 +634,10 @@ const EXPECTED: Record<Item, string[][]> = {
   ],
 };
 
-describe("what a person meets for each sort of item", () => {
+describe.each([
+  ["the space's own template", false],
+  ["an extension on an existing space", true],
+])("what a person meets for each sort of item: %s", (_, asExtension) => {
   it.each(
     Object.keys(VERSIONS).flatMap((version, line) =>
       RECORDS.map((record, column) => ({ version, record, line, column }))
@@ -442,8 +651,18 @@ describe("what a person meets for each sort of item", () => {
           cells[line]![column],
         ])
       );
-      expect(await meets(record, version)).toEqual(expected);
+      expect(await meets(record, version, asExtension)).toEqual(expected);
     },
     120_000
   );
+
+  it("a first install brings everything, and asks nothing", async () => {
+    const all = await meets("first install", "gone", asExtension);
+    const { "both, still here: field": here, "only old, removed: field": old } =
+      all;
+    expect([here, old]).toEqual([HERE, AWAY]);
+    for (const [item, answer] of Object.entries(all))
+      if (!item.startsWith("both") && !item.startsWith("only old"))
+        expect(answer, item).toBe(YES);
+  });
 });
