@@ -37822,6 +37822,8 @@ export type ReachFrom = {
 	kind: "person";
 	userId: string;
 };
+/** How standing rules get to an agent that connects (W3 adds `prompt`). */
+export type ReachSentBy = "session-start";
 /** How an agent receives know-how. */
 export type ReachDelivery = "connects" | "turn";
 export interface ReachItem {
@@ -37861,6 +37863,16 @@ export interface ReachItem {
 	 */
 	draft?: true;
 	/**
+	 * An agent that connects: the pod sends it this rule's words, and when.
+	 * `session-start`: in the replies it gets when it starts work (K2 W1).
+	 * A record of sending, never of a model following them.
+	 */
+	sentBy?: ReachSentBy;
+	/** With `sentBy`: the rule changed after the last words were sent. */
+	editedSinceSent?: true;
+	/** An every-turn skill: named to it at start, loaded on request. */
+	namedAtStart?: true;
+	/**
 	 * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
 	 * lineage.ts`) is turned off (not approved, or not active), so the know-how
 	 * the rule leans on reaches no agent. The rule's own words still reach as
@@ -37892,6 +37904,8 @@ interface AgentReach$1 {
 		name: string;
 		slug: string;
 	} | null;
+	/** An agent that connects: when standing rules were last sent to it (ISO). */
+	lastSentAt?: string;
 	skills: ReachItem[];
 	rules: ReachItem[];
 	/** The person's own skills and rules, counted for a viewer who is not them. */
@@ -37926,9 +37940,15 @@ export interface ReachesNow {
 		blockedBy?: "skill-off";
 		delivery: ReachDelivery;
 		demoted?: true;
+		editedSinceSent?: true;
 		factSkillId?: string;
+		/** With `sentBy`: when standing rules were last sent to it (ISO). */
+		lastSentAt?: string;
 		name: string | null;
+		namedAtStart?: true;
 		reaches: "always" | "when-it-fits";
+		/** See `ReachItem.sentBy`. */
+		sentBy?: ReachSentBy;
 		skipped?: "no-room" | "too-long";
 		/**
 		 * A person's own Synap AI (`isPersonalAgent`), drawn as the AI tile,
@@ -37956,9 +37976,8 @@ export type EveryTurnCause = {
 	slug: string;
 };
 /**
- * What one agent gets of one item. An agent that connects from outside is
- * `on-request` today; sending it rules will make some of those `pushed`.
- *   - `pushed`: in every turn.
+ * What one agent gets of one item.
+ *   - `pushed`: in every turn, or (an agent that connects) sent at start.
  *   - `on-request`: loaded when the work calls for it, or when the agent asks.
  *   - `not-sent`: it applies, but the turn leaves its words out (no room).
  */
@@ -81843,6 +81862,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateContent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				baseContentVersion?: string | undefined;
 				elements?: unknown[] | undefined;
 				embeddedEntities?: string[] | undefined;
 				store?: Record<string, unknown> | undefined;
@@ -81852,6 +81872,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				broadcastSuccess: boolean;
+				contentVersion: string;
 				status: string;
 				success: boolean;
 				version: number;
