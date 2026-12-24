@@ -99,7 +99,8 @@ describe("deepStructureImportItems: a project of another space is never applied 
   ];
   const run = (pick: string, opts: { runWorkspaceId?: string } = {}) =>
     deepStructureImportItems(
-      [note("IA", "Un essai sur l'intelligence artificielle")],
+      // The note names all three, so only the space rule can drop a pick.
+      [note("IA", "Essays, Soirées Bordeaux, Life : un essai sur l'IA")],
       clientPicking(pick).client,
       {
         validSlugs: new Set(["task", "note"]),
@@ -130,7 +131,7 @@ describe("deepStructureImportItems: a project of another space is never applied 
   it("sends the model ids and names only, never the spaces", async () => {
     const { client, hints } = clientPicking(ESSAYS);
     await deepStructureImportItems(
-      [note("IA", "Un essai")],
+      [note("IA", "Essays : un essai")],
       client,
       {
         validSlugs: new Set(["task", "note"]),
@@ -142,6 +143,51 @@ describe("deepStructureImportItems: a project of another space is never applied 
     const sent = (hints[0] as { availableProjects: object[] })
       .availableProjects;
     for (const p of sent) expect(p).not.toHaveProperty("spaceIds");
+  });
+});
+
+describe("deepStructureImportItems: the pick needs evidence from the note", () => {
+  const PROJECT = "88888888-8888-8888-8888-888888888888";
+  const projectIdsFor = async (item: ImportItem) => {
+    const { operations } = await deepStructureImportItems(
+      [item],
+      clientPicking(PROJECT).client,
+      {
+        validSlugs: new Set(["task", "note"]),
+        runWorkspaceId: WS,
+        availableProjects: [{ id: PROJECT, name: "Hashguard" }],
+      },
+      { logger: { warn: () => {} } }
+    );
+    const ids = operations.flatMap((o) =>
+      o.op === "create_entity" ? [o.projectId] : []
+    );
+    // The note and the record drawn from it.
+    expect(ids).toHaveLength(2);
+    return ids;
+  };
+  const stack = note("Tech stack", "runtime: bun\nframework: NextJS");
+
+  it("drops a pick the note gives no evidence for, on the note and its records", async () => {
+    const ids = await projectIdsFor({ ...stack, path: ["2nd Brain", "Info"] });
+    expect(ids).toEqual([undefined, undefined]);
+  });
+
+  it("is not satisfied by the name inside another word", async () => {
+    const ids = await projectIdsFor({ ...stack, body: "Hashguardian notes" });
+    expect(ids).toEqual([undefined, undefined]);
+  });
+
+  it.each<[string, Partial<ImportItem>]>([
+    ["sits in the project's folder", { path: ["Projects", "Hashguard"] }],
+    ["sits in its numbered folder", { path: ["3. Hashguard"] }],
+    ["is titled by its name", { title: "hashguard" }],
+    ["names it in its text", { body: "Stack of HashGuard." }],
+    ["wikilinks its note", { links: [{ targetName: "Hashguard" }] }],
+    ["names it in frontmatter", { metadata: { project: ["[[Hashguard]]"] } }],
+  ])("keeps the pick when the note %s", async (_, evidence) => {
+    const ids = await projectIdsFor({ ...stack, ...evidence });
+    expect(ids).toEqual([PROJECT, PROJECT]);
   });
 });
 
