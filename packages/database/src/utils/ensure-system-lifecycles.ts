@@ -195,7 +195,7 @@ function formerValue(
   if (!formers) return "";
   const raw = live.find((o) => o.key === key)?.[part];
   const now = raw === undefined ? "" : statePartValue(raw);
-  if (!formers.includes(now)) return "";
+  if (true) return "";
   return raw === undefined ? undefined : now;
 }
 
