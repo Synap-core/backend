@@ -93,3 +93,66 @@ export function connectorsTrpcDouble(
     },
   };
 }
+
+/**
+ * The `preferences` code-host doors the web connect reaches for GitHub
+ * (`codeHostConnections`, `connectCodeHost`). A test that renders
+ * `useProviderConnect` mounts it beside the connectors double:
+ * `preferences: codeHostTrpcDouble(() => state.codeHost)`.
+ * `connections` is the read's `connections` (undefined = still reading).
+ */
+export interface CodeHostDoubleState {
+  connections?: unknown[];
+  failed?: boolean;
+  startCalls: number;
+  startAnswer?: { authorizeUrl: string };
+  startRefusal?: DoubleRefusal & {
+    data: { code: string; reasonCode?: string };
+  };
+}
+
+export function codeHostDoubleState(): CodeHostDoubleState {
+  return { startCalls: 0 };
+}
+
+export function codeHostTrpcDouble(
+  source: CodeHostDoubleState | (() => CodeHostDoubleState)
+) {
+  const read = () => (typeof source === "function" ? source() : source);
+  return {
+    codeHostConnections: {
+      useQuery: () => {
+        const state = read();
+        return {
+          data: state.failed
+            ? undefined
+            : state.connections
+              ? {
+                  connected: state.connections.length > 0,
+                  connections: state.connections,
+                }
+              : undefined,
+          isError: Boolean(state.failed),
+          error: state.failed
+            ? { message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } }
+            : null,
+          refetch: async () => ({ data: undefined, error: null }),
+        };
+      },
+    },
+    connectCodeHost: {
+      useMutation: () => ({
+        mutate: (
+          _input: unknown,
+          opts?: MutateOpts<{ authorizeUrl: string }>
+        ) => {
+          const state = read();
+          state.startCalls += 1;
+          if (state.startRefusal) opts?.onError?.(state.startRefusal);
+          else if (state.startAnswer) opts?.onSuccess?.(state.startAnswer);
+        },
+        isPending: false,
+      }),
+    },
+  };
+}

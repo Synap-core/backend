@@ -102,11 +102,16 @@
  *      author (`typingEvidence`); otherwise it is `knowledge`: an open list
  *      of possible solutions is not a decision, a talk's "Needs" list is not
  *      the author's to-do.
+ *  10. DRAWN BEFORE (round 24, a re-import of a moved vault). A record drawn
+ *      again from a note that an earlier import already read is linked to the
+ *      older record, not made twice (`drawnBeforeMatch`). Only the records
+ *      already drawn from the SAME note are compared, never the pod at large.
  *
  * Pure. No I/O.
  */
 
-import { STOPWORDS } from "../utils/glue-words.js";
+import { isGlueWord, STOPWORDS } from "../utils/glue-words.js";
+import { noteTags } from "./import-adapters.js";
 
 /**
  * The link from a record drawn out of a note to that note: the record
@@ -180,6 +185,8 @@ export interface ExtractedRecordContext {
   sourceTitle?: string;
   /** What the note says outside its body: title, tags, frontmatter (rule 8). */
   noteHeader?: string;
+  /** The tags the note declares (rule 8): a record has no other tag. */
+  noteTags?: ReadonlyArray<string>;
 }
 
 export interface ExtractedRecordVerdict {
@@ -594,6 +601,47 @@ const isJudgementKey = (k: string): boolean =>
 
 const NEVER_CATCH_ALL = new Set(["title", "content", "description", "tags"]);
 
+/** Keys of the record itself: a model copy of one is not a field (rule 8). */
+const SYSTEM_KEYS = new Set([
+  "id",
+  "entityid",
+  "userid",
+  "workspaceid",
+  "projectid",
+  "profileid",
+  "profileslug",
+  "title",
+  "content",
+]);
+const isSystemKey = (k: string): boolean =>
+  SYSTEM_KEYS.has(k.toLowerCase().replace(/[^a-z]/g, ""));
+
+/** A field that explains (rule 8): free text that says why, or what. */
+const isExplanationKey = (k: string): boolean =>
+  /^(ek_why|why|rationale|reason|description)$/i.test(k);
+
+/**
+ * The share of an explanation's content words the note has for it to be the
+ * note's. On the reviewed vault import the invented explanations scored 0 to
+ * 0.67 (they reuse the subject's own words: "Basic structure of the Standard
+ * Model of particle physics") and the ones taken from the note 0.83 to 1.
+ */
+export const STATED_EXPLANATION_SHARE = 0.75;
+
+/** `noteWords` are folded and singular. Pure. */
+function mostlyStated(value: unknown, noteWords: Set<string>): boolean {
+  const words = foldedWords(String(value)).filter(
+    (w) => w.length > 1 && !isGlueWord(w)
+  );
+  const said = words.filter((w) => noteWords.has(singular(w)));
+  return (
+    words.length > 0 && said.length / words.length >= STATED_EXPLANATION_SHARE
+  );
+}
+
+/** A tag as compared: case, accents, spaces, `_` and `-` aside. */
+const tagKey = (tag: string): string => fold(tag).replace(/[\s_-]+/g, "");
+
 /**
  * A field that classifies (rule 8). Declared as free text on the pod's kinds,
  * so no option list says it is a pick.
@@ -605,14 +653,23 @@ const isClassificationKey = (k: string): boolean =>
  * Rule 8. A status, confidence or verdict field is kept only when its value
  * is stated by the excerpt (every word of it is a word of the excerpt); a
  * string that is a catch-all is dropped whatever the field; an empty string
- * is dropped. With `note` (the whole note's text and the kind's fields), an
- * option or classification value and each tag need their words in the note,
- * and a date field a day the note states unambiguously. Pure.
+ * is dropped. With `note` (the whole note's text, the kind's fields and the
+ * note's declared tags), an option or classification value needs its words in
+ * the note, an explanation most of its words (`STATED_EXPLANATION_SHARE`; a
+ * `description` only when the record has a body of its own), a
+ * date field a day the note states unambiguously, and tags are only those the
+ * note declares, in its spelling. Pure.
  */
 export function withoutInvention(
   properties: Record<string, unknown>,
   excerpt: string | undefined,
-  note?: { text: string; fields: ReadonlyArray<KindField> }
+  note?: {
+    text: string;
+    fields: ReadonlyArray<KindField>;
+    tags?: ReadonlyArray<string>;
+    /** The record has a body of its own: a `description` is then extra. */
+    hasBody?: boolean;
+  }
 ): { properties: Record<string, unknown>; dropped: string[] } {
   const stated = new Set(foldedWords(excerpt ?? ""));
   const kept: Record<string, unknown> = {};
@@ -651,16 +708,33 @@ export function withoutInvention(
       continue;
     }
     const field = fieldsBySlug.get(k.toLowerCase());
+    if (note && /^(ek_)?tags?$/i.test(k)) {
+      const claimed = new Set(noteTags({ tags: v }, []).map(tagKey));
+      const declared = note.tags ?? [];
+      const own = declared.filter((t) => claimed.has(tagKey(t)));
+      const ownKeys = new Set(own.map(tagKey));
+      if ([...claimed].some((t) => !ownKeys.has(t))) dropped.push(k);
+      if (own.length > 0) kept[k] = own;
+      continue;
+    }
+    // A `description` that is all a record says is its paraphrase of the
+    // note, as a summary is; beside a body it is padding unless stated.
+    if (
+      note &&
+      isExplanationKey(k) &&
+      (k.toLowerCase() !== "description" || note.hasBody) &&
+      !mostlyStated(v, noteWords)
+    ) {
+      dropped.push(k);
+      continue;
+    }
     if (note && field?.valueType === "date") {
       const [day] = statedDates(String(v));
       if (!day || !noteDates.has(day)) {
         dropped.push(k);
         continue;
       }
-    } else if (
-      note &&
-      (k === "tags" || isClassificationKey(k) || field?.options?.length)
-    ) {
+    } else if (note && (isClassificationKey(k) || field?.options?.length)) {
       const values = Array.isArray(v) ? v : [v];
       const said = values.filter(saidByNote);
       if (said.length < values.length) {
@@ -899,6 +973,24 @@ const MONTHS = new Map(
 );
 
 /**
+ * A month name of MONTHS, whole (security review B, 23 Dec 2026): a bare
+ * `[a-z]+` before "day, year" rescans every run of letters from each of its
+ * letters, so 200,000 letters in one note held the API for about a minute.
+ * Longest first, so "september" is tried before "sept".
+ */
+const MONTH_WORD = `(?<![a-z])(${[...MONTHS.keys()]
+  .sort((x, y) => y.length - x.length)
+  .join("|")})`;
+const DAY_MONTH_YEAR = new RegExp(
+  `(?<!\\d)(\\d{1,2})(?:er|st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_WORD}\\.?,?\\s+(\\d{4})(?!\\d)`,
+  "g"
+);
+const MONTH_DAY_YEAR = new RegExp(
+  `${MONTH_WORD}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})(?!\\d)`,
+  "g"
+);
+
+/**
  * The days `text` states without doubt, as YYYY-MM-DD: an ISO date, a month
  * written as a word with its day and year, or a numeric date that reads one
  * way only (a part over 12, or both parts the same). Pure.
@@ -925,13 +1017,9 @@ export function statedDates(text: string): string[] {
     if (first > 12 || first === second) add(y, second, first);
     else if (second > 12) add(y, first, second);
   }
-  for (const [, d, month, y] of said.matchAll(
-    /(?<!\d)(\d{1,2})(?:er|st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)\.?,?\s+(\d{4})(?!\d)/g
-  ))
+  for (const [, d, month, y] of said.matchAll(DAY_MONTH_YEAR))
     add(y, MONTHS.get(month), Number(d));
-  for (const [, month, d, y] of said.matchAll(
-    /([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)/g
-  ))
+  for (const [, month, d, y] of said.matchAll(MONTH_DAY_YEAR))
     add(y, MONTHS.get(month), Number(d));
   return out;
 }
@@ -1403,13 +1491,25 @@ export function typingEvidence(
 /**
  * The fields a record keeps when it is retyped to `kind`: those the kind
  * declares, and bookkeeping. A `description` the kind does not declare is
- * handed back as the record's description. Pure.
+ * handed back as the record's description. A choice of the old kind (`from`,
+ * a field with options) is not kept by a loose free-text field of the same
+ * name on the new one. Pure.
  */
 function fieldsForKind(
   properties: Record<string, unknown>,
-  kind: KindShape
+  kind: KindShape,
+  from?: KindShape
 ): { properties: Record<string, unknown>; description?: string } {
-  const declared = new Set(kind.fields.map((f) => f.slug.toLowerCase()));
+  const choices = new Set(
+    (from?.fields ?? [])
+      .filter((f) => f.options?.length)
+      .map((f) => f.slug.toLowerCase())
+  );
+  const declared = new Set(
+    kind.fields
+      .filter((f) => f.options?.length || !choices.has(f.slug.toLowerCase()))
+      .map((f) => f.slug.toLowerCase())
+  );
   const kept: Record<string, unknown> = {};
   let description: string | undefined;
   for (const [k, v] of Object.entries(properties)) {
@@ -1446,6 +1546,12 @@ export function reviewExtractedRecord(
   // 3. Provenance: the model's guess is never kept.
   let properties: Record<string, unknown> = { ...(record.properties ?? {}) };
   if ("provenance" in properties) properties.provenance = "import";
+  // The record's own keys are not fields; a body filed as one is the body.
+  const claimedContent = hasText(record.content)
+    ? record.content
+    : properties.content;
+  for (const k of Object.keys(properties))
+    if (isSystemKey(k)) delete properties[k];
   // 7. The passage the record was drawn from: found in the note or dropped.
   // The model may carry it as a property when its schema has no such field.
   const claimedExcerpt = record.excerpt ?? properties.excerpt;
@@ -1460,17 +1566,20 @@ export function reviewExtractedRecord(
 
   // 2. What of its body is a copy of the source. A description the model
   // filed as a field is read like one: a copy is taken out.
-  const contentCopied = copiesSource(record.content, source);
+  const contentCopied =
+    hasText(claimedContent) && copiesSource(claimedContent, source);
   const descriptionCopied = copiesSource(record.description, source);
   const fieldDescriptionCopied =
     hasText(properties.description) &&
     copiesSource(properties.description, source);
   if (fieldDescriptionCopied) delete properties.description;
   // A body lifted from the note is held to what an excerpt is.
-  const lifted = verifiedExcerpt(record.content, source);
+  const liftedBody = verifiedExcerpt(claimedContent, source);
   let content =
-    hasText(record.content) && !contentCopied && !(lifted && !carries(lifted))
-      ? record.content
+    hasText(claimedContent) &&
+    !contentCopied &&
+    !(liftedBody && !carries(liftedBody))
+      ? claimedContent
       : undefined;
   let description =
     hasText(record.description) && !descriptionCopied
@@ -1526,12 +1635,19 @@ export function reviewExtractedRecord(
   // author, is knowledge.
   if (!typingEvidence(slug, excerpt ?? content, source))
     retype(validSlugs.has("knowledge") ? "knowledge" : "note");
+  // Rule 8 reads the whole note, what it says outside its body included.
+  const noteText = `${context.noteHeader ?? ""}\n${source.collapsed}`;
   // A retyped record keeps what its new kind declares.
+  let lifted: string | undefined;
   const target = retypedFrom ? context.kinds?.get(slug) : undefined;
   if (target) {
-    const fitted = fieldsForKind(properties, target);
+    const fitted = fieldsForKind(
+      properties,
+      target,
+      context.kinds?.get(record.slug)
+    );
     properties = fitted.properties;
-    description = description ?? fitted.description;
+    if (!description) description = lifted = fitted.description;
   }
   let urlKey: string | undefined;
   if (URL_KINDS.has(slug)) {
@@ -1553,11 +1669,23 @@ export function reviewExtractedRecord(
   // catch-all, no pick, tag or date the note does not state: the record
   // starts at its kind's own default.
   const invention = withoutInvention(properties, excerpt, {
-    text: `${context.noteHeader ?? ""}\n${source.collapsed}`,
+    text: noteText,
     fields: context.kinds?.get(slug)?.fields ?? [],
+    tags: context.noteTags ?? [],
+    hasBody: Boolean(content),
   });
   properties = invention.properties;
   const inventedFields = invention.dropped;
+  // A `description` field lifted off the properties by a retype meets the same
+  // rule as one that stayed: beside a body, only when the note states it.
+  if (
+    lifted &&
+    content &&
+    !mostlyStated(lifted, new Set(foldedWords(noteText).map(singular)))
+  ) {
+    description = undefined;
+    inventedFields.push("description");
+  }
 
   const ownFields = Object.entries(properties).some(
     ([k, v]) => !isBookkeepingKey(k) && !isEmptyValue(v)
@@ -1776,4 +1904,69 @@ export function buildKindShapes(
     });
   }
   return out;
+}
+
+/** A title with fewer words than this is never matched by its words (rule 10). */
+export const DRAWN_BEFORE_MIN_WORDS = 4;
+/** The share of a record's title words an older record says to be the same. */
+export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
+
+/** A record an earlier import drew from the same note (rule 10). */
+export interface DrawnBeforeRecord {
+  title: string | null;
+  properties: Record<string, unknown>;
+  /** The text of its body document, when it has one. */
+  body?: { content: string };
+}
+
+const titleWords = (text: string): string[] =>
+  foldedWords(text)
+    .filter((w) => w.length > 1 && !TITLE_FILLER.has(w))
+    .map(singular);
+
+/**
+ * The first of `candidates` (oldest first) that the record repeats (rule 10):
+ * the same title whatever its kind, its title said by the candidate's title
+ * and text, or the same passage of the note. A candidate text that holds most
+ * of the note (`noteText`; a stand-in made before rules 2 and 6) says
+ * everything the note says, so it is evidence of no one record: it is not
+ * read. Pure.
+ */
+export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
+  record: { title: string; excerpt?: string },
+  candidates: ReadonlyArray<T>,
+  {
+    titleKey,
+    noteText,
+  }: {
+    /** The key that makes two drawn records one (`variantTitleKey`). */
+    titleKey: (title: string) => string;
+    noteText?: string;
+  }
+): T | undefined {
+  const key = titleKey(record.title);
+  const words = [...new Set(titleWords(record.title))];
+  return candidates.find((c) => {
+    if (c.title && titleKey(c.title) === key) return true;
+    const texts = [
+      c.properties.content,
+      c.properties.description,
+      c.body?.content,
+    ]
+      .filter(hasText)
+      .filter(
+        (t) =>
+          (copiedShare(noteText, sourceText(t)) ?? 0) <
+          FILE_NOTE_RESTATEMENT_SHARE
+      );
+    if (words.length >= DRAWN_BEFORE_MIN_WORDS) {
+      const said = new Set(titleWords([c.title ?? "", ...texts].join(" ")));
+      const found = words.filter((w) => said.has(w)).length;
+      if (found / words.length >= DRAWN_BEFORE_TITLE_SHARE) return true;
+    }
+    return texts.some(
+      (t) =>
+        (copiedShare(record.excerpt, sourceText(t)) ?? 0) >= NEAR_COPY_SHARE
+    );
+  });
 }

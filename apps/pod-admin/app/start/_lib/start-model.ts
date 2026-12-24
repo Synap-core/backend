@@ -60,6 +60,7 @@ export interface StartState {
    * whole object is null for a member, who is not onboarded.
    */
   facts?: {
+    agentsConnected: number | null;
     toolsInstalled: number | null;
     projectsCount: number | null;
     waysIn: number | null;
@@ -72,8 +73,10 @@ export interface StartState {
 export function stepCountsOf(state: StartState): {
   toolsInstalled: number | null;
   projectsCount: number | null;
+  agentsConnected: number | null;
 } {
   return {
+    agentsConnected: state.facts?.agentsConnected ?? null,
     toolsInstalled: state.facts?.toolsInstalled ?? null,
     projectsCount: state.facts?.projectsCount ?? null,
   };
@@ -83,8 +86,8 @@ export function stepCountsOf(state: StartState): {
 
 /**
  * Each step's page, in the order the trail shows them: the work question
- * (`/start`), the tools, the first projects, the apps now approved, then
- * secure access (`/start/access`), then done (plan 07f25702, one flow).
+ * (`/start`), the tools, the first projects, the apps now approved, the
+ * person's AI, then secure access (`/start/access`), then done (plan 07f25702, one flow).
  * `start:done` is never a page: an open journey whose next step is `done`
  * goes Home. The defaults page (`/start/defaults`) stays reachable but is no
  * longer a step on the trail. Add a step to `STEPS_WITH_PAGE` only together
@@ -96,6 +99,7 @@ export const STEPS_WITH_PAGE: readonly StartStepId[] = [
   "start:tools",
   "start:projects",
   "start:apps",
+  "start:ai",
   "start:access",
 ];
 

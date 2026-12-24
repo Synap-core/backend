@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     templates: {} as Record<string, unknown>,
+    /** Spaces whose version this start asked to record. */
+    stamped: [] as string[],
     async clientPgModule() {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -76,11 +78,11 @@ vi.mock("@synap/api", async () => ({
   templateRulesConverged: () => true,
   reconcileBaseDefaults: async () => "unchanged",
   leaveAsIsAtStart: () => false,
-  finishBootConvergence: async () => ({
-    versionStamped: true,
-    packsRecorded: 0,
-    uncovered: [],
-  }),
+  templateGuessOf: () => null,
+  finishBootConvergence: async (input: { workspaceId: string }) => {
+    h.stamped.push(input.workspaceId);
+    return { versionStamped: true, packsRecorded: 0, uncovered: [] };
+  },
 }));
 
 import { pgliteAllTablesDdl } from "../../../../packages/api/src/__tests__/pglite-ddl.js";
@@ -148,6 +150,9 @@ const settingsOf = async (id: string) =>
 
 let attached: string;
 let normal: string;
+let atlas: string;
+let library: string;
+const TAKEN_AWAY = randomUUID();
 let unset: string;
 
 beforeAll(async () => {
@@ -166,6 +171,26 @@ beforeAll(async () => {
       "pipeline_deal",
       "Pipeline"
     ),
+    // Two templates that share kinds: one kind the pod already has and neither
+    // space uses, one this start is the first to create.
+    ...Object.fromEntries(
+      ["atlas", "library"].map((slug) => [
+        slug,
+        {
+          ...template([], slug, `${slug} list`),
+          workspaceDefinition: {
+            workspaceName: "Template",
+            workspaceSubtype: slug,
+            profiles: ["taken_away", "new_kind"].map((kind) => ({
+              slug: kind,
+              displayName: kind,
+              scope: "shared",
+              properties: [],
+            })),
+          },
+        },
+      ])
+    ),
     research: {
       ...template([], "question", "Questions"),
       workspaceDefinition: {
@@ -176,8 +201,15 @@ beforeAll(async () => {
       },
     },
   };
+  await q(
+    `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active, ui_hints)
+     values ($1, 'taken_away', 'Taken away', 'shared', 'kind', 'pod', true, '{}'::jsonb)`,
+    [TAKEN_AWAY]
+  );
   attached = await space("networking", "my-network");
   normal = await space("crm", "old-crm");
+  atlas = await space("atlas", "atlas");
+  library = await space("library", "library");
   unset = await space("research", "old-research", null);
   await reconcileWorkspacesToTemplates();
 }, 120_000);
@@ -211,5 +243,35 @@ describe("boot pass: a space whose own template is an overlay", () => {
     const settings = await settingsOf(unset);
     expect(settings.workspaceSubtype).toBe("research");
     expect(settings).not.toHaveProperty("workspaceVisibility");
+  });
+});
+
+describe("boot pass: a kind that exists is never shared further", () => {
+  const spacesWith = async (slug: string) =>
+    (
+      await q<{ workspace_id: string }>(
+        `select sa.workspace_id from space_access sa join profiles p on p.id = sa.object_id
+         where sa.object_type = 'profile' and p.slug = $1`,
+        [slug]
+      )
+    )
+      .map((r) => r.workspace_id)
+      .sort();
+
+  it("a kind the space does not have (or no longer has) is left that way", async () => {
+    expect(await spacesWith("taken_away")).toEqual([]);
+  });
+
+  it("the version is not recorded for a space that something was left out of", () => {
+    expect(h.stamped).toContain(normal);
+    expect(h.stamped).not.toContain(atlas);
+    expect(h.stamped).not.toContain(library);
+  });
+
+  it("a kind this start creates reaches every space that declares it, once", async () => {
+    expect(await spacesWith("new_kind")).toEqual([atlas, library].sort());
+    expect(
+      await q(`select id from profiles where slug = 'new_kind'`)
+    ).toHaveLength(1);
   });
 });

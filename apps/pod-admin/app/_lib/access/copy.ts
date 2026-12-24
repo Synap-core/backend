@@ -44,6 +44,7 @@ export const en = {
   // A product name, the same in every language.
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Change",
+  "access.panel.changeRole": "Change role",
   "access.panel.where.everywhere": "Everywhere",
   "access.panel.where.spaces": "in {spaces}",
   "access.panel.where.more":
@@ -193,6 +194,7 @@ export const fr: Catalog<typeof en> = {
   "access.panel.title": "Ce qu’il peut faire",
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Modifier",
+  "access.panel.changeRole": "Changer de rôle",
   "access.panel.where.everywhere": "Partout",
   "access.panel.where.spaces": "dans {spaces}",
   "access.panel.where.more":

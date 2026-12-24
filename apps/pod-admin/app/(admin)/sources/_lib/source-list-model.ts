@@ -89,12 +89,6 @@ export interface SourceCard {
   href: string | null;
 }
 
-/**
- * Where a GitHub account is managed until the GitHub provider page (slice BE5):
- * Settings › Review, the code-host card.
- */
-export const CODE_HOST_HREF = "/settings/review#code-host";
-
 /** A row of `connectors.sources` (the fields the cards read). */
 export interface SourceRowInput {
   id: string;
@@ -147,14 +141,12 @@ export function buildCards(input: {
       mine: input.mineIds.has(r.id),
       lastArrival: arrivals.at(-1) ?? null,
       // A poller opens its drawer; a tool webhook opens the tool's own page;
-      // a GitHub account opens the code-host card.
+      // the others (a GitHub account included) open their /sources page.
       href: poller
         ? null
         : r.store === "tool_webhook"
           ? objectPage("tool", r.id)
-          : r.store === "code_host"
-            ? CODE_HOST_HREF
-            : r.href,
+          : r.href,
     };
   });
   return sortCards(cards);

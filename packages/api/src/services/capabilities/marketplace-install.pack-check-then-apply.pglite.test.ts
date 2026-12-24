@@ -101,6 +101,7 @@ import {
 } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { resolvePackageDependencies } from "../package-dependency-resolver.js";
+import { openPackage } from "./package-element.js";
 import { applyMarketInstall } from "./marketplace-install.js";
 import { planPackInstall } from "./pack-install-plan.js";
 
@@ -264,7 +265,7 @@ const install = () =>
     source: "acme",
     userId: USER,
     workspaceId: null,
-    verifiedDefinition: PACK,
+    verifiedDefinition: openPackage("template", PACK),
   });
 
 describe("a pack checks every part of its plan before writing", () => {

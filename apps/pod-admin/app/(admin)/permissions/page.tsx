@@ -28,7 +28,6 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import type { GrantRole } from "@synap-core/types/grants";
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
-import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
 import { navHref } from "../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
@@ -44,6 +43,7 @@ import {
   roleHref,
   roleLine,
   roleName,
+  podRoleName,
 } from "../../_lib/access/roles";
 import { VerdictMark } from "../components/verdict-mark";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
@@ -201,15 +201,15 @@ function PermissionsInner() {
                   key={p.role}
                   // A person's role is changed in People, on the person.
                   href={navHref("members")}
-                  name={resolveMemberRoleLabel(p.role, locale)}
-                  line={tr(`role.member.${p.role}.line`)}
+                  name={podRoleName(tr, p.role, locale)}
+                  line={tr(`role.pod.${p.role}.line`)}
                   holders={
                     <>
                       <HolderStack
                         label={label}
                         holders={p.holders.map((m) => ({
                           id: m.id,
-                          name: m.name ?? m.email,
+                          name: m.name,
                           kind: "person" as const,
                         }))}
                       />

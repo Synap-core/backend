@@ -188,7 +188,7 @@ describe("the console shell's Continue setup line", () => {
     expect(drawn!.dataset.continueSetup).toBe("start:access");
     expect(drawn!.closest("main")).not.toBeNull();
     expect(drawn!.textContent).toContain(
-      "Setup isn’t finished. Step 5 of 5: Keep your access"
+      "Setup isn’t finished. Step 6 of 6: Keep your access"
     );
     const doors = drawn!.querySelectorAll("a");
     expect(doors.length, "one action").toBe(1);
@@ -212,7 +212,7 @@ describe("the console shell's Continue setup line", () => {
     expect(line()?.querySelector("a")?.getAttribute("href")).toBe(
       "/start/tools"
     );
-    expect(line()?.textContent).toContain("Step 2 of 5");
+    expect(line()?.textContent).toContain("Step 2 of 6");
     expect(warningMark()).toBe(true);
   });
 

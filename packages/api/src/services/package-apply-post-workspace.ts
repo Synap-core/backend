@@ -10,6 +10,7 @@
  * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
+import { SYNAP_CATALOG } from "./capabilities/container-address.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
@@ -407,6 +408,7 @@ export interface PackagePostWorkspaceBody {
     /** What the playbook is known by whatever its name (`marketSource.key`). */
     key?: string;
     formerNames?: string[];
+    movedFrom?: string;
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -548,20 +550,27 @@ export async function applyPackagePostWorkspace(
   const { workspaceId, userId, agentUserId } = input;
   const { withLivePlaybookNames, withSureFormerNames } =
     await import("./playbooks/template-playbook-names.js");
-  const declaredPlaybooks = await withSureFormerNames(
-    input.body.playbooks ?? []
-  );
+  const { planItemMoves, withoutItemsElsewhere } =
+    await import("./template-apply/template-item-moves.js");
+  // A playbook that still sits in another template is not made here twice.
+  const { moves } = await planItemMoves({
+    workspaceId: workspaceId ?? null,
+    packageSlug: input.body._meta?.slug,
+    playbooks: input.body.playbooks,
+  });
+  const sent = withoutItemsElsewhere(input.body, moves);
+  const declaredPlaybooks = await withSureFormerNames(sent.playbooks ?? []);
   // A playbook the person calls otherwise is still the one the template's
   // automations and buttons name.
   const body: PackagePostWorkspaceBody = {
     ...(workspaceId
-      ? await withLivePlaybookNames(input.body, {
+      ? await withLivePlaybookNames(sent, {
           workspaceId,
           packageSlug: input.body._meta?.slug,
           playbooks: declaredPlaybooks,
         })
-      : input.body),
-    ...(input.body.playbooks ? { playbooks: declaredPlaybooks } : {}),
+      : sent),
+    ...(sent.playbooks ? { playbooks: declaredPlaybooks } : {}),
   };
   const scopes = input.scopes ?? [];
   const result: Record<string, unknown> = {};
@@ -610,7 +619,8 @@ export async function applyPackagePostWorkspace(
         const r = await createCapabilityFromDefinition(
           definition as Parameters<typeof createCapabilityFromDefinition>[0],
           cap.params ?? {},
-          ctx
+          ctx,
+          cap.definition ? {} : { catalogSource: SYNAP_CATALOG }
         );
         // A governed write inside it that only FILED a proposal created
         // nothing yet: report it `proposed`, so a version stamp that requires
@@ -647,8 +657,11 @@ export async function applyPackagePostWorkspace(
     const { automationsRouter } = await import("../routers/automations.js");
     const { findTemplateAutomationRow } =
       await import("./automations/template-automation-row.js");
-    const { withoutServerOwnedAutomationMetadata, stampInstalledByPackage } =
-      await import("./automations/server-metadata.js");
+    const {
+      withoutServerOwnedAutomationMetadata,
+      stampInstalledByPackage,
+      stampAsInstalled,
+    } = await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
     const autos: unknown[] = [];
     // The package this apply installs (`_meta.slug`; an added source's is
@@ -711,6 +724,7 @@ export async function applyPackagePostWorkspace(
             (updated as { status?: string } | undefined)?.status !== "proposed"
           ) {
             await stampInstalledByPackage(existing.id, installedByPackage);
+            await stampAsInstalled(existing.id);
           }
           autos.push(
             (updated as { status?: string } | undefined)?.status === "proposed"
@@ -751,6 +765,7 @@ export async function applyPackagePostWorkspace(
         };
         if (installedByPackage && created.status !== "proposed" && created.id) {
           await stampInstalledByPackage(created.id, installedByPackage);
+          await stampAsInstalled(created.id);
         }
         autos.push(
           created.status === "proposed"

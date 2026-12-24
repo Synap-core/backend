@@ -116,6 +116,13 @@ const MCP = {
 };
 /** The agent's own program home (0512): served lean, a computer runs with it. */
 const HOME = { env: "CLAUDE_CONFIG_DIR" };
+const CONNECT = {
+  needsComputer: true,
+  address: "both",
+  method: "command",
+  command: "claude mcp add --transport http {name} {mcpUrl}",
+  checked: "2026-12-20",
+};
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -128,11 +135,13 @@ async function template(
     triedHash?: string | null;
     mcp?: unknown;
     home?: unknown;
+    mark?: string;
+    connect?: unknown;
   } = {}
 ) {
   await q(
-    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata, home, official)
-     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb,$11::jsonb,$12)`,
+    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata, home, official, mark, connect)
+     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb,$11::jsonb,$12,$13,$14::jsonb)`,
     [
       randomUUID(),
       slug,
@@ -154,6 +163,8 @@ async function template(
       }),
       over.home === undefined ? null : JSON.stringify(over.home),
       over.official ?? false,
+      over.mark ?? null,
+      over.connect === undefined ? null : JSON.stringify(over.connect),
     ]
   );
 }
@@ -211,7 +222,13 @@ beforeAll(async () => {
     run: RUN as never,
   });
   // Catalog-tried (official), never run here.
-  await template("claude-code", { tried: true, home: HOME, official: true });
+  await template("claude-code", {
+    tried: true,
+    home: HOME,
+    official: true,
+    mark: "claude",
+    connect: CONNECT,
+  });
   // Not tried by the catalog, proved on this pod with THIS wake and run.
   await template("hermes", { triedHash: proved, mcp: MCP });
   // A third-party template proved by a run of an OLDER wake or run.
@@ -256,6 +273,8 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
         "run",
         "wake",
         "timeoutSeconds",
+        "mark",
+        "connect",
         "official",
       ].sort()
     );
@@ -268,6 +287,25 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
       timeoutSeconds: 10800,
     });
     expect(bySlug.get("claude-code")).toMatchObject({ home: HOME });
+  });
+
+  it("serves each template's logo id and way to connect, null where it declares none (0575)", async () => {
+    const body = (await (await get("computer", "/agent-templates")).json()) as {
+      templates: Lean[];
+    };
+    expect(
+      Object.fromEntries(
+        body.templates.map((t) => [t.slug, [t.mark, t.connect]])
+      )
+    ).toEqual({
+      "claude-code": ["claude", CONNECT],
+      hermes: [null, null],
+      "acme/codex": [null, null],
+    });
+    const one = (await (
+      await get("computer", "/agent-templates/claude-code")
+    ).json()) as { template: Lean };
+    expect(one.template).toMatchObject({ mark: "claude", connect: CONNECT });
   });
 
   it("serves the EFFECTIVE tried: the catalog's, or a run that proved this wake and run here", async () => {
