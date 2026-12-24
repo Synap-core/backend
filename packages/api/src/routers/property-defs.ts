@@ -36,6 +36,7 @@ import { entityPropertyIndex } from "@synap/database/schema";
 // PropertySlugConflictError not used, removed
 import { TRPCError } from "@trpc/server";
 import { choiceOptionToneRefusal } from "@synap-core/types/property-render";
+import { auditLog } from "../utils/audit-log.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
