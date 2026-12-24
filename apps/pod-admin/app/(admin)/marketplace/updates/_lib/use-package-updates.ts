@@ -41,6 +41,14 @@ export function useUpdateHolds({ enabled = true }: { enabled?: boolean } = {}) {
   return { holds, failed: q.isError };
 }
 
+/** The last update of one package, with who said yes. */
+export function useLastUpdate(slug: string) {
+  return trpc.packageUpdates.history.useQuery(
+    { slug, limit: 1 },
+    { select: (receipts) => receipts[0] ?? null }
+  );
+}
+
 /** One update, field by field (`packageUpdates.get`). */
 export function usePackageUpdatePlan(
   slug: string,

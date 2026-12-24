@@ -268,6 +268,9 @@ export const en = {
   "installed.stop": "Stop updates for this {kind}",
   "installed.stop.hint":
     "It becomes fully yours; the catalog never changes it again",
+  "installed.lastYes": "Last update: {name} said yes, {when}.",
+  "installed.lastUndone":
+    "Last update: {name} said yes, {when}. It was undone since.",
   "installed.title": "Your installed copy",
   "installed.failed": "Couldn’t compare your installed copy with the catalog.",
   "installed.current": "Matches the catalog.",
@@ -567,6 +570,9 @@ export const fr: Catalog<typeof en> = {
   "installed.stop": "Arrêter les mises à jour ({kind})",
   "installed.stop.hint":
     "Il devient entièrement le vôtre ; le catalogue ne le change plus jamais",
+  "installed.lastYes": "Dernière mise à jour : acceptée par {name}, {when}.",
+  "installed.lastUndone":
+    "Dernière mise à jour : acceptée par {name}, {when}. Annulée depuis.",
   "installed.title": "Votre copie installée",
   "installed.failed":
     "Impossible de comparer votre copie installée avec le catalogue.",
