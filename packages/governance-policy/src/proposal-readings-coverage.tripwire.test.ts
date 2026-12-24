@@ -260,7 +260,9 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
  * A fourth: 162 (was 161) for `capability/delete_credential`, an agent's ask to
  * remove a credential (`DELETE /capabilities/:id/credentials/:id`), a removal
  * read like `tool/delete` and `apiKey/delete` (`review.removal`), generic for
- * the same reason: no reading kind fits a removal yet.
+ * the same reason: no reading kind fits a removal yet. Founder-approved on
+ * 24 Dec 2026 (security review of e2095ff57d, finding H; slice session
+ * b5c4c774). Lower it back with the others when removals get their reading.
  */
 const GENERIC_CEILING = 162;
 
