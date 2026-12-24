@@ -74754,6 +74754,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listDetail?: "lean";
 					listOmitted?: {
 						operations?: number;
+						receipt?: number;
 						relations?: number;
 						texts?: string[];
 					};
@@ -74856,6 +74857,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listDetail?: "lean";
 					listOmitted?: {
 						operations?: number;
+						receipt?: number;
 						relations?: number;
 						texts?: string[];
 					};
