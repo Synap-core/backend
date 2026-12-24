@@ -620,7 +620,10 @@ const pausedIn = (slug: string) =>
       : []
   );
 /** Boxes left empty, `template → what would have changed name`. */
-const leftEmpty = new Map<string, Array<{ from: string; to: string }>>();
+const leftEmpty = new Map<
+  string,
+  Array<{ from: string; to: string; type: boolean }>
+>();
 /** What the page says under the line. */
 const notedOn = (c: object): string => {
   const { note } = c as { note?: string };
@@ -786,7 +789,9 @@ async function answers(
     };
   const names = offered.flatMap((c) => {
     const m = /"([^"]+)" becomes "([^"]+)"/.exec(c.label);
-    return m ? [{ from: m[1]!, to: m[2]! }] : [];
+    return m
+      ? [{ from: m[1]!, to: m[2]!, type: c.label.startsWith("Kind ") }]
+      : [];
   });
   if (names.length > 0) leftEmpty.set(slug, names);
   return { acceptItems: [], acceptDataChanges };
@@ -1024,9 +1029,14 @@ async function play(): Promise<void> {
   const updated = await photos();
   for (const [slug, photo] of updated) lastPhoto.set(slug, photo);
   for (const slug of templates)
-    for (const { from, to } of leftEmpty.get(slug) ?? []) {
+    for (const { from, to, type } of leftEmpty.get(slug) ?? []) {
       const says = (m: Map<string, string>) =>
-        [...m].some(([k, v]) => k.endsWith(` ${to}`) || v.includes(`"${to}"`));
+        [...m].some(([k, v]) =>
+          // A menu item may take the word on its own: a type is read on types.
+          type
+            ? k.startsWith("type ") && v.startsWith(`["${to}"`)
+            : k.endsWith(` ${to}`) || v.includes(`"${to}"`)
+        );
       if (says(updated.get(slug)!) && !says(started.get(slug)!))
         writtenAnyway.push(`${slug}: "${from}" became "${to}"`);
     }
