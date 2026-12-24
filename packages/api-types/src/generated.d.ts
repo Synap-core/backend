@@ -6640,6 +6640,22 @@ export interface WorkspaceSettings {
 	 */
 	template?: TemplateState;
 	/**
+	 * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+	 * writer): the version accepted (`null` = one waits, none was recorded) and
+	 * the names of what the space was given, so one a person removed is never
+	 * brought back. Server-owned.
+	 */
+	baseDefaults?: {
+		given: {
+			automations: string[];
+			commands: string[];
+			relationDefs: string[];
+		};
+		/** Versions the pod moved past: never offered again after a rollback. */
+		superseded?: string[];
+		version: string | null;
+	};
+	/**
 	 * What each template or extension gave the space, by package slug
 	 * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
 	 * key to a state's label, "" for anything else. `unsure`: declared by the
@@ -36192,7 +36208,11 @@ export interface HomeFirstStep {
 export interface HomeType {
 	slug: string;
 	name: string;
+	plural: string;
 	icon: string | null;
+	color: string | null;
+	/** Worn by records of other types, never made. */
+	role: boolean;
 	count: number;
 }
 export interface HomeRecord {
@@ -36208,6 +36228,8 @@ export interface HomeExtension {
 	icon: string | null;
 	state: "off" | "on";
 	installedAt: string | null;
+	/** It could not be read in full: nothing here says it is empty. */
+	failed: boolean;
 	firstStep: HomeFirstStep | null;
 	types: HomeType[];
 	recent: HomeRecord[];
@@ -36215,7 +36237,12 @@ export interface HomeExtension {
 export interface DefaultHome {
 	extensions: HomeExtension[];
 	own: {
+		/** Its records could not be read: nothing here says it is empty. */
+		failed: boolean;
 		firstStep: HomeFirstStep | null;
+		/** An extension is unread, so types that may be its are left out. */
+		incomplete: boolean;
+		recent: HomeRecord[];
 		types: HomeType[];
 	};
 	available: {
@@ -36837,6 +36864,8 @@ export interface AdminKindOverview {
 	spaceIds: string[];
 	/** Processes (playbooks, archived left out) whose subject is this slug. */
 	processes: AdminKindProcess[];
+	/** Processes (archived left out) that declare this slug as an output. */
+	madeBy: AdminKindProcess[];
 }
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
