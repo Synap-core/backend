@@ -89,7 +89,10 @@ vi.mock("./template-apply/index.js", () => ({
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "./applied-package-version.js";
-import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import {
+  __forgetTemplateBodiesForTest,
+  resolveWorkspaceTemplate,
+} from "./capabilities/resolve-workspace-template.js";
 import { resolvePackageDependencies } from "./package-dependency-resolver.js";
 import { ExtensionOffError } from "./extension-off.js";
 import { materializeWorkspaceCore } from "./workspace-materialization-service.js";
@@ -203,6 +206,8 @@ beforeEach(async () => {
     `delete from cp_catalog_cache; delete from workspaces; delete from workspace_members;`
   );
   served.clear();
+  // Every fixture is served as version `h-row`, whatever it holds.
+  __forgetTemplateBodiesForTest();
   h.reconciled.length = 0;
 });
 

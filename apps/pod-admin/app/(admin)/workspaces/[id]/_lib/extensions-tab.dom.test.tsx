@@ -99,7 +99,7 @@ const LIVE: SpaceExtension = {
       { slug: "concert", name: "Concert" },
       { slug: "venue", name: "Venue" },
     ],
-    views: [{ id: "v1", name: "Tour calendar", matchedByName: true }],
+    views: [{ id: "v1", name: "Tour calendar" }],
     processes: [
       { id: "p1", name: "Book a venue", willPause: true },
       { id: "p2", name: "Old checklist", willPause: false },
@@ -247,7 +247,16 @@ describe("what the read answers", () => {
 
 describe("switching off asks first", () => {
   it("sends nothing, and says what is hidden, paused, kept and needed", async () => {
-    mount(LIVE);
+    mount({
+      ...LIVE,
+      adds: {
+        ...LIVE.adds!,
+        views: [
+          ...LIVE.adds!.views,
+          { id: "v2", name: "Old calendar", matchedByName: true },
+        ],
+      },
+    });
     await press(toggles()[0]);
     expect(h.sent).toEqual([]);
     const said = dialog()?.textContent ?? "";
@@ -263,7 +272,21 @@ describe("switching off asks first", () => {
     expect(said).toContain("12 records and their links stay.");
     expect(said).toContain("2 open sessions continue.");
     expect(said).toContain("Tour kit (in Touring)");
-    expect(said).toContain(`${en["byName.why"]} Tour calendar`);
+    expect(said).toContain(`${en["byName.why"]} Old calendar`);
+  });
+
+  it("a view matched by its name only is listed apart and not among what is hidden", async () => {
+    mount({
+      ...LIVE,
+      adds: {
+        ...LIVE.adds!,
+        views: [{ id: "v2", name: "Old calendar", matchedByName: true }],
+      },
+    });
+    await press(toggles()[0]);
+    const said = dialog()?.textContent ?? "";
+    expect(said).toContain(`${en["byName.why"]} Old calendar`);
+    expect(said.split(en["part.byName"])[0]).not.toContain("Old calendar");
   });
 
   it("says nothing of a name match or a requirement there is not", async () => {

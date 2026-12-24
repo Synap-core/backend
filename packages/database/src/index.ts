@@ -465,6 +465,7 @@ export {
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  VIEW_NAME_STAMP_KEY,
   TEMPLATE_ITEMS_MAX,
   decideTemplateName,
   pickTemplateItemRow,

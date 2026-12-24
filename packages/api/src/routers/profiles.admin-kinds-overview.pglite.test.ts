@@ -14,6 +14,8 @@
  *     make a space "use" a kind, nor does a pod-wide row (no space);
  *   - the processes that work it: playbooks whose subject is its slug, an
  *     archived one and one about another kind left out;
+ *   - the processes that make it: those whose own or stage outputs name it,
+ *     whatever their subject; a subject alone makes nothing;
  *   - a member is refused (FORBIDDEN);
  *   - the number of queries does not grow with the number of kinds.
  */
@@ -169,12 +171,22 @@ async function addPlaybook(
   id: string,
   name: string,
   status: string,
-  subject: unknown
+  subject: unknown,
+  outputs: { own?: string; stage?: string } = {}
 ) {
+  const slots = (kind?: string) => (kind ? [{ kind }] : []);
   await q(
-    `insert into playbooks (id, created_by, name, goal_template, status, subject_profile)
-     values ($1, $2, $3, 'g', $4, $5::jsonb)`,
-    [id, ADMIN, name, status, subject === null ? null : JSON.stringify(subject)]
+    `insert into playbooks (id, created_by, name, goal_template, status, subject_profile, expected_outputs, stages)
+     values ($1, $2, $3, 'g', $4, $5::jsonb, $6::jsonb, $7::jsonb)`,
+    [
+      id,
+      ADMIN,
+      name,
+      status,
+      subject === null ? null : JSON.stringify(subject),
+      JSON.stringify(slots(outputs.own)),
+      JSON.stringify([{ expectedOutputs: slots(outputs.stage) }]),
+    ]
   );
 }
 
@@ -233,10 +245,19 @@ beforeAll(async () => {
   await addPlaybook(randomUUID(), "Old way", "archived", {
     profileSlug: "person",
   });
-  await addPlaybook(randomUUID(), "Close a task", "active", {
-    profileSlug: "task",
+  await addPlaybook(
+    randomUUID(),
+    "Close a task",
+    "active",
+    { profileSlug: "task" },
+    { stage: "note" }
+  );
+  await addPlaybook(randomUUID(), "No subject", "active", null, {
+    own: "note",
   });
-  await addPlaybook(randomUUID(), "No subject", "active", null);
+  await addPlaybook(randomUUID(), "Old notes", "archived", null, {
+    own: "note",
+  });
 });
 
 describe("profiles.adminKindsOverview", () => {
@@ -305,6 +326,15 @@ describe("profiles.adminKindsOverview", () => {
       spaceIds: [],
       processes: [],
     });
+  });
+
+  it("made by is what a process DECLARES it outputs, never its subject", async () => {
+    const list = await caller(ADMIN).adminKindsOverview();
+    const madeBy = (id: string) =>
+      list.find((k) => k.profileId === id)!.madeBy.map((p) => p.name);
+    expect(madeBy(P_NOTE)).toEqual(["Close a task", "No subject"]);
+    expect(madeBy(P_TASK)).toEqual([]);
+    expect(madeBy(P_PERSON)).toEqual([]);
   });
 
   it("a member is refused", async () => {
