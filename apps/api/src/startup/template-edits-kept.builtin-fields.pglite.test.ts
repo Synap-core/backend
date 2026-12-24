@@ -1,6 +1,6 @@
 /**
  * Which new fields of Synap's own types a start brings to a pod that ran
- * before. `main-*`: as the founder's pod is, started on 54e3026e57;
+ * before. `main-*`: as the founder's pod is: 8e082b8db3 brought it `realisedBy`;
  * `today-*`: still on v1.2.13. See `builtInFields` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
@@ -46,11 +46,11 @@ const MAIL =
     .map((f) => `mail.${f}`);
 const AWAY = ["decision.realisedBy"];
 
-builtInFields("main-main", { arrive: [], stayAway: AWAY });
-builtInFields("main-build", { arrive: [], stayAway: AWAY });
+builtInFields("main-main", { arrive: [], stayAway: [] });
+builtInFields("main-build", { arrive: [], stayAway: [] });
 builtInFields(
   "main-build",
-  { arrive: [], stayAway: [...AWAY, "decision.answerQuote"] },
+  { arrive: [], stayAway: ["decision.answerQuote"] },
   { template: "research-decision", kind: "decision", field: "answerQuote" }
 );
 builtInFields("today-main", { arrive: [...ANSWER, ...MAIL], stayAway: AWAY });
