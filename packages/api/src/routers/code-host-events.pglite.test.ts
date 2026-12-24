@@ -693,6 +693,12 @@ describe("POST /api/code-host/events", () => {
         `insert into capabilities (id, created_by, name, template_key, approved, metadata, updated_at) values ($1, $2, 'mine2', 'mine2', false, $3::jsonb, now() + interval '2 hours')`,
         [unapproved, SECOND, JSON.stringify(noMapForPr)]
       );
+      // Newer, approved, addressed, but not the GitHub package's address.
+      const otherKey = randomUUID();
+      await q(
+        `insert into capabilities (id, created_by, name, template_key, approved, metadata, updated_at) values ($1, $2, 'mine3', 'github-x', true, $3::jsonb, now() + interval '3 hours')`,
+        [otherKey, SECOND, JSON.stringify(noMapForPr)]
+      );
       const body = delivery({ payload: prPayload(150) });
       expect((await post(body, sign(body))).status).toBe(200);
       expect(await prFacts("dev.pr_opened", 150)).toHaveLength(1);
@@ -712,6 +718,21 @@ describe("POST /api/code-host/events", () => {
           metadata: { deliveryFacts: DECLARED_FACTS },
         })
       ).rejects.toThrow(/only from an installed package/);
+    });
+  });
+
+  describe("the token is checked before the size limit", () => {
+    it("a bad token with a body over the limit is refused as unauthorised (not 413) and the body is never read", async () => {
+      const read = vi.spyOn(Request.prototype, "arrayBuffer");
+      try {
+        // Over the 26 MB limit.
+        const huge = "x".repeat(27 * 1024 * 1024);
+        const res = await post(huge, "not-a-token");
+        expect(res.status).toBe(401);
+        expect(read).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+      }
     });
   });
 

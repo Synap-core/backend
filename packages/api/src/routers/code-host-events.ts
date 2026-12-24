@@ -73,15 +73,17 @@ function sameHex(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-export const codeHostEventsRouter = new Hono();
+export const codeHostEventsRouter = new Hono<{
+  Variables: { claims: z.infer<typeof ClaimsSchema> };
+}>();
 
 codeHostEventsRouter.post(
   "/events",
-  bodyLimit({
-    maxSize: MAX_BODY_BYTES,
-    onError: (c) => c.json({ error: "Payload too large" }, 413),
-  }),
-  async (c) => {
+  // The token is checked BEFORE the size limit reads the body: a caller with
+  // no valid token never makes the pod read (up to 26 MB of) a body. The
+  // token's jti is a one-time receipt, so it is verified exactly once, here;
+  // the handler reads the claims this middleware set.
+  async (c, next) => {
     const token = c.req
       .header("authorization")
       ?.match(/^Bearer\s+(.+)$/i)?.[1]
@@ -107,9 +109,16 @@ codeHostEventsRouter.post(
     if (!payload || !claims.success) {
       return c.json({ error: "Invalid or expired token" }, 401);
     }
-    // The token is checked BEFORE the body is read: a caller with no valid
-    // token never makes the pod buffer a (up to 26 MB) body. Then the exact
-    // bytes the CP hashed are read, before any parse.
+    c.set("claims", claims.data);
+    await next();
+  },
+  bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  }),
+  async (c) => {
+    const claims = { data: c.get("claims") };
+    // The exact bytes the CP hashed, before any parse.
     const bytes = Buffer.from(await c.req.arrayBuffer());
     const bodySha256 = createHash("sha256").update(bytes).digest("hex");
     if (!sameHex(bodySha256, claims.data.bodySha256)) {

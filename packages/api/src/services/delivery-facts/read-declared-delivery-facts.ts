@@ -5,8 +5,8 @@
  * as the container's `capabilities.metadata` (applier
  * `declaredContainerMetadata`, reconciler `stampContainerMetadata`).
  *
- * ONLY from an approved catalog install (`approved = true`, `template_key`
- * set): a person's hand-made capability never sets the map, and
+ * ONLY from the source's own approved catalog install (`approved = true`,
+ * `template_key` = `DELIVERY_SOURCE_PACKAGE_KEY[source]`): a person's hand-made capability never sets the map, and
  * `capabilityContainers.create` refuses `metadata.deliveryFacts` from anyone
  * but the definition applier.
  *
@@ -15,7 +15,7 @@
  * `unreadable` when the one it carries cannot be parsed. NEVER an empty map:
  * a caller must not read "no map" as "nothing matched".
  */
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "@synap/database";
 import { capabilities } from "@synap/database/schema";
 import {
@@ -26,6 +26,15 @@ import {
 /** The metadata key a package declares its map under. */
 export const DELIVERY_FACTS_METADATA_KEY = "deliveryFacts";
 
+/**
+ * The catalog package (its `template_key`) that owns each delivery source: the
+ * ONLY container whose map the pod reads. `approved` is settable by anyone who
+ * can write the container, so the address is what pins the map to the package.
+ */
+export const DELIVERY_SOURCE_PACKAGE_KEY: Record<string, string> = {
+  "github-app": "github",
+};
+
 export type DeliveryFactsRead =
   | { status: "declared"; map: DeliveryFactMap }
   | { status: "missing"; message: string }
@@ -34,15 +43,21 @@ export type DeliveryFactsRead =
 export async function readDeclaredDeliveryFacts(
   source: string
 ): Promise<DeliveryFactsRead> {
+  const packageKey = DELIVERY_SOURCE_PACKAGE_KEY[source];
+  if (!packageKey) {
+    return {
+      status: "missing",
+      message: `no package owns delivery facts for ${source}`,
+    };
+  }
   const rows = await db
     .select({ metadata: capabilities.metadata })
     .from(capabilities)
     .where(
       and(
-        // Only an approved container with a catalog address: a hand-made
-        // one never sets the map (fix: any capability row could).
+        // Only the source's own package, approved: no other row sets the map.
         eq(capabilities.approved, true),
-        isNotNull(capabilities.templateKey),
+        eq(capabilities.templateKey, packageKey),
         sql`${capabilities.metadata} -> ${DELIVERY_FACTS_METADATA_KEY} ->> 'source' = ${source}`
       )
     )
