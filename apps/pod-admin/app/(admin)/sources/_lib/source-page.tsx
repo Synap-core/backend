@@ -424,27 +424,24 @@ function SourceBody({
             // The list's word for the same connection (one state vocabulary).
             label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
-          primaryAction:
-            controls.filled === "reconnect" && reconnectHref ? (
-              <ReconnectButton controls={controls} href={reconnectHref} />
-            ) : (
-              <PrimaryMove
-                state={state}
-                service={name}
-                isAdmin={isAdmin}
-                editing={side.type === "rules"}
-                onChoose={() => {
-                  // Open on the first kind its tool suggests rules for.
-                  const offered = intakeKinds.find(
-                    (k) => k.suggested.length > 0
-                  );
-                  if (offered) setPicked(offered.kind);
-                  setSide({ type: "rules" });
-                }}
-                onSync={runSync}
-                syncing={syncNow.isPending}
-              />
-            ),
+          primaryAction: reconnectHref ? (
+            <ReconnectButton controls={controls} href={reconnectHref} />
+          ) : (
+            <PrimaryMove
+              state={state}
+              service={name}
+              isAdmin={isAdmin}
+              editing={side.type === "rules"}
+              onChoose={() => {
+                // Open on the first kind its tool suggests rules for.
+                const offered = intakeKinds.find((k) => k.suggested.length > 0);
+                if (offered) setPicked(offered.kind);
+                setSide({ type: "rules" });
+              }}
+              onSync={runSync}
+              syncing={syncNow.isPending}
+            />
+          ),
           overflow: (
             <ConnectionMenu
               controls={controls}
