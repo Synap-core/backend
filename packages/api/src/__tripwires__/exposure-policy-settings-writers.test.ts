@@ -136,6 +136,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "jsonb_set on templateGiven, under the row's lock (the record is computed from the stored one, so mergeSettings would lose a concurrent pass)",
   },
+  "packages/api/src/services/package-updates/space-template-choice.ts": {
+    sites: 1,
+    why: "no settings (provisioning_proposal_id column only)",
+  },
   "packages/database/src/utils/create-default-whiteboard.ts": {
     sites: 2,
     why: "{...stored, mainWhiteboardId}",
