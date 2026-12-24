@@ -560,6 +560,7 @@ describe("a template re-apply keeps an existing automation's status", () => {
   describe("a schedule the template moved into its playbook", () => {
     const old = {
       name: "Every morning",
+      status: "active" as const,
       triggerType: "cron" as const,
       triggerConfig: { expression: "0 8 * * *" },
       flowDefinition: {
