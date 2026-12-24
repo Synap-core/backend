@@ -506,6 +506,56 @@ describe("what an agent types never passes the bound", () => {
     expect(red.some((r) => r.verdict === "pass")).toBe(false);
   });
 
+  it("an outcome repointed from the red pull request to the green one does not close a spent check", async () => {
+    const id = await seed(
+      [
+        factCheck(
+          { fact: "checks" },
+          { key: "proof", outputKey: "pr-backend-80" }
+        ),
+      ],
+      [PR_SLOT(80), PR_SLOT(81)]
+    );
+    await openPr(80, id, sha("a"));
+    await openPr(81, id, sha("b"));
+    await post("ci.finished", ci(80, sha("a"), "red"));
+    await post("ci.finished", ci(81, sha("b"), "green"));
+    await evaluate(id);
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["fail", "fail"]);
+    // The agent writes the outcome's `ref` on its own session.
+    await q(
+      `update focus_sessions set expected_outputs = (
+         select jsonb_agg(case when o->>'key' = 'pr-backend-80'
+           then jsonb_set(o, '{ref,url}', to_jsonb($2::text)) else o end)
+         from jsonb_array_elements(expected_outputs) o)
+       where id = $1`,
+      [id, `https://github.com/${REPO}/pull/81`]
+    );
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["fail", "fail"]);
+    const [card] = (await cards(id)).filter((c) => c.criterionKey === "proof");
+    expect(card!.retiredAt).toBeUndefined();
+  });
+
+  it("an outcome pointing at a foreign pull request lets a fresh gate pass nothing", async () => {
+    const other = await seed([]);
+    await openPr(70, other, sha("e"));
+    const id = await seed(
+      [
+        factCheck(
+          { fact: "gate" },
+          { key: "proof", outputKey: "pr-backend-70" }
+        ),
+      ],
+      [PR_SLOT(70)]
+    );
+    await openPr(5, id, sha("a"));
+    await post("ci.finished", job(id, "lane", "success", sha("c")));
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+  });
+
   it("an agent posting the same run first does not hide the real report", async () => {
     const id = await spentOnRed();
     await pushed(5, sha("b"));
