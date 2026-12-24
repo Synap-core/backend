@@ -73,7 +73,7 @@ export function offerSetupNote(
   isPodAdmin: boolean
 ): "admin" | "member" | null {
   if (offer.state !== "not_offered") return null;
-  return isPodAdmin ? "admin" : "member";
+  return "member";
 }
 
 export type OfferSource = "installed" | "providers" | "catalog";
