@@ -81,18 +81,15 @@ async function expectSpecifiedContract(oldPod = false) {
   expect(knowledge).toBeTruthy();
   const description = (knowledge.uiHints as { description?: string })
     .description;
-  if (oldPod) {
-    // A start never rewrites what a pod holds that differs from Synap's text.
-    expect(description).toBe(OLD_DESCRIPTION);
-  } else {
-    expect(description).toMatch(/fact/);
-    expect(description).toMatch(/caution/);
-    expect(description).toMatch(/convention/);
-    // What it is NOT — the routing rule, on the profile itself.
-    expect(description).toMatch(/Not knowledge/);
-    expect(description).toMatch(/\(issue\)/);
-    expect(description).toMatch(/\(decision\)/);
-  }
+  // Synap's own old text is replaced by today's on purpose
+  // (SUPERSEDED_KNOWLEDGE_DESCRIPTIONS); a person's own text is pinned below.
+  expect(description).toMatch(/fact/);
+  expect(description).toMatch(/caution/);
+  expect(description).toMatch(/convention/);
+  // What it is NOT — the routing rule, on the profile itself.
+  expect(description).toMatch(/Not knowledge/);
+  expect(description).toMatch(/\(issue\)/);
+  expect(description).toMatch(/\(decision\)/);
 
   const links = await linksOf(knowledge.id);
   const by = (slug: string) => {
@@ -271,28 +268,27 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
     await expectSpecifiedContract(true);
   }, 120_000);
 
-  it("the entity door: a new claimless write is refused; a historic row stays updatable", async () => {
+  it("the entity door: on an old pod a claimless write is accepted; a historic row stays updatable", async () => {
     const knowledge = await profileBySlug("knowledge");
     const repo = new EntityRepository(db, {
       append: async () => ({ id: "ev" }),
     } as never);
-    // A NEW write must carry its claim (the required link).
-    const refused = await repo
-      .create(
-        {
-          profileSlug: "knowledge",
-          title: "Grants deny by default",
-          properties: { knowledgeForm: "fact" },
-          skipEvent: true,
-        } as never,
-        "u1"
-      )
-      .then(
-        () => null,
-        (e: unknown) => e
-      );
-    // The refusal is the REQUIRED claim, not some other failure.
-    expect(JSON.stringify(refused)).toMatch(/ek_claim' is required/);
+    // This pod was converged from the old contract above: its `ek_claim` link
+    // stayed optional (a start never rewrites an existing link's `required`),
+    // so a write without a claim is accepted, as on that pod before. Readers of
+    // a claim (`write-receipt`, the import structurer) take it as optional.
+    const claimless = await repo.create(
+      {
+        profileSlug: "knowledge",
+        title: "Grants deny by default",
+        properties: { knowledgeForm: "fact" },
+        skipEvent: true,
+      } as never,
+      "u1"
+    );
+    expect(
+      (claimless as { properties: Record<string, unknown> }).properties
+    ).toMatchObject({ knowledgeForm: "fact" });
     const ok = await repo.create(
       {
         profileSlug: "knowledge",
