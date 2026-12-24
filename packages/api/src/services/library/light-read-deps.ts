@@ -181,7 +181,11 @@ export function defaultLightReadDeps(args: {
     },
     async transcribe(input) {
       const { transcribeSpeech } = await import("../dictation/route.js");
-      const got = await transcribeSpeech(serviceContext, input);
+      // A Library read is background work, like the spend lane above: it goes in
+      // the pack lane of the pod's speech engine so it never delays a dictation.
+      const got = await transcribeSpeech(serviceContext, input, {
+        lane: "pack",
+      });
       if (got.ok) return { ok: true, text: got.text };
       // An engine answered: a route/provider that cannot do it is final; a
       // transport-ish answer is retried by the sweep.
