@@ -16,9 +16,13 @@
  * through the create body). The filing door is named by `via`, as
  * `workspaces.ensureTemplate` already does.
  */
+import { randomUUID } from "node:crypto";
 import {
+  db,
   getRequestGrant,
+  leaveOutDeletedTypes,
   preflightWorkspaceFromDefinition,
+  withoutAutomationsOn,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
@@ -84,20 +88,25 @@ export async function admitTemplateApply(input: {
         reply: verdict.reply,
       };
   }
-  const preflight = await preflightWorkspaceFromDefinition({
-    definition: body as unknown as WorkspaceDefinitionInput,
-    userId,
-    composeTarget: await resolvePreflightComposeTarget({
-      definition: body,
-      userId,
-      targetWorkspaceId: body.targetWorkspaceId,
-    }),
-    dependencyProfiles: await resolveDependencyProfiles(body),
-  });
+  const preflight = await preflightWorkspaceFromDefinition(
+    await preflightInput(userId, body)
+  );
   return preflight.ok
     ? { ok: true }
     : { ok: false, refusal: "preflight", preflight };
 }
+
+/** What the preflight of a body reads: the space or the base it lands on. */
+const preflightInput = async (userId: string, body: PackageApplyBody) => ({
+  definition: body as unknown as WorkspaceDefinitionInput,
+  userId,
+  composeTarget: await resolvePreflightComposeTarget({
+    definition: body,
+    userId,
+    targetWorkspaceId: body.targetWorkspaceId,
+  }),
+  dependencyProfiles: await resolveDependencyProfiles(body),
+});
 
 export type ProposeTemplateApplyResult =
   | { kind: "denied"; reason: string }
@@ -318,6 +327,19 @@ export async function proposeTemplateApply(input: {
       ? await installedTemplateSpace(packageSlug, userId)
       : null;
   const isUpdate = !!(body.targetWorkspaceId || existingSpace);
+  // Said on the request, so the person reads it before they approve; and what
+  // comes is listed without it.
+  const { notAdded } = await preflightWorkspaceFromDefinition(
+    await preflightInput(userId, body)
+  );
+  const comes = notAdded
+    ? await leaveOutDeletedTypes(db, {
+        definition: body as unknown as WorkspaceDefinitionInput,
+        workspaceId:
+          body.targetWorkspaceId ?? existingSpace?.id ?? randomUUID(),
+        userId,
+      })
+    : undefined;
   const review =
     !input.catalogFixed &&
     (await installRidesNamedPermissionOnly(body, existingSpace));
@@ -361,9 +383,20 @@ export async function proposeTemplateApply(input: {
         ? { updatePreview: input.updatePreview }
         : {}),
       definition: body,
+      ...(notAdded && !existingSpace ? { notAdded } : {}),
       // What approving brings — spaces, kinds, views, what waits on a
       // connection, and layer 2 — so the approval card shows it.
-      contents: await resolvePackageContents(body),
+      contents: await resolvePackageContents(
+        comes
+          ? {
+              ...(comes.definition as unknown as PackageApplyBody),
+              automations: withoutAutomationsOn(
+                body.automations ?? [],
+                comes.types
+              ).kept,
+            }
+          : body
+      ),
       workspaceName: body.workspaceName,
       templateId: body._meta?.slug,
       packageSlug: body._meta?.slug,
