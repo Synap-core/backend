@@ -106,21 +106,29 @@ function redeemWebhookSecret(
  * (`secret_ref`, `vault://<id>`), redeemed as the owner (`user_id`), the
  * person whose vault `createInboundWebhookSource` wrote; a reference that does
  * not parse is unreadable, never passed on as a bare id. A source made before
- * keeps its plain `secret` (moved to the vault on its next rotation). Never
- * logged.
+ * keeps its plain `secret` (moved to the vault on its next rotation). An
+ * empty one is unreadable too. Never logged.
  */
 async function inboundSourceSecret(subscription: {
   userId: string;
   secret: string | null;
   secretRef: string | null;
 }): Promise<string | null> {
+  let secret: string | null = subscription.secret;
   if (subscription.secretRef) {
     const ref = parseVaultReference(subscription.secretRef);
-    return ref
-      ? resolveVaultSecret(ref.secretId, subscription.userId, ref.fieldName)
+    secret = ref
+      ? await resolveVaultSecret(
+          ref.secretId,
+          subscription.userId,
+          ref.fieldName
+        )
       : null;
   }
-  return subscription.secret;
+  // An empty secret is no secret: an HMAC under the empty key is one anyone
+  // can compute (security review 24 Dec, finding 4411ee4d). Unreadable, like
+  // the token-in-path doors' `!secret`.
+  return secret ? secret : null;
 }
 
 // Generic inbound webhook — external backend → Synap

@@ -350,6 +350,34 @@ describe("inbound webhook ingress auth", () => {
     expectNothingFired();
   });
 
+  it("refuses a source whose secret is empty: an empty-key signature is not a signature (finding 4411ee4d)", async () => {
+    subscriptionRow = { ...subscriptionRow!, secret: "" };
+    const body = JSON.stringify({ order: 42 });
+    const res = await post(SUB_ID, body, {
+      "x-synap-signature": sign("", body),
+    });
+
+    expect(res.status).toBe(401);
+    expectNothingFired();
+  });
+
+  it("refuses a source whose vault secret reads empty, the same 401 (finding 4411ee4d)", async () => {
+    subscriptionRow = {
+      ...subscriptionRow!,
+      secret: null,
+      secretRef: "vault://wh-sig",
+    } as unknown as typeof subscriptionRow;
+    vaultSecret = "";
+    const body = JSON.stringify({ order: 42 });
+    const res = await post(SUB_ID, body, {
+      "x-synap-signature": sign("", body),
+    });
+
+    expect(res.status).toBe(401);
+    expectNothingFired();
+    vaultSecret = null;
+  });
+
   it("rejects a missing signature with 401 and fires no event", async () => {
     const res = await post(SUB_ID, JSON.stringify({ order: 42 }));
     expect(res.status).toBe(401);
