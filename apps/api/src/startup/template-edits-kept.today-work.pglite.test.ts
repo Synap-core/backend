@@ -1,6 +1,6 @@
 /**
- * The same trial on a pod the software of 21 December saved: Clients and Content.
- * Here the catalog still answers the old versions, which the real one does not.
+ * The same trial on a pod the software of 21 December saved: Client work, Money and Brand.
+ * That pod had accepted its updates: it is on today's versions.
  * See `makeOldPod` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
@@ -36,7 +36,7 @@ vi.mock(
   })
 );
 
-import { ROWS, WHOLE_SPACE_RED } from "./template-edits/edits.js";
+import { ROWS_WORK, WHOLE_SPACE_RED_WORK } from "./template-edits/edits.js";
 import { trial } from "./template-edits/trial.js";
 
-trial(ROWS, WHOLE_SPACE_RED, { oldPod: "main", oldVersions: true });
+trial(ROWS_WORK, WHOLE_SPACE_RED_WORK, { oldPod: "today-work" });

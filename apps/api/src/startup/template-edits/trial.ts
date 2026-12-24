@@ -187,8 +187,6 @@ let stopFirstYes = false;
 let madeBefore = false;
 /** The new software starts once on the version the pod has. */
 let ownStart = false;
-/** The catalog still answers the versions of October and December. */
-let oldVersions = false;
 const stopped = new Map<string, boolean>();
 const finishedAfterStop = new Map<string, boolean>();
 /** The new version's own playbooks that the space does not have. */
@@ -327,7 +325,20 @@ interface OldPod {
  * The old software's part, run on ITS checkout. The pod is printed, gzipped, in
  * base64 lines: `fixtures/pods/<name>.json.gz` is what comes out.
  */
-export function makeOldPod(theRows: EditRow[], name: string): void {
+export function makeOldPod(
+  theRows: EditRow[],
+  name: string,
+  opts: {
+    /**
+     * The person also accepts each update, as the founder's pod did: every
+     * space ends on today's version, recorded as finished. Without it, a space
+     * whose template carries automations stays on the version it was installed
+     * at: the old software's start brings the types and fields of a newer
+     * version, and waits for a yes before it records it.
+     */
+    accepts?: boolean;
+  } = {}
+): void {
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];
   needed = withRequired();
@@ -352,6 +363,11 @@ export function makeOldPod(theRows: EditRow[], name: string): void {
       await start();
       await start();
       await lost(which);
+      if (opts.accepts) {
+        await acceptAsBefore(which);
+        await start();
+        await lost(`${which}, accepted`);
+      }
       for (const row of rows) {
         const key = rowKey(row);
         const space = spaces.get(row.template);
@@ -368,6 +384,16 @@ export function makeOldPod(theRows: EditRow[], name: string): void {
       await start();
       await start();
       await lost(`${which}, after two more starts`);
+    }
+    for (const slug of needed) {
+      const pkg = await standingOf(slug);
+      notes.push(
+        `ends: ${slug} at ${pkg?.installedVersion ?? "no version"}, ${pkg?.hasUpdate ? "behind" : "up to date"}${pkg?.reason ? `, ${pkg.reason}` : ""}`
+      );
+      if (opts.accepts)
+        expect(`${slug} ${pkg?.installedVersion}`).toBe(
+          `${slug} ${appliedPackageVersion(templateBody(slug, "live"))}`
+        );
     }
     const saved: OldPod = {
       owner: OWNER,
@@ -391,6 +417,30 @@ export function makeOldPod(theRows: EditRow[], name: string): void {
     );
     expect(Object.keys(made).length).toBeGreaterThan(0);
   }, 900_000);
+}
+
+const standingOf = async (slug: string) =>
+  (await listInstalledPackages()).find(
+    (p) => p.kind === "workspace" && p.slug === slug
+  );
+/** A yes to every update on offer, on the old software. */
+async function acceptAsBefore(which: Which): Promise<void> {
+  const ctx = { db, authenticated: true, userId: OWNER } as unknown as Context;
+  for (const slug of needed.filter((s) => hasBody(s, which))) {
+    const pkg = await standingOf(slug);
+    if (!pkg?.hasUpdate) continue;
+    const plan = await getPackageUpdatePlan(slug);
+    const reply = (await applyPackageUpdate(ctx, {
+      slug,
+      expectedVersion: pkg.latestVersion!,
+      acceptDataChanges: (plan.dataChanges?.items ?? [])
+        .filter((c) => !c.destructive)
+        .map((c) => c.id),
+    })) as { warning?: string };
+    notes.push(
+      `${which}: accepted ${slug}${reply.warning ? `, ${reply.warning}` : ""}`
+    );
+  }
 }
 
 let oldPod: string | undefined;
@@ -488,10 +538,7 @@ async function answers(
 const versionsAsked = new Set<string>();
 function versionOf(slug: string, version: string): object | undefined {
   // The real catalog keeps today's version and nothing older.
-  const kept: Which[] = oldVersions
-    ? ["october", "december", "live", "next"]
-    : ["live", "next"];
-  return kept
+  return (["live", "next"] as const)
     .filter((which) => hasBody(slug, which))
     .map((which) => templateBody(slug, which))
     .find((body) => appliedPackageVersion(body) === version);
@@ -784,8 +831,6 @@ export function trial(
     madeBefore?: boolean;
     /** Start from `fixtures/pods/<name>.json.gz`, saved by `makeOldPod`. */
     oldPod?: string;
-    /** The catalog has the old versions back. The real one does not. */
-    oldVersions?: boolean;
     /** Default: yes for an old pod. No: software and version come at once. */
     ownStart?: boolean;
     /** The new version runs every schedule three hours later. */
@@ -797,7 +842,6 @@ export function trial(
   madeBefore = opts.madeBefore ?? false;
   ownStart = opts.ownStart ?? !!(opts.madeBefore || opts.oldPod);
   oldPod = opts.oldPod;
-  oldVersions = opts.oldVersions ?? false;
   runLater(opts.laterHours ?? false);
   rows = theRows;
   templates = [...new Set(rows.map((r) => r.template))];

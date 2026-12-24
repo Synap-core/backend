@@ -1,6 +1,6 @@
 /**
- * The same trial on a pod the software of 21 December saved: Market, Strategy, Business Model, Notes and Meetings.
- * Here the catalog still answers the old versions, which the real one does not.
+ * RUN ON THE OLD SOFTWARE'S CHECKOUT: makes the old pod for Clients and Content.
+ * Here the person accepts each update: the pod ends on today's versions.
  * See `makeOldPod` in `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
@@ -36,10 +36,7 @@ vi.mock(
   })
 );
 
-import { ROWS_THINK, WHOLE_SPACE_RED_THINK } from "./template-edits/edits.js";
-import { trial } from "./template-edits/trial.js";
+import { ROWS } from "./template-edits/edits.js";
+import { makeOldPod } from "./template-edits/trial.js";
 
-trial(ROWS_THINK, WHOLE_SPACE_RED_THINK, {
-  oldPod: "think",
-  oldVersions: true,
-});
+makeOldPod(ROWS, "today-main", { accepts: true });

@@ -1,7 +1,7 @@
 /**
- * The same trial on a pod the software of 21 December saved: Software and Research.
- * Here the catalog still answers the old versions, which the real one does not.
- * See `makeOldPod` in `template-edits/trial.ts`.
+ * RUN ON THE OLD SOFTWARE'S CHECKOUT: makes the old pod of paused things.
+ * Here the person accepts each update: the pod ends on today's versions.
+ * See `template-edits/trial.ts`.
  */
 import { vi } from "vitest";
 
@@ -36,10 +36,7 @@ vi.mock(
   })
 );
 
-import { ROWS_BUILD, WHOLE_SPACE_RED_BUILD } from "./template-edits/edits.js";
-import { trial } from "./template-edits/trial.js";
+import { ROWS_HOURS } from "./template-edits/edits.js";
+import { makeOldPod } from "./template-edits/trial.js";
 
-trial(ROWS_BUILD, WHOLE_SPACE_RED_BUILD, {
-  oldPod: "build",
-  oldVersions: true,
-});
+makeOldPod(ROWS_HOURS, "today-hours", { accepts: true });
