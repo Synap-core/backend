@@ -14,6 +14,7 @@
  * A note only ever keeps a page from starting by itself: it gives no access
  * and reads nothing. Pure.
  */
+import { DAY_MS } from "../time/zone.js";
 
 /** The host filter that carries the pages not to start (document ids). */
 export const HELD_PAGES_FILTER = "heldPages" as const;
@@ -47,7 +48,7 @@ export function parsePageStart(meta: unknown): PageStartNote | null {
 /** Starts never answered, in a row, before a page is held. */
 export const PAGE_HELD_AFTER = 2;
 /** How long a start that was never answered is remembered. */
-export const PAGE_STARTS_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+export const PAGE_STARTS_KEEP_MS = 30 * DAY_MS;
 
 /** Per page: its starts never answered in a row, and when the last one was. */
 export type PageStartMemory = Record<
