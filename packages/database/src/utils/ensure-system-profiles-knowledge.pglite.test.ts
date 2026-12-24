@@ -133,10 +133,21 @@ async function expectSpecifiedContract(oldPod = false) {
   expect(verifiedAt.valueType).toBe("date");
   expect(verifiedAt.required).toBe(false);
 
-  const supersededBy = by("supersededBy");
-  expect(supersededBy.valueType).toBe("entity_id");
-  expect(supersededBy.defProfileId).toBe(knowledge.id);
-  expect(supersededBy.targetProfileId).toBe(knowledge.id);
+  if (oldPod) {
+    // The old pod had no knowledge `supersededBy` link and Synap does not need
+    // it back: a replacement is read from the record's own property
+    // (`supersededByOf`), and a write of the key is stored (an unmodeled
+    // property is advisory, never refused). The field is not offered on the
+    // form until the person takes the offer.
+    expect(
+      links.filter((l: { slug: string }) => l.slug === "supersededBy")
+    ).toHaveLength(0);
+  } else {
+    const supersededBy = by("supersededBy");
+    expect(supersededBy.valueType).toBe("entity_id");
+    expect(supersededBy.defProfileId).toBe(knowledge.id);
+    expect(supersededBy.targetProfileId).toBe(knowledge.id);
+  }
 
   // decision keeps the GLOBAL supersededBy, untargeted.
   const decision = await profileBySlug("decision");
