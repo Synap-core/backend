@@ -34,6 +34,26 @@ vi.mock("@synap/database", async (importOriginal) => ({
   },
   proposals: { id: "id", status: "status" },
   eq: () => true,
+  // Where the thing stands now (the forward-move check reads it): as filed.
+  resolveStatusMoveTarget: async () => ({
+    ok: true,
+    target: {
+      entityId: "e1",
+      entityType: "deal",
+      workspaceId: "w1",
+      facetId: null,
+      role: null,
+      current: "negotiating",
+      lifecycle: {
+        propertySlug: "stage",
+        options: [
+          { key: "negotiating", category: "active" },
+          { key: "won", category: "done" },
+          { key: "lost", category: "lost" },
+        ],
+      },
+    },
+  }),
 }));
 vi.mock("@synap/database/schema", () => ({
   ProposalStatus: { APPROVED: "approved" },

@@ -22,6 +22,8 @@ import {
   db,
   getWorkspaceMembership,
   ProfileResolutionService,
+  assertNoUnfiledAskDefinition,
+  inlineBodyText,
 } from "@synap/database";
 import {
   storeDocumentFromBuffer,
@@ -31,6 +33,7 @@ import {
 import { entitiesRouter as regularEntitiesRouter } from "./entities.js";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { createHubProtocolCallerContext } from "./hub-protocol/utils.js";
+import type { HeldMediaLinksRecord } from "../services/media-copy/held-media-links.js";
 
 export interface CreateGovernedFileEntityParams {
   buffer: Buffer;
@@ -39,8 +42,13 @@ export interface CreateGovernedFileEntityParams {
   /** Human-facing entity title. Defaults to `filename`. */
   title?: string;
   userId: string;
-  /** Workspace context (storage path + membership/governance lens). */
-  workspaceId: string;
+  /**
+   * Workspace context (storage path + membership/governance lens). `null` =
+   * no space: the blob is stored pod-personal and the entity is minted
+   * un-homed, readable by its owner only (a PDF made from a private source,
+   * finding 3725e619). Never substitute a default space for it.
+   */
+  workspaceId: string | null;
   /**
    * The agent that authored this upload (when a machine/agent key is calling).
    * Threaded so provenance is `ai_agent` and the governance check routes the
@@ -74,6 +82,13 @@ export interface CreateGovernedFileEntityParams {
    * Must equal `workspaceId` (the door membership-checked that one).
    */
   pinWorkspace?: boolean;
+  /**
+   * The links the one media door asked for this file (`hold-external-media`).
+   * Stored on the proposal when the create is proposed, and made by the
+   * `entity/create` executor on approval; the door makes them itself when
+   * the file is created now.
+   */
+  heldMediaLinks?: HeldMediaLinksRecord;
 }
 
 /** {@link CreateGovernedFileEntityParams} minus the bytes. */
@@ -100,9 +115,30 @@ export interface GovernedFileEntityProposed {
 export type GovernedFileEntityResult =
   GovernedFileEntityCreated | GovernedFileEntityProposed;
 
+/**
+ * An AGENT's upload may not carry a question definition in
+ * `properties.content`: `entities.create` refuses it, but only AFTER the blob
+ * is stored, which would leave a stored document behind a refusal that says
+ * nothing was written. Callers run this BEFORE they store anything. A
+ * person's words (no `agentUserId`) stay as written. `ask-definition-guard.ts`.
+ */
+export function assertUploadPropertiesAskFree(
+  properties: Record<string, unknown> | undefined,
+  agentUserId: string | null | undefined
+): void {
+  assertNoUnfiledAskDefinition(
+    [inlineBodyText(properties)],
+    agentUserId ?? null,
+    "write",
+    "file"
+  );
+}
+
 export async function createGovernedFileEntityFromBuffer(
   params: CreateGovernedFileEntityParams
 ): Promise<GovernedFileEntityResult> {
+  // 0. Refuse before anything is stored.
+  assertUploadPropertiesAskFree(params.properties, params.agentUserId);
   // 1. Store the blob → documents row + immutable v1 version (NO entity yet).
   //    Honest provenance: an agent-key upload is stamped `ai_agent`.
   const stored = await storeDocumentFromBuffer({
@@ -141,18 +177,22 @@ export async function createGovernedFileEntityForStoredDocument(
   );
   const callerWorkspaceId =
     entityScope === "pod" && !params.pinWorkspace ? null : workspaceId;
+  const pin = params.pinWorkspace && workspaceId ? workspaceId : null;
   // The null caller lens above drops the space the upload came from, so name
   // it as the file's HOME (0355): that space's members may read it, and
   // `entities.create` governs the write THERE. Only a member who may write in
   // the space may file for it (`entities.create` refuses anyone else), and this
   // door's callers check workspace access more loosely than that — so anyone
-  // else's upload lands un-homed (owner-only), as it did before 0355.
+  // else's upload lands un-homed (owner-only), as it did before 0355. No
+  // space at all (`workspaceId: null`) lands un-homed too.
   const uploaderMembership =
-    callerWorkspaceId === null
+    callerWorkspaceId === null && workspaceId
       ? await getWorkspaceMembership(db, workspaceId, userId)
       : null;
   const homeWorkspaceId =
-    uploaderMembership && isSpaceWriteRole(uploaderMembership.role)
+    workspaceId &&
+    uploaderMembership &&
+    isSpaceWriteRole(uploaderMembership.role)
       ? workspaceId
       : undefined;
 
@@ -189,10 +229,15 @@ export async function createGovernedFileEntityForStoredDocument(
       documentId: stored.documentId,
       storageKey: stored.storageKey,
     }),
-    ...(params.pinWorkspace ? { targetWorkspaceId: workspaceId } : {}),
+    ...(pin ? { targetWorkspaceId: pin } : {}),
+    // No space at all: pod-wide on purpose. Without it `entities.create` may
+    // place the file by ontology (an installed space that claims the kind),
+    // which would home a private file in that space.
+    ...(workspaceId === null ? { global: true } : {}),
     ...(homeWorkspaceId ? { homeWorkspaceId } : {}),
     ...(agentUserId ? { agentUserId } : {}),
     ...(params.expectedLabel ? { expectedLabel: params.expectedLabel } : {}),
+    ...(params.heldMediaLinks ? { heldMediaLinks: params.heldMediaLinks } : {}),
     source: "agent",
   })) as {
     status?: string;

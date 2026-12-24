@@ -26,8 +26,12 @@
  * failed read into an empty one.
  */
 
+import { stepTimeOf } from "@synap-core/types/units";
 import type { SessionOutcomesSection } from "./session-outputs.js";
-import type { ContinuationPacket } from "./continuation-packet.js";
+import type {
+  ContinuationPacket,
+  PacketOptionalSection,
+} from "./continuation-packet.js";
 import { readRunCost, type RunCostRead } from "../runs/run-cost.js";
 import type { PacketRoomSection } from "./room-messages.js";
 import type { PacketInboxSection } from "./session-inbox.js";
@@ -35,8 +39,17 @@ import type { PacketInboxSection } from "./session-inbox.js";
 /** The room messages a lean read carries (newest first). */
 export const LEAN_ROOM_LAST = 3;
 
-/** The values of the `detail` argument the three session-read doors accept. */
-export const SESSION_READ_DETAILS = ["full", "lean", "deploys"] as const;
+/**
+ * The values of the `detail` argument the session-read doors accept. `brief`
+ * (`session-brief.ts`) is read by Hub and MCP only; the tRPC door has no
+ * procedure for it (acknowledged in `cross-door-input-parity.test.ts`).
+ */
+export const SESSION_READ_DETAILS = [
+  "full",
+  "lean",
+  "deploys",
+  "brief",
+] as const;
 export type SessionReadDetail = (typeof SESSION_READ_DETAILS)[number];
 
 /** `undefined` ⇒ `full` (today's read, so no caller breaks); off-enum ⇒ `null`. */
@@ -133,6 +146,29 @@ export interface LeanContinuation {
   /** Who works each step (the same section as the full packet: a wake needs it). */
   stageRuns: ContinuationPacket["stageRuns"];
 }
+
+/**
+ * The optional packet sections {@link projectLeanContinuation} keeps; the
+ * packet reads only these beside the next move's own reads (which also fill
+ * `userMustDecide.pendingProposals`, `workUnits` and the room's `inbox`). The
+ * rest (siblings, prior stages, goal, project, lineage, precedents, holder,
+ * ...) a lean answer drops, so a lean read no longer reads them: it built the
+ * whole packet before, and saved no database time (22 Dec 2026: 595
+ * `synap_get_session` calls in 30 min, 2.06 s mean, Postgres saturated).
+ * `live` reads the runners too (its `runner` fold). Keep it equal to what the
+ * projection below keeps (`session-lean.pglite.test.ts` holds the answer
+ * equal to the one built from every section).
+ */
+export const LEAN_PACKET_SECTIONS: ReadonlySet<PacketOptionalSection> =
+  new Set<PacketOptionalSection>([
+    "openRoomQuestions",
+    "blockedBy",
+    "waitingOn",
+    "room",
+    "gates",
+    "live",
+    "stageRuns",
+  ]);
 
 /** The lean projection of a packet built with `ownerDeploys: 'own'`. */
 export function projectLeanContinuation(
@@ -244,9 +280,9 @@ const outputsOf = (v: unknown) =>
  * its run's params, each text clipped and each list capped. Never the long
  * columns (stages' goals and criteria, `metadata.prompt`, `metadata.runTurns`,
  * criteria): those made a lean read 18,987 characters (finding 69fdd2e6),
- * over the reply cap. A worker reads how to run a session from these fields
- * (`playbookId`, `metadata.params`, the declared outputs' kinds); the full
- * read (`detail: 'full'`) still has the rest.
+ * over the reply cap. How a worker runs the session is its `work` (what its
+ * playbook declares), which the door adds beside this header; the full read
+ * (`detail: 'full'`) still has the rest.
  */
 export function projectLeanSessionHeader(row: {
   id: string;
@@ -310,6 +346,8 @@ export function projectLeanSessionHeader(row: {
       name: clip(st.name),
       expectedOutputs: outputsOf(st.expectedOutputs),
     })),
+    // The step's time (B5) rides on `metadata`, read like every other door.
+    ...stepTimeOf(meta),
     metadata: params ? { params } : {},
   };
 }
@@ -321,8 +359,8 @@ type Database = typeof import("@synap/database").db;
 
 /**
  * The lean read of a session row the door already loaded under its floor:
- * the packet WITHOUT the owner's other deploys, projected, plus the lean
- * outcomes. One function for the three doors, so they cannot disagree.
+ * the packet WITHOUT the owner's other deploys and with only
+ * {@link LEAN_PACKET_SECTIONS} read, projected, plus the lean outcomes. One function for the three doors, so they cannot disagree.
  */
 export async function readLeanSession(
   row: SessionRowLike,
@@ -349,6 +387,7 @@ export async function readLeanSession(
       userId: ctx.userId,
       roster: ctx.roster,
       ownerDeploys: "own",
+      sections: LEAN_PACKET_SECTIONS,
     }),
     readSessionOutcomesSection({
       db: database,

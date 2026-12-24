@@ -58,6 +58,7 @@
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { eventOutboxDedupeIndexDdl } from "../../../__tests__/pglite-ddl.js";
 import { createHash, randomUUID } from "node:crypto";
 
 vi.hoisted(() => {
@@ -93,7 +94,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: h.db,
     getDb: async () => h.db,
     EventRepository: RecordingEventRepository,
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
     // The run's kickoff message (`is-agent-executor.ts`), written through the
     // postgres-js client this harness has not: the same row, on PGlite.
     insertChannelMessage: async (p: Record<string, any>) => {
@@ -313,6 +315,8 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The arbiter an owe with a dedupe key conflicts on (a room question).
+  await h.client!.exec(eventOutboxDedupeIndexDdl());
   // The arbiter `runPlaybook`'s session → playbook link conflicts on.
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
@@ -964,7 +968,7 @@ describe("a post in a room needs a write grant, not only a read", () => {
           [sessionId]
         )
       ).rows
-    ).toEqual([{ executor: "is-agent", status: "running" }]);
+    ).toEqual([{ executor: "is-agent", status: "queued" }]);
     const kickoff = turnsOf(sessionId).length;
     expect(kickoff).toBe(1);
 

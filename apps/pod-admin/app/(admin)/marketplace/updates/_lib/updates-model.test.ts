@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createT } from "@synap-core/types/i18n";
 import type {
   PackageUpdateField,
   PackageUpdatePlan,
@@ -13,19 +14,25 @@ import {
   fieldShape,
   groupMark,
   groupUpdates,
+  hasNews,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
   queuePosition,
+  readableVersion,
   recommendedChoice,
+  editsOf,
   resultOf,
   stateCounts,
   catalogDefinitionRefusalOf,
+  typedRefusalWhyOf,
   updateFailureOf,
   updateGroupOf,
   updatesNeedingNothing,
   waitingUpdates,
 } from "./updates-model";
+import { en, fr } from "./copy";
 
 const ZERO = { updates: 0, yours: 0, both: 0, same: 0 };
 const NONE: ReadonlySet<string> = new Set();
@@ -371,6 +378,103 @@ describe("the decision — what applying writes", () => {
   });
 });
 
+describe("what a person is told before the review", () => {
+  it("a space update has no news of its own: the page opens on the review", () => {
+    expect(hasNews(plan([], { spaces: [] }))).toBe(false);
+    expect(hasNews(plan([], { notes: ["A calmer list"] }))).toBe(true);
+    expect(hasNews(plan([], { counts: { ...ZERO, updates: 2 } }))).toBe(true);
+  });
+
+  it("a version is shown when it reads as one, never a fingerprint", () => {
+    expect(readableVersion("1.4.0")).toBe("1.4.0");
+    expect(readableVersion("h-a1b2c3")).toBeNull();
+    expect(readableVersion(null)).toBeNull();
+  });
+});
+
+describe("what the page says about your edits", () => {
+  const space = (path: string) => ({
+    workspaceId: "ws-1",
+    name: "Clients",
+    changes: [
+      {
+        path: `updatePreview.${path}`,
+        label: path,
+        operation: "update" as const,
+        after: ["Weekly digest"],
+      },
+    ],
+  });
+  const SAYS = [
+    "review.summary.package",
+    "after.package.add",
+    "after.package.noUndo",
+    "bar.package",
+    "bar.ticked",
+    "receipt.package",
+  ] as const;
+
+  const edits = (...paths: string[]) =>
+    editsOf(plan([], { spaces: paths.map(space) }));
+
+  it("reads it off the rows the pod lists", () => {
+    expect(edits("viewsAdded")).toBe("kept");
+    expect(editsOf(plan([], {}))).toBe("kept");
+    expect(edits("viewsAdded", "automationsReplaced")).toBe("replaced");
+    // A person's own label on a choice follows the template's.
+    expect(edits("choicesChanged")).toBe("replaced");
+    expect(edits("automationsReplaced", "unread")).toBe("unread");
+  });
+
+  it("points to the list when edits are replaced, and to none when a space could not be read, in both languages", () => {
+    for (const [locale, listed, unread] of [
+      ["en", /listed as replaced or as following/, /could not be read/],
+      ["fr", /indiqué comme remplacé ou comme suivant/, /pas pu être lu/],
+    ] as const) {
+      const t = createT(locale, { en, fr });
+      for (const key of SAYS) {
+        const says = (e: string) => t(key, { kind: "space", edits: e });
+        expect(says("replaced"), key).toMatch(listed);
+        expect(says("replaced"), key).not.toMatch(unread);
+        expect(says("unread"), key).toMatch(unread);
+        expect(says("unread"), key).not.toMatch(listed);
+        expect(says("kept"), key).not.toMatch(listed);
+        expect(says("kept"), key).not.toMatch(unread);
+      }
+    }
+  });
+});
+
+describe("the changes to what a space holds", () => {
+  const choice = (id: string, suggested: boolean) => ({
+    id,
+    label: id,
+    suggested,
+  });
+  const space = (choices?: ReturnType<typeof choice>[]) => ({
+    workspaceId: "w",
+    name: "Brand",
+    changes: [],
+    ...(choices ? { choices } : {}),
+  });
+
+  it("opens with only the proven ones ticked, and sends what is ticked", () => {
+    const p = plan([], {
+      spaces: [space([choice("a", true), choice("b", false)])],
+    });
+    expect([...initialAccepted(p)]).toEqual(["a"]);
+    expect(applyInput(p, {}, {}, new Set(["b", "x"])).acceptItems).toEqual([
+      "b",
+    ]);
+    expect(applyInput(p, {}, {}).acceptItems).toEqual([]);
+  });
+
+  it("sends no list when a space's boxes could not be read: nothing was chosen", () => {
+    const p = plan([], { spaces: [space([choice("a", true)]), space()] });
+    expect("acceptItems" in applyInput(p, {}, {}, new Set(["a"]))).toBe(false);
+  });
+});
+
 describe("updateFailureOf — a failed read is never 'no updates'", () => {
   it("reads a moved catalog as a conflict", () => {
     expect(updateFailureOf({ data: { code: "CONFLICT" } })).toBe("conflict");
@@ -410,6 +514,22 @@ describe("catalogDefinitionRefusalOf — the pod's reason, not 'didn't apply'", 
     ).toBeNull();
     expect(catalogDefinitionRefusalOf(new Error("network"))).toBeNull();
     expect(catalogDefinitionRefusalOf(null)).toBeNull();
+  });
+});
+
+describe("typedRefusalWhyOf — one reading of the pod's sentence", () => {
+  it("reads the message of any typed refusal, never an untyped one", () => {
+    expect(
+      typedRefusalWhyOf({
+        message: "Version h-1 is no longer at the control plane.",
+        data: { code: "NOT_FOUND", reasonCode: "renderer_bundle_version_gone" },
+      })
+    ).toBe("Version h-1 is no longer at the control plane.");
+    expect(
+      typedRefusalWhyOf({ message: "boom", data: { code: "NOT_FOUND" } })
+    ).toBeNull();
+    expect(typedRefusalWhyOf(new Error("network"))).toBeNull();
+    expect(typedRefusalWhyOf(null)).toBeNull();
   });
 });
 

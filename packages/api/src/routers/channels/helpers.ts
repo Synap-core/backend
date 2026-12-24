@@ -200,6 +200,14 @@ export const channelSendMessageInputSchema = z.object({
   clientRequestId: z.string().uuid().optional(),
   /** When omitted, backend creates a new channel and returns its id. */
   channelId: z.string().uuid().optional(),
+  /**
+   * With no `channelId`: start a NEW conversation, a room of its own for this
+   * question (founder decision D1, 21 Dec 2026), answered by the default
+   * agent, in `workspaceId` (and `projectId`) when given, else pod-wide with
+   * no space (decision D3). Its id comes back as the turn's `channelId`.
+   * Never with `channelId`.
+   */
+  newConversation: z.literal(true).optional(),
   content: z.string().min(1).max(50_000),
   workspaceId: z.string().uuid().optional(),
   /** Active project lens. Authorized independently before any IS request. */
@@ -208,6 +216,13 @@ export const channelSendMessageInputSchema = z.object({
   agentId: z.string().uuid().optional(),
   /** @mention handle, e.g. "cto" or "ai" — resolved to agent slug for this call only */
   agentHandle: z.string().optional(),
+  /**
+   * The personality Synap AI wears on THIS turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear (unknown, archived, another person's)
+   * is refused (400) before anything is written.
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
   /** Originating channel ID when spawning a new THREAD from a non-AI channel */
   parentChannelId: z.string().uuid().optional(),
   /** Entity IDs of uploaded files to attach to this message */

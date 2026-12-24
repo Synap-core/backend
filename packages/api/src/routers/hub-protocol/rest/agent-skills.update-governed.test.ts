@@ -37,6 +37,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     query: { skills: { findFirst: async () => h.existing } },
+    // A write and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
   };
   return { ...actual, db, getDb: async () => db };
 });
@@ -52,6 +54,13 @@ vi.mock("../../../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: () => undefined,
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock(
   "../../../services/skills/template-skills.js",
@@ -128,7 +137,7 @@ beforeEach(() => {
 });
 
 describe("PATCH /agent-skills/:slug — governed through skills.update", () => {
-  it("an AGENT rewrite of an approved skill's body lands UNAPPROVED, never silently live", async () => {
+  it("an AGENT rewrite of an approved skill's body asks the gate to hold it, and never lands approved", async () => {
     const app = buildApp({ userId: USER, agentUserId: AGENT });
     const res = await app.request(
       "/agent-skills/house-style",
@@ -140,6 +149,7 @@ describe("PATCH /agent-skills/:slug — governed through skills.update", () => {
     expect(h.permCalls[0]).toMatchObject({
       subjectType: "skill",
       action: "update",
+      forcePropose: true,
     });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({
@@ -160,6 +170,7 @@ describe("PATCH /agent-skills/:slug — governed through skills.update", () => {
     expect(await res.json()).toMatchObject({
       status: "proposed",
       proposalId: "prop-1",
+      note: expect.stringContaining("the approved version stays in use"),
     });
     expect(h.sets).toHaveLength(0);
   });

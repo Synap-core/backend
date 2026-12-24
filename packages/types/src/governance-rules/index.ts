@@ -16,8 +16,11 @@
  * an `OverviewMark`), the retro-impact input, and date formatting.
  */
 
+import { createT, type Catalog, type Catalogs } from "../i18n/translator.js";
+import type { Locale } from "../i18n/locale.js";
 import {
   buildObjectActionTitle,
+  humanizeToken,
   resolveActionLabel,
   resolveGovernanceRungLabel,
   resolveObjectNoun,
@@ -101,24 +104,295 @@ export const REVERSIBLE_CLASS_PATTERN = "@reversible";
 export const OWN_ORGANISE_CLASS_PATTERN = "@own-organise";
 
 /**
- * The pod's two class defaults in words: THE copy for the switch on the
- * desktop and on the phone ("How agents act"), and for the rule list's title
- * of the row each switch owns. ONE home, so the surfaces cannot word one rule
- * twice (FB1020 wave 2, S5 / S13). "In the last day" is the proof window
- * (`isOwnFreshWork`, 24 h), never "today".
+ * The two floor families a pod may switch (`FLOOR_CLASS_PATTERNS` in
+ * `@synap/governance-policy`, pinned the same way): switched on, an agent's
+ * kind definitions / its playbook, automation and space creates and automation
+ * activations are no longer always asked; the other approval rules still apply.
  */
-export const POD_DEFAULT_WORDS: Readonly<
-  Record<string, { label: string; line: string }>
-> = {
-  [REVERSIBLE_CLASS_PATTERN]: {
-    label: "Act directly on changes that can be undone",
-    line: "Agents create, edit and link without asking, each change listed with Undo. Deleting, sharing, new kinds or fields, structure and anything sent outside always ask.",
-  },
-  [OWN_ORGANISE_CLASS_PATTERN]: {
-    label: "Tidy their own new work",
-    line: "Agents file what they made in the last day into the project you named, and close their own tasks. Each is listed with Undo; anything you changed since still asks.",
-  },
+export const AGENT_DEFINES_KINDS_CLASS_PATTERN = "@agent-defines-kinds";
+export const AGENT_BUILDS_STRUCTURE_CLASS_PATTERN = "@agent-builds-structure";
+
+/**
+ * The optimistic pod's class row (`INTERNAL_CLASS_PATTERN` in
+ * `@synap/governance-policy`, pinned the same way): on, an agent's writes
+ * that stay inside the pod apply with Undo (founder, 17 Dec 2026).
+ */
+export const INTERNAL_CLASS_PATTERN = "@internal";
+
+/** The class patterns whose pod row a Settings switch owns, each its own door. */
+export const ROOT_SWITCH_PATTERNS = [
+  REVERSIBLE_CLASS_PATTERN,
+  OWN_ORGANISE_CLASS_PATTERN,
+  AGENT_DEFINES_KINDS_CLASS_PATTERN,
+  AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
+  INTERNAL_CLASS_PATTERN,
+] as const;
+
+/**
+ * The pod's governance mode, read from its class rows
+ * (`readPodGovernanceMode`, @synap/database): the two a person picks, and
+ * `custom` when the switches under Advanced say otherwise.
+ */
+export const POD_GOVERNANCE_MODES = ["optimistic", "careful"] as const;
+export type PodGovernanceModeChoice = (typeof POD_GOVERNANCE_MODES)[number];
+export type PodGovernanceMode = PodGovernanceModeChoice | "custom";
+export type RootSwitchPattern = (typeof ROOT_SWITCH_PATTERNS)[number];
+
+export function isRootSwitchPattern(
+  pattern: string
+): pattern is RootSwitchPattern {
+  return (ROOT_SWITCH_PATTERNS as readonly string[]).includes(pattern);
+}
+
+/** Each switch's slot in {@link POD_SWITCH_WORDS}. */
+const SWITCH_SLOT = {
+  [REVERSIBLE_CLASS_PATTERN]: "reversible",
+  [OWN_ORGANISE_CLASS_PATTERN]: "ownOrganise",
+  [AGENT_DEFINES_KINDS_CLASS_PATTERN]: "definesKinds",
+  [AGENT_BUILDS_STRUCTURE_CLASS_PATTERN]: "buildsStructure",
+  [INTERNAL_CLASS_PATTERN]: "internal",
+} as const satisfies Record<RootSwitchPattern, string>;
+
+/**
+ * THE words of the pod's switches and of the governance numbers they read
+ * (`governanceRules.podFloorDefaults` settings, by key): one catalog for the
+ * desktop, the phone and pod admin, so no surface words one switch twice.
+ * Read through {@link podSwitchWords} and {@link podSettingWords}.
+ */
+const podSwitchWordsEn = {
+  "reversible.label": "Act directly on changes that can be undone",
+  "reversible.line":
+    "Agents create, edit and link without asking, each change listed with Undo. Deleting, sharing and anything sent outside always ask.",
+  "ownOrganise.label": "Tidy their own new work",
+  "ownOrganise.line":
+    "Agents file what they made {hours, plural, =24 {in the last day} one {in the last hour} other {in the last # hours}} into the project you named, and close their own tasks. Each is listed with Undo; anything you changed since still asks.",
+  "ownOrganise.lineUnread":
+    "Agents file what they made recently into the project you named, and close their own tasks. Each is listed with Undo; anything you changed since still asks.",
+  "definesKinds.label": "Define new kinds without always asking",
+  "definesKinds.line":
+    "Off, an agent always asks before it defines a kind or a role. On, your approval rules decide.",
+  "buildsStructure.label":
+    "Create playbooks, automations and spaces without always asking",
+  "buildsStructure.line":
+    "Off, an agent always asks before it creates a playbook, an automation or a space, or turns an automation on. On, your approval rules decide.",
+  "internal.label": "Build and tidy inside your company without asking",
+  "internal.line":
+    "Your AIs change automations, processes, cells, pages, rules and skills, and archive records, each listed with Undo. Purging, deleting for good and anything sent outside always ask.",
+  "mode.label": "How your AIs work",
+  "mode.optimistic.label": "Optimistic",
+  "mode.optimistic.line":
+    "Your AIs do the work inside your company without asking, each change listed with Undo. Sending anything outside, purging, deleting for good, members, keys and connections always ask you first.",
+  "mode.careful.label": "Careful",
+  "mode.careful.line":
+    "Your AIs create and edit records without asking. Kinds, automations, processes, rules, skills and archiving ask you first.",
+  "mode.custom.label": "Custom",
+  "mode.custom.line":
+    "Your switches under Advanced differ from both modes. Pick one to reset them.",
+  "ownWorkHours.label": "How long their work counts as new",
+  "ownWorkHours.line":
+    "While “Tidy their own new work” is on, an agent tidies what it made within this time.",
+  "ownWorkHours.unit": "Hours",
+  "ownWorkHours.value": "{n, plural, one {# hour} other {# hours}}",
+  "evidenceMin.label":
+    "Records an agent’s project needs before your rules may approve it",
+  "evidenceMin.line":
+    "A project an agent proposes with fewer records than this always comes to you.",
+  "evidenceMin.unit": "Records",
+  "evidenceMin.value": "{n, plural, one {# record} other {# records}}",
+  "readTrust.label": "Read-only recipes that run without asking",
+  "readTrust.line":
+    "When an agent runs a recipe on your computer that only reads, these run at once. Every other recipe asks you first.",
+  "readTrust.official.label": "Official Synap recipes only",
+  "readTrust.official.line":
+    "Recipes from Synap’s catalog, exactly as Synap published them.",
+  "readTrust.official_and_mine.label":
+    "Official, and recipes from my sources and my own",
+  "readTrust.official_and_mine.line":
+    "Also a recipe from a source you added or one of your own, as you approved it on your computer. A recipe an agent wrote that you never approved still asks.",
+} as const;
+
+const podSwitchWordsFr: Catalog<typeof podSwitchWordsEn> = {
+  "reversible.label": "Agir directement sur ce qui peut être annulé",
+  "reversible.line":
+    "Elles créent, modifient et relient sans demander, chaque modification avec Annuler. Supprimer, partager et tout ce qui part à l’extérieur demande toujours.",
+  "ownOrganise.label": "Ranger leur propre travail récent",
+  "ownOrganise.line":
+    "Elles classent ce qu’elles ont créé {hours, plural, =24 {depuis un jour} one {depuis une heure} other {depuis # heures}} dans le projet que vous avez indiqué et ferment leurs propres tâches, chaque fois avec Annuler. Ce que vous avez modifié depuis demande toujours.",
+  "ownOrganise.lineUnread":
+    "Elles classent ce qu’elles ont créé récemment dans le projet que vous avez indiqué et ferment leurs propres tâches, chaque fois avec Annuler. Ce que vous avez modifié depuis demande toujours.",
+  "definesKinds.label": "Définir de nouveaux types sans toujours demander",
+  "definesKinds.line":
+    "Désactivé, une IA demande toujours avant de définir un type ou un rôle. Activé, vos règles d’approbation décident.",
+  "buildsStructure.label":
+    "Créer playbooks, automatisations et espaces sans toujours demander",
+  "buildsStructure.line":
+    "Désactivé, une IA demande toujours avant de créer un playbook, une automatisation ou un espace, ou d’activer une automatisation. Activé, vos règles d’approbation décident.",
+  "internal.label": "Construire et ranger dans votre entreprise sans demander",
+  "internal.line":
+    "Elles modifient automatisations, processus, cellules, pages, règles et compétences, et archivent des éléments, chaque fois avec Annuler. Purger, supprimer définitivement et tout ce qui part à l’extérieur demande toujours.",
+  "mode.label": "Comment vos IA travaillent",
+  "mode.optimistic.label": "Optimiste",
+  "mode.optimistic.line":
+    "Les IA font le travail dans votre entreprise sans demander, chaque modification avec Annuler. Envoyer quoi que ce soit à l’extérieur, purger, supprimer définitivement, les membres, les clés et les connexions vous demandent toujours d’abord.",
+  "mode.careful.label": "Prudent",
+  "mode.careful.line":
+    "Les IA créent et modifient des éléments sans demander. Types, automatisations, processus, règles, compétences et archivage vous demandent d’abord.",
+  "mode.custom.label": "Personnalisé",
+  "mode.custom.line":
+    "Vos réglages avancés ne correspondent à aucun des deux modes. Choisissez-en un pour les réinitialiser.",
+  "ownWorkHours.label": "Combien de temps leur travail reste récent",
+  "ownWorkHours.line":
+    "Tant que « Ranger leur propre travail récent » est activé, une IA range ce qu’elle a créé pendant ce délai.",
+  "ownWorkHours.unit": "Heures",
+  "ownWorkHours.value": "{n, plural, one {# heure} other {# heures}}",
+  "evidenceMin.label":
+    "Éléments qu’un projet d’IA doit réunir avant que vos règles puissent l’approuver",
+  "evidenceMin.line":
+    "Un projet proposé par une IA avec moins d’éléments vous est toujours soumis.",
+  "evidenceMin.unit": "Éléments",
+  "evidenceMin.value": "{n, plural, one {# élément} other {# éléments}}",
+  "readTrust.label": "Recettes en lecture seule qui s’exécutent sans demander",
+  "readTrust.line":
+    "Quand une IA lance sur votre ordinateur une recette qui ne fait que lire, celles-ci s’exécutent aussitôt. Toute autre recette vous demande d’abord.",
+  "readTrust.official.label": "Recettes officielles Synap uniquement",
+  "readTrust.official.line":
+    "Les recettes du catalogue Synap, exactement telles que Synap les a publiées.",
+  "readTrust.official_and_mine.label":
+    "Officielles, et celles de mes sources et les miennes",
+  "readTrust.official_and_mine.line":
+    "Aussi une recette d’une source que vous avez ajoutée ou l’une des vôtres, telle que vous l’avez approuvée sur votre ordinateur. Une recette écrite par une IA que vous n’avez jamais approuvée demande toujours.",
 };
+
+export const POD_SWITCH_WORDS: Catalogs<typeof podSwitchWordsEn> = {
+  en: podSwitchWordsEn,
+  fr: podSwitchWordsFr,
+};
+
+/**
+ * A switch in words. The own-organise line names its window from the pod's
+ * own-work hours; `null` (that read failed) says "recently", never a guess.
+ */
+export function podSwitchWords(
+  pattern: RootSwitchPattern,
+  opts: { locale?: Locale; ownWorkHours?: number | null } = {}
+): { label: string; line: string } {
+  const t = createT(opts.locale ?? "en", POD_SWITCH_WORDS);
+  const slot = SWITCH_SLOT[pattern];
+  if (slot === "ownOrganise") {
+    return {
+      label: t("ownOrganise.label"),
+      line:
+        opts.ownWorkHours == null
+          ? t("ownOrganise.lineUnread")
+          : t("ownOrganise.line", { hours: opts.ownWorkHours }),
+    };
+  }
+  return { label: t(`${slot}.label`), line: t(`${slot}.line`) };
+}
+
+/** The pod's mode in words (`podMode`): its label, and each mode's label and line. */
+export function podModeWords(opts: { locale?: Locale } = {}): {
+  label: string;
+  mode: (mode: PodGovernanceMode) => { label: string; line: string };
+} {
+  const t = createT(opts.locale ?? "en", POD_SWITCH_WORDS);
+  return {
+    label: t("mode.label"),
+    mode: (mode) => ({
+      label: t(`mode.${mode}.label`),
+      line: t(`mode.${mode}.line`),
+    }),
+  };
+}
+
+/** Each governance number's slot, by its `config_settings` key. */
+const SETTING_SLOT: Readonly<Record<string, "ownWorkHours" | "evidenceMin">> = {
+  "governance.own_work_fresh_hours": "ownWorkHours",
+  "governance.project_evidence_min": "evidenceMin",
+};
+
+/** A governance number in words; a key with no words reads as its humanized token. */
+export function podSettingWords(
+  key: string,
+  locale: Locale = "en"
+): {
+  label: string;
+  line: string | null;
+  unit: string | null;
+  value: (n: number) => string;
+} {
+  const slot = Object.prototype.hasOwnProperty.call(SETTING_SLOT, key)
+    ? SETTING_SLOT[key]!
+    : null;
+  if (!slot) {
+    return {
+      label: humanizeToken(key.slice(key.lastIndexOf(".") + 1)),
+      line: null,
+      unit: null,
+      value: (n) => String(n),
+    };
+  }
+  const t = createT(locale, POD_SWITCH_WORDS);
+  return {
+    label: t(`${slot}.label`),
+    line: t(`${slot}.line`),
+    unit: t(`${slot}.unit`),
+    value: (n) => t(`${slot}.value`, { n }),
+  };
+}
+
+/** Each choice setting's slot, by its `config_settings` key. */
+const CHOICE_SLOT: Readonly<Record<string, "readTrust">> = {
+  "governance.read_recipe_trust": "readTrust",
+};
+
+/** The options of the choice settings that have words, per slot. */
+const CHOICE_OPTIONS = {
+  readTrust: ["official", "official_and_mine"],
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * A governance CHOICE setting in words (`governanceRules.podFloorDefaults`
+ * `choices`, by key): its label, its line, and each option's label and line.
+ * A key or an option with no words reads as its humanized token, never raw.
+ */
+export function podChoiceWords(
+  key: string,
+  locale: Locale = "en"
+): {
+  label: string;
+  line: string | null;
+  option: (value: string) => { label: string; line: string | null };
+} {
+  const slot = Object.prototype.hasOwnProperty.call(CHOICE_SLOT, key)
+    ? CHOICE_SLOT[key]!
+    : null;
+  const humanOption = (value: string) => ({
+    label: humanizeToken(value),
+    line: null,
+  });
+  if (!slot) {
+    return {
+      label: humanizeToken(key.slice(key.lastIndexOf(".") + 1)),
+      line: null,
+      option: humanOption,
+    };
+  }
+  const t = createT(locale, POD_SWITCH_WORDS);
+  const options: readonly string[] = CHOICE_OPTIONS[slot];
+  return {
+    label: t(`${slot}.label`),
+    line: t(`${slot}.line`),
+    option: (value) => {
+      if (!options.includes(value)) return humanOption(value);
+      const option = value as (typeof CHOICE_OPTIONS)[typeof slot][number];
+      return {
+        label: t(`${slot}.${option}.label`),
+        line: t(`${slot}.${option}.line`),
+      };
+    },
+  };
+}
 
 /**
  * A governance write MOTIF (`entity.update`, `note.delete`) in words, with the
@@ -134,6 +408,15 @@ export function describeWritePattern(pattern: string): string {
   if (pattern === OWN_ORGANISE_CLASS_PATTERN) {
     return `An agent tidying its own new work (${pattern})`;
   }
+  if (pattern === AGENT_DEFINES_KINDS_CLASS_PATTERN) {
+    return `An agent defining a kind or role (${pattern})`;
+  }
+  if (pattern === AGENT_BUILDS_STRUCTURE_CLASS_PATTERN) {
+    return `An agent creating a playbook, automation or space (${pattern})`;
+  }
+  if (pattern === INTERNAL_CLASS_PATTERN) {
+    return `Any change that stays inside the pod (${pattern})`;
+  }
   // Wildcards are words too: `*` alone, `note.*` and `*.create` each say
   // "any" in words rather than printing the star as a noun or a verb.
   if (pattern === "*") return "Any write (*)";
@@ -145,12 +428,33 @@ export function describeWritePattern(pattern: string): string {
   if (pattern.slice(0, dot) === "*") {
     return `Any ${resolveActionLabel(pattern.slice(dot + 1), "imperative").toLowerCase()} (${pattern})`;
   }
+  // `entity.<action>` names no kind: it covers every kind, so its object is
+  // "anything" ("Create anything"), never the bare verb (finding b0bb38d4:
+  // an approval on `entity.create` read "Create", saying nothing).
+  const everyKind = everyKindAction(pattern);
+  if (everyKind) return `${everyKind} ${EVERY_KIND_OBJECT} (${pattern})`;
   const title = buildObjectActionTitle({
     action: pattern.slice(dot + 1),
     objectKind: pattern.slice(0, dot),
     mood: "imperative",
   });
   return title ? `${title} (${pattern})` : pattern;
+}
+
+/** The object of a write on every kind (`entity.<action>`), in words. */
+const EVERY_KIND_OBJECT = "anything";
+
+/**
+ * The verb of `entity.<action>` (a write on every kind: the generic base
+ * kind names none), imperative: "Create" for `entity.create`. null for any
+ * other pattern.
+ */
+function everyKindAction(pattern: string): string | null {
+  const dot = pattern.lastIndexOf(".");
+  if (dot <= 0 || pattern.slice(0, dot).toLowerCase() !== "entity") return null;
+  const action = pattern.slice(dot + 1);
+  if (!action || action === "*") return null;
+  return resolveActionLabel(action, "imperative") || null;
 }
 
 /** The words for a write pattern, without the pattern echoed in brackets. */
@@ -187,14 +491,18 @@ export function governanceRuleTitle(rule: {
   }
   // The row a pod switch owns is titled with the switch's own words (S13), so
   // the list and the switch read as one rule.
-  const podDefault = rule.targetProfile
-    ? undefined
-    : POD_DEFAULT_WORDS[rule.targetPattern];
-  if (podDefault) return podDefault.label;
-  const title = writePatternTitle(rule.targetPattern);
-  return rule.targetProfile
-    ? `${title} · ${resolveObjectNounPlural(rule.targetProfile)}`
-    : title;
+  if (!rule.targetProfile && isRootSwitchPattern(rule.targetPattern)) {
+    return podSwitchWords(rule.targetPattern).label;
+  }
+  // A rule narrowed to one kind names that kind, so an every-kind write reads
+  // as its verb and the kind ("Update · Notes"), never "Update anything".
+  if (rule.targetProfile) {
+    const head =
+      everyKindAction(rule.targetPattern) ??
+      writePatternTitle(rule.targetPattern);
+    return `${head} · ${resolveObjectNounPlural(rule.targetProfile)}`;
+  }
+  return writePatternTitle(rule.targetPattern);
 }
 
 // ─── A rule row in words ────────────────────────────────────────────────
@@ -328,8 +636,9 @@ export function rulePattern(rule: TargetRow): string | null {
 
 /**
  * Is this the row BEHIND a root switch ("Act directly on changes that can be
- * undone", "Tidy their own new work")? `setReversibleDefault` /
- * `setOwnOrganiseDefault` own every row with exactly this shape (principal
+ * undone", "Tidy their own new work", the two floor switches)?
+ * `setReversibleDefault`, `setOwnOrganiseDefault` and `setPodFloorDefault`
+ * own every row with exactly this shape (principal
  * any · scope pod · action · the class pattern), so revoking it anywhere else
  * would silently flip the switch.
  */
@@ -343,8 +652,7 @@ export function isRootSwitchRule(
     rule.principalKind === "any" &&
     rule.scopeKind === "pod" &&
     rule.targetKind === "action" &&
-    (rule.targetPattern === REVERSIBLE_CLASS_PATTERN ||
-      rule.targetPattern === OWN_ORGANISE_CLASS_PATTERN)
+    isRootSwitchPattern(rule.targetPattern)
   );
 }
 
@@ -393,7 +701,12 @@ export function provenanceLabel(
     : "Standing override";
 }
 
-/** A rule's verdict, or a dry run's outcome, in words: a `deny` reads the ladder's word for never. */
+/**
+ * A rule's verdict, or a dry run's outcome, in words: a `deny` reads the
+ * ladder's word for never. Only the browser still calls this (the pod console
+ * draws `VerdictMark`, and its tripwire refuses this import); it goes when the
+ * browser says the run mode's words.
+ */
 export function verdictLabel(verdict: string): string {
   if (verdict === "deny") return resolveGovernanceRungLabel("denied-by-rule");
   return verdict === "auto" ? "Auto-approve" : "Require proposal";

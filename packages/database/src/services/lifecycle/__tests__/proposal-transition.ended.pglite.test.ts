@@ -29,7 +29,12 @@ const REVIEWER = "u-reviewer";
 
 beforeAll(async () => {
   pg = new PGlite();
-  for (const t of [schema.proposals, schema.lifecycleTransitionOutbox]) {
+  // A review (approved / rejected) also owes its fact in the move's statement.
+  for (const t of [
+    schema.proposals,
+    schema.lifecycleTransitionOutbox,
+    schema.eventOutbox,
+  ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   db = drizzle(pg, { schema });
@@ -149,5 +154,78 @@ describe("the status door stamps how a proposal ended", () => {
     const row = await rowOf(id);
     expect(row.status).toBe("approved");
     expect(row.data).toEqual({ keep: 1 });
+  });
+});
+
+/**
+ * THE UNDO EDGE (reconciler, slice 2): `expired` → `pending` holds only for a
+ * row whose stamp names the Wait that closed it. The condition is the DOOR's:
+ * every call below names no `from`, so the table alone would let each through.
+ */
+describe("expired → pending: a reconciler's close only", () => {
+  const expire = (
+    id: string,
+    ended?: { reason: "reconciled"; waitId: string }
+  ) =>
+    transitionProposal(db, {
+      to: "expired",
+      ...(ended ? { ended } : {}),
+      where: eq(schema.proposals.id, id),
+    });
+  const reopen = (where: ReturnType<typeof eq>, set = {}) =>
+    transitionProposal(db, { to: "pending", set, where }).returning({
+      id: schema.proposals.id,
+    });
+
+  it("reopens it, clears the end stamp, keeps the payload", async () => {
+    const id = await proposal("pending");
+    await expire(id, { reason: "reconciled", waitId: "w-1" });
+    expect(proposalEnded(await rowOf(id))).toMatchObject({
+      reason: "reconciled",
+      waitId: "w-1",
+    });
+    expect(await reopen(eq(schema.proposals.id, id))).toEqual([{ id }]);
+    const row = await rowOf(id);
+    expect(row.status).toBe("pending");
+    expect(row.data).toEqual({ keep: 1 });
+  });
+
+  it("clears the stamp from the data the caller writes too", async () => {
+    const id = await proposal("pending");
+    await expire(id, { reason: "reconciled", waitId: "w-1" });
+    await reopen(eq(schema.proposals.id, id), {
+      data: sql`${schema.proposals.data} || '{"more":2}'::jsonb`,
+    });
+    expect((await rowOf(id)).data).toEqual({ keep: 1, more: 2 });
+  });
+
+  it("refuses every other expiry, even one whose payload claimed a Wait", async () => {
+    const lapsed = await proposal("pending");
+    await expire(lapsed);
+    // Filed with a forged stamp: the real end replaces it whole.
+    const forged = await proposal("pending", { ended: { waitId: "w-9" } });
+    await expire(forged);
+    const blank = await proposal("expired", { ended: { waitId: " " } });
+    const legacy = await proposal("expired", { expiredBy: "record_landed" });
+    const withdrawn = await proposal("withdrawn", { ended: { waitId: "w-1" } });
+    for (const id of [lapsed, forged, blank, legacy, withdrawn]) {
+      const before = await rowOf(id);
+      expect(await reopen(eq(schema.proposals.id, id)), id).toEqual([]);
+      expect(await rowOf(id)).toEqual(before);
+    }
+    // Naming the status does not get past it either.
+    expect(
+      await transitionProposal(db, {
+        to: "pending",
+        from: ["expired"],
+        where: eq(schema.proposals.id, lapsed),
+      }).returning({ id: schema.proposals.id })
+    ).toEqual([]);
+  });
+
+  it("leaves a rejected row's reopen, and its data, as they were", async () => {
+    const id = await proposal("rejected", { ended: "a field of its own" });
+    expect(await reopen(eq(schema.proposals.id, id))).toEqual([{ id }]);
+    expect((await rowOf(id)).data).toEqual({ ended: "a field of its own" });
   });
 });

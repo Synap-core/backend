@@ -37,6 +37,7 @@ import {
 import {
   isAllowedMimeType,
   maxUploadBytesForMimeType,
+  mimeTypeNotAllowedMessage,
 } from "../../routers/file-upload.js";
 import {
   parseImportUnitUploadKey,
@@ -180,7 +181,7 @@ export async function stageImportUnitUpload(input: {
     await discard();
     throw new ImportUploadRefusedError(
       "mime_not_allowed",
-      `MIME type not allowed: ${mimeType}`
+      mimeTypeNotAllowedMessage(mimeType)
     );
   }
   if (info.size <= 0) {

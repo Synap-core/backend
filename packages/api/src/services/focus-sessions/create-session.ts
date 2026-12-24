@@ -12,7 +12,6 @@ import {
   db,
   focusSessions,
   playbooks,
-  playbookRuns,
   eq,
   and,
   drizzleSql,
@@ -25,14 +24,19 @@ import {
   workspacePlacementPatch,
   type SessionWorkspaceRung,
   startedByAgentPatch,
+  handedRolePatch,
   insertFocusSessionRow,
   sessionDefinitionColumns,
   derivedSessionTitle,
+  insertPlaybookRun,
+  runHolder,
+  starterHolder,
 } from "@synap/database";
 import {
   checkPermissionOrPropose,
   gateAdmitsWorkspace,
   proposedMessageFor,
+  type IssuerTrust,
 } from "../../utils/permission-check.js";
 import { applySessionWorkspaceMove } from "./move-session-workspace.js";
 import { canUserSeeChannel } from "../../utils/channel-visibility.js";
@@ -47,13 +51,26 @@ import {
 } from "../agent-identity-service.js";
 import type { ExpectedOutput, SessionCriterion } from "@synap/playbooks";
 import {
+  readCriteria,
   collectPlaybookCriteria,
+  criteriaOverflow,
   describeParamTypeError,
   mergeCriteria,
   readPlaybookParams,
   validatePlaybookParams,
 } from "@synap/playbooks";
-import { sessionCriteriaSchema } from "../../schemas/session-criteria.js";
+import {
+  sessionCriteriaSchema,
+  storedSessionCriteriaSchema,
+} from "../../schemas/session-criteria.js";
+import {
+  goalChecksDifferLine,
+  goalCriteriaNotCarriedLine,
+  openGoalCriteriaLine,
+  pickGoalCriteria,
+  withNamedGoalCriteria,
+  type GoalOfRun,
+} from "../tracks/goal-run-criteria.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import { buildDefinitionSnapshot } from "../playbooks/run-playbook.js";
 import {
@@ -62,9 +79,10 @@ import {
 } from "./match-session-template.js";
 import {
   droppedAskWarnings,
+  outputKeyWarnings,
   sanitizeDeclaredOutputs,
 } from "./update-session.js";
-import { stampAskProvenance } from "./slot-asked-event.js";
+import { fileAskList } from "./file-ask-list.js";
 import {
   withBirthStageSlots,
   writeSessionBirthSubjectMove,
@@ -99,13 +117,23 @@ import {
   addCreateTimeBlockers,
   type CreateTimeBlockerReport,
 } from "./session-blocked-by.js";
+import { resolveSpawnTarget, type SpawnTargetCheck } from "./lane-rollup.js";
+import {
+  applyUnitBlockerEdits,
+  type UnitBlockerReport,
+} from "../links/unit-blockers.js";
 import {
   findOpenSessionTwin,
   sessionTwinLockKey,
   type SessionTwinCandidate,
 } from "./find-open-session-twin.js";
-import { missingParamsRefusal, paramOwedSlots } from "./param-slots.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import {
+  missingParamsRefusal,
+  PARAM_SLOT_CIRCUMSTANCE,
+  paramOwedSlots,
+} from "./param-slots.js";
+import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
   gateAgentHandOff,
@@ -113,8 +141,15 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
+import { bornOpenReceipt } from "./born-open.js";
+import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "./hand-role.js";
 import { readStartOffers, type StartOffersRead } from "./start-offers.js";
 import { PLAYBOOK_OFFERED_AT_KEY } from "./session-nudges.js";
+import { PARENT_PLAYBOOK_DECLINED_AT_METADATA_KEY } from "./follow-markers.js";
 // Types only: the writer is loaded lazily by `session-birth.ts`.
 import type { StageSubjectStatusOutcome } from "./stage-subject-status.js";
 import {
@@ -123,6 +158,11 @@ import {
   titleSourcePatch,
   canAutoRetitle,
 } from "@synap-core/types/focus-sessions";
+import {
+  stepBirthStatus,
+  stepDateRefusal,
+  stepTimePatch,
+} from "@synap-core/types/units";
 import { isUuid } from "@synap-core/types/property-render";
 
 const logger = createLogger({ module: "focus-sessions/create-session" });
@@ -138,7 +178,11 @@ async function inheritParentTrack(p: {
   userId: string;
   parentSessionId: string;
   projectId: string;
-}): Promise<{ trackId: string; trackStage: string | null } | null> {
+}): Promise<{
+  trackId: string;
+  trackStage: string | null;
+  goal: GoalOfRun;
+} | null> {
   // A uuid only: comparing the uuid column to other text throws in Postgres.
   if (!isUuid(p.parentSessionId)) return null;
   const [parent] = await db
@@ -162,7 +206,11 @@ async function inheritParentTrack(p: {
       trackStage: parent.trackStage ?? null,
       actor: { userId: p.userId },
     });
-    return { trackId: filing.trackId, trackStage: filing.trackStage };
+    return {
+      trackId: filing.trackId,
+      trackStage: filing.trackStage,
+      goal: filing.goal,
+    };
   } catch (err) {
     logger.warn(
       { err, parentSessionId: p.parentSessionId },
@@ -185,14 +233,21 @@ function readConversationCwd(metadata: unknown): string | null {
  * `templateId: null` is the caller's explicit "no playbook": recorded as the
  * offer already made (`PLAYBOOK_OFFERED_AT_KEY`), so a later update's nudge
  * does not offer the pod's playbooks again (ticket dddeb66c). Absent = the
- * caller said nothing, and the offer stays open.
+ * caller said nothing, and the offer stays open. On a door that binds on
+ * facts it also declines the parent's playbook
+ * (`PARENT_PLAYBOOK_DECLINED_AT_METADATA_KEY`), now and later (finding
+ * 42e4af30).
  */
 function playbookOptOutPatch(
-  templateId: string | null | undefined
+  templateId: string | null | undefined,
+  bindsOnFacts: boolean | undefined
 ): Record<string, string> {
-  return templateId === null
-    ? { [PLAYBOOK_OFFERED_AT_KEY]: new Date().toISOString() }
-    : {};
+  if (templateId !== null) return {};
+  const at = new Date().toISOString();
+  return {
+    [PLAYBOOK_OFFERED_AT_KEY]: at,
+    ...(bindsOnFacts ? { [PARENT_PLAYBOOK_DECLINED_AT_METADATA_KEY]: at } : {}),
+  };
 }
 
 /** `reasonCode` of an agent's start that declares no criterion. */
@@ -267,6 +322,13 @@ export interface CreateFocusSessionParams {
   correlationId?: string;
   channelId?: string | null;
   agentIds?: string[];
+  /**
+   * The ROLE the agents this start hands it to wear for its work (a
+   * personality slug the person can wear, `hand-role.ts`): stored per agent
+   * with the hand (`handedRole`). Refused (`UNKNOWN_ROLE`) before anything
+   * is written when nobody can wear it, and when the start hands it to no one.
+   */
+  role?: string | null;
   templateId?: string | null;
   /**
    * Answers to the playbook's declared params, when `templateId` names a real
@@ -322,6 +384,16 @@ export interface CreateFocusSessionParams {
    */
   suspendedIntent?: string | null;
   /**
+   * The key of the PARENT's output this child is spawned to deliver (work
+   * model W7). Only with `parentSessionId`. Recorded on the `spawned_from`
+   * edge only when the spawner may write the parent (its owner, or an agent
+   * on its roster) and the parent declares that output (`checkSpawnTarget`);
+   * otherwise the link still lands and `parentLink.forOutput` says why the
+   * target was refused. When this child closes done with its own output of
+   * that key delivered, the parent's output is met (`lane-rollup.ts`).
+   */
+  forOutput?: string | null;
+  /**
    * Sessions this one is BLOCKED BY, declared at birth. Each becomes a
    * `session --blocked_by--> session` edge through `addCreateTimeBlockers` (the
    * same validate + write door as `POST /links`), after the row exists; each
@@ -330,10 +402,46 @@ export interface CreateFocusSessionParams {
    */
   blockedBySessionIds?: string[];
   /**
+   * Entities (a decision) and goals this one is BLOCKED BY, declared at birth:
+   * the cross-kind `session --blocked_by--> entity | track` edge, written
+   * through THE governed dependency door (`unit-blockers.ts`) after the row
+   * exists and reported on `blockerLinks` beside the sessions. On the PROPOSED
+   * path they ride the proposal, like `blockedBySessionIds`.
+   */
+  blockedByEntityIds?: string[];
+  blockedByTrackIds?: string[];
+  /**
+   * BIRTH STATUS (founder decision P4, 21 Nov 2026): a step that waits at
+   * birth — a `blockedBy*Ids` given here, `awaitsBlockers`, or a
+   * `plannedFor` still to come — is born PLANNED (`forming`: owes nothing,
+   * woken by `planned-wake.ts` when its blockers deliver and its date comes)
+   * unless `startNow`. THE rule is `stepBirthStatus` (`@synap-core/types`).
+   * A planned start never adopts the conversation's auto-opened receipt:
+   * that row holds present work.
+   */
+  startNow?: boolean;
+  /** The plan door writes its blockers AFTER the row exists: say so here. */
+  awaitsBlockers?: boolean;
+  /**
+   * The step's time (B5), on `metadata` (no column): `plannedFor` (a month
+   * `2027-03`, a day, or an ISO date-time) opens its window, `dueBy` is its
+   * deadline. A malformed date is refused (BAD_REQUEST).
+   */
+  plannedFor?: string | null;
+  dueBy?: string | null;
+  /**
    * Open a NEW session even when an OPEN session of the same user, normalized
    * goal and scope exists. Without it that session is returned as `deduped`.
    */
   forceCreate?: boolean;
+  /**
+   * Keep an agent's start a DRAFT: hidden from the person's default lists and
+   * needs-you until they accept it (`triage.ts`). Without it an agent's
+   * session is born OPEN, its acceptance stamped at birth (founder decision
+   * 6207d8da, 22 Dec 2026: the draft guarded nothing, every write still goes
+   * through governance). A person's start is never a draft.
+   */
+  draft?: boolean;
   /**
    * An AGENT's own start (MCP `synap_start_session`, Hub `POST
    * /focus-sessions` with an agent key): a NEW session must declare at least
@@ -366,6 +474,14 @@ export interface CreateFocusSessionParams {
    * most `MAX_SESSION_CRITERIA`. A template's own criteria are added after.
    */
   criteria?: SessionCriterion[];
+  /**
+   * WHICH of its goal's criteria this session works on, by key
+   * (`goal-run-criteria.ts`): copied onto the session under the same key, so a
+   * pass counts for the goal, and never required here. The goal is `trackId`'s, or
+   * the parent's when inherited; without one, or for a key the goal does not
+   * declare, the start is refused.
+   */
+  goalCriterionKeys?: string[];
   /**
    * The CALLING CLIENT (`key:<apiKeyId>`, see `clientKeyForApiKey`). Stamped
    * on the new row as `metadata.clientKey`, which binds the session to that
@@ -416,6 +532,14 @@ export interface CreateFocusSessionParams {
    */
   goalLoopOf?: string;
   /**
+   * The FRAMED VIEW that asks (frame contract 39, the palette brain's
+   * `start_session`): its trust as the pod resolved it (`resolveViewTrust`,
+   * from the host-stamped identity, never the frame's claim), handed to the
+   * gate as the issuer, so an untrusted cell's start is a proposal whoever's
+   * session it runs in. Absent: the caller's own start, unchanged.
+   */
+  issuer?: IssuerTrust;
+  /**
    * The id this door minted when the start was HELD (a held-writes pack or a
    * join that kept it; the proposal's `data.id`): the replay passes it back
    * (`deferred-writes.ts`), so the session lands under the id the proposal
@@ -458,6 +582,8 @@ export type CreateTimeParentLink =
        * child. `null` when the write produced no report.
        */
       blocksParent?: CreateTimeBlockerReport | null;
+      /** Present when `forOutput` was asked: recorded, or refused and why. */
+      forOutput?: SpawnTargetCheck;
     }
   | {
       status: "failed";
@@ -474,8 +600,8 @@ export type CreateFocusSessionResult =
       blockGuidelines?: BlockGuidance;
       /** Present iff a `parentSessionId` was given. */
       parentLink?: CreateTimeParentLink;
-      /** Present iff `blockedBySessionIds` was non-empty — one entry per id. */
-      blockerLinks?: CreateTimeBlockerReport[];
+      /** Present iff a `blockedBy*Ids` list was non-empty — one entry per id. */
+      blockerLinks?: Array<CreateTimeBlockerReport | UnitBlockerReport>;
       /** Near-goal OPEN sessions in the same scope — suggested, never blocking. */
       candidates?: SessionTwinCandidate[];
       /**
@@ -515,6 +641,13 @@ export type CreateFocusSessionResult =
        * failed: unknown, never "no offers".
        */
       offers?: StartOffersRead;
+      /**
+       * One line about the goal's criteria: a key this session checks
+       * differently than the goal (`goalChecksDifferLine`), or named on a
+       * retry and not carried; for an AI start door (`offerStartContext`), the
+       * open ones when it carries none (`openGoalCriteriaLine`).
+       */
+      goalCriteria?: string;
       /** Present iff a `subjectRef` was given: what it resolved to. */
       subjectRef?: SubjectRefResolution;
       /** Present iff `targets` were given: which were added, which already were. */
@@ -536,6 +669,8 @@ export type CreateFocusSessionResult =
       status: "deduped";
       session: typeof focusSessions.$inferSelect;
       candidates: SessionTwinCandidate[];
+      /** The named goal criteria the open session does not carry, in one line. */
+      goalCriteria?: string;
     }
   | {
       status: "proposed";
@@ -559,6 +694,8 @@ export type CreateFocusSessionResult =
       deferred?: true;
       /** The kept write's ref on the join (`data.deferredOutcomes[ref]`). */
       ref?: string;
+      /** The goal's open criteria, when the proposed session carries none. */
+      goalCriteria?: string;
     };
 
 export async function createFocusSession(
@@ -582,10 +719,42 @@ export async function createFocusSession(
     expectedOutputs = [],
     parentSessionId = null,
     suspendedIntent = null,
+    forOutput = null,
     blockedBySessionIds = [],
+    blockedByEntityIds = [],
+    blockedByTrackIds = [],
     clientKey = null,
   } = params;
   const templateId = requestedTemplateId;
+
+  // The step's time and birth status (B5, P4): refused in words before
+  // anything is read or written.
+  const stepTime = stepTimePatch({
+    ...(params.plannedFor !== undefined
+      ? { plannedFor: params.plannedFor }
+      : {}),
+    ...(params.dueBy !== undefined ? { dueBy: params.dueBy } : {}),
+  });
+  if (!stepTime.ok) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: stepDateRefusal(stepTime.invalid),
+    });
+  }
+  // Only the dates given, never a stored `null` at birth.
+  const stepTimeMeta = Object.fromEntries(
+    Object.entries(stepTime.patch).filter(([, v]) => v !== null)
+  );
+  const bornStatus = stepBirthStatus({
+    startNow: params.startNow,
+    hasBlockers:
+      params.awaitsBlockers === true ||
+      blockedBySessionIds.length +
+        blockedByEntityIds.length +
+        blockedByTrackIds.length >
+        0,
+    plannedFor: params.plannedFor ?? null,
+  });
 
   // A caller-named id (`proposedSessionId`, a held start's replay) that already
   // names a row: the caller's own session ⇒ this start already landed (a
@@ -619,6 +788,42 @@ export async function createFocusSession(
   const directAgentIds = agentIds.filter(
     (id) => !handedOff.includes(id.trim())
   );
+  // THE ROLE this start hands its agents in (`hand-role.ts`): a person's
+  // agents are on the row from birth and wear it from there; an agent's
+  // hand-offs carry it through their gate. Checked before anything is read
+  // or written further.
+  const roleHandedAgentIds = agentUserId ? [] : directAgentIds;
+  let handRole: HandedRole | null = null;
+  if (params.role?.trim()) {
+    if (roleHandedAgentIds.length === 0 && handedOff.length === 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: ROLE_WITHOUT_HAND_SENTENCE,
+      });
+    }
+    handRole = await assertHandRole(userId, params.role);
+  }
+
+  // A target output (W7) names one of the PARENT's outputs: with no parent,
+  // or blank, it names nothing. Refused in words, never dropped (a lane that
+  // believes it was spawned for an output would wait for a rollup that never
+  // comes). Every start door reaches this one check.
+  if (forOutput !== null && forOutput !== undefined) {
+    if (typeof forOutput !== "string" || !forOutput.trim()) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "forOutput must name the key of one of the parent's outcomes; it is blank.",
+      });
+    }
+    if (!parentSessionId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "forOutput needs parentSessionId: it names one of the PARENT's outcomes, which this session delivers.",
+      });
+    }
+  }
 
   // TRACK FILING — first, so a bad handle refuses before any read or write.
   // A track names its project; the project ladder below then treats it as the
@@ -720,7 +925,13 @@ export async function createFocusSession(
   // capped), refused in words rather than stored half-right.
   let criteria: SessionCriterion[] = [];
   if (params.criteria !== undefined) {
-    const parsed = sessionCriteriaSchema.safeParse(params.criteria);
+    // A replayed start (a kept write, a goal's loop) brings the goal's copies
+    // in its list, beside its own.
+    const parsed = (
+      params.criteria.some((c) => c?.fromGoal)
+        ? storedSessionCriteriaSchema
+        : sessionCriteriaSchema
+    ).safeParse(params.criteria);
     if (!parsed.success) {
       throw Object.assign(
         new Error(
@@ -746,7 +957,18 @@ export async function createFocusSession(
           : [])
       ),
     });
-    if (existing) return { status: "created", session: existing };
+    // A retry changes nothing: the named goal criteria it lacks are said.
+    const ignored = goalCriteriaNotCarriedLine(
+      params.goalCriterionKeys,
+      existing?.criteria
+    );
+    if (existing) {
+      return {
+        status: "created",
+        session: existing,
+        ...(ignored ? { goalCriteria: ignored } : {}),
+      };
+    }
   }
 
   // If `templateId` is a real Playbook id, this session IS a playbook run: wire
@@ -778,6 +1000,39 @@ export async function createFocusSession(
       { code: "BAD_REQUEST" }
     );
   }
+  // What the caller itself declared as done: a goal's copy never holds the
+  // close, so it does not say it (NO_CRITERIA below).
+  const declaresCriteria = criteria.some((c) => !c.fromGoal);
+  // The playbook's criteria join the caller's below (`mergeCriteria`): a list
+  // past what a session stores is refused here, before anything is written,
+  // never stored long and cut by a reader (which dropped the playbook's LAST
+  // criteria, its merge, deploy and dogfood checks, without a word).
+  const refuseTooManyCriteria = (): void => {
+    const tooMany = playbook
+      ? criteriaOverflow(criteria, collectPlaybookCriteria(playbook))
+      : null;
+    if (tooMany) {
+      throw Object.assign(new Error(`Invalid criteria: ${tooMany}`), {
+        code: "BAD_REQUEST",
+      });
+    }
+  };
+  refuseTooManyCriteria();
+  // A PERSON's start that names an agent hands the run to it through the one
+  // launch path (`resolveRunChoice` → `dispatchRunOnSession`), refused by name
+  // before anything is written when the agent cannot take it. The starter's
+  // own run, and an agent's hand-off (its own governed gate), are born below.
+  const namedRunner =
+    playbook && !agentUserId ? requestedAgentIds[0]?.trim() || null : null;
+  const runChoice = namedRunner
+    ? await (
+        await import("../playbooks/run-playbook.js")
+      ).resolveRunChoice({
+        userId,
+        handToAgentId: namedRunner,
+        playbook: playbook!,
+      })
+    : null;
 
   // PROJECT LENS — derived from the context this door already holds, rather
   // than waited for. Before this, `projectId` was whatever the caller passed and
@@ -832,9 +1087,7 @@ export async function createFocusSession(
     mayPlaceIn: (candidate) =>
       gateAdmitsWorkspace({
         userId,
-        agentUserId,
         workspaceId: candidate,
-        subjectType: "focus_session",
         action: "create",
       }),
   });
@@ -854,6 +1107,22 @@ export async function createFocusSession(
   // an inherited goal keeps the parent's stage.
   const trackStage =
     trackFiling?.trackStage ?? inheritedTrack?.trackStage ?? null;
+  // THE GOAL'S CRITERIA it works on, named by key: refused here, before the
+  // twin question and the membrane, so nothing is filed for a wrong key.
+  const goalOfRun = trackFiling?.goal ?? inheritedTrack?.goal ?? null;
+  if (params.goalCriterionKeys?.length) {
+    criteria = withNamedGoalCriteria(
+      criteria,
+      pickGoalCriteria(goalOfRun, params.goalCriterionKeys)
+    );
+    refuseTooManyCriteria();
+  }
+
+  // A twin comes back untouched: the named keys it lacks are said, not added.
+  const notCarried = (stored: unknown): { goalCriteria?: string } => {
+    const line = goalCriteriaNotCarriedLine(params.goalCriterionKeys, stored);
+    return line ? { goalCriteria: line } : {};
+  };
 
   // DEDUP — the SAME question the approve executor asks before its insert
   // (`findOpenSessionTwin`). Live, every duplicate pair was an approved
@@ -877,20 +1146,25 @@ export async function createFocusSession(
       status: "deduped",
       session: twinMatch.exact,
       candidates: twinMatch.candidates,
+      ...notCarried(twinMatch.exact.criteria),
     };
   }
 
   // DONE IS DECLARED (F11): an agent's new session says what done means.
   if (
     params.requireCriteria &&
-    criteria.length === 0 &&
+    !declaresCriteria &&
     !params.declaredVerify &&
     (!playbook || collectPlaybookCriteria(playbook).length === 0)
   ) {
-    throw Object.assign(new Error(NO_CRITERIA_MESSAGE), {
-      code: "BAD_REQUEST",
-      reasonCode: NO_CRITERIA,
-    });
+    throw Object.assign(
+      new Error(
+        params.goalCriterionKeys?.length
+          ? `${NO_CRITERIA_MESSAGE} A goal criterion named in goalCriterionKeys does not count: it never holds this session's close.`
+          : NO_CRITERIA_MESSAGE
+      ),
+      { code: "BAD_REQUEST", reasonCode: NO_CRITERIA }
+    );
   }
 
   // PLAYBOOKS — only when the AI door asked and the caller named none
@@ -937,6 +1211,8 @@ export async function createFocusSession(
   const adoptId =
     clientKey &&
     params.adoptAutoOpened !== false &&
+    // A planned step is not present work: it never takes over the receipt.
+    bornStatus === "active" &&
     clientKeyScope(clientKey) === "conversation"
       ? ((
           await findClientSession(userId, clientKey, {
@@ -995,6 +1271,18 @@ export async function createFocusSession(
     });
   }
 
+  // What the subject answers is never asked, of an agent or of a person.
+  const playbookFill = playbook
+    ? await fillRunParams({
+        declared: readPlaybookParams(playbook.params),
+        supplied: params.params,
+        subjectId: subjectEntityId,
+        userId,
+        workspaceId: workspaceId ?? null,
+        database: db,
+      })
+    : null;
+
   // E3 (founder, 2026-10-27): a required param of the playbook an AGENT
   // started this session from, left unanswered, goes back to that agent before
   // the membrane — never a slot in the person's Needs you (`param-slots.ts`).
@@ -1004,7 +1292,7 @@ export async function createFocusSession(
   if (agentUserId && playbook) {
     const { missingRequired } = validatePlaybookParams(
       readPlaybookParams(playbook.params),
-      params.params
+      playbookFill?.values
     );
     if (missingRequired.length > 0) {
       throw Object.assign(
@@ -1022,6 +1310,8 @@ export async function createFocusSession(
     subjectType: "focus_session",
     action: "create",
     source: "intelligence",
+    // An untrusted framed view always proposes (rung 4b).
+    ...(params.issuer ? { issuer: params.issuer } : {}),
     // A goal's loop never starts a run: it proposes one (W4).
     ...(params.goalLoopOf
       ? { forcePropose: true, machineAuthor: GOAL_LOOP_AUTHOR }
@@ -1072,16 +1362,28 @@ export async function createFocusSession(
         ? { expectedOutputs: sanitizeDeclaredOutputs(expectedOutputs) }
         : {}),
       ...(agentIds.length > 0 ? { agentIds } : {}),
+      // The role its agents are handed in (re-checked at approval).
+      ...(handRole ? { handedRole: handRole } : {}),
       // Detour lineage must survive the PROPOSED path too, or an agent-opened
       // detour silently loses its parent on approval (the plumbed-field-with-
       // no-producer shape this whole slice exists to retire). Applied by
       // `proposals/executors/focus-session.ts` after the row is inserted.
       ...(parentSessionId ? { parentSessionId } : {}),
       ...(suspendedIntent ? { suspendedIntent } : {}),
+      ...(forOutput ? { forOutput } : {}),
       // Same reason: written at approval through `addCreateTimeBlockers`.
       ...(blockedBySessionIds.length > 0 ? { blockedBySessionIds } : {}),
+      ...(blockedByEntityIds.length > 0 ? { blockedByEntityIds } : {}),
+      ...(blockedByTrackIds.length > 0 ? { blockedByTrackIds } : {}),
       // Same reason: written at approval through `writeSessionTargets`.
       ...(targets.length > 0 ? { targets } : {}),
+      // The birth status and the step's time ride too (P4, B5): the
+      // approved row is born planned exactly as a direct start would be.
+      ...(params.startNow === true ? { startNow: true } : {}),
+      ...(params.awaitsBlockers === true ? { awaitsBlockers: true } : {}),
+      // A start asked to stay a draft stays one once approved (`born-open.ts`).
+      ...(params.draft === true ? { draft: true } : {}),
+      ...stepTimeMeta,
       ...(criteria.length > 0 ? { criteria } : {}),
       // The track rides the proposal so the approved row is born inside it
       // too; `proposal.projectId` already carries the track's project.
@@ -1097,15 +1399,29 @@ export async function createFocusSession(
   if ("denied" in perm && perm.denied) {
     throw Object.assign(new Error(perm.reason), { code: "FORBIDDEN" });
   }
+  // A template's criteria join the caller's (keys unique, caller's first).
+  const sessionCriteria = playbook
+    ? mergeCriteria(criteria, collectPlaybookCriteria(playbook))
+    : criteria;
+  // What the start says about its goal's criteria: a key it checks differently
+  // than the goal does; to an AI start that carries none, the open ones.
+  const goalCriteriaSaid = async (carried: unknown) => {
+    const line =
+      goalChecksDifferLine(goalOfRun, readCriteria(carried)) ??
+      (params.offerStartContext
+        ? await openGoalCriteriaLine(goalOfRun, carried)
+        : undefined);
+    return line ? { goalCriteria: line } : {};
+  };
   if ("proposalId" in perm) {
     return {
       status: "proposed",
+      ...(await goalCriteriaSaid(sessionCriteria)),
       proposalId: perm.proposalId,
       proposalType: perm.proposalType,
       message: proposedMessageFor(
         perm.proposalType,
-        "Focus session creation proposed for review",
-        perm.deferred
+        "Focus session creation proposed for review"
       ),
       summary: perm.summary,
       reasoning: perm.reasoning,
@@ -1117,18 +1433,16 @@ export async function createFocusSession(
     };
   }
 
-  // A template's criteria join the caller's (keys unique, caller's first).
-  const sessionCriteria = playbook
-    ? mergeCriteria(criteria, collectPlaybookCriteria(playbook))
-    : criteria;
-
   // PARAMS — the same pure validator the run funnel uses, so this door and
   // `instantiateSessionRow` can never disagree about what an answer is. A
   // MISTYPED value refuses (a malformed call, not an unanswered question); a
   // missing required one becomes an owed slot, for the reason stated on
   // `CreateFocusSessionParams.params`.
   const paramResolution = playbook
-    ? validatePlaybookParams(readPlaybookParams(playbook.params), params.params)
+    ? validatePlaybookParams(
+        readPlaybookParams(playbook.params),
+        playbookFill?.values
+      )
     : trackParamResolution;
   if (paramResolution && paramResolution.typeErrors.length > 0) {
     const [first] = paramResolution.typeErrors;
@@ -1139,7 +1453,9 @@ export async function createFocusSession(
   const paramSlots: ExpectedOutput[] = paramOwedSlots(
     paramResolution?.missingRequired ?? [],
     playbook?.name ?? trackFiling?.trackName ?? "This session",
-    new Date().toISOString()
+    new Date().toISOString(),
+    PARAM_SLOT_CIRCUMSTANCE.started,
+    playbookFill?.inferred
   );
 
   // The caller's own slots first (its wording wins a label collision), then
@@ -1149,10 +1465,10 @@ export async function createFocusSession(
   // them. The follow door merges them the same way (`playbook-slots.ts`), so
   // following the same playbook later adds none twice. Not stamped with the
   // agent's ask provenance: the playbook declared them, not the agent.
-  const declaredSlots = stampAskProvenance(
+  const declaredSlots = fileAskList(
     [],
     sanitizeDeclaredOutputs(expectedOutputs),
-    { askedBy: agentUserId }
+    { door: "session_start", provenance: { askedBy: agentUserId } }
   );
   const playbookSlots: ExpectedOutput[] = playbook
     ? sanitizeDeclaredOutputs(
@@ -1217,11 +1533,17 @@ export async function createFocusSession(
     // marks it `derived`, so the background titler may still improve it and a
     // person's or agent's own title always wins.
     const derivedTitle = title ? null : derivedSessionTitle({ goal, playbook });
-    const birthSlots = [
-      // An agent declaring a slot the person owes from birth asked it.
-      ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
-      ...paramSlots,
-    ];
+    // The playbook's own slots and its missing parameters: filed by the
+    // playbook, never stamped with the agent's provenance.
+    const birthSlots = fileAskList(
+      declaredSlots,
+      [
+        // An agent declaring a slot the person owes from birth asked it.
+        ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
+        ...paramSlots,
+      ],
+      { door: "session_start_playbook" }
+    );
 
     const fields = {
       workspaceId,
@@ -1294,9 +1616,12 @@ export async function createFocusSession(
             {
               clientKey,
               adoptedAt: new Date().toISOString(),
+              ...stepTimeMeta,
               ...(params.governance ? { governance: params.governance } : {}),
-              ...playbookOptOutPatch(params.templateId),
+              ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
               ...workspacePlacementPatch(workspacePlacement),
+              // The role its agents are handed in (`handedRole`).
+              ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
               // What this run was actually given — same key, same meaning as
               // the run funnel's (`RUN_PARAMS_METADATA_KEY`). Only when a
               // playbook resolved; an ad-hoc session has no params to store.
@@ -1308,6 +1633,14 @@ export async function createFocusSession(
                 : adoptKeepsTitle
                   ? {}
                   : titleSourcePatch("derived")),
+              // Adopted, the receipt stops being one: born open unless a draft.
+              // A playbook start is `origin: "playbook"`, never a draft.
+              ...bornOpenReceipt({
+                acceptedBy: userId,
+                agentStarted: !!agentUserId && !playbook,
+                draft: params.draft,
+                existing: adoptee?.metadata,
+              }),
             }
           )}::jsonb`,
           updatedAt: new Date(),
@@ -1341,6 +1674,8 @@ export async function createFocusSession(
         id: sessionId,
         userId,
         goal,
+        // P4: a step that waits at birth is born planned (see the param).
+        status: bornStatus,
         // No title ⇒ the writer derives one (the same `derivedSessionTitle`).
         title,
         correlationId: correlationId ?? null,
@@ -1362,14 +1697,25 @@ export async function createFocusSession(
             : {}),
           // The agent that starts it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(agentUserId),
+          // The role the agents it starts handed to wear (`handedRole`).
+          ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
           ...(params.governance ? { governance: params.governance } : {}),
-          ...playbookOptOutPatch(params.templateId),
+          ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),
           ...(title ? titleSourcePatch(agentUserId ? "agent" : "human") : {}),
+          // The step's window and deadline (B5).
+          ...stepTimeMeta,
           // @see the adopt branch above.
           ...(paramResolution
             ? { [RUN_PARAMS_METADATA_KEY]: paramResolution.declaredValues }
             : {}),
+          // An agent's session is born open, unless it asked to be a draft.
+          // (`born-open.ts`; a playbook start is never a draft).
+          ...bornOpenReceipt({
+            acceptedBy: userId,
+            agentStarted: !!agentUserId && !playbook,
+            draft: params.draft,
+          }),
         },
         // Typed origin (migration 0240) — stamped from what this door already
         // resolved, never re-sniffed from metadata. A session created here is
@@ -1386,28 +1732,46 @@ export async function createFocusSession(
       });
     }
 
-    // The playbook_runs ledger row (status "running") so the runs feed sees the
-    // session. Mirrors run-playbook.ts's executeSingleRun insert (executor +
-    // definition snapshot), minus the executor dispatch — starting a session is
-    // "I'm working on this playbook", not a full executor run. The snapshot is
-    // THE shared one (`buildDefinitionSnapshot`): a hand-written copy here
-    // froze no `subjectProfile` (so no lifecycle), criteria or
-    // tools, and a later edit of the playbook then decided this run.
-    if (playbook) {
-      await tx.insert(playbookRuns).values({
+    // The playbook_runs ledger row so the runs feed sees the session, with
+    // THE shared snapshot (`buildDefinitionSnapshot`), minus the executor
+    // dispatch: starting a session is "I'm working on this playbook". Its
+    // starter holds it, working from birth (`running`); an agent's hand-off
+    // leaves it `queued` until that agent claims it. A run a person handed
+    // to an agent is born by the dispatch below, once the room exists.
+    if (playbook && !runChoice) {
+      const handedTo = handedOff[0];
+      await insertPlaybookRun(tx, {
         workspaceId,
         playbookId: playbook.id,
         sessionId: session.id,
         executor: playbook.executor,
-        status: "running",
-        createdBy: agentUserId ?? userId,
+        // A planned step's run waits with it and starts when it wakes (P4).
+        sessionStatus: bornStatus,
+        holder: handedTo
+          ? runHolder("agent", handedTo)
+          : starterHolder(userId, agentUserId),
+        writerUserId: userId,
+        agentUserId,
         definitionSnapshot: buildDefinitionSnapshot(playbook),
       });
     }
-    return { session: session!, adopted, deduped: undefined };
+    // A slot born owed by the person, filed by an AGENT, tells them. The
+    // person starting their own session is not news.
+    const needsYou = await oweSessionNeedsYou(tx as unknown as typeof db, {
+      sessionId: session!.id,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: [], after: session!.expectedOutputs },
+    });
+    return { session: session!, adopted, deduped: undefined, needsYou };
   });
   if (outcome.deduped) {
-    return { status: "deduped", session: outcome.deduped, candidates: [] };
+    return {
+      status: "deduped",
+      session: outcome.deduped,
+      candidates: [],
+      ...notCarried(outcome.deduped.criteria),
+    };
   }
   const created = outcome.session!;
 
@@ -1440,16 +1804,59 @@ export async function createFocusSession(
     agentUserId: agentUserId ?? null,
   });
 
+  // The run a person handed to an agent: dispatched to it on the session's
+  // room (a dispatch agent's provider task starts it; a pull agent finds it
+  // handed to it). The dispatch enters the first stage itself.
+  if (playbook && runChoice) {
+    if (!sessionOut.channelId) {
+      throw new Error(
+        `Session ${sessionOut.id} has no room, so its run could not be handed to the agent.`
+      );
+    }
+    const { dispatchRunOnSession } =
+      await import("../playbooks/run-playbook.js");
+    await dispatchRunOnSession({
+      playbook,
+      sessionId: sessionOut.id,
+      channelId: sessionOut.channelId,
+      actorId: userId,
+      workspaceId: sessionOut.workspaceId ?? null,
+      params: paramResolution?.declaredValues ?? {},
+      subjectId: sessionOut.subjectEntityId ?? null,
+      agentType: null,
+      handOff: runChoice.handOff,
+      runOn: runChoice.runOn,
+    });
+  }
+
   // BIRTH: a session born on a playbook starts its first stage now — the
   // stage runner records who works it (`enterStage`, spec 7111934d §3.1).
   // After the commit; never throws.
-  if (playbook && sessionOut.currentStage) {
+  if (playbook && !runChoice && sessionOut.currentStage) {
     const { enterStage } = await import("../playbooks/stage-runner.js");
     await enterStage({
       sessionId: sessionOut.id,
       stageKey: sessionOut.currentStage,
       cause: { kind: "birth" },
     });
+  }
+
+  let gradeSlotsFailed = false;
+  // GRADES DECLARED UP FRONT (W5): a criterion the person grades that names
+  // its output gets its grade slot now, owed once that output is delivered.
+  // After the commit, through the slot door's own lock; it never throws (a
+  // failure is logged), and the reply shows the slots it filed.
+  if (sessionCriteria.some((c) => c.check.kind === "human" && c.outputKey)) {
+    const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
+    const grades = await fileDeclaredGradeSlots(sessionOut.id, {
+      handOff: { byAgent: !!agentUserId, agentUserId },
+    });
+    await dispatchNeedsYou(grades.needsYou);
+    if (grades.outputs) {
+      sessionOut = { ...sessionOut, expectedOutputs: grades.outputs };
+    }
+    // Logged by the door with the session id; the reply says it too.
+    if (grades.error) gradeSlotsFailed = true;
   }
 
   // Parent lineage: `child --spawned_from--> parent` (+ the suspend note on the
@@ -1464,18 +1871,30 @@ export async function createFocusSession(
   let parentLink: CreateTimeParentLink | undefined;
   if (parentSessionId) {
     try {
+      // The output this child is spawned FOR: recorded only when the spawner
+      // may write the parent and the parent declares it (W7).
+      const target = forOutput?.trim()
+        ? await resolveSpawnTarget({
+            parentSessionId,
+            userId,
+            agentUserId,
+            forOutput,
+          })
+        : undefined;
       const spawn = await recordSessionSpawn({
         childSessionId: sessionOut.id,
         parentSessionId,
         userId,
         workspaceId: sessionOut.workspaceId,
         suspendedIntent,
+        forOutput: target?.status === "recorded" ? target.key : null,
       });
       parentLink = spawn.linked
         ? {
             status: "linked",
             parentSessionId,
             suspendedIntentRecorded: spawn.suspendedIntentRecorded,
+            ...(target ? { forOutput: target } : {}),
           }
         : { status: "failed", parentSessionId, reason: spawn.reason };
       // A detour (suspendedIntent) blocks the parent on this child. Same
@@ -1527,7 +1946,7 @@ export async function createFocusSession(
 
   // Create-time blockers, after the row exists, each reported per id. The
   // governance judgement for an agent caller is the helper's (same as POST /links).
-  const blockerLinks =
+  const sessionBlockerLinks =
     blockedBySessionIds.length > 0
       ? await addCreateTimeBlockers({
           sessionId: sessionOut.id,
@@ -1535,7 +1954,22 @@ export async function createFocusSession(
           userId,
           agentUserId,
         })
-      : undefined;
+      : [];
+  // A decision or a goal it waits on: the same governed dependency door.
+  const unitBlockers =
+    blockedByEntityIds.length > 0 || blockedByTrackIds.length > 0
+      ? await applyUnitBlockerEdits({
+          from: { type: "session", id: sessionOut.id },
+          add: { entity: blockedByEntityIds, track: blockedByTrackIds },
+          remove: { entity: [], track: [] },
+          userId,
+          agentUserId,
+          sessionId: sessionOut.id,
+          door: "createFocusSession",
+        })
+      : { links: [] };
+  const allBlockerLinks = [...sessionBlockerLinks, ...unitBlockers.links];
+  const blockerLinks = allBlockerLinks.length > 0 ? allBlockerLinks : undefined;
 
   // The TARGETS, after the row exists, through THE writer a worker's batch
   // uses: the start already passed the gate, as `spawned_from` above.
@@ -1558,14 +1992,7 @@ export async function createFocusSession(
     ),
   });
 
-  // A slot born owed by the person, filed by an AGENT, tells them — once per
-  // session window. The person starting their own session is not news.
-  await notifySessionNeedsYou({
-    sessionId: sessionOut.id,
-    byAgent: !!agentUserId,
-    agentUserId,
-    reason: { kind: "slots", before: [], after: sessionOut.expectedOutputs },
-  });
+  await dispatchNeedsYou(outcome.needsYou);
 
   const warnings = droppedAskWarnings(
     (expectedOutputs ?? []) as Parameters<typeof droppedAskWarnings>[0],
@@ -1573,6 +2000,14 @@ export async function createFocusSession(
       typeof droppedAskWarnings
     >[1]
   );
+  // A criterion whose outputKey names no output of the session as born: it
+  // checks nothing yet — said back, never refused (the update door's rule).
+  warnings.push(...outputKeyWarnings(criteria, sessionOut.expectedOutputs));
+  if (gradeSlotsFailed) {
+    warnings.push(
+      "The grade cards this session's criteria declare could not be filed yet; they are filed on the next criteria change."
+    );
+  }
 
   // Recall: look for raw captures/notes that could help this session, in the
   // background (`session-recall.ts`; an automation's session is skipped
@@ -1580,35 +2015,6 @@ export async function createFocusSession(
   // is the floor if this enqueue drops. An ADOPTED session is a start too: the
   // auto-opened receipt only now becomes a unit of work with a goal.
   void enqueueSessionRecall(sessionOut.id, "start");
-
-  // The hand-offs this start named, each through the ONE hand-off gate now
-  // that the session exists to be handed. Granted ⇒ attached through the
-  // roster door; proposed ⇒ approval attaches it; denied ⇒ said back.
-  const handOffs: AgentHandOffDecision[] = [];
-  if (agentUserId) {
-    for (const agentId of handedOff) {
-      const decision = await gateAgentHandOff({
-        userId,
-        agentUserId,
-        workspaceId: sessionOut.workspaceId,
-        sessionId: sessionOut.id,
-        goal: sessionOut.goal,
-        title: sessionOut.title,
-        agentId,
-      });
-      if (decision.status === "granted") {
-        const attached = await attachSessionAgent({
-          sessionId: sessionOut.id,
-          agentId,
-          userId,
-        });
-        if (attached.status === "attached") {
-          sessionOut = { ...sessionOut, agentIds: attached.agentIds };
-        }
-      }
-      handOffs.push(decision);
-    }
-  }
 
   // BIND ON FACTS (d01–d03): the explicit bind is recorded; otherwise the
   // ladder decides from facts and binds through the follow door. A courtesy
@@ -1636,7 +2042,10 @@ export async function createFocusSession(
           title: sessionOut.title ?? null,
           workspaceId: sessionOut.workspaceId ?? null,
           subjectEntityId: sessionOut.subjectEntityId ?? null,
-          parentSessionId,
+          // `templateId: null` declines the parent's playbook (finding
+          // 42e4af30): a lane opting out does not inherit it. Omitted = the
+          // lane follows its parent. A subject or `main red:` fact still binds.
+          parentSessionId: params.templateId === null ? null : parentSessionId,
         });
         binding = bound.line;
         if (bound.decision === "bind") {
@@ -1655,6 +2064,40 @@ export async function createFocusSession(
       );
       binding =
         "No playbook bound: the pod could not read the facts to decide.";
+    }
+  }
+
+  // The hand-offs this start named, each through the ONE hand-off gate now
+  // that the session exists to be handed. Granted ⇒ attached through the
+  // roster door; proposed ⇒ approval attaches it; denied ⇒ said back. AFTER
+  // the bind above: the work fit reads the session's work protocol, and a
+  // session the facts bound to a playbook is a playbook run, not the ad-hoc
+  // code session it was a moment before (review of #1761).
+  const handOffs: AgentHandOffDecision[] = [];
+  if (agentUserId) {
+    for (const agentId of handedOff) {
+      const decision = await gateAgentHandOff({
+        userId,
+        agentUserId,
+        workspaceId: sessionOut.workspaceId,
+        sessionId: sessionOut.id,
+        goal: sessionOut.goal,
+        title: sessionOut.title,
+        agentId,
+        ...(handRole ? { handedRole: handRole } : {}),
+      });
+      if (decision.status === "granted") {
+        const attached = await attachSessionAgent({
+          sessionId: sessionOut.id,
+          agentId,
+          userId,
+          role: handRole?.slug ?? null,
+        });
+        if (attached.status === "attached") {
+          sessionOut = { ...sessionOut, agentIds: attached.agentIds };
+        }
+      }
+      handOffs.push(decision);
     }
   }
 
@@ -1685,6 +2128,7 @@ export async function createFocusSession(
     status: "created",
     session: sessionOut,
     ...(offers ? { offers } : {}),
+    ...(await goalCriteriaSaid(sessionOut.criteria)),
     ...(handOffs.length > 0 ? { handOffs } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(blockGuidelines ? { blockGuidelines } : {}),

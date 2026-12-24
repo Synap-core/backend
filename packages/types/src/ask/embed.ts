@@ -40,6 +40,32 @@ export function askEmbedRef(
   return sessionId && slot ? { sessionId, slot } : null;
 }
 
+/**
+ * A question that was WRITTEN but never sent: a `:::synap-ask` whose props
+ * carry an `ask` and that names neither `sessionId` nor `slot` (an unfiled
+ * definition, the same test the markdown reader's `missing-ref` diagnostic
+ * makes). A reader explains it instead of calling it broken; one that names
+ * only one of the two stays a broken reference (null here). `question` is
+ * what the card would ask: a confirm's own `prompt`, else the definition's
+ * `label` (its heading), else null (the author's prose says it).
+ */
+export function askEmbedUnfiled(
+  ref: Record<string, string | undefined>,
+  props: Record<string, unknown> | undefined
+): { question: string | null } | null {
+  if (ref.sessionId?.trim() || ref.slot?.trim()) return null;
+  if (!props || !("ask" in props)) return null;
+  const ask = props.ask;
+  const prompt =
+    ask && typeof ask === "object" && !Array.isArray(ask)
+      ? (ask as Record<string, unknown>).prompt
+      : undefined;
+  const words = [prompt, props.label]
+    .map((w) => (typeof w === "string" ? w.trim() : ""))
+    .find((w) => w.length > 0);
+  return { question: words ?? null };
+}
+
 /** How a card settled: the receipt a host may draw. */
 export type AskSettleKind = "answered" | "attested" | "handed-back" | "refused";
 
@@ -130,6 +156,59 @@ export function findAskSlot(
   return owed.length === 1 ? pick(owed[0]!) : "ambiguous";
 }
 
+/**
+ * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
+ * contract 23): the session's title and status, the viewer's role, the asker
+ * and the ONE slot the reference names, its key stamped, in the shape
+ * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
+ * this instead of the whole session; `askEmbedRead` over it says what it
+ * says over the whole session (the seam test). `session` is the viewer's own
+ * `focusSessions` read (owner floored server-side); `null` when the reference
+ * names no slot, or several (never a guess): the door answers that as an
+ * error, never as an empty question.
+ */
+export interface AskSlotAnswer {
+  title: string | null;
+  status: string | null;
+  /** `owner` | `member`: only the owner answers. */
+  viewerRole: string | null;
+  /** The asking agent only, when the session names it. */
+  participants: Array<{ id: string; name: string }>;
+  /** The one slot, as stored, with its key. */
+  expectedOutputs: [StoredAskSlot];
+}
+
+export function askSlotAnswer(
+  session: unknown,
+  ref: string
+): AskSlotAnswer | null {
+  if (!session || typeof session !== "object") return null;
+  const s = session as {
+    title?: unknown;
+    status?: unknown;
+    viewerRole?: unknown;
+    participants?: unknown;
+    expectedOutputs?: unknown;
+  };
+  const found = findAskSlot(s.expectedOutputs, ref);
+  if (!found || found === "ambiguous") return null;
+  const asker = (Array.isArray(s.participants) ? s.participants : []).find(
+    (p: { id?: unknown }) => p?.id === found.slot.askedBy
+  ) as { id?: unknown; name?: unknown } | undefined;
+  return {
+    title: str(s.title),
+    status: str(s.status),
+    viewerRole: str(s.viewerRole),
+    participants:
+      asker && typeof asker.id === "string" && typeof asker.name === "string"
+        ? [{ id: asker.id, name: asker.name }]
+        : [],
+    // The key the WHOLE session derives (`deriveSlotKeys`), stamped: alone,
+    // a legacy slot would derive another one when its label is shared.
+    expectedOutputs: [{ ...found.slot, key: found.key }],
+  };
+}
+
 export function askEmbedRead(
   query: {
     isLoading: boolean;
@@ -182,12 +261,16 @@ export function askEmbedRead(
       return { state: "closed" };
     case "owed": {
       const ask = (stored.ask ?? null) as Ask | null;
-      // A hand-over (secret, connection, file) keeps its own panel (what
+      // A hand-over of a secret or a connection keeps its own panel (what
       // became of it, take it back), which resolves the slot by LABEL: it is
-      // answered on the work's page, never inline. A criterion slot is drawn
-      // in place only when its ask IS the Pass / Fail grade.
+      // answered on the work's page, never inline. A FILE is answered in
+      // place (frame contract 50, room wave R4): the person attaches it and
+      // the card answers `answer-ask` with `{ type: "provide", ref: { kind:
+      // "file", fileId } }`, which the door checks is theirs. A criterion
+      // slot is drawn in place only when its ask IS the Pass / Fail grade.
       if (
-        ask?.mode === "provide" ||
+        (ask?.mode === "provide" &&
+          (ask as { provide?: { kind?: unknown } }).provide?.kind !== "file") ||
         (str(stored.kind) === CRITERION_SLOT_KIND && !isCriterionGradeAsk(ask))
       ) {
         return { state: "elsewhere" };

@@ -301,19 +301,22 @@ describe("wiring in apps/api/src/index.ts (source tripwire)", () => {
     expect(i, `${route} registered`).toBeGreaterThan(-1);
     return src.slice(i, src.indexOf("\n});", i) + 4);
   };
-  it("/health awaits the data + auth checks, derives status from both, returns both", () => {
+  it("/health awaits the data + auth + search checks, derives status from all three, returns them", () => {
     const b = block("/health");
     // Formatting-insensitive: prettier wraps these calls and adds trailing commas.
     const flat = (t: string) =>
       t.replace(/\s+/g, "").replace(/,([\])}])/g, "$1");
     expect(flat(b)).toContain(
-      flat("await Promise.all([podDataHealth(), podAuthHealth()])")
+      flat(
+        "await Promise.all([podDataHealth(), podAuthHealth(), podSearchHealth()])"
+      )
     );
     expect(flat(b)).toContain(
-      flat("status: healthStatusFor(data, authHealth)")
+      flat("status: healthStatusFor(data, authHealth, searchHealth)")
     );
     expect(b).toMatch(/\n\s+data,\n/);
     expect(b).toMatch(/\n\s+authHealth,\n/);
+    expect(flat(b)).toContain(flat("status: searchHealth.status"));
     // Readiness rides the body from the SAME data check and the boot-hook
     // flag; HTTP and top-level status stay liveness (consumers gate on them).
     expect(flat(b)).toContain(

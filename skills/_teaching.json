@@ -326,6 +326,17 @@
       "capability": null
     }
   },
+  "synap/pod-health": {
+    "teachesTools": ["synap_diagnose", "synap_run_capability"],
+    "skillGroup": "govern",
+    "alwaysOn": false,
+    "summary": "Analyze pod health (owner or admin): read the work and reactions marks (pod_health.read_section, the same read as synap_diagnose type work / reactions), look closer, file ONE cleanup pack (pod_hygiene.propose_pack, evidence or inconclusive per item), never apply anything, report in the room.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/workspace-design": {
     "teachesTools": [
       "create_workspace",
@@ -335,7 +346,7 @@
     ],
     "skillGroup": "core",
     "alwaysOn": false,
-    "summary": "The decision rule — is a concern a WORKSPACE (owns kinds + own team + native automations + stable) or a Facet (hat) / Project (initiative) / State (stage)? Plus the CRM corollary.",
+    "summary": "The decision rule — is it a space (home of one main thing, with states, never ends), or a role, a project, a goal, a status?",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -358,10 +369,10 @@
     }
   },
   "synap/viewframe-cells": {
-    "teachesTools": ["generate_widget", "create_cell"],
+    "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "ViewFrame cell generation: what the frame provides (React, @synap/kit, no CDN), SynapWidget bridge, intent reads (board, throughput, needs-you, sessions) for a kind's dashboard.",
+    "summary": "Retired: cells live in the surfaces skill (system/surfaces/cells, system/surfaces/cell-authoring).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -417,6 +428,17 @@
     "skillGroup": "core",
     "alwaysOn": false,
     "summary": "Lenses: workspace vs project vs pod-wide scoping.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/layers": {
+    "teachesTools": [],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "The four layers (data, displays, engine, sources), their order, and the display every new object gets offered.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -499,7 +521,7 @@
     "teachesTools": [],
     "skillGroup": "core",
     "alwaysOn": true,
-    "summary": "The one glossary: workspace, project, track, step, work, template, pack, rule, approvals, tools, to review, role (one role per name, pod-wide), thing, status, pipeline, worker.",
+    "summary": "How work fits, in one paragraph, then the one glossary: project, goal, session, playbook, space, step, template, pack, rule, approvals, tools, to review, role (one role per name, pod-wide), thing, status, pipeline, worker.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -551,7 +573,29 @@
     ],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Classify the layer first (data, view, capability, session, track, rule, structure), then conduct: orient → questions → extend-first → confirm → write. Not Company OS (that is agent-os).",
+    "summary": "Classify the layer first (data, surface, capability, session, track, rule, structure), then conduct: orient → questions → extend-first → confirm → write. Not Company OS (that is agent-os).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/backbone": {
+    "teachesTools": [],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Build a feature on the backbone: one door per need. Record a fact (oweEvent in the write's transaction, catalogued), wait (createWait + registerWaitEffect), react (a built-in rule), ask the person (fileAsk), relate things (the links door).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/event-backbone": {
+    "teachesTools": [],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "The event backbone for any agent: one log, facts owed in the write, pushed reactions, waking instead of polling, reading the log with a time bound, source trust. Not for changing code (that is backbone).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -615,10 +659,10 @@
     }
   },
   "synap/showing": {
-    "teachesTools": ["focus_surface", "place_on_whiteboard"],
+    "teachesTools": ["focus_surface", "synap_place_on_board"],
     "skillGroup": "core",
     "alwaysOn": false,
-    "summary": "Show, don't just tell: open results on the user's screen with focus_surface (place_on_whiteboard for spatial PR review) — navigation, no proposal.",
+    "summary": "Show, don't just tell: open results on the user's screen with focus_surface (navigation, no proposal); lay work out on a whiteboard with synap_place_on_board (new shapes land pending for the person to keep).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -879,7 +923,7 @@
     "teachesTools": ["generate_widget", "create_cell"],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Reference: which cells/widgets exist to draw from.",
+    "summary": "Reference: which cells exist to draw from.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -890,7 +934,7 @@
     "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "AI companion widget integration in views.",
+    "summary": "AI companion cell integration in views.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -953,10 +997,10 @@
     }
   },
   "synap-ui/four-builds": {
-    "teachesTools": ["create_cell", "promote_cell_to_renderer"],
+    "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "The four things you can build: view, dashboard, widget, workspace.",
+    "summary": "Retired: which UI to build lives in the surfaces skill (system/surfaces/skill).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1013,6 +1057,153 @@
       "capability": null
     }
   },
+  "surfaces/SKILL": {
+    "teachesTools": [
+      "find_surfaces",
+      "list_cells",
+      "create_surface",
+      "attach_surface",
+      "create_view",
+      "create_document",
+      "create_cell",
+      "promote_cell_to_renderer",
+      "inspect_surface"
+    ],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Surfaces: one way to make UI on any pod object. Find what it carries, pick the body (View, Document, Bento, HTML artifact, Whiteboard, renderer binding, attached surface, new Cell), create it anchored, inspect it, hand it over.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/overview": {
+    "teachesTools": [
+      "find_surfaces",
+      "list_views",
+      "list_cells",
+      "create_surface",
+      "attach_surface",
+      "inspect_surface"
+    ],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "The surface model (bodies, blocks, renders vs attached) and the path: find, choose, create anchored, inspect, hand over.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/choose": {
+    "teachesTools": [
+      "create_view",
+      "create_document",
+      "create_surface",
+      "attach_surface",
+      "create_cell",
+      "promote_cell_to_renderer",
+      "update_view_content"
+    ],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Which body for which intent, the tie-breakers (reports markdown-first, decks), the body ladder.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/examples": {
+    "teachesTools": [],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Worked prompts and the body each one gets.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/practices": {
+    "teachesTools": [
+      "find_surfaces",
+      "list_views",
+      "list_cells",
+      "create_cell",
+      "create_document",
+      "inspect_surface"
+    ],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Practices: find before create, name the body, anchor, declared reads, proposals, inspect before handing over, words.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/html": {
+    "teachesTools": ["create_document", "update_document", "create_surface"],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "HTML artifacts: create, attach, edit, declared reads, window.synap.context, brand tokens, block edits (replace_block).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/cells": {
+    "teachesTools": [
+      "list_cells",
+      "create_cell",
+      "attach_surface",
+      "promote_cell_to_renderer"
+    ],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Cells: type vs instance, the cell block, list before generate, place / embed / attach / promote, a kind's dashboard.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/make-a-board": {
+    "teachesTools": ["read_board", "place_on_board"],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Before you make or change a whiteboard: is a board right, one message, layouts, what draws, spacing, colour, and looking before handing over.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/explain-a-flow": {
+    "teachesTools": [],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "For \"show me how this works\": one page that plays the person's moments, with what works behind them underneath.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "surfaces/cell-authoring": {
+    "teachesTools": ["create_cell", "promote_cell_to_renderer"],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Cell authoring: what the frame provides (React, @synap/kit, no CDN), the define recipe with declared reads, the bridge, intent and work reads, shell actions.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "agent-os/SKILL": {
     "teachesTools": [
       "synap_orient",
@@ -1035,7 +1226,7 @@
     "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Design: when to load, name the object and job, the six-step design loop (discover, design, critique, review gate, implement, verify).",
+    "summary": "Design: when to load, name the object and job, the six-step design loop (discover, explore a new screen as an HTML page on the pod, critique, review gate, implement from real components, verify).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1068,7 +1259,7 @@
     "teachesTools": [],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Design-to-code loop: ui-design canvas JSON (frames, sections on a 12/8/4 grid, spans, viewport frames), the design door (design.catalog, design.read, design.apply ops checked against the catalog), three variants, Checked/Pattern/Opinion critique, human approval, implement, compare Today/Design/Built, where designs are viewed.",
+    "summary": "Design loop: explore a new screen as an HTML page attached to its ui-page, ui-component or user-flow (tokens, every state, self-review) and hand out the link the pod returned, never a devbox address; the frozen Design app board (canvas JSON, the design door) for existing designs; Checked/Pattern/Opinion critique, human approval, implement from real components, compare Today/Design/Built.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1091,7 +1282,9 @@
       "synap_list_agents",
       "synap_start_session",
       "synap_update_session",
-      "synap_get_thread_context"
+      "synap_get_thread_context",
+      "list_agents",
+      "hand_off"
     ],
     "skillGroup": "core",
     "alwaysOn": false,
@@ -1111,6 +1304,17 @@
     "skillGroup": "core",
     "alwaysOn": false,
     "summary": "Asks: the full shapes of an ask (confirm, choose with followUp and media, form, act, provide) and its shared fields, with examples.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/libraries": {
+    "teachesTools": ["synap_search_library", "synap_find", "synap_ask"],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "Libraries: find a library (find's libraries catalog, ask's pointer), read its card, search inside it with search_library; the Personal library is one of them.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,

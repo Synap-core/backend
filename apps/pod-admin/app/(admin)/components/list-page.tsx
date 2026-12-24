@@ -13,6 +13,7 @@
 import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { shellT } from "./copy";
 import { FilterRow } from "./filter-chip";
 import { listCardState, pageWindow } from "./list-card-model";
 import {
@@ -57,6 +58,8 @@ export function ListCard({
   pagination,
   above,
   footer,
+  variant,
+  hideTitle,
   children,
 }: {
   title: string;
@@ -76,9 +79,17 @@ export function ListCard({
   above?: ReactNode;
   /** Below the rows: a partial-read note, a secondary error. */
   footer?: ReactNode;
+  /**
+   * `flat`: the same title, states and pager with no card around them, for
+   * a list whose items are already cards or framed rows (Display).
+   */
+  variant?: "card" | "flat";
+  /** `flat` only: no heading, the title stays the list's accessible name. */
+  hideTitle?: boolean;
   /** The rows, drawn only when there are some. */
   children: ReactNode;
 }) {
+  const t = shellT();
   const state = listCardState({ loading, isError, rowCount });
   const window =
     pagination?.kind === "offset"
@@ -88,7 +99,7 @@ export function ListCard({
     pagination?.kind === "offset" && window && window.pageCount > 1 ? (
       <div className="flex items-center gap-1.5">
         <span className="text-[11px] text-foreground/65">
-          Page {window.page} / {window.pageCount}
+          {t("list.page", { page: window.page, count: window.pageCount })}
         </span>
         <Button
           isIconOnly
@@ -97,7 +108,7 @@ export function ListCard({
           radius="full"
           isDisabled={!window.hasPrev}
           onPress={() => pagination.onOffsetChange(window.prevOffset)}
-          aria-label="Previous page"
+          aria-label={t("list.prev")}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
         </Button>
@@ -108,7 +119,7 @@ export function ListCard({
           radius="full"
           isDisabled={!window.hasNext}
           onPress={() => pagination.onOffsetChange(window.nextOffset)}
-          aria-label="Next page"
+          aria-label={t("list.next")}
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </Button>
@@ -117,6 +128,8 @@ export function ListCard({
 
   return (
     <SectionCard
+      variant={variant}
+      hideTitle={hideTitle}
       title={title}
       hint={hint}
       count={count}
@@ -151,7 +164,7 @@ export function ListCard({
               isLoading={pagination.isFetchingNext}
               onPress={pagination.onLoadMore}
             >
-              Load more
+              {t("list.loadMore")}
             </Button>
           </div>
         )}

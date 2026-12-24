@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { UnmodeledProperty } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
+import { COUNT_MAX_PROFILE_SLUGS } from "../list-door-limits.js";
 import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import {
   actingAgentUserId,
@@ -35,6 +36,7 @@ import {
   lastInteractionWindowFields,
 } from "../../utils/entity-list-sort.js";
 import { EntityListFiltersSchema } from "../../utils/entity-list-filters.js";
+import { entityWindowInput } from "../entities/window.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { lifecycleConflictOf } from "../../services/lifecycle/conflict.js";
 import {
@@ -185,6 +187,35 @@ export const entitiesRouter = router({
     }),
 
   /**
+   * The cross-kind time window (decision 34706bfd): every record dated in
+   * `[from, to)` in a space or a project, with which temporal field matched
+   * and its role. Forwards to the regular `window` as the real user (the read
+   * floor is theirs). Hub `GET /entities/window`, MCP `synap_get_entities`
+   * with `window`.
+   * Requires: hub-protocol.read scope
+   */
+  windowEntities: scopedProcedure(["hub-protocol.read"])
+    .input(entityWindowInput.extend({ userId: z.string() }))
+    .query(async ({ input, ctx }) => {
+      assertMayActAs(ctx, input.userId);
+      const callerContext = await createHubProtocolCallerContext(
+        input.userId,
+        ctx.scopes || [],
+        input.workspaceId ?? null
+      );
+      return regularEntitiesRouter.createCaller(callerContext).window({
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        from: input.from,
+        to: input.to,
+        statusCategory: input.statusCategory,
+        timeZone: input.timeZone,
+        limit: input.limit,
+        detail: input.detail,
+      });
+    }),
+
+  /**
    * "Not in a project" counts — forwards to the regular
    * `countWithoutProject` as the real user (the read floor is theirs).
    * Requires: hub-protocol.read scope
@@ -201,6 +232,83 @@ export const entitiesRouter = router({
       return regularEntitiesRouter
         .createCaller(callerContext)
         .countWithoutProject();
+    }),
+
+  /**
+   * How many things the list would return, by kind or role, with no row read
+   * (Hub `GET /entities/counts`). Each count is the regular `count` as the
+   * real user: the SAME WHERE as `list` (read floor, lens, request grant,
+   * filters), so a person never counts what they cannot read.
+   * Requires: hub-protocol.read scope
+   */
+  countEntities: scopedProcedure(["hub-protocol.read"])
+    .input(
+      z.object({
+        userId: z.string(),
+        workspaceId: z.string().uuid().optional(),
+        /** One count per slug (kind or role), in this order. Empty = one total. */
+        profileSlugs: z.array(z.string().min(1)).max(COUNT_MAX_PROFILE_SLUGS),
+        projectId: z.string().uuid().optional(),
+        withoutProject: z.boolean().optional(),
+        includePodWide: z.boolean().optional(),
+        globalOnly: z.boolean().optional(),
+        facetSlug: z.string().optional(),
+        createdAfter: z.coerce.date().optional(),
+        createdBefore: z.coerce.date().optional(),
+        ...lastInteractionWindowFields,
+        filters: EntityListFiltersSchema.optional(),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      assertMayActAs(ctx, input.userId);
+      const callerContext = await createHubProtocolCallerContext(
+        input.userId,
+        ctx.scopes || [],
+        input.workspaceId ?? null
+      );
+      const caller = regularEntitiesRouter.createCaller(callerContext);
+      // The same forwarding as `getEntities` (a whitelist: a filter the list
+      // takes and this door drops would count a wider population).
+      const filters = {
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        ...(input.withoutProject
+          ? {
+              withoutProject: true,
+              ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+            }
+          : {}),
+        ...(input.includePodWide !== undefined
+          ? { includePodWide: input.includePodWide }
+          : {}),
+        ...(input.globalOnly ? { globalOnly: true } : {}),
+        ...(input.facetSlug ? { facetSlug: input.facetSlug } : {}),
+        ...(input.createdAfter ? { createdAfter: input.createdAfter } : {}),
+        ...(input.createdBefore ? { createdBefore: input.createdBefore } : {}),
+        ...(input.lastInteractionAfter
+          ? { lastInteractionAfter: input.lastInteractionAfter }
+          : {}),
+        ...(input.lastInteractionBefore
+          ? { lastInteractionBefore: input.lastInteractionBefore }
+          : {}),
+        ...(input.includeNever ? { includeNever: true } : {}),
+        ...(input.filters?.length ? { filters: input.filters } : {}),
+      };
+      if (input.profileSlugs.length === 0) {
+        const { total } = await caller.count(filters);
+        return { total, byProfile: [] };
+      }
+      // One count per slug, one after the other: at most
+      // COUNT_MAX_PROFILE_SLUGS small aggregate reads. An unknown slug throws
+      // (404), never counts 0.
+      const byProfile: Array<{ profileSlug: string; count: number }> = [];
+      for (const profileSlug of input.profileSlugs) {
+        const { total } = await caller.count({ ...filters, profileSlug });
+        byProfile.push({ profileSlug, count: total });
+      }
+      return {
+        total: byProfile.reduce((sum, r) => sum + r.count, 0),
+        byProfile,
+      };
     }),
 
   /**
@@ -467,10 +575,6 @@ export const entitiesRouter = router({
         status: result.status,
         message: result.message,
         id: result.id,
-        // Cast like `proposalType`/`reviewUrl` below: `proposedEntityId` is now
-        // CONDITIONAL on the create door (omitted on a workspace-JOIN gate,
-        // where no entity id was ever allocated). That widened the inferred
-        // union, so these two bare reads no longer narrow.
         proposalId: (result as { proposalId?: string }).proposalId,
         // Additive: signals the door merged onto an existing entity (strong
         // identity match) instead of creating a duplicate.
@@ -478,17 +582,15 @@ export const entitiesRouter = router({
           ? { deduplicated: true as const }
           : {}),
         // Forward the governance discriminator + review link from the inner
-        // create so hub callers (Discord bridge, CLI, MCP) can tell a workspace
-        // JOIN gate ("join") from a content proposal, and surface a clickable
-        // review URL — instead of mislabeling a membership gate as "entity
-        // proposed". Undefined on the auto-approved / created path.
+        // create so hub callers (Discord bridge, CLI, MCP) can surface a
+        // clickable review URL. Undefined on the auto-approved / created path.
         proposalType: (result as { proposalType?: string }).proposalType,
         reviewUrl: (result as { reviewUrl?: string }).reviewUrl,
         // Stable entity ID exposed at propose-time for cross-write proposal
         // graphs. Only populated when the action was proposal-gated.
         proposedEntityId: (result as { proposedEntityId?: string })
           .proposedEntityId,
-        // Join gate that KEPT the write: replayed once the join is approved —
+        // KEPT on today's held-writes pack: replayed once it is approved —
         // the caller must not resend it.
         ...((result as { deferred?: true }).deferred
           ? {
@@ -502,7 +604,7 @@ export const entitiesRouter = router({
         // is non-null. The authoritative placement is on the returned entity.
         workspaceId: ambientWorkspaceId ?? null,
         // Where the entity itself lives (above). Omitted when the door named
-        // no row (a join gate that kept nothing).
+        // no row.
         ...(entityWorkspaceId !== undefined ? { entityWorkspaceId } : {}),
         ...(entityHomeWorkspaceId !== undefined
           ? { entityHomeWorkspaceId }
@@ -669,15 +771,10 @@ export const entitiesRouter = router({
       }
 
       if (result.status === "proposed" && result.proposalId) {
-        const {
-          buildProposalResponseFields,
-          isJoinGate,
-          proposedMessageFor,
-          JOIN_GATE_SUMMARY,
-        } = await import("../../utils/permission-check.js");
+        const { buildProposalResponseFields, proposedMessageFor } =
+          await import("../../utils/permission-check.js");
         const proposalType = (result as { proposalType?: string }).proposalType;
-        const joinGate = isJoinGate(proposalType);
-        // Join gate that KEPT the write (replayed once the join is approved).
+        // A write KEPT on today's held-writes pack (replayed on approval).
         const kept = result as { deferred?: true; ref?: string };
         const envelope = buildProposalResponseFields({
           proposalId: result.proposalId,
@@ -687,23 +784,11 @@ export const entitiesRouter = router({
         });
         return {
           status: result.status,
-          // Derive the prose from the discriminator: on a JOIN gate the entity
-          // update was NOT proposed — a workspace-join request was filed
-          // instead — so both the message and the SYNTHESIZED summary/reasoning
-          // must not narrate an "Update entity …" that does not exist.
-          message: proposedMessageFor(
-            proposalType,
-            result.message,
-            kept.deferred
-          ),
+          message: proposedMessageFor(proposalType, result.message),
           proposalId: result.proposalId,
-          // Same forwarding the sibling `createEntity` already does, so hub
-          // callers (CLI, MCP, Discord bridge) can tell the two apart at all.
           proposalType,
-          summary: joinGate ? JOIN_GATE_SUMMARY : envelope.summary,
-          reasoning: joinGate
-            ? proposedMessageFor(proposalType, result.message, kept.deferred)
-            : envelope.reasoning,
+          summary: envelope.summary,
+          reasoning: envelope.reasoning,
           reviewPath: envelope.reviewPath,
           reviewUrl: envelope.reviewUrl,
           ...(kept.deferred ? { deferred: true as const, ref: kept.ref } : {}),
@@ -772,6 +857,12 @@ export const entitiesRouter = router({
         agentUserId: z.string().uuid().optional(),
         /** The proposing agent's own rationale, surfaced in the proposal inbox. */
         reasoning: z.string().optional(),
+        /**
+         * Delete for GOOD instead of to the trash (founder decision 3, 19 Dec
+         * 2026). Never applies here: it files an `entity/purge` request
+         * (`requestEntityPurge`) that only the person's approval runs.
+         */
+        permanent: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -788,6 +879,40 @@ export const entitiesRouter = router({
       );
       const caller = regularEntitiesRouter.createCaller(callerContext);
 
+      if (input.permanent === true) {
+        // Always a pending proposal (or a refusal): never a delete here.
+        const { requestEntityPurge } =
+          await import("../../services/entities/request-purge.js");
+        const purge = await requestEntityPurge({
+          userId: input.userId,
+          entityId: input.entityId,
+          ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+          ...(agentUserId ? { agentUserId } : {}),
+        });
+        const { buildProposalResponseFields } =
+          await import("../../utils/permission-check.js");
+        const envelope = buildProposalResponseFields({
+          proposalId: purge.proposalId,
+          subjectType: "entity",
+          action: "purge",
+          data: {
+            id: input.entityId,
+            ...(purge.title ? { title: purge.title } : {}),
+          },
+        });
+        return {
+          status: purge.status,
+          message: purge.message,
+          proposalId: purge.proposalId,
+          proposalType: purge.proposalType,
+          permanent: true as const,
+          summary: envelope.summary,
+          reasoning: envelope.reasoning,
+          reviewPath: envelope.reviewPath,
+          reviewUrl: purge.reviewUrl ?? envelope.reviewUrl,
+        };
+      }
+
       const result = await caller.delete({
         id: input.entityId,
         reasoning: input.reasoning,
@@ -802,14 +927,9 @@ export const entitiesRouter = router({
         "proposalId" in result &&
         result.proposalId
       ) {
-        const {
-          buildProposalResponseFields,
-          isJoinGate,
-          proposedMessageFor,
-          JOIN_GATE_SUMMARY,
-        } = await import("../../utils/permission-check.js");
+        const { buildProposalResponseFields, proposedMessageFor } =
+          await import("../../utils/permission-check.js");
         const proposalType = (result as { proposalType?: string }).proposalType;
-        const joinGate = isJoinGate(proposalType);
         const envelope = buildProposalResponseFields({
           proposalId: result.proposalId,
           subjectType: "entity",
@@ -818,14 +938,11 @@ export const entitiesRouter = router({
         });
         return {
           status: result.status,
-          // See `updateEntity` above: a JOIN gate proposed no delete at all.
           message: proposedMessageFor(proposalType, result.message),
           proposalId: result.proposalId,
           proposalType,
-          summary: joinGate ? JOIN_GATE_SUMMARY : envelope.summary,
-          reasoning: joinGate
-            ? proposedMessageFor(proposalType, result.message)
-            : envelope.reasoning,
+          summary: envelope.summary,
+          reasoning: envelope.reasoning,
           reviewPath: envelope.reviewPath,
           reviewUrl: envelope.reviewUrl,
         };

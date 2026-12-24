@@ -1,6 +1,11 @@
-# Automatic updates — INSTALLED DISABLED (opt in: synap units install
-# --enable-auto-update). Once a night inside 03:00–05:00 host time; the engine
-# re-checks the window and auto/channel/pinned in state/update-policy.json.
+# Automatic updates — INSTALLED DISABLED; heal (every 2 min) enables or
+# disables it to follow the auto-update policy: the operator's
+# state/update-policy.json `auto: false` turns it off, else the pod's own
+# setting (state/update-setting/updates.json) when its owner chose it, else
+# the pod's default, ON (founder, 21 Dec 2026). A masked timer is never
+# touched. Once a night inside 03:00–05:00 host
+# time; the engine re-checks the window and auto/channel/pinned (`synap`
+# _ue_policy_effective).
 # Template: synap units install.
 [Unit]
 Description=Synap pod automatic update window

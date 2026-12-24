@@ -49,13 +49,13 @@ import {
   like,
   chatTurns,
   chatTurnEvents,
-  events,
   focusSessions,
   messages,
   MessageAuthorType,
   proposals,
   users,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { notExists } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
@@ -73,8 +73,12 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { isOwedSlot } from "../focus-sessions/owed-outputs.js";
+import { SESSION_ACTIVITY_LEAD_MS } from "./session-liveness.js";
 import { unreadableTargetSessionIds } from "../proposals/session-content-redaction.js";
-import { loadSessionLiveness } from "./session-liveness.js";
+import {
+  loadSessionLiveness,
+  SESSION_ACTIVITY_RULE,
+} from "./session-liveness.js";
 
 const logger = createLogger({ module: "session-activity" });
 
@@ -89,19 +93,13 @@ const NOTE_CAP = 40;
 const NOTE_TITLE_MAX = 140;
 
 /** Session lifecycle verbs worth a bookend row. Progress updates are not. */
-const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set([
-  "create",
-  "start",
-  "close",
-  "complete",
-  "cancel",
-  "revert",
-]);
+const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set<string>(
+  SESSION_ACTIVITY_RULE.lifecycleActions
+);
 
-const SESSION_SUBJECTS: ReadonlySet<string> = new Set([
-  "focus_session",
-  "session",
-]);
+const SESSION_SUBJECTS: ReadonlySet<string> = new Set<string>(
+  SESSION_ACTIVITY_RULE.sessionSubjects
+);
 
 export interface SessionActivityReader {
   userId: string;
@@ -187,6 +185,7 @@ export async function loadSessionActivity(
       channelId: focusSessions.channelId,
       expectedOutputs: focusSessions.expectedOutputs,
       startedAt: focusSessions.startedAt,
+      createdAt: focusSessions.createdAt,
     })
     .from(focusSessions)
     .where(
@@ -396,28 +395,36 @@ export async function loadSessionActivity(
 
   // ── events ───────────────────────────────────────────────────────────────
   await attempt("events", async () => {
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        type: events.type,
-        subjectId: events.subjectId,
-        subjectType: events.subjectType,
-        data: events.data,
-        proposalId: events.proposalId,
-        agentUserId: events.agentUserId,
-        isAgent: events.isAgent,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.sessionId, sessionId),
-          like(events.type, "%.completed"),
-          eventVisibleWhere({ userId, roster })
+    // The session's creation less the lead an event recorded under it may
+    // predate it (`SESSION_ACTIVITY_LEAD_MS`, the liveness read's floor too).
+    const since = new Date(
+      new Date(session.createdAt).getTime() - SESSION_ACTIVITY_LEAD_MS
+    );
+    const rows = await readEvents({ since }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          type: ev.c.type,
+          subjectId: ev.c.subjectId,
+          subjectType: ev.c.subjectType,
+          data: ev.c.data,
+          proposalId: ev.c.proposalId,
+          agentUserId: ev.c.agentUserId,
+          isAgent: ev.c.isAgent,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.sessionId, sessionId),
+            like(ev.c.type, "%.completed"),
+            eventVisibleWhere({ userId, roster })
+          )
         )
-      )
-      .orderBy(desc(events.timestamp))
-      .limit(EVENT_CAP + 1);
+        .orderBy(desc(ev.c.timestamp))
+        .limit(EVENT_CAP + 1)
+    );
     if (rows.length > EVENT_CAP) {
       truncated = true;
       rows.length = EVENT_CAP;
@@ -472,7 +479,9 @@ export async function loadSessionActivity(
       ? (session.expectedOutputs as ExpectedOutput[])
       : [];
     for (const slot of slots) {
-      if (!slot || typeof slot !== "object" || !isOwedSlot(slot)) continue;
+      if (!slot || typeof slot !== "object" || !isOwedSlot(slot, slots)) {
+        continue;
+      }
       const label = str(slot.label);
       if (!label) continue;
       const owedSince = str((slot as { owedSince?: unknown }).owedSince);

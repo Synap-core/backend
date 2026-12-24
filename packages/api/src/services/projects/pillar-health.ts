@@ -49,6 +49,7 @@ import {
   projects,
   projectTracks,
   drizzleSql,
+  type SQL,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import { isPrimaryLinkMetadata } from "@synap-core/types/connections";
@@ -63,6 +64,7 @@ import {
   type PillarIndicatorCounts,
   type ProjectMainGoal,
   type ProjectPillars,
+  type ProjectRootHealth,
 } from "@synap-core/types/units";
 import {
   LIFECYCLE_CATEGORIES,
@@ -150,17 +152,20 @@ async function readUses(
   }));
 }
 
-/** The project's goals the reader may see that advance one of `spaceIds`. */
-async function readAdvancingGoals(
-  projectId: string,
-  spaceIds: string[],
-  userId: string
-): Promise<AdvancingGoal[]> {
-  if (spaceIds.length === 0) return [];
+/**
+ * The goals that advance a space, as the health rule reads them: ONE query
+ * shape for a project's pillars and for the cards' batch (`where` narrows it).
+ * A goal is a pillar ROOT when its `advances` edge is primary and it has no
+ * primary parent goal.
+ */
+async function readAdvancingGoalRows(
+  where: SQL | undefined
+): Promise<Array<AdvancingGoal & { projectId: string }>> {
   const rows = await db
     .select({
       workspaceId: links.toId,
       metadata: links.metadata,
+      projectId: projectTracks.projectId,
       id: projectTracks.id,
       name: projectTracks.name,
       status: projectTracks.status,
@@ -179,13 +184,12 @@ async function readAdvancingGoals(
         eq(links.linkType, "advances"),
         eq(links.fromType, "track"),
         eq(links.toType, "workspace"),
-        inArray(links.toId, spaceIds),
-        eq(projectTracks.projectId, projectId),
-        scopedDb(AccessContext.operator({ userId })).predicate(projectTracks)
+        where
       )
     )
     .orderBy(asc(projectTracks.createdAt), asc(projectTracks.id));
   return rows.map((r) => ({
+    projectId: r.projectId,
     workspaceId: r.workspaceId,
     primary: isPrimaryLinkMetadata(r.metadata) && !r.hasPrimaryParent,
     goal: {
@@ -197,6 +201,78 @@ async function readAdvancingGoals(
       uncertainty: r.uncertainty,
     },
   }));
+}
+
+/** The project's goals the reader may see that advance one of `spaceIds`. */
+async function readAdvancingGoals(
+  projectId: string,
+  spaceIds: string[],
+  userId: string
+): Promise<AdvancingGoal[]> {
+  if (spaceIds.length === 0) return [];
+  return readAdvancingGoalRows(
+    and(
+      inArray(links.toId, spaceIds),
+      eq(projectTracks.projectId, projectId),
+      scopedDb(AccessContext.operator({ userId })).predicate(projectTracks)
+    )
+  );
+}
+
+/**
+ * A card's root health, from the pillars it lists and the goals that advance
+ * them. PURE. The state of a pillar reads only its primary goals
+ * (`derivePillarHealth`; staleness is its own signal and never changes the
+ * state), so the root needs neither the things nor the sessions of a pillar.
+ */
+export function rootHealthOfPillars(
+  workspaceIds: readonly string[],
+  advancing: ReadonlyArray<
+    Pick<AdvancingGoal, "workspaceId" | "primary" | "goal">
+  >
+): ProjectRootHealth {
+  return deriveProjectRootHealth(
+    workspaceIds.map((workspaceId) => ({
+      health: derivePillarHealth(
+        advancing
+          .filter((a) => a.workspaceId === workspaceId && a.primary)
+          .map((a) => a.goal),
+        false
+      ),
+    }))
+  );
+}
+
+/**
+ * The goals behind the root health of MANY projects, in ONE read whatever
+ * their number (`projects.adminList` / `projects.cards`): grouped by project.
+ * `projectsWhere` narrows the goals to the projects listed (absent = every
+ * project, a pod admin's list); with a `viewer`, only goals they may see, as
+ * the single read floors them. THROWS on a failed read.
+ */
+export async function readRootHealthGoals(opts: {
+  viewer?: { userId: string };
+  projectsWhere?: SQL;
+}): Promise<
+  Map<string, Array<Pick<AdvancingGoal, "workspaceId" | "primary" | "goal">>>
+> {
+  const rows = await readAdvancingGoalRows(
+    and(
+      opts.projectsWhere,
+      opts.viewer
+        ? scopedDb(
+            AccessContext.operator({ userId: opts.viewer.userId })
+          ).predicate(projectTracks)
+        : undefined
+    )
+  );
+  const byProject = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = byProject.get(row.projectId) ?? [];
+    list.push(row);
+    byProject.set(row.projectId, list);
+  }
+  return byProject;
 }
 
 /** What a space declares about its kinds, as the indicator reads it. */

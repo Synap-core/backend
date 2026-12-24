@@ -7,6 +7,27 @@
  *   setThresholds  — change one or more metrics' warn / critical lines,
  *                    validated (1-100, warn below critical), merged into
  *                    `pod_settings.settings.resourceAlerts`.
+ *   storage        — what fills each disk, by category (`readStorageUsage`).
+ *   forecasts      — what the pod forecasts (each disk's used space, growth
+ *                    a day, days until full and the history fitted): the
+ *                    SAME evaluation `get` reads (`podForecasts`); the frame
+ *                    read `pod.forecasts` answers through it.
+ *   analysis       — what pod admin's "Analyze with AI" needs, for the
+ *                    viewer: the runnable "Analyze pod health" playbook, the
+ *                    viewer's live run of it, and their newest pending
+ *                    cleanup pack (`services/pod-health/analysis.ts`).
+ *   holdResumeEvaluation    — the owner's ask to switch hold-resume's
+ *                    evaluation off, and whether it IS off (the worker's
+ *                    own judgement: the ask AND 7 days with no paused thing
+ *                    lacking a Wait, read from the pod health metric).
+ *   setHoldResumeEvaluation — THE write door of that ask (`on` | `off`): a
+ *                    signed-in pod admin person only, never a key or an
+ *                    agent; who and when land with the value
+ *                    (`services/waits/hold-resume-evaluation.ts`).
+ *   needsYouProjection      — whether the needs-you projector is on (the pod
+ *                    setting `needsYouProjection`; absent = off).
+ *   setNeedsYouProjection   — turn it on or off: a signed-in pod admin person
+ *                    only, never a key or an agent.
  *   requestAction  — ask the host to trim the build cache, remove old release
  *                    images, or restart one service (never Postgres). Writes
  *                    a request file the host engine takes; never runs a host
@@ -21,7 +42,15 @@ import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { router, podAdminProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
-import { writePodSettingsKey } from "../services/media-copy/backfill-media-copy.js";
+import {
+  readPodSettingsKey,
+  writePodSettingsKey,
+} from "../services/media-copy/backfill-media-copy.js";
+import { NEEDS_YOU_PROJECTION_SETTING } from "../services/signals/attention-projection/reactor.js";
+import {
+  NEEDS_YOU_SHADOW_SETTING,
+  type NeedsYouShadowState,
+} from "../services/signals/attention-projection/shadow.js";
 import {
   applyThresholdsPatch,
   HOST_ACTIONS,
@@ -34,6 +63,14 @@ import {
   THRESHOLD_METRICS,
   type ThresholdMetric,
 } from "../services/pod-health/index.js";
+import { podForecasts } from "../services/pod-health/forecast.js";
+import { readStorageUsage } from "../services/pod-health/storage-usage.js";
+import { readPodHealthAnalysis } from "../services/pod-health/analysis.js";
+import {
+  readHoldResumeEvaluationState,
+  setHoldResumeEvaluation,
+} from "../services/waits/hold-resume-evaluation.js";
+import { assertSignedInPerson } from "../utils/signed-in-person.js";
 
 const logger = createLogger({ module: "pod-health-router" });
 
@@ -64,6 +101,26 @@ export const podHealthRouter = router({
     };
   }),
 
+  forecasts: podAdminProcedure.query(async () => {
+    const { evaluation } = await readPodHealth();
+    return podForecasts(evaluation);
+  }),
+
+  // "Analyze with AI" (pod health W3): the playbook, the viewer's live run
+  // of it and their newest pending pack. The run door holds no second run
+  // of a playbook with no subject: the page reads `live` to not start one.
+  analysis: podAdminProcedure.query(({ ctx }) =>
+    readPodHealthAnalysis({
+      userId: requireUserId(ctx.userId),
+      agentUserId: ctx.agentUserId ?? null,
+      isHubProtocol: ctx.isHubProtocol,
+    })
+  ),
+
+  // What fills each disk, by category (Storage page): every figure from the
+  // place that already knows it, never a directory walk; null = not measured.
+  storage: podAdminProcedure.query(() => readStorageUsage()),
+
   setThresholds: podAdminProcedure
     .input(
       z
@@ -90,6 +147,55 @@ export const podHealthRouter = router({
       }
       await writePodSettingsKey(RESOURCE_ALERTS_SETTING, next.thresholds);
       return { thresholds: next.thresholds };
+    }),
+
+  holdResumeEvaluation: podAdminProcedure.query(() =>
+    readHoldResumeEvaluationState()
+  ),
+
+  setHoldResumeEvaluation: podAdminProcedure
+    .input(z.object({ choice: z.enum(["on", "off"]) }))
+    .mutation(async ({ ctx, input }) => {
+      // How paused things resume is the pod owner's call, made in person:
+      // an agent, a key or a Hub call never flips it.
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can change how paused work resumes."
+      );
+      return setHoldResumeEvaluation({
+        userId: requireUserId(ctx.userId),
+        choice: input.choice,
+      });
+    }),
+
+  needsYouProjection: podAdminProcedure.query(async () => {
+    const [on, state] = await Promise.all([
+      readPodSettingsKey(NEEDS_YOU_PROJECTION_SETTING),
+      readPodSettingsKey(NEEDS_YOU_SHADOW_SETTING),
+    ]);
+    const shadow = (state as NeedsYouShadowState | null)?.shadow;
+    return {
+      enabled: on === true,
+      // The last comparison with today's read; null = none ran yet.
+      lastRun: shadow
+        ? { at: shadow.at, differences: shadow.onlyLive + shadow.onlyTable }
+        : null,
+    };
+  }),
+
+  setNeedsYouProjection: podAdminProcedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can turn the needs-you projection on or off."
+      );
+      await writePodSettingsKey(NEEDS_YOU_PROJECTION_SETTING, input.enabled);
+      logger.info(
+        { userId: ctx.userId, enabled: input.enabled },
+        "needs-you projection: the pod setting was changed"
+      );
+      return { enabled: input.enabled };
     }),
 
   requestAction: podAdminProcedure

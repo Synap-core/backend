@@ -23,6 +23,7 @@ vi.mock("../../../utils/permission-check.js", () => ({
 }));
 vi.mock("../../../services/profiles/renderer-binding-authz.js", () => ({
   assertMayBindRenderer: async () => undefined,
+  assertMayBindProjectRenderer: async () => ({ workspaceId: null }),
 }));
 vi.mock("./shared.js", () => ({ reportApproved: vi.fn() }));
 vi.mock("@synap/database", async (importOriginal) => {

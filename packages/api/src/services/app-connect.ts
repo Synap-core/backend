@@ -18,6 +18,7 @@
  */
 
 import { createHash, randomBytes } from "crypto";
+import { isLabPod, LAB_POD_REASON } from "@synap/shared-utils";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -39,6 +40,7 @@ import {
   EventRepository,
   GrantRepository,
   proposals,
+  newAgentPostureForPod,
   readReversibleDefault,
   ProposalStatus,
   type AppWithGrants,
@@ -106,6 +108,7 @@ import {
   reconsentProposal,
   normalizeAppAccess,
   pairsOfAccess,
+  pinnedReadsOf,
   type AccessBeyond,
   type AccessWritePlace,
   type AppAccessCeiling,
@@ -123,7 +126,6 @@ import {
   pairsWithin,
   expandAppAccess,
   parseAppAccess,
-  parsePlace,
   parseRequestPlace,
   permissionWithin,
   PlaceError,
@@ -489,8 +491,8 @@ async function spacesOwnerMayWriteIn(
 /**
  * An owner gives an app only what they can do themselves (invariant 1 at the
  * GIVING side). `resolveRequests` bounds a request by the spaces the owner can
- * READ — member ∪ owned ∪ pod-visible — but approving a WRITE makes the app's
- * agent an `editor` member there (`syncAppAgentMemberships`). So a write
+ * READ — member ∪ owned ∪ pod-visible — but approving a WRITE lets the app's
+ * agent write there through the owner's membership. So a write
  * (anything but `…read`, `*` included) needs the owner to OWN the space or be
  * an owner / admin / editor member of it; a read stays bounded by what they
  * can read. Run when the request is filed AND when it is approved (a role can
@@ -643,7 +645,7 @@ export async function requestAccess(args: {
   requests: AccessRequestInput[];
   /** The acting agent, when an agent's key files it (else the request ALS). */
   actorAgentUserId?: string | null;
-}): Promise<{ proposalId: string; reviewUrl: string }> {
+}): Promise<{ proposalId: string; reviewUrl: string; applied?: true }> {
   const found = await loadOwnedApp(args.publicId, args.ownerUserId);
   assertNotRevoked(found);
   const requests = await resolveRequests(args.ownerUserId, args.requests);
@@ -667,6 +669,8 @@ export async function requestAccess(args: {
         permission,
         workspaceId,
       })),
+      // A lab pod applies it below; the filed row says why (UI loop D1).
+      ...(isLabPod() ? { labPod: { reason: LAB_POD_REASON } } : {}),
     },
     agentUserId,
     createdBy: agentUserId ?? args.ownerUserId,
@@ -678,7 +682,67 @@ export async function requestAccess(args: {
     requests,
     ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
   });
+  if (isLabPod()) {
+    await applyAtFilingOnLabPod(proposal.id, args.ownerUserId);
+    return {
+      proposalId: proposal.id,
+      reviewUrl: openLink(proposal.id),
+      applied: true,
+    };
+  }
   return { proposalId: proposal.id, reviewUrl: openLink(proposal.id) };
+}
+
+/**
+ * LAB POD (UI loop D1): the `app/connect` request this pod just filed is
+ * applied at once, so a lab's `synap app connect` returns with its key. This
+ * door never reaches the gate ladder (`requestAccess` files its proposal
+ * directly, always), so the lab rule is applied here, once, beside it: the
+ * apply is the approval AFTER its gates (`completeProposalApproval`, the same
+ * call the auto-apply job makes), run as the owner the request names, with
+ * no presence proof asked. The row carries `data.labPod.reason = "lab-pod"`.
+ * Only ever called when `isLabPod()`; it re-checks, so a future caller cannot
+ * apply an approval on a real pod.
+ */
+async function applyAtFilingOnLabPod(
+  proposalId: string,
+  ownerUserId: string
+): Promise<void> {
+  if (!isLabPod()) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "An access request is applied at filing only on a lab pod.",
+    });
+  }
+  const [row] = await db
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const { completeProposalApproval } =
+    await import("../routers/proposals/apply-approval.js");
+  const result = await completeProposalApproval(
+    {
+      // `completeProposalApproval` takes the full row and a request context;
+      // the narrow shapes here are what it reads (no Hono/session in a door).
+      proposal: row as never,
+      userId: ownerUserId,
+      input: { proposalId },
+      ctx: {
+        db,
+        authenticated: true,
+        userId: ownerUserId,
+        workspaceId: null,
+      } as unknown as Context,
+    },
+    null
+  );
+  if (!result.success) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "The lab pod could not apply the connection request.",
+    });
+  }
 }
 
 const touchesAsked = (fields: unknown): boolean => {
@@ -949,8 +1013,10 @@ export type AppKeyDoor = "cli" | "ui";
 /**
  * The app's OWN agent user, created on first need: one per app (agent type =
  * the app's `public_id`, so the (creator × type) singleton is per app), with
- * the `ask-first` posture applied BEFORE the app is linked to it — an app is
- * never linked to an agent that could auto-approve a write.
+ * its starting posture applied BEFORE the app is linked to it: `ask-first`,
+ * or none on an optimistic pod (`newAgentPostureForPod`: a new agent follows
+ * the pod, founder 17 Dec 2026). Either way the posture row set is written
+ * through the one writer before any key can act.
  */
 export async function ensureAppAgent(
   found: AppWithGrants,
@@ -969,94 +1035,19 @@ export async function ensureAppAgent(
   await applyAgentPosture({
     db,
     agentUserId,
-    posture: "ask-first",
+    posture: await newAgentPostureForPod(db),
     createdBy: found.app.ownerUserId,
   });
   return new AppRepository(db).linkAgentUser(found.app.id, agentUserId);
 }
 
 /**
- * The app agent's workspace memberships = EXACTLY the workspaces its owner
- * approved (the RBAC floor every agent write is checked against —
- * `verifyPermission` on the acting agent). The approval of `app/connect` is
- * the consent; the grant still bounds which permissions apply in each.
- * `viewer` where everything approved there is a read, else `editor`. A
- * workspace no longer approved loses the membership; `[]` removes them all
- * (revoke).
- */
-async function syncAppAgentMemberships(
-  agentUserId: string,
-  ownerUserId: string,
-  grants: readonly GrantInput[]
-): Promise<void> {
-  // The spaces its grants NAME (W3d: read from the minted scopes, so a v2
-  // access and the pairs agree): `viewer` where it only reads, `editor`
-  // where it writes. A pod-wide read names no space and a project scope is
-  // no space's membership: the grant alone carries them.
-  const roles = new Map<string, "viewer" | "editor">();
-  for (const g of grants) {
-    if (g.projectIds?.length || g.entityIds?.length) continue;
-    const reads = g.permissions.every(
-      (p) => parsePermission(p).at(-1) === "read"
-    );
-    // The spaces it names, read through THE parse (`parsePlace`).
-    const place = parsePlace(g, "app");
-    if (place.kind !== "spaces") continue;
-    for (const workspaceId of place.ids) {
-      const prior = roles.get(workspaceId);
-      roles.set(
-        workspaceId,
-        prior === "editor" || !reads ? "editor" : "viewer"
-      );
-    }
-  }
-  const current = await db
-    .select({
-      id: workspaceMembers.id,
-      workspaceId: workspaceMembers.workspaceId,
-      role: workspaceMembers.role,
-    })
-    .from(workspaceMembers)
-    .where(eq(workspaceMembers.userId, agentUserId));
-  const stale = current.filter((m) => !roles.has(m.workspaceId));
-  if (stale.length > 0) {
-    await db.delete(workspaceMembers).where(
-      inArray(
-        workspaceMembers.id,
-        stale.map((m) => m.id)
-      )
-    );
-  }
-  for (const [workspaceId, role] of roles) {
-    const held = current.find((m) => m.workspaceId === workspaceId);
-    if (held) {
-      if (held.role !== role) {
-        await db
-          .update(workspaceMembers)
-          .set({ role })
-          .where(eq(workspaceMembers.id, held.id));
-      }
-      continue;
-    }
-    await db
-      .insert(workspaceMembers)
-      .values({
-        workspaceId,
-        userId: agentUserId,
-        role,
-        invitedBy: ownerUserId,
-      })
-      .onConflictDoNothing();
-  }
-}
-
-/**
- * Make the app's reach EQUAL what its owner approved: the agent's workspace
- * memberships (the RBAC floor) and each given key's grants (one per approved
- * workspace), both derived from `approved`. The ONE derivation behind
- * `issueKey`, `adoptLegacyAppKey` and a re-approval (`applyApprovedReach`).
- * Idempotent: the memberships converge and `attachMany` replaces a key's
- * active grant set, so a re-run with the same approval changes nothing.
+ * Make the app's reach EQUAL what its owner approved: each given key's grants
+ * (one per approved workspace), derived from `approved`. The app's agent is
+ * never a space member: it acts through its owner's membership, within these
+ * grants. The ONE derivation behind `issueKey`, `adoptLegacyAppKey` and a
+ * re-approval (`applyApprovedReach`). Idempotent: `attachMany` replaces a
+ * key's active grant set, so a re-run with the same approval changes nothing.
  */
 async function setApprovedReach(args: {
   app: {
@@ -1073,7 +1064,6 @@ async function setApprovedReach(args: {
   const grants = grantsForApp(args.app, {
     allProjects: await allProjectsFor(owner, args.app),
   });
-  await syncAppAgentMemberships(args.agentUserId, owner, grants);
   for (const apiKeyId of args.apiKeyIds) {
     await attachGrantsOrRevoke({
       apiKeyId,
@@ -1834,8 +1824,12 @@ export async function connectOAuthApp(args: {
    * The consent door already checked the person's proof of presence for THIS
    * authorization (W3 slice 2, `oauth.consent`): the `app/connect` it files
    * and approves in the same call has no proposal a client could name first.
+   * `oauth.podApproved`: an app a pod admin approved for the whole pod
+   * (decision 15a58e96): the setup act was that approval, a fresh sign-in
+   * (`apps.adminApprovePodApp`), and the consent gives only it, within the
+   * person's own spaces; the person is asked for no proof.
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The app's `synap_ask` pairs, resolved server-side within its ceiling
    * (`resolveAskPairs`): the short consent, whose approval ADDS.
@@ -2030,6 +2024,8 @@ export interface AppOAuthAccessKey {
   /** The app's agent holding the key; null when the PERSON holds it. */
   agentUserId: string | null;
   publicId: string;
+  /** A pod admin marked this app trusted now (`podAppTrusted`); false for a Synap app. */
+  trusted: boolean;
   /**
    * The approved reach the key carries, with space names for the app's UI and
    * the space's template slug (`workspaces.package_slug`) when it was made
@@ -2148,6 +2144,7 @@ async function appOAuthAnswer(
       : []
     ).map((w) => [w.id, w])
   );
+  const { podAppTrusted } = await import("../routers/oauth/app-client.js");
   return {
     accessToken: key.accessToken,
     keyId: key.keyId,
@@ -2155,6 +2152,9 @@ async function appOAuthAnswer(
     actsAs,
     agentUserId: key.agentUserId,
     publicId: conn.app.publicId,
+    trusted: conn.app.oauthClientId
+      ? await podAppTrusted(conn.app.oauthClientId)
+      : false,
     // A pod-wide read answers `workspaceId: null, workspaceName: null`.
     grant: grant.map((r) => {
       const space = r.workspaceId ? spaces.get(r.workspaceId) : undefined;
@@ -2476,15 +2476,13 @@ export async function revokeApp(args: {
     args.ownerUserId,
     `App revoked: ${found.app.name}`
   );
-  // Its agent leaves every workspace: a revoked app reaches nothing. Its
-  // write mode goes back to ask-first (F6), so connecting it again starts
-  // where every new connection starts, never at "apply automatically".
+  // Its write mode goes back to where every new connection starts (F6):
+  // ask-first, or the pod's own on an optimistic pod (`newAgentPostureForPod`).
   if (found.app.agentUserId) {
-    await syncAppAgentMemberships(found.app.agentUserId, args.ownerUserId, []);
     await applyAgentPosture({
       db,
       agentUserId: found.app.agentUserId,
-      posture: "ask-first",
+      posture: await newAgentPostureForPod(db),
       createdBy: args.ownerUserId,
     });
   }
@@ -2757,7 +2755,7 @@ export async function narrowApp(args: {
   if (keep.length === current.length) return found;
 
   const repo = new AppRepository(db);
-  const narrowed = await repo.setApprovedRequests(found.app.id, keep);
+  await repo.setApprovedRequests(found.app.id, keep);
   if (found.app.mode === "oauth") {
     // The connection's live key, whoever holds it: the person's token (every
     // pod app since 12 Nov 2026) or, for a connection not refreshed since,
@@ -2767,20 +2765,6 @@ export async function narrowApp(args: {
       args.ownerUserId,
       `Access narrowed for ${found.app.name}: the next token carries the narrower reach`
     );
-    if (found.app.agentUserId) {
-      await syncAppAgentMemberships(
-        found.app.agentUserId,
-        found.app.ownerUserId,
-        narrowed
-          ? grantsForApp(narrowed, {
-              allProjects: await allProjectsFor(
-                found.app.ownerUserId,
-                narrowed
-              ),
-            })
-          : grantsForPairs(keep)
-      );
-    }
   } else {
     await applyApprovedReach(found.app.id);
   }
@@ -2807,26 +2791,33 @@ export interface AppWriteModeView {
   line: string;
 }
 
-/** The write mode of an app's agent (no agent yet ⇒ ask first, its start). */
+/** The write mode of an app's agent (no agent yet ⇒ where a new one starts, `newAgentPostureForPod`). */
 export async function appWriteMode(
   agentUserId: string | null
 ): Promise<AppWriteModeView> {
   const state = agentUserId
     ? await readAgentGovernance({ db, agentUserId })
     : null;
-  return writeModeView(state, (await readReversibleDefault(db)).enabled);
+  return writeModeView(
+    state,
+    (await readReversibleDefault(db)).enabled,
+    await newAgentPostureForPod(db)
+  );
 }
 
 /** `appWriteMode` from posture already read (a list reads them in one go). */
 function writeModeView(
   state: Pick<AgentGovernanceState, "posture" | "writesRequireProposal"> | null,
-  podDefaultEnabled: boolean
+  podDefaultEnabled: boolean,
+  /** An app with no agent yet: the posture its agent will start with. */
+  startPosture: "ask-first" | null
 ): AppWriteModeView {
-  const posture = state ? state.posture : "ask-first";
+  const posture = state ? state.posture : startPosture;
   const writeMode = resolveAgentWriteMode({
     posture,
     podDefaultEnabled,
-    writesRequireProposal: state?.writesRequireProposal ?? true,
+    writesRequireProposal:
+      state?.writesRequireProposal ?? startPosture !== null,
   });
   return {
     applyAutomatically: posture === null,
@@ -2988,6 +2979,7 @@ export async function podAppViews(
     ),
   });
   const podDefaultEnabled = (await readReversibleDefault(db)).enabled;
+  const startPosture = await newAgentPostureForPod(db);
   // Each row's v2 access and re-consent, named in ONE read for every row
   // (W3d; S7: a fixed number of queries whatever the number of rows).
   const v2 = new Map(
@@ -3049,7 +3041,8 @@ export async function podAppViews(
         row.app.agentUserId
           ? (postures.get(row.app.agentUserId) ?? null)
           : null,
-        podDefaultEnabled
+        podDefaultEnabled,
+        startPosture
       ),
     });
   }
@@ -3212,6 +3205,12 @@ export interface AccessPlacesOffer {
     allSpaces: boolean;
     spaces: NamedSpace[];
     projects: NamedProject[];
+    /**
+     * The read spaces the app DECLARED (made from one of its
+     * `synap_templates`): where a read with no pod-wide form stays under
+     * All spaces (pinned reads, founder 4 Dec 2026). [] = none.
+     */
+    declaredSpaceIds: string[];
   };
   write: {
     spaces: NamedSpace[];
@@ -3274,6 +3273,12 @@ export async function appAccessOffer(
   });
   const readSpaces = rows.map(space);
   const writeSpaces = rows.filter((r) => writable.has(r.id)).map(space);
+  const templates = [...(asked.templates ?? [])];
+  // The spaces the app declared: made from one of its templates. A read
+  // with no pod-wide form holds only there under All spaces.
+  const declaredReadSpaceIds = readSpaces
+    .filter((s) => s.templateSlug && templates.includes(s.templateSlug))
+    .map((s) => s.id);
   const readProjects = projects.readable.map(project);
   const writeProjects = projects.writable.map(project);
   const permissions = [...new Set(asked.permissions)];
@@ -3282,7 +3287,6 @@ export async function appAccessOffer(
     (p) => isReadPermission(p) && podWide.has(p) && isPodWideReadPermission(p)
   );
   const groups = kindGroupIndex(asked.kindGroups ?? []);
-  const templates = [...(asked.templates ?? [])];
   const items: AccessAskedItem[] = permissions.map((permission) => {
     const read = isReadPermission(permission);
     const allSpaces = allSpacesReads.includes(permission);
@@ -3308,6 +3312,7 @@ export async function appAccessOffer(
         allSpaces: reads.length > 0 && reads.every((i) => i.allSpaces),
         spaces: readSpaces,
         projects: readProjects,
+        declaredSpaceIds: declaredReadSpaceIds,
       },
       write: {
         spaces: writeSpaces,
@@ -3320,6 +3325,7 @@ export async function appAccessOffer(
     ceiling: {
       permissions,
       allSpacesReads,
+      pinnedReadSpaces: declaredReadSpaceIds,
       read: {
         spaces: readSpaces.map((s) => s.id),
         projects: readProjects.map((p) => p.id),
@@ -3430,7 +3436,11 @@ function accessPlaceIds(access: AppAccess): {
 } {
   const ids = (x: AccessAllOrIdsLike) => (x === "all" ? [] : [...x]);
   return {
-    spaces: [...ids(access.read.spaces), ...access.write.spaces],
+    spaces: [
+      ...ids(access.read.spaces),
+      ...pinnedReadsOf(access).spaces,
+      ...access.write.spaces,
+    ],
     projects: [...ids(access.read.projects), ...access.write.projects],
   };
 }
@@ -3443,6 +3453,7 @@ function nameAppAccessWith(
   names: PlaceNames
 ): NamedAppAccess {
   const access = normalizeAppAccess(input);
+  const pinned = pinnedReadsOf(access);
   return {
     version: 2,
     permissions: [...access.permissions],
@@ -3455,6 +3466,14 @@ function nameAppAccessWith(
         access.read.spaces === "all" || access.read.projects === "all"
           ? "all"
           : access.read.projects.map(names.project),
+      ...(pinned.permissions.length > 0
+        ? {
+            pinned: {
+              permissions: [...pinned.permissions],
+              spaces: pinned.spaces.map(names.space),
+            },
+          }
+        : {}),
     },
     write: {
       spaces: access.write.spaces.map(names.space),
@@ -3511,6 +3530,13 @@ async function describeBeyond(
         return `${b.permission} (the app did not ask for it)`;
       case "not-all-spaces":
         return `${b.permission} in all spaces (the app asked for it in chosen spaces only)`;
+      case "not-declared-space": {
+        const where =
+          b.where?.kind === "space" && seenSpaces.has(b.where.id)
+            ? `space ${names.space(b.where.id).name}`
+            : "a space you cannot see";
+        return `reading in ${where} under all spaces (the app did not declare that space)`;
+      }
       case "not-offered": {
         const where =
           b.where?.kind === "space"
@@ -3686,6 +3712,11 @@ export async function askedOfConnection(app: {
 export interface FrozenAsked {
   permissions: string[];
   podWide: string[];
+  /**
+   * The templates it declared (where its pinned reads may hold). A proposal
+   * frozen before they were kept has none: no pinned read is approved.
+   */
+  templates: string[];
 }
 
 /** Read a frozen `askedAccess` back, or null when it is not one. */
@@ -3698,7 +3729,10 @@ export function readFrozenAsked(raw: unknown): FrozenAsked | null {
       : null;
   const permissions = list(r.permissions);
   const podWide = list(r.podWide);
-  return permissions && podWide ? { permissions, podWide } : null;
+  const templates = r.templates === undefined ? [] : list(r.templates);
+  return permissions && podWide && templates
+    ? { permissions, podWide, templates }
+    : null;
 }
 
 /**
@@ -3782,6 +3816,7 @@ export async function connectOAuthAppAccess(args: {
   const frozen: FrozenAsked = {
     permissions: [...offer.ceiling.permissions],
     podWide: [...args.asked.podWide],
+    templates: [...(args.asked.templates ?? [])],
   };
   // The old pairs ride along for every reader of a request (cards, timeline),
   // named; the v2 access is what the executor stores.
@@ -4004,15 +4039,6 @@ export async function updateAppAccess(args: {
     args.ownerUserId,
     `Access changed for ${found.app.name}: the next token carries the new access`
   );
-  if (found.app.agentUserId) {
-    await syncAppAgentMemberships(
-      found.app.agentUserId,
-      found.app.ownerUserId,
-      grantsForApp(updated, {
-        allProjects: await allProjectsFor(found.app.ownerUserId, updated),
-      })
-    );
-  }
   await recordAppEvent(found, args.ownerUserId, APP_EVENT_ACTIONS.approved, {
     via: "update",
     access,

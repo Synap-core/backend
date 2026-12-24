@@ -20,6 +20,11 @@ import {
 import type { DeviceRequest } from "./device-model";
 import { sendDecision } from "./DeviceFlow";
 import { denyDecision } from "./device-model";
+import {
+  OFFICIAL_AGENT_DUTIES,
+  buildDutyPicker,
+} from "@synap-core/types/agents";
+import { DutyPickerView } from "../_lib/duty-picker";
 
 /** Views render inside ReceiverShell's Card, as on the page. */
 const renderToStaticMarkup = (el: ReactElement) => render(<Card>{el}</Card>);
@@ -79,6 +84,12 @@ const text = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
+
+/** Each agent row's preset chip, as its words ("Access Normal"). */
+const chips = (html: string) =>
+  [...html.matchAll(/data-testid="device-preset"[\s\S]*?<\/button>/g)].map(
+    (m) => text(`<div ${m[0]}`).trim()
+  );
 
 describe("pending", () => {
   it("shows the code to compare, the computer, its agents, access and both actions", () => {
@@ -159,13 +170,13 @@ describe("pending", () => {
     expect(t).toContain(
       "Creates and edits apply directly with Undo; deletions and structural changes ask you."
     );
-    expect(t).not.toContain("Ask first");
+    expect(t).not.toContain("Asks first");
     expect(t).toContain("Show all 3");
   });
 
   it("shows a chosen non-recommended mode without opening anything", () => {
     const t = text(pending({ agentWriteMode: "ask-first" }));
-    expect(t).toContain("Ask first");
+    expect(t).toContain("Asks first");
     expect(t).toContain("Every change asks you first.");
   });
 
@@ -202,6 +213,31 @@ describe("pending", () => {
     expect(pending({ error: "That code doesn't match" })).toMatch(
       /role="alert"[^>]*>[\s\S]*That code doesn(&#x27;|')t match/
     );
+  });
+
+  /** The Approve button's own opening tag. */
+  const approveTag = (html: string) => {
+    const tag = /<button[^>]*data-device-approve[^>]*>/.exec(html)?.[0];
+    expect(tag, "Approve is drawn").toBeDefined();
+    return tag!;
+  };
+
+  it("a step the approval needs first (no way to confirm it's you) shows on the page, before Approve, and Approve waits", () => {
+    const html = pending({
+      firstWay: <p>Add a passkey to approve</p>,
+    });
+    expect(html).toMatch(
+      /data-device-first-way[\s\S]*Add a passkey to approve[\s\S]*data-device-approve/
+    );
+    expect(approveTag(html)).toMatch(/\sdisabled(=""|\s|>)/);
+    // The way out stays.
+    expect(text(html)).toContain("This wasn't me");
+  });
+
+  it("without that step, Approve is live (rules out 'always disabled')", () => {
+    const html = pending();
+    expect(html).not.toContain("data-device-first-way");
+    expect(approveTag(html)).not.toMatch(/\sdisabled(=""|\s|>)/);
   });
 });
 
@@ -264,19 +300,34 @@ const ADD = {
   agentId: null,
 };
 
-describe("page-shows-agents (0395)", () => {
-  const seated = (over: Partial<PendingViewProps> = {}) =>
-    text(
-      pending({
-        request: SEATED,
-        reuseId: "m-1",
-        actions: [ADD],
-        onActions: noop,
-        ...over,
-      })
-    );
+/** The ONE duty picker over the official duties (the flow passes the live one). */
+const dutyPicker: PendingViewProps["dutyPicker"] = (slot) => (
+  <DutyPickerView
+    model={buildDutyPicker({
+      duties: OFFICIAL_AGENT_DUTIES,
+      current: slot.value,
+      locale: "en",
+    })}
+    label={slot.label}
+    onChange={(role) => slot.onChange(role, null)}
+    onAdd={noop}
+  />
+);
 
-  it("shows the computer, its agents with last seen, and the one agent being added with its job and permission choice", () => {
+describe("page-shows-agents (0395)", () => {
+  const seatedHtml = (over: Partial<PendingViewProps> = {}) =>
+    pending({
+      request: SEATED,
+      reuseId: "m-1",
+      actions: [ADD],
+      onActions: noop,
+      dutyPicker,
+      ...over,
+    });
+  const seated = (over: Partial<PendingViewProps> = {}) =>
+    text(seatedHtml(over));
+
+  it("shows the computer, its agents with last seen, and the one agent being added with its duty and permission choice", () => {
     const t = seated();
     expect(t).toContain("Add an agent to devbox?");
     expect(t).toContain('by OS user "agent" (new on this computer)');
@@ -286,12 +337,22 @@ describe("page-shows-agents (0395)", () => {
       "CRM worker · Claude Code on devbox · antoine · seen 2m ago, runs a worker"
     );
     expect(t).toContain("Codex on devbox · antoine · never seen");
-    // The one agent being added, its job field and the permission choice.
+    // The one agent being added, its duty (the ONE picker, never free
+    // text: General first, each duty with its sentence) and the permission
+    // choice.
     expect(t).toContain('For OS user "agent"');
     expect(t).toContain("Add Claude Code on devbox · agent");
-    expect(t).toContain("Job (optional)");
-    expect(t).toContain("How the added agents' changes land");
-    expect(t).toContain("Normal (recommended)");
+    expect(t).toContain("Its duty");
+    expect(t).toContain("General");
+    expect(t).toContain(
+      "Writes and fixes code in the repositories on its computer."
+    );
+    expect(t).toContain("Add a duty…");
+    expect(t).not.toContain("Job (optional)");
+    // How it may act: ONE preset chip on its row (the one access chooser's
+    // presets, founder 19 Dec 2026), never the page-wide write-mode radio.
+    expect(chips(seatedHtml())).toEqual(["Access Normal"]);
+    expect(t).not.toContain("How the added agents' changes land");
     expect(t).toContain("Nothing else on devbox changes.");
     // Never the hostname "Reconnect devbox" of 2 Nov.
     expect(t).not.toContain("Reconnect devbox");
@@ -300,18 +361,26 @@ describe("page-shows-agents (0395)", () => {
     );
   });
 
-  it("a job typed for the added agent names it", () => {
-    expect(
-      seated({
-        actions: [
-          { ...ADD, role: "agent-sessions", roleLabel: "Agent sessions" },
-        ],
-      })
-    ).toContain("Add Agent sessions · Claude Code on devbox · agent");
+  it("a duty chosen for the added agent names it, and shows the write mode it suggests (D6)", () => {
+    const over: Partial<PendingViewProps> = {
+      actions: [
+        {
+          ...ADD,
+          role: "reviewer",
+          roleLabel: "Reviewer",
+          writeMode: "ask-first",
+        },
+      ],
+    };
+    const t = seated(over);
+    expect(t).toContain("Add Reviewer · Claude Code on devbox · agent");
+    // The duty's suggestion is the row's preset, said before Approve.
+    expect(chips(seatedHtml(over))).toEqual(["Access Asks first"]);
+    expect(t).toContain("Its duty suggests this.");
   });
 
   it("reconnecting ONE agent keeps its permission unless changed, and lists the rest as kept", () => {
-    const t = seated({
+    const over: Partial<PendingViewProps> = {
       actions: [
         { ...ADD, action: "reconnect", agentId: "a-codex", agentType: "codex" },
       ],
@@ -327,10 +396,12 @@ describe("page-shows-agents (0395)", () => {
           },
         ],
       },
-    });
+    };
+    const t = seated(over);
     expect(t).toContain("Reconnect Codex on devbox?");
-    expect(t).toContain("Keeps its permission: Ask first.");
-    expect(t).toContain("Change its permission…");
+    expect(chips(seatedHtml(over))).toEqual(["Access Asks first"]);
+    expect(t).toContain("Keeps its access: Asks first.");
+    expect(t).not.toContain("Change its permission…");
     // One OS user on the computer: names carry no seat.
     expect(t).toContain("CRM worker · Claude Code on devbox · seen 2m ago");
     // No added agent: no question about added agents.
@@ -362,13 +433,13 @@ describe("terminal answers", () => {
     expect(t).toContain("Enter another code");
   });
 
-  it("a FAILED read is an error with Retry — never calm empty copy", () => {
+  it("a FAILED read is an error with Try again — never calm empty copy", () => {
     const html = renderToStaticMarkup(
-      <FailedView message="Pod returned 502." onRetry={noop} />
+      <FailedView message="The pod did not answer." onRetry={noop} />
     );
     expect(html).toContain('role="alert"');
-    expect(text(html)).toContain("Pod returned 502.");
-    expect(text(html)).toContain("Retry");
+    expect(text(html)).toContain("The pod did not answer.");
+    expect(text(html)).toContain("Try again");
   });
 
   it("locked explains the wait", () => {
@@ -432,5 +503,45 @@ describe("This wasn't me", () => {
     expect(await sendDecision(denyDecision(REQUEST, "ABCDEFGH"), fake)).toBe(
       "This request was already decided."
     );
+  });
+});
+
+describe("one preset chip per agent row (the one access chooser)", () => {
+  const rows = (over: Partial<PendingViewProps> = {}) =>
+    pending({
+      request: SEATED,
+      reuseId: "m-1",
+      actions: [ADD],
+      onActions: noop,
+      dutyPicker,
+      ...over,
+    });
+
+  it("offers only the presets the approval can store: never Read & suggest or Full access over Normal's grant", () => {
+    const html = rows();
+    expect(chips(html)).toEqual(["Access Normal"]);
+    expect(text(html)).not.toContain("Read & suggest");
+    expect(text(html)).not.toContain("Full access");
+  });
+
+  it("a mode no preset says shows as set by hand, never as Normal", () => {
+    expect(
+      chips(rows({ actions: [{ ...ADD, writeMode: "create-with-undo" }] }))
+    ).toEqual(["Access Creates only (set by hand)"]);
+  });
+
+  it("a request for an access no preset gives keeps the write-mode choice, with no chip", () => {
+    const html = rows({
+      request: { ...SEATED, accessName: "Full access" },
+      actions: [{ ...ADD, writeMode: "ask-first" }],
+    });
+    expect(html).not.toContain('data-testid="device-preset"');
+    expect(text(html)).toContain("How the added agents' changes land");
+  });
+
+  it("a new computer still asks its own mode, and each row carries its chip", () => {
+    const html = rows({ reuseId: null });
+    expect(text(html)).toContain("How its agents' changes land");
+    expect(chips(html)).toEqual(["Access Normal"]);
   });
 });

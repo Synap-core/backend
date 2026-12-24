@@ -123,6 +123,12 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
@@ -151,14 +157,17 @@ import {
   proposals,
   workspaces,
   workspaceMembers,
+  apiKeys,
   users,
   links,
   sessionEvaluations,
   podMembers,
   projectMembers,
+  spaceAccess,
   trackParticipants,
 } from "@synap/database";
-import { asRunCriterion, runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
+import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
+import { asRunCriterion } from "../goal-run-criteria.js";
 import { goalLoopReactor } from "../goal-loop-reactor.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
@@ -293,6 +302,7 @@ beforeAll(async () => {
     users,
     workspaces,
     workspaceMembers,
+    apiKeys,
     links,
     playbooks,
     projects,
@@ -300,6 +310,7 @@ beforeAll(async () => {
     sessionEvaluations,
     podMembers,
     projectMembers,
+    spaceAccess,
     // Who is on a goal (W3): the owner seat the loop asks; `startTrack` seeds it.
     trackParticipants,
   ]) {
@@ -352,20 +363,30 @@ describe("runGoalLoop — proposes the next run", () => {
     );
     // W4: carried, they check the goal through this run, not a run output.
     expect(
-      asRunCriterion({
-        key: "k",
-        statement: "S",
-        check: { kind: "judge" },
-        outputKey: "deck",
-        about: "result",
-        acceptance: null,
-      })
+      asRunCriterion(
+        {
+          key: "k",
+          statement: "S",
+          check: { kind: "judge" },
+          outputKey: "deck",
+          about: "result",
+          acceptance: null,
+        },
+        id
+      )
     ).toEqual({
       key: "k",
       statement: "S",
       check: { kind: "judge" },
       about: "method",
+      required: false,
+      fromGoal: id,
     });
+    // The loop's run exists to pass them: what the goal requires stays
+    // required (with a playbook too, below).
+    expect(
+      (data.criteria as Array<{ required?: boolean }>).map((c) => c.required)
+    ).toEqual([true, true, false]);
     expect(
       (data.criteria as Array<{ about?: string }>).map((c) => c.about)
     ).toEqual(["method", "method", "method"]);
@@ -712,6 +733,24 @@ describe("the run names WHO works it and HOW (plan v5 T2)", () => {
     expect((await runGoalLoop(id)).status).toBe("proposed");
     // The start door always gates `templateId`: null (never missing) when
     // the run names no playbook.
+    expect(lastData().templateId).toBeNull();
+  });
+
+  it("a goal copied from a template never runs the template", async () => {
+    const template = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, name, goal_template, status, executor, scope, version, stages, params, expected_outputs, criteria, metadata, created_by)
+       values ($1, null, 'Landing page goal', 'It is live', 'active', 'is-agent', 'project', 1, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, $2::jsonb, '{}'::jsonb, $3)`,
+      [template, JSON.stringify(CRITERIA.slice(0, 2)), OWNER]
+    );
+    const res = await startTrack({
+      projectId: PROJECT,
+      playbookId: template,
+      loop: { on: true },
+      actor: { userId: OWNER },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect((await runGoalLoop(res.track.id)).status).toBe("proposed");
     expect(lastData().templateId).toBeNull();
   });
 

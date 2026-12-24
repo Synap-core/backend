@@ -9,17 +9,10 @@
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
-import { humanizeToken } from "@synap-core/types/vocabulary";
 
 export {
   humanizePrincipal,
   humanizeScope,
-  humanizeTarget,
-  provenanceLabel,
-  ruleProvenance,
-  verdictLabel,
-  type HumanizeTargetOptions,
-  type RuleProvenance,
 } from "@synap-core/types/governance-rules";
 
 /** One `governanceRules.list` row, as the router returns it (never a hand mirror). */
@@ -29,11 +22,25 @@ export type GovernanceRuleRow =
 /** One row of `trpc.connectors.allConnections` — only the fields this file reads. */
 export interface AllConnectionsRow {
   registryConnectionId: string;
-  providerId: string | null;
+  /** The ONE name of the connection, computed by the pod (`sourceDisplayName`). */
+  sourceName: string;
 }
 
 /**
- * Build the `connectionLabel` lookup `humanizeTarget` needs, from
+ * THE name of a connection, for every page that names one: the service the
+ * person knows ("Google", never "Nango — Google Workspace"), as the pod names
+ * it (`sourceName`, Sources wave 9783abbc, defect 6). Never empty: a
+ * connection whose tool was removed is named from its own credential (finding
+ * 7151b9ac: such a row once rendered blank, then "Unnamed connection").
+ */
+export function connectionName(
+  row: Pick<AllConnectionsRow, "sourceName">
+): string {
+  return row.sourceName;
+}
+
+/**
+ * Build the `connectionLabel` lookup the shared `humanizeTarget` needs, from
  * `connectors.allConnections`. Keyed by `registryConnectionId` — the id a
  * "connection" rule's `targetPattern` actually holds (the registry row id,
  * not the broker's own `connectionId`/accountHint on the same row).
@@ -42,9 +49,6 @@ export function buildConnectionLabelLookup(
   rows: readonly AllConnectionsRow[]
 ): (connectionId: string) => string | undefined {
   const map = new Map<string, string>();
-  for (const r of rows) {
-    if (r.providerId)
-      map.set(r.registryConnectionId, humanizeToken(r.providerId));
-  }
+  for (const r of rows) map.set(r.registryConnectionId, connectionName(r));
   return (connectionId: string) => map.get(connectionId);
 }

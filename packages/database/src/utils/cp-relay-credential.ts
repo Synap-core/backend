@@ -9,7 +9,9 @@
  * same names.
  */
 
+import { and, eq, type SQL } from "drizzle-orm";
 import { db } from "../index.js";
+import { sourceConfigs } from "../schema/source-configs.js";
 import { resolveVaultReferences } from "./vault-resolver.js";
 
 /**
@@ -19,6 +21,27 @@ import { resolveVaultReferences } from "./vault-resolver.js";
  * creates under any other name is never read as the broker credential.
  */
 export const CP_RELAY_SOURCE_NAME = "Synap Relay (CP-managed)";
+
+/**
+ * The `source_configs` rows that hold the relay credential: `cp-relay` rows
+ * under the CP's seeded name. Not a source: the Sources list leaves them out,
+ * and a newly seeded one retires the earlier ones. The CP's archetype feeds
+ * share the provider type under other names and ARE sources.
+ */
+export function cpRelayCredentialRows(): SQL {
+  return and(
+    eq(sourceConfigs.providerType, "cp-relay"),
+    eq(sourceConfigs.name, CP_RELAY_SOURCE_NAME)
+  )!;
+}
+
+/** The same rule as {@link cpRelayCredentialRows}, for one row in hand. */
+export function isCpRelayCredentialRow(row: {
+  providerType: string;
+  name: string;
+}): boolean {
+  return row.providerType === "cp-relay" && row.name === CP_RELAY_SOURCE_NAME;
+}
 
 /** How many recent seeded relay rows are considered when picking the live key. */
 const RELAY_ROW_CANDIDATES = 5;

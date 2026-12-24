@@ -20,6 +20,7 @@
 import { createLogger } from "@synap-core/core";
 import { db, eq, proposals } from "@synap/database";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
+import { isFailureHeldOffPerson } from "@synap-core/types/proposals/failure-handling";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { resolveProposalHumanOwner } from "./scan-stale-proposals.js";
 
@@ -61,6 +62,9 @@ export async function notifyUnseenApprovalFailure(
     // no news. Undecided also covers a job whose apply threw outside a plan
     // and left the proposal pending (its run records the failure).
     if (!row || !isProposalUndecided(row.status)) return false;
+    // Handed back to the AI that filed it (`hand-back-failure.ts`): nothing
+    // for the person to do, so nothing rings.
+    if (isFailureHeldOffPerson(row)) return false;
     const byAgent =
       Boolean(row.agentUserId) ||
       (row.data as { source?: unknown } | null)?.source === "agent";

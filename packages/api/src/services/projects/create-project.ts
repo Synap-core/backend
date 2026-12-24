@@ -14,9 +14,10 @@
  * Order, and why it is load-bearing:
  *   1. subject visibility — BEFORE anything is written; failing inside the
  *      bind would leave a project inserted and a caller told it failed;
- *   2. agent guardrails (exact-name reuse, evidence gravity, near-duplicate
- *      refusal) — BEFORE governance, so an agent is told to reuse instead of
- *      filing a duplicate proposal. Humans skip them;
+ *   2. agent guardrails (exact-name reuse, near-duplicate check, evidence
+ *      gravity) — BEFORE governance, so an agent is told to reuse instead of
+ *      filing a duplicate proposal; too little evidence is marked on the
+ *      proposal and forces review, never refused. Humans skip them;
  *   3. governance (`checkPermissionOrPropose`) with the FULL payload;
  *   4. insert → subject bind → audit → side effects. A repo-level dedup
  *      (exact-name reuse inside `ProjectRepository.create`) emits nothing.
@@ -30,7 +31,10 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import type { DuplicateCheck } from "@synap-core/types/proposals";
+import type {
+  DuplicateCheck,
+  PlanProjectEvidence,
+} from "@synap-core/types/proposals";
 import { findDuplicateCandidates } from "../duplicates/find-duplicate-candidates.js";
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import { isProjectColorSlot, isProjectIcon } from "@synap-core/types/projects";
@@ -45,8 +49,11 @@ import {
   ProjectRepository,
   assessEvidenceGravity,
   buildProjectProvenance,
+  readPodNumberSetting,
+  holdEchoes,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
@@ -60,6 +67,12 @@ import {
   stampProjectHomeUse,
 } from "./project-home.js";
 import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membership.js";
+import {
+  assertNameFreeUnderParent,
+  checkProjectParent,
+  lockProjectTree,
+  setProjectParentIn,
+} from "./project-parent.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 type ProjectStatus = "active" | "archived" | "completed";
@@ -74,12 +87,18 @@ export interface CreateProjectGovernedInput {
   /**
    * An EXPLICITLY chosen home (the setup page's "parts of the job"). Wins
    * over `workspaceId`, must be live and writable by the caller (checked
-   * before the gate, same helper as `projects.update`), and is stamped as a
-   * `uses` domain once the project exists.
+   * before the gate, same helper as `projects.update`). The effective home
+   * (this, else `workspaceId`) is stamped as a `uses` domain once the project
+   * exists.
    */
   homeWorkspaceId?: string;
   /** The spaces the project uses — each linked through the governed door. */
   usedWorkspaceIds?: string[];
+  /**
+   * The project this one sits inside (`project-parent.ts`). Checked before
+   * anything is written; linked in the project's own insert transaction.
+   */
+  parentProjectId?: string;
   /** Identity-palette slot 1–12 (`isProjectColorSlot`). */
   colorSlot?: number | null;
   /** One emoji or `glyph:<lucide-name>` (`isProjectIcon`). */
@@ -224,6 +243,14 @@ export async function createProjectGoverned(
     }
   }
 
+  // The parent: visible, not too deep, and the name not already taken by a
+  // project elsewhere (a same-name create REUSES that one).
+  const parentProjectId = input.parentProjectId;
+  if (parentProjectId) {
+    const parent = await checkProjectParent({ parentProjectId, userId });
+    await assertNameFreeUnderParent({ name, parent, userId });
+  }
+
   // 1. Subject — before anything is created.
   if (input.subjectEntityId) {
     const visible = await isSubjectEntityVisible(
@@ -241,6 +268,7 @@ export async function createProjectGoverned(
 
   // 2. Agent guardrails (P1) + the one duplicate door (B2).
   let duplicateCheck: DuplicateCheck | undefined;
+  let evidence: PlanProjectEvidence | undefined;
   if (isAgent) {
     const answer = await findDuplicateCandidates(db, {
       subject: "project",
@@ -263,17 +291,26 @@ export async function createProjectGoverned(
       .filter((c) => c.ref === "record")
       .map((c) => ({ id: c.id, name: c.title ?? "", score: 1 }));
 
-    // Gravity: a project is a commitment. Require ≥5 caller-visible entities.
-    const evidence = input.evidenceEntityIds ?? [];
-    const visibleCount = await countVisibleEntities(db, userId, evidence);
+    // Gravity: a project is a commitment. Below the pod's evidence count it
+    // is MARKED for the reviewer and filed for review, never refused (the
+    // same verdict a plan's `create_project` step carries).
+    const provided = input.evidenceEntityIds ?? [];
+    const visibleCount = await countVisibleEntities(db, userId, provided);
+    const minimum = await readPodNumberSetting(
+      db,
+      "governance.project_evidence_min"
+    );
     const gravity = assessEvidenceGravity({
-      providedCount: evidence.length,
+      providedCount: provided.length,
       visibleCount,
       near,
+      minimum,
     });
-    if (!gravity.ok) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: gravity.message });
-    }
+    evidence = {
+      counted: visibleCount,
+      minimum,
+      belowAgentFloor: !gravity.ok,
+    };
 
     // A near name (or the same project still waiting for review) no longer
     // refuses (B2a): the create is FILED for review, with "looks like X".
@@ -292,6 +329,7 @@ export async function createProjectGoverned(
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.source ? { source: input.source } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+    ...(evidence?.belowAgentFloor ? { forcePropose: true } : {}),
     ...(duplicateCheck
       ? {
           duplicateCheck,
@@ -317,9 +355,11 @@ export async function createProjectGoverned(
       ...(input.icon !== undefined ? { icon: input.icon } : {}),
       ...(homeWorkspaceId !== undefined ? { homeWorkspaceId } : {}),
       ...(usedWorkspaceIds.length > 0 ? { usedWorkspaceIds } : {}),
+      ...(parentProjectId ? { parentProjectId } : {}),
       ...(isAgent && input.evidenceEntityIds
         ? { evidenceEntityIds: input.evidenceEntityIds }
         : {}),
+      ...(evidence ? { evidence } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -355,10 +395,17 @@ export async function createProjectGoverned(
     icon: input.icon,
     evidenceEntityIds: input.evidenceEntityIds,
     subjectEntityId: input.subjectEntityId,
+    parentProjectId,
+    sessionId: input.sessionId,
   });
   // A deduped create is somebody's EXISTING project: never re-home it or add
   // spaces to it from this payload (same rule as the subject bind).
   if (written.status === "deduped") {
+    // The same name may have been taken since the check above.
+    if (parentProjectId) {
+      const parent = await checkProjectParent({ parentProjectId, userId });
+      await assertNameFreeUnderParent({ name, parent, userId });
+    }
     return {
       status: "deduped",
       existing: true,
@@ -368,11 +415,13 @@ export async function createProjectGoverned(
     };
   }
 
-  // 5. The place's parts.
-  if (homeWorkspaceId) {
+  // 5. The place's parts. The home is a pillar whichever way it was named
+  // (explicit `homeWorkspaceId` or the caller's `workspaceId`): stamped from
+  // the EFFECTIVE home, the one the row was written with (ticket d6636ed2).
+  if (workspaceId) {
     await stampProjectHomeUse(db, {
       projectId: written.projectId,
-      homeWorkspaceId,
+      homeWorkspaceId: workspaceId,
       userId,
     });
   }
@@ -424,6 +473,9 @@ export interface WriteGovernedProjectInput {
   icon?: string | null;
   evidenceEntityIds?: string[];
   subjectEntityId?: string;
+  /** Checked by the caller (`checkProjectParent`); re-judged in the write. */
+  parentProjectId?: string;
+  sessionId?: string | null;
 }
 
 /**
@@ -448,32 +500,69 @@ export async function writeGovernedProject(
     }
 > {
   const { userId, workspaceId } = input;
-  const repo = new ProjectRepository(db, new EventRepository(sql));
-  const row = await repo.create(
-    {
-      name: input.name,
-      description: input.description,
-      status: input.status,
-      phase: input.phase ?? null,
-      targetDate: input.targetDate ?? null,
-      colorSlot: input.colorSlot ?? null,
-      icon: input.icon ?? null,
-      settings: input.settings,
-      metadata: input.metadata,
+  // The row and its fact commit together (durable events W-d2). The fact's id
+  // and time are shared by the repository's echo and the owed fact: the
+  // delivery adopts the echo as the ONE events row of that type.
+  const fact = { id: randomUUID(), at: new Date() };
+  const echoes = holdEchoes(new EventRepository(sql));
+  const { row, owed, parentMove } = await db.transaction(async (tx) => {
+    if (input.parentProjectId) await lockProjectTree(tx);
+    const created = await new ProjectRepository(tx, echoes.repo).create(
+      {
+        name: input.name,
+        description: input.description,
+        status: input.status,
+        phase: input.phase ?? null,
+        targetDate: input.targetDate ?? null,
+        colorSlot: input.colorSlot ?? null,
+        icon: input.icon ?? null,
+        settings: input.settings,
+        metadata: input.metadata,
+        userId,
+        workspaceId,
+        provenance: buildProjectProvenance({
+          door: input.door,
+          agentUserId: input.agentUserId,
+          evidenceEntityIds: input.evidenceEntityIds,
+        }),
+      },
       userId,
-      workspaceId,
-      provenance: buildProjectProvenance({
-        door: input.door,
-        agentUserId: input.agentUserId,
-        evidenceEntityIds: input.evidenceEntityIds,
-      }),
-    },
-    userId
-  );
+      fact
+    );
+    // Idempotent reuse (exact-name match inside the repo) owes nothing.
+    if (created.deduped) {
+      return { row: created, owed: null, parentMove: undefined };
+    }
+    // Born in its place, or not at all.
+    const parentMove = input.parentProjectId
+      ? await setProjectParentIn(tx, {
+          projectId: created.id,
+          parentProjectId: input.parentProjectId,
+          userId,
+          attribution: {
+            agentUserId: input.agentUserId,
+            sessionId: input.sessionId,
+          },
+        })
+      : undefined;
+    const owedFact = await oweEvent(tx, {
+      id: fact.id,
+      at: fact.at,
+      subjectType: "project",
+      action: "create",
+      subjectId: created.id,
+      userId,
+      workspaceId: workspaceId ?? null,
+      data: {},
+      delivery: "full",
+    });
+    return { row: created, owed: owedFact, parentMove };
+  });
+  await echoes.flush();
 
   // Idempotent reuse (exact-name match inside the repo) emits no create
   // side effects.
-  if (row.deduped) {
+  if (row.deduped || !owed) {
     return { status: "deduped", projectId: row.id, row };
   }
 
@@ -495,6 +584,8 @@ export async function writeGovernedProject(
     subjectBound = bound.ok;
   }
 
+  await parentMove?.afterCommit();
+
   auditLog({
     subjectType: "project",
     action: "create",
@@ -504,13 +595,7 @@ export async function writeGovernedProject(
     workspaceId: workspaceId ?? undefined,
   });
 
-  emitSideEffects({
-    subjectType: "project",
-    action: "create",
-    subjectId: row.id,
-    userId,
-    workspaceId: workspaceId ?? undefined,
-  });
+  await dispatchOwed(owed);
 
   return {
     status: "created",

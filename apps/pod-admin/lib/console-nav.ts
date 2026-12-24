@@ -27,8 +27,10 @@ export type NavIconName =
   | "Activity"
   | "Workflow"
   | "Building2"
+  | "FolderKanban"
   | "Shapes"
   | "Database"
+  | "ChartPie"
   | "Bot"
   | "Grid3x3"
   | "ListChecks"
@@ -46,7 +48,16 @@ export type NavIconName =
   | "RefreshCw"
   | "ScrollText"
   | "Bug"
-  | "SlidersHorizontal";
+  | "SlidersHorizontal"
+  | "LockKeyhole"
+  | "LayoutDashboard"
+  | "Layers"
+  | "Cog"
+  | "BookOpen"
+  | "FileText"
+  | "Presentation"
+  | "GraduationCap"
+  | "VenetianMask";
 
 /**
  * A URL that used to be this page. Emitted as a temporary (307) redirect: 308s
@@ -74,7 +85,12 @@ export interface NavItem {
    * the tripwire, so a registry rename cannot silently fork the nav's word.
    */
   kind?: string;
-  /** Who sees it: members get Home, Requests, History and Settings; the rest is admin. */
+  /**
+   * Who sees it: a `member` page opens for any signed-in pod user, its reads
+   * floored on them (route-policy `MEMBER_CONSOLE_PATHS` says how, page by
+   * page); the rest is admin. A `member` item's page must be a member
+   * console path, pinned by the console-nav tripwire.
+   */
   audience: NavAudience;
   /**
    * A page folded into another item's page: reached from it, never listed in
@@ -82,349 +98,517 @@ export interface NavItem {
    * (`navHref`) and its page stay.
    */
   within?: string;
+  /**
+   * Its list reads `?space=<id>` as a filter (the Space chip of Documents,
+   * Pages and Building blocks; the Entities and Processes lists): a space's
+   * own sidebar opens it filtered to that space (`scope-nav/scope.ts`). A
+   * page without it (Views keeps its own Space chip, unread from the
+   * address) opens unfiltered there, the space's sidebar kept.
+   */
+  spaceFilter?: true;
 }
 
-export interface NavGroup {
-  id: string;
-  /** null = the ungrouped head of the list (Home, Review). */
-  label: string | null;
-  items: readonly NavItem[];
-}
+export const NAV_PAGES = [
+  {
+    id: "home",
+    href: "/home",
+    label: "Home",
+    icon: "House",
+    legacy: [{ source: "/overview" }],
+    audience: "member",
+  },
+  {
+    id: "review",
+    href: "/review",
+    // The client's word (audit 110dd4ab G1): a request, "Demande".
+    label: "Requests",
+    kind: "proposal",
+    icon: "Inbox",
+    legacy: [
+      { source: "/audit", query: { key: "section", value: "queue" } },
+      { source: "/audit", query: { key: "section", value: "proposals" } },
+    ],
+    audience: "member",
+  },
+  {
+    // What was decided, with its receipt and Undo (audit 110dd4ab G2: "what
+    // happened" grows from Review › History; `/audit` stays the
+    // operator's database log).
+    id: "history",
+    href: "/history",
+    label: "History",
+    icon: "History",
+    // The past, one step behind the present (decision 8ec6b558): reached
+    // from Requests, lit up as Requests, never a row of its own.
+    within: "review",
+    audience: "member",
+  },
+  {
+    // How the person reviews (founder B-3/B-4): grouping, each package's
+    // layout, and the "always allow" rules they set for an agent.
+    id: "settings",
+    href: "/settings/review",
+    label: "Settings",
+    icon: "SlidersHorizontal",
+    audience: "member",
+  },
+  {
+    // A process is a playbook seen whole: its steps, needs, automations
+    // and who may run it (plan 0adf8352 W4, founder D1: "Process"
+    // replaces "Template"). Its runs are worked on the desktop (D4).
+    id: "processes",
+    href: "/processes",
+    label: "Processes",
+    icon: "Workflow",
+    kind: "playbook",
+    legacy: [
+      { source: "/templates" },
+      { source: "/templates/:id", destination: "/processes/:id" },
+    ],
+    // Read-only for a member: the processes they may see (Lane M audit,
+    // route-policy MEMBER_CONSOLE_PATHS); `/processes/<id>` stays admin.
+    audience: "member",
+    spaceFilter: true,
+  },
+  {
+    // The one list of every automation (a process lists its own), listed
+    // under Engine (decision 8ec6b558; it was folded into Processes). It
+    // lived at `/rules` until "Rule" took its own meaning (founder, 19
+    // Nov 2026, document b387ca45 §9): an old link keeps landing here.
+    id: "automations",
+    href: "/automations",
+    label: "Automations",
+    icon: "Zap",
+    kind: "automation",
+    legacy: [
+      { source: "/rules/:id", destination: "/automations/:id" },
+      {
+        source: "/rules",
+        query: { key: "filter", value: "(?<filter>.+)" },
+      },
+      {
+        source: "/rules",
+        query: { key: "process", value: "(?<process>.+)" },
+      },
+    ],
+    // Read-only for a member: the automations they may see (Lane M audit);
+    // `/automations/<id>` stays admin.
+    audience: "member",
+  },
+  {
+    // Skills: the INSTRUCTION skills, know-how an agent loads when the work
+    // calls for it (founder, 10–11 Dec 2026: they move out of Tools, which
+    // keeps capabilities and code). Each opens its page here,
+    // `/knowhow/skills/<id>`. The `instruction_skill` kind's plural (the
+    // registry's `skill` is the umbrella "Tool").
+    id: "skills",
+    href: "/knowhow/skills",
+    label: "Skills",
+    kind: "instruction_skill",
+    // The registry's mark for a skill (`kindIcon("skill")`), as its rows draw.
+    icon: "GraduationCap",
+    legacy: [
+      // Tools' old Instructions filter: those tools live here now.
+      { source: "/tools", query: { key: "type", value: "instructions" } },
+    ],
+    // Read-only for a member: the reads Tools makes (route-policy
+    // MEMBER_CONSOLE_PATHS); a member's row opens `/open/skill/<id>`.
+    audience: "member",
+  },
+  {
+    // Rules: the guidelines (always / never) pushed into every piece of
+    // work in their scope; the agent cannot skip one (founder, 19 Nov
+    // 2026, document b387ca45 §9). Listed under Know-how (founder, 10–11
+    // Dec 2026), beside the instruction skills. At `/knowhow/rules`, not
+    // `/rules`: `/rules/<id>` still answers Automations' old links (its
+    // `legacy` above), so a rule's own page could not live there.
+    id: "rules",
+    href: "/knowhow/rules",
+    label: "Rules",
+    icon: "ListChecks",
+    kind: "rule",
+    // The bare `/rules` was this page until 11 Dec 2026. Automations'
+    // narrower `/rules?filter=` and `?process=` rules are emitted first. A
+    // rule's old focused link (`/rules?focus=<id>`) lands on that rule's
+    // row here, its focus named in the destination (never left to chance).
+    legacy: [
+      {
+        source: "/rules",
+        query: { key: "focus", value: "(?<focus>[A-Za-z0-9_-]{1,64})" },
+        destination: "/knowhow/rules?focus=:focus",
+      },
+      { source: "/rules" },
+    ],
+    // Read-only for a member: the rules that apply to their work (decision
+    // 8ec6b558; its reads are floored, route-policy MEMBER_CONSOLE_PATHS).
+    audience: "member",
+  },
+  {
+    // Personalities: ways of working any agent can take on (founder, 10
+    // Dec 2026): instructions, skills, rules, what it reads first, the
+    // tools it prefers. It never changes access. Today's `personalities`
+    // table; each opens `/knowhow/personalities/<slug>`.
+    id: "personalities",
+    href: "/knowhow/personalities",
+    label: "Personalities",
+    kind: "personality",
+    icon: "VenetianMask",
+    audience: "admin",
+  },
+  {
+    id: "spaces",
+    href: "/workspaces",
+    label: "Spaces",
+    icon: "Building2",
+    kind: "workspace",
+    // A member's grid of the spaces they may see (`workspaces.overview`,
+    // Lane M audit); `/workspaces/<id>` stays admin.
+    audience: "member",
+  },
+  {
+    // Every project as a grid card (decision 8ec6b558); a card opens the
+    // project's own page, `/projects/[id]`, which lights this item up.
+    id: "projects",
+    href: "/projects",
+    label: "Projects",
+    icon: "FolderKanban",
+    kind: "project",
+    // A member's grid of the projects they may see (`projects.cards`, Lane
+    // M audit); their card opens `/open/project/<id>`.
+    audience: "member",
+  },
+  {
+    id: "kinds",
+    href: "/kinds",
+    label: "Kinds",
+    icon: "Shapes",
+    audience: "admin",
+  },
+  {
+    // Every view of the pod: tables, boards, calendars, whiteboards
+    // (founder, 19-20 Dec 2026: the sidebar says what the backend holds; the
+    // old Display page is gone, this and Building blocks are its parts).
+    id: "views",
+    href: "/views",
+    label: "Views",
+    icon: "LayoutDashboard",
+    audience: "admin",
+  },
+  {
+    // The cells and the renderers that draw the pod's content. Its Space
+    // chip (Cells) reads `?space=`; Renderers is the pod's.
+    id: "buildingBlocks",
+    href: "/building-blocks",
+    label: "Building blocks",
+    icon: "Grid3x3",
+    audience: "admin",
+    spaceFilter: true,
+  },
+  {
+    id: "entities",
+    href: "/entities",
+    label: "Entities",
+    icon: "Database",
+    kind: "entity",
+    audience: "admin",
+    spaceFilter: true,
+  },
+  {
+    // Every document the person can read, in one list (founder, 17 Dec
+    // 2026, plan v4: documents are a first-class part of the pod, under
+    // Data). A member's too (founder, 17 Dec 2026, plan v4 D5): its reads
+    // are the person's own floor (route-policy MEMBER_CONSOLE_PATHS says
+    // how).
+    id: "documents",
+    href: "/documents",
+    label: "Documents",
+    icon: "FileText",
+    kind: "document",
+    audience: "member",
+    spaceFilter: true,
+  },
+  {
+    // The HTML pages of the pod: slides, reports, any web page (documents of
+    // type html). The same collection as Documents with an html preset, so a
+    // member opens it too: its reads are the person's own floor
+    // (route-policy MEMBER_CONSOLE_PATHS says how).
+    id: "pages",
+    href: "/pages",
+    label: "Pages",
+    icon: "Presentation",
+    audience: "member",
+    spaceFilter: true,
+  },
+  {
+    // Permissions, roles first (founder, 10–11 Dec 2026, variant A): each
+    // role with what it allows and who holds it, then the exceptions; the
+    // grid is one click down. The Permissions section lands here.
+    id: "permissions",
+    href: "/permissions",
+    label: "Permissions",
+    icon: "LockKeyhole",
+    audience: "admin",
+  },
+  {
+    // Roles: the built-in ones (the pod's presets), the custom ones, and
+    // people's roles read-only (a separate system). A role's page is
+    // `/permissions/roles/<id>`, lit up as this row.
+    id: "permRoles",
+    href: "/permissions/roles",
+    label: "Roles",
+    icon: "ShieldCheck",
+    audience: "admin",
+  },
+  {
+    // Who can do what (Access P4, design 8a6437cb §4A): every holder ×
+    // every area, and "who can … ?"; its cells open each holder's Change.
+    // One click down from Permissions' home (its header), never a row.
+    id: "whoCan",
+    href: "/access",
+    label: "Who can do what",
+    icon: "LockKeyhole",
+    within: "permissions",
+    audience: "admin",
+  },
+  {
+    id: "agents",
+    href: "/agents",
+    label: "Agents",
+    icon: "Bot",
+    kind: "agent",
+    audience: "admin",
+  },
+  {
+    // Exceptions (founder, 10–11 Dec 2026): today's Approvals (decision
+    // b387ca45 D5: who × what × where → runs on its own / asks first /
+    // never, every row with where it came from and a way to take it back;
+    // the agent × work matrix is its By work view), listed under
+    // Permissions. Its word is the shell catalog's, not the
+    // `governance_rule` kind's plural ("Approvals"), until the registry
+    // takes the new word.
+    id: "approvals",
+    href: "/approvals",
+    label: "Exceptions",
+    icon: "Grid3x3",
+    legacy: [
+      { source: "/governance/agents", destination: "/approvals?view=work" },
+      // `/governance` itself leads to Permissions (its section's `legacy`).
+    ],
+    audience: "admin",
+  },
+  {
+    // Exceptions' two tuning pages (D5: moved from the desktop's Settings
+    // › Approvals), its Limits and Calibration tabs, never listed in the nav.
+    id: "writeLimits",
+    href: "/approvals/limits",
+    label: "Limits",
+    icon: "Gauge",
+    within: "approvals",
+    audience: "admin",
+  },
+  {
+    id: "calibration",
+    href: "/approvals/calibration",
+    label: "To review",
+    icon: "Activity",
+    within: "approvals",
+    audience: "admin",
+  },
+  {
+    // Devices (decision 78fc3fa1): the product word over every thing the
+    // pod reaches, a computer being one kind. The id stays `computers`
+    // (aliases, not a code rename: client links name the page by id).
+    // No `kind` until the registry has the `device` noun (backend#1342);
+    // `machine` still says "Computers".
+    id: "computers",
+    href: "/devices",
+    label: "Devices",
+    icon: "Laptop",
+    legacy: [
+      { source: "/computers" },
+      { source: "/computers/:id", destination: "/devices/:id" },
+      // A member's own list (outside the nav) moved with it, and this
+      // table is the console's one source of redirects.
+      { source: "/my-computers", destination: "/my-devices" },
+      { source: "/my-computers/:id", destination: "/my-devices/:id" },
+    ],
+    audience: "admin",
+  },
+  {
+    id: "apps",
+    // Every way an app connects (key, sign in with your pod, Claude/MCP).
+    // `/apps/*` stays the member's self-service app page.
+    href: "/applications",
+    label: "Connected apps",
+    icon: "AppWindow",
+    kind: "application",
+    legacy: [{ source: "/origins" }],
+    audience: "admin",
+  },
+  {
+    id: "keys",
+    href: "/keys",
+    label: "Keys",
+    icon: "KeyRound",
+    legacy: [
+      {
+        source: "/trust-keys",
+        query: { key: "section", value: "api-keys" },
+      },
+    ],
+    audience: "admin",
+  },
+  {
+    id: "members",
+    href: "/members",
+    // "People", the Team group's first row (founder, 10–11 Dec 2026); the
+    // client's word "Équipe" names the group in French (the shell's copy.ts).
+    label: "People",
+    icon: "Users",
+    // `/people` (an old address of this page) leads here again: its
+    // section's `legacy`.
+    // Read-only for a member: the people of their own spaces (Lane M
+    // audit); the admin sections and acts are not drawn for them.
+    audience: "member",
+  },
+  {
+    id: "sources",
+    href: "/sources",
+    label: "Sources",
+    icon: "Plug",
+    kind: "source",
+    legacy: [{ source: "/connectors" }],
+    // A member sees their OWN sources (`connectors.sources` `mine`); the
+    // pod-wide lens and "where the pod may call" stay the admin's.
+    audience: "member",
+  },
+  {
+    // AI providers (founder, 10–11 Dec 2026): the models the pod may call
+    // and the service that answers. The route and the id stay
+    // `intelligence` (the pod links its tabs: `SYNAP_AI_CONSOLE_PATH`).
+    id: "intelligence",
+    href: "/intelligence",
+    label: "AI providers",
+    icon: "Sparkles",
+    audience: "admin",
+  },
+  {
+    // What is ON the pod, in one list: capabilities (their actions on
+    // their own page), instructions and code. "Tools" is the user word for
+    // capabilities and skills (concepts.md, founder D2). Marketplace is
+    // what can be installed. Its own section of Your pod (founder, 10–11
+    // Dec 2026).
+    id: "tools",
+    href: "/tools",
+    label: "Tools",
+    icon: "Boxes",
+    kind: "capability",
+    legacy: [
+      {
+        source: "/marketplace",
+        query: { key: "tab", value: "installed" },
+        destination: "/tools?type=capabilities",
+      },
+      {
+        source: "/marketplace",
+        query: { key: "tab", value: "tools" },
+        destination: "/tools?type=capabilities",
+      },
+    ],
+    // Read-only for a member: what is on the pod that they can see (decision
+    // 8ec6b558; its reads are floored, route-policy MEMBER_CONSOLE_PATHS).
+    audience: "member",
+  },
+  {
+    id: "marketplace",
+    href: "/marketplace",
+    label: "Marketplace",
+    icon: "Store",
+    // The Catalog for a member, where an install is a request (Lane M
+    // audit); Updates and Sources stay admin views.
+    audience: "member",
+  },
+  {
+    // ONE pod's health (pod health W3): its work and reactions (the
+    // bundle's `health-section` cell), "Analyze with AI", and its machine
+    // as one section, against its alert thresholds with the safe actions
+    // that free room (plan P3, G10, Q1). Home's "resources" row opens here.
+    id: "health",
+    href: "/health",
+    label: "Pod health",
+    icon: "Gauge",
+    audience: "admin",
+  },
+  {
+    id: "security",
+    href: "/security",
+    label: "Pod security",
+    icon: "ShieldCheck",
+    legacy: [
+      {
+        source: "/trust-keys",
+        query: { key: "section", value: "secrets" },
+        destination: "/security?section=secrets",
+      },
+      { source: "/trust-keys" },
+    ],
+    audience: "admin",
+  },
+  {
+    // Where the pod's disk is heading (the bundle's forecast cell) and what
+    // frees room on it (ui-design 2b7e9075). Health's disk readings door here.
+    id: "storage",
+    // Not `/storage`: a pod's edge answers `/storage` itself (the MinIO
+    // console's old path, closed with a 404 at the edge: issue 91670ff7), so
+    // a console page there is never reached (7 Dec 2026).
+    href: "/disk",
+    label: "Storage",
+    icon: "ChartPie",
+    audience: "admin",
+  },
+  {
+    id: "backups",
+    href: "/backups",
+    label: "Backups",
+    icon: "HardDrive",
+    audience: "admin",
+  },
+  {
+    // The pod's own software. "Pod updates", because a template's
+    // updates live in Marketplace › Updates (founder D1, 2026-10-30).
+    id: "updates",
+    href: "/updates",
+    label: "Pod updates",
+    icon: "RefreshCw",
+    audience: "admin",
+  },
+  {
+    id: "audit",
+    href: "/audit",
+    label: "Audit log",
+    icon: "ScrollText",
+    audience: "admin",
+  },
+  {
+    // The exact cause of each 5xx (`server_faults`); a 5xx body links
+    // here (`causeUrl`, @synap/api services/server-faults/record.ts `faultCauseUrl`).
+    id: "errors",
+    href: "/errors",
+    label: "Server errors",
+    icon: "Bug",
+    audience: "admin",
+  },
+] as const satisfies readonly NavItem[];
 
-export const CONSOLE_NAV = [
-  {
-    id: "main",
-    label: null,
-    items: [
-      {
-        id: "home",
-        href: "/home",
-        label: "Home",
-        icon: "House",
-        legacy: [{ source: "/overview" }],
-        audience: "member",
-      },
-      {
-        id: "review",
-        href: "/review",
-        // The client's word (audit 110dd4ab G1): a request, "Demande".
-        label: "Requests",
-        kind: "proposal",
-        icon: "Inbox",
-        legacy: [
-          { source: "/audit", query: { key: "section", value: "queue" } },
-          { source: "/audit", query: { key: "section", value: "proposals" } },
-        ],
-        audience: "member",
-      },
-      {
-        // What was decided, with its receipt and Undo (audit 110dd4ab G2: "what
-        // happened" grows from Review › History; `/audit` stays the
-        // operator's database log).
-        id: "history",
-        href: "/history",
-        label: "History",
-        icon: "History",
-        audience: "member",
-      },
-      {
-        // How the person reviews (founder B-3/B-4): grouping, each package's
-        // layout, and the "always allow" rules they set for an agent.
-        id: "settings",
-        href: "/settings/review",
-        label: "Settings",
-        icon: "SlidersHorizontal",
-        audience: "member",
-      },
-    ],
-  },
-  {
-    id: "operate",
-    label: "Operate",
-    // Jobs (`/sessions`) and Runs (`/runs`) left the console (founder, 16 Nov
-    // 2026: no work status in pod admin): `WORK_MOVED_TO_APP` redirects them.
-    items: [
-      {
-        // A process is a playbook seen whole: its steps, needs, automations
-        // and who may run it (plan 0adf8352 W4, founder D1: "Process"
-        // replaces "Template"). Its runs are worked on the desktop (D4).
-        id: "processes",
-        href: "/processes",
-        label: "Processes",
-        icon: "Workflow",
-        kind: "playbook",
-        legacy: [
-          { source: "/templates" },
-          { source: "/templates/:id", destination: "/processes/:id" },
-        ],
-        audience: "admin",
-      },
-      {
-        // Folded into Processes: a process lists its own automations, and
-        // this page is the one list of every automation (Processes links
-        // here for the ones outside a process). Not in the nav itself. It
-        // lived at `/rules` until "Rule" took its own meaning (founder, 19
-        // Nov 2026, document b387ca45 §9): an old link keeps landing here.
-        id: "automations",
-        href: "/automations",
-        label: "Automations",
-        icon: "Zap",
-        kind: "automation",
-        within: "processes",
-        legacy: [
-          { source: "/rules/:id", destination: "/automations/:id" },
-          {
-            source: "/rules",
-            query: { key: "filter", value: "(?<filter>.+)" },
-          },
-          {
-            source: "/rules",
-            query: { key: "process", value: "(?<process>.+)" },
-          },
-        ],
-        audience: "admin",
-      },
-      {
-        // Rules: the guidelines (always / never) pushed into every piece of
-        // work in their scope; the agent cannot skip one (founder, 19 Nov
-        // 2026, document b387ca45 §9). A skill is pulled when needed, so it
-        // stays under Tools.
-        id: "rules",
-        href: "/rules",
-        label: "Rules",
-        icon: "ListChecks",
-        kind: "rule",
-        audience: "admin",
-      },
-    ],
-  },
-  {
-    id: "data",
-    label: "Data",
-    items: [
-      {
-        id: "spaces",
-        href: "/workspaces",
-        label: "Spaces",
-        icon: "Building2",
-        kind: "workspace",
-        audience: "admin",
-      },
-      {
-        id: "kinds",
-        href: "/kinds",
-        label: "Kinds",
-        icon: "Shapes",
-        audience: "admin",
-      },
-      {
-        id: "entities",
-        href: "/entities",
-        label: "Entities",
-        icon: "Database",
-        kind: "entity",
-        audience: "admin",
-      },
-    ],
-  },
-  {
-    id: "access",
-    label: "Access",
-    items: [
-      {
-        id: "agents",
-        href: "/agents",
-        label: "Agents",
-        icon: "Bot",
-        kind: "agent",
-        audience: "admin",
-      },
-      {
-        // Approvals (decision b387ca45 D5): who × what × where → runs on its
-        // own / asks first / never, every row with where it came from and a
-        // way to take it back; the agent × work matrix is its Grid view.
-        id: "approvals",
-        href: "/approvals",
-        label: "Approvals",
-        icon: "Grid3x3",
-        kind: "governance_rule",
-        legacy: [
-          { source: "/governance/agents", destination: "/approvals?view=grid" },
-          { source: "/governance" },
-        ],
-        audience: "admin",
-      },
-      {
-        id: "computers",
-        href: "/computers",
-        label: "Computers",
-        icon: "Laptop",
-        kind: "machine",
-        audience: "admin",
-      },
-      {
-        id: "apps",
-        // Every way an app connects (key, sign in with your pod, Claude/MCP).
-        // `/apps/*` stays the member's self-service app page.
-        href: "/applications",
-        label: "Connected apps",
-        icon: "AppWindow",
-        kind: "application",
-        legacy: [{ source: "/origins" }],
-        audience: "admin",
-      },
-      {
-        id: "keys",
-        href: "/keys",
-        label: "Keys",
-        icon: "KeyRound",
-        legacy: [
-          {
-            source: "/trust-keys",
-            query: { key: "section", value: "api-keys" },
-          },
-        ],
-        audience: "admin",
-      },
-      {
-        id: "members",
-        href: "/members",
-        // French says the client's word, "Équipe" (the shell's copy.ts).
-        label: "Members",
-        icon: "Users",
-        legacy: [{ source: "/people" }],
-        audience: "admin",
-      },
-    ],
-  },
-  {
-    id: "extend",
-    label: "Extend",
-    items: [
-      {
-        id: "sources",
-        href: "/sources",
-        label: "Sources",
-        icon: "Plug",
-        kind: "source",
-        legacy: [{ source: "/connectors" }],
-        audience: "admin",
-      },
-      {
-        id: "intelligence",
-        href: "/intelligence",
-        label: "Intelligence",
-        icon: "Sparkles",
-        audience: "admin",
-      },
-      {
-        // What is ON the pod, in one list: capabilities (their actions on
-        // their own page), instructions and code. "Tools" is the user word for
-        // capabilities and skills (concepts.md, founder D2). Marketplace is
-        // what can be installed.
-        id: "tools",
-        href: "/tools",
-        label: "Tools",
-        icon: "Boxes",
-        kind: "capability",
-        legacy: [
-          {
-            source: "/marketplace",
-            query: { key: "tab", value: "installed" },
-            destination: "/tools?type=capabilities",
-          },
-          {
-            source: "/marketplace",
-            query: { key: "tab", value: "tools" },
-            destination: "/tools?type=capabilities",
-          },
-        ],
-        audience: "admin",
-      },
-      {
-        id: "marketplace",
-        href: "/marketplace",
-        label: "Marketplace",
-        icon: "Store",
-        audience: "admin",
-      },
-    ],
-  },
-  {
-    id: "pod",
-    label: "Pod",
-    items: [
-      {
-        // The pod's machine: memory, disks, database connections against
-        // their alert thresholds, and the safe actions that free room
-        // (plan P3, G10). Home's "resources" row opens here.
-        id: "health",
-        href: "/health",
-        label: "Pod health",
-        icon: "Gauge",
-        audience: "admin",
-      },
-      {
-        id: "security",
-        href: "/security",
-        label: "Pod security",
-        icon: "ShieldCheck",
-        legacy: [
-          {
-            source: "/trust-keys",
-            query: { key: "section", value: "secrets" },
-            destination: "/security?section=secrets",
-          },
-          { source: "/trust-keys" },
-        ],
-        audience: "admin",
-      },
-      {
-        id: "backups",
-        href: "/backups",
-        label: "Backups",
-        icon: "HardDrive",
-        audience: "admin",
-      },
-      {
-        // The pod's own software. "Pod updates", because a template's
-        // updates live in Marketplace › Updates (founder D1, 2026-10-30).
-        id: "updates",
-        href: "/updates",
-        label: "Pod updates",
-        icon: "RefreshCw",
-        audience: "admin",
-      },
-      {
-        id: "audit",
-        href: "/audit",
-        label: "Audit log",
-        icon: "ScrollText",
-        audience: "admin",
-      },
-      {
-        // The exact cause of each 5xx (`server_faults`); a 5xx body links
-        // here (`causeUrl`, @synap/api services/server-faults/record.ts `faultCauseUrl`).
-        id: "errors",
-        href: "/errors",
-        label: "Server errors",
-        icon: "Bug",
-        audience: "admin",
-      },
-    ],
-  },
-] as const satisfies readonly NavGroup[];
+export type NavId = (typeof NAV_PAGES)[number]["id"];
 
-export type NavId = (typeof CONSOLE_NAV)[number]["items"][number]["id"];
-
-export const NAV_ITEMS: readonly NavItem[] = CONSOLE_NAV.flatMap(
-  (g): readonly NavItem[] => g.items
-);
+/** Every page the console names, in table order. */
+export const NAV_ITEMS: readonly NavItem[] = NAV_PAGES;
 
 const BY_ID = new Map(NAV_ITEMS.map((item) => [item.id, item]));
 
 export function navItem(id: NavId): NavItem {
-  // Every `NavId` is a literal from `CONSOLE_NAV`, so the lookup cannot miss.
+  // Every `NavId` is a literal from `NAV_PAGES`, so the lookup cannot miss.
   return BY_ID.get(id) as NavItem;
 }
 
@@ -450,12 +634,37 @@ export function navHref(
 }
 
 /**
+ * Where a row of a member list opens its object (Lane M): an admin gets the
+ * console's own page (`adminHref`: `/workspaces/<id>`, `/processes/<id>`…,
+ * pod admin pages), a member the signed-in `/open/<kind>/<id>` host, which
+ * re-checks the object against them (a space opens on its map, a project on
+ * its Home, a playbook, an automation, a skill or a rule on their pages).
+ * One door, so a member list never links a member to a page that bounces
+ * them.
+ */
+export function objectHrefFor(
+  role: NavAudience,
+  adminHref: string,
+  kind: "workspace" | "project" | "playbook" | "automation" | "skill",
+  id: string
+): string {
+  return role === "admin"
+    ? adminHref
+    : `/open/${kind}/${encodeURIComponent(id)}`;
+}
+
+/**
  * One computer's page in the console — the ONE spelling of "open this
  * computer", for every surface that names one (Keys, Agents, search, the
- * Computers list).
+ * Devices list). Its id is the computer's user id.
  */
 export function computerHref(id: string): string {
   return `${navHref("computers")}/${encodeURIComponent(id)}`;
+}
+
+/** One of the viewer's OWN computers, on its page for its person (any role). */
+export function myComputerHref(id: string): string {
+  return `/my-devices/${encodeURIComponent(id)}`;
 }
 
 /**
@@ -467,6 +676,27 @@ export function computerHref(id: string): string {
  */
 export function agentHref(id: string): string {
   return `${navHref("agents")}/${encodeURIComponent(id)}`;
+}
+
+/**
+ * The AI providers page's tabs (`?section=`; Your AI is the default). The pod
+ * links the Your AI tab in its "Synap AI is not connected" refusal
+ * (@synap/api `SYNAP_AI_CONSOLE_PATH`): keep them equal.
+ */
+export type IntelligenceSection = "your-ai" | "models" | "service";
+
+export function intelligenceHref(section?: IntelligenceSection): string {
+  return navHref("intelligence", section ? { section } : undefined);
+}
+
+/** One AI provider's page, keyed by its `providerId`. */
+export function aiProviderHref(providerId: string): string {
+  return `${navHref("intelligence")}/providers/${encodeURIComponent(providerId)}`;
+}
+
+/** One registered AI service's page, keyed by its row id. */
+export function aiServiceHref(id: string): string {
+  return `${navHref("intelligence")}/services/${encodeURIComponent(id)}`;
 }
 
 /**
@@ -483,63 +713,404 @@ export function navVisibleTo(item: NavItem, role: NavAudience): boolean {
   return role === "admin" || item.audience === "member";
 }
 
+// ─── Sections (decision 8ec6b558) ────────────────────────────────────────────
+
 /**
- * The CLIENT SCOPE of the same table (audit a48761f2 PA-G-06): the six places a company's
- * founder and team use, in their order. A scope, not a fork: these are
- * {@link CONSOLE_NAV}'s own items, and every other page keeps its route (a
- * link to `/rules` still opens); only the navigation is scoped.
+ * The sidebar: groups of SECTIONS, each section a row that opens its page and
+ * whose arrow lists its pages (founder, 6 Dec 2026, decision 8ec6b558). The
+ * present comes first: Home and Requests head the list; History is a page of
+ * Requests (`within`), the Audit log the last page of Safety. The groups and
+ * their order are the founder's (10–11 Dec 2026, plan 3f986963 revision 4):
+ * Your pod, Team, Your network, Running the pod.
+ *
+ * A section either LANDS on a page of the table (`landing`: Spaces opens
+ * `/workspaces`) or has a page of its own (`/data`, the section's door to its
+ * pages). Its `pages` are table items, in order; an item that is a section's
+ * landing is not listed again under it.
+ *
+ * Who sees a row is decided twice (founder, 15 Dec 2026). The console the
+ * viewer is SHOWN picks the sections: the admin console has every one; the
+ * member console leaves out those marked `memberMenu: false`. What the
+ * viewer may OPEN (the route policy's gate, mirrored by each item's
+ * `audience` and pinned both ways by the console-nav tripwire) picks the
+ * pages: no dead doors. So a pod owner who keeps operations off (shown the
+ * member console, the admin gate kept) sees those sections whole; a plain
+ * member sees a section whose landing they may open, or one that sends them
+ * to their OWN self-service page (`memberHref`), with only the pages they
+ * may open, and a section with none of those is omitted. Opening a page to
+ * members is a decision about its server reads (route-policy
+ * `MEMBER_CONSOLE_PATHS`), never a nav edit.
  */
-export const CLIENT_NAV = [
-  "home",
-  "review",
-  "history",
-  "agents",
-  "members",
-  "settings",
-] as const satisfies readonly NavId[];
+export interface NavSection {
+  id: string;
+  /**
+   * English. A section with a `kind` says that kind's plural (the
+   * vocabulary's, like a kind-backed page); any other, the shell catalog's
+   * `nav.section.<id>` (both pinned by shell-copy.test).
+   */
+  label: string;
+  /** The vocabulary kind whose PLURAL noun this section's name is. */
+  kind?: string;
+  icon: NavIconName;
+  /** Where the row leads an admin: its own page, or its landing item's href. */
+  href: string;
+  /** The table item the row stands for: lit up and badged as that item. */
+  landing?: NavId;
+  /**
+   * A member's row, when its landing is an admin page: their own
+   * self-service page (signed-in tier in route-policy, reads floored to the
+   * caller), e.g. Devices → `/my-devices`.
+   */
+  memberHref?: string;
+  /**
+   * `false`: never a row of the MEMBER console, whoever is shown it and
+   * whatever they may open (founder, 15 Dec 2026, managed pods). The member
+   * console is Home, Requests, Your work, the full Your pod and Team groups,
+   * and Your network's Apps and Devices; Sources, AI providers and Running
+   * the pod (Marketplace included) belong to whoever runs the pod. Their
+   * pages stay open by link to whoever the route policy lets in.
+   */
+  memberMenu?: false;
+  pages: readonly NavId[];
+  /**
+   * A URL that used to be this section's own page, or the page of a section
+   * it replaced; a redirect to the section's `href` unless it says where.
+   */
+  legacy?: readonly LegacyRoute[];
+}
 
-/** The head group's id: the client scope, first in every view. */
-export const CLIENT_GROUP_ID = "client";
+export interface NavGroupDef {
+  id: string;
+  /** English, equal to `nav.group.<id>`; null = the head of the list. */
+  label: string | null;
+  sections: readonly NavSection[];
+}
 
-const CLIENT_IDS: ReadonlySet<string> = new Set(CLIENT_NAV);
+export const NAV_GROUPS = [
+  {
+    id: "now",
+    label: null,
+    sections: [
+      {
+        id: "home",
+        label: "Home",
+        icon: "House",
+        href: "/home",
+        landing: "home",
+        pages: [],
+      },
+      {
+        id: "review",
+        label: "Requests",
+        kind: "proposal",
+        icon: "Inbox",
+        href: "/review",
+        landing: "review",
+        pages: [],
+      },
+    ],
+  },
+  {
+    id: "work",
+    label: "Your work",
+    sections: [
+      {
+        id: "spaces",
+        label: "Spaces",
+        kind: "workspace",
+        icon: "Building2",
+        href: "/workspaces",
+        landing: "spaces",
+        pages: [],
+      },
+      {
+        id: "projects",
+        label: "Projects",
+        kind: "project",
+        icon: "FolderKanban",
+        href: "/projects",
+        landing: "projects",
+        pages: [],
+      },
+    ],
+  },
+  {
+    id: "pod",
+    label: "Your pod",
+    sections: [
+      {
+        id: "data",
+        label: "Data",
+        icon: "Database",
+        href: "/data",
+        pages: ["kinds", "entities", "documents"],
+      },
+      {
+        // The three pages that draw the pod's content, one section like Data
+        // and Engine (founder, 21 Dec 2026): the pod's views, its HTML pages
+        // and the building blocks. No page of its own (never a fourth hub):
+        // the row opens its first page, Views, and a member (who has Pages
+        // only) lands on Pages. Pages is a member path.
+        id: "display",
+        label: "Display",
+        icon: "Layers",
+        href: "/views",
+        pages: ["views", "pages", "buildingBlocks"],
+      },
+      {
+        id: "engine",
+        label: "Engine",
+        icon: "Cog",
+        href: "/engine",
+        pages: ["processes", "automations"],
+      },
+      {
+        id: "tools",
+        label: "Tools",
+        kind: "capability",
+        icon: "Boxes",
+        href: "/tools",
+        landing: "tools",
+        pages: [],
+      },
+      {
+        // What the work is told: the instruction skills, the rules and the
+        // personalities (founder, 10–11 Dec 2026). Its own page (their
+        // three sections, capped), then one row per part.
+        id: "knowhow",
+        label: "Know-how",
+        icon: "BookOpen",
+        href: "/knowhow",
+        pages: ["skills", "rules", "personalities"],
+      },
+    ],
+  },
+  {
+    // Who works on the pod and what they may do (founder, 10–11 Dec 2026):
+    // it replaces Running the pod's "People and agents" and "Rules and
+    // access".
+    id: "team",
+    label: "Team",
+    sections: [
+      {
+        id: "people",
+        label: "People",
+        icon: "Users",
+        href: "/members",
+        landing: "members",
+        pages: [],
+        // People and agents' own page.
+        legacy: [{ source: "/people" }],
+      },
+      {
+        id: "agents",
+        label: "Agents",
+        kind: "agent",
+        icon: "Bot",
+        href: "/agents",
+        landing: "agents",
+        pages: [],
+      },
+      {
+        // Lands on its home, roles first (`/permissions`); Roles and
+        // Exceptions (Approvals, with Limits and Calibration as its tabs)
+        // are its pages, and Who can do what sits one click down.
+        id: "permissions",
+        label: "Permissions",
+        icon: "LockKeyhole",
+        href: "/permissions",
+        landing: "permissions",
+        pages: ["permRoles", "approvals"],
+        // Rules and access' own page (and, before it, Approvals').
+        legacy: [{ source: "/governance" }],
+      },
+    ],
+  },
+  {
+    id: "network",
+    label: "Your network",
+    sections: [
+      {
+        // Not the `application` kind's plural ("Connected apps"), on
+        // purpose: the section holds the apps made on your pod too
+        // (decision 8ec6b558), a wider thing than the kind.
+        id: "apps",
+        label: "Apps",
+        icon: "AppWindow",
+        href: "/applications",
+        landing: "apps",
+        memberHref: "/my-connections",
+        pages: [],
+      },
+      {
+        id: "devices",
+        label: "Devices",
+        icon: "Laptop",
+        href: "/devices",
+        landing: "computers",
+        memberHref: "/my-devices",
+        pages: [],
+      },
+      {
+        id: "sources",
+        label: "Sources",
+        kind: "source",
+        icon: "Plug",
+        href: "/sources",
+        landing: "sources",
+        pages: [],
+      },
+      {
+        id: "aiProviders",
+        label: "AI providers",
+        icon: "Sparkles",
+        href: "/intelligence",
+        landing: "intelligence",
+        memberMenu: false,
+        pages: [],
+      },
+    ],
+  },
+  {
+    id: "running",
+    label: "Running the pod",
+    sections: [
+      {
+        id: "marketplace",
+        label: "Marketplace",
+        icon: "Store",
+        href: "/marketplace",
+        landing: "marketplace",
+        memberMenu: false,
+        pages: [],
+      },
+      {
+        // How the pod is doing: its machine, its disk, its server errors.
+        // Its page is the old Pod page's read-outs (health checks, morning
+        // brief, glance).
+        id: "status",
+        label: "Status",
+        icon: "Activity",
+        href: "/status",
+        memberMenu: false,
+        pages: ["health", "storage", "errors"],
+        // The Pod section's own page.
+        legacy: [{ source: "/pod" }],
+      },
+      {
+        // What keeps the pod safe: who may sign in, its keys, its backups,
+        // and the audit log, the past, last.
+        id: "safety",
+        label: "Safety",
+        icon: "ShieldCheck",
+        href: "/safety",
+        memberMenu: false,
+        pages: ["security", "keys", "backups", "audit"],
+      },
+      {
+        id: "updates",
+        label: "Updates",
+        icon: "RefreshCw",
+        href: "/updates",
+        landing: "updates",
+        memberMenu: false,
+        pages: [],
+      },
+    ],
+  },
+] as const satisfies readonly NavGroupDef[];
 
-/** True for an item of the client scope. */
-export function isClientNavItem(item: NavItem): boolean {
-  return CLIENT_IDS.has(item.id);
+export type NavSectionId =
+  (typeof NAV_GROUPS)[number]["sections"][number]["id"];
+
+export const NAV_SECTIONS: readonly NavSection[] = NAV_GROUPS.flatMap(
+  (g): readonly NavSection[] => g.sections
+);
+
+const SECTION_BY_ID = new Map(NAV_SECTIONS.map((s) => [s.id, s]));
+
+export function navSection(id: NavSectionId): NavSection {
+  // Every `NavSectionId` is a literal from `NAV_GROUPS`.
+  return SECTION_BY_ID.get(id) as NavSection;
+}
+
+/** A section as one viewer sees it: where its row leads, the pages it lists. */
+export interface NavSectionView {
+  section: NavSection;
+  href: string;
+  pages: readonly NavItem[];
+}
+
+export interface NavGroupView {
+  id: string;
+  label: string | null;
+  sections: readonly NavSectionView[];
 }
 
 /**
- * The groups a viewer sees, empty groups dropped.
- *
- * The client scope comes first, as ONE ungrouped list, for everyone: a
- * client's founder IS `pod_admin`, so the role cannot tell the operator
- * apart. An admin turns on `allTools` once (the "All tools" switch,
- * remembered per person) and gets every operator group after it. A member
- * sees the client items their role may open (Home, Requests, History,
- * Settings); `allTools` adds nothing for them.
+ * The section a viewer sees, or null when its row is not for them. `role` is
+ * the console they are shown; `opens` is what the route policy lets them
+ * open (`useConsoleGate`), the same as `role` except for a pod owner who
+ * keeps operations off: shown the member console, the admin gate kept.
+ */
+export function sectionFor(
+  section: NavSection,
+  role: NavAudience,
+  opens: NavAudience = role
+): NavSectionView | null {
+  if (role === "member" && section.memberMenu === false) return null;
+  const pages = section.pages
+    .map((id) => navItem(id))
+    .filter((i) => navVisibleTo(i, opens));
+  if (opens === "admin") return { section, href: section.href, pages };
+  const landing = section.landing ? navItem(section.landing) : null;
+  if (landing && navVisibleTo(landing, opens)) {
+    return { section, href: section.href, pages };
+  }
+  if (section.memberHref) return { section, href: section.memberHref, pages };
+  // A section with its own page: a member sees it once a page under it is
+  // theirs to open (plan Lane C opens them page by page).
+  return !landing && pages.length > 0 && pages[0]
+    ? { section, href: pages[0].href, pages }
+    : null;
+}
+
+/**
+ * The groups a viewer sees, empty groups dropped: `role` is the console they
+ * are shown, `opens` what they may open (see `sectionFor`).
  */
 export function navFor(
   role: NavAudience,
-  { allTools }: { allTools: boolean }
-): NavGroup[] {
-  const client: NavGroup = {
-    id: CLIENT_GROUP_ID,
-    label: null,
-    items: CLIENT_NAV.map(navItem).filter(
-      (i) => navVisibleTo(i, role) && !i.within
-    ),
-  };
-  if (role !== "admin" || !allTools) return [client];
-  // Every other item, in its own group; a group left empty (the head one,
-  // whose items are all client places) is dropped.
-  const operator = CONSOLE_NAV.map((g) => ({
+  opens: NavAudience = role
+): NavGroupView[] {
+  return NAV_GROUPS.map((g) => ({
     id: g.id,
     label: g.label,
-    items: (g.items as readonly NavItem[]).filter(
-      (i) => !isClientNavItem(i) && !i.within && navVisibleTo(i, role)
-    ),
-  }));
-  return [client, ...operator].filter((g) => g.items.length > 0);
+    sections: (g.sections as readonly NavSection[])
+      .map((s) => sectionFor(s, role, opens))
+      .filter((s): s is NavSectionView => s !== null),
+  })).filter((g) => g.sections.length > 0);
+}
+
+/**
+ * The section a pathname belongs to: the one whose own page or member page
+ * it is, else the one that lists (or lands on) the page it lights up.
+ */
+export function activeSectionId(pathname: string): NavSectionId | null {
+  for (const s of NAV_SECTIONS) {
+    if (!s.landing && segmentPrefix(pathname, s.href)) {
+      return s.id as NavSectionId;
+    }
+    if (s.memberHref && segmentPrefix(pathname, s.memberHref)) {
+      return s.id as NavSectionId;
+    }
+  }
+  const page = activeNavId(pathname);
+  if (!page) return null;
+  const owner = NAV_SECTIONS.find(
+    (s) => s.landing === page || s.pages.includes(page)
+  );
+  return (owner?.id as NavSectionId | undefined) ?? null;
 }
 
 function segmentPrefix(pathname: string, prefix: string): boolean {
@@ -616,7 +1187,7 @@ export const SEARCH_DESTINATION: Readonly<
   },
   person: {
     nav: "members",
-    label: "Members",
+    label: "People",
     href: (id) => navHref("members", { focus: id }),
   },
   // An agent and a computer are objects with their own page, so a result
@@ -628,7 +1199,7 @@ export const SEARCH_DESTINATION: Readonly<
   },
   computer: {
     nav: "computers",
-    label: "Computers",
+    label: "Devices",
     href: computerHref,
   },
   issuer: {
@@ -670,8 +1241,7 @@ export const SEARCH_DESTINATION: Readonly<
 export const DIAGNOSE_DESTINATION: Readonly<Record<string, NavId>> = {
   review_backlog: "review",
   duplicate_proposals: "review",
-  // The approve-rate finding: tuning happens in the app, but the queue it
-  // describes is Review's.
+  // The approve-rate finding: the queue it describes is Review's.
   review_queue: "review",
   capabilities: "tools",
   agent_activity: "agents",
@@ -683,15 +1253,10 @@ export const DIAGNOSE_DESTINATION: Readonly<Record<string, NavId>> = {
 };
 
 /**
- * The desktop app that owns the work in Jobs and Runs, by manifest id: Work
- * (`sessions`, browser `navigation/workDestination.ts` `WORK_APP_ID`).
- */
-export const WORK_APP_ID = "sessions";
-
-/**
- * `diagnose.global` sections whose page left the console with Jobs and Runs:
- * Home's row hands them to the desktop app's Work (`WORK_EXIT`, lib/open-in.ts),
- * and only an admin sees them, as when they led to the admin pages.
+ * `diagnose.global` sections whose list page left the console with Jobs and
+ * Runs: Home's row opens in place and lists what it names, each a door to its
+ * own page here. Only an admin sees them, as when they led to the admin
+ * pages.
  */
 export const DIAGNOSE_IN_APP: ReadonlySet<string> = new Set([
   "failed_flows",
@@ -715,12 +1280,11 @@ const FOCUS_ID = {
 } as const;
 
 /**
- * Jobs and Runs left the console (founder, 16 Nov 2026: pod admin runs the
- * pod; the work is done in the apps). One job, or the flow a Runs link
- * focused, lands on its `/open` page, the same read-only body and the door
- * into the desktop app; a list lands on Home, whose one link opens Work in
- * the desktop app. An old bookmark (`/sessions?focus=<id>`) keeps landing on
- * its object.
+ * The Jobs and Runs list pages left the console (founder, 16 Nov 2026). One
+ * job, or the flow a Runs link focused, lands on its `/open` page; a list
+ * lands on Home. An old bookmark (`/sessions?focus=<id>`) keeps landing on
+ * its object. A bare `/sessions` has no rule: its page (`?root=<id>`, a
+ * session's branches) sends it Home itself.
  */
 export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
   {
@@ -742,36 +1306,42 @@ export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
     destination: "/open/session/:id",
     permanent: false,
   },
-  { source: "/sessions", destination: "/home", permanent: false },
   { source: "/runs", destination: "/home", permanent: false },
 ];
 
+/** A `legacy` entry as a Next redirect, to `href` unless it says where. */
+function legacyRedirect(legacy: LegacyRoute, href: string): ConsoleRedirect {
+  return {
+    source: legacy.source,
+    destination: legacy.destination ?? href,
+    permanent: false,
+    ...(legacy.query
+      ? {
+          has: [
+            { type: "query", key: legacy.query.key, value: legacy.query.value },
+          ],
+        }
+      : {}),
+  };
+}
+
 /**
- * Every `legacy` entry and {@link WORK_MOVED_TO_APP} rule as a Next redirect.
+ * Every `legacy` entry (of a page, then of a section) and
+ * {@link WORK_MOVED_TO_APP} rule as a Next redirect.
  * Query-narrowed rules come first: Next applies the first matching rule, and
  * `/trust-keys?section=secrets` must not be swallowed by the bare
  * `/trust-keys` rule. The request's own query string (`?focus=…`) is passed
  * through by Next.
  */
 export function consoleRedirects(): ConsoleRedirect[] {
-  const legacy = NAV_ITEMS.flatMap((item) =>
-    (item.legacy ?? []).map((legacy): ConsoleRedirect => ({
-      source: legacy.source,
-      destination: legacy.destination ?? item.href,
-      permanent: false,
-      ...(legacy.query
-        ? {
-            has: [
-              {
-                type: "query",
-                key: legacy.query.key,
-                value: legacy.query.value,
-              },
-            ],
-          }
-        : {}),
-    }))
-  );
+  const legacy = [
+    ...NAV_ITEMS.flatMap((item) =>
+      (item.legacy ?? []).map((l) => legacyRedirect(l, item.href))
+    ),
+    ...NAV_SECTIONS.flatMap((section) =>
+      (section.legacy ?? []).map((l) => legacyRedirect(l, section.href))
+    ),
+  ];
   const rules = [...legacy, ...WORK_MOVED_TO_APP];
   return [...rules.filter((r) => r.has), ...rules.filter((r) => !r.has)];
 }

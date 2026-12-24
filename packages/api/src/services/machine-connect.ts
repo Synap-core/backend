@@ -39,6 +39,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   and,
   db,
@@ -51,6 +52,7 @@ import {
   sql,
   drizzleSql,
   notAnAppAgent,
+  newAgentPostureForPod,
   readReversibleDefault,
   ApiKeyRepository,
   EventRepository,
@@ -60,6 +62,8 @@ import {
   HOST_RUNNER_SCOPE,
   apiKeys,
   deviceAuthRequests,
+  devices,
+  hostJobs,
   installationBindings,
   installations,
   podSettings,
@@ -89,6 +93,7 @@ import {
   resolveAgentWriteMode,
   type AgentWriteMode,
 } from "@synap-core/types/agents";
+import { resolveAgentDutyForTrpc } from "./agent-duties.js";
 import {
   DEVICE_IN_USE_WINDOW_MS,
   DEVICE_MAX_AGENTS,
@@ -110,13 +115,17 @@ import { attachGrantOrRevoke } from "./key-grant.js";
 import {
   insertServiceAgentUser,
   provisionSurfaceAgentKey,
+  wearDecidedRole,
 } from "./agent-identity-service.js";
 import { createAndVerifyHubInboundKey } from "./external-registration.js";
+import { ensureComputerDevice } from "./fleet/devices.js";
 import {
   AGENT_KEY_ROTATION_LEAD_DAYS,
   AGENT_KEY_TTL_DAYS,
   SETUP_AGENT_HUB_SCOPES,
 } from "./hub-integration-registration.js";
+
+const logger = createLogger({ module: "machine-connect" });
 
 // ── Contract constants ──────────────────────────────────────────────────────
 
@@ -255,7 +264,10 @@ export async function createDeviceRequest(
         seat: input.seat ?? null,
         seatId: input.seatId ?? null,
         held: input.held?.length ? [...input.held] : null,
-        requestedRows: input.rows?.length ? rows : null,
+        // Every row as asked (labelled, not deduped): the rows read back
+        // through `rowsOf` are one per engine, and a further row's duty is
+        // told back as not given (`rolesNotWorn`).
+        requestedRows: input.rows?.length ? labelRows(input.rows) : null,
         requesterIp: input.requesterIp ?? null,
         userAgent: input.userAgent ?? null,
         pollIntervalSeconds: DEVICE_POLL_INTERVAL_SECONDS,
@@ -295,8 +307,12 @@ export async function createDeviceRequest(
 }
 
 /**
- * The rows a request asks for: the CLI's `rows` (engine + job), deduped by
- * (engine, job), else one plain row per engine of `agents` (an older CLI).
+ * The rows a request asks for: the CLI's `rows` (engine + job), else one
+ * plain row per engine of `agents` (an older CLI). ONE row per engine (0530:
+ * one agent per program per computer): a second row of an engine names the
+ * same agent, so the first row's job is the one the person reviews and the
+ * agent wears; the others are told back to the computer as not given
+ * (`rolesNotWorn`), never dropped in silence.
  */
 function normalizeRows(
   rows: readonly DeviceRequestedRow[] | null | undefined,
@@ -306,23 +322,83 @@ function normalizeRows(
     ? rows
     : agents.map((agentType) => ({ agentType }));
   const seen = new Set<string>();
-  const out: Array<{
-    agentType: string;
-    role: string | null;
-    roleLabel: string | null;
-  }> = [];
-  for (const r of source) {
+  return labelRows(source).filter((r) => {
+    if (seen.has(r.agentType)) return false;
+    seen.add(r.agentType);
+    return true;
+  });
+}
+
+/** Each row with its duty's shown name, in the order asked (not deduped). */
+function labelRows(
+  rows: readonly DeviceRequestedRow[]
+): Array<{ agentType: string; role: string | null; roleLabel: string | null }> {
+  return rows.map((r) => {
     const role = r.role ?? null;
-    const key = rowKey(r.agentType, role);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
+    return {
       agentType: r.agentType,
       role,
       roleLabel: role ? agentRoleLabel(role, r.roleLabel) : null,
-    });
+    };
+  });
+}
+
+/**
+ * The duties a request's further rows of `agentType` asked (0530): the first
+ * row of an engine is the one reviewed and worn (`normalizeRows`), so any
+ * other duty named for it was not given. Distinct, in the order asked.
+ */
+function rolesNotWorn(
+  row: DeviceAuthRequest,
+  agentType: string,
+  worn: string | null
+): Array<{ role: string; roleLabel: string | null }> {
+  const out: Array<{ role: string; roleLabel: string | null }> = [];
+  const seen = new Set<string>(worn ? [worn] : []);
+  const ofEngine = (row.requestedRows ?? []).filter(
+    (r) => r.agentType === agentType
+  );
+  for (const r of ofEngine.slice(1)) {
+    const role = r.role ?? null;
+    if (!role || seen.has(role)) continue;
+    seen.add(role);
+    out.push({ role, roleLabel: agentRoleLabel(role, r.roleLabel) });
   }
   return out;
+}
+
+/**
+ * The default role the agent of this place holds once the duty asked is worn
+ * (0530): its own default, else the one asked (worn as its default). The
+ * agent re-keyed by id when the row names one, else the place's agent (the
+ * oldest, as the identity door finds it), else none yet: the asked one.
+ */
+async function defaultRoleAfterWear(args: {
+  machineId: string;
+  approverId: string;
+  agentType: string;
+  seat: string | null;
+  agentId: string | null;
+  asked: string | null;
+}): Promise<string | null> {
+  const [agent] = await db
+    .select({ role: users.agentRole })
+    .from(users)
+    .where(
+      args.agentId
+        ? eq(users.id, args.agentId)
+        : and(
+            eq(users.userType, "agent"),
+            eq(users.createdByUserId, args.approverId),
+            eq(users.agentType, args.agentType),
+            eq(users.isPersonalAgent, false),
+            eq(users.hostUserId, args.machineId),
+            args.seat ? eq(users.hostSeat, args.seat) : isNull(users.hostSeat)
+          )
+    )
+    .orderBy(users.createdAt)
+    .limit(1);
+  return agent?.role ?? args.asked;
 }
 
 /** A stored request's rows (0395), else one per requested engine. */
@@ -406,10 +482,23 @@ export interface DeviceRequestView {
     /** Per row, what approving does on this computer by default (evidence). */
     recommended: Array<{
       rowKey: string;
-      action: "add" | "reconnect";
+      action: "add" | "reconnect" | "move";
       agentId: string | null;
       reason: DeviceRecommendationReason;
     }>;
+  }>;
+  /**
+   * Per row, the person's agent of that engine and job on NO computer: what
+   * "Move your <engine> here" moves instead of adding a second agent.
+   * Optional in the type: a reader built against an older pod (and the
+   * app's sample world) has none; this pod always serves it.
+   */
+  movable?: Array<{
+    rowKey: string;
+    agentId: string;
+    name: string;
+    agentType: string;
+    lastSeenAt: Date | null;
   }>;
   /** Days the keys will last (computer override → pod default → 90). */
   keyTtlDays: number;
@@ -479,6 +568,7 @@ export async function getDeviceRequest(args: {
   const hosted = await hostedAgentsOf(reusable.map((r) => r.id));
   const rows = rowsOf(row);
   const now = Date.now();
+  const movable = await movableAgentsFor(args.personId, rows);
   return {
     requestId: row.id,
     status: viewStatus(row),
@@ -525,8 +615,16 @@ export async function getDeviceRequest(args: {
           heldKeyIds: (row.held ?? []).map((k) => k.keyId),
           agents: hosted.filter((a) => a.hostUserId === r.id),
           now,
+          movable: movableOf(movable, rw),
         }),
       })),
+    })),
+    movable: movable.map((m) => ({
+      rowKey: m.rowKey,
+      agentId: m.id,
+      name: m.name?.trim() || agentTypeName(m.agentType),
+      agentType: m.agentType,
+      lastSeenAt: m.lastSeenAt,
     })),
     keyTtlDays: await resolveMachineKeyTtlDays(null),
     accessName: AI_PRESET_NAME,
@@ -539,6 +637,55 @@ export async function getDeviceRequest(args: {
       name: agentTypeName(rw.agentType),
     })),
   };
+}
+
+type MovableAgent = {
+  rowKey: string;
+  id: string;
+  name: string | null;
+  agentType: string;
+  role: string | null;
+  lastSeenAt: Date | null;
+};
+
+/**
+ * Per row, the person's OLDEST agent of that engine that runs on no computer,
+ * whatever its job (`computerlessAgentsOf`, the move door's own finder; 0530):
+ * what the device flow moves onto the computer instead of adding a second
+ * agent. Each agent answers one row at most.
+ */
+async function movableAgentsFor(
+  personId: string,
+  rows: ReadonlyArray<{ agentType: string; role: string | null }>
+): Promise<MovableAgent[]> {
+  if (rows.length === 0) return [];
+  // Imported at call time: the move door reads machine-roster, which reads
+  // this file.
+  const { computerlessAgentsOf } = await import("./agent-move.js");
+  const candidates = await computerlessAgentsOf({
+    creatorId: personId,
+    agentTypes: [...new Set(rows.map((r) => r.agentType))],
+  });
+  const taken = new Set<string>();
+  const out: MovableAgent[] = [];
+  for (const r of rows) {
+    const hit = candidates.find(
+      (c) => !taken.has(c.id) && c.agentType === r.agentType
+    );
+    if (!hit) continue;
+    taken.add(hit.id);
+    out.push({ ...hit, rowKey: rowKey(r.agentType, r.role) });
+  }
+  return out;
+}
+
+/** The movable agent answering one row, if any. */
+function movableOf(
+  movable: readonly MovableAgent[],
+  row: { agentType: string; role: string | null }
+): MovableAgent | null {
+  const key = rowKey(row.agentType, row.role);
+  return movable.find((m) => m.rowKey === key) ?? null;
 }
 
 /**
@@ -688,27 +835,36 @@ async function resolveAgentActions(args: {
   if (!args.actions) {
     const heldKeyIds = (row.held ?? []).map((k) => k.keyId);
     const now = Date.now();
-    return rowsOf(row)
-      .filter((r) => args.keptEngines.includes(r.agentType))
-      .map((r) => {
-        const rec = args.reuseComputerId
-          ? recommendRowAction({
-              row: r,
-              seat: row.seat,
-              heldKeyIds,
-              agents: hosted,
-              now,
-            })
+    const kept = rowsOf(row).filter((r) =>
+      args.keptEngines.includes(r.agentType)
+    );
+    const movable = await movableAgentsFor(args.personId, kept);
+    return kept.map((r) => {
+      const move = movableOf(movable, r);
+      const rec = args.reuseComputerId
+        ? recommendRowAction({
+            row: r,
+            seat: row.seat,
+            heldKeyIds,
+            agents: hosted,
+            now,
+            movable: move,
+          })
+        : move
+          ? { action: "move" as const, agentId: move.id }
           : { action: "add" as const, agentId: null };
-        return {
-          agentType: r.agentType,
-          role: r.role,
-          roleLabel: r.roleLabel,
-          action: rec.action,
-          agentId: rec.action === "reconnect" ? rec.agentId : null,
-          writeMode: null,
-        };
-      });
+      return {
+        agentType: r.agentType,
+        role: r.role,
+        roleLabel: r.roleLabel,
+        action: rec.action,
+        agentId:
+          rec.action === "reconnect" || rec.action === "move"
+            ? rec.agentId
+            : null,
+        writeMode: null,
+      };
+    });
   }
   if (args.actions.length > DEVICE_MAX_AGENTS)
     throw new TRPCError({
@@ -725,6 +881,12 @@ async function resolveAgentActions(args: {
         message: `Not asked for by this computer: ${a.agentType}`,
       });
     if (a.action === "skip") continue;
+    // The duty the row asks: worn by the agent reconnected or moved (0530),
+    // which otherwise keeps its own. Only a duty the pod lists.
+    const asked =
+      a.action !== "add" && a.role
+        ? await resolveAgentDutyForTrpc({ role: a.role })
+        : null;
     if (a.action === "reconnect") {
       const target = hosted.find((h) => h.id === a.agentId);
       if (!target || target.agentType !== a.agentType)
@@ -737,26 +899,62 @@ async function resolveAgentActions(args: {
       reconnected.add(target.id);
       out.push({
         agentType: a.agentType,
-        role: target.role,
-        roleLabel: null,
+        role: asked?.slug ?? target.role,
+        roleLabel: asked?.label ?? null,
         action: "reconnect",
         agentId: target.id,
         writeMode: a.writeMode ?? null,
       });
       continue;
     }
-    const role = a.role ?? null;
-    const key = rowKey(a.agentType, role);
-    if (addKeys.has(key))
+    if (a.action === "move") {
+      // Only the person's agent of this engine on NO computer moves here;
+      // none named: the oldest one of the row's engine, whatever its job.
+      const { computerlessAgentsOf } = await import("./agent-move.js");
+      const candidates = await computerlessAgentsOf({
+        creatorId: args.personId,
+        agentTypes: [a.agentType],
+      });
+      const target = a.agentId
+        ? candidates.find((c) => c.id === a.agentId)
+        : candidates[0];
+      if (!target)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "That agent is not one of yours that runs on no computer. Choose it again.",
+        });
+      if (reconnected.has(target.id)) continue;
+      reconnected.add(target.id);
+      out.push({
+        agentType: a.agentType,
+        role: asked?.slug ?? target.role,
+        roleLabel: asked?.label ?? null,
+        action: "move",
+        agentId: target.id,
+        writeMode: a.writeMode ?? null,
+      });
+      continue;
+    }
+    // Only a duty the pod lists, by its slug (the picker's value): anything
+    // else is refused with the list (UNKNOWN_AGENT_DUTY).
+    const duty = a.role
+      ? await resolveAgentDutyForTrpc({ role: a.role })
+      : null;
+    const role = duty?.slug ?? null;
+    // One agent per program per computer (0530): a second add of the engine
+    // would be the same agent, whatever its duty.
+    if (addKeys.has(a.agentType))
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "The same agent is added twice. Give each a different job.",
+        message:
+          "The same agent is added twice. One agent per program on a computer: give it its other duties on its page.",
       });
-    addKeys.add(key);
+    addKeys.add(a.agentType);
     out.push({
       agentType: a.agentType,
       role,
-      roleLabel: role ? agentRoleLabel(role, a.roleLabel) : null,
+      roleLabel: duty?.label ?? null,
       action: "add",
       agentId: null,
       writeMode: a.writeMode ?? null,
@@ -982,6 +1180,12 @@ export interface DeviceTokenSuccess {
       seat: string | null;
       /** 0395: what collection did to it. */
       action: "added" | "reconnected";
+      /**
+       * 0530: the duties of further rows of this engine, NOT given (one agent
+       * per program per computer: the first row's duty is worn, the person
+       * gives the others on the agent's page). Absent when none.
+       */
+      notWorn?: Array<{ role: string; roleLabel: string | null }>;
     }
   >;
 }
@@ -1168,7 +1372,7 @@ export async function setMachineKeyTtlDays(keyTtlDays: number): Promise<void> {
  * approver chose, applied as is (`agentPostureOfWriteMode`: normal = no
  * override, the pod default acts); none chosen = {@link postureFirst}.
  */
-async function agentPostureAtConnect(
+export async function agentPostureAtConnect(
   agentUserId: string,
   by: string,
   mode: AgentWriteMode | null
@@ -1182,14 +1386,20 @@ async function agentPostureAtConnect(
   });
 }
 
-/** A NEW principal starts ask-first; one the person already set keeps theirs. */
+/**
+ * A NEW principal starts where the pod says (`newAgentPostureForPod`): it
+ * follows an optimistic pod (no posture), else it asks first. One the person
+ * already set keeps theirs.
+ */
 async function postureFirst(agentUserId: string, by: string): Promise<void> {
   const state = await readAgentGovernance({ db, agentUserId });
-  if (state && !state.configured)
+  if (!state || state.configured) return;
+  const posture = await newAgentPostureForPod(db);
+  if (posture)
     await applyAgentPosture({
       db,
       agentUserId,
-      posture: "ask-first",
+      posture,
       createdBy: by,
     });
 }
@@ -1246,6 +1456,9 @@ export async function ensureMachineAgent(args: {
         capabilities: aiDefaultCapabilities(),
         hostname: args.hostname,
         ...(args.platform ? { platform: args.platform } : {}),
+        // "Update automatically" starts on for a computer set up from now
+        // on (plan d8d386c6 §2); a reconnect keeps what its person set.
+        autoUpdate: true,
       },
     }));
   }
@@ -1257,6 +1470,15 @@ export async function ensureMachineAgent(args: {
       args.approverId,
       args.writeMode ?? null
     );
+  // Its device: one per computer, made at the first connect, reused (and
+  // brought back if retired) by a reconnect. A registry failure never fails
+  // connecting a computer: the runner's first report makes the device then
+  // (`recordDeviceReport`).
+  try {
+    await ensureComputerDevice(machineId);
+  } catch (err) {
+    logger.warn({ err, machineId }, "device not recorded at connect");
+  }
   return machineId;
 }
 
@@ -1351,8 +1573,22 @@ async function mintForApprovedRequest(
   const showSeat = await computerHasManySeats(machineId, row.seat);
   for (const action of storedActionsOf(row)) {
     if (action.action === "skip") continue;
-    const target =
-      action.action === "reconnect"
+    // A move brings the person's agent on no computer here FIRST (the one
+    // re-host door), then keys it like a reconnect. If it cannot move any
+    // more (moved elsewhere, its place taken since the person approved), the
+    // row falls back to an add — the terminal still gets a working agent.
+    const moved =
+      action.action === "move"
+        ? await moveTarget({ machineId, approverId, action, seat: row.seat })
+        : null;
+    const kind: "add" | "reconnect" | "move" = moved
+      ? "move"
+      : action.action === "reconnect"
+        ? "reconnect"
+        : "add";
+    const target = moved
+      ? moved
+      : kind === "reconnect"
         ? await reconnectTarget({
             machineId,
             approverId,
@@ -1365,19 +1601,39 @@ async function mintForApprovedRequest(
               approverId,
               row,
               agentType: action.agentType,
-              role: action.role,
             }),
             role: action.role,
             agentId: null,
           };
+    // The duty the row asked: the person approved this request on its page,
+    // so the agent found or made WEARS it (0530) once its key is minted; a
+    // reconnected or moved agent with none asked keeps its own.
+    const asked = action.role;
+    // Named by the DEFAULT role the agent will hold (its own, else the one
+    // asked becomes it), never by a duty it only can also be.
+    const role = await defaultRoleAfterWear({
+      machineId,
+      approverId,
+      agentType: action.agentType,
+      seat: target.seat,
+      agentId: target.agentId,
+      asked: asked ?? target.role,
+    });
+    const roleLabel =
+      role && role === asked
+        ? action.roleLabel
+        : role
+          ? ((await resolveAgentDutyForTrpc({ role }).catch(() => null))
+              ?.label ?? null)
+          : null;
     const engine = agentTypeName(action.agentType);
-    const label = action.role
-      ? agentRoleLabel(action.role, action.roleLabel)
-      : engine;
+    // A duty never names the agent (founder, 30 Nov 2026): it shows beside
+    // it (`shown`, "Reviewer · Claude Code on devbox").
+    const label = engine;
     const shown = agentInComputerName({
       agentType: action.agentType,
-      role: target.role,
-      roleLabel: action.roleLabel,
+      role,
+      roleLabel,
       hostName: computerName,
       seat: target.seat,
       showSeat,
@@ -1388,7 +1644,6 @@ async function mintForApprovedRequest(
       linkedUserId: approverId,
       hostUserId: machineId,
       hostSeat: target.seat,
-      agentRole: target.role,
       createdVia: "device",
       agentLabel: label,
       ensureRegistryRow: true,
@@ -1397,12 +1652,12 @@ async function mintForApprovedRequest(
       keyName: `${shown} Hub Key`,
       keyDescription: `Hub Protocol key for ${shown}`,
       // Posture FIRST — before this agent's key exists. An added agent takes
-      // the person's choice; a reconnected one keeps its own unless the
-      // person changed it (D6).
+      // the person's choice; a reconnected or moved one keeps its own unless
+      // the person changed it (D6).
       onAgentUserResolved: async (agentUserId) => {
         if (target.agentId && agentUserId !== target.agentId)
           throw new Error("Reconnect resolved a different agent");
-        if (action.action === "add")
+        if (kind === "add")
           return agentPostureAtConnect(
             agentUserId,
             approverId,
@@ -1420,17 +1675,32 @@ async function mintForApprovedRequest(
       throw new Error("Agent key provisioning returned no fresh key");
     if (provisioned.registration.outcome !== "CONNECTED_VERIFIED")
       throw new Error(`Agent key for ${action.agentType} failed verification`);
+    // The duty asked, worn now: the person's approval of this request is the
+    // decision (its default brings its skills as the `duty` preset).
+    if (asked)
+      await wearDecidedRole({
+        agentUserId: provisioned.agentUserId,
+        role: asked,
+      });
+    // A further row of the same engine named another duty: one agent per
+    // program per computer, so it was not given; said, never dropped.
+    const notWorn = rolesNotWorn(row, action.agentType, asked);
     agents.push({
       agentType: action.agentType,
       agentUserId: provisioned.agentUserId,
       name: label,
       displayName: shown,
-      role: target.role,
+      // The job the computer asked, which it saves the agent under; its
+      // name above follows the agent's default.
+      role: asked ?? role,
       seat: target.seat,
-      action: action.action === "add" ? "added" : "reconnected",
+      // The wire keeps two words: a moved agent is an existing agent with a
+      // new key, which is what "reconnected" tells the CLI.
+      action: kind === "add" ? "added" : "reconnected",
       apiKey: provisioned.plainKey,
       keyId: provisioned.keyId,
       expiresAt: provisioned.apiKey.expiresAt?.toISOString() ?? null,
+      ...(notWorn.length > 0 ? { notWorn } : {}),
     });
   }
 
@@ -1513,7 +1783,6 @@ async function seatForAdd(args: {
   approverId: string;
   row: DeviceAuthRequest;
   agentType: string;
-  role: string | null;
 }): Promise<string | null> {
   if (args.row.seat) return args.row.seat;
   const [taken] = await db
@@ -1525,8 +1794,7 @@ async function seatForAdd(args: {
         eq(users.hostUserId, args.machineId),
         eq(users.createdByUserId, args.approverId),
         eq(users.agentType, args.agentType),
-        isNull(users.hostSeat),
-        args.role ? eq(users.agentRole, args.role) : isNull(users.agentRole)
+        isNull(users.hostSeat)
       )
     )
     .limit(1);
@@ -1537,7 +1805,7 @@ async function seatForAdd(args: {
  * The ONE agent a reconnect re-keys: hosted by this computer, the person's,
  * of the row's engine. A seat-less (or unnamed) agent is claimed by the
  * asking seat (0395 §8: the person chose it, on evidence), unless that seat
- * already has its own agent for this job.
+ * already has its own agent of this engine.
  */
 async function reconnectTarget(args: {
   machineId: string;
@@ -1569,10 +1837,57 @@ async function reconnectTarget(args: {
         .returning({ seat: users.hostSeat });
       seat = claimed?.seat ?? seat;
     } catch {
-      // The seat already has this job's agent: keep this one as it was.
+      // The seat already has its agent of this engine: keep this one as it was.
     }
   }
   return { seat, role: agent.role, agentId: agent.id };
+}
+
+type MovedTarget = {
+  seat: string | null;
+  role: string | null;
+  agentId: string;
+};
+
+/**
+ * A "move" row at collect: the person's agent on no computer moves onto this
+ * one (`moveAgentToComputer`, the one re-host door), then is keyed like a
+ * reconnect (and claims this OS user, as a reconnect does). Moved under the
+ * computer-less rule only: an agent that went onto another computer since
+ * the person approved is not taken from it. Null = it cannot move any more;
+ * the caller adds instead.
+ */
+async function moveTarget(args: {
+  machineId: string;
+  approverId: string;
+  action: DeviceStoredAgentAction;
+  seat: string | null;
+}): Promise<MovedTarget | null> {
+  if (!args.action.agentId) return null;
+  const { moveAgentToComputer } = await import("./agent-move.js");
+  const moved = await moveAgentToComputer({
+    machineUserId: args.machineId,
+    agentUserId: args.action.agentId,
+    agentType: args.action.agentType,
+    door: { kind: "computer" },
+  });
+  if (!moved.ok) {
+    logger.warn(
+      {
+        machineId: args.machineId,
+        agentUserId: args.action.agentId,
+        code: moved.code,
+      },
+      "device flow: the agent to move could not move; adding instead"
+    );
+    return null;
+  }
+  return reconnectTarget({
+    machineId: args.machineId,
+    approverId: args.approverId,
+    action: { ...args.action, agentId: moved.agentUserId },
+    seat: args.seat,
+  });
 }
 
 // ── Whose computer it is ────────────────────────────────────────────────────
@@ -1595,6 +1910,12 @@ export async function setMachineBelongsTo(
       .where(
         and(eq(users.id, machineId), eq(users.agentType, MACHINE_AGENT_TYPE))
       );
+    // Its device says the same: whose it is decides who reads it on the
+    // Devices page.
+    await tx
+      .update(devices)
+      .set({ belongsTo, updatedAt: new Date() })
+      .where(eq(devices.principalUserId, machineId));
     const seedsRevoked =
       belongsTo === "agent" ? 0 : await revokeAllHostSeedsOn(tx, machineId);
     return { seedsRevoked };
@@ -1638,6 +1959,23 @@ export async function revokeMachine(args: {
     revokedBy: args.by,
     reason: args.reason ?? "Computer revoked",
   });
+  // An agent add waiting for this computer never runs now: it ends.
+  const { closeOpenAgentAdds } = await import("./host-jobs/host-jobs.js");
+  await closeOpenAgentAdds(
+    eq(hostJobs.machineUserId, args.machineUserId),
+    "The computer was revoked."
+  );
+  // A revoked computer no longer answers: its device is retired with it, and
+  // a reconnect brings it back (`ensureComputerDevice`).
+  await db
+    .update(devices)
+    .set({ retiredAt: new Date(), updatedAt: new Date() })
+    .where(
+      and(
+        eq(devices.principalUserId, args.machineUserId),
+        isNull(devices.retiredAt)
+      )
+    );
   return rows.length;
 }
 

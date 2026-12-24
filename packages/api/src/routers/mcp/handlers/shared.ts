@@ -13,6 +13,7 @@
  */
 
 export type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolArgs, ToolName } from "../define-tool.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { noteLimitClamped } from "../call-notices.js";
 import { hubProtocolRouter } from "../../hub-protocol/index.js";
@@ -31,6 +32,7 @@ import {
   db,
   entities,
   focusSessions,
+  workspaces,
   eq,
   and,
   isNull,
@@ -101,8 +103,7 @@ export async function createHubProtocolCaller(
     // AMBIENT governance lens (the MCP URL's `?workspaceId=`). Hub write procs
     // read `ctx.workspaceId` as the caller's ambient workspace; when it is null
     // they fall back to the user's most-recently-updated membership — a random
-    // governance lens the acting agent may not even belong to (which is what
-    // turned entity proposals into `workspace.join` proposals). NEVER an
+    // governance lens the acting agent may not work in. NEVER an
     // explicit placement pin: pod-scope kinds must still land pod-wide.
     workspaceId: confinedWorkspaceId ?? null,
     scopes: hubScopes,
@@ -130,6 +131,16 @@ export async function createHubProtocolCaller(
  * `messageId` is intentionally excluded — messages aren't openable, and
  * post_message already resolves via `channelId` (which precedes it here).
  */
+/** A surface result's own `openUrl` (`/open/<kind>/<id>?surface=<id>`). */
+function surfaceOpenUrl(data: unknown): string | undefined {
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    return undefined;
+  const url = (data as Record<string, unknown>).openUrl;
+  return typeof url === "string" && /\/open\/[^/?]+\/[^/?]+\?surface=/.test(url)
+    ? url
+    : undefined;
+}
+
 function primaryObjectId(data: unknown): string | undefined {
   if (!data || typeof data !== "object" || Array.isArray(data))
     return undefined;
@@ -255,10 +266,15 @@ export function ok(data: unknown): CallToolResult {
   // automation, channel, project, …). Every
   // handler flows through this one shaper, so no per-handler edits are needed;
   // arrays, id-less objects, and non-openable ids simply get no link.
-  const id = primaryObjectId(data);
+  // A surface write already carries its one link: the object's
+  // page on that surface, `/open/<kind>/<id>?surface=<surfaceId>`
+  // (`attachedSurfaceOpenUrl`). It is the link, never a second one.
+  const surfaceLink = surfaceOpenUrl(data);
+  const id = surfaceLink ? undefined : primaryObjectId(data);
+  const link = surfaceLink ?? (id ? openLink(id) : undefined);
   let payload =
-    id && data && typeof data === "object" && !Array.isArray(data)
-      ? { ...(data as Record<string, unknown>), link: openLink(id) }
+    link && data && typeof data === "object" && !Array.isArray(data)
+      ? { ...(data as Record<string, unknown>), link }
       : data;
   if (
     payload &&
@@ -302,6 +318,44 @@ export function ok(data: unknown): CallToolResult {
       },
     ],
   };
+}
+
+/**
+ * The surface to propose on top of what a write just made. No look is made by
+ * default (founder, 7 Dec 2026): a kind, a project or a playbook starts with
+ * an invitation, and the AI that made it is told which surface to offer. One
+ * optional field, `nextSurface` (`hint` says what to do, `tool` is the first
+ * tool to call), on the replies of synap_define_kind, synap_create_project and
+ * synap_create_playbook.
+ */
+export interface NextSurface {
+  hint: string;
+  tool: string;
+}
+
+export const NEXT_SURFACE = {
+  defineKind: {
+    hint: "Offer its look: synap_find_surfaces {kind: 'profile', id} first (one may exist), then synap_promote_cell_to_renderer (profileSlug, slot 'card'); a playbook works it: synap_propose_app_from_playbook. If proposed (no id yet): once applied, or in the same plan.",
+    tool: "synap_find_surfaces",
+  },
+  createProject: {
+    hint: "Offer its home: synap_create_surface, anchor {kind: 'project', id}, body whiteboard, slot 'detail'; give the person that link. If proposed (no id yet): once applied, or in the same plan.",
+    tool: "synap_create_surface",
+  },
+  createPlaybook: {
+    hint: "Offer the app that runs it: synap_propose_app_from_playbook. If proposed (no id yet): once applied, or in the same plan.",
+    tool: "synap_propose_app_from_playbook",
+  },
+} as const satisfies Record<string, NextSurface>;
+
+/**
+ * `data` with `nextSurface` set, for `ok()` to serialize. An error reply or a
+ * non-object passes through untouched: nothing was made, so nothing to show.
+ */
+export function withNextSurface(data: unknown, next: NextSurface): unknown {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  if ("error" in data) return data;
+  return { ...(data as Record<string, unknown>), nextSurface: next };
 }
 
 /**
@@ -350,23 +404,38 @@ export async function entityHomeWorkspaceId(
  * given no explicit `workspaceId`: the entity's OWN workspace is the right
  * lens (not an arbitrary member workspace), so a "no results" answer
  * reflects the entity's real home instead of whichever workspace happened to
- * sort first. Falls back to the first member workspace — and says so via
- * `autoPicked`/`memberCount` — only when the entity's workspace can't be
- * resolved (missing entityId, deleted, pod-global/no workspaceId, or not
- * visible to this caller). Used by `synap_match_playbooks`, whose read needs
- * SOME workspace. `synap_get_relations` does not use the fallback: a read with
- * no lens has a user floor there (`listRelationsPodWide`), so it never picks.
+ * sort first. Falls back to the first ACTIVE member workspace — and says so
+ * via `autoPicked`/`memberCount` — only when the entity's workspace can't be
+ * resolved (missing entityId, deleted, pod-global/no workspaceId, not visible
+ * to this caller, or archived). Used by `synap_match_playbooks`, whose read
+ * needs SOME workspace. `synap_get_relations` does not use the fallback: a
+ * read with no lens has a user floor there (`listRelationsPodWide`), so it
+ * never picks.
+ *
+ * Never an ARCHIVED space, home or fallback: every workspace-scoped read
+ * refuses one ("This workspace has been archived.", `assertWorkspaceUsable`),
+ * so picking it turned a call that named no space into an error (finding
+ * 63198108).
  */
 export async function resolveEntityWorkspaceId(
   userId: string,
   entityId: string | undefined
 ): Promise<EntityWorkspaceResolution> {
   const home = await entityHomeWorkspaceId(entityId);
-  if (home) {
+  if (home && !(await isWorkspaceArchived(home))) {
     return { workspaceId: home, autoPicked: false, memberCount: 0 };
   }
-  const ids = await getUserMemberWorkspaceIds(userId);
+  const ids = await getUserMemberWorkspaceIds(userId, { activeOnly: true });
   return { workspaceId: ids[0], autoPicked: true, memberCount: ids.length };
+}
+
+/** The space is archived (a missing row is not: the read decides access). */
+async function isWorkspaceArchived(workspaceId: string): Promise<boolean> {
+  const row = await db.query.workspaces.findFirst({
+    columns: { archivedAt: true },
+    where: eq(workspaces.id, workspaceId),
+  });
+  return row?.archivedAt != null;
 }
 
 export function requireScope(
@@ -451,30 +520,6 @@ export async function buildGraphEnvelope(
  * performance boundary, never an authorization one.
  */
 const readOnlyLogger = createLogger({ module: "mcp-read-only-tools" });
-let readOnlyToolNamesPromise: Promise<ReadonlySet<string>> | null = null;
-
-/**
- * The names of every tool whose definition declares `readOnlyHint: true`,
- * read once from the live tool definitions (`tools.list()`, no session ctx —
- * the same list `gen-manifest` serializes) and cached. A failed read is NOT
- * cached, so the next call retries.
- */
-export function readOnlyToolNames(): Promise<ReadonlySet<string>> {
-  readOnlyToolNamesPromise ??= import("../tools/index.js")
-    .then(async ({ tools }) => {
-      const defs = await tools.list();
-      return new Set(
-        defs
-          .filter((t) => t.annotations?.readOnlyHint === true)
-          .map((t) => t.name)
-      ) as ReadonlySet<string>;
-    })
-    .catch((err: unknown) => {
-      readOnlyToolNamesPromise = null;
-      throw err;
-    });
-  return readOnlyToolNamesPromise;
-}
 
 /**
  * True when the tool only reads — no write to group under a session. An
@@ -484,7 +529,8 @@ export function readOnlyToolNames(): Promise<ReadonlySet<string>> {
  */
 export async function isReadOnlyTool(toolName: string): Promise<boolean> {
   try {
-    return (await readOnlyToolNames()).has(toolName);
+    const { readOnlyToolNames } = await import("../define-tool.js");
+    return readOnlyToolNames().has(toolName);
   } catch (err) {
     readOnlyLogger.error(
       { err, toolName },
@@ -494,11 +540,20 @@ export async function isReadOnlyTool(toolName: string): Promise<boolean> {
   }
 }
 
+/**
+ * True when the tool's `sessionId` names the session it ACTS ON
+ * (`actsOnSession` on its definition), not the caller's own.
+ */
+async function actsOnSession(toolName: string): Promise<boolean> {
+  const { toolDefinition } = await import("../define-tool.js");
+  return toolDefinition(toolName)?.actsOnSession === true;
+}
+
 // The session-status vocabulary now lives in a leaf module
 // (`services/focus-sessions/session-statuses.ts`) so services can import it
 // without pulling this file's hub-protocol router in. Re-exported here so every
 // existing importer is unchanged — one declaration, two names for it.
-import { OPEN_SESSION_STATUSES } from "../../../services/focus-sessions/session-statuses.js";
+import { IN_FLIGHT_SESSION_STATUSES } from "../../../services/focus-sessions/session-statuses.js";
 import { ambientWorkWhere } from "../../../services/focus-sessions/session-kind.js";
 import {
   resolveWorkSession,
@@ -506,6 +561,7 @@ import {
   type WorkSessionResolution,
 } from "../../../services/focus-sessions/resolve-work-session.js";
 import { resolveRoomSession } from "../../../services/messaging/room-session.js";
+import { attachConversationToNamedSession } from "../../../services/focus-sessions/session-client-binding.js";
 export {
   OPEN_SESSION_STATUSES,
   SESSION_STATUSES,
@@ -543,10 +599,7 @@ export async function listOpenFocusSessions(
           // `startedAt`, so the column default stamps the cron's materialisation
           // time, and ordering by `startedAt desc` would pick it over the
           // person's real current work.
-          inArray(
-            focusSessions.status,
-            OPEN_SESSION_STATUSES.filter((s) => s !== "scheduled")
-          ),
+          inArray(focusSessions.status, [...IN_FLIGHT_SESSION_STATUSES]),
           // The session the PERSON is in. This resolver decides which session
           // an agent's write is FILED UNDER. An open automation run or a
           // receipt is newer than the person's work most mornings (the 08:00
@@ -583,6 +636,11 @@ export type SessionAttribution = "explicit" | "derived";
 
 export interface ResolvedSession {
   sessionId: string;
+  /**
+   * What the write context records (A1): `explicit` places the write into the
+   * session's project. Also `explicit` for the ONE open session this client
+   * started, which the report still calls `derived` via `client`.
+   */
   attribution: SessionAttribution;
   /**
    * Set when the derived session is this client's auto-opened RECEIPT: its
@@ -605,6 +663,7 @@ export async function resolveAmbientSession(
   return resolveWorkSession({
     userId,
     clientKey: requestClientKey(agentUserId),
+    agentUserId: agentUserId ?? null,
   });
 }
 
@@ -627,9 +686,10 @@ export interface SessionAttributionReport {
   /**
    * `derived` only: `client` = the session bound to THIS client (one it
    * started, or the one auto-opened for it); `unclaimed` = the single open work
-   * session no client has claimed.
+   * session no client has claimed; `run` = the session of the run a worker
+   * launched that this call comes from (decision D4 a64f5801).
    */
-  via?: "client" | "unclaimed";
+  via?: "run" | "client" | "unclaimed";
   /**
    * Several sessions could answer, so NONE was guessed — the write is grouped
    * under this client's own (auto-opened) session instead. Either several
@@ -657,6 +717,12 @@ export interface SessionAttributionReport {
     sessionId: string;
     reason: "not-owned" | "ownership-check-failed";
   };
+  /**
+   * `explicit` only: this conversation had no session of its own and named
+   * this one, so it is now attached to it: its later unaddressed writes are
+   * filed there (`attachConversationToNamedSession`, founder's answer 6).
+   */
+  attached?: true;
 }
 
 export interface SessionResolution {
@@ -690,6 +756,10 @@ export async function resolveSessionHandle(
     typeof args.sessionId === "string" && args.sessionId.trim() !== ""
       ? args.sessionId
       : undefined;
+  // Named as the caller's OWN session (attach on naming): a `sessionId` the
+  // write is filed under, or a coordination post's `fromSessionId`. Never a
+  // session the tool acts on, nor a room the caller posts into.
+  let namedAsOwn = !!explicit && !(await actsOnSession(toolName));
   // A COORDINATION POST (`intent` / `toSessionId`) is written FROM the
   // caller's session INTO another session's room: the room names the TARGET,
   // so it must never become this call's session — that filed "A wrote to B"
@@ -705,6 +775,7 @@ export async function resolveSessionHandle(
     args.fromSessionId.trim() !== ""
   ) {
     explicit = args.fromSessionId;
+    namedAsOwn = true;
   }
   // A post into a session's OWN room names that session: the channel identifies
   // it as surely as a `sessionId` would. Without this, a post to the room the
@@ -720,22 +791,47 @@ export async function resolveSessionHandle(
     const room = await resolveRoomSession(args.channelId);
     if (room && room.userId === userId) explicit = room.id;
   }
+  const clientKey = requestClientKey(agentUserId);
   const r = await resolveWorkSession({
     userId,
     explicitSessionId: explicit,
-    clientKey: requestClientKey(agentUserId),
+    clientKey,
+    agentUserId: agentUserId ?? null,
   });
   if (r.source === "explicit" && r.sessionId) {
+    const attached =
+      namedAsOwn &&
+      (await attachConversationToNamedSession({
+        userId,
+        clientKey,
+        sessionId: r.sessionId,
+      }));
     return {
       session: { sessionId: r.sessionId, attribution: "explicit" },
-      attribution: { session: "explicit", ambiguous: false, openCount: null },
+      attribution: {
+        session: "explicit",
+        ambiguous: false,
+        openCount: null,
+        ...(attached ? { attached: true as const } : {}),
+      },
     };
   }
-  if ((r.source === "client" || r.source === "unclaimed") && r.sessionId) {
+  if (
+    (r.source === "run" || r.source === "client" || r.source === "unclaimed") &&
+    r.sessionId
+  ) {
+    // A1, founder decision (2026-12-18): the session THIS conversation started
+    // (or attached to by naming it) is NAMED, not guessed, when it is its ONLY
+    // open one: `resolveWorkSession` answers `client` + not auto-opened only
+    // then (several started ⇒ `none`). It may place the write into its
+    // project, exactly as passing its `sessionId` would. The auto-opened
+    // receipt, a run's session and the person's unclaimed one stay derived.
+    // The REPORT below still says how it was found (`derived` via `client`).
+    const ownStarted = r.source === "client" && r.autoOpened === false;
     return {
       session: {
         sessionId: r.sessionId,
-        attribution: "derived",
+        attribution: ownStarted ? "explicit" : "derived",
         ...(r.receiptProjectId !== undefined
           ? { receipt: { projectId: r.receiptProjectId } }
           : {}),
@@ -968,6 +1064,13 @@ export const AUTOMATIONS_PAGE_DEFAULT = 25;
 export const PLAYBOOKS_PAGE_DEFAULT = 25;
 export const WIDGETS_PAGE_DEFAULT = 15;
 export const CAPABILITIES_PAGE_DEFAULT = 20;
+/**
+ * One playbook's stages, paged (`synap_list_playbooks {playbookId, limit,
+ * offset}`): a stage measured ~1,800 chars on the founder's pod (14 stages,
+ * 25 KB), so a default page of 6 fits the cap.
+ */
+export const PLAYBOOK_STAGES_PAGE_DEFAULT = 6;
+export const PLAYBOOK_STAGES_PAGE_MAX = 100;
 
 export const REASONING_MAX_CHARS = 2000;
 
@@ -1090,9 +1193,14 @@ export async function rejectMissingWriteWorkspace(
  * over as bare locals inside the giant switch. One object, one shape, so
  * every domain handler file destructures only the fields it actually uses.
  */
-export interface McpToolContext {
+export interface McpToolContext<A = any> {
   toolName: string;
-  args: Record<string, unknown>;
+  /**
+   * The tool's input as the door PARSED it (`parseToolArgs`): typed in a
+   * handler map (`McpHandlerMap`), untyped for a shared helper or a test that
+   * calls a handler directly.
+   */
+  args: A;
   userId: string;
   apiKeyScopes: string[];
   agentUserId?: string;
@@ -1117,5 +1225,13 @@ export interface McpToolContext {
 
 export type McpToolHandler = (ctx: McpToolContext) => Promise<CallToolResult>;
 
-/** A domain handler file's exported slice of the full tool → handler map. */
-export type McpHandlerMap = Partial<Record<string, McpToolHandler>>;
+/**
+ * A domain handler file's slice of the tool → handler map: keyed by a DEFINED
+ * tool name (any other key does not compile), each handler's `ctx.args` typed
+ * as its tool's parsed input (`ToolArgs`, define-tool.ts).
+ */
+export type McpHandlerMap = {
+  [N in ToolName]?: (
+    ctx: McpToolContext<ToolArgs<N>>
+  ) => Promise<CallToolResult>;
+};

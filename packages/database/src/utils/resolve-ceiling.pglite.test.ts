@@ -37,6 +37,15 @@ const M0430 = readFileSync(
   resolve(HERE, "../../migrations/0430_compute_spend_ceiling.sql"),
   "utf8"
 );
+// 0467 adds the read-only runs axis. Only its axis statement here: its
+// settings seed is migrations-0467.pglite.test.ts's.
+const M0467_AXIS = readFileSync(
+  resolve(HERE, "../../migrations/0467_read_recipe_settings.sql"),
+  "utf8"
+)
+  .split("\n")
+  .filter((line) => line.startsWith("ALTER TYPE governance_ceiling_axis"))
+  .join("\n");
 
 const AGENT = "22222222-2222-4222-8222-222222222222";
 const OTHER_AGENT = "33333333-3333-4333-8333-333333333333";
@@ -76,6 +85,7 @@ beforeAll(async () => {
     await pg.exec(`BEGIN; ${M0330} COMMIT;`);
     await pg.exec(`BEGIN; ${M0427} COMMIT;`);
     await pg.exec(`BEGIN; ${M0430} COMMIT;`);
+    await pg.exec(`BEGIN; ${M0467_AXIS} COMMIT;`);
   }
   await pg.query(
     `INSERT INTO users (id, agent_type) VALUES ($1, 'claude-code'), ($2, 'codex')`,
@@ -120,7 +130,8 @@ async function row(p: {
 const subject = { type: "automation", id: AUTOMATION };
 
 describe("resolveCeiling", () => {
-  it("migrations 0330, 0427 and 0430 added every axis and the subject columns", async () => {
+  it("migrations 0330, 0427, 0430 and 0467 added every axis and the subject columns", async () => {
+    expect(M0467_AXIS).toContain("'read_recipe_open_runs'");
     const axes = await pg.query<{ v: string }>(
       `SELECT unnest(enum_range(NULL::governance_ceiling_axis))::text AS v`
     );

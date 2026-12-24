@@ -44,7 +44,17 @@
  */
 
 import type { AgentReach } from "@synap-core/types/agents";
-import { db, and, eq, inArray, isNotNull, links, users } from "@synap/database";
+import type { RouteRefusalReason } from "@synap-core/types/vocabulary";
+import {
+  db,
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  links,
+  liveLinkWhere,
+  users,
+} from "@synap/database";
 import {
   listDispatchableAgentIds,
   ownedAgentIds,
@@ -94,23 +104,10 @@ export interface Routed {
  *                them (pull);
  *   not_member   the pool is a room and the agent is not in it;
  *   paused       a person paused it.
+ * (`wrong_work` is the hand-off's own refusal, `handOffRefusal`: the route
+ * reads no session.)
  */
-export type RouteRefusal =
-  "wrong_reach" | "not_owned" | "not_member" | "paused";
-
-/** A refusal as the sentence a person (or the AI relaying it) reads. */
-export function routeRefusalLine(reason: RouteRefusal, who: string): string {
-  switch (reason) {
-    case "paused":
-      return `${who} is paused: it takes no new work until a person resumes it.`;
-    case "not_owned":
-      return `${who} does not act for the person whose work this is, so it would never pick it up.`;
-    case "wrong_reach":
-      return `${who} is run by the pod: it answers in rooms when asked, it never picks work up.`;
-    case "not_member":
-      return `${who} is not in this room.`;
-  }
-}
+export type RouteRefusal = Exclude<RouteRefusalReason, "wrong_work">;
 
 export type RouteResult =
   | Routed
@@ -263,7 +260,8 @@ async function assignedFor(targets: RouteWork["targets"]): Promise<string[]> {
         inArray(
           links.toId,
           pairs.map((p) => p.id)
-        )
+        ),
+        liveLinkWhere()
       )
     );
   const out: string[] = [];
@@ -275,6 +273,24 @@ async function assignedFor(targets: RouteWork["targets"]): Promise<string[]> {
     }
   }
   return out;
+}
+
+/**
+ * The agents the person chooses among when no rung routed the work: their own
+ * agents of an accepted reach that pass the floor and are not paused (the
+ * pool of rungs 4–5). A list for the person, never a pick.
+ */
+export async function ownedCandidates(
+  work: Pick<RouteWork, "ownerId" | "accept">
+): Promise<string[]> {
+  return (await admitOwnedPool({ ...work, pool: "owned" })).ok;
+}
+
+/** Rungs 4–5's pool: the person's own agents that may take the work. */
+async function admitOwnedPool(
+  work: RouteWork
+): Promise<{ ok: string[]; reach: Map<string, AgentReach> }> {
+  return admit(work, await ownedPool(work.ownerId, work.accept), null);
 }
 
 /** The person's own agents of an accepted reach, oldest first. */
@@ -331,11 +347,7 @@ export async function route(work: RouteWork): Promise<RouteResult> {
   }
 
   // 4–5. single, else the person chooses.
-  const pool = await admit(
-    work,
-    await ownedPool(work.ownerId, work.accept),
-    null
-  );
+  const pool = await admitOwnedPool(work);
   const [only] = pool.ok;
   if (pool.ok.length === 1 && only) {
     return routed(only, pool.reach.get(only)!, "single");

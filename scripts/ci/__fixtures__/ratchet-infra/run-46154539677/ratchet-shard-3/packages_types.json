@@ -1,0 +1,626 @@
+{
+  "numTotalTests": 7084,
+  "numPassedTests": 7075,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/packages/types/src/automations/sentence.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "AssertionError: missing: browser/electron/renderer/src/shared/rule-sentence/RuleSentence.tsx: expected false to be true // Object.is equality\n    at /home/runner/work/backend/backend/packages/types/src/automations/sentence.test.ts:1028:70"
+          ]
+        },
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Error: ENOENT: no such file or directory, open '/home/runner/work/backend/browser/electron/renderer/src/shared/rule-sentence/RuleSentence.tsx'\n    at Object.readFileSync (node:fs:440:20)"
+          ]
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/types/src/renderables/chart-shapers.one-copy.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "AssertionError: missing /home/runner/work/backend/browser/electron: expected false to be true // Object.is equality\n    at /home/runner/work/backend/backend/packages/types/src/renderables/chart-shapers.one-copy.test.ts:70:51"
+          ]
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        },
+        {
+          "status": "passed",
+          "failureMessages": []
+        }
+      ]
+    }
+  ]
+}

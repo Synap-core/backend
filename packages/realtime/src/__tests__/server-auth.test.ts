@@ -19,6 +19,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // ─── Mock the DB layer the validator imports ────────────────────────────────
 // The legacy-row (bcrypt) query; the sha256 lookup query (`.limit(1)`) finds
@@ -27,27 +28,29 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockSelect = vi.fn();
 const mockLookup = vi.fn(async () => [] as unknown[]);
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: () => mockLookup(),
-          then: (
-            ok: (rows: unknown) => unknown,
-            ko: (err: unknown) => unknown
-          ) => (mockSelect() as Promise<unknown>).then(ok, ko),
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => mockLookup(),
+            then: (
+              ok: (rows: unknown) => unknown,
+              ko: (err: unknown) => unknown
+            ) => (mockSelect() as Promise<unknown>).then(ok, ko),
+          }),
         }),
       }),
-    }),
-    update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
-  },
-  and: (...args: unknown[]) => args,
-  eq: (...args: unknown[]) => args,
-  or: (...args: unknown[]) => args,
-  isNull: (...args: unknown[]) => args,
-  gt: (...args: unknown[]) => args,
-}));
+      update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
+    },
+    and: (...args: unknown[]) => args,
+    eq: (...args: unknown[]) => args,
+    or: (...args: unknown[]) => args,
+    isNull: (...args: unknown[]) => args,
+    gt: (...args: unknown[]) => args,
+  })
+);
 
 vi.mock("@synap/database/schema", () => ({
   apiKeys: {
@@ -219,9 +222,9 @@ describe("validateRealtimeApiKey — Phase 3A handshake", () => {
 
 // ─── Handshake middleware — the userId path stays intact ────────────────────
 //
-// The middleware itself is inline in server.ts. We validate the contract
-// at the spec level (rather than re-importing the full server with all its
-// side effects).
+// The middleware's admission now lives in presence-auth.ts (0488), driven for
+// real by presence-auth.test.ts. We validate the contract here at the spec
+// level (rather than re-importing the full server with all its side effects).
 //
 // The contract under test:
 //   • `userId` only → principal.kind === "user", principal.userId === userId

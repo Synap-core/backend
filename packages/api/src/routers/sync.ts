@@ -14,6 +14,7 @@
  */
 
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import {
@@ -41,6 +42,14 @@ import {
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   openSyncPeerToken,
+  planReceivedFile,
+  peerMayWriteWorkspace,
+  receivedReleaseColumns,
+  markReceivedRelease,
+  releaseNumberTakenHere,
+  screenSyncEventsForPeer,
+  screenSupplementaryRowsForPeer,
+  type SyncRowKind,
 } from "@synap/database";
 import {
   intelligenceServices,
@@ -65,6 +74,7 @@ import { upsertSyncPeer } from "./sync-management.js";
 import { flowValidationErrorMessage } from "../services/automations/validate-flow.js";
 import { safeTokenEqual } from "@synap/auth";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
+import { readsNamedInSource } from "@synap-core/types/cell-bridge";
 
 const logger = createLogger({ module: "sync-receive" });
 
@@ -197,14 +207,16 @@ const app = new Hono();
 
 // ── Global body size limit (20 MB) ─────────────────────────────────────────
 // Prevents DoS via oversized payloads on all sync endpoints.
+// Hono's bodyLimit counts the bytes actually read, so a chunked body with no
+// Content-Length is bounded too (the old check read only the header).
 const MAX_BODY_SIZE = 20 * 1024 * 1024;
-app.use("*", async (c, next): Promise<void | Response> => {
-  const contentLength = c.req.header("content-length");
-  if (contentLength && parseInt(contentLength, 10) > MAX_BODY_SIZE) {
-    return c.json({ error: "Payload too large" }, 413);
-  }
-  await next();
-});
+app.use(
+  "*",
+  bodyLimit({
+    maxSize: MAX_BODY_SIZE,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  })
+);
 
 // ── Max batch sizes ─────────────────────────────────────────────────────────
 const MAX_EVENT_BATCH = 1000;
@@ -265,8 +277,22 @@ app.post("/receive", async (c) => {
     "Received sync batch"
   );
 
-  // 3. Materialize events with conflict resolution
-  const result = await materializeBatch(incomingEvents, {
+  // 3. Screen against the peer's spaces BEFORE anything is written (finding
+  //    eb7f77eb): an event that touches a space the peer was not granted is
+  //    neither materialized nor stored, and comes back in `refused`.
+  const { admitted, refused } = await screenSyncEventsForPeer(
+    incomingEvents,
+    auth.workspaceIds
+  );
+  if (refused.length > 0) {
+    logger.warn(
+      { peerId: auth.peerId, refused },
+      "Refused sync events outside the peer's spaces"
+    );
+  }
+
+  // 4. Materialize events with conflict resolution
+  const result = await materializeBatch(admitted, {
     syncPeerId: auth.peerId,
     checkConflicts: true,
   });
@@ -275,6 +301,7 @@ app.post("/receive", async (c) => {
     {
       peerId: auth.peerId,
       received: incomingEvents.length,
+      refused: refused.length,
       materialized: result.materialized,
       conflicts: result.conflicts,
       storedInEvents: result.stored,
@@ -282,7 +309,7 @@ app.post("/receive", async (c) => {
     "Sync batch processed"
   );
 
-  // 4. Split-brain detection: check peer generation headers
+  // 5. Split-brain detection: check peer generation headers
   const peerGen = parseInt(c.req.header("x-sync-generation") ?? "0", 10);
   const peerRole = c.req.header("x-sync-role") ?? "unknown";
 
@@ -296,7 +323,8 @@ app.post("/receive", async (c) => {
 
   return c.json({
     received: true,
-    processed: incomingEvents.length,
+    processed: admitted.length,
+    refused,
     generation: localState.generation,
     role: localState.role,
     splitBrain: splitBrainResult.splitBrain || localState.splitBrainDetected,
@@ -346,8 +374,9 @@ app.get("/pull", async (c) => {
     drizzleSql`${events.type} LIKE '%.completed'`,
   ];
 
-  // Apply workspace filtering if the peer has workspaceIds configured.
-  // Use parameterized inArray/isNull — no raw SQL interpolation.
+  // A scoped peer: the SQL keeps only events that claim one of its spaces or
+  // none (a pre-filter: an event claiming another space can never pass); the
+  // ONE screen below then decides, as on receive. Parameterized inArray/isNull.
   if (auth.workspaceIds && auth.workspaceIds.length > 0) {
     const workspaceIdExpr = drizzleSql<string>`(${events.data}->>'workspaceId')`;
     conditions.push(
@@ -365,6 +394,15 @@ app.get("/pull", async (c) => {
   const hasMore = batch.length > limit;
   const resultBatch = hasMore ? batch.slice(0, limit) : batch;
 
+  // The same screen as /receive (sync-row-spaces.ts): a scoped peer never gets
+  // a space-less (pod-wide, personal) row or a row of a space it was not
+  // granted. The cursor still covers every fetched event, so a withheld one is
+  // never served later either. A whole-pod peer gets everything, no read.
+  const { admitted: served } = await screenSyncEventsForPeer(
+    resultBatch,
+    auth.workspaceIds
+  );
+
   const lastEvent = resultBatch[resultBatch.length - 1];
   const cursor = lastEvent
     ? lastEvent.timestamp instanceof Date
@@ -376,7 +414,8 @@ app.get("/pull", async (c) => {
     {
       peerId: auth.peerId,
       since: since.toISOString(),
-      returned: resultBatch.length,
+      returned: served.length,
+      withheld: resultBatch.length - served.length,
       hasMore,
     },
     "Serving pull batch"
@@ -394,7 +433,7 @@ app.get("/pull", async (c) => {
   const localState = await getSyncGenerationState();
 
   return c.json({
-    events: resultBatch.map((evt) => ({
+    events: served.map((evt) => ({
       id: evt.id,
       type: evt.type,
       subjectType: evt.subjectType,
@@ -428,9 +467,10 @@ const supplementaryInputSchema = z.object({
 });
 
 /** Supported supplementary tables and their upsert logic */
-const SUPPLEMENTARY_TABLES: Record<
-  string,
-  (rows: Record<string, unknown>[]) => Promise<number>
+/** Keyed by the receive screen's row kinds (sync-row-spaces.ts), so a new
+ *  table cannot be added without saying where its rows' spaces come from. */
+const SUPPLEMENTARY_TABLES: Partial<
+  Record<SyncRowKind, (rows: Record<string, unknown>[]) => Promise<number>>
 > = {
   /**
    * workspaces — no FK dependencies on other synced tables.
@@ -671,6 +711,7 @@ const SUPPLEMENTARY_TABLES: Record<
           id: row.id as string,
           workspaceId: row.workspaceId as string,
           createdBy: (row.createdBy as string) ?? "sync",
+          agentUserId: (row.agentUserId as string) ?? null,
           name: (row.name as string) ?? "Synced Automation",
           description: (row.description as string) ?? null,
           triggerType:
@@ -702,6 +743,8 @@ const SUPPLEMENTARY_TABLES: Record<
             : new Date(),
         };
         const updateSet: Partial<typeof automations.$inferInsert> = {
+          createdBy: values.createdBy,
+          agentUserId: values.agentUserId,
           name: values.name,
           description: values.description,
           triggerConfig: values.triggerConfig,
@@ -729,6 +772,8 @@ const SUPPLEMENTARY_TABLES: Record<
             "Replicated automation has an invalid flowDefinition — storing it anyway (replica fidelity)"
           );
         }
+        // A status word this pod's CHECK does not know (a newer peer) fails
+        // the upsert: the row is logged and skipped below, kept on the peer.
         await db.insert(automations).values(values).onConflictDoUpdate({
           target: automations.id,
           set: updateSet,
@@ -778,6 +823,7 @@ const SUPPLEMENTARY_TABLES: Record<
           outputSummary: values.outputSummary,
           completedAt: values.completedAt,
         };
+        // Same as automations: an unknown status word is logged and skipped.
         await db.insert(automationRuns).values(values).onConflictDoUpdate({
           target: automationRuns.id,
           set: updateSet,
@@ -1175,7 +1221,7 @@ const SUPPLEMENTARY_TABLES: Record<
           id: row.id as string,
           typeKey: (row.typeKey as string) ?? "synced-widget",
           workspaceId: (row.workspaceId as string) ?? null,
-          name: (row.name as string) ?? "Synced Widget",
+          name: (row.name as string) ?? "Synced Cell",
           description: (row.description as string) ?? null,
           icon: (row.icon as string) ?? null,
           category: (row.category as string) ?? null,
@@ -1198,6 +1244,9 @@ const SUPPLEMENTARY_TABLES: Record<
           minSize: (row.minSize as { w: number; h: number }) ?? null,
           deps: (row.deps as Record<string, string>) ?? {},
           isActive: (row.isActive as boolean) !== false,
+          // The lifecycle (0457) follows the replicated flag; a peer's draft
+          // or proposed status passed no approval here.
+          status: (row.isActive as boolean) !== false ? "active" : "retired",
           version: (row.version as string) ?? "1.0.0",
           // FLOORED to "generated" unconditionally — peer-supplied `trustLevel`
           // is DISCARDED, mirroring `bundleSource: null` above.
@@ -1214,6 +1263,10 @@ const SUPPLEMENTARY_TABLES: Record<
           //
           // "generated" is the floor, not a default: do not restore the `??`.
           trustLevel: "generated",
+          // What its frame may read: the read ops its source names, never the
+          // peer's declaration and never NULL (a cell that declares nothing
+          // reads nothing, finding e8258461). Derived again on update.
+          reads: readsNamedInSource((row.rendererSource as string) ?? ""),
           // NULL unconditionally, for the reason trustLevel is floored: the
           // content fingerprint says "this exact content was approved (or
           // written by its operator) HERE" (decision Q9, migration 0396). A
@@ -1221,6 +1274,12 @@ const SUPPLEMENTARY_TABLES: Record<
           // value is not one this pod computed. Cleared on update too, so a
           // synced change of content never keeps the stamp of the old one.
           contentSha256: null,
+          // NULL unconditionally, for the same reason: a kept version of this
+          // pod describes content written HERE (`widget_definition_versions`,
+          // 0480; versions are not replicated). A synced change of content
+          // must not keep pointing at the version it replaced; the next local
+          // write records the next version.
+          liveVersion: null,
           role:
             (row.role as typeof widgetDefinitions.$inferInsert.role) ??
             "widget",
@@ -1253,9 +1312,12 @@ const SUPPLEMENTARY_TABLES: Record<
           minSize: values.minSize,
           deps: values.deps,
           isActive: values.isActive,
+          status: values.status,
           version: values.version,
           trustLevel: values.trustLevel,
+          reads: values.reads,
           contentSha256: values.contentSha256,
+          liveVersion: null,
           role: values.role,
           contentKind: values.contentKind,
           viewRendererViewTypes: values.viewRendererViewTypes,
@@ -1401,7 +1463,12 @@ app.post("/receive-supplementary", async (c) => {
   }
 
   // 3. Look up the upsert handler for this table
-  const handler = SUPPLEMENTARY_TABLES[table];
+  const handler = Object.prototype.hasOwnProperty.call(
+    SUPPLEMENTARY_TABLES,
+    table
+  )
+    ? SUPPLEMENTARY_TABLES[table as SyncRowKind]
+    : undefined;
   if (!handler) {
     return c.json({ error: `Unsupported supplementary table: ${table}` }, 400);
   }
@@ -1417,14 +1484,30 @@ app.post("/receive-supplementary", async (c) => {
     "Received supplementary sync batch"
   );
 
-  // 4. Upsert rows
-  const processed = await handler(rows);
+  // 4. Screen against the peer's spaces BEFORE any upsert (finding eb7f77eb):
+  //    a row in a space the peer was not granted, or one that would overwrite
+  //    such a row, is not written and comes back in `refused`.
+  const { admitted, refused } = await screenSupplementaryRowsForPeer(
+    table as SyncRowKind,
+    rows,
+    auth.workspaceIds
+  );
+  if (refused.length > 0) {
+    logger.warn(
+      { peerId: auth.peerId, table, refused },
+      "Refused supplementary rows outside the peer's spaces"
+    );
+  }
+
+  // 5. Upsert rows
+  const processed = admitted.length > 0 ? await handler(admitted) : 0;
 
   logger.info(
     {
       peerId: auth.peerId,
       table,
       received: rows.length,
+      refused: refused.length,
       processed,
     },
     "Supplementary sync batch processed"
@@ -1433,13 +1516,14 @@ app.post("/receive-supplementary", async (c) => {
   return c.json({
     received: true,
     processed,
+    refused,
   });
 });
 
 // ─── File Sync Endpoints ───────────────────────────────────────────────────
 
 const filePayloadSchema = z.object({
-  documentId: z.string(),
+  documentId: z.string().uuid(),
   storageKey: z.string(),
   mimeType: z.string().default("application/octet-stream"),
   size: z.number().optional(),
@@ -1448,11 +1532,26 @@ const filePayloadSchema = z.object({
   currentVersion: z.number().optional(),
   workspaceId: z.string().optional(),
   contentBase64: z.string(),
+  // The document's current release (0533): a version ROW id, no FK. Absent =
+  // a sender that predates releases: the pointer here is left as it is.
+  releasedVersionId: z.string().uuid().nullable().optional(),
 });
 
+/**
+ * The release fields a version carries over the sync (0533). Only a whole
+ * release is applied (`receivedReleaseColumns`); anything else is a draft.
+ */
+const releaseFieldsSchema = {
+  kind: z.string().nullable().optional(),
+  releaseNumber: z.number().nullable().optional(),
+  label: z.string().max(200).nullable().optional(),
+  releasedBy: z.string().nullable().optional(),
+  releasedAt: z.string().nullable().optional(),
+};
+
 const fileVersionPayloadSchema = z.object({
-  versionId: z.string(),
-  documentId: z.string(),
+  versionId: z.string().uuid(),
+  documentId: z.string().uuid(),
   version: z.number().optional(),
   content: z.string().nullable().optional(),
   contentBase64: z.string().optional(),
@@ -1471,6 +1570,14 @@ const fileVersionPayloadSchema = z.object({
   authorId: z.string().nullable().optional(),
   message: z.string().nullable().optional(),
   createdAt: z.string().optional(),
+  ...releaseFieldsSchema,
+});
+
+/** A version released after it was sent (sync-push-files phase C). */
+const fileReleasePayloadSchema = z.object({
+  versionId: z.string().uuid(),
+  documentId: z.string().uuid(),
+  ...releaseFieldsSchema,
 });
 
 /**
@@ -1493,19 +1600,43 @@ app.post("/receive-file", async (c) => {
     return c.json({ error: "Invalid payload" }, 400);
   }
 
-  // Validate storageKey before passing to storage layer
-  if (
-    !/^[a-zA-Z0-9_\-/.]+$/.test(body.storageKey) ||
-    body.storageKey.includes("..")
-  ) {
-    return c.json({ error: "Invalid storageKey" }, 400);
+  // What this peer may write (sync-replica-scope.ts, finding 1da8d312): the
+  // object key is derived under the peer's own namespace, never taken as sent,
+  // and both the space the body claims and the space of the document it would
+  // overwrite must be in the peer's scope. Decided BEFORE anything is stored.
+  let plan: ReturnType<typeof planReceivedFile>;
+  try {
+    const existing = await db.query.documents.findFirst({
+      columns: { id: true, workspaceId: true },
+      where: eq(documents.id, body.documentId),
+    });
+    plan = planReceivedFile({
+      peer: authResult,
+      remoteKey: body.storageKey,
+      claimedWorkspaceId: body.workspaceId ?? null,
+      existing: existing ?? null,
+    });
+  } catch (err) {
+    logger.error(
+      { err, documentId: body.documentId },
+      "Could not check a received file against the peer's scope"
+    );
+    return c.json({ received: false, error: "Storage failed" }, 500);
   }
+  if (!plan.ok) {
+    logger.warn(
+      { peerId: authResult.peerId, documentId: body.documentId },
+      `Refused a received file: ${plan.error}`
+    );
+    return c.json({ error: plan.error }, plan.status);
+  }
+  const storageKey = plan.storageKey;
 
   try {
     // Store content in local S3/MinIO
     const buffer = Buffer.from(body.contentBase64, "base64");
     const { storage } = await import("@synap/storage");
-    await storage.upload(body.storageKey, buffer, {
+    await storage.upload(storageKey, buffer, {
       contentType: body.mimeType,
     });
 
@@ -1516,24 +1647,38 @@ app.post("/receive-file", async (c) => {
       workspaceId: body.workspaceId ?? null,
       title: body.title ?? "Synced Document",
       type: body.type ?? "document",
-      storageKey: body.storageKey,
+      storageKey,
       mimeType: body.mimeType,
       size: body.size ?? buffer.length,
       currentVersion: body.currentVersion ?? 1,
+      // The pointer may name a row not here yet (no FK, 0533 §2): a read
+      // answers "no release yet" until the row arrives marked.
+      ...(body.releasedVersionId !== undefined
+        ? { releasedVersionId: body.releasedVersionId }
+        : {}),
     };
     const docUpdateSet: Partial<typeof documents.$inferInsert> = {
       storageKey: docValues.storageKey,
       mimeType: docValues.mimeType,
       size: docValues.size,
       currentVersion: docValues.currentVersion,
+      ...(body.releasedVersionId !== undefined
+        ? { releasedVersionId: body.releasedVersionId }
+        : {}),
       updatedAt: new Date(),
     };
+    // The scope holds in the statement too: a row that appeared in another
+    // space between the check above and this write is left untouched.
+    const scope = authResult.workspaceIds;
     await db
       .insert(documents)
       .values(docValues)
       .onConflictDoUpdate({
         target: [documents.id],
         set: docUpdateSet,
+        ...(scope && scope.length > 0
+          ? { setWhere: inArray(documents.workspaceId, scope) }
+          : {}),
       });
 
     logger.debug({ documentId: body.documentId }, "File received and stored");
@@ -1568,20 +1713,64 @@ app.post("/receive-file-version", async (c) => {
 
   try {
     const existingDoc = await db.query.documents.findFirst({
+      columns: { workingState: false },
       where: eq(documents.id, body.documentId),
     });
+    // A version belongs to a document this peer may write (its space in the
+    // peer's scope), and an existing version is never re-uploaded: its object
+    // key is derived from the version id, so a re-sent id would overwrite the
+    // stored snapshot of whatever document owns it (finding 1da8d312).
+    if (
+      !existingDoc ||
+      !peerMayWriteWorkspace(authResult.workspaceIds, existingDoc.workspaceId)
+    ) {
+      logger.warn(
+        { peerId: authResult.peerId, documentId: body.documentId },
+        "Refused a received file version: no document this peer may write"
+      );
+      return c.json({ error: "This peer may not write to that document" }, 403);
+    }
+    const existingVersion = await db.query.documentVersions.findFirst({
+      columns: { id: true },
+      where: eq(documentVersions.id, body.versionId),
+    });
+    if (existingVersion) {
+      return c.json({ received: true, backpressure: false });
+    }
     const contentBuffer = body.contentBase64
       ? Buffer.from(body.contentBase64, "base64")
       : Buffer.from(body.content ?? "", "utf-8");
     const snapshot = await uploadDocumentVersionSnapshot({
-      userId: existingDoc?.userId ?? "sync",
+      userId: existingDoc.userId,
       documentId: body.documentId,
       versionId: body.versionId,
-      documentType: existingDoc?.type,
+      documentType: existingDoc.type,
       mimeType:
-        body.mimeType ?? existingDoc?.mimeType ?? "application/octet-stream",
+        body.mimeType ?? existingDoc.mimeType ?? "application/octet-stream",
       content: contentBuffer,
     });
+    // A row released before it was sent arrives with its release, unless
+    // that number is another row's release here (both pods released while
+    // apart): then it lands a draft, and the conflict is logged.
+    let release = receivedReleaseColumns(body);
+    if (
+      release &&
+      (await releaseNumberTakenHere(
+        body.documentId,
+        release.releaseNumber,
+        body.versionId
+      ))
+    ) {
+      logger.warn(
+        {
+          peerId: authResult.peerId,
+          versionId: body.versionId,
+          releaseNumber: release.releaseNumber,
+        },
+        "A received version's release number is another version's release here: stored as a draft"
+      );
+      release = null;
+    }
     const versionValues: typeof documentVersions.$inferInsert = {
       id: body.versionId,
       documentId: body.documentId,
@@ -1591,6 +1780,7 @@ app.post("/receive-file-version", async (c) => {
       authorId: body.authorId ?? "sync",
       message: body.message,
       createdAt: body.createdAt ? new Date(body.createdAt) : new Date(),
+      ...(release ?? {}),
     };
     await db
       .insert(documentVersions)
@@ -1603,6 +1793,77 @@ app.post("/receive-file-version", async (c) => {
     logger.error(
       { err, versionId: body.versionId },
       "Failed to store file version"
+    );
+    return c.json({ received: false, error: "Storage failed" }, 500);
+  }
+});
+
+/**
+ * POST /receive-file-release — a version this peer sent earlier was released
+ * since (sync-push-files phase C). Marks the row held here; never writes
+ * content, never renumbers (`markReceivedRelease`).
+ */
+app.post("/receive-file-release", async (c) => {
+  const authResult = await authenticateReceivePeer(
+    c.req.header("authorization") ?? null
+  );
+  if (!authResult) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  let body: z.infer<typeof fileReleasePayloadSchema>;
+  try {
+    body = fileReleasePayloadSchema.parse(await c.req.json());
+  } catch (err) {
+    logger.warn({ err }, "Invalid payload in /receive-file-release");
+    return c.json({ error: "Invalid payload" }, 400);
+  }
+  const release = receivedReleaseColumns(body);
+  if (!release) {
+    return c.json({ error: "Not a release" }, 400);
+  }
+
+  try {
+    const existingDoc = await db.query.documents.findFirst({
+      columns: { id: true, workspaceId: true },
+      where: eq(documents.id, body.documentId),
+    });
+    // The same scope as a version write: a document this peer may write.
+    if (
+      !existingDoc ||
+      !peerMayWriteWorkspace(authResult.workspaceIds, existingDoc.workspaceId)
+    ) {
+      logger.warn(
+        { peerId: authResult.peerId, documentId: body.documentId },
+        "Refused a received release: no document this peer may write"
+      );
+      return c.json({ error: "This peer may not write to that document" }, 403);
+    }
+    const outcome = await markReceivedRelease({
+      documentId: body.documentId,
+      versionId: body.versionId,
+      release,
+    });
+    if (outcome === "other_document") {
+      return c.json({ error: "That version belongs to another document" }, 403);
+    }
+    if (outcome === "number_taken") {
+      logger.warn(
+        {
+          peerId: authResult.peerId,
+          versionId: body.versionId,
+          releaseNumber: release.releaseNumber,
+        },
+        "A received release number is another version's release here: not applied"
+      );
+    }
+    // `version_not_here`: the row has not arrived yet; it will, with its
+    // release, through /receive-file-version.
+    return c.json({ received: true, backpressure: false, outcome });
+  } catch (err) {
+    logger.error(
+      { err, versionId: body.versionId },
+      "Failed to mark a received release"
     );
     return c.json({ received: false, error: "Storage failed" }, 500);
   }

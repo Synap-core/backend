@@ -134,7 +134,8 @@ async function main(): Promise<void> {
             'feeds',
             ${metadata}::jsonb
           )
-          ON CONFLICT (from_type, from_id, to_type, to_id, link_type) DO NOTHING
+          ON CONFLICT (from_type, from_id, to_type, to_id, link_type)
+            WHERE state = 'active' DO NOTHING
         `;
         created++;
       }

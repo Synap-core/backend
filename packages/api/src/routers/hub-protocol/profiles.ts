@@ -33,6 +33,8 @@ import {
   PropertyValueType,
   slugifyPropertyKey,
   RENDERER_SURFACES,
+  TEMPORAL_ROLES,
+  PROPERTY_ROLES,
 } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
@@ -43,6 +45,8 @@ import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { setProfileRenderer } from "../../services/profiles/set-profile-renderer.js";
+import { bindingProjectOf } from "../../services/profiles/renderer-ref-scope.js";
+import { assertBindingProjectVisible } from "../../services/profiles/renderer-binding-authz.js";
 import {
   assertCellBindable,
   assertRendererBindingTarget,
@@ -73,7 +77,7 @@ const ProfileRendererContentKindSchema = z.enum(PROFILE_CONTENT_KINDS);
  * of `createPropertyDefs` when its one gate granted the batch.
  */
 async function applyGrantedPropertyDef(input: CreateAndLinkPropertyDefInput) {
-  const { propertyDef, link, existing, ignored } =
+  const { propertyDef, link, existing, ignored, globalField } =
     await createAndLinkPropertyDef(input);
 
   // HONESTY FLOOR: `property-defs.create` is slug-idempotent and NOT
@@ -87,6 +91,29 @@ async function applyGrantedPropertyDef(input: CreateAndLinkPropertyDefInput) {
   // NOT implemented: the founder's rule is no silent convergence, but the
   // thing must stay editable through a door — so the receipt NAMES that
   // door (`updatePropertyDef` below) and the def's id.
+  if (existing && globalField?.outcome === "reused") {
+    // The slug matched a pod-wide field and the declaration agreed with it:
+    // the kind now uses that shared field. Said, never implied.
+    return {
+      status: "unchanged" as const,
+      proposalId: null,
+      propertyDef,
+      link,
+      ignored,
+      globalField,
+      message: `Reused global field '${input.slug}' (id ${propertyDef.id}): a pod-wide field with this slug matched your declaration, so this kind now uses it. It is shared with every kind that uses it, so never change it for this kind alone. To give this kind its own field instead, declare a different slug.${
+        ignored.length > 0
+          ? ` NOT applied: ${ignored
+              .map(
+                (i) =>
+                  `${i.field}: you declared ${JSON.stringify(i.declared)}, the shared field holds ${JSON.stringify(i.stored)}`
+              )
+              .join("; ")}.`
+          : ""
+      }`,
+    };
+  }
+
   if (existing) {
     return {
       status: "unchanged" as const,
@@ -113,6 +140,23 @@ async function applyGrantedPropertyDef(input: CreateAndLinkPropertyDefInput) {
     proposalId: null,
     propertyDef,
     link,
+    // The slug matched a pod-wide field whose type or allowed values differ:
+    // this kind got its OWN field, and the shared one was left alone.
+    ...(globalField?.outcome === "shadowed"
+      ? {
+          globalField,
+          message: `Created this kind's own field '${input.slug}'. A pod-wide field with this slug exists (id ${globalField.id}) but differs: ${(
+            globalField.conflicts ?? []
+          )
+            .map(
+              (i) =>
+                `${i.field}: you declared ${JSON.stringify(i.declared)}, the shared field holds ${JSON.stringify(i.stored)}`
+            )
+            .join(
+              "; "
+            )}. The shared field and the kinds that use it were not changed.`,
+        }
+      : {}),
   };
 }
 
@@ -319,6 +363,9 @@ export const hubProfilesRouter = router({
         /** One object's id — enables the `·object` rungs of `renderer_bindings`.
          *  Forwarded verbatim so this door resolves what the tRPC door does. */
         subjectId: z.string().optional(),
+        /** The project the host renders inside — enables the `project` rungs
+         *  (0487). Forwarded verbatim, like `subjectId`. */
+        projectId: z.string().uuid().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -336,6 +383,7 @@ export const hubProfilesRouter = router({
         profileSlug: input.profileSlug,
         contentKind: input.contentKind,
         subjectId: input.subjectId,
+        projectId: input.projectId,
       });
     }),
 
@@ -358,7 +406,8 @@ export const hubProfilesRouter = router({
    * proposal via the SAME `setProfileRenderer` service used here.
    *
    * scope 'workspace' (default) writes the per-workspace overlay; scope 'pod'
-   * writes the profile's system default (visible in every workspace).
+   * writes the profile's system default (visible in every workspace); scope
+   * 'project' (with `projectId`) is that project's choice, read inside it.
    */
   setRenderer: scopedProcedure(["hub-protocol.write"])
     .input(
@@ -381,6 +430,8 @@ export const hubProfilesRouter = router({
         subjectId: z.string().min(1).optional(),
         /** WHICH HOST renders it; omitted = in-app. 'mcp-app' = outside AI hosts. */
         surface: z.enum(RENDERER_SURFACES).optional(),
+        /** The project of a `scope: 'project'` binding (0487). */
+        projectId: z.string().uuid().optional(),
         agentUserId: z.string().uuid().optional(),
         reasoning: z.string().optional(),
       })
@@ -412,6 +463,19 @@ export const hubProfilesRouter = router({
         subjectId: input.subjectId,
         userId: input.userId,
       });
+      // A project binding names a project the caller can SEE, before the gate:
+      // no proposal is filed against a foreign project. Its workspace is the
+      // grant subject, as a workspace binding's own workspace is. Who may EDIT
+      // the project is asked at the write, as for the workspace scope.
+      const projectId = bindingProjectOf({
+        scope,
+        profileSlug: input.profileSlug,
+        subjectId: input.subjectId,
+        projectId: input.projectId,
+      });
+      const projectHome = projectId
+        ? await assertBindingProjectVisible(input.userId, projectId)
+        : null;
       let ref: RendererRef | null = null;
       if (input.cellKey) {
         await assertCellBindable({
@@ -428,7 +492,13 @@ export const hubProfilesRouter = router({
         workspaceId,
         // A `pod` / `user` binding is not a workspace's overlay: for the key's
         // grant it is pod scope, whatever workspace was named (S7).
-        grantWorkspaceId: scope === "workspace" ? workspaceId : null,
+        // A `project` binding is its project's: the project's workspace.
+        grantWorkspaceId:
+          scope === "workspace"
+            ? workspaceId
+            : scope === "project"
+              ? (projectHome?.workspaceId ?? null)
+              : null,
         subjectType: "profile",
         action: "renderer.set",
         source: "intelligence",
@@ -441,6 +511,9 @@ export const hubProfilesRouter = router({
           // proposal payload is byte-identical to what it was before.
           ...(input.subjectId ? { subjectId: input.subjectId } : {}),
           ...(input.surface ? { surface: input.surface } : {}),
+          // Only present for a project binding, so every other payload is
+          // byte-identical to what it was before 0487.
+          ...(projectId ? { projectId } : {}),
           ref,
         },
       });
@@ -465,6 +538,7 @@ export const hubProfilesRouter = router({
         scope,
         ...(input.subjectId ? { subjectId: input.subjectId } : {}),
         ...(input.surface ? { surface: input.surface } : {}),
+        ...(projectId ? { projectId } : {}),
       });
       return { status: "applied" as const, proposalId: null };
     }),
@@ -662,8 +736,6 @@ export const hubProfilesRouter = router({
         return {
           status: "proposed" as const,
           proposalId: perm.proposalId,
-          // A workspace JOIN gate (`isJoinGate`) files a join INSTEAD of the
-          // fields' proposal: the caller must be able to tell (a51e36e4).
           proposalType: perm.proposalType,
           ...(perm.deferred ? { deferred: true as const } : {}),
           fields: slugs,
@@ -749,6 +821,30 @@ export const hubProfilesRouter = router({
          * Applied through the lifecycle door (`setLifecycleInitialStatus`).
          */
         initialStatus: z.string().min(1).nullable().optional(),
+        /**
+         * Say this DATE field is when one kind's records happen (`at`,
+         * `start`, `end`, `due`; `null` clears it), so the time window counts
+         * it. Applied through the temporal-role door (`declareTemporalRole`),
+         * which re-indexes the kind's records.
+         */
+        temporalRole: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(TEMPORAL_ROLES).nullable(),
+          })
+          .optional(),
+        /**
+         * Say what this field MEANS for one kind (founder decision D1): any
+         * property role, `null` clears it. A date role is the same
+         * declaration as `temporalRole`; `status` is refused (the
+         * lifecycle's own door). Applied through `declarePropertyRole`.
+         */
+        role: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(PROPERTY_ROLES).nullable(),
+          })
+          .optional(),
         agentUserId: z.string().uuid().optional(),
         reasoning: z.string().optional(),
       })
@@ -771,12 +867,21 @@ export const hubProfilesRouter = router({
         input.valueType === undefined &&
         input.constraints === undefined &&
         input.uiHints === undefined &&
-        input.initialStatus === undefined
+        input.initialStatus === undefined &&
+        input.temporalRole === undefined &&
+        input.role === undefined
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "Nothing to update: pass at least one of slug, valueType, constraints, uiHints, initialStatus.",
+            "Nothing to update: pass at least one of slug, valueType, constraints, uiHints, initialStatus, temporalRole, role.",
+        });
+      }
+      if (input.temporalRole !== undefined && input.role !== undefined) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Give `role` or `temporalRole`, not both: `role` covers the date roles too.",
         });
       }
 
@@ -830,6 +935,10 @@ export const hubProfilesRouter = router({
           ...(input.initialStatus !== undefined
             ? { initialStatus: input.initialStatus }
             : {}),
+          ...(input.temporalRole !== undefined
+            ? { temporalRole: input.temporalRole }
+            : {}),
+          ...(input.role !== undefined ? { role: input.role } : {}),
         },
       });
 
@@ -856,6 +965,10 @@ export const hubProfilesRouter = router({
         ...(input.initialStatus !== undefined
           ? { initialStatus: input.initialStatus }
           : {}),
+        ...(input.temporalRole !== undefined
+          ? { temporalRole: input.temporalRole }
+          : {}),
+        ...(input.role !== undefined ? { role: input.role } : {}),
       });
 
       return {

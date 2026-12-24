@@ -15,7 +15,41 @@ export const en = {
     "Show all {n, plural, one {# write} other {# writes}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# write} other {# writes}} could not be read — the raw request is under Advanced.",
-  "toolRun.heading": "{action} · {tool}",
+  "move.final": "Final",
+  "move.label": "Status",
+  "session.stage": "Moves to the step",
+  "session.completes": "Marks done",
+  "session.withdraws": "Withdraws",
+  // The agent's own words for a withdrawal (untrusted text, drawn plain).
+  "session.retireReason": "Why",
+  "session.outputs": "Outputs",
+  "session.criteria": "What counts as done",
+  "session.goal": "Files it into the goal",
+  "session.progress": "Progress",
+  "session.progressValue": "{n}%",
+  // A hand-off (`assign_agent`) and its other half (`remove_agent`).
+  "session.handTo": "Hands it to",
+  "session.takeOff": "Takes off",
+  "session.unchanged":
+    "{n, plural, one {# check unchanged} other {# checks unchanged}}",
+  "session.added": "Added",
+  "session.changed": "Changed",
+  "session.removed": "Removed",
+  "session.was": "Was: {text}",
+  // The session drawn with its update on it (wave 7 slice 3, design §2.6).
+  "session.step": "Step",
+  "session.loading": "Reading it as it is now…",
+  "session.fold": "{n, plural, one {# unchanged} other {# unchanged}}",
+  // A process's steps drawn with its update on them.
+  "stages.title": "Steps",
+  "stages.fold":
+    "{n, plural, one {# step unchanged} other {# steps unchanged}}",
+  "stages.loading": "Reading its steps as they are now…",
+  "stage.name": "Name",
+  "stage.goal": "Goal",
+  "stage.description": "Description",
+  "stage.tools": "Tools",
+  "stage.lessons": "Lessons",
   "toolRun.sends": "What it sends",
   "toolRun.noArguments": "It sends no arguments.",
   "toolRun.details": "Details",
@@ -30,6 +64,21 @@ export const en = {
   "toolRun.empty": "empty",
   "toolRun.yes": "Yes",
   "toolRun.no": "No",
+  "toolRun.returned": "What it returned",
+  "toolRun.returnedNote": "The run finished. This is what it handed back.",
+  // An action on the outside world drawn as a flow (`OutboundFlow.tsx`): who
+  // sends, where it lands, what comes back. Its sentence and labels come from
+  // the shared reading (`@synap-core/types/proposals/readings`).
+  "outbound.from.pod": "Your Synap",
+  "outbound.from.person": "A person",
+  "outbound.as": "as {account}",
+  "outbound.yourConnection": "through your connection",
+  "outbound.unsendable": "Can’t be unsent once approved.",
+  "outbound.irreversible": "Can’t be taken back once approved.",
+  "outbound.got.sent": "Sent",
+  "outbound.got.held": "Held",
+  "outbound.got.done": "Done",
+  "outbound.openConversation": "Open the conversation",
   "read.notFound.title": "This request couldn’t be found",
   "read.notFound": "It may have been withdrawn, or the link is out of date.",
   "read.forbidden.title": "You don’t have access to this request",
@@ -40,27 +89,34 @@ export const en = {
   "read.loading": "Reading the request…",
   "read.signIn.title": "Signing you in",
   "read.signIn": "You’re signed out. Taking you to sign in…",
-  "read.retry": "Try again",
   "html.reading.label": "Read this change as",
-  "html.reading.result": "Result",
-  "html.reading.side": "Before | After",
   "html.reading.lines": "Lines",
+  // One line on the one frame: the new page runs with no data door until it
+  // is approved (decision 508800cf); Before is the live page as it runs.
+  "html.afterNote": "Not approved yet: this page reads none of your data.",
+  "html.beforeNow": "The page as it is now.",
   "html.before": "Before",
   "html.after": "After",
   "html.loading": "Reading the page…",
   "html.unreadable":
     "The current page couldn’t be read, so this shows the text changes instead.",
   "html.noBefore":
-    "The previous page isn’t kept for this change, so only the result is shown.",
+    "The previous page isn’t kept for this change, so only the new page is shown.",
   "html.unchanged": "The page is the same before and after.",
-  openInDesktop: "Open in the Synap desktop app",
   "decide.pickFirst": "Pick the record for each item first.",
   // An irreversible approve asks once more, in place (feedback-and-forms §3):
   // the verb on the button, named, and Cancel focused beside it.
   "decide.confirmIrreversible": "{verb} · can’t be undone",
   "decide.confirmCancel": "Cancel",
+  // An AI-made verb's own request: the person may let it run without review
+  // (founder, 21 Nov 2026). Taken back on the tool's page.
+  "decide.allowWithoutReview":
+    "From now on, let AIs run “{action}” without asking",
+  "decide.allowWithoutReviewHint":
+    "Its runs stop coming here for review. You can take this back on its tool’s page.",
   "decide.recorded": "Recorded in the",
-  "outcome.approved": "You approved this change: it’s now in your pod.",
+  "decide.recordedMember": "Recorded in Activity.",
+  "outcome.approved": "You approved this change: it’s now in your company.",
   "outcome.auto_approved":
     "This matched an auto-approve rule and is already applied.",
   // One verb with the bar, its sheet and its consequence: reject.
@@ -90,6 +146,16 @@ export const en = {
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
   "stopped.notTried": "{n} not tried",
+  "stopped.waiting": "{n, plural, one {# link waits} other {# links wait}}",
+  "stopped.waitingOn": "Waiting for it:",
+  // One fix per item that could not be filed (founder, 3 Dec 2026): a
+  // button, never only a sentence. The approval then files the rest.
+  "fix.shareKind": "Make {kind} usable in {space}",
+  "fix.fileElsewhere": "File it in {space} instead",
+  "fix.createKind": "Create the kind {kind}",
+  "fix.sent":
+    "Sent for approval. Approve this request again once it’s allowed.",
+  "fix.failed": "Couldn’t fix this item",
   "stopped.landed": "Filed",
   "stopped.linked": "already there, linked",
   "stopped.failed": "Could not be filed",
@@ -119,21 +185,244 @@ export const en = {
   // The door to the object a proposal updates (`UpdatedDoor`): the verb and
   // the noun bundle, so French says "Ouvrir le constat" / "Ouvrir la tâche".
   "updated.open": "{verb} {obj}",
+  "made.title": "What it made",
+  "made.showAll":
+    "Show all {n, plural, one {# object} other {# objects}} it made",
+  "doc.preview": "Document preview",
+  // The document drawn with its proposed change on it (wave 7, design
+  // fe9803a4 §2.3-§3.4): the frame's corner mark, drift, the live read.
+  "frame.create": "Proposed · New",
+  "frame.replace": "Proposed · New version",
+  "frame.update": "Proposed · {n, plural, one {# change} other {# changes}}",
+  "frame.drift": "Changed since asked",
+  // An entity drawn with its proposed change on it (wave 7 slice 2, design
+  // fe9803a4 §2.4): its move, its removal, a capture's items, the read floor.
+  "frame.move": "Proposed · Status",
+  "frame.delete": "Proposed · Will be removed",
+  "frame.leftOut": "Left out",
+  "item.leaveOut": "Leave out",
+  "item.putBack": "Put back",
+  "item.failed": "That didn’t go through. Try again.",
+  // A cleanup pack reviewed item by item (pod health W3 lane E).
+  "pack.count": "{n, plural, one {# item} other {# items}}",
+  "pack.glance": "Applies {apply} of {total}",
+  "pack.glanceLeftOut": "{n} left out",
+  "pack.glanceKept": "{n} kept as it is",
+  "pack.receiptApplied": "{n} applied",
+  "pack.receiptRefused": "{n} couldn’t be applied",
+  "pack.receiptUndone": "{n} undone",
+  "pack.decision.apply": "Apply",
+  "pack.decision.leave_out": "Leave out",
+  "pack.decision.keep": "Keep as it is",
+  "pack.decisionHint.apply": "Applied when you approve the pack",
+  "pack.decisionHint.leave_out": "Not this time: it may be proposed again",
+  "pack.decisionHint.keep": "It is fine as it is: never proposed again",
+  "pack.decisionMenu": "What to do with {name}",
+  "pack.humanOnly":
+    "Applies only with your own approval, never an automatic one",
+  "pack.fromAnalysis": "Found by an AI analysis",
+  "pack.factsShow": "Show what was measured",
+  "pack.factsHide": "Hide what was measured",
+  "pack.notMeasured": "Not measured",
+  "pack.keptAfter": "Kept as it is: never proposed again",
+  "pack.applying": "Being applied",
+  "pack.undo": "Undo",
+  "pack.undoFailed": "Couldn’t undo it. Try again.",
+  "pack.showAll": "Show all {n, plural, one {# item} other {# items}}",
+  "pack.unreadable":
+    "{n, plural, one {# item} other {# items}} could not be read — the raw request is under Advanced.",
+  "pack.readFailed": "This pack’s items couldn’t be read",
+  "pack.readFailedHint":
+    "Nothing in it is shown as fine. The raw request is under Advanced.",
+  "object.hidden":
+    "You can’t open this {obj}, so only what this request would set is shown.",
+  "object.hiddenAny":
+    "You can’t open what this changes, so only what this request would set is shown.",
+  "object.failed":
+    "The rest of this {obj} couldn’t be read, so only what this request changes is shown.",
+  "object.failedAny":
+    "What this changes couldn’t be read, so only what this request changes is shown.",
+  "object.now": "Now",
+  "object.markAdd": "Added:",
+  "object.markChange": "Changed:",
+  "object.markRemove": "Removed:",
+  "object.markBefore": "Before:",
+  "object.markAfter": "After:",
+  "record.showAllFields": "Show all {n} fields",
+  "doc.loading": "Reading the document…",
+  "doc.hidden":
+    "You can’t open this document, so only the parts this request changes are shown.",
+  "doc.unreadable":
+    "The document couldn’t be read, so only the parts this request changes are shown.",
+  "doc.driftedRegion":
+    "This part no longer reads as it did when it was asked, so it is shown on its own.",
+  // A document edit decided change by change (`document-hunks-model.ts`).
+  "hunk.label": "Change {i} of {n}",
+  "hunk.willApply": "Will apply",
+  "hunks.approveAll": "Approve all",
+  "hunks.rejectAll": "Reject all",
+  "hunks.approveSelected":
+    "{n, plural, one {Approve this change} other {Approve # selected}}",
+  "hunks.counts":
+    "{accepted} to apply · {rejected} left out · {undecided} to decide",
+  "hunks.decideRest":
+    "{n, plural, one {Decide the other change first, or approve all.} other {Decide the # other changes first, or approve all.}}",
+  "hunks.unexpressible":
+    "One of these changes can only be approved with the rest: approve all, or reject all.",
+  "hunks.allLeftOut":
+    "Every change is left out: reject all to close the request. Approve all would still apply them.",
+  // The one line a decided document request shows (design §3.4).
+  "decided.approvedByYou": "Approved by you",
+  "decided.approvedBy": "Approved by {who}",
+  "decided.approvedByRule": "Approved by a standing rule",
+  "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  // Approved with some of its items left out (a board change's shapes).
+  "decided.kept": "Kept {kept} of {of}",
+  "decided.undoRule": "Undo rule",
+  "decided.editRule": "Edit rule",
+  "decided.ruleUndone": "Rule taken back",
+  "decided.ruleUndoneHint":
+    "The next request like this one will ask you again.",
+  "decided.ruleUndoFailed": "The rule wasn’t taken back",
+  // The reason mark's door: the rule or the setting behind the ask.
+  "reason.openRule": "See the rule",
+  "reason.openDefaults": "See your approval settings",
+  "decided.approved": "Approved",
+  "decided.rejectedByYou": "Rejected by you",
+  "decided.rejectedBy": "Rejected by {who}",
+  "decided.rejected": "Rejected",
+  "decided.undo": "Undo",
+  "decided.undoConfirm":
+    "Undo this change? What it changed goes back to how it was.",
+  "decided.undoKeep": "Keep it",
+  // The door from a decided request's line on its object to the request's
+  // own page, where everything about it is (who asked, the change, why).
+  "decided.details": "Details",
+  // Once it applied, the request is the object it landed on, live; the
+  // change folds under it (founder, 30 Nov and 1 Dec 2026, `LiveObject.tsx`).
+  "live.title": "As it is now",
+  "live.hidden": "You can’t open this {obj}, so it isn’t shown here.",
+  "live.failed": "It couldn’t be loaded.",
+  // A field the request sets to another item the pod did not name (a bare
+  // reference): the row is still drawn, so nothing is approved unseen.
+  "record.otherItem": "Another item (not named here)",
+  // On the object, a request whose change draws nothing: its rows by name,
+  // and its own page, never the verbs over an empty view.
+  "emptyChange.text": "This change can’t be shown here.",
+  "emptyChange.fields": "It changes: {fields}",
+  "emptyChange.door": "See the request",
+  "live.changed": "What changed",
+  "live.previewNote": "The change as it was asked. It reads none of your data.",
+  // Once it applied, one door to start work from it (plan 1fb5ec9a §3.3, D6):
+  // the matching process, else a job about it, opened where work is done.
+  "doc.showLess": "Show less",
+  "doc.readWhole": "Read the whole document",
+  "doc.truncated":
+    "Only the first {percent}% is drawn here. The whole text is in Advanced, under the request.",
+  "record.showAll": "Show all",
+  "record.showAllLines": "Show all {lines} lines",
+  "record.before": "Before",
+  "record.after": "After",
+  "record.empty": "empty",
+  "record.removed": "removed",
+  /** An agent's ask to add a duty (`agentDuty/create`), its fields. */
+  "duty.sentence": "What it does",
+  "duty.skills": "Skills it loads",
+  "duty.writeMode": "How its changes land, suggested at approval",
+  "duty.asApproved": "As the person approves it",
+  "duty.worker": "Runs as a worker",
+  "duty.yes": "Yes",
+  "duty.no": "No",
+  /**
+   * A plan's playbook, what starts it once approved (each start becomes a
+   * live rule) and when it runs on no subject.
+   */
+  "playbook.noSubject": "None: it collects on its schedule",
+  "playbook.start.run": "{when}: runs on its own",
+  "playbook.start.propose": "{when}: asks you before each run",
+  "playbook.start.appointment": "{when}: opens a job for you",
+  "playbook.start.handedTo": "{when}: runs on its own, handed to the AI",
+  "playbook.start.invalid":
+    "{when}: not a valid start, the step will not apply",
+  "playbook.steps": "{n, plural, one {# step} other {# steps}}",
+  // A vault import reviewed in the order of the act (decision 99b638b1):
+  // its projects, its views, then its records, one step at a time.
+  "vault.steps": "Steps",
+  "vault.stepOf": "Step {n} of {total}",
+  "vault.step.records": "Records",
+  "vault.next": "Next",
+  "vault.projects.lead": "Tick the folders to make into projects.",
+  "vault.views.lead":
+    "Tick the views to make. Each lists what this import brings in, and the next import adds to it.",
+  "vault.signal.frontmatter": "Its note says it is a project",
+  "vault.signal.folder-note": "It has a folder note",
+  "vault.signal.folder": "Only its folder",
+  "vault.notes": "{n, plural, one {# note} other {# notes}}",
+  "vault.reuses": "Reuses the project {name}",
+  "vault.lists.kind": "Lists {kind}",
+  "vault.lists.folder": "Lists the folder {folder}",
+  "vault.lists.project": "Lists the project {project}",
+  "vault.records": "{n, plural, one {# record} other {# records}}",
+  "vault.projectLeftOut": "Its project is left out.",
+  // An import's review: its quality line, the count on Approve, and why a
+  // card was changed.
+  "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
+  "import.changedBy": "Why the import changed this",
+  "import.approveCount": "Approve {ticked} of {total}",
+  "vault.showAll": "Show all {n}",
+  // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
+  "confirmSheet.close": "You can close this window.",
+  "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.sentBack":
+    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
+  "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":
     "{n, plural, one {Afficher l’écriture} other {Afficher les # écritures}}",
   "deferredWrites.unreadable":
     "{n, plural, one {# écriture n’a pas pu être lue} other {# écritures n’ont pas pu être lues}}\u00a0: la requête brute est dans Avancé.",
-  "toolRun.heading": "{action} · {tool}",
+  "move.final": "Final",
+  "move.label": "Statut",
+  "session.stage": "Passe à l’étape",
+  "session.completes": "Marque comme fait",
+  "session.withdraws": "Retire",
+  "session.retireReason": "Pourquoi",
+  "session.outputs": "Livrables",
+  "session.criteria": "Ce qui compte comme fini",
+  "session.goal": "La classe dans l’objectif",
+  "session.progress": "Avancement",
+  "session.progressValue": "{n} %",
+  "session.handTo": "La confie à",
+  "session.takeOff": "En retire",
+  "session.unchanged":
+    "{n, plural, one {# contrôle inchangé} other {# contrôles inchangés}}",
+  "session.added": "Ajouté",
+  "session.changed": "Modifié",
+  "session.removed": "Retiré",
+  "session.was": "Avant : {text}",
+  "session.step": "Étape",
+  "session.loading": "Lecture de son état actuel…",
+  "session.fold": "{n, plural, one {# inchangé} other {# inchangés}}",
+  "stages.title": "Étapes",
+  "stages.fold":
+    "{n, plural, one {# étape inchangée} other {# étapes inchangées}}",
+  "stages.loading": "Lecture de ses étapes actuelles…",
+  "stage.name": "Nom",
+  "stage.goal": "Objectif",
+  "stage.description": "Description",
+  "stage.tools": "Outils",
+  "stage.lessons": "Leçons",
   "toolRun.sends": "Ce qu’il envoie",
   "toolRun.noArguments": "Il n’envoie aucun argument.",
   "toolRun.details": "Détails",
   "toolRun.edit": "Modifier",
-  "toolRun.undoEdit": "Revenir à la proposition",
+  "toolRun.undoEdit": "Revenir à la demande",
   "toolRun.yourChange": "Votre modification, envoyée à l’approbation",
   "toolRun.proposedAs": "Proposé\u00a0:",
   "toolRun.through": "via {tool}",
@@ -143,6 +432,19 @@ export const fr: Catalog<typeof en> = {
   "toolRun.empty": "vide",
   "toolRun.yes": "Oui",
   "toolRun.no": "Non",
+  "toolRun.returned": "Ce qu’il a renvoyé",
+  "toolRun.returnedNote":
+    "L’exécution est terminée. Voici ce qu’elle a renvoyé.",
+  "outbound.from.pod": "Votre Synap",
+  "outbound.from.person": "Une personne",
+  "outbound.as": "en tant que {account}",
+  "outbound.yourConnection": "via votre connexion",
+  "outbound.unsendable": "Ne peut plus être annulé une fois approuvé.",
+  "outbound.irreversible": "Irréversible une fois approuvé.",
+  "outbound.got.sent": "Envoyé",
+  "outbound.got.held": "Retenu",
+  "outbound.got.done": "Terminé",
+  "outbound.openConversation": "Ouvrir la conversation",
   "read.notFound.title": "Cette demande est introuvable",
   "read.notFound":
     "Elle a peut-être été retirée, ou le lien n’est plus à jour.",
@@ -155,26 +457,30 @@ export const fr: Catalog<typeof en> = {
   "read.loading": "Lecture de la demande…",
   "read.signIn.title": "Connexion",
   "read.signIn": "Votre compte n’est plus connecté. Ouverture de la connexion…",
-  "read.retry": "Réessayer",
   "html.reading.label": "Lire ce changement comme",
-  "html.reading.result": "Résultat",
-  "html.reading.side": "Avant | Après",
   "html.reading.lines": "Lignes",
+  "html.afterNote":
+    "Pas encore approuvée : cette page ne lit aucune de vos données.",
+  "html.beforeNow": "La page telle qu’elle est maintenant.",
   "html.before": "Avant",
   "html.after": "Après",
   "html.loading": "Lecture de la page…",
   "html.unreadable":
     "La page actuelle n’a pas pu être lue : voici à la place les changements du texte.",
   "html.noBefore":
-    "La page précédente n’est pas conservée pour ce changement : seul le résultat est affiché.",
+    "La page précédente n’est pas conservée pour ce changement : seule la nouvelle page est affichée.",
   "html.unchanged": "La page est identique avant et après.",
-  openInDesktop: "Ouvrir dans l’application Synap pour ordinateur",
   "decide.pickFirst": "Choisissez d’abord la fiche de chaque élément.",
   "decide.confirmIrreversible": "{verb} · irréversible",
   "decide.confirmCancel": "Annuler",
+  "decide.allowWithoutReview":
+    "Désormais, laisser les IA lancer « {action} » sans vous demander",
+  "decide.allowWithoutReviewHint":
+    "Ses lancements ne passeront plus par votre revue. Vous pouvez revenir dessus sur la page de son outil.",
   "decide.recorded": "Enregistré dans",
+  "decide.recordedMember": "Enregistré dans l’Activité.",
   "outcome.approved":
-    "Vous avez approuvé ce changement\u00a0: il est maintenant dans votre pod.",
+    "Vous avez approuvé ce changement\u00a0: il est maintenant dans votre entreprise.",
   "outcome.auto_approved":
     "Cette demande correspondait à une règle d’approbation automatique et est déjà appliquée.",
   "outcome.rejected":
@@ -201,6 +507,15 @@ export const fr: Catalog<typeof en> = {
   "stopped.couldNot":
     "{n, plural, one {# n’a pas pu être classé} other {# n’ont pas pu être classés}}",
   "stopped.notTried": "{n} non tentés",
+  "stopped.waiting":
+    "{n, plural, one {# lien attend} other {# liens attendent}}",
+  "stopped.waitingOn": "En attente de cet élément :",
+  "fix.shareKind": "Rendre {kind} utilisable dans {space}",
+  "fix.fileElsewhere": "Le classer plutôt dans {space}",
+  "fix.createKind": "Créer le type {kind}",
+  "fix.sent":
+    "Envoyé pour approbation. Approuvez de nouveau cette demande une fois autorisé.",
+  "fix.failed": "Impossible de corriger cet élément",
   "stopped.landed": "Classés",
   "stopped.linked": "déjà là, relié",
   "stopped.failed": "N’a pas pu être classé",
@@ -232,6 +547,171 @@ export const fr: Catalog<typeof en> = {
     "Personne n’a vérifié si cela peut être annulé : considérez-le comme définitif.",
   "updated.open":
     "{verb} {objG, select, f {{objV, select, yes {l’{obj}} other {la {obj}}}} m {{objV, select, yes {l’{obj}} other {le {obj}}}} other {l’élément {Obj}}}",
+  "made.title": "Ce qui a été fait",
+  "made.showAll":
+    "Voir {n, plural, one {l’objet} other {les # objets}} concernés",
+  "doc.preview": "Aperçu du document",
+  "frame.create": "Proposé · Nouveau",
+  "frame.replace": "Proposé · Nouvelle version",
+  "frame.update":
+    "Proposé · {n, plural, one {# changement} other {# changements}}",
+  "frame.drift": "Modifié depuis la demande",
+  "frame.move": "Proposé · Statut",
+  "frame.delete": "Proposé · Sera supprimé",
+  "frame.leftOut": "Laissé de côté",
+  "item.leaveOut": "Laisser de côté",
+  "item.putBack": "Remettre",
+  "item.failed": "Cela n’a pas abouti. Réessayez.",
+  "pack.count": "{n, plural, one {# élément} other {# éléments}}",
+  "pack.glance": "Applique {apply} sur {total}",
+  "pack.glanceLeftOut":
+    "{n, plural, one {# laissé de côté} other {# laissés de côté}}",
+  "pack.glanceKept":
+    "{n, plural, one {# gardé tel quel} other {# gardés tels quels}}",
+  "pack.receiptApplied": "{n, plural, one {# appliqué} other {# appliqués}}",
+  "pack.receiptRefused":
+    "{n, plural, one {# n’a pas pu être appliqué} other {# n’ont pas pu être appliqués}}",
+  "pack.receiptUndone": "{n, plural, one {# annulé} other {# annulés}}",
+  "pack.decision.apply": "Appliquer",
+  "pack.decision.leave_out": "Laisser de côté",
+  "pack.decision.keep": "Garder tel quel",
+  "pack.decisionHint.apply": "Appliqué quand vous approuvez le lot",
+  "pack.decisionHint.leave_out":
+    "Pas cette fois : il pourra être proposé de nouveau",
+  "pack.decisionHint.keep": "Il convient tel quel : plus jamais proposé",
+  "pack.decisionMenu": "Que faire de {name}",
+  "pack.humanOnly":
+    "S’applique seulement avec votre propre approbation, jamais une approbation automatique",
+  "pack.fromAnalysis": "Trouvé par une analyse IA",
+  "pack.factsShow": "Afficher ce qui a été mesuré",
+  "pack.factsHide": "Masquer ce qui a été mesuré",
+  "pack.notMeasured": "Non mesuré",
+  "pack.keptAfter": "Gardé tel quel : plus jamais proposé",
+  "pack.applying": "En cours d’application",
+  "pack.undo": "Annuler",
+  "pack.undoFailed": "Impossible de l’annuler. Réessayez.",
+  "pack.showAll":
+    "Afficher {n, plural, one {l’élément} other {les # éléments}}",
+  "pack.unreadable":
+    "{n, plural, one {# élément n’a pas pu être lu} other {# éléments n’ont pas pu être lus}} — la demande brute est sous Avancé.",
+  "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
+  "pack.readFailedHint":
+    "Rien n’y est présenté comme correct. La demande brute est sous Avancé.",
+  "object.hidden":
+    "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
+  "object.failed":
+    "Le reste {objG, select, f {de cette {obj}} m {{objV, select, yes {de cet {obj}} other {de ce {obj}}}} other {de cet élément}} n’a pas pu être lu : seul ce que cette demande modifie est affiché.",
+  "object.hiddenAny":
+    "Vous ne pouvez pas ouvrir ce que cette demande modifie : seul ce qu’elle définirait est affiché.",
+  "object.failedAny":
+    "Ce que cette demande modifie n’a pas pu être lu : seul ce qu’elle change est affiché.",
+  "object.now": "Maintenant",
+  "object.markAdd": "Ajouté :",
+  "object.markChange": "Modifié :",
+  "object.markRemove": "Supprimé :",
+  "object.markBefore": "Avant :",
+  "object.markAfter": "Après :",
+  "record.showAllFields": "Afficher les {n} champs",
+  "doc.loading": "Lecture du document…",
+  "doc.hidden":
+    "Vous ne pouvez pas ouvrir ce document : seules les parties que cette demande modifie sont affichées.",
+  "doc.unreadable":
+    "Le document n’a pas pu être lu : seules les parties que cette demande modifie sont affichées.",
+  "doc.driftedRegion":
+    "Cette partie a changé depuis la demande : elle est affichée à part.",
+  "hunk.label": "Modification {i} sur {n}",
+  "hunk.willApply": "Sera appliquée",
+  "hunks.approveAll": "Tout approuver",
+  "hunks.rejectAll": "Tout rejeter",
+  "hunks.approveSelected":
+    "{n, plural, one {Approuver cette modification} other {Approuver les # sélectionnées}}",
+  "hunks.counts":
+    "{accepted} à appliquer · {rejected, plural, one {# laissée de côté} other {# laissées de côté}} · {undecided} à décider",
+  "hunks.decideRest":
+    "{n, plural, one {Décidez d’abord l’autre modification, ou approuvez tout.} other {Décidez d’abord les # autres modifications, ou approuvez tout.}}",
+  "hunks.unexpressible":
+    "L’une de ces modifications ne peut être approuvée qu’avec les autres\u00a0: approuvez tout, ou rejetez tout.",
+  "hunks.allLeftOut":
+    "Toutes les modifications sont laissées de côté\u00a0: rejetez tout pour clore la demande. Tout approuver les appliquerait quand même.",
+  "decided.approvedByYou": "Approuvé par vous",
+  "decided.approvedBy": "Approuvé par {who}",
+  "decided.approvedByRule": "Approuvé par une règle permanente",
+  "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.kept": "{kept} sur {of} gardées",
+  "decided.undoRule": "Annuler la règle",
+  "decided.editRule": "Modifier la règle",
+  "decided.ruleUndone": "Règle retirée",
+  "decided.ruleUndoneHint":
+    "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
+  "decided.ruleUndoFailed": "La règle n’a pas été retirée",
+  "reason.openRule": "Voir la règle",
+  "reason.openDefaults": "Voir vos réglages d’approbation",
+  "decided.approved": "Approuvé",
+  "decided.rejectedByYou": "Rejeté par vous",
+  "decided.rejectedBy": "Rejeté par {who}",
+  "decided.rejected": "Rejeté",
+  "decided.undo": "Annuler",
+  "decided.undoConfirm":
+    "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
+  "decided.undoKeep": "Le garder",
+  "decided.details": "Détails",
+  "live.title": "Tel qu’il est maintenant",
+  "live.hidden":
+    "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",
+  "live.failed": "Le chargement a échoué.",
+  "record.otherItem": "Un autre élément (non nommé ici)",
+  "emptyChange.text": "Ce changement ne peut pas être affiché ici.",
+  "emptyChange.fields": "Il modifie : {fields}",
+  "emptyChange.door": "Voir la demande",
+  "live.changed": "Ce qui a changé",
+  "live.previewNote":
+    "Le changement tel qu’il a été demandé. Il ne lit aucune de vos données.",
+  "doc.showLess": "Afficher moins",
+  "doc.readWhole": "Lire tout le document",
+  "doc.truncated":
+    "Seuls les {percent} % premiers sont affichés ici. Le texte entier est dans Avancé, sous la demande.",
+  "record.showAll": "Tout afficher",
+  "record.showAllLines": "Afficher les {lines} lignes",
+  "record.before": "Avant",
+  "record.after": "Après",
+  "record.empty": "vide",
+  "record.removed": "supprimé",
+  "duty.sentence": "Ce qu’elle fait",
+  "duty.skills": "Compétences chargées",
+  "duty.writeMode": "Comment ses changements arrivent, suggéré à l’approbation",
+  "duty.asApproved": "Comme la personne l’approuve",
+  "duty.worker": "Tourne en tâche de fond",
+  "duty.yes": "Oui",
+  "duty.no": "Non",
+  "playbook.noSubject": "Aucun\u00a0: il collecte selon son calendrier",
+  "playbook.start.run": "{when}\u00a0: s’exécute seul",
+  "playbook.start.propose": "{when}\u00a0: vous demande avant chaque exécution",
+  "playbook.start.appointment": "{when}\u00a0: ouvre une tâche pour vous",
+  "playbook.start.handedTo": "{when}\u00a0: s’exécute seul, confié à l’IA",
+  "playbook.start.invalid":
+    "{when}\u00a0: démarrage invalide, l’étape ne s’appliquera pas",
+  "playbook.steps": "{n, plural, one {# étape} other {# étapes}}",
+  "vault.steps": "Étapes",
+  "vault.stepOf": "Étape {n} sur {total}",
+  "vault.step.records": "Fiches",
+  "vault.next": "Suivant",
+  "vault.projects.lead": "Cochez les dossiers à transformer en projets.",
+  "vault.views.lead":
+    "Cochez les vues à créer. Chacune liste ce que cet import apporte, et le prochain import la complète.",
+  "vault.signal.frontmatter": "Sa note dit que c’est un projet",
+  "vault.signal.folder-note": "Il a une note de dossier",
+  "vault.signal.folder": "Seulement son dossier",
+  "vault.notes": "{n, plural, one {# note} other {# notes}}",
+  "vault.reuses": "Réutilise le projet {name}",
+  "vault.lists.kind": "Liste\u00a0: {kind}",
+  "vault.lists.folder": "Liste le dossier {folder}",
+  "vault.lists.project": "Liste le projet {project}",
+  "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
+  "vault.projectLeftOut": "Son projet est laissé de côté.",
+  "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
+  "import.changedBy": "Pourquoi l’import a modifié cette fiche",
+  "import.approveCount": "Approuver {ticked} sur {total}",
+  "vault.showAll": "Tout afficher ({n})",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */
@@ -243,59 +723,40 @@ export function proposalPageT() {
 }
 
 /**
- * "Always approve…" (`AlwaysApproveMenu.tsx`; the founder's words, 18 Nov
- * 2026: the trigger is short, the menu's title and options say exactly what
- * the rule covers): each option says
- * what it covers and what still asks. "Sending, publishing and deleting still
- * ask" is true for every option but "this tool" and a session's tool grant: a
- * broad rule never authorizes a tool run (the outward floor,
- * `resolveGovernanceRule`), and deletes sit under the destructive floor. A
- * rule on the grant itself names the write, so the grant goes through and the
- * tools it hands out then run without asking (`always.grant.covers`). A rule
- * is taken back from a space's Governance tab, which lists the space's rules
- * and the pod-wide ones. The decision's title is the receipt's
- * (`_lib/receipt`).
- *
- * "Always reject…" (`RejectNeverMenu`, same file): stores a deny rule
- * for THIS agent and THIS act, pod-wide (`deriveGovernanceNeverOption`), then
- * rejects the request; the pod refuses that act from then on without asking
- * (decision 956930ad). Both rules are taken back in Settings.
- * `never.reason` is the rejection reason the agent reads.
+ * "Always approve…" / "Always reject…" (`AlwaysApproveMenu.tsx`, design
+ * c38564eb, founder-validated 3 Dec 2026): the trigger opens a sheet with the
+ * two levels the ONE derivation offers (`deriveAlwaysRuleOptions`: this AI,
+ * then your AIs, both pod-wide), what still asks, and, for an approve, the
+ * opt-in "Also approve the N waiting like this one". The option and rule
+ * words are the derivation's (`@synap-core/types`); the sheet's own words are
+ * here. A rule set from a request is taken back in Settings › Review, which
+ * lists the "your AIs" rows too, or in Approvals.
+ * `never.reason` is the rejection reason the AI reads.
  */
 export const alwaysEn = {
   "always.trigger": "Always approve…",
-  "always.menu": "Approve and keep allowing this",
-  "always.capability.label": "Always let your AIs use “{name}”",
-  "always.capability.covers":
-    "Your AIs run this action without asking you, in every space, even when it sends outside your company. Other actions still ask. Take it back on its tool’s page.",
-  "always.action.label": "{change}, always",
-  "always.action.covers":
-    "Your AIs make this change without asking you. Sending, publishing and deleting still ask.",
-  "always.profile.label": "Changes to any “{kind}”, always",
-  "always.profile.covers":
-    "Your AIs change this kind of record without asking you. Sending, publishing and deleting still ask.",
-  "always.agent.label": "This change from this AI, always",
-  "always.agent.covers":
-    "Only this AI, only this change. Your other AIs still ask you.",
-  "always.grant.covers":
-    "Your AIs get tools for their work without asking you, and what those tools send then goes without asking too.",
-  "always.grantAgent.covers":
-    "Only this AI gets tools without asking you, and what those tools send then goes without asking too.",
-  "always.done.body": "From now on: {label}. Take it back in Settings.",
+  "always.title": "Always approve",
+  "always.save": "Approve and save rule",
+  "always.alsoWaiting":
+    "{n, plural, one {Also approve the other request waiting like this one} other {Also approve the # waiting like this one}}",
+  "always.done.body": "From now on: {name}. Take it back in Settings.",
   "always.ruleSaved": "Rule saved",
   "always.ruleFailed": "Approved, but the rule wasn’t saved",
   "always.ruleFailedHint": "The next request like this one will ask you again.",
+  "always.editRule": "Edit rule",
+  "sheet.levels": "Who it applies to",
+  "sheet.cancel": "Cancel",
+  "sheet.changeLater": "Change it later in Approvals",
+  "sheet.loading": "Reading what this rule would cover…",
+  "sheet.failed": "What this rule would cover couldn’t be read.",
+  "sheet.none": "No standing rule fits this change. Decide it here.",
+  "sheet.refused": "No rule can skip this: {sentence}",
   "never.trigger": "Always reject…",
-  "never.menu": "Reject, and never allow this from now on",
-  "never.action.label": "This change from this AI, never",
-  "never.action.covers":
-    "Refused from now on, without asking you. Your other AIs and other changes still ask.",
-  "never.capability.label": "Never let this AI use “{name}”",
-  "never.capability.covers":
-    "This AI can no longer use this tool, even to read. Your other AIs still ask you.",
+  "never.title": "Always reject",
+  "never.save": "Reject and save rule",
   "never.reason":
     "Refused for good: you will not be allowed to make this change again.",
-  "never.done.body": "From now on: {label}. Take it back in Settings.",
+  "never.done.body": "From now on: {name}. Take it back in Settings.",
   "never.ruleFailed": "Nothing changed: the rule wasn’t saved",
   "never.ruleFailedHint": "This request is still waiting for you.",
   "never.rejectFailed": "Refused from now on, but this request is still open",
@@ -303,41 +764,32 @@ export const alwaysEn = {
 
 export const alwaysFr: Catalog<typeof alwaysEn> = {
   "always.trigger": "Toujours approuver…",
-  "always.menu": "Approuver et continuer à l’autoriser",
-  "always.capability.label": "Toujours laisser vos IA utiliser « {name} »",
-  "always.capability.covers":
-    "Vos IA lancent cette action sans vous demander, dans tous les espaces, même pour envoyer hors de votre entreprise. Les autres actions vous sont toujours demandées. Vous pouvez le retirer sur la page de son outil.",
-  "always.action.label": "{change}, toujours",
-  "always.action.covers":
-    "Vos IA font ce changement sans vous demander. Envoyer, publier et supprimer vous sont toujours demandés.",
-  "always.profile.label": "Toute modification du type « {kind} », toujours",
-  "always.profile.covers":
-    "Vos IA modifient ce type de fiche sans vous demander. Envoyer, publier et supprimer vous sont toujours demandés.",
-  "always.agent.label": "Ce changement par cette IA, toujours",
-  "always.agent.covers":
-    "Seulement cette IA, seulement ce changement. Vos autres IA vous demandent toujours.",
-  "always.grant.covers":
-    "Vos IA obtiennent des outils pour leur travail sans vous demander, et ce que ces outils envoient part alors sans vous demander.",
-  "always.grantAgent.covers":
-    "Seule cette IA obtient des outils sans vous demander, et ce que ces outils envoient part alors sans vous demander.",
+  "always.title": "Toujours approuver",
+  "always.save": "Approuver et enregistrer la règle",
+  "always.alsoWaiting":
+    "{n, plural, one {Approuver aussi l’autre demande en attente comme celle-ci} other {Approuver aussi les # en attente comme celle-ci}}",
   "always.done.body":
-    "Désormais\u00a0: {label}. Vous pouvez le retirer dans Réglages.",
+    "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
   "always.ruleSaved": "Règle enregistrée",
   "always.ruleFailed": "Approuvée, mais la règle n’a pas été enregistrée",
   "always.ruleFailedHint":
     "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
+  "always.editRule": "Modifier la règle",
+  "sheet.levels": "À qui elle s’applique",
+  "sheet.cancel": "Annuler",
+  "sheet.changeLater": "Modifiable ensuite dans Approbations",
+  "sheet.loading": "Lecture de ce que cette règle couvrirait…",
+  "sheet.failed": "Ce que cette règle couvrirait n’a pas pu être lu.",
+  "sheet.none":
+    "Aucune règle permanente ne convient à ce changement. Décidez-le ici.",
+  "sheet.refused": "Aucune règle ne peut éviter ceci\u00a0: {sentence}",
   "never.trigger": "Toujours rejeter…",
-  "never.menu": "Rejeter et ne plus l’autoriser",
-  "never.action.label": "Ce changement par cette IA, jamais",
-  "never.action.covers":
-    "Refusé désormais, sans vous demander. Vos autres IA et les autres changements vous sont toujours demandés.",
-  "never.capability.label": "Ne jamais laisser cette IA utiliser « {name} »",
-  "never.capability.covers":
-    "Cette IA ne peut plus utiliser cet outil, même pour lire. Vos autres IA vous demandent toujours.",
+  "never.title": "Toujours rejeter",
+  "never.save": "Rejeter et enregistrer la règle",
   "never.reason":
     "Refusé définitivement\u00a0: vous ne pourrez plus faire ce changement.",
   "never.done.body":
-    "Désormais\u00a0: {label}. Vous pouvez le retirer dans Réglages.",
+    "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
   "never.ruleFailed": "Rien n’a changé\u00a0: la règle n’a pas été enregistrée",
   "never.ruleFailedHint": "Cette demande vous attend toujours.",
   "never.rejectFailed": "Refusé désormais, mais cette demande reste ouverte",

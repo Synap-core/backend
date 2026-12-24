@@ -142,6 +142,7 @@ beforeAll(async () => {
       s.intelligenceCommands!,
       s.workspaces!,
       s.workspaceMembers!,
+      s.apiKeys!,
       s.podMembers!,
       s.users!,
       s.projectMembers!,
@@ -323,6 +324,17 @@ describe("the url-reader door over real rows", () => {
       `select id from skills where name = 'capture_social_post'`
     );
     expect(before[0]!.skillId).toBe(rows[0]!.id);
+    // The reader verb is pod-scoped: every agent of the pod reads it, so only
+    // a pod admin turns it on (finding 1f9dedf5). U becomes one here.
+    const podAdminWs = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, system_slug) values ($1,'Pod admin',$2,'{}'::jsonb,'pod-admin')`,
+      [podAdminWs, U]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'owner')`,
+      [podAdminWs, U]
+    );
     await setSkillApproved({
       userId: U,
       skillId: before[0]!.skillId!,

@@ -80,11 +80,16 @@ human behind the key may do.
     listed in `access/grant-door-fence.ts`; every other read door answers 403
     `GRANT_DOOR_UNSUPPORTED`. To open a door to scoped keys, route its reads
     through `scopedDb` / `accessScopeWhere`, then list it.
-- **Access roles** (table `grant_roles`, migration `0307_grant_roles.sql`): a
-  person's reusable permission lists, `{ name, description, grant }`. Written
-  through `GrantRoleRepository`; tRPC `grantRoles.list/create/update/archive`.
-  A role is a template: minting copies its grant and stamps `grants.role_id` for
-  lineage, so editing a role never widens an existing key.
+- **Access roles** (table `grant_roles`, migrations `0307_grant_roles.sql`,
+  `0505_grant_roles_pod_wide.sql`): the pod's reusable permission lists,
+  `{ name, description, grant }`. Pod-wide since 0505: everyone on the pod sees
+  and uses them (`grantRoles.list`), pod admins create, edit and archive them
+  (`grantRoles.create/update/archive`; never an agent key). Written through
+  `GrantRoleRepository`. A role is a template: minting copies its grant and
+  stamps `grants.role_id` for lineage, so editing a role never widens an
+  existing key. `grantRoles.holders` lists who holds each role: by lineage for
+  a stored role, by equal permissions for a built-in preset (which records no
+  lineage).
 - **Agent capabilities** use the same grammar: `agentHasCapability`
   (`packages/governance-policy/src/index.ts`) accepts grant patterns alongside
   the legacy forms, so an agent can be limited to one kind

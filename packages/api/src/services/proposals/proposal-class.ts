@@ -97,9 +97,8 @@ export type ProposalClass = (typeof PROPOSAL_CLASSES)[number];
  * principal (a person, an agent, or the public) a right it did not have".
  */
 export const ACCESS_DOORS: ReadonlySet<string> = new Set([
-  // Workspace membership. `workspace/join` is the live one: an agent that is
-  // not yet a member files this instead of being hard-denied, and approving it
-  // inserts the workspace_members row at the role the payload names.
+  // An agent's request to join a space: none is filed any more (an agent acts
+  // through its person's membership); the rows already decided stay access.
   "workspace/join",
   // A2AI channel membership — an agent asking to join an open channel.
   "a2ai/join",
@@ -203,6 +202,9 @@ export const DURABLE_OBJECT_VERBS: ReadonlySet<string> = new Set([
   "document.create",
   "document.update",
   "document.stamp_diagnostics",
+  "document.generate",
+  // A PDF of one document: the request names the document it prints.
+  "pdf.from_document",
   "entity_facet.attach",
   "entity_facet.update",
   "entity_facet.detach",
@@ -218,6 +220,9 @@ export const DURABLE_OBJECT_VERBS: ReadonlySet<string> = new Set([
   "skill.update_rule",
   "profile.propose_retire",
   "property_def.propose_retire",
+  // Closing the AI report behind a finding: the request names the finding,
+  // and a merged PR stays merged, so it is as reviewable next week.
+  "agent_report.mark_fixed",
 ]);
 
 /**
@@ -238,6 +243,8 @@ export const DURABLE_OBJECT_ID_PARAMS: readonly string[] = [
   "ruleId",
   "profileId",
   "propertyDefId",
+  // A finding (an entity) whose AI report `agent_report.mark_fixed` closes.
+  "findingId",
 ];
 
 /**
@@ -268,6 +275,9 @@ export function capabilityRunVerbId(data: unknown): string | null {
 export const CLASS_LIFETIME_HOURS: Record<ProposalClass, number | null> = {
   ephemeral: 24,
   curatorial: null,
+  // No moment that passes; still, a pending request nobody touched for 14
+  // days ends unanswered (plan W5: `agesOutUnanswered`,
+  // `expireUnansweredRequests` in `expire-lapsed-proposals.ts`).
   objectWork: null,
   governance: null,
   // NEVER. An access request that silently expires is strictly worse than one
@@ -341,7 +351,9 @@ export function proposalLifetimeHours(
  * `lifetimeHours` forces a surface that wants to show the ephemeral countdown
  * to re-derive the lifetime from a table it does not own, which is how a second
  * (and eventually disagreeing) copy of `CLASS_LIFETIME_HOURS` gets written.
- * `lifetimeHours` is `null` for every class that never expires.
+ * `lifetimeHours` is `null` for every class with no class lifetime; a pending
+ * `objectWork` request still ends unanswered after 14 days untouched (the
+ * fate's `endsAt`, `unansweredEndsAt` in `@synap-core/types/proposals/fate`).
  */
 export interface ProposalClassFields {
   class: ProposalClass;

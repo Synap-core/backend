@@ -8,7 +8,8 @@
  * the template-rule applier and the capture "Always propose this" chip use), so
  * an activator is governed exactly like every other installed rule: an agent
  * caller files a proposal, a human/installer caller creates directly, and an
- * agent-authored rule's automation lands `draft` (the rule door's own floor).
+ * agent-authored rule's automation no person approved is born `draft`
+ * (`automationStatusAtCreate`).
  * No new runtime engine: the compiled automation is an ordinary
  * `entity.create|update` → `playbook_run` rule the matcher already fires.
  *
@@ -66,8 +67,13 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { nextCronRunAtFor } from "@synap/shared-utils";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { effectiveWorkerSize } from "@synap-core/types/workers";
+import {
+  effectiveWorkerSize,
+  isScheduleActivatorKey,
+  workerStatuses,
+} from "@synap-core/types/workers";
 import {
   PLAYBOOK_RUN_MODE_KEY,
   isSentenceCron,
@@ -77,16 +83,26 @@ import {
   db,
   skills,
   playbooks,
+  PAUSED_WITH_PLAYBOOK,
+  personTimeZone,
   workspaces,
   playbookAutomations,
+  setAutomationStatus,
   proposals,
   and,
+  or,
   eq,
+  isNotNull,
   inArray,
   notInArray,
   drizzleSql,
 } from "@synap/database";
-import type { PlaybookActivator } from "@synap/playbooks";
+import {
+  checkActivatorParams,
+  readPlaybookParams,
+  type PlaybookActivator,
+  type PlaybookParam,
+} from "@synap/playbooks";
 import {
   readSubjectProfile,
   type SubjectLifecycle,
@@ -94,7 +110,9 @@ import {
 import {
   activatorKey,
   readPlaybookProcess,
+  type PlaybookProcess,
 } from "../../schemas/playbook-process.js";
+import { scheduleActivatorOf } from "../../schemas/playbook-schedule.js";
 import {
   RULE_CATEGORY,
   readRuleMetadata,
@@ -103,11 +121,17 @@ import {
 } from "../rules/index.js";
 import { createRuleGoverned } from "../rules/create.js";
 import { LINK_ROLE } from "./playbook-automation-links.js";
+import {
+  readScheduleDriver,
+  retireScheduleDriver,
+  type ScheduleDriver,
+} from "./retired-schedule.js";
 import { linkRefsOf, resolveLinkedPlaybooks } from "./playbook-links.js";
 import { updateRuleGoverned } from "../rules/update.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
 import {
   decideTemplateRule,
+  ruleRunsAsCompiled,
   templateRuleHash,
   type TemplateRuleDecl,
 } from "../rules/template-rules.js";
@@ -207,7 +231,7 @@ export function chosenClockActivator(input: {
   mode: "run" | "propose";
 }): PlaybookActivator | null {
   if (input.profileSlug) return null;
-  if (!input.activatorKey.startsWith("schedule:")) return null;
+  if (!isScheduleActivatorKey(input.activatorKey)) return null;
   const cron = input.activatorKey.slice("schedule:".length);
   // Only what "How often?" offers: every day, or every week on one day.
   if (!CHOSEN_CLOCK_CRON.test(cron) || !isSentenceCron(cron)) return null;
@@ -289,6 +313,8 @@ export type ActivatorOutcomeStatus =
   | "retired"
   /** The owner paused or deleted this rule; it is left as they left it. */
   | "owner_choice"
+  /** A pod start would have created it or switched it on: it waits for a person. */
+  | "held"
   | "denied"
   | "failed";
 
@@ -355,6 +381,13 @@ export function activatorRuleDecl(input: {
    */
   linked?: ReadonlyMap<string, { id: string; name: string }>;
   ownerUserId?: string;
+  /** The zone a `schedule` that names none is read in: its owner's. */
+  defaultTimezone?: string;
+  /**
+   * The playbook's declared params: what an activator's `params` is checked
+   * against. Left out = not checked (a pure caller with no playbook row).
+   */
+  declaredParams?: readonly PlaybookParam[];
 }):
   | TemplateRuleDecl
   | { key: string; error: string }
@@ -362,36 +395,63 @@ export function activatorRuleDecl(input: {
   const { activator: a, playbookId, profileSlug, subject } = input;
   const key = activatorKey(a);
   if (a.on === "manual") return { key, manual: true };
+  if (a.params && input.declaredParams) {
+    const bad = checkActivatorParams(input.declaredParams, a.params);
+    if (bad) return { key, error: `params: ${bad}` };
+  }
+  const params = a.params && Object.keys(a.params).length ? a.params : null;
+  const clock =
+    a.on === "schedule"
+      ? {
+          on: "schedule" as const,
+          cron: a.cron ?? "",
+          timezone: a.timezone ?? input.defaultTimezone ?? "UTC",
+          ...(a.handToAgentId ? { handToAgentId: a.handToAgentId } : {}),
+        }
+      : null;
   if (!profileSlug) {
-    // No subject (a chosen clock): one run per tick, filed in the project,
-    // over nothing — no worker spec (it names the kind a batch is read from).
-    // Its cadence (daily / weekly) is its bound; `propose` asks a person
-    // before each run.
-    if (a.on !== "schedule" || !input.scope) {
+    // No subject: one run per tick over nothing — no worker spec (it names
+    // the kind a set is read from). `propose` asks a person before each run;
+    // an appointment opens a session that waits for them.
+    if (!clock) {
       return {
         key,
         error:
-          "a playbook with no subject runs only on a clock enabled for a project, goal or session",
+          'a playbook with no subject runs only on a schedule: declare on: "schedule"',
       };
     }
-    const verb = a.mode === "propose" ? "propose running" : "run";
+    if (a.size === "per_thing") {
+      return {
+        key,
+        error:
+          "per_thing runs once per thing of the subject kind: set subjectProfile.profileSlug, or drop size",
+      };
+    }
     return {
       key,
-      intent: `On schedule (${a.cron}), ${verb} "${input.playbookName}"${scopeWords(input.scope)}.`,
+      intent: `On schedule (${a.cron} ${clock.timezone}), ${modeVerb(a.mode)} "${input.playbookName}"${scopeWords(input.scope)}.`,
       sentence: playbookActivatorSentence({
         playbookId,
         profileSlug: "",
         mode: a.mode,
         ...scopeNode(input.scope),
-        on: "schedule",
-        cron: a.cron ?? "",
+        ...clock,
+        ...(params ? { params } : {}),
       }),
+    };
+  }
+  if (a.mode === "appointment") {
+    return {
+      key,
+      error:
+        "an appointment opens one session with no subject for a person: declare it on a playbook with no subject kind",
     };
   }
   const kind = resolveObjectNoun(profileSlug).toLowerCase();
   const size = effectiveWorkerSize(a);
   const perMoment = size === "per_moment";
   const verb = a.mode === "propose" && !perMoment ? "propose running" : "run";
+  const statuses = workerStatuses(a.status);
   const worker = {
     key,
     size,
@@ -410,9 +470,10 @@ export function activatorRuleDecl(input: {
     playbookId,
     profileSlug,
     // A batch RUNS; whether its writes propose rides on `worker.writes`.
-    mode: perMoment ? ("run" as const) : a.mode,
+    mode: perMoment ? ("run" as const) : (a.mode as "run" | "propose"),
     worker,
     ...scopeNode(input.scope),
+    ...(params ? { params } : {}),
   };
   const where = scopeWords(input.scope);
   const batch = perMoment ? "on them" : "on it";
@@ -460,22 +521,22 @@ export function activatorRuleDecl(input: {
     };
   }
 
-  if (a.on === "schedule") {
+  if (clock) {
+    const inStatus = statuses.length
+      ? ` in ${statuses.map((st) => `"${st}"`).join(" or ")}`
+      : "";
+    const over = perMoment ? `${batch}: every ${kind}` : `on each ${kind}`;
     return {
       key,
-      intent: `On schedule (${a.cron}), ${verb} "${input.playbookName}" ${batch}: every ${kind}${a.status ? ` in "${a.status}"` : ""}${where}${tail}.`,
-      sentence: playbookActivatorSentence({
-        ...common,
-        on: "schedule",
-        cron: a.cron ?? "",
-      }),
+      intent: `On schedule (${a.cron} ${clock.timezone}), ${verb} "${input.playbookName}" ${over}${inStatus}${where}${tail}.`,
+      sentence: playbookActivatorSentence({ ...common, ...clock }),
     };
   }
   if (a.on === "enters_status" || a.on === "count") {
     // The declared lifecycle IS the status a process follows (work model L1):
     // a playbook that names none follows it.
     const statusProperty = input.statusProperty ?? subject.lifecycleProperty;
-    if (!statusProperty || !a.status) {
+    if (!statusProperty || typeof a.status !== "string") {
       return {
         key,
         error: `an ${a.on} activator needs subjectProfile.statusProperty — the property whose value the subject enters`,
@@ -535,6 +596,13 @@ export function activatorRuleDecl(input: {
   };
 }
 
+/** The verb of a run with no worker spec, in its mode. */
+function modeVerb(mode: PlaybookActivator["mode"]): string {
+  if (mode === "propose") return "propose running";
+  if (mode === "appointment") return "open a session for";
+  return "run";
+}
+
 /**
  * What an enablement's scope puts on the compiled node: its filing, and a
  * session's parent. Each key OMITTED when absent, so a project enablement
@@ -582,12 +650,13 @@ export { readSubjectProfile, type SubjectLifecycle };
  *
  *   1 — before D4: a plain space-wide created / enters_status activator
  *       compiled with no worker spec (absent memory reads as 1);
- *   2 — every activator carries the worker spec (D4).
+ *   2 — every activator carries the worker spec (D4);
+ *   3 — a schedule is read in its declared zone, else its owner's (was UTC).
  *
  * Bump it whenever `activatorRuleDecl` starts writing a different decl for an
  * unchanged declaration.
  */
-export const ACTIVATOR_COMPILE_VERSION = 2;
+export const ACTIVATOR_COMPILE_VERSION = 3;
 
 /** One playbook's memory of the rules its activators produced (see header). */
 interface ActivatorMemory {
@@ -661,6 +730,12 @@ export async function applyPlaybookActivators(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  /**
+   * A pod start, nobody accepting anything: a rule that is not there is not
+   * created, one we retired is not switched back on, and one whose automation
+   * a person changed or deleted is not recompiled ({@link ruleRunsAsCompiled}).
+   */
+  atStart?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const prev = inFlight.get(input.playbookId) ?? Promise.resolve();
   const run = prev.catch(() => undefined).then(() => applyOnce(input));
@@ -677,6 +752,7 @@ async function applyOnce(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  atStart?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const [pb] = await db
     .select({
@@ -686,6 +762,9 @@ async function applyOnce(input: {
       workspaceId: playbooks.workspaceId,
       subjectProfile: playbooks.subjectProfile,
       metadata: playbooks.metadata,
+      createdBy: playbooks.createdBy,
+      schedule: playbooks.schedule,
+      params: playbooks.params,
     })
     .from(playbooks)
     .where(eq(playbooks.id, input.playbookId))
@@ -697,17 +776,20 @@ async function applyOnce(input: {
       outcomes: [],
     };
   }
-  const process = readPlaybookProcess(pb.subjectProfile);
-  if (process.activatorsInvalid) {
+  const stored = readPlaybookProcess(pb.subjectProfile);
+  if (stored.activatorsInvalid) {
     logger.error(
       { playbookId: pb.id },
       "stored activators did not parse — no activator rule was created or retired"
     );
     return { playbookId: pb.id, status: "invalid", outcomes: [] };
   }
+  const retired = await readRetiredSchedule(pb, stored, input.atStart);
+  const process = retired?.process ?? stored;
   // ONLY A LIVE PLAYBOOK DECLARES (header).
   const declared = pb.status === "active" ? process.activators : [];
 
+  const declaredParams = readPlaybookParams(pb.params);
   const template = activatorSeedTemplate(pb.id);
   const memory = readActivatorMemory(pb.metadata, template);
   const memoryBefore = JSON.stringify(memory);
@@ -779,27 +861,27 @@ async function applyOnce(input: {
     process.profileSlug && declared.length > 0
       ? await readSubjectProfile(process.profileSlug, pb.workspaceId)
       : { profileKind: "kind" as const, lifecycleProperty: null };
+  const defaultTimezone = declared.some((a) => a.on === "schedule")
+    ? await personTimeZone(db, pb.createdBy)
+    : undefined;
   for (const activator of declared) {
-    const built = process.profileSlug
-      ? activatorRuleDecl({
-          activator,
-          playbookId: pb.id,
-          playbookName: pb.name,
-          profileSlug: process.profileSlug,
-          statusProperty: process.statusProperty,
-          subject,
-          ...(activator.on === "run_ended"
-            ? {
-                linked: linkedOf(activator),
-                ownerUserId:
-                  byKey.get(activatorKey(activator))?.userId ?? input.userId,
-              }
-            : {}),
-        })
-      : {
-          key: activatorKey(activator),
-          error: "activators need subjectProfile.profileSlug",
-        };
+    const built = activatorRuleDecl({
+      activator,
+      playbookId: pb.id,
+      playbookName: pb.name,
+      profileSlug: process.profileSlug,
+      statusProperty: process.statusProperty,
+      subject,
+      defaultTimezone,
+      declaredParams,
+      ...(activator.on === "run_ended"
+        ? {
+            linked: linkedOf(activator),
+            ownerUserId:
+              byKey.get(activatorKey(activator))?.userId ?? input.userId,
+          }
+        : {}),
+    });
     const role = activator.on === "run_ended" ? LINK_ROLE : ACTIVATOR_ROLE;
     declaredKeys.add(built.key);
     if ("error" in built) {
@@ -825,8 +907,13 @@ async function applyOnce(input: {
     try {
       const found = byKey.get(decl.key) ?? null;
       if (found) {
+        const toggled =
+          retired?.toggle?.key === decl.key ? retired.toggle : null;
         if (found.meta.draft) {
-          if (!(remembered?.ruleId === found.id && remembered.retired)) {
+          if (
+            !(remembered?.ruleId === found.id && remembered.retired) &&
+            !toggled?.live
+          ) {
             // A draft this module did not retire: the owner paused it.
             memory.rules[decl.key] = { ruleId: found.id };
             outcomes.push({
@@ -837,7 +924,12 @@ async function applyOnce(input: {
             });
             continue;
           }
-          // Retired by this module, declared again → re-activate (recompiles).
+          if (input.atStart) {
+            outcomes.push(heldAtStart(decl.key, found.id));
+            continue;
+          }
+          // Retired by this module and declared again, or switched on by its
+          // schedule (`enabled: true`) → re-activate (recompiles).
           const r = await updateRuleGoverned({
             userId: input.userId,
             ...agent,
@@ -858,13 +950,35 @@ async function applyOnce(input: {
           continue;
         }
         memory.rules[decl.key] = { ruleId: found.id };
+        if (toggled && !toggled.live) {
+          // Switched off by its schedule (`enabled: false`): the person's
+          // pause, kept by every later pass.
+          const r = await updateRuleGoverned({
+            userId: input.userId,
+            ...agent,
+            ruleId: found.id,
+            workspaceId: pb.workspaceId,
+            intent: found.meta.intent,
+            scope: found.meta.scope,
+            draft: true,
+            auditSource: "playbook-activator",
+          });
+          outcomes.push(updateOutcome(decl.key, found.id, r, "owner_choice"));
+          continue;
+        }
         const d = decideTemplateRule({
           decl,
           stored: found.meta,
           ref: null,
           refRowExists: false,
         });
-        if (d.action === "update") {
+        if (
+          d.action === "update" &&
+          input.atStart &&
+          !(await ruleRunsAsCompiled(found.id, found.meta))
+        ) {
+          outcomes.push(heldAtStart(decl.key, found.id));
+        } else if (d.action === "update") {
           const r = await updateRuleGoverned({
             userId: input.userId,
             ...agent,
@@ -900,6 +1014,11 @@ async function applyOnce(input: {
         continue;
       }
 
+      if (input.atStart) {
+        outcomes.push(heldAtStart(decl.key));
+        continue;
+      }
+
       const offer = await priorOffer(template, decl.key);
       if (offer) {
         outcomes.push({
@@ -923,10 +1042,13 @@ async function applyOnce(input: {
         sentence: decl.sentence,
         seed,
         auditSource: "playbook-activator",
+        // Born paused: remembered as not retired by us, so every later pass
+        // reads it as the owner's pause until the person turns it on.
+        ...(activator.startsPaused ? { draft: true } : {}),
       });
       if (r.status === "created") {
         outcomes.push({ key: decl.key, status: "created", ruleId: r.ruleId });
-        liveRules.set(r.ruleId, role);
+        if (!activator.startsPaused) liveRules.set(r.ruleId, role);
         memory.rules[decl.key] = { ruleId: r.ruleId };
       } else if (r.status === "proposed") {
         outcomes.push({
@@ -1019,6 +1141,8 @@ async function applyOnce(input: {
               profileSlug: process.profileSlug,
               statusProperty: process.statusProperty,
               subject,
+              declaredParams,
+              defaultTimezone: await personTimeZone(db, pb.createdBy),
               scope: {
                 projectId: parsed.projectId,
                 trackId: parsed.trackId,
@@ -1060,6 +1184,10 @@ async function applyOnce(input: {
           });
           continue;
         }
+        if (input.atStart) {
+          outcomes.push(heldAtStart(key, row.id));
+          continue;
+        }
         const r = await updateRuleGoverned({
           userId: input.userId,
           ...agent,
@@ -1085,7 +1213,13 @@ async function applyOnce(input: {
         ref: null,
         refRowExists: false,
       });
-      if (d.action === "update") {
+      if (
+        d.action === "update" &&
+        input.atStart &&
+        !(await ruleRunsAsCompiled(row.id, row.meta))
+      ) {
+        outcomes.push(heldAtStart(key, row.id));
+      } else if (d.action === "update") {
         const r = await updateRuleGoverned({
           userId: input.userId,
           ...agent,
@@ -1132,6 +1266,8 @@ async function applyOnce(input: {
   }
 
   await syncActivatorLinks(pb.id, liveRules);
+  if (retired) await settleRetiredSchedule(pb, retired, outcomes);
+
   // The compile version is a marker: stamped only by a pass where every
   // declared activator converged. A failed or refused one is retried at the
   // next boot (an unchanged decl writes nothing, so a retry costs a read).
@@ -1169,6 +1305,7 @@ export async function convergePlaybookActivatorsSafely(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  atStart?: boolean;
 }): Promise<void> {
   try {
     await applyPlaybookActivators(input);
@@ -1192,7 +1329,9 @@ export async function convergePlaybookActivatorsSafely(input: {
  * Not a conversion op: the recompile IS the activator convergence above —
  * the governed rule door, the three-way seed stamp (an owner-edited rule is
  * KEPT, never rewritten), the owner's pause and delete respected. A raw SQL
- * rewrite of `trigger_config` would bypass all three. Template-installed
+ * rewrite of `trigger_config` would bypass all three. It never starts anything
+ * (`atStart`): a rule that is not there yet, or that was switched off, waits
+ * for a person's save or accepted update. Template-installed
  * playbooks already reach this pass on every boot (the installed-playbook
  * reconcile); this covers pod-local ones (`synap_create_playbook`), which
  * otherwise converge only on their next write. Idempotent: an unchanged decl
@@ -1213,21 +1352,29 @@ export async function convergeActivatorsAtBoot(): Promise<{
     .from(playbooks)
     .leftJoin(workspaces, eq(workspaces.id, playbooks.workspaceId))
     .where(
-      and(
-        eq(playbooks.status, "active"),
-        drizzleSql`jsonb_array_length(coalesce(${playbooks.subjectProfile}->'activators', '[]'::jsonb)) > 0`,
-        drizzleSql`(
-          ${playbooks.subjectProfile}->'activators' @> '[{"on":"enters_status"}]'::jsonb
-          OR ${playbooks.subjectProfile}->'activators' @> '[{"on":"run_ended"}]'::jsonb
-          OR coalesce((${playbooks.metadata}->${ACTIVATOR_MEMORY_KEY}->>'compileVersion')::int, 1) < ${ACTIVATOR_COMPILE_VERSION}
-        )`
+      or(
+        // A retired schedule is folded into an activator (any status).
+        isNotNull(playbooks.schedule),
+        and(
+          eq(playbooks.status, "active"),
+          drizzleSql`jsonb_array_length(coalesce(${playbooks.subjectProfile}->'activators', '[]'::jsonb)) > 0`,
+          drizzleSql`(
+            ${playbooks.subjectProfile}->'activators' @> '[{"on":"enters_status"}]'::jsonb
+            OR ${playbooks.subjectProfile}->'activators' @> '[{"on":"run_ended"}]'::jsonb
+            OR coalesce((${playbooks.metadata}->${ACTIVATOR_MEMORY_KEY}->>'compileVersion')::int, 1) < ${ACTIVATOR_COMPILE_VERSION}
+          )`
+        )
       )
     );
   let failed = 0;
   for (const row of rows) {
     const userId = row.ownerId ?? row.createdBy;
     try {
-      await applyPlaybookActivators({ playbookId: row.id, userId });
+      await applyPlaybookActivators({
+        playbookId: row.id,
+        userId,
+        atStart: true,
+      });
     } catch (err) {
       failed++;
       logger.error(
@@ -1237,6 +1384,178 @@ export async function convergeActivatorsAtBoot(): Promise<{
     }
   }
   return { playbooks: rows.length, failed };
+}
+
+/** A playbook's retired `schedule`, read before its activators compile. */
+interface RetiredSchedule {
+  /** The process to compile: the folded activator appended when new. */
+  process: PlaybookProcess;
+  driver: ScheduleDriver | null;
+  activator: PlaybookActivator;
+  /** Not declared yet: settling stores it. */
+  appended: boolean;
+  /** Declared already: the schedule's `enabled` switches its rule. */
+  toggle: { key: string; live: boolean } | null;
+}
+
+/**
+ * A playbook still carrying the retired `schedule` column. The schedule
+ * becomes a `schedule` activator compiled with the others; only once its rule
+ * is live does {@link settleRetiredSchedule} pause the cron automation that
+ * drove it and clear the column, so a compile that fails leaves the old
+ * automation firing and the next pass tries again. A schedule no activator
+ * can say (`scheduleActivatorOf`) is left as it was while the playbook
+ * declares no schedule of its own: its automation fires while the playbook
+ * is live, is paused when it is not, and resumes when it is live again.
+ */
+async function readRetiredSchedule(
+  pb: { id: string; status: string; schedule: unknown },
+  process: PlaybookProcess,
+  atStart?: boolean
+): Promise<RetiredSchedule | null> {
+  if (pb.schedule === null || pb.schedule === undefined) return null;
+  const driver = await readScheduleDriver(db, pb.id);
+  const folded = scheduleActivatorOf(
+    pb.schedule,
+    process.profileSlug,
+    !driver || driver.status === "active"
+  );
+  if (!folded) return null;
+  if ("error" in folded) {
+    if (!process.activators.some((a) => a.on === "schedule")) {
+      logger.warn(
+        { playbookId: pb.id, reason: folded.error },
+        "retired schedule cannot become an activator — it fires only while the playbook is live"
+      );
+      if (driver) {
+        await followPlaybookLiveness(driver, pb.status === "active", atStart);
+      }
+    }
+    return null;
+  }
+  const key = activatorKey(folded.activator);
+  const appended = !process.activators.some((a) => activatorKey(a) === key);
+  return {
+    process: appended
+      ? { ...process, activators: [...process.activators, folded.activator] }
+      : process,
+    driver,
+    activator: folded.activator,
+    appended,
+    toggle: appended
+      ? null
+      : { key, live: folded.activator.startsPaused !== true },
+  };
+}
+
+/** The outcomes that leave the folded activator's rule as it should be. */
+const SETTLED_OUTCOMES: ReadonlySet<ActivatorOutcomeStatus> = new Set([
+  "created",
+  "updated",
+  "unchanged",
+  "kept",
+  "reactivated",
+  "owner_choice",
+]);
+
+/**
+ * The second half of the fold: once the activator's rule settled (or the
+ * playbook is not live, so nothing should fire), pause and unlink the old
+ * automation, store the activator and clear the column, in one transaction.
+ */
+async function settleRetiredSchedule(
+  pb: { id: string; status: string; subjectProfile: unknown },
+  retired: RetiredSchedule,
+  outcomes: readonly ActivatorOutcome[]
+): Promise<void> {
+  const key = activatorKey(retired.activator);
+  const outcome = outcomes.find((o) => o.key === key);
+  if (
+    pb.status === "active" &&
+    !(outcome && SETTLED_OUTCOMES.has(outcome.status))
+  ) {
+    logger.warn(
+      { playbookId: pb.id, key, outcome },
+      "retired schedule kept: its activator's rule is not live yet — the next pass folds it"
+    );
+    return;
+  }
+  await db.transaction(async (tx) => {
+    if (retired.driver) await retireScheduleDriver(tx, retired.driver, pb.id);
+    await tx
+      .update(playbooks)
+      .set({
+        schedule: null,
+        ...(retired.appended
+          ? {
+              subjectProfile: {
+                ...((pb.subjectProfile as Record<string, unknown> | null) ??
+                  {}),
+                activators: retired.process.activators,
+              },
+            }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(playbooks.id, pb.id));
+  });
+}
+
+/**
+ * An unfoldable schedule's automation follows its playbook: paused (and
+ * marked) when the playbook is not live, resumed when it is live again — only
+ * one this pass paused, never one a person paused.
+ *
+ * NEVER resumed at a pod start. Any status move clears the mark
+ * (`setAutomationStatus`), a person pausing what we had paused included, but
+ * one written before that did cannot prove the pause is still ours: a person's
+ * switch by hand used to leave it. A resume a failed pass still owes waits for
+ * a save that changes the playbook's name or status or sends its process
+ * (`playbooks.update` runs this pass only then), or for the person to switch
+ * the automation on.
+ */
+async function followPlaybookLiveness(
+  driver: ScheduleDriver,
+  live: boolean,
+  atStart?: boolean
+): Promise<void> {
+  const meta = driver.metadata ?? {};
+  if (!live && driver.status === "active") {
+    await setAutomationStatus(db, {
+      id: driver.id,
+      from: "active",
+      to: "paused",
+      pausedWithPlaybook: true,
+      set: { nextRunAt: null },
+    });
+  } else if (
+    live &&
+    driver.status === "paused" &&
+    meta[PAUSED_WITH_PLAYBOOK] === true
+  ) {
+    if (atStart) {
+      logger.warn(
+        { automationId: driver.id },
+        "a paused schedule stays paused at a pod start — changing its playbook's name or status, sending its process, or switching the automation on resumes it"
+      );
+      return;
+    }
+    await setAutomationStatus(db, {
+      id: driver.id,
+      from: "paused",
+      to: "active",
+      set: { nextRunAt: nextCronRunAtFor(driver.triggerConfig, new Date()) },
+    });
+  }
+}
+
+function heldAtStart(key: string, ruleId?: string): ActivatorOutcome {
+  return {
+    key,
+    status: "held",
+    ...(ruleId ? { ruleId } : {}),
+    reason: "a pod start never starts or takes back an automation",
+  };
 }
 
 function toOutcomeStatus(s: string): ActivatorOutcomeStatus {

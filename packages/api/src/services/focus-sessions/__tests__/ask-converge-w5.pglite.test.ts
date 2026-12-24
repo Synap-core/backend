@@ -19,6 +19,7 @@
  *     question files nothing.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -63,7 +64,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
@@ -122,6 +124,7 @@ import {
   messages,
   apiKeys,
   sessionEvaluations,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import {
@@ -229,14 +232,18 @@ const PARAMS: PlaybookParam[] = [
   { name: "budget", label: "Budget", type: "number", required: true },
   { name: "dryRun", label: "Dry run", type: "boolean", required: true },
 ];
+/** Each param asked alone: its own typed ask. */
 const paramSlots = () =>
-  paramOwedSlots(PARAMS, "Personalized Outreach", "2026-09-27T09:00:00.000Z");
+  PARAMS.flatMap((p) =>
+    paramOwedSlots([p], "Personalized Outreach", "2026-09-27T09:00:00.000Z")
+  );
 
 const SECRET = "sk_live_DO_NOT_STORE_123";
 
 describe("param / criterion / provide / room question on the ONE answer door", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,
@@ -255,6 +262,8 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),
@@ -345,6 +354,30 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     expect((slot.answer as { text: string }).text).toBe("Budget: 1200");
   });
 
+  it("an answer retires a SIBLING slot asking the same param, never the answered one (decision a93a7086 Q4)", async () => {
+    const [channel, budget] = paramSlots();
+    // The goal's question and the playbook's on ONE value, worded apart.
+    const sibling = { ...channel!, label: "Answer: Which channel" };
+    const { sessionId } = await seed([channel!, sibling, budget!]);
+    const res = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Answer: Channel",
+      value: { type: "chip", chip: { label: "email", value: "email" } },
+    });
+    expect(res.status).toBe("answered");
+    const answered = await slotOf(sessionId, "Answer: Channel");
+    expect(answered.retiredAt).toBeUndefined();
+    expect((answered.answer as { text: string }).text).toBeTruthy();
+    const retired = await slotOf(sessionId, "Answer: Which channel");
+    expect(retired).toMatchObject({ retiredReason: "param_supplied" });
+    expect(typeof retired.retiredAt).toBe("string");
+    // Another param's question is untouched.
+    const other = await slotOf(sessionId, "Answer: Budget");
+    expect(other.retiredAt).toBeUndefined();
+    expect(other.owner).toBe("human");
+  });
+
   it("a value that is not the param's type is refused BEFORE anything is posted or written", async () => {
     const { sessionId, channelId } = await seed(paramSlots());
     const r = await answerSessionSlot({
@@ -358,6 +391,36 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     const row = await rowOf(sessionId);
     expect(row.metadata).toEqual({});
     expect((await slotOf(sessionId, "Answer: Budget")).owner).toBe("human");
+  });
+
+  it("one form for several params: the ONE answer writes every value, typed", async () => {
+    const slots = paramOwedSlots(
+      PARAMS,
+      "Personalized Outreach",
+      "2026-09-27T09:00:00.000Z"
+    );
+    expect(slots).toHaveLength(1);
+    const { sessionId } = await seed(slots, {
+      metadata: { params: { tone: "warm" } },
+    });
+    const res = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Inputs for Personalized Outreach",
+      value: {
+        type: "form",
+        values: { channel: "linkedin", budget: "1200", dryRun: false },
+      },
+    });
+    expect(res.status).toBe("answered");
+    expect((await rowOf(sessionId)).metadata).toEqual({
+      params: {
+        tone: "warm",
+        channel: "linkedin",
+        budget: 1200,
+        dryRun: false,
+      },
+    });
   });
 
   it("a param slot filed before paramName existed is answered as words and writes no param", async () => {
@@ -913,8 +976,10 @@ describe("param / criterion / provide / room question on the ONE answer door", (
       ask: CONFIRM,
     });
     expect(res.status).toBe(200);
+    // Filed; the question door (A3) says what a full question adds.
     expect(((await res.json()) as { slot?: unknown }).slot).toEqual({
       status: "blocked",
+      warnings: [expect.stringContaining("short of a full question")],
     });
     const slot = await slotOf(sessionId, "Region");
     expect(slot).toMatchObject({
@@ -946,7 +1011,10 @@ describe("param / criterion / provide / room question on the ONE answer door", (
       userId: OWNER,
       agentUserId: IS_AGENT,
     });
-    expect(r.slot).toEqual({ status: "blocked" });
+    expect(r.slot).toEqual({
+      status: "blocked",
+      warnings: [expect.stringContaining("(no_mode)")],
+    });
     const slot = await slotOf(sessionId, "Region");
     expect(slot.owner).toBe("human");
     expect(slot.why).toBe("Which region should we bill?");

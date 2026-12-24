@@ -85,6 +85,11 @@ describe("which answers a rule can widen", () => {
     expect(
       canWidenAnswer(ask("lifecycle-terminal"), probe("entity.transition"))
     ).toBe(true);
+    // The same rung for a row born final (a decision captured as accepted):
+    // a rule naming that kind's create widens it.
+    expect(
+      canWidenAnswer(ask("born-final"), probe("entity.create", "decision"))
+    ).toBe(true);
     // A propose RULE is revoked, never stacked on.
     expect(canWidenAnswer(ask("governance-rule"), probe("entity.create"))).toBe(
       false

@@ -20,6 +20,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.3-4.4).
  */
 
+import type { OwedEvent } from "@synap/events";
 import {
   getDb,
   eq,
@@ -40,11 +41,16 @@ import {
   countWorkerPendingApprovals,
   listWorkerTargetsInFlight,
   startedByAgentPatch,
-  LIVE_RUN_STATUSES,
+  handedRolePatch,
   setRunStatus,
+  claimedHolderSql,
+  insertPlaybookRun,
+  runHolder,
   uniqueViolationConstraint,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
+import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
+import type { AutomationChainHop } from "@synap-core/types/lifecycle";
 import type {
   FocusSession,
   PlaybookRun,
@@ -60,7 +66,10 @@ import {
   ONE_LIVE_RUN_INDEX,
 } from "@synap/database/schema";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
-import { notifySessionNeedsYou } from "../focus-sessions/notify-needs-you.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../focus-sessions/needs-you-raised.js";
 import {
   addCreateTimeBlockers,
   type CreateTimeBlockerReport,
@@ -69,19 +78,24 @@ import {
   HELD_RUN_META_KEY,
   mergeSessionMetadata,
 } from "../focus-sessions/session-metadata.js";
-import type {
-  ChannelSpec,
-  RunResult,
-  InputStrategy,
-  PlaybookRunner,
-  PlaybookStage,
+import {
+  collectPlaybookCriteria,
+  mergeCriteria,
+  type ChannelSpec,
+  type RunResult,
+  type InputStrategy,
+  type PlaybookRunner,
+  type PlaybookStage,
+  type SessionCriterion,
 } from "@synap/playbooks";
+import { pickGoalCriteria } from "../tracks/goal-run-criteria.js";
 import { requiresOf } from "./requires-of.js";
 import {
   instantiateSession,
   runPromptFor,
   resolveRunnablePlaybook,
   resolveGoal,
+  RUN_PARAMS_METADATA_KEY,
 } from "./playbook-lifecycle.js";
 import { playbookAtVersion } from "./playbook-versions.js";
 import {
@@ -98,17 +112,20 @@ import { workerIrreversibleSendCeiling } from "./worker-send-ceiling.js";
 import {
   WORKER_BATCH_LIMIT,
   WORKER_SKIP_REASONS,
+  isScheduleActivatorKey,
+  skippedByOnly,
+  skippedByUnless,
+  workerStatuses,
   type WorkerSkipReason,
 } from "@synap-core/types/workers";
 import { resolveExecutor } from "./executors/registry.js";
-import {
-  HAND_OFF_ACCEPT,
-  route,
-  routeRefusalLine,
-} from "../agent-dispatch/route.js";
+import { HAND_OFF_ACCEPT, route } from "../agent-dispatch/route.js";
+import { resolveRouteRefusalLine } from "@synap-core/types/vocabulary";
 import { readStoredRunChoice } from "../agent-dispatch/agent-assignment.js";
 import { resolveRunner } from "../agent-dispatch/runner.js";
-import type { RunOn } from "@synap-core/types/agents";
+import { passedOverLine, type RunOn } from "@synap-core/types/agents";
+import { isLikelyUUID } from "@synap-core/types/proposals";
+import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { assertRunSubjectMatchesPlaybook } from "./assert-subject-kind.js";
 import { findUnenabledPlaybookSkills } from "./playbook-skill-preflight.js";
 import { refuseRunMissingTools } from "./run-tools-missing.js";
@@ -136,6 +153,7 @@ import {
 import {
   findFallbackSubject,
   loadVisibleEntityIds,
+  storedFilterSql,
 } from "./pinned-subject-query.js";
 import { QueryFilterParseError } from "@synap/jobs/workers/query-dsl.js";
 import { trialSessionMetadata, type TrialRunInput } from "./trial-run.js";
@@ -150,6 +168,12 @@ import {
   type AlreadyRunningReason,
   type LiveRunOfSubject,
 } from "./live-run-of-subject.js";
+import {
+  goalForRun,
+  goalRefusedRun,
+  recordRunGoalFiling,
+  type RunGoalFiling,
+} from "./run-goal-filing.js";
 
 const logger = createLogger({ module: "run-playbook" });
 
@@ -160,12 +184,7 @@ const logger = createLogger({ module: "run-playbook" });
  * in the trigger matcher, closing the depth-guard hole across the agent boundary.
  * Only the scheduled (automation) path supplies it.
  */
-export interface RunChainContext {
-  automationRunId: string;
-  automationId: string;
-  chainDepth: number;
-  rootRunId: string;
-  chainAutomationIds: string[];
+export type RunChainContext = AutomationChainHop & {
   /**
    * The `events` row that fired the automation whose run spawned this session
    * (`automation_runs.trigger_event_id`, 0256). Absent for a cron, manual or
@@ -185,7 +204,7 @@ export interface RunChainContext {
    * (`settleParentAutomationRunFromChild`, @synap/jobs).
    */
   stepRunId?: string;
-}
+};
 
 export interface RunPlaybookInput {
   /** Resolve the playbook by id; when absent, `playbookName` is used. */
@@ -229,13 +248,20 @@ export interface RunPlaybookInput {
    * Producers: the automation `playbook_run` node (`data.handToAgentId`, from
    * a playbook's `schedule.handToAgentId`) and every manual run door
    * (`playbooks.run`, Hub REST `POST /playbooks/:id/run`, MCP
-   * `synap_run_playbook`, and the approved replay of a gated run). An agent
+   * `synap_start_session` `launch: true`, and the approved replay of a gated run). An agent
    * may hand a run only to ITSELF; its run is then held as the person's draft
    * and the hand-off rides with the hold (`HeldRun.handToAgentId`). An agent
    * handing work to another agent is `focus_session/assign_agent`, gated by
    * `gateAgentHandOff` — refused here rather than laundered. Absent ⇒ unchanged.
    */
   handToAgentId?: string | null;
+  /**
+   * The ROLE the agent `handToAgentId` names wears for this run (a
+   * personality slug, already checked by the run door: `resolveHandRole`).
+   * Stored on the run's session from birth with the hand (`handedRole`);
+   * ignored when the run is handed to no agent.
+   */
+  handRole?: string | null;
   /**
    * RUN CHOICE for THIS run: `"synap_ai"` = Synap AI runs it (the playbook's
    * built-in executor), whatever the person remembered. Never with
@@ -268,6 +294,15 @@ export interface RunPlaybookInput {
    * allowed ({@link decidePreApprovedRun}); otherwise it is held as before.
    */
   preApprovedByRuleId?: string;
+  /**
+   * SAFE RUN (founder decision 6207d8da, 22 Dec 2026): the run door found this
+   * agent run safe (`isSafeAgentRun`: the pod's own data and AI, no outside
+   * tool, no hand-off, no nested playbook) and asked governance without the
+   * hold. With `agentUserId` and no rule, it starts at once, born accepted,
+   * when it is still safe here; otherwise it is held as before. Set only by
+   * the run door, never for a run asked to stay a draft.
+   */
+  safeRun?: boolean;
   /**
    * Idempotency by subject: when true AND `subjectId` is set, reuse the existing
    * active session for this playbook+subject instead of starting a new run. Makes
@@ -385,6 +420,13 @@ export interface RunPlaybookInput {
    * current stage; an explicit one must be pinned by the track (refused).
    */
   trackStage?: string | null;
+  /**
+   * WHICH of that goal's criteria the run works on, by key
+   * (`CreateFocusSessionParams.goalCriterionKeys`): copied onto the run's
+   * session beside the playbook's own, never required there. An unknown key,
+   * or none to look in (no `trackId`), is refused before anything exists.
+   */
+  goalCriterionKeys?: string[];
   /** The entity this run is about (e.g. a contact, deal, or document).
    * Stored as focus_sessions.subjectEntityId and forwarded in RunContext. */
   subjectId?: string;
@@ -472,6 +514,8 @@ type PlaybookRunStarted = {
    * when nobody was, and on a reused session (the hand-off did not apply).
    */
   handedTo?: RunHandedTo;
+  /** The run named no goal and a goal's check names its playbook (`run-goal-filing.ts`). */
+  goalFiling?: RunGoalFiling;
   /** Present only on the no-subject branch, so both union members share the key. */
   skipped?: undefined;
   /** Present only on a one-shot run (`executor: "generate"`). */
@@ -605,7 +649,7 @@ export function buildRunSessionMetadata(opts: {
               opts.chainContext.rootRunId ?? opts.chainContext.automationRunId,
             chainAutomationIds: opts.chainContext.chainAutomationIds ?? [],
             // Provenance, not control flow: the matcher's depth floor
-            // (`deriveSessionChainContext`) ignores it, so a chained run's
+            // (`sessionChainCause`, jobs) ignores it, so a chained run's
             // guard behaviour is unchanged. OMITTED when absent so a session
             // spawned by a cron/manual run does not carry a null claim.
             ...(opts.chainContext.triggerEventId
@@ -639,6 +683,7 @@ export function buildDefinitionSnapshot(playbook: Playbook): {
   subjectProfile: unknown;
   runner: unknown;
   requires: unknown;
+  work: unknown;
 } {
   return {
     version: playbook.version,
@@ -662,46 +707,29 @@ export function buildDefinitionSnapshot(playbook: Playbook): {
     // the stage runner reads them from this frozen copy, never the live row.
     runner: playbook.runner,
     requires: playbook.requires,
+    // Its declared work type (0501): a run in flight is worked as the version
+    // it was launched with says (`work-fit.ts` reads it first).
+    work: playbook.work,
   };
 }
 
 /**
  * Idempotency-by-subject reuses an existing (playbook, subject) session instead
- * of dispatching a fresh run — UNLESS that session is in one of these TERMINAL
- * states, in which case a new run is allowed again.
+ * of dispatching a fresh run, except in these statuses: the terminal set
+ * (`TERMINAL_SESSION_STATUSES`) plus `scheduled`.
  *
- * The bug this closes (Stellar runaway): keying reuse on `status === 'active'`
- * alone re-spawned a fresh session+run on EVERY daily cron once a stuck session
- * aged out of 'active'. The focus-session reaper flips an idle session
- * active/paused → 'stale' at 24h (focus-session-reaper.ts), and the playbook-run
- * reaper later force-fails its orphaned run and flips the session → 'closed'
- * (playbook-run-reaper.ts). Reusing across every IN-FLIGHT state (active,
- * paused, stale, forming) means a stuck/in-flight subject is not re-dispatched
- * daily; only once the run is terminally failed/closed — session in ('closed' |
- * 'failed' | 'cancelled') — is a new run allowed, so a subject always has a
- * legitimate path back to eligibility and is never permanently locked out.
- * Exported so a test can lock the SHAPE of this decision.
- */
-export const IDEMPOTENCY_TERMINAL_SESSION_STATUSES = [
-  "closed",
-  "failed",
-  "cancelled",
-] as const;
-
-/**
- * The statuses subject-idempotency must NOT reuse: the terminal set above, plus
- * `scheduled`.
+ * Every in-flight state (active, paused, stale, forming) is reused, so a stuck
+ * subject is not re-dispatched by every daily cron (Stellar runaway: reuse on
+ * `active` alone re-spawned a run daily once the reaper aged the session to
+ * `stale`); a terminal one is not, so a subject always gets back to eligible.
  *
- * `scheduled` is not terminal, but it is not in flight either — it is an
- * APPOINTMENT (`materializeScheduledSession`): a person's future slot that has
- * executed nothing. Reusing it returned `{ run: null, reused: true }` — a run
- * that reads as handled and never ran — and because an unopened appointment
- * rolls forward and stays `scheduled`, it could suppress that subject's run for
- * weeks. Appointments do not need this reuse to avoid duplicates: the
- * scheduler enforces one open appointment per calendar with its own lookup.
+ * `scheduled` is an APPOINTMENT (`materializeScheduledSession`) that has
+ * executed nothing: reusing it returned a run that reads as handled and never
+ * ran, and could suppress the subject's run for weeks while the appointment
+ * rolled forward. The scheduler keeps one open appointment per calendar itself.
  */
 export const IDEMPOTENCY_NON_REUSABLE_SESSION_STATUSES = [
-  ...IDEMPOTENCY_TERMINAL_SESSION_STATUSES,
+  ...TERMINAL_SESSION_STATUSES,
   FocusSessionStatus.SCHEDULED,
 ] as const;
 
@@ -953,6 +981,8 @@ interface RunFiling {
   projectId: string | null;
   trackId: string | null;
   trackStage: string | null;
+  /** The goal's criteria the run named, as its session carries them. */
+  goalCriteria?: SessionCriterion[];
 }
 
 /** A run handed to an agent — see `RunPlaybookInput.handToAgentId`. */
@@ -1027,7 +1057,7 @@ export async function resolveRunHandOff(
   if (routed.kind === "refused") {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `Cannot hand this run to ${who}: ${routeRefusalLine(routed.reason, who)}`,
+      message: `Cannot hand this run to ${who}: ${resolveRouteRefusalLine({ reason: routed.reason, who })}`,
     });
   }
   if (
@@ -1094,11 +1124,93 @@ export interface ResolvedRunChoice {
   /** Recorded on the run (`playbook_runs.run_on`). */
   runOn: RunOn;
   /**
+   * An agent-only run no rung could give to an agent: the agents the person
+   * would choose among (empty = none can take it).
+   */
+  agentCandidates?: string[];
+  /**
    * Synap AI named by the playbook's runner as a persona
    * (`{ synapAi: { persona } }`): the run's `agentType` when the caller gave
    * none.
    */
   persona?: string | null;
+}
+
+/**
+ * What the run is about, for the run choice's last rungs: the session's
+ * roster, its subject, its project, and the agent the person answered on it
+ * ("Choose an agent"). A run not born yet passes what its session will carry.
+ */
+export interface RunWork {
+  roster?: readonly string[];
+  /** The session's space (else the run's `workspaceId`). */
+  workspaceId?: string | null;
+  subjectId?: string | null;
+  projectId?: string | null;
+  answeredAgentUserId?: string | null;
+}
+
+/** A live session's {@link RunWork}, as it stands. */
+export function runWorkOfSession(session: {
+  agentIds?: string[] | null;
+  workspaceId?: string | null;
+  subjectEntityId?: string | null;
+  projectId?: string | null;
+  metadata?: unknown;
+}): RunWork {
+  const params = (session.metadata as Record<string, unknown> | null)?.[
+    RUN_PARAMS_METADATA_KEY
+  ] as Record<string, unknown> | undefined;
+  const answered = params?.agentUserId;
+  return {
+    roster: Array.isArray(session.agentIds) ? session.agentIds : [],
+    workspaceId: session.workspaceId ?? null,
+    subjectId: session.subjectEntityId ?? null,
+    projectId: session.projectId ?? null,
+    answeredAgentUserId:
+      typeof answered === "string" && answered.trim() !== "" ? answered : null,
+  };
+}
+
+/** The kind (profile row) of the run's subject, for the assignment rung. */
+async function subjectProfileId(
+  subjectId: string | null | undefined
+): Promise<string | null> {
+  if (!subjectId || !isLikelyUUID(subjectId)) return null;
+  const db = await getDb();
+  const [row] = await db
+    .select({ profileId: entities.profileId })
+    .from(entities)
+    .where(eq(entities.id, subjectId))
+    .limit(1);
+  return row?.profileId ?? null;
+}
+
+/**
+ * The run choice's last rungs for an agent-only run nothing above gave to an
+ * agent: THE route (`agent-dispatch/route.ts`) for dispatch reach, over the
+ * session's roster, then the agent assigned to what the run is about (its
+ * playbook, its subject's kind, its project, its space), then the single
+ * agent bound for dispatch, else the person chooses.
+ */
+async function routeRunAgent(p: {
+  ownerId: string;
+  playbookId: string;
+  workspaceId: string | null;
+  work?: RunWork;
+}) {
+  return route({
+    ownerId: p.ownerId,
+    accept: ["dispatch"],
+    roster: p.work?.roster ?? [],
+    targets: {
+      playbook: p.playbookId,
+      profile: await subjectProfileId(p.work?.subjectId),
+      project: p.work?.projectId ?? null,
+      workspace: p.workspaceId,
+    },
+    pool: "owned",
+  });
 }
 
 /**
@@ -1124,7 +1236,10 @@ export interface ResolvedRunChoice {
  *                `external-agent`), and the run says which agent was passed
  *                over and why;
  *   5. default   nothing chosen (or a choice the playbook cannot use): the
- *                playbook's own executor, exactly as before.
+ *                playbook's own executor. For an agent-only playbook, the
+ *                agent the person answered on the session, else
+ *                {@link routeRunAgent} (roster, assignment, single bound
+ *                agent); nobody ⇒ no agent, with the candidates.
  * A playbook that only runs on agents (`external-agent`) never falls to Synap
  * AI: its remembered agent takes it awake or not, as an assignment did.
  * A playbook with no `runner` decides exactly as before rung 2 existed.
@@ -1140,6 +1255,8 @@ export async function resolveRunChoice(
       Partial<Pick<Playbook, "runner" | "requires">>;
     /** The run's space: a `need:` entry of `requires` names its bound provider. */
     workspaceId?: string | null;
+    /** What the run is about, for the last rungs ({@link RunWork}). */
+    work?: RunWork;
   }
 ): Promise<ResolvedRunChoice> {
   // A one-shot (`generate`) playbook is run by the pod itself: Synap AI.
@@ -1255,6 +1372,43 @@ export async function resolveRunChoice(
     handOff: null,
     runOn: { executor, agentUserId: null, via: "default", passedOver: null },
   });
+  /** Rung 5; for an agent-only run, its last rungs. */
+  const byDefault = async (): Promise<ResolvedRunChoice> => {
+    if (executor !== "external-agent") return fallbackDefault;
+    const answered = input.work?.answeredAgentUserId?.trim() || null;
+    if (answered) {
+      return decided({
+        handOff: null,
+        runOn: {
+          executor: "external-agent",
+          agentUserId: answered,
+          via: "named",
+          passedOver: null,
+        },
+      });
+    }
+    const routed = await routeRunAgent({
+      ownerId: input.userId,
+      playbookId: input.playbook.id,
+      workspaceId: input.work?.workspaceId ?? input.workspaceId ?? null,
+      work: input.work,
+    });
+    if (routed.kind === "routed") {
+      return decided({
+        handOff: null,
+        runOn: {
+          executor: "external-agent",
+          agentUserId: routed.agentUserId,
+          via: "default",
+          passedOver: null,
+        },
+      });
+    }
+    return {
+      ...fallbackDefault,
+      agentCandidates: routed.kind === "choose" ? routed.candidates : [],
+    };
+  };
   const stored = await readStoredRunChoice({
     ownerId: input.userId,
     playbookId: input.playbook.id,
@@ -1272,7 +1426,7 @@ export async function resolveRunChoice(
             passedOver: null,
           },
         })
-      : fallbackDefault;
+      : byDefault();
   }
 
   // The remembered agent is read through THE route's assigned rung, as a run
@@ -1286,7 +1440,7 @@ export async function resolveRunChoice(
   const agentUserId =
     handOff?.agentUserId ??
     (stored?.executor === "external-agent" ? stored.agentUserId : null);
-  if (!agentUserId) return fallbackDefault;
+  if (!agentUserId) return byDefault();
   const storedRunOn = (h: RunHandOff): RunOn => ({
     executor: "external-agent",
     agentUserId: h.agentUserId,
@@ -1297,7 +1451,7 @@ export async function resolveRunChoice(
   if (!synapAiAllowed) {
     return handOff
       ? decided({ handOff, runOn: storedRunOn(handOff) })
-      : fallbackDefault;
+      : byDefault();
   }
   // Presence: only an agent that is awake NOW takes it; anything else would
   // leave the run waiting for an agent nothing runs (slice 1's wake rule).
@@ -1331,6 +1485,8 @@ export async function resolveRunChoice(
  * run is filed on the person's behalf.
  */
 async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
+  const goalKeys = input.goalCriterionKeys ?? [];
+  if (goalKeys.length > 0 && !input.trackId) pickGoalCriteria(null, goalKeys);
   if (input.trackId) {
     const { resolveTrackFiling } = await import("../tracks/tracks-service.js");
     const filed = await resolveTrackFiling({
@@ -1343,6 +1499,9 @@ async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
       projectId: filed.projectId,
       trackId: filed.trackId,
       trackStage: filed.trackStage,
+      ...(goalKeys.length > 0
+        ? { goalCriteria: pickGoalCriteria(filed.goal, goalKeys) }
+        : {}),
     };
   }
   if (input.projectId) {
@@ -1402,9 +1561,10 @@ export async function refuseUnattendedRunIfSkillsOff(input: {
 
 /**
  * The propose-mode rule's readiness gate (the `registerPlaybookReadinessGate`
- * slot, @synap/jobs): the same playbook resolution as {@link runPlaybook}, then
- * the same unattended rule. Without it an automation filed run proposals that
- * could only fail on approval while the owner's manual run was blocked.
+ * slot, @synap/jobs): the same playbook resolution and runner choice as
+ * {@link runPlaybook}, then the same unattended rule. Without it an
+ * automation filed run proposals that could only fail on approval: skills
+ * off, or no runner at all (an agent-only playbook no agent can take).
  */
 export async function checkUnattendedPlaybookReadiness(input: {
   playbookId?: string;
@@ -1417,6 +1577,12 @@ export async function checkUnattendedPlaybookReadiness(input: {
     playbookName: input.playbookName,
     workspaceId: input.workspaceId,
   });
+  const nobody = await refuseRunNobodyCanTake({
+    playbook,
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+  });
+  if (nobody) return { ready: false, message: nobody };
   const message = await refuseUnattendedRunIfSkillsOff({
     playbook,
     userId: input.userId,
@@ -1424,6 +1590,30 @@ export async function checkUnattendedPlaybookReadiness(input: {
     agentUserId: null,
   });
   return message ? { ready: false, message } : { ready: true };
+}
+
+/**
+ * The refusal of a run no runner can take, `null` when one can: the runner
+ * choice ({@link resolveRunChoice}) left an agent-only playbook with no agent
+ * and nobody to choose among.
+ */
+export async function refuseRunNobodyCanTake(input: {
+  playbook: Playbook;
+  userId: string;
+  workspaceId: string;
+}): Promise<string | null> {
+  const { runOn, agentCandidates } = await resolveRunChoice({
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    playbook: input.playbook,
+  });
+  if (agentCandidates === undefined || agentCandidates.length > 0) {
+    return null;
+  }
+  const passed = (runOn.runnerPassedOver ?? [])
+    .map((p) => passedOverLine(p))
+    .join("; ");
+  return `Nothing filed: "${input.playbook.name}" runs only on an agent, and none of your agents can take it${passed ? ` (${passed})` : ""}. Bind an agent to its provider in Settings, Agents.`;
 }
 
 /**
@@ -1456,6 +1646,9 @@ function refuseOneShotRunShape(
     refuse("it cannot be handed to an agent: run it without handToAgentId.");
   }
   if (input.trial) refuse("it has no trial of draft rules yet.");
+  if (input.goalCriterionKeys?.length) {
+    refuse("no session carries goalCriterionKeys: leave them out.");
+  }
   if (input.worker?.size === "per_moment") {
     refuse("it drafts for one record at a time, never a batch.");
   }
@@ -1521,8 +1714,13 @@ export async function runPlaybook(
         handToAgentId: input.handToAgentId,
         runOn: input.runOn,
         playbook,
+        work: {
+          roster: startRosterOf(input) ?? [],
+          subjectId: input.subjectId ?? null,
+          projectId: filing.projectId ?? null,
+        },
       });
-  const { handOff, runOn } = choice;
+  let { handOff, runOn } = choice;
   // The playbook's runner named a Synap AI persona: it answers this run,
   // unless the caller named one.
   if (choice.persona && !input.agentType) {
@@ -1575,6 +1773,9 @@ export async function runPlaybook(
         handOff
       );
     }
+    if (!input.subjectId && isScheduleActivatorKey(input.worker.key)) {
+      return runWorkerEach(playbook, input, input.worker, filing);
+    }
   }
 
   // Pinned subject, BEFORE any session and before a rotating cursor could
@@ -1597,6 +1798,26 @@ export async function runPlaybook(
         chosen.subjectId
       ),
     };
+    // An agent-only run's last rungs read the subject's kind: ask them
+    // again with the subject the pin chose.
+    if (
+      !handOff &&
+      runOn.executor === "external-agent" &&
+      runOn.via === "default" &&
+      chosen.subjectId !== input.subjectId
+    ) {
+      ({ handOff, runOn } = await resolveRunChoice({
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        agentUserId: input.agentUserId,
+        playbook,
+        work: {
+          roster: startRosterOf(input) ?? [],
+          subjectId: chosen.subjectId,
+          projectId: filing.projectId ?? null,
+        },
+      }));
+    }
   }
 
   // The subject must be the kind the playbook runs on: checked after the
@@ -1628,6 +1849,54 @@ export async function runPlaybook(
     if (live) return alreadyRunningResult(live);
   }
 
+  // A run that names no goal, when ONE goal's own check names its playbook.
+  // Not a part of another run (its parent's filing is its own), a trial or a
+  // one-shot. Decided here, past the worker's set: a set is listed under the
+  // project the caller named, never narrowed by this.
+  let goalChoice =
+    filing.trackId || oneShot || input.trial || input.stageOf || input.stageOnly
+      ? null
+      : await goalForRun({
+          playbook,
+          userId: input.userId,
+          projectId: filing.projectId,
+          subjectId: runInput.subjectId ?? null,
+        });
+  let placed = filing;
+  if (goalChoice?.status === "filed") {
+    try {
+      placed = await resolveRunFiling({
+        ...input,
+        projectId: goalChoice.goal.projectId,
+        trackId: goalChoice.goal.trackId,
+        trackStage: undefined,
+        goalCriterionKeys: goalChoice.goal.criterionKeys,
+      });
+    } catch (err) {
+      // The goal ended or changed since it was read: the run goes on, in none.
+      logger.warn({ err, playbookId: playbook.id }, "goal of the run refused");
+      goalChoice = await goalRefusedRun(goalChoice.goal, input.userId);
+    }
+  }
+  /** A session this call started: its filing recorded and said. */
+  const told = async (result: RunPlaybookResult): Promise<RunPlaybookResult> =>
+    goalChoice &&
+    result.session &&
+    !result.reused &&
+    !result.alreadyRunning &&
+    !result.generated
+      ? {
+          ...(result as PlaybookRunStarted),
+          goalFiling: await recordRunGoalFiling({
+            choice: goalChoice,
+            session: result.session,
+            projectIdBefore: filing.projectId,
+            userId: input.userId,
+            agentUserId: input.agentUserId ?? null,
+          }),
+        }
+      : result;
+
   // S9: resolve the input strategy into per-run param payloads. The first item
   // is the primary (returned) run; the rest fan out as side effects.
   const { items: runItems, advanceCursor } = await resolveInputItems(
@@ -1644,7 +1913,7 @@ export async function runPlaybook(
       playbook,
       runInput,
       runItems[0] ?? {},
-      filing,
+      placed,
       undefined,
       handOff,
       runOn
@@ -1657,6 +1926,7 @@ export async function runPlaybook(
   // call fans out the other items.
   if (primary.alreadyRunning) return primary;
   await advanceCursor();
+  primary = await told(primary);
 
   // Fan-out: additional items each get their own session/channel/run. Failures
   // are logged but never abort the primary result. A trial is ONE run. Only
@@ -1664,14 +1934,16 @@ export async function runPlaybook(
   // same click, never a second run of it.
   for (let i = 1; !input.trial && i < runItems.length; i++) {
     try {
-      await executeSingleRun(
-        playbook,
-        { ...runInput, oneLivePerSubject: false },
-        runItems[i],
-        filing,
-        undefined,
-        handOff,
-        runOn
+      await told(
+        await executeSingleRun(
+          playbook,
+          { ...runInput, oneLivePerSubject: false },
+          runItems[i],
+          placed,
+          undefined,
+          handOff,
+          runOn
+        )
       );
     } catch (err) {
       logger.error(
@@ -1748,6 +2020,18 @@ function trialRunInput(input: RunPlaybookInput): RunPlaybookInput {
   return { ...input, runOn: "synap_ai" };
 }
 
+/** The roster a run's session is born with: the agent that started it first. */
+function startRosterOf(
+  input: Pick<RunPlaybookInput, "agentUserId" | "agentIds">
+): string[] | undefined {
+  return input.agentUserId
+    ? [
+        input.agentUserId,
+        ...(input.agentIds ?? []).filter((id) => id !== input.agentUserId),
+      ]
+    : input.agentIds;
+}
+
 /**
  * Execute ONE playbook run for a single resolved param payload: instantiate a
  * session, create the run channel, record the run ledger row, and dispatch to
@@ -1779,17 +2063,15 @@ async function executeSingleRun(
         preApprovedByRuleId: input.preApprovedByRuleId,
         handedOff: !!handOff,
         userId: input.userId,
+        ...(input.safeRun ? { safeRun: true } : {}),
       })
     : null;
   const startedByAgent = !!input.agentUserId;
+  // Starts at once: on the person's rule (`ruleId`) or as a safe run (null).
+  const startsAtOnce = preApproval?.runs === true;
   const preApprovedRuleId =
     preApproval?.runs === true ? preApproval.ruleId : null;
-  const startRoster = input.agentUserId
-    ? [
-        input.agentUserId,
-        ...(input.agentIds ?? []).filter((id) => id !== input.agentUserId),
-      ]
-    : input.agentIds;
+  const startRoster = startRosterOf(input);
   // A handed run's roster carries the agent it is handed to, from birth.
   const rosterAgentIds = handOff
     ? [...new Set([...(startRoster ?? []), handOff.agentUserId])]
@@ -1928,17 +2210,25 @@ async function executeSingleRun(
     ...startedByAgentPatch(
       handOff?.agentUserId === input.agentUserId ? null : input.agentUserId
     ),
+    // The role the agent it is handed to wears for it (`handedRole`): only an
+    // agent the caller NAMED, in the role the caller named.
+    ...(handOff?.via === "named"
+      ? handedRolePatch([handOff.agentUserId], input.handRole)
+      : {}),
     // A trial (the rule lab): the drafts it renders, and the stamp every
     // write door refuses a write on.
     ...(input.trial ? trialSessionMetadata(input.trial) : {}),
     // Pre-approved: the person's rule is the acceptance, so the agent's run is
     // born accepted (`triage.ts` receipt) and names the rule that let it start.
-    ...(preApprovedRuleId
+    // A safe run (no rule) is born accepted too, and says so (`via`).
+    ...(startsAtOnce
       ? {
           triage: {
             acceptedAt: new Date().toISOString(),
             acceptedBy: input.userId,
-            preApprovedByRuleId: preApprovedRuleId,
+            ...(preApprovedRuleId
+              ? { preApprovedByRuleId: preApprovedRuleId }
+              : { via: "safe_run" }),
           },
         }
       : preApproval && !preApproval.runs && preApproval.reason
@@ -1969,6 +2259,7 @@ async function executeSingleRun(
   // the race on the 0427 index has written nothing and answers with the run
   // that won.
   const oneLive = input.oneLivePerSubject === true && !!input.subjectId;
+  let needsYou: OwedEvent | null = null;
   const born = await instantiateSession({
     ...(oneLive ? { oneLivePerSubject: true } : {}),
     playbookId: playbook.id,
@@ -1995,6 +2286,15 @@ async function executeSingleRun(
     projectId: filing.projectId,
     trackId: filing.trackId,
     trackStage: filing.trackStage,
+    // The goal's criteria it named join the playbook's own, which win a key.
+    ...(filing.goalCriteria
+      ? {
+          criteria: mergeCriteria(
+            filing.goalCriteria,
+            collectPlaybookCriteria(playbook)
+          ),
+        }
+      : {}),
     // Two grammars, one resolution. `goalResolver` handles {{mustache}} against
     // the caller's own context; when it declines (a pure `@{arg:}` template) the
     // caller's override template is substituted here with `resolveGoal` — the
@@ -2012,6 +2312,20 @@ async function executeSingleRun(
         ? resolveGoal(input.goalTemplateOverride, params, playbook.id)
         : undefined),
     metadata: sessionMetadata,
+    // A run born owing the person something (a playbook step declared
+    // `owner: "human"`, an unanswered required param on the `owe` path) tells
+    // them when nobody is in front of it: an agent started it, or a HEADLESS
+    // door did (`owe` is declared exactly for those, see
+    // `RunPlaybookInput.onMissingRequired`). The PERSON is the recipient.
+    owe: async (tx, row) => {
+      needsYou = await oweSessionNeedsYou(tx, {
+        sessionId: row.id,
+        byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
+        agentUserId: input.agentUserId,
+        recipientUserId: input.userId,
+        reason: { kind: "slots", before: [], after: row.expectedOutputs },
+      });
+    },
   }).then(
     (created) => ({ created }),
     async (err: unknown) => {
@@ -2048,21 +2362,7 @@ async function executeSingleRun(
     });
   }
 
-  // A run born owing the person something (a playbook step declared
-  // `owner: "human"`, an unanswered required param on the `owe` path) tells
-  // them — once per session window — when nobody is in front of it: an agent
-  // started it, or a HEADLESS door did (`owe` is declared exactly for those,
-  // see `RunPlaybookInput.onMissingRequired`). The PERSON owns the run and is
-  // the recipient.
-  if (session) {
-    await notifySessionNeedsYou({
-      sessionId: session.id,
-      byAgent: !!input.agentUserId || input.onMissingRequired === "owe",
-      agentUserId: input.agentUserId,
-      recipientUserId: input.userId,
-      reason: { kind: "slots", before: [], after: session.expectedOutputs },
-    });
-  }
+  await dispatchNeedsYou(needsYou);
 
   // Lineage: the session this run was started FROM. AFTER the row exists and
   // outside any transaction — a bad parent handle must never cost the run. The
@@ -2198,7 +2498,7 @@ async function executeSingleRun(
   // session (`metadata.heldRun`, server-owned), and the ONE acceptance door
   // (`acceptFromTriage`) starts it through {@link startHeldRun}. Discarding
   // the draft cancels the session, so a held run never runs.
-  if (startedByAgent && !preApprovedRuleId) {
+  if (startedByAgent && !startsAtOnce) {
     const held: HeldRun = {
       params,
       agentType: input.agentType ?? null,
@@ -2238,6 +2538,7 @@ async function executeSingleRun(
     handOff: handOff ?? null,
     runOn: runOn ?? null,
     stageRunners: input.stageRunners,
+    agentUserId: input.agentUserId ?? null,
   });
 
   // Re-load the session so the returned row reflects the wired channelId.
@@ -2317,6 +2618,8 @@ export async function dispatchRunOnSession(p: {
   runOn?: RunOn | null;
   /** Who works each step (`RunPlaybookInput.stageRunners`), kept on the run's input. */
   stageRunners?: Record<string, PlaybookRunner>;
+  /** The agent that started the run, when one did (the run's actor). */
+  agentUserId?: string | null;
 }): Promise<PlaybookRun> {
   const db = await getDb();
   const { playbook, actorId, params } = p;
@@ -2329,24 +2632,28 @@ export async function dispatchRunOnSession(p: {
   })) as FocusSession;
   const subjectId = p.subjectId ?? undefined;
 
-  // 4. Insert the run ledger row (status "running"). Snapshot the resolved
-  // definition (D3c) so "what ran" survives later edits to the playbook config.
-  const [run] = await db
-    .insert(playbookRuns)
-    .values({
-      workspaceId: p.workspaceId,
-      playbookId: playbook.id,
-      sessionId: session.id,
-      executor: executorRef,
-      ...(p.runOn ? { runOn: p.runOn } : {}),
-      status: "running",
-      input: p.stageRunners
-        ? { ...params, stageRunners: p.stageRunners }
-        : params,
-      createdBy: actorId,
-      definitionSnapshot: buildDefinitionSnapshot(playbook),
-    })
-    .returning();
+  // 4. The run ledger row, `queued` with its holder: it is `running` only
+  // once that holder claims it (the IS turn starting, the agent's provider
+  // task, its first write). Snapshot the resolved definition (D3c) so "what
+  // ran" survives later edits to the playbook config.
+  const run = await insertPlaybookRun(db, {
+    workspaceId: p.workspaceId,
+    playbookId: playbook.id,
+    sessionId: session.id,
+    executor: executorRef,
+    ...(p.runOn ? { runOn: p.runOn } : {}),
+    holder: handOff
+      ? runHolder("agent", handOff.agentUserId)
+      : executorRef === "external-agent"
+        ? runHolder("agent", p.runOn?.agentUserId ?? null)
+        : runHolder("synap_ai", null),
+    input: p.stageRunners
+      ? { ...params, stageRunners: p.stageRunners }
+      : params,
+    writerUserId: actorId,
+    agentUserId: p.agentUserId,
+    definitionSnapshot: buildDefinitionSnapshot(playbook),
+  });
 
   // 4b. Enroll the subject entity in the playbook so running a playbook FOR an
   // entity also populates its funnel/cohort. Only when the playbook actually has
@@ -2423,7 +2730,7 @@ export async function dispatchRunOnSession(p: {
     // hand-off through `external-agent`, with the agent named as its selector.
     result =
       handOff?.reach === "pull"
-        ? { status: "running" }
+        ? { status: "queued" }
         : await resolveExecutor(executorRef).run({
             workspaceId: p.workspaceId ?? "",
             userId: actorId,
@@ -2451,7 +2758,9 @@ export async function dispatchRunOnSession(p: {
             input: {
               ...params,
               runId: run.id,
-              ...(handOff ? { agentUserId: handOff.agentUserId } : {}),
+              ...(handOff || p.runOn?.agentUserId
+                ? { agentUserId: handOff?.agentUserId ?? p.runOn!.agentUserId }
+                : {}),
             },
             capabilities,
           });
@@ -2509,6 +2818,7 @@ export async function startHeldRun(
     handToAgentId: held.handToAgentId ?? null,
     runOn: held.runOn,
     playbook,
+    work: runWorkOfSession(session),
   });
   const [claimed] = await db
     .update(focusSessions)
@@ -2585,7 +2895,8 @@ export async function gateWorkerRun(
       return WORKER_SKIP_REASONS.volumeCeiling;
     }
   }
-  if (worker.size === "per_thing" && worker.status && input.subjectId) {
+  const statuses = workerStatuses(worker.status);
+  if (worker.size === "per_thing" && statuses.length && input.subjectId) {
     const { readSubjectProfile } = await import("./playbook-activators.js");
     const { lifecycleProperty } = await readSubjectProfile(
       worker.profileSlug,
@@ -2604,7 +2915,7 @@ export async function gateWorkerRun(
         .from(entities)
         .where(eq(entities.id, input.subjectId))
         .limit(1);
-      return thing?.value === worker.status
+      return thing?.value && statuses.includes(thing.value)
         ? null
         : WORKER_SKIP_REASONS.staleTransition;
     }
@@ -2632,13 +2943,159 @@ export async function gateWorkerRun(
 const loadStatusGroups = () => import("../lifecycle/status-groups.js");
 
 /**
- * A per_moment worker run: the things in the worker's status under its scope
- * (the board's own set — `listThingsInStatus`), minus those this enablement
- * is already working, capped at `WORKER_BATCH_LIMIT`. ONE session, no
- * subject, one target edge per thing. Nothing in the set ⇒ `no-subject` (a
- * quiet moment, no session); a `count` worker under its threshold ⇒
- * `below_threshold` — the threshold counts the things in the status that
- * this enablement is NOT already working, so it gathers N fresh things
+ * A per_thing SCHEDULE tick: refused once when no runner can take the
+ * playbook; else one run per thing of the worker's set
+ * ({@link workerSet}, at most {@link WORKER_EACH_LIMIT}), each through this
+ * same door with that thing as its subject, so its gate, its one live run and
+ * its param binding are the ones every run has. Nothing in the set ⇒
+ * `no-subject`. The first run is the reply; a failed one is logged and the
+ * others still run (all failing throws the last error).
+ */
+async function runWorkerEach(
+  playbook: Playbook,
+  input: RunPlaybookInput,
+  worker: RunWorker,
+  filing: RunFiling
+): Promise<RunPlaybookResult> {
+  // Asked once for the tick: a playbook no runner can take would otherwise
+  // be born blocked once per thing.
+  const nobody = await refuseRunNobodyCanTake({
+    playbook,
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+  });
+  if (nobody) throw new Error(nobody);
+  const { items } = await workerSet(playbook, input, worker, filing, {
+    limit: WORKER_EACH_LIMIT,
+  });
+  let first: RunPlaybookResult | null = null;
+  let lastError: unknown = null;
+  for (const { id } of items) {
+    try {
+      const result = await runPlaybook({
+        ...input,
+        subjectId: id,
+        params: fillSoleRequiredEntityParam(
+          (input.params ?? {}) as Record<string, unknown>,
+          playbook.params,
+          id
+        ),
+      });
+      first ??= result;
+    } catch (err) {
+      lastError = err;
+      logger.error(
+        { err, playbookId: playbook.id, subjectId: id },
+        "per_thing schedule run failed (the other things still run)"
+      );
+    }
+  }
+  if (first) return first;
+  if (lastError) throw lastError;
+  return { run: null, session: null, skipped: "no-subject" };
+}
+
+/** The most runs ONE per_thing tick starts (the kind-bound schedule's cap). */
+const WORKER_EACH_LIMIT = 100;
+/**
+ * HIDDEN LIMIT: `only` / `unless` are read off each thing after the listing,
+ * so a set they narrow lists this many times its cap first.
+ */
+const WORKER_SET_SCAN_FACTOR = 4;
+
+/**
+ * THE set a worker works over, for a per_moment batch and a per_thing tick
+ * alike: the things of its kind under its scope (the board's own base set,
+ * `listThingsInStatus`) in its status — the lifecycle column when the status
+ * lives there, else the playbook's `statusProperty` — and matching the
+ * playbook's stored `subjectProfile.filter`, both in the query; then kept by
+ * `only` / `unless`, read off each thing. `total` counts the query's set
+ * (before `only` / `unless`).
+ */
+async function workerSet(
+  playbook: Playbook,
+  input: RunPlaybookInput,
+  worker: RunWorker,
+  filing: RunFiling,
+  opts: {
+    limit: number;
+    excludeIds?: readonly string[];
+    onlyIds?: readonly string[];
+  }
+): Promise<{
+  items: Array<{ id: string; name: string | null }>;
+  total: number;
+}> {
+  const { readSubjectProfile } = await import("./playbook-activators.js");
+  const { lifecycleProperty } = await readSubjectProfile(
+    worker.profileSlug,
+    input.workspaceId
+  );
+  const statusProperty =
+    readPlaybookProcess(playbook.subjectProfile).statusProperty ??
+    lifecycleProperty;
+  const statuses = workerStatuses(worker.status);
+  const onColumn = !statusProperty || statusProperty === lifecycleProperty;
+  const where = [
+    ...storedFilterSql(
+      (playbook.subjectProfile as { filter?: unknown } | null)?.filter
+    ),
+    ...(!onColumn && statuses.length > 0
+      ? [
+          inArray(
+            drizzleSql`${entities.properties}->>${statusProperty}`,
+            statuses
+          ),
+        ]
+      : []),
+  ];
+  const perThing = !!worker.only || !!worker.unless;
+  const { listThingsInStatus } = await loadStatusGroups();
+  const set = await listThingsInStatus({
+    profileSlug: worker.profileSlug,
+    status: onColumn ? statuses : null,
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    projectId: filing.projectId,
+    limit: perThing ? opts.limit * WORKER_SET_SCAN_FACTOR : opts.limit,
+    excludeIds: opts.excludeIds,
+    onlyIds: opts.onlyIds,
+    where,
+  });
+  if (!perThing || set.items.length === 0) return set;
+  const db = await getDb();
+  const rows = await db
+    .select({ id: entities.id, properties: entities.properties })
+    .from(entities)
+    .where(
+      inArray(
+        entities.id,
+        set.items.map((i) => i.id)
+      )
+    );
+  const props = new Map(
+    rows.map((r) => [r.id, (r.properties as Record<string, unknown>) ?? {}])
+  );
+  return {
+    items: set.items
+      .filter((i) => {
+        const p = props.get(i.id) ?? {};
+        return (
+          !skippedByOnly(worker.only, p) && !skippedByUnless(worker.unless, p)
+        );
+      })
+      .slice(0, opts.limit),
+    total: set.total,
+  };
+}
+
+/**
+ * A per_moment worker run: the worker's set ({@link workerSet}) minus what
+ * this enablement is already working, capped at `WORKER_BATCH_LIMIT`. ONE
+ * session, no subject, one target edge per thing. Nothing in the set ⇒
+ * `no-subject` (a quiet moment, no session); a `count` worker under its
+ * threshold ⇒ `below_threshold` — the threshold counts the things in the set
+ * that this enablement is NOT already working, so it gathers N fresh things
  * before it runs again.
  */
 async function runWorkerBatch(
@@ -2652,13 +3109,7 @@ async function runWorkerBatch(
   const inFlight = worker.automationId
     ? await listWorkerTargetsInFlight(worker.automationId)
     : [];
-  const { listThingsInStatus } = await loadStatusGroups();
-  const set = await listThingsInStatus({
-    profileSlug: worker.profileSlug,
-    status: worker.status ?? null,
-    userId: input.userId,
-    workspaceId: input.workspaceId,
-    projectId: filing.projectId,
+  const set = await workerSet(playbook, input, worker, filing, {
     limit: WORKER_BATCH_LIMIT,
     excludeIds: inFlight,
   });
@@ -2666,15 +3117,10 @@ async function runWorkerBatch(
     // The threshold counts the things NOT already being worked (backend F11):
     // once a batch over N runs, every later entry would otherwise find
     // total ≥ N and start a session over that one new thing. Things in flight
-    // that are still in the status are taken off the status total.
+    // that are still in the set are taken off its total.
     const busy = inFlight.length
       ? (
-          await listThingsInStatus({
-            profileSlug: worker.profileSlug,
-            status: worker.status ?? null,
-            userId: input.userId,
-            workspaceId: input.workspaceId,
-            projectId: filing.projectId,
+          await workerSet(playbook, input, worker, filing, {
             limit: 1,
             onlyIds: inFlight,
           })
@@ -2747,9 +3193,12 @@ async function latestRunFailedWithinCooldown(
  * run (`services/agent-dispatch/redispatch-on-choice.ts`).
  *
  * COMPARE-AND-SET: written only onto a run that is still LIVE. Every caller
- * writes onto a run it holds live — `runPlaybook` and the one-shot
- * `generate-run` insert it `running`, the re-dispatch claims it `failed →
- * running` — so LIVE is the one expected set, and no caller needs another.
+ * writes onto a run it holds live — `runPlaybook` inserts it `queued`, the
+ * one-shot `generate-run` `running`, the re-dispatch re-queues it — so LIVE
+ * is the one expected set. `queued` (handed over, nobody claimed it yet) is
+ * written only onto a run still queued: a holder that claimed it while the
+ * executor returned keeps its `running`. `running` IS the claim: the
+ * executor saw its holder take it (a provider task started).
  * An executor call can be long, and the run can end under it (the person
  * cancels the session, an IS turn completes it first): that verdict stands.
  * Then nothing is written or settled, it is logged, and the run is returned
@@ -2767,11 +3216,22 @@ export async function recordExecutorResult(
   const externalAgentPatch = result.externalAgent
     ? { externalAgent: result.externalAgent }
     : {};
+  const handedOver = result.status === "queued";
+  const claimPatch =
+    result.status === "running"
+      ? {
+          holder: claimedHolderSql(
+            result.externalAgent
+              ? { kind: "agent", id: result.externalAgent.agentUserId }
+              : {}
+          ),
+        }
+      : {};
   const {
     rows: [updated],
   } = await setRunStatus(db, {
     runId,
-    from: LIVE_RUN_STATUSES,
+    from: handedOver ? "queued" : LIVE_RUN_STATUSES,
     to: result.status,
     // The executor reports; the run's own door records it.
     actor: { kind: "system" },
@@ -2782,6 +3242,7 @@ export async function recordExecutorResult(
       // The hand-off receipt of an external-agent dispatch (0315) — what the
       // status poll and the cancel door read. Absent for every other executor.
       ...externalAgentPatch,
+      ...claimPatch,
     },
   });
   if (!updated) {
@@ -2790,6 +3251,10 @@ export async function recordExecutorResult(
       .from(playbookRuns)
       .where(eq(playbookRuns.id, runId))
       .limit(1);
+    // Claimed while the executor returned: the claim is the newer truth.
+    if (handedOver && current?.status === "running") {
+      return current as PlaybookRun;
+    }
     logger.warn(
       { runId, wanted: result.status, status: current?.status ?? null },
       "recordExecutorResult: the run was no longer live; its verdict stands and the executor's result was not written"

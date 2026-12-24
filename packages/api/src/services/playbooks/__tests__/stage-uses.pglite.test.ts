@@ -66,6 +66,7 @@ beforeAll(async () => {
       id uuid primary key default gen_random_uuid(),
       workspace_id uuid,
       created_by text not null,
+      agent_user_id text,
       name text not null,
       description text,
       goal_template text not null,
@@ -79,6 +80,7 @@ beforeAll(async () => {
       guidance jsonb not null default '[]',
       runner jsonb,
       requires jsonb not null default '[]',
+      work text not null default 'work-folder',
       version integer not null default 1,
       schedule jsonb,
       executor text not null default 'is-agent',
@@ -97,6 +99,14 @@ beforeAll(async () => {
       created_by text,
       created_at timestamptz not null default now(),
       primary key (playbook_id, version)
+    );
+    create table space_access (
+      object_type text not null,
+      object_id uuid not null,
+      workspace_id uuid not null,
+      granted_by text,
+      granted_at timestamptz not null default now(),
+      primary key (object_type, object_id, workspace_id)
     );
   `);
 });

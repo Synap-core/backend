@@ -3,7 +3,7 @@
  * ops against a document's markdown and enforce the floors, with no database,
  * storage or governance in sight.
  *
- * Eight ops, applied in order to the evolving content:
+ * Nine ops, applied in order to the evolving content:
  *   - `upsert_section {id, title, body}` — one `::::synap-section` block by id
  *     (replace in place, or append), the session-document door's op;
  *   - `replace_text {old, new}` — str_replace: `old` must occur EXACTLY ONCE,
@@ -22,7 +22,12 @@
  *     document's `LensScope` and its bound refresher (0387). Like `set_title`
  *     they leave the content alone; `resolvePatchFields` reads them (last one
  *     wins) and the door reads them through the scope floor
- *     (`document-scope.ts`) before anything is written or proposed.
+ *     (`document-scope.ts`) before anything is written or proposed;
+ *   - `replace_block {blockId, html}` — an HTML page's (`type: "html"`) one
+ *     addressable block (`data-block-id` / `data-slide`, `html-blocks.ts`):
+ *     exactly that element's outer HTML is replaced, every other byte stays.
+ *     An unknown or duplicated id, or new HTML that would change another
+ *     block, is refused. The door refuses it on a document that is not a page.
  *
  * FLOORS, checked against the RESULT of every op together (so no op order can
  * slip past them), and refused BEFORE anything is written or proposed:
@@ -60,18 +65,25 @@ import {
   type ParsedSections,
   type SectionOwner,
 } from "../session-document/sections.js";
+import {
+  isBlockEmbedDirective,
+  type BlockEmbedDirective,
+} from "@synap-core/types/blocks";
+import { HtmlBlockError, replaceHtmlBlock } from "./html-blocks.js";
 
 export const SECTION_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 // ─── The op vocabulary (the one wire schema every door parses) ──────────────
 
 /**
- * What `insert_embed` writes: every embed but `synap-ask`, which is written as
+ * What `insert_embed` writes: the embeds that carry the one Block (a view, an
+ * entity, a cell; `@synap-core/types/blocks`), in the directive order
+ * markdown-core declares. `synap-ask` is not a Block: it is written as
  * markdown for now (its enum value would widen the generated API surface).
  */
-type InsertableEmbed = Exclude<EmbedDirective, "synap-ask">;
-const INSERTABLE_EMBEDS = EMBED_DIRECTIVES.filter(
-  (d): d is InsertableEmbed => d !== "synap-ask"
+type InsertableEmbed = Extract<EmbedDirective, BlockEmbedDirective>;
+const INSERTABLE_EMBEDS = EMBED_DIRECTIVES.filter((d): d is InsertableEmbed =>
+  isBlockEmbedDirective(d)
 ) as [InsertableEmbed, ...InsertableEmbed[]];
 
 export const DocumentPatchOpSchema = z.discriminatedUnion("op", [
@@ -142,6 +154,13 @@ export const DocumentPatchOpSchema = z.discriminatedUnion("op", [
     /** The automation bound to refresh the document, or null to unbind it. */
     automationId: z.string().uuid().nullable(),
   }),
+  z.object({
+    op: z.literal("replace_block"),
+    /** The block's `data-block-id` (a slide's id when it has none: its `data-slide` value, else `slide-<n>`). */
+    blockId: z.string().trim().min(1).max(200),
+    /** The block's new outer HTML: one element that keeps the same block id. */
+    html: z.string().max(1_000_000),
+  }),
 ]);
 export type DocumentPatchOp = z.infer<typeof DocumentPatchOpSchema>;
 
@@ -150,12 +169,24 @@ export const DocumentPatchOpsSchema = z
   .min(1)
   .max(50);
 
+/** Does this patch hold an op only an HTML page takes? */
+export function hasPageOnlyOp(ops: readonly DocumentPatchOp[]): boolean {
+  return ops.some((op) => op.op === "replace_block");
+}
+
 /** Who is writing — what the ownership floor keys on, and what gets stamped. */
 export interface PatchWriter {
   /** An agent or the pod itself: the human-section floor applies. */
   isMachine: boolean;
   /** Stamped as `author` on a section this patch writes. */
   author: string;
+  /**
+   * The author's name as people read it ("Claude Code"), stamped as
+   * `authorName` beside `author` (an id), so a section's time mark says who
+   * wrote it in any host, the frame and the phone included, with no lookup.
+   * Absent when the author has no name (the pod's own writers).
+   */
+  authorName?: string;
   /** Stamped as `sessionState` on a section written into a session document. */
   sessionState?: string;
   /**
@@ -166,6 +197,13 @@ export interface PatchWriter {
    * agent's. Any other writer's upsert rewrites the attributes without it.
    */
   refresher?: string;
+  /**
+   * The request that wrote it (an approved proposal, or the receipt of one
+   * applied at once). Stamped as `proposal` on every section the patch
+   * writes, so a section's time mark ("Claude Code · 5 min ago") opens the
+   * event that wrote it (time-dimension plan 3c716c27 P1c).
+   */
+  proposal?: string;
 }
 
 /**
@@ -361,6 +399,10 @@ function applyOp(
               ? { [REFRESHER_SECTION_ATTRIBUTE]: writer.refresher }
               : {}),
             ...(op.status ? { status: op.status } : {}),
+            // Who and which event, for the section's time mark (P1c): read
+            // by every host from the text itself, with no lookup.
+            ...(writer.authorName ? { authorName: writer.authorName } : {}),
+            ...(writer.proposal ? { proposal: writer.proposal } : {}),
           },
         });
         if (written.replaced) replacedSections.push(op.id);
@@ -389,14 +431,23 @@ function applyOp(
       return content.slice(0, i) + op.new + content.slice(i + op.old.length);
     }
     case "append": {
-      const head = content.replace(/\s+$/, "");
-      const body = op.body.replace(/^\s*\n/, "").replace(/\s+$/, "");
+      const head = content.trimEnd();
+      const body = op.body.replace(/^\s*\n/, "").trimEnd();
       return head ? `${head}\n\n${body}\n` : `${body}\n`;
     }
     case "replace_all":
       return op.content;
     case "insert_embed":
       return insertEmbed(content, op);
+    case "replace_block":
+      try {
+        return replaceHtmlBlock(content, op.blockId, op.html);
+      } catch (err) {
+        if (err instanceof HtmlBlockError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
     case "set_title":
     case "set_scope":
     case "set_refresher":
@@ -449,7 +500,7 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
       });
     }
     // Before the section's closing fence, after its last line of content.
-    const head = lines.slice(0, section.endLine).join("\n").replace(/\s+$/, "");
+    const head = lines.slice(0, section.endLine).join("\n").trimEnd();
     const tail = lines.slice(section.endLine).join("\n");
     return `${head}\n\n${block}\n${tail}`;
   }
@@ -469,7 +520,7 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
     const rest = content.slice(cut).replace(/^\n+/, "");
     return `${content.slice(0, cut)}\n\n${block}\n${rest ? `\n${rest}` : ""}`;
   }
-  const head = content.replace(/\s+$/, "");
+  const head = content.trimEnd();
   return head ? `${head}\n\n${block}\n` : `${block}\n`;
 }
 
@@ -584,13 +635,47 @@ export function renderDocumentPatch(
     markdown = applyOp(markdown, op, writer, now, replacedSections);
   }
 
+  enforcePatchFloors(content, markdown, {
+    isMachine: writer.isMachine,
+    allowRemovingEmbeds: options.allowRemovingEmbeds,
+  });
+
+  return {
+    markdown,
+    previews: previewPatch(content, markdown),
+    replacedSections,
+    aiSectionsBefore: before.sections
+      .filter((s) => sectionOwner(s) === "ai")
+      .map((s) => ({
+        id: s.id,
+        refresher: s.attributes[REFRESHER_SECTION_ATTRIBUTE] ?? null,
+      })),
+  };
+}
+
+/**
+ * The floors every content change by the patch door is held to, judged on the
+ * text BEFORE and the text AFTER (so no op order, and no merge, can slip past
+ * them): a machine writer leaves every human-owned section byte for byte and
+ * mints none; no embed disappears unless removing it is the point; what was
+ * locatable stays locatable. `renderDocumentPatch` runs them on its result,
+ * and an approval that merges a draft with what was written since runs them
+ * again on the merged text against the document as it is now
+ * (`draft-merge.ts`): a section the person took over since is theirs.
+ */
+export function enforcePatchFloors(
+  content: string,
+  markdown: string,
+  floors: { isMachine: boolean; allowRemovingEmbeds?: boolean }
+): void {
+  const before = parseSections(content);
   const after = parseSections(markdown);
   // A patch may not break what was locatable before it.
   if (!before.unterminatedId && before.duplicateIds.length === 0) {
     refuseUnlocatable(after, "after");
   }
 
-  if (writer.isMachine) {
+  if (floors.isMachine) {
     const humanBefore = sectionBlocks(content, before).filter(
       (b) => b.owner === "human"
     );
@@ -616,7 +701,7 @@ export function renderDocumentPatch(
     }
   }
 
-  if (!options.allowRemovingEmbeds) {
+  if (!floors.allowRemovingEmbeds) {
     const removed = removedEmbeds(content, markdown);
     if (removed.length > 0) {
       throw new TRPCError({
@@ -625,18 +710,6 @@ export function renderDocumentPatch(
       });
     }
   }
-
-  return {
-    markdown,
-    previews: previewPatch(content, markdown),
-    replacedSections,
-    aiSectionsBefore: before.sections
-      .filter((s) => sectionOwner(s) === "ai")
-      .map((s) => ({
-        id: s.id,
-        refresher: s.attributes[REFRESHER_SECTION_ATTRIBUTE] ?? null,
-      })),
-  };
 }
 
 // ─── The name ────────────────────────────────────────────────────────────────

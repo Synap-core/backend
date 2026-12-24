@@ -87,7 +87,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -553,6 +558,7 @@ describe("focusSessions.get returns the continuation packet", () => {
           title: "Wire the Stripe webhook",
           status: "active",
           statusLabel: expect.any(String),
+          closedAs: null,
         },
       ],
     });
@@ -561,6 +567,55 @@ describe("focusSessions.get returns the continuation packet", () => {
       title: null,
       displayTitle: "Wire the Stripe webhook",
     });
+    const mcp = await mcpGet(parent);
+    expectSamePacket(mcp.continuation, trpc);
+  });
+
+  it("a child names the parent output it was spawned to deliver (W7 forOutput) — the same on both doors", async () => {
+    await h.client!.exec("delete from links;");
+    const parent = await seed({ owed: false });
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        parent,
+        JSON.stringify([
+          { key: "pull-request", kind: "pull_request", label: "Pull request" },
+        ]),
+      ]
+    );
+    const lane = randomUUID();
+    const gone = randomUUID();
+    const plain = randomUUID();
+    for (const [id, goal, metadata] of [
+      [lane, "Open the pull request", { forOutput: "pull-request" }],
+      [gone, "Write the notes", { forOutput: "release-notes" }],
+      [plain, "Look around", {}],
+    ] as const) {
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, expected_outputs, metadata, created_at, updated_at, started_at)
+         values ($1, $2, $3, 'active', '[]'::jsonb, '{}'::jsonb, now(), now(), now())`,
+        [id, USER, goal]
+      );
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata)
+         values ($1, 'session', $2, 'session', $3, 'spawned_from', $4::jsonb)`,
+        [randomUUID(), id, parent, JSON.stringify(metadata)]
+      );
+    }
+
+    const trpc = (await get(parent)).continuation;
+    if (trpc.children.status !== "ok") throw new Error("children unavailable");
+    const byId = new Map(trpc.children.items.map((c) => [c.id, c]));
+    expect(byId.get(lane)).toMatchObject({
+      forOutput: "pull-request",
+      forOutputLabel: "Pull request",
+    });
+    // The parent no longer declares that key: the key, and no label.
+    expect(byId.get(gone)?.forOutput).toBe("release-notes");
+    expect(byId.get(gone)).not.toHaveProperty("forOutputLabel");
+    // Spawned for no output: both absent, never an empty string.
+    expect(byId.get(plain)).not.toHaveProperty("forOutput");
+    expect(byId.get(plain)).not.toHaveProperty("forOutputLabel");
     const mcp = await mcpGet(parent);
     expectSamePacket(mcp.continuation, trpc);
   });
@@ -616,6 +671,7 @@ describe("focusSessions.get returns the continuation packet", () => {
           title: "Get the Stripe key",
           status: "closed",
           statusLabel: expect.any(String),
+          closedAs: "done",
         },
       ],
     });
@@ -717,12 +773,14 @@ describe("focusSessions.get returns the continuation packet", () => {
           title: "Launch billing",
           status: "active",
           statusLabel: expect.any(String),
+          closedAs: null,
         },
         {
           id: waitingClosed,
           title: "Old launch",
           status: "closed",
           statusLabel: expect.any(String),
+          closedAs: "done",
         },
       ],
     });
@@ -760,12 +818,14 @@ describe("focusSessions.get returns the continuation packet", () => {
           title: "Pricing page",
           status: "paused",
           statusLabel: expect.any(String),
+          closedAs: null,
         },
         {
           id: coordinatedClosed,
           title: "Old copy",
           status: "closed",
           statusLabel: expect.any(String),
+          closedAs: "done",
         },
       ],
     });
@@ -784,6 +844,7 @@ describe("focusSessions.get returns the continuation packet", () => {
           title: "Orchestrate the launch",
           status: "active",
           statusLabel: expect.any(String),
+          closedAs: null,
         },
       ],
     });

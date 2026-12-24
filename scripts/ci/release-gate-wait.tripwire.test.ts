@@ -140,6 +140,62 @@ describe("release-gate-wait: the verdict for one read", () => {
     expect(decide({ pushRuns: [red, run(green())] }).verdict).toBe("pass");
   });
 
+  // THE QUEUE VERDICT (founder, 2026-12-18): a push run whose Full suite was
+  // taken from the merge queue counts only if that queue run, read again, is
+  // a completed, green merge_group run of THIS sha with all 5 checks green.
+  describe("a push run that took the merge queue's Full suite", () => {
+    const SHA = "a".repeat(40);
+    const queueRun = (over: object = {}) => ({
+      id: 777,
+      event: "merge_group",
+      head_sha: SHA,
+      status: "completed",
+      conclusion: "success",
+      checks: green(),
+      ...over,
+    });
+    const took = (q: object) => ({ ...run(green()), queue: q });
+
+    it("passes when the queue run is an all-green merge_group run of this sha", () => {
+      const d = decide({ pushRuns: [took(queueRun())], sha: SHA });
+      expect(d.verdict).toBe("pass");
+      expect(d.reason).toContain("Full suite taken from merge-queue run 777");
+    });
+
+    it.each([
+      ["another commit", { head_sha: "b".repeat(40) }, "not aaaaaaaaa"],
+      ["not a queue run", { event: "push" }, "not a merge-queue run"],
+      ["a red queue run", { conclusion: "failure" }, "ended failure"],
+      [
+        "a red required check on it",
+        { checks: withCheck("Full suite", "failure") },
+        "Full suite: failure",
+      ],
+      [
+        "a required check missing on it",
+        { checks: green().slice(1) },
+        "Release gate: missing",
+      ],
+    ])("fails on %s", (_label, over, why) => {
+      const d = decide({ pushRuns: [took(queueRun(over))], sha: SHA });
+      expect(d.verdict).toBe("fail");
+      expect(d.reason).toContain(
+        "which is not an all-green merge-queue run of this commit"
+      );
+      expect(d.reason).toContain(why);
+    });
+
+    it("fails when the sha being judged is unknown (never a pass by default)", () => {
+      expect(decide({ pushRuns: [took(queueRun())] }).verdict).toBe("fail");
+    });
+
+    it("a push run that ran its own Full suite needs no queue run", () => {
+      expect(decide({ pushRuns: [run(green())], sha: SHA }).verdict).toBe(
+        "pass"
+      );
+    });
+  });
+
   it("runState names each check", () => {
     expect(runState(run(withCheck("Full suite", "failure"))).lines).toEqual([
       "Release gate: success",
@@ -273,13 +329,21 @@ describe("release-gate-wait: the script, end to end, via `gh`", E2E, () => {
       cwd = REPO,
       failReads = false,
       command,
-    }: { cwd?: string; failReads?: boolean; command?: string[] } = {}
+      jobs = {},
+      queueRuns = {},
+    }: {
+      cwd?: string;
+      failReads?: boolean;
+      command?: string[];
+      jobs?: Record<string, object[]>;
+      queueRuns?: Record<string, object>;
+    } = {}
   ) {
     const dir = mkdtempSync(join(tmpdir(), "release-gate-wait-"));
     try {
       writeFileSync(
         join(dir, "data.json"),
-        JSON.stringify({ runs, suites, failReads })
+        JSON.stringify({ runs, suites, failReads, jobs, queueRuns })
       );
       const fake = join(dir, "gh");
       writeFileSync(
@@ -295,6 +359,8 @@ let key, list, wrap;
 let m = /actions\\/workflows\\/ci\\.yml\\/runs\\?head_sha=([0-9a-f]{40})&event=push&/.exec(url);
 if (m) { key = "runs-" + m[1]; list = data.runs[m[1]] ?? [[]]; wrap = (b) => ({ total_count: b.length, workflow_runs: b }); }
 else if ((m = /check-suites\\/(\\d+)\\/check-runs\\?filter=latest&/.exec(url))) { key = "suite-" + m[1]; list = data.suites[m[1]] ?? [[]]; wrap = (b) => ({ total_count: b.length, check_runs: b }); }
+else if ((m = /actions\\/runs\\/(\\d+)\\/jobs\\?filter=latest&/.exec(url))) { key = "jobs-" + m[1]; list = [data.jobs[m[1]] ?? []]; wrap = (b) => ({ total_count: b.length, jobs: b }); }
+else if ((m = /actions\\/runs\\/(\\d+)$/.exec(url))) { if (!data.queueRuns[m[1]]) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); } key = "run-" + m[1]; list = [data.queueRuns[m[1]]]; wrap = (b) => b; }
 else if (url.includes("/releases/tags/")) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
 else { console.error("unexpected path " + url); process.exit(3); }
 const n = path.join(D, key + ".n");
@@ -378,6 +444,70 @@ process.stdout.write(JSON.stringify(wrap(list[Math.min(i, list.length - 1)])));
     expect(r.status).toBe(1);
     expect(r.out).toContain("::error::");
     expect(r.out).toContain("Full suite: failure");
+  });
+
+  // A push run whose Full suite is the merge queue's ("What changed" ›
+  // "Queue verdict <id>"): the queue run is read again, with its own suite.
+  const tookQueue = (queueId: number) => [
+    {
+      name: "What changed",
+      steps: [
+        { name: `Tested commit ${SHA}` },
+        { name: "Tested scope none" },
+        { name: `Queue verdict ${queueId}` },
+      ],
+    },
+  ];
+  const wireQueueRun = (id: number, suite: number, headSha = SHA) => ({
+    id,
+    event: "merge_group",
+    head_sha: headSha,
+    status: "completed",
+    conclusion: "success",
+    check_suite_id: suite,
+  });
+
+  it("a push run that took the queue's Full suite: passes only after reading that queue run green on this sha", () => {
+    const r = gh(
+      { [SHA]: [[wireRun(1, "completed")]] },
+      { 1: [wireGreen()], 9: [wireGreen()] },
+      ["--once", "Synap-core/backend", SHA],
+      {
+        jobs: { [String(40759997285)]: tookQueue(555) },
+        queueRuns: { 555: wireQueueRun(555, 9) },
+      }
+    );
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("Full suite taken from merge-queue run 555");
+    expect(r.calls).toContain(
+      "repos/Synap-core/backend/actions/runs/40759997285/jobs?filter=latest&per_page=100"
+    );
+    expect(r.calls).toContain("repos/Synap-core/backend/actions/runs/555\n");
+    expect(r.calls).toContain(
+      "repos/Synap-core/backend/check-suites/9/check-runs?filter=latest&per_page=100"
+    );
+  });
+
+  it("a push run that names a queue run of ANOTHER commit, or an unreadable one: never a pass", () => {
+    const other = gh(
+      { [SHA]: [[wireRun(1, "completed")]] },
+      { 1: [wireGreen()], 9: [wireGreen()] },
+      ["--once", "Synap-core/backend", SHA],
+      {
+        jobs: { [String(40759997285)]: tookQueue(555) },
+        queueRuns: { 555: wireQueueRun(555, 9, "c".repeat(40)) },
+      }
+    );
+    expect(other.status).toBe(1);
+    expect(other.out).toContain("not an all-green merge-queue run");
+    // The queue run cannot be read (404): a failed read, exit 2, not a pass.
+    const gone = gh(
+      { [SHA]: [[wireRun(1, "completed")]] },
+      { 1: [wireGreen()] },
+      ["--once", "Synap-core/backend", SHA],
+      { jobs: { [String(40759997285)]: tookQueue(556) } }
+    );
+    expect(gone.status).toBe(2);
   });
 
   it("no post-merge run: exits 1 on the first read", () => {
@@ -505,6 +635,46 @@ process.stdout.write(JSON.stringify(wrap(list[Math.min(i, list.length - 1)])));
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+
+  // Decision ce5fb987: every main commit whose post-merge run is all green gets
+  // its own fast release (docker-publish.yml, workflow_run), so a pod pulls the
+  // commit it deploys instead of building it. A red or still-running run is
+  // not a failure of that workflow: no build, exit 0.
+  it("per commit (nightly-fast-pick.sh --commit) builds an all-green commit and skips a red one without failing", () => {
+    const green = "1".repeat(40);
+    const red = "2".repeat(40);
+    const runs = {
+      [green]: [[wireRun(1, "completed")]],
+      [red]: [[wireRun(2, "completed")]],
+    };
+    const suites = {
+      1: [wireGreen()],
+      2: [
+        REQUIRED_CHECKS.map((n: string) =>
+          wireCheck(n, n === "API e2e" ? "failure" : "success")
+        ),
+      ],
+    };
+    const pick = (sha: string) =>
+      gh(runs, suites, [], {
+        command: [
+          "bash",
+          join(REPO, "deploy/release/nightly-fast-pick.sh"),
+          "--commit",
+          sha,
+          "Synap-core/backend",
+        ],
+      });
+    const g = pick(green);
+    expect(g.status).toBe(0);
+    expect(g.out).toContain(`sha=${green}`);
+    expect(g.out).toContain("build=true");
+    const r = pick(red);
+    expect(r.status).toBe(0);
+    expect(r.out).toContain(`sha=${red}`);
+    expect(r.out).toContain("build=false");
+    expect(r.out).not.toContain("build=true");
   });
 
   it("refuses a short sha (the reads would name the wrong commit)", () => {

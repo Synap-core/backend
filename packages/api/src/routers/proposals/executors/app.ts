@@ -350,11 +350,14 @@ async function executeAccessApproval(args: {
   }
   const frozen = new Set(asked.permissions);
   const frozenPodWide = new Set(asked.podWide);
+  const frozenTemplates = new Set(asked.templates);
   // The ceiling NOW: asked (the document ∩ the frozen copy) ∩ what the owner
-  // may give today.
+  // may give today. The declared templates are the same intersection: they
+  // are where a pinned read may hold (none frozen: none).
   const offer = await appAccessOffer(app.ownerUserId, {
     permissions: document.permissions.filter((p) => frozen.has(p)),
     podWide: document.podWide.filter((p) => frozenPodWide.has(p)),
+    templates: (document.templates ?? []).filter((t) => frozenTemplates.has(t)),
   });
   const add = isAddMode(args.raw);
   let updated;

@@ -41,9 +41,12 @@ describe("cleanup pack — non-widenable (human gate)", () => {
       action: "cleanup_pack",
       isAgentOwnedWorkspace: true,
       writesRequireProposal: false,
-      autoApproveFor: ["*"],
       governanceRuleVerdict: "auto",
-      allowDestructiveAutoApprove: true,
+      floorsYield: {
+        agentDefinesKinds: true,
+        agentBuildsStructure: true,
+        internal: true,
+      },
     });
     expect(verdict).toMatchObject({
       verdict: "propose",

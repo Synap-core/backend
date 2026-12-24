@@ -36,7 +36,10 @@
  *
  * NARROWED for a key that does not read every subject unbounded (a pod app,
  * pinned to its spaces): `workReleaseReach` (access/grant-door-fence.ts) says
- * which snapshots and whether the sessions it reads; a part it does not reach
+ * which snapshots and whether the sessions it reads, and which PR facts: all,
+ * or only the merge facts of its snapshots' rows (`mergeFactsOnly`, an
+ * allow-list: merged or closed, when, into main, live on this pod; never the
+ * checks), or none; a part it does not reach
  * reads `withheld` in `sources`, and `narrowed` says what was covered. The
  * grant is the request's (`getRequestGrant`), so every door narrows the same.
  */
@@ -47,14 +50,14 @@ import {
   desc,
   drizzleSql,
   eq,
-  events,
   focusSessions,
   getRequestGrant,
-  gte,
   inArray,
   or,
+  repoState,
   users,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { createLogger } from "@synap-core/core";
 import { parsePullRequestRef, type PullRequestRef } from "@synap-core/types";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -79,7 +82,7 @@ import {
 } from "../../access/grant-door-fence.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { loadSessionLiveness } from "../runs/session-liveness.js";
-import { readPullRequestStates } from "./pr-state.js";
+import { prFactsSinceUnanchored, readPullRequestStates } from "./pr-state.js";
 
 const logger = createLogger({ module: "dev-loop/work-release" });
 
@@ -91,8 +94,6 @@ const LIVENESS_LOOKBACK_MS = 24 * 60 * 60_000;
 export interface WorkReleaseReader extends EventReader {
   now?: Date;
 }
-
-const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
 
 /**
  * The newest valid snapshot per repo the reader may see, in `spaces` when a
@@ -106,18 +107,37 @@ export async function readRepoSnapshots(
   spaces: "all" | readonly string[] = "all"
 ): Promise<RepoSnapshotFact[]> {
   if (spaces !== "all" && spaces.length === 0) return [];
-  const rows = await database
-    .selectDistinctOn([repoOf], { data: events.data, id: events.id })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, REPO_SNAPSHOT_EVENT_TYPE),
-        gte(events.timestamp, new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS)),
-        eventVisibleWhere(reader),
-        spaces === "all" ? undefined : inArray(events.workspaceId, [...spaces])
-      )
-    )
-    .orderBy(repoOf, desc(events.timestamp));
+  // The newest snapshot of each projection key (`repo_state`, 0548: one
+  // per repo, writer, space and session, the columns the floor reads), joined
+  // to its event inside the window: every event of a key is visible or none
+  // is, so this is the newest VISIBLE snapshot per repo, as the log answers.
+  const rows = await readEvents(
+    {
+      types: [REPO_SNAPSHOT_EVENT_TYPE],
+      since: new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS),
+    },
+    (ev) =>
+      database
+        .selectDistinctOn([repoState.repo], { data: ev.c.data, id: ev.c.id })
+        .from(repoState)
+        .innerJoin(
+          ev.from,
+          and(
+            eq(ev.c.id, repoState.eventId),
+            eq(ev.c.timestamp, repoState.eventAt)
+          )
+        )
+        .where(
+          and(
+            ev.where,
+            eventVisibleWhere(reader),
+            spaces === "all"
+              ? undefined
+              : inArray(ev.c.workspaceId, [...spaces])
+          )
+        )
+        .orderBy(repoState.repo, desc(ev.c.timestamp))
+  );
   const out: RepoSnapshotFact[] = [];
   for (const row of rows) {
     const parsed = repoSnapshotEventSchema.safeParse(row.data);
@@ -207,21 +227,21 @@ async function readHolders(
   database: typeof db
 ): Promise<WorkReleaseHolderInput[]> {
   if (sessions.length === 0) return [];
-  const live = await loadSessionLiveness(
-    { userId: reader.userId, roster: reader.roster },
-    sessions,
-    { since: new Date(now.getTime() - LIVENESS_LOOKBACK_MS) }
-  );
   const holderIdOf = (s: SessionRow) => s.agentIds?.[0] ?? s.userId;
   const ids = [...new Set(sessions.map(holderIdOf))];
-  const names = new Map(
-    (
-      await database
-        .select({ id: users.id, name: users.name })
-        .from(users)
-        .where(inArray(users.id, ids))
-    ).map((u) => [u.id, u.name])
-  );
+  // Independent reads: run together (either one failing still throws).
+  const [live, nameRows] = await Promise.all([
+    loadSessionLiveness(
+      { userId: reader.userId, roster: reader.roster },
+      sessions,
+      { since: new Date(now.getTime() - LIVENESS_LOOKBACK_MS) }
+    ),
+    database
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(inArray(users.id, ids)),
+  ]);
+  const names = new Map(nameRows.map((u) => [u.id, u.name]));
   return sessions.map((s) => {
     const facts = live.get(s.id);
     // `loadSessionLiveness` answers null for every session when its read
@@ -250,6 +270,26 @@ function snapshotPullRequests(
   return out;
 }
 
+/**
+ * The PRs a key pinned to spaces already sees: the ROWS of the snapshots it
+ * reads (open, merged today), whose number, title and url it holds. Not a
+ * `dependsOn` or `fixedBy` ref: those read as the snapshot says.
+ */
+function rowRefs(
+  snapshots: readonly {
+    repo: string;
+    prs: readonly { number: number }[];
+    mergedToday: readonly { number: number }[];
+  }[]
+) {
+  return snapshots.flatMap((s) =>
+    [...s.prs, ...s.mergedToday].map((p) => ({
+      repo: s.repo,
+      number: p.number,
+    }))
+  );
+}
+
 /** What a narrowed read covered, in the pod's words. */
 function narrowingOf(reach: WorkReleaseReach): WorkReleaseNarrowing {
   const withheld = [...reach.withheld];
@@ -273,8 +313,15 @@ function narrowingOf(reach: WorkReleaseReach): WorkReleaseNarrowing {
       "are measured from activity this key cannot all see." +
       (withheld.includes("pullRequests")
         ? " Each pull request reads as its repo snapshot says: the facts the " +
-          "pod recorded about it come from spaces this key cannot all read."
-        : ""),
+          "pod recorded about it come from spaces this key cannot all read" +
+          (spaces.length > 0
+            ? ", and this key may record such facts itself."
+            : ".")
+        : reach.factsRead === "merge"
+          ? " Of the facts the pod recorded about each one listed, only " +
+            "whether it merged or closed, when, and whether this pod runs " +
+            "the merge are read; its checks read as its snapshot says."
+          : ""),
   };
 }
 
@@ -292,47 +339,85 @@ export async function readWorkRelease(
     reach.snapshotSpaces
   );
 
-  let sessionRows: SessionRow[] | null;
-  try {
-    sessionRows = withheld.has("sessions")
-      ? []
-      : await readPrSessions(reader, snapshots, database);
-  } catch (err) {
-    logger.error({ err }, "work-release: the sessions read failed");
-    sessionRows = null;
-  }
+  // Two independent chains, each needing only the snapshots: the sessions and
+  // then their holders, and the PR facts. They run together; each part still
+  // fails alone (`null` → its source reads `unavailable`).
+  const sessionsAndHolders = async (): Promise<{
+    sessionRows: SessionRow[] | null;
+    holders: WorkReleaseHolderInput[] | null;
+  }> => {
+    let sessionRows: SessionRow[] | null;
+    try {
+      sessionRows = withheld.has("sessions")
+        ? []
+        : await readPrSessions(reader, snapshots, database);
+    } catch (err) {
+      logger.error({ err }, "work-release: the sessions read failed");
+      sessionRows = null;
+    }
+    let holders: WorkReleaseHolderInput[] | null = null;
+    if (withheld.has("holders")) {
+      holders = [];
+    } else if (sessionRows) {
+      try {
+        holders = await readHolders(reader, sessionRows, now, database);
+      } catch (err) {
+        logger.error({ err }, "work-release: the holders read failed");
+      }
+    }
+    return { sessionRows, holders };
+  };
+  const pullRequestFacts = async (): Promise<Awaited<
+    ReturnType<typeof readPullRequestStates>
+  > | null> => {
+    if (withheld.has("pullRequests")) return new Map();
+    // Anything but "all" reads the merge facts only: a reach whose two fields
+    // ever disagreed would read less, never more, and never a calm empty map.
+    const merge = reach.factsRead !== "all";
+    try {
+      const facts = await readPullRequestStates(
+        merge ? rowRefs(snapshots) : snapshotPullRequests(snapshots),
+        reader,
+        database,
+        // A snapshot's PRs are anchored by no session start: their facts are
+        // read over the unanchored lookback (finding bd8582d0).
+        { now, since: prFactsSinceUnanchored(now) }
+      );
+      if (!merge) return facts;
+      // The MERGE facts only, by an ALLOW-LIST (a field added to the facts
+      // later is never handed to a pinned key): merged or closed, when, into
+      // the default branch, and whether this pod runs it. Never its checks:
+      // the verdict stays the snapshot's.
+      const mergeFactsOnly: typeof facts = new Map();
+      for (const [key, f] of facts) {
+        mergeFactsOnly.set(key, {
+          state: f.state,
+          at: f.at,
+          ...(f.intoDefault !== undefined
+            ? { intoDefault: f.intoDefault }
+            : {}),
+          ...(f.liveOnPod !== undefined ? { liveOnPod: f.liveOnPod } : {}),
+          ...(f.liveOnPodUnknown
+            ? { liveOnPodUnknown: f.liveOnPodUnknown }
+            : {}),
+        });
+      }
+      return mergeFactsOnly;
+    } catch (err) {
+      logger.error({ err }, "work-release: the PR facts read failed");
+      return null;
+    }
+  };
+  const [{ sessionRows, holders }, pullRequests] = await Promise.all([
+    sessionsAndHolders(),
+    pullRequestFacts(),
+  ]);
   const sessions: WorkReleaseSessionInput[] | null =
     sessionRows?.map((s) => ({
       id: s.id,
       title: resolveSessionTitle(s) || null,
       pullRequests: declaredPullRequests(s.expectedOutputs),
     })) ?? null;
-
-  let holders: WorkReleaseHolderInput[] | null = null;
-  if (withheld.has("holders")) {
-    holders = [];
-  } else if (sessionRows) {
-    try {
-      holders = await readHolders(reader, sessionRows, now, database);
-    } catch (err) {
-      logger.error({ err }, "work-release: the holders read failed");
-    }
-  }
-
-  let pullRequests: Awaited<ReturnType<typeof readPullRequestStates>> | null =
-    new Map();
-  if (!withheld.has("pullRequests")) {
-    try {
-      pullRequests = await readPullRequestStates(
-        snapshotPullRequests(snapshots),
-        reader,
-        database
-      );
-    } catch (err) {
-      logger.error({ err }, "work-release: the PR facts read failed");
-      pullRequests = null;
-    }
-  }
 
   const read = foldWorkRelease(snapshots, sessions, holders, {
     now,

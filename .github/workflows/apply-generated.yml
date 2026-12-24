@@ -1,0 +1,152 @@
+name: Apply generated files
+
+# The generated-files bot (founder, 18 Dec 2026, option A of pod document
+# d84b6550 "Plan: developer foundations", section 1). When a PR's CI run goes
+# red and hands back regenerated files (artifacts generated-api-types,
+# reference-docs, mcp-generated), the Synap Merge Bot app pushes ONE commit
+# with exactly those files to the PR branch, so nobody applies them by hand.
+# It runs scripts/ci/apply-ci-artifacts.sh, the same script a person runs.
+# The guards (scripts/ci/apply-generated.mjs; tripwire:
+# scripts/ci/apply-generated.tripwire.test.ts):
+#   - only a red `pull_request` run of a non-draft PR, never a fork, never main, never a
+#     negctl/* branch, never a merge-queue branch, only a PR based on main;
+#   - only the allowlisted paths (the API types, docs/reference/*, the MCP
+#     manifest), as regular files under a size cap; NEVER the token-budget
+#     baseline (budget growth is fixed at its cause, never baked in);
+#   - only while the branch head is still the sha CI judged: checked before
+#     the download, at the fetch, and by the push itself
+#     (--force-with-lease=<branch>:<sha>), so an author's newer push wins;
+#   - loop guard: never on the bot's own commit (its `Applied-by:
+#     apply-generated` trailer), and at most 2 such commits per PR.
+# A red PR is never in the merge queue (the merge bot enqueues green PRs
+# only), so the push never takes a PR out of the queue. The push is made with
+# the app token, so it starts a new CI run (one made with GITHUB_TOKEN would
+# not), which the merge bot then judges as usual.
+#
+# workflow_run runs the DEFAULT BRANCH's copy of this file and of the scripts.
+# The job never runs the PR's code and never writes an artifact file into a
+# working tree (a PR can commit a symlink a copy would write through, onto the
+# scripts run with the token): it fetches the branch's objects, validates the
+# artifact as data, builds the new git tree by plumbing from the branch's own
+# tree and commits that. Only a non-draft PR.
+# Identity: the app's secrets live ONLY in environment `ci-bots` (deployment
+# branch policy: main), as in merge-bot.yml. Without them the job decides and
+# logs, and writes nothing.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches-ignore:
+      - "main"
+      - "gh-readonly-queue/**"
+      - "negctl/**"
+
+permissions: {}
+
+concurrency:
+  # One pass per PR branch at a time; a newer completed run waits its turn
+  # and is then judged against the head it saw (it skips if the head moved).
+  group: apply-generated-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply the regenerated files to the PR branch
+    # A cheap prefilter; scripts/ci/apply-generated.mjs decide re-checks all.
+    if: >-
+      ${{
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ci-bots
+    permissions:
+      # Reads only: the PR and its commits, the run's artifacts, the scripts.
+      # The push goes through the app token below.
+      contents: read
+      pull-requests: read
+      actions: read
+    env:
+      MERGE_BOT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
+    steps:
+      # The default branch's scripts only.
+      - name: Checkout the bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/ci/apply-ci-artifacts.sh
+            scripts/ci/apply-generated.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/apply-generated.mjs decide
+
+      # Contents write only: a push to a PR branch. No pull-requests write and
+      # no `workflows` (the commit touches only generated files). A failed
+      # mint leaves the token empty and the next step writes nothing.
+      - name: Mint the merge bot token (Synap Merge Bot app)
+        id: bot-token
+        if: ${{ steps.decide.outputs.apply == 'true' && env.MERGE_BOT_CONFIGURED == 'true' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.SYNAP_MERGE_BOT_APP_ID }}
+          private-key: ${{ secrets.SYNAP_MERGE_BOT_KEY }}
+          owner: Synap-core
+          repositories: backend
+          permission-contents: write
+
+      # Every value from the event reaches the shell through env, never through
+      # an expression in the script text. PR, EXPECTED_SHA and CI_RUN_ID were
+      # validated by decide (digits, 40 hex); the branch name is read again by
+      # the script from the API and only ever quoted.
+      - name: Apply and push one commit
+        if: ${{ steps.decide.outputs.apply == 'true' && steps.bot-token.outputs.token != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ steps.bot-token.outputs.token }}
+          APP_SLUG: ${{ steps.bot-token.outputs.app-slug }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.decide.outputs.pr }}
+          EXPECTED_SHA: ${{ steps.decide.outputs.sha }}
+          CI_RUN_ID: ${{ steps.decide.outputs.run_id }}
+          FETCH_DEPTH: "1"
+          APPLIED_BY_BOT: "1"
+        run: |
+          [[ "$PR" =~ ^[0-9]+$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$CI_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::bad decide outputs"; exit 1; }
+          # PUSH_TOKEN stays in this step's env only for the script, which
+          # takes it out before anything else runs and hands it to git fetch
+          # and git push alone.
+          export GIT_AUTHOR_NAME="${APP_SLUG:-synap-merge-bot}[bot]"
+          export GIT_AUTHOR_EMAIL="${APP_SLUG:-synap-merge-bot}[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
+          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          rc=0
+          bash scripts/ci/apply-ci-artifacts.sh "$PR" || rc=$?
+          # 5 = the head moved since CI judged it: the newer push gets its own run.
+          if [ "$rc" = 5 ]; then echo "Head moved: nothing pushed."; exit 0; fi
+          exit "$rc"
+
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          REASON: ${{ steps.decide.outputs.reason }}
+          APPLY: ${{ steps.decide.outputs.apply }}
+          MINTED: ${{ steps.bot-token.outputs.token != '' }}
+        run: |
+          {
+            echo "### Apply generated files"
+            echo ""
+            if [ "$APPLY" = true ] && [ "$MINTED" != true ]; then
+              echo "Would apply, but the app token is not available: nothing written. ${REASON}"
+            else
+              echo "${REASON:-decide did not run}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

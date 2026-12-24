@@ -34,7 +34,10 @@
  *
  * A turn that FAILED (`outcome: failed`: every pod read failed, the turn
  * threw, or its first call did not fit its budget) ends the run the same way,
- * with the IS's reason (`endFailedRun`).
+ * with the IS's reason (`endFailedRun`). Unless the turn was REFUSED because
+ * AI is not available (its `failure` envelope's code proves an availability
+ * state: out of credits, the AI budget paused...): then the run WAITS, live,
+ * its session held on AI until AI is back (`holdRunOnAi`, AI credits wave).
  *
  * STAGES LEFT (plan 7d71ddcc wave 0, founder decision D4, 16 Nov 2026). A
  * `completed` turn of a STAGED run that has not reached its last stage
@@ -46,16 +49,24 @@
  * it, ONE completed turn completed the whole run however many stages were
  * left (session 12dbd086: one turn, still on `brief`, run completed, session
  * swept closed). Not a stop, and why: a session that is not active (a gate or
- * a hold waits; the run stays live), a run with no tool to advance its stage
- * (`update_run`: it could never get there), and a run whose person answered
- * NO to keeping it going (they stopped it).
+ * a hold waits; the run stays live), a session that already waits on the
+ * person, whoever started the run (their answer wakes it), a run with no tool
+ * to advance its stage (`update_run`: it could never get there), and a run
+ * whose person answered NO to keeping it going (they stopped it).
  *
  * NO PERSON IN THE LOOP (founder decision E3, 2026-10-27). A run an automation
  * started (its schedule included) has nobody watching it, so step 2 never
  * happens there: once its continuations are spent it ENDS, `failed` with the
  * reason and `stop_reason = 'budget'` (so its automation's breakers skip it,
- * founder F3), and a pod notice in the room says why. Asking would put "Keep
+ * founder F3), a pod notice in the room says why, and its session closes
+ * `failed` (never `closed`: the run did not finish its work). Asking would put "Keep
  * the run going" in a person's Needs you for a run they never started.
+ * Narrowed by the founder on 4 Dec 2026 (ticket 200521) to runs with nobody
+ * to wait on: a completed turn with stages left, in a session that already
+ * waits on the person (a slot owed, a room question open, a gate pending),
+ * is not a stop for an automation's run either. It is neither continued nor
+ * ended: it sleeps until the answer wakes it (`stagesAtTurnEnd` → `waits`).
+ * A `stopped` turn (budget, step limit) keeps the path above.
  *
  * WHAT IS RECORDED (`focus_sessions.metadata.runTurns`, server-owned): each
  * turn's end as the IS measured it — the budget ceiling, the input tokens
@@ -72,14 +83,20 @@
 
 import { z } from "zod";
 import {
+  AI_HOLD_REF,
   and,
   db,
   desc,
+  drizzleSql,
   eq,
+  focusSessionWaitsOnPersonWhere,
   focusSessions,
   liveRunStatusWhere,
   owedSlotWhere,
   playbookRuns,
+  readPodAiAvailability,
+  sessionHeldOnAiWhere,
+  setSessionStatus,
 } from "@synap/database";
 import type { PlaybookRun } from "@synap/database/schema";
 import type {
@@ -95,10 +112,33 @@ import {
 } from "@synap/playbooks";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
+import { DAY_MS } from "@synap-core/types/time";
 import { isDeclinedValue } from "@synap-core/types/ask";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import type { IsFailureEnvelope } from "@synap-core/types";
+import {
+  HOLD_AI_MOVES,
+  type Hold,
+  type HoldUntil,
+} from "@synap-core/types/lifecycle";
+import {
+  IS_FAILURE_ACTIONS,
+  aiAvailabilityCopy,
+  resolveAiRefusal,
+} from "@synap-core/types/ai-availability";
+import {
+  formatAbsoluteDate,
+  formatDateTime,
+} from "@synap-core/types/value-format";
 import type { RunToolProfile } from "@synap/intelligence-client";
+import { aiWaitOf } from "../../utils/ai-failure.js";
+import { JUDGE_RETRY_AFTER_MS } from "../playbooks/stage-gate.js";
 import { applyRunCapture } from "./apply-run-capture.js";
+import {
+  refusedRunWords,
+  runRefusedPermissions,
+} from "./run-access-refusals.js";
+import { judgeTurnEffect, type TurnEffect } from "./turn-effect.js";
 import { addTurnToCost, ledgerCost, type RunCost } from "./run-cost.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
@@ -163,7 +203,12 @@ export type RunTurnFailureReason = (typeof RUN_TURN_FAILURE_REASONS)[number];
  * Why a run ended `failed` at a turn's end: the IS's reasons, or the pod's own
  * `could_not_continue` (a stopped run it could neither continue nor ask about).
  */
-export type RunFailureReason = RunTurnFailureReason | "could_not_continue";
+export type RunFailureReason =
+  | RunTurnFailureReason
+  | "could_not_continue"
+  | "no_effect"
+  /** A gate refused what the run needed (`run-access-refusals.ts`). */
+  | "access_refused";
 
 /** Bounds of the first call's inventory (`firstCall.sections|tools|guidance`). */
 export const FIRST_CALL_SECTIONS_MAX = 24;
@@ -182,6 +227,31 @@ export const CHECKPOINT_MAX_LEFT_CHARS = 4_000;
 const checkpointRecordSchema = z.object({
   id: z.string().refine(isUuid, "not a uuid"),
   tool: z.string().min(1).max(200),
+});
+
+/** The longest `retryAfterSeconds` read off a failure (a month and a bit). */
+export const RUN_FAILURE_RETRY_AFTER_MAX_S = 40 * 24 * 3600;
+
+/**
+ * A `failed` turn's IS failure envelope (`IsFailureEnvelope`,
+ * `@synap-core/types` hub-protocol: the one vocabulary, never a second one):
+ * the fields this door reads. Other envelope fields (`message`, raw provider
+ * text, `status`, `providerId`...) are dropped. Each field lenient: a bad
+ * value reads as absent, never a 400 that would drop the turn's outcome.
+ */
+const runTurnFailureSchema = z.object({
+  code: z.string().trim().min(1).max(100).optional().catch(undefined),
+  retryable: z.boolean().optional().catch(undefined),
+  retryAfterSeconds: z
+    .number()
+    .int()
+    .positive()
+    .max(RUN_FAILURE_RETRY_AFTER_MAX_S)
+    .optional()
+    .catch(undefined),
+  actor: z.enum(["payer", "operator"]).optional().catch(undefined),
+  action: z.enum(IS_FAILURE_ACTIONS).optional().catch(undefined),
+  ownKey: z.boolean().optional().catch(undefined),
 });
 
 /**
@@ -313,6 +383,16 @@ export const completeRunBodySchema = z
       .transform((c) => (c.records.length > 0 || c.left !== "" ? c : undefined))
       .optional()
       .catch(undefined),
+    /**
+     * Why a `failed` turn failed, as the IS classified the error it threw
+     * (`classifyProviderFailure`): the envelope of an `error` frame. A code
+     * that proves an AI availability state (`resolveAiFailureState`: out of
+     * credits, plan, payment, the AI budget paused, provider or service down)
+     * HOLDS the run instead of failing it (`holdRunOnAi`); a transient one,
+     * or none (an IS that predates it), fails it as before. Lenient: an
+     * envelope that is not an object reads as absent.
+     */
+    failure: runTurnFailureSchema.optional().catch(undefined),
   })
   .refine((b) => b.outcome !== "stopped" || isRunStopReason(b.reason), {
     message: "outcome 'stopped' needs a reason ('turn_budget' | 'max_steps')",
@@ -337,7 +417,12 @@ export const STAGES_LEFT_STOP_REASON = "stages_left";
 /** What a stop stopped on: a limit the IS reported, or stages left. */
 type StopCause =
   | { kind: "limit"; reason: RunStopReason | undefined }
-  | { kind: "stages_left"; stages: StagesLeft };
+  | { kind: "stages_left"; stages: StagesLeft }
+  | { kind: "no_effect" };
+
+/** A completed turn that did nothing (`turn-effect.ts`), in the room's words. */
+const NO_EFFECT_FACTS =
+  "This run's turn ended without doing anything: no write, no output and no message in its room.";
 
 function isRunStopReason(r: string | undefined): r is RunStopReason {
   return (RUN_STOP_REASONS as readonly string[]).includes(r ?? "");
@@ -365,6 +450,11 @@ export type CompleteRunStatus =
   | "stopped"
   /** The run could not read, its turn broke, or it could not continue. */
   | "failed"
+  /**
+   * Its AI turn was refused because AI is not available: the run stays live
+   * and its session is held until AI is back (`holdRunOnAi`).
+   */
+  | "held"
   /** A retried report of a turn already settled: nothing done again. */
   | "duplicate";
 
@@ -392,6 +482,8 @@ export interface RunTurnRecord {
   next?: "continue" | "ask";
   /** How many records the turn's checkpoint named (the ids ride in the room). */
   checkpointRecords?: number;
+  /** A failed turn's IS failure code (`CompleteRunBody.failure.code`). */
+  failureCode?: string;
 }
 
 /** `metadata.runTurns` — one run's turn ledger. */
@@ -416,6 +508,11 @@ export interface RunTurnsState {
   stageAsks?: string[];
   /** What the run spent over ALL its turns (`run-cost.ts`). */
   cost?: RunCost;
+  /**
+   * A completed turn whose reply counts and was not saved yet: judged once
+   * it is (`settleRunTurnPersisted`).
+   */
+  effectPending?: { turnKey: string; askingAgentUserId: string | null };
 }
 
 /**
@@ -458,6 +555,19 @@ export function readRunTurns(metadata: unknown, runId: string): RunTurnsState {
         }
       : {}),
     ...(cost ? { cost } : {}),
+    ...(s.effectPending &&
+    typeof s.effectPending === "object" &&
+    typeof s.effectPending.turnKey === "string"
+      ? {
+          effectPending: {
+            turnKey: s.effectPending.turnKey,
+            askingAgentUserId:
+              typeof s.effectPending.askingAgentUserId === "string"
+                ? s.effectPending.askingAgentUserId
+                : null,
+          },
+        }
+      : {}),
   };
 }
 
@@ -530,6 +640,7 @@ async function recordTurnEnd(
         : {}),
       ...(body.turn?.firstCall ? { firstCall: body.turn.firstCall } : {}),
       ...(body.turn?.model ? { model: body.turn.model } : {}),
+      ...(body.failure?.code ? { failureCode: body.failure.code } : {}),
       ...(body.turn?.cacheReadInputTokens !== undefined
         ? { cacheReadInputTokens: body.turn.cacheReadInputTokens }
         : {}),
@@ -699,6 +810,8 @@ type RunRow = Pick<
   | "completedAt"
   | "sessionId"
   | "workspaceId"
+  | "startedAt"
+  | "definitionSnapshot"
 > & {
   /** The run's playbook: the continuation resolves its declared tools. */
   playbookId?: string;
@@ -746,7 +859,7 @@ async function endUnattendedRun(p: {
         `its turns ended ${p.stops} times before it reached its last stage, ` +
         `and it continued on its own ${MAX_AUTO_CONTINUATIONS} times. ` +
         "An automation started it, so nobody was asked to keep it going."
-      : `Stopped at its ${stopLimitWords(p.cause.reason)}: the run stopped before it was finished ${p.stops} times ` +
+      : `Stopped at its ${stopLimitWords(p.cause.kind === "limit" ? p.cause.reason : undefined)}: the run stopped before it was finished ${p.stops} times ` +
         `and continued on its own ${MAX_AUTO_CONTINUATIONS} times. ` +
         "An automation started it, so nobody was asked to keep it going.";
   const ended = await applyRunCapture({
@@ -776,20 +889,41 @@ async function endUnattendedRun(p: {
       );
     }
   }
+  // Its session closes `failed` NOW, like any run that cannot go on (finding
+  // fee32117). Before, nothing closed it here: the hourly sweep closed it an
+  // hour later as `closed`, so a run that stopped at its budget with 0 of its
+  // 6 outcomes met (session 0c21c33e, 674k tokens) read as a finished one.
+  await closeFailedRunSession({ run: p.run, session: p.session, why });
   return "stopped";
 }
 
-/** Why the run failed, in the words the room reads. */
-function failureWords(reason: RunFailureReason): string {
+/**
+ * Why the run failed, in the words the room reads. A broken turn names its AI
+ * provider only when the report says a provider answered (`modelAnswered`:
+ * the IS measured a first call or a model): a turn that threw before any
+ * model answered it (its report carries no measurement, `failedTurnReport`)
+ * never blames a provider that did not run (finding dd19a067: session
+ * 5e2a465b's notice said "the AI provider failed" of a turn with no model).
+ */
+export function failureWords(
+  reason: RunFailureReason,
+  modelAnswered = false
+): string {
   switch (reason) {
     case "read_failed":
       return "This run could not reach the pod: every read of its turn failed.";
     case "turn_error":
-      return "This run's turn broke before it finished (the AI provider failed, or the turn itself did).";
+      return modelAnswered
+        ? "This run's turn broke before it finished: its AI provider failed partway through."
+        : "This run's turn broke before any AI model answered it.";
     case "budget_exceeded":
       return "This run's turn could not start within its token budget.";
     case "could_not_continue":
       return "This run stopped before it was finished, and it could neither go on by itself nor ask you to keep it going.";
+    case "no_effect":
+      return NO_EFFECT_FACTS;
+    case "access_refused":
+      return refusedRunWords([]);
   }
 }
 
@@ -809,14 +943,24 @@ async function endFailedRun(p: {
   session: SessionRoom;
   reason: RunFailureReason;
   turnRef: string;
+  /** The failed turn's report says a model answered ({@link failureWords}). */
+  modelAnswered?: boolean;
+  /** `access_refused`: the permissions a gate refused the run. */
+  refused?: readonly string[];
 }): Promise<CompleteRunStatus> {
-  const why = failureWords(p.reason);
+  const why =
+    p.reason === "access_refused" && p.refused?.length
+      ? refusedRunWords(p.refused)
+      : failureWords(p.reason, p.modelAnswered);
   const ended = await applyRunCapture({
     run: p.run,
     status: "failed",
     error: why,
     // A budget wall is not a fault: the automation's breakers skip it (F3).
-    stopReason: p.reason === "budget_exceeded" ? "budget" : undefined,
+    // A turn that did nothing IS one: they count it.
+    stopReason: (
+      { budget_exceeded: "budget", no_effect: "no_effect" } as const
+    )[p.reason as "budget_exceeded" | "no_effect"],
   });
   if (!ended) return "no-running-run";
   logger.info(
@@ -839,6 +983,75 @@ async function endFailedRun(p: {
       );
     }
   }
+  await closeFailedRunSession({ run: p.run, session: p.session, why });
+  return "failed";
+}
+
+/**
+ * A RUN A GATE REFUSED STOPS (root causes ed69d327, 22 Dec 2026: a run whose
+ * every turn was refused asked "Continue at Read the marks?" three times, and
+ * each Yes bought one turn and two automatic continuations into the same
+ * refusal). Read before any automatic continuation or keep-going ask,
+ * attended or not: a refusal ends the run `failed` (`access_refused`) with
+ * the words that name what to allow (`refusedRunWords`); the refusal already
+ * filed the key's access request, the owner's one item.
+ *
+ * What counts: a run nobody watches, any refusal since it started (it could
+ * not do its work, whatever its turn wrote: 21c5b6, 2d35c3); a person's run,
+ * only its last turn's (`previousTurnEnd`), so a refusal they allowed since
+ * never stops it again. `null` when nothing counts, or the read failed: the
+ * caller's own verdict stands then.
+ */
+async function endIfRefused(p: {
+  run: RunRow;
+  session: SessionRoom;
+  turnRef: string;
+  unattended: boolean;
+  /** The run's turn ledger, this turn's record last. */
+  turns: RunTurnRecord[] | undefined;
+}): Promise<CompleteRunStatus | null> {
+  const refused = await refusalsThatCount(p);
+  if (refused.length === 0) return null;
+  return endFailedRun({
+    run: p.run,
+    session: p.session,
+    reason: "access_refused",
+    turnRef: p.turnRef,
+    refused,
+  });
+}
+
+/** The refusals {@link endIfRefused} counts; [] when the read fails (logged). */
+function refusalsThatCount(p: {
+  run: RunRow;
+  unattended: boolean;
+  turns: RunTurnRecord[] | undefined;
+}): Promise<string[]> {
+  const since = p.unattended
+    ? p.run.startedAt
+    : previousTurnEnd(p.run, p.turns);
+  return runRefusedPermissions(p.run, since).catch((err) => {
+    logger.warn(
+      { err, runId: p.run.id },
+      "run-turn-end: the run's refusals could not be read; its turn's verdict stands"
+    );
+    return [];
+  });
+}
+
+/**
+ * Close the session of a run that ended `failed`, `failed`, through the ONE
+ * close door, with the run's reason as its summary. Like every automatic
+ * close it never closes a session that still owes the person a slot (W2
+ * calm): the ask stays live where they will answer it, and the hourly
+ * ended-run sweep closes it later, `failed` too (`endedRunCloseStatusSql`).
+ * Never throws: the run's verdict is already recorded.
+ */
+async function closeFailedRunSession(p: {
+  run: RunRow;
+  session: SessionRoom;
+  why: string;
+}): Promise<void> {
   try {
     const [owes] = await db
       .select({ id: focusSessions.id })
@@ -850,7 +1063,7 @@ async function endFailedRun(p: {
         sessionId: p.session.id,
         userId: p.session.userId,
         terminalStatus: "failed",
-        summary: why,
+        summary: p.why,
         actor: { kind: "system", userId: p.session.userId },
       });
     }
@@ -860,7 +1073,298 @@ async function endFailedRun(p: {
       "run-turn-end: closing the failed run's session failed (the hourly sweep closes it)"
     );
   }
-  return "failed";
+}
+
+/**
+ * How long a payer's AI hold waits before someone looks at it again: a
+ * signal the status watcher reads (`reviewBy`), never a move. A payer's wait
+ * has no end the pod sets (founder decision 3 of the AI credits wave).
+ */
+export const AI_HOLD_PAYER_REVIEW_DAYS = 7;
+
+/**
+ * How many AI refusals IN A ROW a run is retried at the quick pace (the
+ * stated `retryAfterSeconds`, else `JUDGE_RETRY_AFTER_MS`). From this many
+ * on, a dated retry waits at least {@link AI_HOLD_SLOW_RETRY_MS}: a refusal
+ * that keeps coming back is not a blip, and an hourly turn that is refused at
+ * once only fills the room.
+ */
+export const AI_HOLD_QUICK_RETRIES = 3;
+
+/** The slow pace past {@link AI_HOLD_QUICK_RETRIES}: once a day. */
+export const AI_HOLD_SLOW_RETRY_MS = 24 * 3600_000;
+
+/** The first instant of the next UTC month: when the monthly AI budget resets. */
+export function nextUtcMonth(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+}
+
+/**
+ * A retry instant that is never read as a WHOLE DAY. A hold's `until.date` at
+ * exactly 00:00 UTC is the DAY (THE ONE DATE RULE: it resumes at the start of
+ * the owner's day, `holdResumesAt`), but an AI retry is an exact instant (the
+ * budget resets at the first instant of the UTC month, 9h earlier than the
+ * start of that day in Tokyo, 8h later in Los Angeles). One millisecond
+ * keeps the instant an instant.
+ *
+ * INTERIM: this relies on the readers' rule "midnight UTC = a whole day"
+ * (`wholeDayOf`). Drop it once legacy whole-day holds are normalised to bare
+ * dates and only a bare `YYYY-MM-DD` reads as a whole day (PR follow-up).
+ */
+export function aiRetryInstant(at: Date): Date {
+  return at.getTime() % DAY_MS === 0 ? new Date(at.getTime() + 1) : at;
+}
+
+/**
+ * How many of the run's latest turns IN A ROW the IS refused for AI
+ * availability (`failureCode` read through `aiWaitOf`), the current one
+ * included. Any other turn ends the row.
+ */
+export function aiRefusalsInARow(turns: readonly RunTurnRecord[]): number {
+  let n = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i]!;
+    if (t.outcome !== "failed" || !aiWaitOf([t.failureCode])) break;
+    n++;
+  }
+  return n;
+}
+
+/**
+ * What the pod's own pull of its AI availability says (`readPodAiAvailability`):
+ *   - `unavailable`: a SUCCESSFUL pull reads AI unavailable, so the pull will
+ *     see it come back (an `ai:available` hold can wait on it);
+ *   - `available`: a successful pull reads AI available, so the IS knows
+ *     something the pull does not;
+ *   - `unknown`: no pull yet, the Control Plane has no door (CP #76 not on
+ *     main), the last pull failed, or the read failed.
+ */
+export type PodAiPull = "unavailable" | "available" | "unknown";
+
+/** The hold a refused AI turn records, its room notice and the notice's key. */
+export interface AiTurnHold {
+  hold: Hold;
+  notice: string;
+  /** One notice per run, state and resume: the re-hold of a new date says so. */
+  noticeKey: string;
+  /** The availability state. */
+  kind: string;
+  /** Who ends the wait. */
+  wait: "payer" | "service";
+}
+
+/**
+ * Pure: the hold a run whose Synap AI turn was REFUSED records, built the way
+ * the check gate builds its own (`checkGatePause`, stage-gate.ts), and the
+ * room notice from the one deck (`aiAvailabilityCopy`). `null` when the
+ * refusal is not an AI availability state (a transient fault, a code nobody
+ * classified, no code at all): the run fails as before.
+ *   - A PAYER state (credits, plan, payment) waits on `ai:available` ONLY
+ *     when a successful pull reads AI unavailable: that pull sees the payer
+ *     act, and the hold resumes then (hold-resume `aiHoldMet`), with a review
+ *     date after {@link AI_HOLD_PAYER_REVIEW_DAYS} days. Otherwise it retries
+ *     on a date. With no pull (no Control Plane door yet), an `ai:available`
+ *     hold would never resume; with a pull that reads AI available, it would
+ *     be met at once and refused again on every tick.
+ *   - A SERVICE state (the AI budget paused, the provider or the service
+ *     down; the pod's own provider key included, which the pull cannot see
+ *     fixed) resumes on a date.
+ *   - The date: `retryAfterSeconds` when the IS states it, else the next UTC
+ *     month for the monthly budget, else `JUDGE_RETRY_AFTER_MS` (the check
+ *     gate's retry). From the {@link AI_HOLD_QUICK_RETRIES}th refusal in a
+ *     row, at least {@link AI_HOLD_SLOW_RETRY_MS} away, and the notice says
+ *     why.
+ * Either way `on: external`, `ref: ai` ({@link AI_HOLD_REF}, which the
+ * reapers spare) and `wake: true`: the resume wakes the run's holder
+ * (`wakeSessionHolder`), which runs the next turn.
+ */
+export function aiTurnHold(p: {
+  failure: IsFailureEnvelope | undefined;
+  pull: PodAiPull;
+  /** {@link aiRefusalsInARow}, this refusal included. */
+  refusalsInARow?: number;
+  now?: Date;
+}): AiTurnHold | null {
+  const code = p.failure?.code;
+  const wait = aiWaitOf([code]);
+  const refusal = resolveAiRefusal(
+    code,
+    p.failure?.action ?? null,
+    p.failure?.ownKey ?? null
+  );
+  if (!wait || !refusal?.kind) return null;
+  const now = p.now ?? new Date();
+  const onAi = wait === "payer" && p.pull === "unavailable";
+  const after = p.failure?.retryAfterSeconds;
+  const quick = after
+    ? new Date(now.getTime() + after * 1000)
+    : refusal.kind === "budget_paused"
+      ? nextUtcMonth(now)
+      : new Date(now.getTime() + JUDGE_RETRY_AFTER_MS);
+  const slowed =
+    (p.refusalsInARow ?? 1) >= AI_HOLD_QUICK_RETRIES &&
+    quick.getTime() - now.getTime() < AI_HOLD_SLOW_RETRY_MS;
+  const retryAt = onAi
+    ? null
+    : slowed
+      ? new Date(now.getTime() + AI_HOLD_SLOW_RETRY_MS)
+      : quick;
+  const copy = aiAvailabilityCopy(refusal, {
+    resetsLabel:
+      refusal.kind === "budget_paused" && retryAt
+        ? formatAbsoluteDate(retryAt, now.getTime())
+        : null,
+  });
+  const until: HoldUntil = retryAt
+    ? { date: aiRetryInstant(retryAt).toISOString() }
+    : { moves: HOLD_AI_MOVES };
+  const next = retryAt
+    ? `${slowed ? `AI refused this run ${p.refusalsInARow} times in a row, so it now tries again once a day. ` : ""}This run waits here and tries again by itself on ${formatDateTime(retryAt, now.getTime())}.`
+    : "This run waits here and goes on by itself once AI is back.";
+  return {
+    hold: {
+      on: "external",
+      ref: AI_HOLD_REF,
+      reason: copy?.title ?? null,
+      until,
+      wake: true,
+      ...(retryAt
+        ? {}
+        : {
+            reviewBy: new Date(
+              now.getTime() + AI_HOLD_PAYER_REVIEW_DAYS * 24 * 3600_000
+            ).toISOString(),
+          }),
+    },
+    notice: copy ? `${copy.detail} ${next}` : next,
+    noticeKey: `${refusal.kind}:${retryAt ? retryAt.toISOString() : HOLD_AI_MOVES}`,
+    kind: refusal.kind,
+    wait,
+  };
+}
+
+/** {@link PodAiPull}, read; a failed read is `unknown` (and logged). */
+async function readPodAiPull(log: Record<string, unknown>): Promise<PodAiPull> {
+  try {
+    const { availability, sync } = await readPodAiAvailability();
+    if (sync?.outcome !== "ok" || !availability) return "unknown";
+    return availability.availableSince ? "available" : "unavailable";
+  } catch (err) {
+    logger.warn(
+      { err, ...log },
+      "run-turn-end: the pod's AI availability could not be read; the AI hold retries on a date"
+    );
+    return "unknown";
+  }
+}
+
+/**
+ * A run whose Synap AI turn was REFUSED because AI is not available WAITS
+ * instead of failing (AI credits wave, decision a7bf6147: only the payer's
+ * credits stop their AI, and a stop is a wait). The run stays live, the
+ * session is paused by the system on the hold {@link aiTurnHold} builds, and
+ * a notice says why in the room. The hold resumes through the hold-resume
+ * worker (a date, or the pod's pull reading AI available), which wakes the
+ * run's holder for its next turn.
+ *
+ * A PAYER wait shows in Needs you (decision 1ffcfb13): the pod's payers get
+ * the `ai.unavailable` item with its way out ("Open credits"), the notice the
+ * pull sends when it sees the same state (`notifyPayersOfAiRefusal`). Sent
+ * here only when no successful pull already reads AI unavailable: then the
+ * pull's own notice stands.
+ *
+ * `null` = not an availability refusal, or the session could not be held
+ * (not active: closed, or paused by something else): the caller fails the run
+ * as before. A report with no turn key that comes again while the session
+ * stands held on AI answers `held`.
+ */
+async function holdRunOnAi(p: {
+  run: RunRow;
+  session: SessionRoom;
+  failure: IsFailureEnvelope | undefined;
+  turns: readonly RunTurnRecord[];
+}): Promise<CompleteRunStatus | null> {
+  if (!aiWaitOf([p.failure?.code])) return null;
+  const log = { runId: p.run.id, sessionId: p.session.id };
+  const pull = await readPodAiPull(log);
+  const plan = aiTurnHold({
+    failure: p.failure,
+    pull,
+    refusalsInARow: Math.max(1, aiRefusalsInARow(p.turns)),
+  });
+  if (!plan) return null;
+  let paused = false;
+  try {
+    const { rows } = await setSessionStatus(db, {
+      sessionId: p.session.id,
+      from: "active",
+      to: "paused",
+      actor: { kind: "system", userId: p.session.userId },
+      reason: plan.hold.reason ?? "AI is not available.",
+      hold: plan.hold,
+      set: { updatedAt: new Date() },
+    });
+    paused = rows.length > 0;
+  } catch (err) {
+    logger.error(
+      { err, ...log },
+      "run-turn-end: the session could not be held on AI; the run fails as before"
+    );
+    return null;
+  }
+  if (!paused) {
+    // A report with no turn key, again: the session stands held on AI.
+    const [already] = await db
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.id, p.session.id),
+          sessionHeldOnAiWhere(focusSessions.id)
+        )
+      )
+      .limit(1);
+    return already ? "held" : null;
+  }
+  logger.info(
+    { ...log, code: p.failure?.code, until: plan.hold.until },
+    "run-turn-end: the run's AI turn was refused; the run waits on AI"
+  );
+  if (p.session.channelId) {
+    try {
+      await postChannelMessage({
+        channelId: p.session.channelId,
+        content: plan.notice,
+        userId: p.session.userId,
+        role: "system",
+        idempotencyKey: `run-ai-held:${p.run.id}:${plan.noticeKey}`,
+      });
+    } catch (err) {
+      logger.error(
+        { err, ...log },
+        "run-turn-end: the run waits on AI, but its notice could not be posted"
+      );
+    }
+  }
+  if (plan.wait === "payer" && pull !== "unavailable" && p.failure?.code) {
+    try {
+      // Loaded here, not at the top: the notifier pulls the notification
+      // service and the pod-owner resolver into every importer of this file
+      // (two suites that mock pod-owner without it broke on the static import).
+      const { notifyPayersOfAiRefusal } =
+        await import("../ai-availability/notify.js");
+      await notifyPayersOfAiRefusal({
+        code: p.failure.code,
+        action: p.failure.action ?? null,
+      });
+    } catch (err) {
+      logger.error(
+        { err, ...log },
+        "run-turn-end: the run waits on the payer, but the payers' notice could not be sent"
+      );
+    }
+  }
+  return "held";
 }
 
 /**
@@ -1062,6 +1566,78 @@ export async function runTurnForAnswer(p: {
   }
 }
 
+/**
+ * A YES to "Keep the run going" on a run a gate refused never wakes its
+ * agent (root causes ed69d327: each Yes bought one more turn into the same
+ * refusal). When the session's live run was refused in its last turn or
+ * since (`endIfRefused`, a person's run), it ends `failed` (`access_refused`)
+ * here, and the room says what to allow. `true` ⇒ the run ended refused (or
+ * was settled meanwhile): the answer wakes nobody. Any other answer, or a
+ * read that fails, answers `false` and the answer wakes as before.
+ */
+export async function endRefusedRunOnKeepGoing(p: {
+  sessionId: string;
+  slotLabel?: string | null;
+  /** The answer was a confirmed YES. */
+  approved: boolean;
+}): Promise<boolean> {
+  if (
+    !p.approved ||
+    normalizeExpectedLabel(p.slotLabel) !==
+      normalizeExpectedLabel(RUN_CONTINUE_SLOT_LABEL)
+  ) {
+    return false;
+  }
+  try {
+    const [run] = await db
+      .select()
+      .from(playbookRuns)
+      .where(
+        and(
+          eq(playbookRuns.sessionId, p.sessionId),
+          liveRunStatusWhere(playbookRuns.status)
+        )
+      )
+      .orderBy(desc(playbookRuns.startedAt))
+      .limit(1);
+    if (!run) return false;
+    const session = await db.query.focusSessions.findFirst({
+      columns: { id: true, userId: true, channelId: true, metadata: true },
+      where: eq(focusSessions.id, p.sessionId),
+    });
+    if (!session) return false;
+    const refused = await refusalsThatCount({
+      run,
+      unattended: false,
+      turns: readRunTurns(session.metadata, run.id).turns,
+    });
+    if (refused.length === 0) return false;
+    // Refused: the answer wakes nobody, even when the run cannot be ended
+    // here (a turn would only hit the same refusal); the reaper settles it.
+    try {
+      await endFailedRun({
+        run,
+        session,
+        reason: "access_refused",
+        turnRef: "keep-going",
+        refused,
+      });
+    } catch (err) {
+      logger.error(
+        { err, runId: run.id, sessionId: p.sessionId },
+        "run-turn-end: a refused run could not be ended on a YES to keep it going; the answer wakes nobody"
+      );
+    }
+    return true;
+  } catch (err) {
+    logger.error(
+      { err, sessionId: p.sessionId },
+      "run-turn-end: a YES to keep the run going could not read the live run; the answer wakes the agent"
+    );
+    return false;
+  }
+}
+
 /** The continuation: a pod notice in the room, dispatched as the next turn. */
 async function continueRun(p: {
   run: RunRow;
@@ -1140,9 +1716,11 @@ async function askToKeepGoing(p: {
   const facts = staged
     ? `The run stopped ${stoppedWhere(staged)}, with ${stagesLeftWords(staged)} ` +
       `(it continued on its own ${MAX_AUTO_CONTINUATIONS} times).`
-    : `This run stopped before it was finished ${p.stops} times ` +
-      `(the last turn hit its ${stopLimitWords(p.cause.kind === "limit" ? p.cause.reason : undefined)}; ` +
-      `it continued on its own ${MAX_AUTO_CONTINUATIONS} times).`;
+    : p.cause.kind === "no_effect"
+      ? NO_EFFECT_FACTS
+      : `This run stopped before it was finished ${p.stops} times ` +
+        `(the last turn hit its ${stopLimitWords(p.cause.kind === "limit" ? p.cause.reason : undefined)}; ` +
+        `it continued on its own ${MAX_AUTO_CONTINUATIONS} times).`;
   const prompt = staged
     ? `Continue ${staged.at ? `at ${staged.at.name}` : `from ${staged.left[0]!.name}`}?`
     : "Keep it going?";
@@ -1244,7 +1822,12 @@ async function closeOneTurnRun(sessionId: string): Promise<void> {
  *     live one: a short run cannot move its stage, so asking it to would
  *     loop), or the person answered NO (or refused) "Keep the run going";
  *   - `waits`: the session is not active (paused at a gate or on a hold,
- *     forming, scheduled, stale). Something other than this turn moves it
+ *     forming, scheduled, stale), or the session already waits on the person
+ *     (`focusSessionWaitsOnPersonWhere`), whoever started the run (ticket
+ *     200521: two continuations, then a second ask beside the real one;
+ *     founder decision 4 Dec 2026 extends it to an automation's run, so E3
+ *     holds only for runs with nobody to wait on). Something other than
+ *     this turn moves it
  *     next, so the run stays LIVE; the reaper parks it `waiting_on_you` while
  *     the session waits on the person. A read that failed lands here too:
  *     never a false `completed`;
@@ -1266,6 +1849,7 @@ async function stagesAtTurnEnd(
         currentStage: focusSessions.currentStage,
         stages: focusSessions.stages,
         expectedOutputs: focusSessions.expectedOutputs,
+        waitsOnPerson: drizzleSql<boolean>`${focusSessionWaitsOnPersonWhere()}`,
       })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
@@ -1316,6 +1900,11 @@ async function stagesAtTurnEnd(
       return { kind: "none" };
     }
     if (session.status !== "active") return { kind: "waits" };
+    // A session that already waits on the person (a slot owed, a question
+    // open, a gate pending), whoever started its run: their answer wakes it,
+    // so a continuation would only re-read and wait, then ask a second
+    // question or end the run under the open ask (founder, 4 Dec 2026).
+    if (session.waitsOnPerson === true) return { kind: "waits" };
     return { kind: "stages_left", stages: left };
   } catch (err) {
     logger.error(
@@ -1348,6 +1937,16 @@ async function settleStop(p: {
   // stop count — which a retried report re-increments, so only `turnKey`
   // makes a retry recognisable.
   const turnRef = body.turnKey ?? String(state.stops);
+  // A gate refused this turn: neither a continuation nor an ask would get
+  // past it (root causes ed69d327). The run ends saying what to allow.
+  const refusedEnd = await endIfRefused({
+    run,
+    session,
+    turnRef,
+    unattended,
+    turns: state.turns,
+  });
+  if (refusedEnd) return refusedEnd;
   if (decision.next === "continue") {
     if (run.status !== "running") {
       await applyRunCapture({ run, status: "running" });
@@ -1399,6 +1998,177 @@ async function settleStop(p: {
   // Neither continued nor asked: nothing will move this run again, so it
   // ends now instead of waiting for the reaper.
   return endFailedRun({ run, session, reason: "could_not_continue", turnRef });
+}
+
+/** Where the turn before this one ended, else the run's start. */
+function previousTurnEnd(
+  run: RunRow,
+  turns: RunTurnRecord[] | undefined
+): Date | null {
+  const previous = turns && turns.length > 1 ? turns[turns.length - 2] : null;
+  return previous ? new Date(previous.at) : (run.startedAt ?? null);
+}
+
+/**
+ * Write or clear the ledger's pending judgment under the session row lock.
+ * Clearing answers whether THIS caller took it (`expect`): one settles it.
+ */
+async function writeEffectPending(
+  sessionId: string,
+  runId: string,
+  next: RunTurnsState["effectPending"] | null,
+  expect?: string
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ metadata: focusSessions.metadata })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .for("update");
+    if (!locked) return false;
+    const state = readRunTurns(locked.metadata, runId);
+    if (expect !== undefined && state.effectPending?.turnKey !== expect) {
+      return false;
+    }
+    const { effectPending: _was, ...rest } = state;
+    await tx
+      .update(focusSessions)
+      .set({
+        metadata: mergeSessionMetadata({
+          [RUN_TURNS_META_KEY]: next ? { ...rest, effectPending: next } : rest,
+        }),
+      })
+      .where(eq(focusSessions.id, sessionId));
+    return true;
+  });
+}
+
+/** A completed turn's run, settled on the pod's judgment of what it did. */
+async function settleOnEffect(p: {
+  effect: Exclude<TurnEffect, "pending">;
+  run: RunRow;
+  session: SessionRoom;
+  askingAgentUserId: string | null;
+  unattended: boolean;
+  stops: number;
+  turnRef: string;
+  /** The run's turn ledger, this turn's record last ({@link endIfRefused}). */
+  turns: RunTurnRecord[] | undefined;
+}): Promise<CompleteRunStatus> {
+  // Nobody watches it, and a gate refused what it needed: it could not do
+  // its work, whatever its turn wrote (`endIfRefused`, whose Allow widens the
+  // key and its agent's limit: 21c5b6, 2d35c3). A person's run that did its
+  // last stage completes: only a turn that would be continued or asked
+  // about stops on a refusal (`settleStop`, `settleNoEffect`).
+  if (p.unattended) {
+    const refusedEnd = await endIfRefused(p);
+    if (refusedEnd) return refusedEnd;
+  }
+  if (p.effect === "no_effect") return settleNoEffect(p);
+  const updated = await applyRunCapture({ run: p.run, status: "completed" });
+  if (!updated) return "no-running-run";
+  await closeOneTurnRun(p.session.id);
+  return "completed";
+}
+
+/**
+ * A run turn's reply was saved (`run-turn-persisted.ts`, @synap/jobs): the
+ * turn whose judgment waited on it is judged now, once.
+ */
+export async function settleRunTurnPersisted(p: {
+  sessionId: string;
+  userMessageId: string;
+}): Promise<CompleteRunStatus | "nothing"> {
+  const session = await db.query.focusSessions.findFirst({
+    columns: {
+      id: true,
+      userId: true,
+      channelId: true,
+      metadata: true,
+      origin: true,
+    },
+    where: eq(focusSessions.id, p.sessionId),
+  });
+  if (!session) return "nothing";
+  const [run] = await db
+    .select()
+    .from(playbookRuns)
+    .where(
+      and(
+        eq(playbookRuns.sessionId, p.sessionId),
+        liveRunStatusWhere(playbookRuns.status)
+      )
+    )
+    .orderBy(desc(playbookRuns.startedAt))
+    .limit(1);
+  if (!run) return "nothing";
+  const state = readRunTurns(session.metadata, run.id);
+  const pending = state.effectPending;
+  if (pending?.turnKey !== p.userMessageId) return "nothing";
+  if (!(await writeEffectPending(session.id, run.id, null, pending.turnKey))) {
+    return "nothing";
+  }
+  const effect = await judgeTurnEffect({
+    runId: run.id,
+    sessionId: session.id,
+    definitionSnapshot: run.definitionSnapshot,
+    turnKey: pending.turnKey,
+    since: previousTurnEnd(run, state.turns),
+  });
+  return settleOnEffect({
+    effect: effect === "pending" ? "no_effect" : effect,
+    run,
+    session,
+    askingAgentUserId: pending.askingAgentUserId,
+    unattended: hasNoPersonInTheLoop(session),
+    stops: state.stops,
+    turnRef: pending.turnKey,
+    turns: state.turns,
+  });
+}
+
+/**
+ * A completed turn that did nothing never completes the run. With nobody in
+ * the loop it ends `failed` (`no_effect`, counted by its automation's
+ * breakers); a person in the loop is asked whether it keeps going, and the
+ * run waits on them.
+ */
+async function settleNoEffect(p: {
+  run: RunRow;
+  session: SessionRoom;
+  askingAgentUserId: string | null;
+  unattended: boolean;
+  stops: number;
+  turnRef: string;
+  turns: RunTurnRecord[] | undefined;
+}): Promise<CompleteRunStatus> {
+  if (!p.unattended) {
+    // A turn a gate refused is never asked "Keep it going?" (ed69d327).
+    const refusedEnd = await endIfRefused(p);
+    if (refusedEnd) return refusedEnd;
+    const asked = await askToKeepGoing({
+      run: p.run,
+      session: p.session,
+      askingAgentUserId: p.askingAgentUserId,
+      stops: p.stops,
+      turnRef: p.turnRef,
+      cause: { kind: "no_effect" },
+    });
+    if (asked) {
+      await resetAfterAsk(p.session.id, p.run.id);
+      const parked = await applyRunCapture({
+        run: p.run,
+        status: "waiting_on_you",
+      });
+      if (parked) return "waiting_on_you";
+    }
+  }
+  return endFailedRun({
+    run: p.run,
+    session: p.session,
+    reason: "no_effect",
+    turnRef: p.turnRef,
+  });
 }
 
 /** Settle one IS turn's end on the session's live run. */
@@ -1472,21 +2242,66 @@ export async function settleRunTurnEnd(p: {
         cause: { kind: "stages_left", stages: stand.stages },
       });
     }
-    const updated = await applyRunCapture({ run, status: "completed" });
-    if (!updated) return "no-running-run";
-    await closeOneTurnRun(session.id);
-    return "completed";
+    const judge = () =>
+      judgeTurnEffect({
+        runId: run.id,
+        sessionId: session.id,
+        definitionSnapshot: run.definitionSnapshot,
+        turnKey: body.turnKey,
+        since: previousTurnEnd(run, recorded?.state.turns),
+      });
+    let effect = await judge();
+    if (effect === "pending" && body.turnKey) {
+      // Its reply lands after this report: judged when it does. Judged again
+      // here once marked, in case it landed meanwhile; one of the two takes it.
+      await writeEffectPending(session.id, run.id, {
+        turnKey: body.turnKey,
+        askingAgentUserId: p.askingAgentUserId,
+      });
+      effect = await judge();
+      if (
+        effect === "pending" ||
+        !(await writeEffectPending(session.id, run.id, null, body.turnKey))
+      ) {
+        return "left_running";
+      }
+    }
+    return settleOnEffect({
+      effect: effect === "pending" ? "no_effect" : effect,
+      run,
+      session,
+      askingAgentUserId: p.askingAgentUserId,
+      unattended: recorded?.unattended ?? false,
+      stops: recorded?.state.stops ?? 0,
+      turnRef: body.turnKey ?? String(recorded?.state.turns.length ?? 0),
+      turns: recorded?.state.turns,
+    });
   }
 
   // Failing is idempotent like completing (only a LIVE run fails, and the
   // notice is keyed by the turn), so a retried report settles what its first
   // attempt could not.
   if (body.outcome === "failed") {
+    // An AI refusal (out of credits, the AI budget paused...) is a wait,
+    // not a failure: the run stays live and its session is held on AI. A
+    // retried report of a turn already settled holds nothing again (the
+    // session may have resumed since), as a retried stop.
+    if (aiWaitOf([body.failure?.code])) {
+      if (recorded?.duplicate) return "duplicate";
+      const held = await holdRunOnAi({
+        run,
+        session,
+        failure: body.failure,
+        turns: recorded?.state.turns ?? [],
+      });
+      if (held) return held;
+    }
     return endFailedRun({
       run,
       session,
       reason: isRunTurnFailureReason(body.reason) ? body.reason : "turn_error",
       turnRef: body.turnKey ?? String(recorded?.state.turns.length ?? 0),
+      modelAnswered: Boolean(body.turn?.firstCall || body.turn?.model),
     });
   }
 

@@ -18,6 +18,8 @@ import {
   DIAGNOSE_DESTINATION,
   DIAGNOSE_IN_APP,
   NAV_ITEMS,
+  NAV_SECTIONS,
+  navFor,
   navItem,
   navHref,
   pendingIssuerHref,
@@ -51,12 +53,93 @@ import { REVIEW_FILTERS } from "../app/(admin)/review/_lib/review-rows";
 const NAV_IDS = new Set(NAV_ITEMS.map((i) => i.id));
 
 describe("console nav", () => {
+  it("leaves no page behind a bare redirect: a redirected address has no page.tsx", () => {
+    // Next applies next.config redirects before the file system, so a page
+    // left at a redirected address (the old /pod, /people, /governance) is
+    // dead code nobody can open.
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const bare = consoleRedirects()
+      .filter((r) => !r.has && !r.source.includes(":"))
+      .map((r) => r.source);
+    expect(bare).toEqual(
+      expect.arrayContaining(["/pod", "/people", "/governance"])
+    );
+    expect(
+      bare.filter((s) => existsSync(join(adminDir, s, "page.tsx")))
+    ).toEqual([]);
+  });
+
   it("points every nav item at a page that exists", () => {
     const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
     const missing = NAV_ITEMS.filter(
       (i) => !existsSync(join(adminDir, i.href, "page.tsx"))
     ).map((i) => i.href);
     expect(missing).toEqual([]);
+  });
+
+  it("points every section of its own at a page that exists, gated as an admin page", () => {
+    // Decision 8ec6b558: a section without a landing item has a page of its
+    // own (`/data`, `/pod`…). A missing page is a dead row; one under a
+    // self-service or matcher-excluded prefix renders with the wrong gate.
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const own = NAV_SECTIONS.filter((s) => !s.landing);
+    expect(own.length).toBeGreaterThan(3);
+    expect(
+      own
+        .filter((s) => !existsSync(join(adminDir, s.href, "page.tsx")))
+        .map((s) => s.href)
+    ).toEqual([]);
+    expect(
+      own
+        .filter(
+          (s) =>
+            isSelfService(s.href) ||
+            isMatcherExcluded(s.href) ||
+            isBannedAdminPath(s.href) ||
+            routeAccess(s.href) !== "admin"
+        )
+        .map((s) => s.href)
+    ).toEqual([]);
+  });
+
+  it("sends a member's row only to a page their session may open", () => {
+    // A member's row is their OWN self-service page (signed-in tier); an
+    // admin page there would 403 every member who clicks it.
+    const memberRows = NAV_SECTIONS.flatMap((s) =>
+      s.memberHref ? [s.memberHref] : []
+    );
+    expect(memberRows.length).toBeGreaterThan(0);
+    expect(memberRows.filter((h) => routeAccess(h) !== "signed-in")).toEqual(
+      []
+    );
+  });
+
+  it("offers each viewer only doors the route policy opens for them: no dead doors", () => {
+    // Derived from routeAccess itself, never the nav's own audience: every
+    // row and listed page each viewer's sidebar draws must open for that
+    // viewer's gate. A plain member's gate is the signed-in tier; an owner
+    // who keeps operations off and an admin hold the admin gate (any gated
+    // page). Viewers: [shown console, what they may open].
+    const viewers = [
+      ["admin", "admin"],
+      ["member", "admin"],
+      ["member", "member"],
+    ] as const;
+    for (const [shown, opens] of viewers) {
+      const hrefs = navFor(shown, opens)
+        .flatMap((g) => g.sections)
+        .flatMap((s) => [s.href, ...s.pages.map((p) => p.href)]);
+      // Non-vacuous: every viewer is drawn a real sidebar.
+      expect(hrefs.length, `${shown}/${opens}`).toBeGreaterThan(8);
+      const dead = hrefs.filter((h) =>
+        opens === "member"
+          ? routeAccess(h) === "admin"
+          : routeAccess(h) === "public"
+      );
+      expect(dead, `${shown}/${opens}`).toEqual([]);
+    }
+    // Self-check: the scan sees an admin page as dead for a member.
+    expect(routeAccess("/agents")).toBe("admin");
   });
 
   it("has unique ids and unique hrefs", () => {
@@ -73,20 +156,94 @@ describe("console nav", () => {
     expect(bad).toEqual([]);
   });
 
-  it("gives members Home, Requests, History and Settings only", () => {
+  it("gives members only the pages whose reads were audited as floored", () => {
+    // A page joins this list only after every read behind it was audited as
+    // floored on the caller (decision 8ec6b558, plan Lanes C and M; each
+    // reason sits beside its path in route-policy MEMBER_CONSOLE_PATHS),
+    // never by a nav edit alone.
     const memberIds = NAV_ITEMS.filter((i) => i.audience === "member").map(
       (i) => i.id
     );
-    expect(
-      memberIds.every((id) =>
-        ["home", "review", "history", "settings"].includes(id)
-      )
-    ).toBe(true);
+    expect([...memberIds].sort()).toEqual(
+      [
+        "automations",
+        // Data › Documents: `documents.list` floored on the caller
+        // (founder, 17 Dec 2026; route-policy).
+        "documents",
+        "history",
+        "home",
+        "marketplace",
+        "members",
+        // Data › Pages (founder, 19-20 Dec 2026): the same floored
+        // `documents.list`, the html preset (route-policy).
+        "pages",
+        "processes",
+        "projects",
+        "review",
+        "rules",
+        "settings",
+        // Your network › Sources: `connectors.sources` with `whose: "mine"`,
+        // floored on the caller; the pod-wide lens is the admin's (route-policy).
+        "sources",
+        // Know-how › Skills: Tools' own floored `skills.list` read (route-policy).
+        "skills",
+        "spaces",
+        "tools",
+      ].sort()
+    );
   });
 
-  it("turns every legacy entry into a redirect", () => {
+  it("never draws the pod admin's whole-pod read on a page a member opens", () => {
+    // Lane M: each opened page reads the member's floored twin when the
+    // viewer is a member (`useConsoleRole`); the admin read is gated on the
+    // role. A page that calls it unconditionally would answer a member with
+    // FORBIDDEN (or, if the gate were ever widened, a leak).
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const gated: Array<[string, string]> = [
+      ["workspaces/page.tsx", "workspaces.adminOverview"],
+      ["projects/page.tsx", "projects.adminList"],
+      ["processes/page.tsx", "workspaces.adminListAll"],
+      ["automations/page.tsx", "workspaces.adminListAll"],
+      // The pod admins section and the member drawer read it through
+      // `usePodRoles`.
+      ["members/_lib/use-pod-roles.ts", "workspaces.adminListAll"],
+      // The ⌘K palette searches Spaces for a member too (a member page).
+      ["components/search-modal.tsx", "workspaces.adminListAll"],
+    ];
+    for (const [file, read] of gated) {
+      const src = readFileSync(join(adminDir, file), "utf8");
+      const at = src.indexOf(`trpc.${read}.useQuery(`);
+      expect(at, `${file} still reads ${read}`).toBeGreaterThan(-1);
+      // The call's options name the role gate within the same call: an
+      // `enabled:` that requires `isAdmin` (never `!isAdmin`).
+      const call = src.slice(at, src.indexOf(");", at));
+      expect(call, `${file}: ${read} is not gated on the role`).toMatch(
+        /enabled:[^,\n]*(?<![!\w])isAdmin\b/
+      );
+    }
+  });
+
+  it("opens every member page to a member's session, and no admin page", () => {
+    // The nav and the proxy decide together: a `member` item whose path the
+    // proxy refuses sends every member to /forbidden; an `admin` item whose
+    // path the proxy opens shows a page to members that no audit opened.
+    const member = NAV_ITEMS.filter((i) => i.audience === "member");
+    expect(member.length).toBeGreaterThan(3);
+    expect(
+      member.filter((i) => routeAccess(i.href) !== "signed-in").map((i) => i.id)
+    ).toEqual([]);
+    expect(
+      NAV_ITEMS.filter(
+        (i) => i.audience === "admin" && routeAccess(i.href) !== "admin"
+      ).map((i) => i.id)
+    ).toEqual([]);
+  });
+
+  it("turns every legacy entry, a page's or a section's, into a redirect", () => {
     const rules = consoleRedirects();
-    for (const item of NAV_ITEMS) {
+    const owners = [...NAV_ITEMS, ...NAV_SECTIONS];
+    expect(NAV_SECTIONS.some((s) => s.legacy?.length)).toBe(true);
+    for (const item of owners) {
       for (const legacy of item.legacy ?? []) {
         expect(
           rules.some(
@@ -105,8 +262,11 @@ describe("console nav", () => {
     }
   });
 
-  it("never redirects a live nav page away", () => {
-    const hrefs = new Set(NAV_ITEMS.map((i) => i.href));
+  it("never redirects a live nav page or section page away", () => {
+    const hrefs = new Set([
+      ...NAV_ITEMS.map((i) => i.href),
+      ...NAV_SECTIONS.map((s) => s.href),
+    ]);
     const bareSources = consoleRedirects()
       .filter((r) => !r.has)
       .map((r) => r.source);
@@ -189,13 +349,35 @@ describe("the client link contract (@synap-core/types/console)", () => {
     // Jobs and Runs (`WORK_MOVED_TO_APP`): a client link to one would only
     // ever reach a redirect. Their pages are gone, too.
     const moved = WORK_MOVED_TO_APP.filter((r) => !r.has).map((r) => r.source);
-    expect(moved).toEqual(expect.arrayContaining(["/sessions", "/runs"]));
+    expect(moved).toEqual(expect.arrayContaining(["/runs"]));
     expect(pages.filter(([, p]) => moved.includes(p.path))).toEqual([]);
     for (const path of moved.filter((m) => !m.includes(":"))) {
       expect(existsSync(join(appDir, "(admin)", path, "page.tsx")), path).toBe(
         false
       );
     }
+  });
+
+  it("serves /sessions?root= as a page and sends a bare /sessions Home through it", () => {
+    // Decision proposal 5dc0467e (founder, 20 Dec 2026) overrides the 16 Nov
+    // removal of the Jobs list for ONE page: a session's branches. No bare
+    // redirect may shadow it (Next applies redirects before pages); the old
+    // `?focus=` bookmark still lands on its object, and the page itself
+    // answers a missing root with Home.
+    const redirects = consoleRedirects();
+    expect(redirects.filter((r) => r.source === "/sessions" && !r.has)).toEqual(
+      []
+    );
+    expect(
+      redirects.find((r) => r.source === "/sessions" && r.has)?.destination
+    ).toBe("/open/session/:id");
+    const page = readFileSync(
+      join(appDir, "(admin)", "sessions", "page.tsx"),
+      "utf8"
+    );
+    expect(page).toMatch(/redirect\("\/home"\)/);
+    expect(page).toMatch(/searchParams/);
+    expect(page).toMatch(/\broot\b/);
   });
 
   /** The source directory of a console route (nav pages live in `(admin)`). */
@@ -270,6 +452,27 @@ describe("the client link contract (@synap-core/types/console)", () => {
     ).toBe(pendingIssuerHref("iss 1"));
   });
 
+  it("opens every grid card's own page, gated as an admin page", () => {
+    // The Spaces, Projects and Kinds grids (decision 8ec6b558) link each
+    // card to its thing's page by path: a missing page is a dead card, one
+    // outside the admin tier shows an admin read to members.
+    const doors = [
+      [navHref("spaces"), "[id]"],
+      [navHref("projects"), "[id]"],
+      [navHref("kinds"), "[slug]"],
+    ] as const;
+    for (const [list, param] of doors) {
+      expect(existsSync(join(appDir, "(admin)", list, "page.tsx")), list).toBe(
+        true
+      );
+      expect(
+        existsSync(join(appDir, "(admin)", list, param, "page.tsx")),
+        `${list}/${param}`
+      ).toBe(true);
+      expect(routeAccess(`${list}/x`), list).toBe("admin");
+    }
+  });
+
   it("addresses object pages the way the console does", () => {
     expect(consolePath({ page: "computer", id: "m 1" })).toBe(
       computerHref("m 1")
@@ -288,14 +491,14 @@ describe("the client link contract (@synap-core/types/console)", () => {
         appHref(via, "a/1")
       );
     }
-    expect(existsSync(join(appDir, "(admin)/computers/[id]/page.tsx"))).toBe(
+    expect(existsSync(join(appDir, "(admin)/devices/[id]/page.tsx"))).toBe(
       true
     );
     // A member's own computer: outside (admin), so a member is never refused.
     const mine = consolePath({ page: "myComputer", id: "m 1" });
-    expect(mine).toBe("/my-computers/m%201");
+    expect(mine).toBe("/my-devices/m%201");
     expect(routeAccess(mine as string)).not.toBe("admin");
-    expect(existsSync(join(appDir, "my-computers/[id]/page.tsx"))).toBe(true);
+    expect(existsSync(join(appDir, "my-devices/[id]/page.tsx"))).toBe(true);
     expect(
       existsSync(join(appDir, "(admin)/applications/[via]/[id]/page.tsx"))
     ).toBe(true);
@@ -305,5 +508,12 @@ describe("the client link contract (@synap-core/types/console)", () => {
     expect(
       existsSync(join(appDir, "connection-requests/[requestId]/page.tsx"))
     ).toBe(true);
+    // A request to widen a key (Access P3): its owner decides it, admin or not.
+    const widen = consolePath({ page: "accessRequest", id: "r1" });
+    expect(widen).toBe("/access/requests/r1");
+    expect(isSelfService(widen as string)).toBe(true);
+    expect(existsSync(join(appDir, "access/requests/[id]/page.tsx"))).toBe(
+      true
+    );
   });
 });

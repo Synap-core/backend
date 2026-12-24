@@ -298,6 +298,32 @@ describe("claimDocumentRevision", () => {
     expect((await docRow(id)).content_revision).toBe(2);
   });
 
+  it("checkpoint-only: names the row holding the content, cut or matched (a proposal's base)", async () => {
+    const { id } = await seedDoc("a", HUMAN);
+    const ids = async () =>
+      (
+        await pg.query<{ id: string; content: string }>(
+          `select id, content from document_versions where document_id = $1 order by version`,
+          [id]
+        )
+      ).rows;
+    const same = await claim(id, undefined, INHERIT_LAST_AUTHOR, {
+      checkpoint: { message: "Checkpoint before a suggested change" },
+      skipIfUnchanged: true,
+    });
+    expect(same.skipped).toBe(true);
+    expect(same.contentVersionId).toBe((await ids())[0]!.id);
+    await claim(id, undefined, HUMAN, { content: "a2" });
+    const changed = await claim(id, undefined, INHERIT_LAST_AUTHOR, {
+      checkpoint: { message: "Checkpoint before a suggested change" },
+      skipIfUnchanged: true,
+    });
+    const after = await ids();
+    expect(after).toHaveLength(2);
+    expect(changed.contentVersionId).toBe(after[1]!.id);
+    expect(after[1]!.content).toBe("a2");
+  });
+
   it("a pod checkpoint inherits the last author; a content write may not inherit", async () => {
     const { id } = await seedDoc("a", AGENT);
     await claim(id, undefined, HUMAN, { content: "a+h" });

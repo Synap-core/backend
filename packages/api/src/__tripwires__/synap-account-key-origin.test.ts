@@ -43,8 +43,8 @@ const NAMES_ORIGIN: Record<string, string> = {
   "packages/api/src/services/synap-account-client.ts":
     "the definition, and isSynapAccountKey (the one reader of the value).",
   [REDEEM]: "the one door that stamps it.",
-  "packages/api/src/services/agent-identity-service.ts":
-    "READ: adoption never moves an agent holding a Synap account key.",
+  "packages/api/src/services/agent-move.ts":
+    "READ: the move door (adoption, the device flow's move, agentUsers.move) never moves an agent holding a Synap account key onto a computer.",
 };
 
 /** A value handed to the option (its type declaration `keyOrigin?:` is not). */

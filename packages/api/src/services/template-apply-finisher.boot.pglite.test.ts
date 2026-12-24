@@ -55,7 +55,10 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { readTemplateState } from "@synap/database";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
-import { finishBootConvergence } from "./template-apply-finisher.js";
+import {
+  finishBootConvergence,
+  finishTemplateApply,
+} from "./template-apply-finisher.js";
 
 const OWNER = randomUUID();
 
@@ -328,5 +331,43 @@ describe("finishBootConvergence — a pending data change holds the stamp, recor
     const state = await stateOf(id);
     expect(state?.packs?.find((p) => p.slug === "lead-pack")).toBeUndefined();
     expect(state?.heldForDataChanges).toEqual(["lead-to-facet"]);
+  });
+});
+
+describe("finishTemplateApply — what layer 1 itself did not converge", () => {
+  // A template lifecycle the re-sync could not declare (`campaign`, reused by
+  // two spaces, 2026-12-07: no lifecycle on the pod while the stamp moved).
+  const line =
+    "lifecycle:campaign: \"campaign-status\" is linked 2 times (…): none is the declared lifecycle, the declaring space's one overlay or the profile's one base def";
+
+  it("a lifecycle refusal withholds the stamp and records the space partial, with its line", async () => {
+    const id = await space("active");
+    const r = await finishTemplateApply({
+      workspaceId: id,
+      userId: OWNER,
+      built: false,
+      pendingVersionStamp: "v-2",
+      post: {},
+      layerOneFailures: [line],
+    });
+    expect(r).toMatchObject({ state: "partial", versionStamped: false });
+    const state = await stateOf(id);
+    expect(state?.version).toBe("v-1");
+    expect(state?.state).toBe("partial");
+    expect(state?.failures).toEqual([line]);
+  });
+
+  it("control: the same finish with nothing refused stamps (the hold is the lines, not the call)", async () => {
+    const id = await space("active");
+    const r = await finishTemplateApply({
+      workspaceId: id,
+      userId: OWNER,
+      built: false,
+      pendingVersionStamp: "v-2",
+      post: {},
+      layerOneFailures: [],
+    });
+    expect(r).toMatchObject({ state: "converged", versionStamped: true });
+    expect((await stateOf(id))?.version).toBe("v-2");
   });
 });

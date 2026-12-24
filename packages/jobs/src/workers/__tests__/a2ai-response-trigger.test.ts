@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const userMessageId = "11111111-1111-4111-8111-111111111111";
 const channelId = "22222222-2222-4222-8222-222222222222";
@@ -38,12 +39,15 @@ const mocks = vi.hoisted(() => ({
   requestHeadlessChatText: vi.fn(),
   persistAssistantReply: vi.fn(),
   agentOverridesForTurn: vi.fn(),
+  stampMessagesSeenByAgent: vi.fn(),
   insertReturning: [] as TurnRow[],
   selectReturning: [] as unknown[],
   messageLookup: undefined as { id: string } | undefined,
   updateSets: [] as Array<Record<string, unknown>>,
   /** Inputs handed to the ONE notification write door. */
   notificationInserts: [] as Array<Record<string, unknown>>,
+  /** The run claims the turn made (`claimRun`). */
+  claims: [] as Array<Record<string, unknown>>,
 }));
 
 // `notifyA2AIFailure` no longer inserts into `notifications` itself: it goes
@@ -74,69 +78,83 @@ vi.mock("@synap/intelligence-client", async () => {
   };
 });
 
-vi.mock("@synap/database", () => ({
-  ChatTurnStatus: {
-    RUNNING: "running",
-    COMPLETED: "completed",
-    FAILED: "failed",
-    CANCELLED: "cancelled",
-  },
-  chatTurns: {
-    id: "id",
-    userId: "user_id",
-    requestId: "request_id",
-  },
-  messages: { id: "id" },
-  RoutedSource: {
-    ORCHESTRATOR: "orchestrator",
-    MENTION: "mention",
-    DIRECT: "direct",
-  },
-  eq: () => ({}),
-  and: () => ({}),
-  gte: () => ({}),
-  persistAssistantReply: (...args: unknown[]) =>
-    mocks.persistAssistantReply(...args),
-  agentOverridesForTurn: (...args: unknown[]) =>
-    mocks.agentOverridesForTurn(...args),
-  db: {
-    insert: () => ({
-      values: () => ({
-        onConflictDoNothing: () => ({
-          returning: async () => mocks.insertReturning,
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The loader reads the package's own db, not this mock: stub the door.
+    loadAgentDisplayName: async () => "Brand reviewer",
+    ChatTurnStatus: {
+      RUNNING: "running",
+      COMPLETED: "completed",
+      FAILED: "failed",
+      CANCELLED: "cancelled",
+    },
+    chatTurns: {
+      id: "id",
+      userId: "user_id",
+      requestId: "request_id",
+    },
+    messages: { id: "id" },
+    RoutedSource: {
+      ORCHESTRATOR: "orchestrator",
+      MENTION: "mention",
+      DIRECT: "direct",
+    },
+    eq: () => ({}),
+    and: () => ({}),
+    gte: () => ({}),
+    persistAssistantReply: (...args: unknown[]) =>
+      mocks.persistAssistantReply(...args),
+    claimRun: async (_db: unknown, input: Record<string, unknown>) => {
+      mocks.claims.push(input);
+      return { rows: [], transitions: [] };
+    },
+    drizzleSql: () => ({}),
+    playbookRuns: { sessionId: "session_id", holder: "holder" },
+    agentOverridesForTurn: (...args: unknown[]) =>
+      mocks.agentOverridesForTurn(...args),
+    stampMessagesSeenByAgent: (...args: unknown[]) =>
+      mocks.stampMessagesSeenByAgent(...args),
+    db: {
+      insert: () => ({
+        values: () => ({
+          onConflictDoNothing: () => ({
+            returning: async () => mocks.insertReturning,
+          }),
         }),
       }),
-    }),
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: async () => mocks.selectReturning,
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => mocks.selectReturning,
+          }),
         }),
       }),
-    }),
-    update: () => ({
-      set: (values: Record<string, unknown>) => {
-        mocks.updateSets.push(values);
-        return {
-          // finish: await where(); reopen CAS: where().returning()
-          where: () => {
-            const p = Promise.resolve(undefined) as Promise<undefined> & {
-              returning: () => Promise<Array<{ id: string }>>;
-            };
-            p.returning = async () =>
-              values.status === ChatTurnStatus.RUNNING ? [{ id: turnId }] : [];
-            return p;
-          },
-        };
-      },
-    }),
-    query: {
-      messages: {
-        findFirst: async () => mocks.messageLookup,
+      update: () => ({
+        set: (values: Record<string, unknown>) => {
+          mocks.updateSets.push(values);
+          return {
+            // finish: await where(); reopen CAS: where().returning()
+            where: () => {
+              const p = Promise.resolve(undefined) as Promise<undefined> & {
+                returning: () => Promise<Array<{ id: string }>>;
+              };
+              p.returning = async () =>
+                values.status === ChatTurnStatus.RUNNING
+                  ? [{ id: turnId }]
+                  : [];
+              return p;
+            },
+          };
+        },
+      }),
+      query: {
+        messages: {
+          findFirst: async () => mocks.messageLookup,
+        },
       },
     },
-  },
-}));
+  })
+);
 
 const {
   handleA2AIResponseTrigger,
@@ -186,6 +204,7 @@ beforeEach(() => {
   mocks.messageLookup = undefined;
   mocks.updateSets.length = 0;
   mocks.notificationInserts.length = 0;
+  mocks.claims.length = 0;
   mocks.agentOverridesForTurn.mockResolvedValue(null);
   mocks.persistAssistantReply.mockResolvedValue({
     assistantId: assistantMessageId,
@@ -195,6 +214,71 @@ beforeEach(() => {
 });
 
 describe("handleA2AIResponseTrigger", () => {
+  it("a session room's turn that RAN marks the person's message seen by the agent; a failed call does not", async () => {
+    mocks.insertReturning = [runningTurn()];
+    mocks.stampMessagesSeenByAgent.mockResolvedValue(1);
+    mocks.requestHeadlessChatText.mockResolvedValue({
+      text: "on it",
+      error: null,
+      steps: [],
+    });
+    await handleA2AIResponseTrigger(baseJob({ focusSessionId: "fs-1" }));
+    expect(mocks.stampMessagesSeenByAgent).toHaveBeenCalledWith({
+      channelId,
+      messageIds: [userMessageId],
+      agentUserId: "agent-user",
+    });
+
+    // Not a session's room: no mark.
+    mocks.stampMessagesSeenByAgent.mockClear();
+    mocks.insertReturning = [runningTurn()];
+    await handleA2AIResponseTrigger(baseJob());
+    expect(mocks.stampMessagesSeenByAgent).not.toHaveBeenCalled();
+
+    // The IS call failed: the agent never read it.
+    mocks.insertReturning = [runningTurn()];
+    const refused = Object.assign(new Error("bad request"), { status: 400 });
+    mocks.requestHeadlessChatText.mockRejectedValue(refused);
+    await handleA2AIResponseTrigger(baseJob({ focusSessionId: "fs-1" }));
+    expect(mocks.stampMessagesSeenByAgent).not.toHaveBeenCalled();
+  });
+
+  it("a call that RESOLVED with an error (or partly failed) marks nothing", async () => {
+    mocks.insertReturning = [runningTurn()];
+    mocks.requestHeadlessChatText.mockResolvedValue({
+      text: "",
+      error: "model overloaded",
+      steps: [],
+    });
+    await handleA2AIResponseTrigger(baseJob({ focusSessionId: "fs-1" })).catch(
+      () => undefined
+    );
+    expect(mocks.stampMessagesSeenByAgent).not.toHaveBeenCalled();
+
+    mocks.insertReturning = [runningTurn()];
+    mocks.requestHeadlessChatText.mockResolvedValue({
+      text: "half",
+      error: "stream cut",
+      steps: [],
+    });
+    await handleA2AIResponseTrigger(baseJob({ focusSessionId: "fs-1" })).catch(
+      () => undefined
+    );
+    expect(mocks.stampMessagesSeenByAgent).not.toHaveBeenCalled();
+  });
+
+  it("a failed seen mark never fails the turn", async () => {
+    mocks.insertReturning = [runningTurn()];
+    mocks.stampMessagesSeenByAgent.mockRejectedValue(new Error("lock"));
+    mocks.requestHeadlessChatText.mockResolvedValue({
+      text: "on it",
+      error: null,
+      steps: [],
+    });
+    await handleA2AIResponseTrigger(baseJob({ focusSessionId: "fs-1" }));
+    expect(mocks.persistAssistantReply).toHaveBeenCalledTimes(1);
+  });
+
   it("passes priority:background and collectSteps:true to the headless transport", async () => {
     mocks.insertReturning = [runningTurn()];
     mocks.requestHeadlessChatText.mockResolvedValue({
@@ -215,6 +299,26 @@ describe("handleA2AIResponseTrigger", () => {
         collectSteps: true,
       })
     );
+  });
+
+  it("the turn starting is Synap AI's claim on its session's queued run; a turn with no session claims nothing", async () => {
+    mocks.insertReturning = [runningTurn()];
+    mocks.requestHeadlessChatText.mockResolvedValue({
+      text: "on it",
+      error: null,
+      steps: [],
+    });
+    await handleA2AIResponseTrigger(baseJob({ focusSessionId: "sess-1" }));
+    expect(mocks.claims).toEqual([
+      expect.objectContaining({
+        holder: { kind: "synap_ai", id: "agent-user" },
+      }),
+    ]);
+
+    mocks.claims.length = 0;
+    mocks.insertReturning = [runningTurn()];
+    await handleA2AIResponseTrigger(baseJob());
+    expect(mocks.claims).toEqual([]);
   });
 
   it("forwards a server-built turnContext (a comment's resolved anchor) to the IS", async () => {
@@ -412,6 +516,10 @@ describe("handleA2AIResponseTrigger", () => {
       (mocks.notificationInserts[0].data as Record<string, unknown>)
         .errorMessage
     ).toContain("400");
+    // Named by the agent's name, never its type token ("meta").
+    expect(
+      (mocks.notificationInserts[0].data as Record<string, unknown>).agentName
+    ).toBe("Brand reviewer");
   });
 
   it("finishes failed when response is empty", async () => {

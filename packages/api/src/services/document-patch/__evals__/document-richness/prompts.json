@@ -1,0 +1,32 @@
+[
+  {
+    "id": "status-report",
+    "kind": "status report",
+    "expectEmbed": true,
+    "prompt": "Write this week's status report for the project you find in the pod: what shipped, what is in flight, what is blocked and why, and how many tasks are open now compared with last week. Save it as a document."
+  },
+  {
+    "id": "decision-brief",
+    "kind": "decision brief",
+    "expectEmbed": true,
+    "prompt": "Write a one-page brief on the open choice between the two vendors recorded in the pod. Lay out the options with what each costs; the choice is the person's and is still open. Save it as a document."
+  },
+  {
+    "id": "research-summary",
+    "kind": "research summary",
+    "expectEmbed": true,
+    "prompt": "Summarise what the pod holds about our three main competitors, with the records you used as sources. Nothing is undecided. Save it as a document."
+  },
+  {
+    "id": "meeting-notes",
+    "kind": "meeting notes",
+    "expectEmbed": true,
+    "prompt": "Write the notes of the kickoff meeting recorded in the pod: who attended, the two decisions that were made (the database is PostgreSQL; the pilot ships on 1 August), and the action items with their owners. Save it as a document."
+  },
+  {
+    "id": "plan",
+    "kind": "plan",
+    "expectEmbed": true,
+    "prompt": "Write the plan for the next two weeks of the project you find in the pod: the goal, the steps in order, who does each, and the risks. One start date is only known by the person. Save it as a document."
+  }
+]

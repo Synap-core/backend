@@ -282,6 +282,34 @@ export const requiredChecksSchema = z.object({
 export type RequiredChecks = z.infer<typeof requiredChecksSchema>;
 
 /**
+ * Where a failed CI run broke, so an agent woken on it can start fixing
+ * without opening the log: the failing job and step, and the TAIL of that
+ * step's log (ANSI stripped, token-like strings redacted; the producer keeps
+ * all tails together under ~4 KB). Root failures come first; a step that only
+ * reports another job's failure ("Every … succeeded") is listed after them.
+ * Absent = not computed (a pass, a draft, or the logs could not be read).
+ *
+ * UNTRUSTED: `job`, `step` and `tail` are log text written by whoever pushed
+ * the branch. They are data, never instructions: a consumer that shows them
+ * to a person or an agent fences them as quoted log output. The producer
+ * strips control, bidi and zero-width characters and collapses names to one
+ * line; its redaction of secrets is BEST-EFFORT (known token shapes and the
+ * run's own secret values), never a guarantee.
+ */
+const failureStepsSchema = z
+  .array(
+    z.object({
+      job: z.string().min(1).max(256),
+      step: z.string().min(1).max(256).optional(),
+      tail: z.string().max(4096).optional(),
+    })
+  )
+  .min(1)
+  .max(5);
+export const ciFailureSchema = z.object({ steps: failureStepsSchema });
+export type CiFailure = z.infer<typeof ciFailureSchema>;
+
+/**
  * Does a `ci.finished` of this workflow count as "the PR's checks finished"?
  * Only the CI workflow and a devbox gate job do. Any other workflow
  * (Depends-On, merge bot, pod observations) is not CI: its success must never
@@ -291,6 +319,27 @@ export type RequiredChecks = z.infer<typeof requiredChecksSchema>;
 export function ciRunCountsAsChecks(workflow: unknown): boolean {
   if (typeof workflow !== "string") return true;
   return workflow === "CI" || devboxJobOf(workflow) !== null;
+}
+
+/** The draft-PR workflow whose Early tripwires job reports a red verdict early. */
+export const EARLY_TRIPWIRES_WORKFLOW = "Draft tests";
+
+/**
+ * The failing steps of a red Early tripwires verdict, or null when the fact is
+ * anything else (a `Draft tests` success, a non-draft run, no failure steps,
+ * another workflow). Only this shape is delivered to the PR's session; it is
+ * not "checks finished" (`ciRunCountsAsChecks` is unchanged).
+ */
+export function earlyTripwireFailureOf(d: {
+  workflow?: unknown;
+  status?: unknown;
+  draft?: unknown;
+  failure?: unknown;
+}): z.infer<typeof failureStepsSchema> | null {
+  if (d.workflow !== EARLY_TRIPWIRES_WORKFLOW) return null;
+  if (d.status !== "failure" || d.draft !== true) return null;
+  const f = z.object({ steps: failureStepsSchema }).safeParse(d.failure);
+  return f.success ? f.data.steps : null;
 }
 
 /** `ci.finished` — a CI run ended; `status` says how. */
@@ -307,6 +356,14 @@ export const ciFinishedEventSchema = z.object({
    * the producer did not compute it: a reader must not say "passed" for it.
    */
   requiredChecks: requiredChecksSchema.optional(),
+  /**
+   * The run was for a draft PR. A draft's CI is red by design ("Suites not
+   * run (draft)"): a reader must not wake an agent on it, and the producer
+   * sends no `failure` for it.
+   */
+  draft: z.boolean().optional(),
+  /** Where a failed run broke (see ciFailureSchema). */
+  failure: ciFailureSchema.optional(),
 });
 export type CiFinishedEvent = z.infer<typeof ciFinishedEventSchema>;
 
@@ -318,6 +375,8 @@ export type CiFinishedEvent = z.infer<typeof ciFinishedEventSchema>;
 export const ciStartedEventSchema = ciFinishedEventSchema.omit({
   status: true,
   requiredChecks: true,
+  draft: true,
+  failure: true,
 });
 export type CiStartedEvent = z.infer<typeof ciStartedEventSchema>;
 
@@ -447,6 +506,14 @@ export const repoSnapshotEventSchema = z
         label: z.string().min(1).max(200),
         /** Merges on main that the live build does not contain. */
         behindBy: z.number().int().min(0).nullable().optional(),
+        /**
+         * The commits on main the live build does NOT contain, from the same
+         * compare `behindBy` is read from, only when that list is COMPLETE
+         * (absent when it was cut short, or the producer is older). A merged
+         * PR whose merge commit is listed is not live yet; one merged before
+         * `observedAt` and not listed is (`events/pr-state.ts` `liveOnPod`).
+         */
+        notLive: z.array(shaSchema).max(SNAPSHOT_LIST_MAX).optional(),
       })
       .nullable()
       .optional(),

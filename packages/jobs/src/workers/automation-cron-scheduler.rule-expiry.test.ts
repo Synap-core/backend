@@ -22,6 +22,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 const updateSet = vi.fn();
@@ -57,7 +58,8 @@ const selectSpy = vi.fn(() => {
 
 vi.mock("@synap/events", () => ({ getBoss: () => ({ send: bossSend }) }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -66,42 +68,44 @@ vi.mock("@synap-core/core", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(null) },
-      links: { findMany: () => Promise.resolve([]) },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(null) },
+        links: { findMany: () => Promise.resolve([]) },
+      },
+      select: () => selectSpy(),
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: () => makeThenable(undefined),
+      delete: () => makeThenable(undefined),
     },
-    select: () => selectSpy(),
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: () => makeThenable(undefined),
-    delete: () => makeThenable(undefined),
-  },
-  eq: () => ({}),
-  and: () => ({}),
-  or: () => ({}),
-  lte: () => ({}),
-  isNull: () => ({}),
-  inArray: () => ({}),
-  drizzleSql: () => ({}),
-  automations: {
-    id: "id",
-    status: "status",
-    triggerType: "trigger_type",
-    nextRunAt: "next_run_at",
-    triggerConfig: "trigger_config",
-    metadata: "metadata",
-    workspaceId: "workspace_id",
-    createdBy: "created_by",
-    runCount: 0,
-  },
-  automationRuns: { id: "id" },
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  skills: { id: "id", metadata: "metadata" },
-  workspaceMembers: { workspaceId: "ws", userId: "uid" },
-  workspaces: { id: "ws_id", settings: "settings" },
-}));
+    eq: () => ({}),
+    and: () => ({}),
+    or: () => ({}),
+    lte: () => ({}),
+    isNull: () => ({}),
+    inArray: () => ({}),
+    drizzleSql: () => ({}),
+    automations: {
+      id: "id",
+      status: "status",
+      triggerType: "trigger_type",
+      nextRunAt: "next_run_at",
+      triggerConfig: "trigger_config",
+      metadata: "metadata",
+      workspaceId: "workspace_id",
+      createdBy: "created_by",
+      runCount: 0,
+    },
+    automationRuns: { id: "id" },
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    skills: { id: "id", metadata: "metadata" },
+    workspaceMembers: { workspaceId: "ws", userId: "uid" },
+    workspaces: { id: "ws_id", settings: "settings" },
+  })
+);
 
 const { handleAutomationCronScheduler } =
   await import("./automation-cron-scheduler.js");

@@ -51,6 +51,7 @@ import {
   projectMembers,
   workspaces,
   workspaceMembers,
+  apiKeys,
 } from "@synap/database";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 
@@ -92,6 +93,7 @@ describe("focusSessions.outputs — outcomes / inputs / unattached reach the wir
       projectMembers,
       workspaces,
       workspaceMembers,
+      apiKeys,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -100,6 +102,15 @@ describe("focusSessions.outputs — outcomes / inputs / unattached reach the wir
         join(
           dirname(fileURLToPath(import.meta.url)),
           "../../../../../database/migrations/0267_session_criteria_and_evaluations.sql"
+        ),
+        "utf8"
+      )
+    );
+    await h.client!.exec(
+      readFileSync(
+        join(
+          dirname(fileURLToPath(import.meta.url)),
+          "../../../../../database/migrations/0571_session_evaluations_criterion.sql"
         ),
         "utf8"
       )

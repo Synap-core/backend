@@ -54,6 +54,7 @@ import {
   inArray,
   drizzleSql,
   listableEntityWhere,
+  usableInSpaceWhere,
 } from "@synap/database";
 import type { CapabilityRendererPage } from "@synap/database";
 import { MessageAuthorType } from "@synap/database/schema";
@@ -74,6 +75,7 @@ import { entitiesRouter } from "./entities.js";
 import { skillsRouter } from "./skills.js";
 import {
   CreateVerbInput,
+  createdVerbMetadata,
   validateCreateVerbInput,
 } from "./mcp/validate-create-verb.js";
 import {
@@ -102,6 +104,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../services/capabilities/marketplace-install.js";
+import { assertMayApplyCapabilityDefinition } from "../services/capabilities/install-scope.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
 import { bindCapabilityRenderer } from "../services/capabilities/bind-capability-renderer.js";
@@ -110,6 +113,7 @@ import { uninstallCapability } from "../services/capabilities/uninstall-capabili
 import {
   findCapabilityShadows,
   retireCapabilityShadows,
+  shadowRetireAuthority,
 } from "../services/capabilities/capability-shadows.js";
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
 import { CAPABILITY_UPDATE_GROUP_KEY } from "../services/capabilities/notify-capability-updates.js";
@@ -120,6 +124,10 @@ import {
   updateCredential,
   disconnectConnection,
 } from "../services/capabilities/capability-connections.js";
+import {
+  NO_KEY_REPOINT,
+  repointStaleToolKeys,
+} from "../services/capabilities/repoint-stale-key.js";
 
 const logger = createLogger({ module: "capabilities" });
 
@@ -157,24 +165,6 @@ async function closeRunSessionViaDoor(
     );
   }
 }
-
-/** Default (proprietary) Synap Intelligence service — always available when no custom service is configured. */
-const DEFAULT_INTELLIGENCE_SERVICE = {
-  id: "default",
-  serviceId: "default",
-  name: "Synap Intelligence",
-  capabilities: [
-    "chat",
-    "analysis",
-    "commands",
-    "proposals",
-    "threads",
-  ] as string[],
-  pricing: "free" as const,
-  version: "1.0",
-  webhookUrl: null as string | null,
-  lastHealthCheck: null as Date | null,
-};
 
 // ─── Health check helper ──────────────────────────────────────────────────────
 
@@ -238,8 +228,10 @@ const CAPABILITY_KINDS = [
  * column, SEPARATE from `workspace_members` (see `ownedWorkspaceIds`): a
  * sovereign/single-user pod's owner may have no member row at all, so a
  * membership-only gate would hard-FORBID them from their own catalogue.
+ * Exported for the frame read door's `commands.list` (frame contract 22),
+ * which reads the same registry in a host-named space.
  */
-async function resolveRegistryLens(
+export async function resolveRegistryLens(
   userId: string,
   requested: string | null | undefined
 ): Promise<string | null> {
@@ -421,6 +413,7 @@ const capabilityRegistryRouter = router({
           validated.data
         ) as unknown as Record<string, unknown>,
         parameters: input.parameters,
+        metadata: createdVerbMetadata(input),
         executionMode: "sync",
         timeoutSeconds: 30,
       });
@@ -556,10 +549,10 @@ async function findDependentProcesses(
         and(
           playbookVisibility,
           workspaceId
-            ? or(
-                isNull(playbooks.workspaceId),
-                eq(playbooks.workspaceId, workspaceId)
-              )
+            ? usableInSpaceWhere(playbooks.workspaceId, workspaceId, {
+                type: "playbook",
+                id: playbooks.id,
+              })
             : undefined,
           inArray(playbookAutomations.automationId, matchedAutomationIds)
         )
@@ -729,7 +722,25 @@ export const capabilitiesRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         const userId = requireUserId(ctx.userId);
-        return addCredential({ ...input, actorUserId: userId });
+        const view = await addCredential({ ...input, actorUserId: userId });
+        // A vault key with no context of its own may replace a tool's GONE
+        // fixed key (never a live one): one governed `tools.update` each.
+        const keyUse =
+          input.value &&
+          !input.accountHint &&
+          !input.contextType &&
+          !input.contextId
+            ? await repointStaleToolKeys({
+                capabilityId: input.capabilityId,
+                actorUserId: userId,
+                newSecretId: view.id,
+                updateTool: async (patch) => {
+                  const { toolsRouter } = await import("./tools.js");
+                  return toolsRouter.createCaller(ctx).update(patch);
+                },
+              })
+            : NO_KEY_REPOINT;
+        return { ...view, keyUse };
       }),
 
     update: protectedProcedure
@@ -814,10 +825,10 @@ export const capabilitiesRouter = router({
       },
     });
 
-    const hasDefault = dbServices.some((s) => s.serviceId === "default");
-    const services = hasDefault
-      ? dbServices
-      : [DEFAULT_INTELLIGENCE_SERVICE, ...dbServices];
+    // The registry as it is. A synthetic "Synap Intelligence" row used to be
+    // added here whenever no row had serviceId 'default', with no health
+    // behind it, so a pod with no intelligence service registered showed one
+    // anyway (and an empty registry could never be seen). Absent is absent.
 
     return {
       core: {
@@ -833,7 +844,7 @@ export const capabilitiesRouter = router({
         ],
       },
       plugins,
-      intelligenceServices: services.map((s) => ({
+      intelligenceServices: dbServices.map((s) => ({
         id: s.id,
         serviceId: s.serviceId,
         name: s.name,
@@ -842,8 +853,7 @@ export const capabilitiesRouter = router({
         version: s.version,
         webhookUrl: s.webhookUrl ?? null,
         lastHealthCheck: s.lastHealthCheck ?? null,
-        lastHealthStatus:
-          ("lastHealthStatus" in s ? s.lastHealthStatus : null) ?? null,
+        lastHealthStatus: s.lastHealthStatus ?? null,
       })),
     };
   }),
@@ -887,10 +897,10 @@ export const capabilitiesRouter = router({
 
   /**
    * Enable / disable (approve) a single capability verb (its backing skill) —
-   * the capability-scoped counterpart to `skills.setApproved`. Gated on the
-   * CONTAINER the skill belongs to: a pod-scoped (null-workspace) skill requires
-   * pod-admin (the pod owner/operator); a workspace-scoped skill requires the
-   * workspace owner. Leaves `skills.setApproved` intact — this is the
+   * the capability-scoped counterpart to `skills.setApproved`. Gated, inside
+   * `setSkillApproved`, on the skill's scope: a pod-scoped or unscoped skill
+   * requires pod-admin whatever space its row names; a skill that stays in its
+   * space requires the workspace owner. Leaves `skills.setApproved` intact — this is the
    * capability-surface enable path so the legitimate operator can flip a verb on
    * without the (intentionally separate) skills-router gate.
    */
@@ -974,6 +984,12 @@ export const capabilitiesRouter = router({
         (await loadCapabilityTemplate(input.templateKey!, {
           workspaceId: input.workspaceId,
         }));
+      // Installed only where the caller may install it (finding 15f4851e).
+      await assertMayApplyCapabilityDefinition({
+        userId: requireUserId(ctx.userId),
+        definition,
+        workspaceId: input.workspaceId,
+      });
 
       return applyCapabilityDefinition(definition, input.params, {
         ...ctx,
@@ -1049,18 +1065,7 @@ export const capabilitiesRouter = router({
       return retireCapabilityShadows({
         userId,
         ids: input.ids,
-        authorize: async (workspaceId) => {
-          if (workspaceId === null) {
-            await requirePodAdmin(userId);
-            return;
-          }
-          const role = await getWorkspaceRole(userId, workspaceId);
-          if (role !== "owner") {
-            throw new Error(
-              "Only the workspace owner can remove this workspace's capability parts."
-            );
-          }
-        },
+        authorize: shadowRetireAuthority(userId),
       });
     }),
 
@@ -1148,6 +1153,18 @@ export const capabilitiesRouter = router({
       CapabilityExecuteInput.extend({
         verbId: z.string(),
         workspaceId: z.string().uuid(),
+        /**
+         * The framed view asking (frame contract 24), as pod admin's frame
+         * host stamps it: its IDENTITY, never its trust. The service
+         * resolves the trust from the cell's row; an untrusted view's run is
+         * a proposal. Never set by the frame itself.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1162,9 +1179,11 @@ export const capabilitiesRouter = router({
         userId: ctx.userId,
         connectionSelector: input.connectionSelector,
         idempotencyKey: input.idempotencyKey,
+        reasoning: input.reasoning,
         channelId: input.channelId ?? null,
         sourceMessageId: input.sourceMessageId ?? null,
         sessionId: input.sessionId ?? null,
+        ...(input.viewContext ? { viewContext: input.viewContext } : {}),
       });
     }),
 
@@ -1722,7 +1741,7 @@ export const capabilitiesRouter = router({
       // `data.capabilityId` (the tool row id) or `data.verbId` alone —
       // `CapabilityNodeDef.capabilityId` is OPTIONAL (schema/automations.ts)
       // and the shipped first-party report automation emits four verb-only
-      // nodes (`ensure-report-automation.ts`). A capabilityId-only containment
+      // nodes (base.yaml's report automation). A capabilityId-only containment
       // reports ZERO dependents for the built-in `synap_core` tool — the exact
       // "nothing depends on this" lie this door exists to prevent. So the
       // tool's own verb catalog is ORed in alongside the id match.
@@ -1919,11 +1938,9 @@ export const capabilitiesRouter = router({
   checkHealth: protectedProcedure
     .input(z.object({ serviceId: z.string() }))
     .mutation(async ({ input }) => {
-      // Built-in default service: cannot be pinged (same process)
-      if (input.serviceId === "default") {
-        return { serviceId: "default", isHealthy: true, checkedAt: new Date() };
-      }
-
+      // No short-circuit for 'default': it used to answer healthy without
+      // pinging anything. A 'default' row is pinged like any other; with no
+      // row there is nothing to ping, and that is not healthy.
       const svc = await db.query.intelligenceServices.findFirst({
         where: eq(intelligenceServices.serviceId, input.serviceId),
         columns: { id: true, webhookUrl: true },
@@ -2017,12 +2034,13 @@ export const capabilitiesRouter = router({
         where: eq(intelligenceServices.status, "active"),
       });
 
-      const hasDefaultCapability =
-        DEFAULT_INTELLIGENCE_SERVICE.capabilities.includes(input.capability);
-      const hasDbCapability = dbServices.some((s) =>
+      // Only a registered, active service makes a capability available (the
+      // synthetic default service that answered yes for chat, analysis,
+      // commands, proposals and threads on any pod is gone).
+      const available = dbServices.some((s) =>
         (s.capabilities as string[]).includes(input.capability)
       );
 
-      return { available: hasDefaultCapability || hasDbCapability };
+      return { available };
     }),
 });

@@ -1,8 +1,9 @@
 /**
  * "Choose an agent" answered ⇒ the failed run is re-dispatched through the SAME
- * executor path on the SAME run row — once. The reactor matches only that
- * slot's answer.
+ * executor path on the SAME run row — once. Its question kind (the answer
+ * router's, R5c) recognizes only that slot's answer, never a refusal.
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -21,8 +22,15 @@ const h = vi.hoisted(() => ({
     close: () => Promise<void>;
   },
   calls: [] as Array<Record<string, unknown>>,
+  /** The next result write fails with a passing fault (a lost connection). */
+  faultOnRecord: false,
+  /** The next run-choice read fails with a passing fault. */
+  faultOnChoice: false,
 }));
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -62,6 +70,33 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   settleParentAutomationRunFromChild: async () => undefined,
 }));
+// The ONE result writer and the run-choice read, real, but each able to hit
+// a passing fault once: the database blinked.
+vi.mock("../../playbooks/run-playbook.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../playbooks/run-playbook.js")>();
+  return {
+    ...actual,
+    recordExecutorResult: async (
+      ...args: Parameters<typeof actual.recordExecutorResult>
+    ) => {
+      if (h.faultOnRecord) {
+        h.faultOnRecord = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return actual.recordExecutorResult(...args);
+    },
+    resolveRunChoice: async (
+      ...args: Parameters<typeof actual.resolveRunChoice>
+    ) => {
+      if (h.faultOnChoice) {
+        h.faultOnChoice = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return actual.resolveRunChoice(...args);
+    },
+  };
+});
 vi.mock("../../capabilities/execute-capability.js", () => ({
   executeCapability: async (input: Record<string, unknown>) => {
     h.calls.push(input);
@@ -98,7 +133,7 @@ import {
   proposals,
 } from "@synap/database";
 import {
-  agentChoiceRedispatchReactor,
+  chooseAgentQuestion,
   redispatchAfterAgentChoice,
   redispatchAfterAgentBound,
 } from "../redispatch-on-choice.js";
@@ -176,6 +211,13 @@ describe("re-dispatch after 'Choose an agent'", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type, created_by_user_id) values ($1, 'o@x', 'O', 'UTC', 'human', null, null), ($2, 'a@x', 'Cloud', 'UTC', 'agent', 'cloud', $1)`,
       [OWNER, AGENT]
@@ -209,6 +251,8 @@ describe("re-dispatch after 'Choose an agent'", () => {
   });
   beforeEach(() => {
     h.calls.length = 0;
+    h.faultOnRecord = false;
+    h.faultOnChoice = false;
   });
 
   it("re-dispatches the SAME run through the executor, with the chosen agent — once", async () => {
@@ -237,6 +281,56 @@ describe("re-dispatch after 'Choose an agent'", () => {
       status: "nothing_to_redispatch",
     });
     expect(h.calls).toHaveLength(1);
+  });
+
+  it("SAFE TWICE: a passing fault after the dispatch, and the answer router's retry, dispatch the run once", async () => {
+    // The answer router retries the WHOLE answer on a passing fault
+    // (`answer-router.ts`): the kind runs again on the same answer.
+    const { sessionId, runId } = await failedChooseRun();
+    const answered = {
+      sessionId,
+      expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
+      kind: "playbook_param",
+      value: null,
+      answeredBy: OWNER,
+      answeredAt: "2026-12-18T09:00:00.000Z",
+    };
+    h.faultOnRecord = true;
+    await expect(chooseAgentQuestion.answer!(answered)).rejects.toThrow(
+      "Connection terminated unexpectedly"
+    );
+    expect(h.calls).toHaveLength(1);
+    // The retry: the run was taken back (`failed → queued`), so there is
+    // nothing to take and nothing is dispatched again.
+    expect(await chooseAgentQuestion.answer!(answered)).toBe(false);
+    expect(h.calls).toHaveLength(1);
+    expect((await run(runId)).status).toBe("queued");
+  });
+
+  it("SAFE TWICE: a passing fault in the dispatch's reads leaves the run failed; the answer router's retry takes it back and dispatches it once", async () => {
+    // Every read the dispatch needs comes BEFORE the take-back
+    // (`planRedispatch`): a fault there moves nothing, so the retry still
+    // finds the run `failed` and dispatches it. Read after the take-back, the
+    // run would sit `queued`, never dispatched, and the retry find nothing.
+    const { sessionId, runId } = await failedChooseRun();
+    const answered = {
+      sessionId,
+      expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
+      kind: "playbook_param",
+      value: null,
+      answeredBy: OWNER,
+      answeredAt: "2026-12-18T09:00:00.000Z",
+    };
+    h.faultOnChoice = true;
+    await expect(chooseAgentQuestion.answer!(answered)).rejects.toThrow(
+      "Connection terminated unexpectedly"
+    );
+    expect(h.calls).toHaveLength(0);
+    expect((await run(runId)).status).toBe("failed");
+    // The retry: taken back and dispatched, once.
+    expect(await chooseAgentQuestion.answer!(answered)).toBe(true);
+    expect(h.calls).toHaveLength(1);
+    expect((await run(runId)).status).toBe("running");
   });
 
   it("BINDING an agent re-dispatches every session of its owner still owed 'Choose an agent' — the slot retired, the same run, once", async () => {
@@ -302,36 +396,22 @@ describe("re-dispatch after 'Choose an agent'", () => {
     await q(`update focus_sessions set expected_outputs = '[]'::jsonb`);
   });
 
-  it("the reactor matches ONLY the 'Choose an agent' param slot's answer", () => {
-    const base = {
-      subjectType: "focus_session",
-      action: "slot_answered",
-      subjectId: "s",
-    };
-    expect(
-      agentChoiceRedispatchReactor.match!({
-        ...base,
-        data: {
-          kind: "playbook_param",
-          expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
-        },
-      } as never)
-    ).toBe(true);
-    expect(
-      agentChoiceRedispatchReactor.match!({
-        ...base,
-        data: { kind: "playbook_param", expectedLabel: "Answer: Repo" },
-      } as never)
-    ).toBe(false);
-    expect(
-      agentChoiceRedispatchReactor.match!({
-        ...base,
-        action: "updated",
-        data: {
-          kind: "playbook_param",
-          expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
-        },
-      } as never)
-    ).toBe(false);
+  it("the 'Choose an agent' question kind recognizes ONLY that param slot's answer, never a refusal", () => {
+    const answered = (over: Record<string, unknown> = {}) =>
+      ({
+        sessionId: "s",
+        expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
+        kind: "playbook_param",
+        value: null,
+        answeredBy: "u",
+        ...over,
+      }) as never;
+    const recognizes = chooseAgentQuestion.recognizes!;
+    expect(recognizes(answered())).toBe(true);
+    expect(recognizes(answered({ value: { type: "chip" } }))).toBe(true);
+    expect(recognizes(answered({ expectedLabel: "Answer: Repo" }))).toBe(false);
+    expect(recognizes(answered({ kind: "decision" }))).toBe(false);
+    // A refusal names no agent: re-dispatching would fail and ask again.
+    expect(recognizes(answered({ value: { type: "declined" } }))).toBe(false);
   });
 });

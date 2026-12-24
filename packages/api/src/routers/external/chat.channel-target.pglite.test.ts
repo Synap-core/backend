@@ -11,6 +11,10 @@
  *
  * Real: the routes, `resolveChatTarget`, the grant-aware
  * `channelVisibilityWhere`, workspace membership.
+ * `newChannelId` (an app's new conversation): made as the caller's thread in
+ * the turn's workspace, continued on a later turn, refused (404) when the id
+ * names a channel that is not the caller's own thread there.
+ *
  * Stubbed: the API-key middleware (sets the caller from a header);
  * `beginExternalDurableTurn` (fails, so an ACCEPTED channel stops at a known
  * 500 "Failed to start chat turn" instead of calling the Intelligence Service).
@@ -161,5 +165,61 @@ describe("external chat: GET /channels lists only what the stream accepts", () =
     };
     expect(await list(BOB)).not.toContain(ALICE_SUB_THREAD);
     expect(await list(ALICE)).toContain(ALICE_SUB_THREAD);
+  });
+});
+
+describe("external chat: newChannelId starts ONE conversation per chat", () => {
+  const thread = async (id: string) =>
+    (
+      await q<{
+        user_id: string;
+        workspace_id: string | null;
+        channel_type: string;
+        status: string;
+        title: string | null;
+      }>(
+        `select user_id, workspace_id, channel_type, status, title from channels where id = $1`,
+        [id]
+      )
+    ).rows;
+
+  it("makes the caller's thread in the turn's workspace, titled from the message", async () => {
+    const id = randomUUID();
+    const res = await stream(BOB, {
+      newChannelId: id,
+      query: "Plan the launch\nsecond line",
+    });
+    // Past the channel: the stubbed durable-turn step answers.
+    expect(res.status).toBe(500);
+    expect(await thread(id)).toEqual([
+      {
+        user_id: BOB,
+        workspace_id: WS,
+        channel_type: "thread",
+        status: "active",
+        title: "Plan the launch",
+      },
+    ]);
+  });
+
+  it("continues the caller's own thread on a later turn, never a second row", async () => {
+    const id = randomUUID();
+    await stream(BOB, { newChannelId: id });
+    const again = await stream(BOB, { newChannelId: id });
+    expect(again.status).toBe(500);
+    expect(await thread(id)).toHaveLength(1);
+  });
+
+  it("refuses another person's thread by that id (404), and does not touch it", async () => {
+    const id = randomUUID();
+    await stream(ALICE, { newChannelId: id });
+    const res = await stream(BOB, { newChannelId: id });
+    expect(res.status).toBe(404);
+    expect((await thread(id))[0]!.user_id).toBe(ALICE);
+  });
+
+  it("refuses an id that is the caller's channel of another kind (their personal thread)", async () => {
+    const res = await stream(BOB, { newChannelId: BOB_PERSONAL });
+    expect(res.status).toBe(404);
   });
 });

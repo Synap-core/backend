@@ -72,7 +72,13 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
+  return {
+    ...actual,
+    emitSideEffects: async () => undefined,
+    // A run's end is OWED for real (the outbox row is read below); its
+    // delivery after commit is the fan-out, not what this file measures.
+    dispatchOwed: async () => 0,
+  };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),
@@ -86,25 +92,29 @@ vi.mock("../../../utils/domain-event-bridge.js", () => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { templateRunHash } from "@synap-core/types/agent-template";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  db,
   focusSessions,
   users,
   messages,
   proposals,
+  runWithCallingKey,
   runWithClientKey,
   runWithReportedModel,
+  runWithRunReport,
 } from "@synap/database";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { sessionHandlers } from "../../../routers/mcp/handlers/session.js";
 import { startSessionChangedListener } from "../../../utils/session-changed-listener.js";
 import {
+  bumpRunningRunners,
   foldRunnerState,
   loadSessionRunners,
   reportRunnerState,
   resetRunnerReportDebounce,
-  resetWritingRunnerStamps,
   RUNNER_REPORT_DEBOUNCE_MS,
   stampSessionRunner,
   stampWritingRunner,
@@ -115,6 +125,7 @@ const TEAMMATE = "33333333-3333-4333-8333-333333333333";
 const AGENT = "22222222-2222-4222-8222-222222222222";
 const MACHINE = "44444444-4444-4444-8444-444444444444";
 const KEY_ID = "55555555-5555-4555-8555-555555555555";
+const TEAMMATE_KEY = "66666666-6666-4666-8666-666666666666";
 const CC_ID = "0f1e2d3c-4b5a-4968-8776-655443322110";
 const CLIENT_KEY = `key:${KEY_ID}|conv:claude-code:${CC_ID}`;
 const CWD = "/Users/someone/code/project";
@@ -286,6 +297,16 @@ beforeAll(async () => {
   await h.client!.exec(migration("0373_session_runners_process.sql"));
   await h.client!.exec(migration("0384_session_runners_state.sql"));
   await h.client!.exec(migration("0389_session_runners_model.sql"));
+  await h.client!.exec(migration("0497_session_runners_run_end.sql"));
+  await h.client!.exec(migration("0510_session_runners_fence.sql"));
+  await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
+  await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
+  await h.client!.exec(migration("0557_session_runners_reason_code.sql"));
+  await h.client!.exec(migration("0572_session_blocks.sql"));
+  // The event outbox as shipped (its dedupe index): a run's end owes its
+  // fact there, keyed on the run.
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(migration("0502_event_outbox.sql"));
   await q(
     `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id) values
       ($1, 'o@example.test', 'Owner', 'UTC', 'human', null, null),
@@ -854,7 +875,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
     );
 
   it("a write from a NAMED process stamps one runner row on the session it was filed on, read back live", async () => {
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const { sessionId } = await seed();
     expect(await write(sessionId, { proc: PROC })).toBe(true);
     expect(await loadSessionRunners(sessionId)).toEqual([
@@ -870,7 +891,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
   });
 
   it("a lane: one process writing to two sessions holds a row on EACH", async () => {
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const lead = await seed();
     const lane = await seed();
     expect(await write(lead.sessionId, { proc: PROC })).toBe(true);
@@ -883,7 +904,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
   });
 
   it("stamps nothing without a process, nor on another person's session, nor twice in a minute", async () => {
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const { sessionId } = await seed();
     // No `X-Synap-Process`: the row could not be told from the wait's '' row.
     expect(await write(sessionId)).toBe(false);
@@ -893,7 +914,7 @@ describe("who works it now: a write stamps its process (sessions cockpit C3)", (
     );
     expect(await loadSessionRunners(sessionId)).toEqual([]);
     // Once a minute per (session, conversation, process), in this process.
-    resetWritingRunnerStamps();
+    resetRunnerReportDebounce();
     const t0 = Date.now();
     expect(await write(sessionId, { proc: PROC, nowMs: t0 })).toBe(true);
     await q(
@@ -970,6 +991,18 @@ describe("runner state (0384)", () => {
     const seen = (await row(sessionId))!.seen;
     expect(await as(() => reportRunnerState(), "busy")).toBe(2);
     expect((await row(sessionId))!.seen).toBe(seen);
+  });
+
+  it("a report that is not an end never moves a row that said ended (THE runner rule: an ended runner is not live)", async () => {
+    const { sessionId } = await seed();
+    await stamp(sessionId, "busy");
+    expect(await as(() => reportRunnerState(), "ended")).toBe(1);
+    // Inside the live window, a later call of the same process says idle:
+    // the row stays ended (the heartbeat refuses ended rows too); only a
+    // wait opened after the end revives it (`stampSessionRunner`).
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await as(() => reportRunnerState(), "idle")).toBe(0);
+    expect((await row(sessionId))!.state).toBe("ended");
   });
 
   it("an older report never overwrites a newer one (a long wait re-stamps the state it opened with)", async () => {
@@ -1187,5 +1220,962 @@ describe("runner model and provider (0389)", () => {
       await stamp(sessionId, "x".repeat(500), "https://api.z.ai/api/anthropic")
     ).toBe(true);
     expect(await row(sessionId)).toEqual({ model: null, provider: "other" });
+  });
+});
+
+describe("a worker's run on its runner row (0497)", () => {
+  const RUN = "worker-host:901:1761700000000";
+  beforeEach(async () => {
+    await q(`delete from session_runners where client_key = $1`, [CLIENT_KEY]);
+    resetRunnerReportDebounce();
+  });
+  /** One call of a worker's run: its MCP config's headers, plus `extra`. */
+  const call = <T>(
+    fn: () => Promise<T>,
+    p: {
+      state: string;
+      headers?: Record<string, string>;
+      proc?: string;
+    }
+  ) =>
+    runWithCallingKey(KEY_ID, () =>
+      runWithClientKey(
+        CLIENT_KEY,
+        () => runWithRunReport((name) => p.headers?.[name], fn),
+        CWD,
+        p.proc ?? RUN,
+        p.state
+      )
+    );
+  const report = (personId: string) => () =>
+    reportRunnerState({ personId, agentUserId: AGENT });
+  const ledger = async (sessionId: string) =>
+    (
+      await q<{
+        state: string | null;
+        exit_code: string | null;
+        verdict: string | null;
+        launched_by: string | null;
+        agent_user_id: string | null;
+        seen_s: number;
+      }>(
+        `select state, exit_code, verdict, launched_by, agent_user_id,
+           extract(epoch from now() - last_seen_at)::int as seen_s
+         from session_runners where session_id = $1 and process_key = $2`,
+        [sessionId, RUN]
+      )
+    ).rows[0];
+
+  it("a run that only reads and posts gets its row from the session it names", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-runner": "synap-worker/1.4.0",
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "busy",
+      launched_by: "worker",
+      agent_user_id: AGENT,
+      exit_code: null,
+      verdict: null,
+    });
+    const [r] = await loadSessionRunners(sessionId);
+    expect(r).toMatchObject({ processId: RUN, live: true, state: "busy" });
+  });
+
+  it("another person's session is refused: no row", async () => {
+    const { sessionId } = await seed();
+    await call(report(TEAMMATE), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    expect(await ledger(sessionId)).toBeUndefined();
+  });
+
+  it("a quiet run past the live window still records its end, with the exit code and the verdict", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    // Quiet for ten minutes: the row left the 150 s window.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '10 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    // Reports are ordered by the millisecond they were heard.
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "SIGTERM",
+        "x-synap-run-verdict": "failed",
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      exit_code: "SIGTERM",
+      verdict: "failed",
+    });
+    const [r] = await loadSessionRunners(sessionId);
+    expect(r).toMatchObject({ state: "ended", live: false });
+  });
+
+  it("the end's reason (0537) is stored with its verdict and served as verdictReason, on the row the run made and on one it never named", async () => {
+    const why =
+      "un environnement inscriptible est nécessaire pour créer le pack Musique.";
+    const reasonOf = async (sessionId: string) =>
+      (
+        await q<{ verdict_reason: string | null }>(
+          `select verdict_reason from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0]?.verdict_reason;
+    // A run that died before its first call: its end report creates the row.
+    const first = await seed();
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": first.sessionId,
+        "x-synap-runner": "synap-worker/1.13.3",
+        "x-synap-run-exit": "0",
+        "x-synap-run-verdict": "blocked",
+        "x-synap-run-reason": encodeURIComponent(why),
+      },
+    });
+    expect(await reasonOf(first.sessionId)).toBe(why);
+    const [served] = await loadSessionRunners(first.sessionId);
+    expect(served).toMatchObject({
+      state: "ended",
+      verdict: "blocked",
+      verdictReason: why,
+    });
+
+    // A row the run made while busy: the end moves it, with the reason.
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    expect(await reasonOf(sessionId)).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "0",
+        "x-synap-run-verdict": "blocked",
+        "x-synap-run-reason": encodeURIComponent(why),
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      verdict: "blocked",
+    });
+    expect(await reasonOf(sessionId)).toBe(why);
+    expect((await loadSessionRunners(sessionId))[0]).toMatchObject({
+      verdictReason: why,
+    });
+  });
+
+  it("an end whose reason starts with a HELD cannot-run code stores that code (0557); a transient or no code stores none", async () => {
+    const codeOf = async (sessionId: string) =>
+      (
+        await q<{ reason_code: string | null }>(
+          `select reason_code from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0]?.reason_code;
+    const end = (sessionId: string, reason: string) =>
+      call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-runner": "synap-worker/1.20.0",
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "blocked",
+          "x-synap-run-reason": encodeURIComponent(reason),
+        },
+      });
+    // A run that died before its first call: its end report creates the row.
+    const held = await seed();
+    await end(
+      held.sessionId,
+      "GITHUB_PUSH_NOT_GRANTED: The person has not allowed agents to push."
+    );
+    expect(await codeOf(held.sessionId)).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect((await loadSessionRunners(held.sessionId))[0]).toMatchObject({
+      verdict: "blocked",
+      reasonCode: "GITHUB_PUSH_NOT_GRANTED",
+    });
+    // A row the run made while busy: the end moves it, the cpCode decides.
+    const viaCp = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": viaCp.sessionId },
+    });
+    expect(await codeOf(viaCp.sessionId)).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await end(
+      viaCp.sessionId,
+      "GITHUB_MINT_REFUSED, GITHUB_MINT_DISABLED: minting is off"
+    );
+    expect(await codeOf(viaCp.sessionId)).toBe("GITHUB_MINT_DISABLED");
+    // A transient code is never stored as blocking; neither are plain words.
+    const transient = await seed();
+    await end(transient.sessionId, "GITHUB_MINT_FAILED: the CP did not answer");
+    expect(await codeOf(transient.sessionId)).toBeNull();
+    expect((await loadSessionRunners(transient.sessionId))[0]).toMatchObject({
+      verdictReason: "GITHUB_MINT_FAILED: the CP did not answer",
+      reasonCode: null,
+    });
+    const words = await seed();
+    await end(words.sessionId, "a writable sandbox is needed");
+    expect(await codeOf(words.sessionId)).toBeNull();
+  });
+
+  it("a reason never stands without its verdict: alone it is not stored, and a new verdict brings its own", async () => {
+    const { sessionId } = await seed();
+    const reasonOf = async () =>
+      (
+        await q<{ verdict: string | null; verdict_reason: string | null }>(
+          `select verdict, verdict_reason from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0];
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-reason": encodeURIComponent("no verdict said"),
+      },
+    });
+    expect(await reasonOf()).toEqual({ verdict: null, verdict_reason: null });
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "failed",
+        "x-synap-run-reason": encodeURIComponent("the tests failed"),
+      },
+    });
+    expect(await reasonOf()).toEqual({
+      verdict: "failed",
+      verdict_reason: "the tests failed",
+    });
+    // The same end said again with another verdict and no reason: the old
+    // reason does not ride on the new verdict.
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "blocked",
+      },
+    });
+    expect(await reasonOf()).toEqual({
+      verdict: "blocked",
+      verdict_reason: null,
+    });
+  });
+
+  it("an end on a row it never named (an older worker): recorded past the window too", async () => {
+    const { sessionId } = await seed();
+    await call(() => stampSessionRunner({ sessionId, ownerId: OWNER }), {
+      state: "busy",
+    });
+    await q(
+      `update session_runners set last_seen_at = now() - interval '10 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: { "x-synap-run-exit": "0", "x-synap-run-verdict": "done" },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      exit_code: "0",
+      verdict: "done",
+    });
+  });
+
+  it("a run that died before its first call: its end report creates its row, with how it ended and who launched it", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-runner": "synap-worker/1.4.0",
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "failed",
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      exit_code: "1",
+      verdict: "failed",
+      launched_by: "worker",
+      agent_user_id: AGENT,
+    });
+  });
+
+  it("…and one that never got a conversation id: its row is keyed on the key and the process", async () => {
+    const { sessionId } = await seed();
+    // No X-Synap-Conversation: the door's client key names no conversation.
+    await runWithCallingKey(KEY_ID, () =>
+      runWithClientKey(
+        `key:${KEY_ID}|call:${randomUUID()}`,
+        () =>
+          runWithRunReport(
+            (name) =>
+              ({
+                "x-synap-session": sessionId,
+                "x-synap-runner": "synap-worker/1.4.0",
+                "x-synap-run-exit": "SIGKILL",
+                "x-synap-run-verdict": "failed",
+              })[name],
+            report(OWNER)
+          ),
+        undefined,
+        RUN,
+        "ended"
+      )
+    );
+    const rows = await q<{
+      client_key: string;
+      harness: string;
+      conversation_id: string;
+      state: string | null;
+      exit_code: string | null;
+      verdict: string | null;
+      launched_by: string | null;
+    }>(
+      `select client_key, harness, conversation_id, state, exit_code, verdict, launched_by
+       from session_runners where session_id = $1 and process_key = $2`,
+      [sessionId, RUN]
+    );
+    expect(rows.rows).toEqual([
+      {
+        client_key: `key:${KEY_ID}`,
+        harness: "",
+        conversation_id: "",
+        state: "ended",
+        exit_code: "SIGKILL",
+        verdict: "failed",
+        launched_by: "worker",
+      },
+    ]);
+    const [r] = await loadSessionRunners(sessionId);
+    expect(r).toMatchObject({
+      state: "ended",
+      live: false,
+      conversation: null,
+    });
+  });
+
+  it("an end from an older worker that names its launcher fills launched_by on the row it never named", async () => {
+    const { sessionId } = await seed();
+    await call(() => stampSessionRunner({ sessionId, ownerId: OWNER }), {
+      state: "busy",
+    });
+    expect((await ledger(sessionId))!.launched_by).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: { "x-synap-runner": "synap-waker/0.3.0" },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      launched_by: "waker",
+    });
+  });
+
+  it("one transient failure forgets only its own key: every other write throttle stands", async () => {
+    const { sessionId } = await seed();
+    let ownerReads = 0;
+    const counted = {
+      select: (...a: Parameters<typeof db.select>) => {
+        ownerReads++;
+        return db.select(...a);
+      },
+    } as unknown as typeof db;
+    const writeStamp = () =>
+      call(
+        () =>
+          stampWritingRunner({
+            sessionId,
+            ownerId: OWNER,
+            agentUserId: AGENT,
+            database: counted,
+          }),
+        { state: "busy" }
+      );
+    await writeStamp();
+    expect(ownerReads).toBe(1);
+    // Another write of the same process fails once (a reset connection).
+    const broken = {
+      update: () => {
+        throw new Error("connection reset");
+      },
+    } as unknown as typeof db;
+    expect(
+      await call(() => reportRunnerState({ database: broken }), {
+        state: "idle",
+      })
+    ).toBe(0);
+    // The write stamp's minute still holds: no second owner read.
+    await writeStamp();
+    expect(ownerReads).toBe(1);
+    // The failed report itself was not debounced: the next one is written.
+    expect(await call(() => reportRunnerState(), { state: "idle" })).toBe(1);
+  });
+
+  it("the poll's heartbeat keeps the calling key's live runs live, never an ended one", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    // The poll: no conversation of its own, only the live runs it holds.
+    await runWithCallingKey(KEY_ID, () =>
+      runWithRunReport(
+        (name) => (name === "x-synap-running" ? `${RUN},junk` : undefined),
+        () => reportRunnerState()
+      )
+    );
+    expect((await ledger(sessionId))!.seen_s).toBeLessThan(5);
+    // Another key cannot keep it live.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    resetRunnerReportDebounce();
+    expect(
+      await runWithCallingKey(TEAMMATE_KEY, () =>
+        bumpRunningRunners({ running: [RUN] })
+      )
+    ).toBe(0);
+    // An ended run is not revived by a stale poll (neither the debounce nor
+    // the minute's throttle is what stops it).
+    await q(
+      `update session_runners set state = 'ended', last_seen_at = now() - interval '2 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    resetRunnerReportDebounce();
+    expect(
+      await runWithCallingKey(KEY_ID, () =>
+        bumpRunningRunners({ running: [RUN] })
+      )
+    ).toBe(0);
+  });
+
+  describe("a run that ends done proves its agent's template (decision 99fec634)", () => {
+    const WAKE = { argv: ["claude", "-p"], promptVia: "arg" };
+    const triedOf = async () =>
+      (
+        await q<{ tried_hash: string | null; tried_at: string | null }>(
+          `select tried_hash, tried_at from agent_templates where slug = 'claude-code'`
+        )
+      ).rows[0]!;
+    const end = async (verdict: string) => {
+      const { sessionId } = await seed();
+      await call(report(OWNER), {
+        state: "busy",
+        headers: { "x-synap-session": sessionId },
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      await call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": verdict === "done" ? "0" : "1",
+          "x-synap-run-verdict": verdict,
+        },
+      });
+    };
+    beforeEach(async () => {
+      await q(`delete from agent_templates`);
+      await q(
+        `insert into agent_templates (slug, name, harness, aliases, wake, run, tried_hash, tried_at)
+         values ('claude-code', 'Claude Code', 'claude-code', '[]'::jsonb, $1::jsonb, null, null, null)`,
+        [JSON.stringify(WAKE)]
+      );
+      await q(
+        `update users set agent_template_slug = 'claude-code' where id = $1`,
+        [AGENT]
+      );
+    });
+
+    it("done stamps the hash of the current wake and run, and when", async () => {
+      await end("done");
+      const t = await triedOf();
+      expect(t.tried_hash).toBe(
+        await templateRunHash({ wake: WAKE as never, run: null })
+      );
+      expect(t.tried_at).not.toBeNull();
+    });
+
+    it("failed and blocked stamp nothing", async () => {
+      await end("failed");
+      await end("blocked");
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("a later done with the same hash is a no-op: the first success keeps its time", async () => {
+      await end("done");
+      const first = await triedOf();
+      await new Promise((r) => setTimeout(r, 20));
+      await end("done");
+      expect(await triedOf()).toEqual(first);
+    });
+
+    it("done said about another person's session stamps nothing", async () => {
+      const { sessionId } = await seed();
+      await call(report(TEAMMATE), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "done",
+        },
+      });
+      expect(await ledger(sessionId)).toBeUndefined();
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("done with no session of its own (an interactive request) stamps nothing", async () => {
+      await call(report(OWNER), {
+        state: "ended",
+        headers: { "x-synap-run-exit": "0", "x-synap-run-verdict": "done" },
+      });
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("an agent that is not on the session's roster stamps nothing", async () => {
+      const { sessionId } = await seed();
+      await q(`update focus_sessions set agent_ids = '{}' where id = $1`, [
+        sessionId,
+      ]);
+      await call(report(OWNER), {
+        state: "busy",
+        headers: { "x-synap-session": sessionId },
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      await call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "done",
+        },
+      });
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("a template edited while the run was going is not tried by it", async () => {
+      const { sessionId } = await seed();
+      await call(report(OWNER), {
+        state: "busy",
+        headers: { "x-synap-session": sessionId },
+      });
+      // The wake changes mid-run: the run proved the old one, not this one.
+      await new Promise((r) => setTimeout(r, 20));
+      await q(
+        `update agent_templates set wake = $1::jsonb, updated_at = now() where slug = 'claude-code'`,
+        [JSON.stringify({ ...WAKE, argv: ["claude", "-p", "--new"] })]
+      );
+      await call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "done",
+        },
+      });
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("a run of an agent with no template stamps nothing", async () => {
+      await q(
+        `update users set agent_template_slug = null, agent_type = 'custom-bot' where id = $1`,
+        [AGENT]
+      );
+      try {
+        await end("done");
+        expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+      } finally {
+        await q(`update users set agent_type = 'claude-code' where id = $1`, [
+          AGENT,
+        ]);
+      }
+    });
+  });
+});
+
+describe("a run's end is an owed fact (focus_session.run_ended)", () => {
+  const RUN = "worker-host:902:1761700000000";
+  const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  beforeEach(() => resetRunnerReportDebounce());
+
+  /** One call of a run's report: `proc` null = a client that names no process. */
+  const run = <T>(
+    fn: () => Promise<T>,
+    p: { state: string; headers: Record<string, string>; proc?: string | null }
+  ) =>
+    runWithCallingKey(KEY_ID, () =>
+      runWithClientKey(
+        CLIENT_KEY,
+        () => runWithRunReport((name) => p.headers[name], fn),
+        CWD,
+        p.proc === undefined ? RUN : (p.proc ?? undefined),
+        p.state
+      )
+    );
+  const report = (personId: string) => () =>
+    reportRunnerState({ personId, agentUserId: AGENT });
+  const facts = async (sessionId: string) =>
+    (
+      await q<{
+        type: string;
+        user_id: string;
+        payload: { delivery: string; data: Record<string, unknown> };
+      }>(
+        `select type, user_id, payload from event_outbox where subject_key = $1 and type = 'focus_session.run_ended.completed'`,
+        [`focus_session:${sessionId}`]
+      )
+    ).rows;
+  const endHeaders = (sessionId: string, verdict = "blocked") => ({
+    "x-synap-session": sessionId,
+    "x-synap-runner": "synap-worker/1.13.3",
+    "x-synap-run-exit": "0",
+    "x-synap-run-verdict": verdict,
+    "x-synap-run-reason": encodeURIComponent(
+      `needs the GitHub token ${TOKEN} to push`
+    ),
+  });
+
+  it("an end that says how it ended owes ONE fact: its verdict, exit, launcher and a redacted reason, never a key or a process", async () => {
+    const { sessionId } = await seed();
+    await run(report(OWNER), {
+      state: "ended",
+      headers: endHeaders(sessionId),
+    });
+
+    const owed = await facts(sessionId);
+    expect(owed).toHaveLength(1);
+    expect(owed[0]!.user_id).toBe(OWNER);
+    expect(owed[0]!.payload.delivery).toBe("full");
+    const data = owed[0]!.payload.data;
+    expect(Object.keys(data).sort()).toEqual([
+      "agentUserId",
+      "endedAt",
+      "exitCode",
+      "launchedBy",
+      "personAskOpen",
+      "reason",
+      "sessionId",
+      "verdict",
+    ]);
+    expect(data).toMatchObject({
+      sessionId,
+      agentUserId: AGENT,
+      verdict: "blocked",
+      exitCode: "0",
+      launchedBy: "worker",
+      // `seed()` owes the person its "Stripe account" slot: an open ask.
+      personAskOpen: true,
+    });
+    // The run's words, redacted: the token never reaches a reaction.
+    expect(String(data.reason)).toContain("to push");
+    const serialized = JSON.stringify(owed[0]!.payload);
+    expect(serialized).not.toContain(TOKEN);
+    expect(serialized).not.toContain(KEY_ID);
+    expect(serialized).not.toContain(RUN);
+    expect(serialized).not.toContain(CC_ID);
+
+    // The same end said again owes nothing new.
+    await run(report(OWNER), {
+      state: "ended",
+      headers: endHeaders(sessionId),
+    });
+    expect(await facts(sessionId)).toHaveLength(1);
+
+    // A session whose ask the person already did: none open.
+    const done = await seed();
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,status}', '"done"') where id = $1`,
+      [done.sessionId]
+    );
+    await run(report(OWNER), {
+      state: "ended",
+      headers: endHeaders(done.sessionId),
+    });
+    expect((await facts(done.sessionId))[0]!.payload.data).toMatchObject({
+      personAskOpen: false,
+    });
+  });
+
+  it("an end that says nothing of how it ended, or on another person's session, owes no fact", async () => {
+    const { sessionId } = await seed();
+    await run(report(OWNER), {
+      state: "ended",
+      headers: { "x-synap-session": sessionId },
+    });
+    await run(report(TEAMMATE), {
+      state: "ended",
+      headers: endHeaders(sessionId),
+    });
+    expect(await facts(sessionId)).toEqual([]);
+  });
+
+  it("a run that NAMES its process: its stamp leaves the end to the transaction, so a failed owe leaves the run unended and no fact", async () => {
+    // A run that died before its first call: its end report makes its row
+    // (the stamp) and ends it (the transaction).
+    const { sessionId } = await seed();
+    const row = async () =>
+      (
+        await q<{
+          state: string | null;
+          verdict: string | null;
+          exit_code: string | null;
+          launched_by: string | null;
+        }>(
+          `select state, verdict, exit_code, launched_by from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0];
+
+    await h.client!.exec(`ALTER TABLE event_outbox RENAME TO event_outbox_off`);
+    try {
+      await run(report(OWNER), {
+        state: "ended",
+        headers: endHeaders(sessionId),
+      });
+    } finally {
+      await h.client!.exec(
+        `ALTER TABLE event_outbox_off RENAME TO event_outbox`
+      );
+    }
+    // The stamp made the row, who launched it included, and wrote no end.
+    expect(await row()).toMatchObject({
+      verdict: null,
+      exit_code: null,
+      launched_by: "worker",
+    });
+    expect((await row())!.state).not.toBe("ended");
+    expect(await facts(sessionId)).toEqual([]);
+
+    // The outbox back: the same end ends the row AND owes its fact.
+    resetRunnerReportDebounce();
+    await new Promise((r) => setTimeout(r, 5));
+    await run(report(OWNER), {
+      state: "ended",
+      headers: endHeaders(sessionId),
+    });
+    expect(await row()).toMatchObject({
+      state: "ended",
+      verdict: "blocked",
+      exit_code: "0",
+    });
+    expect(await facts(sessionId)).toHaveLength(1);
+  });
+
+  it("the end write and its fact commit together: an owe that fails leaves the row unended and no fact", async () => {
+    const { sessionId } = await seed();
+    // A client that names no process: the end write is the transaction's
+    // only writer (no stamp before it), so its rollback is visible.
+    await runWithCallingKey(KEY_ID, () =>
+      runWithClientKey(
+        CLIENT_KEY,
+        () => stampSessionRunner({ sessionId, ownerId: OWNER }),
+        CWD
+      )
+    );
+    const row = async () =>
+      (
+        await q<{ state: string | null; verdict: string | null }>(
+          `select state, verdict from session_runners where session_id = $1 and client_key = $2 and process_key = ''`,
+          [sessionId, CLIENT_KEY]
+        )
+      ).rows[0];
+    expect(await row()).toMatchObject({ verdict: null });
+
+    await h.client!.exec(`ALTER TABLE event_outbox RENAME TO event_outbox_off`);
+    try {
+      await new Promise((r) => setTimeout(r, 5));
+      await run(report(OWNER), {
+        state: "ended",
+        proc: null,
+        headers: endHeaders(sessionId),
+      });
+    } finally {
+      await h.client!.exec(
+        `ALTER TABLE event_outbox_off RENAME TO event_outbox`
+      );
+    }
+    expect(await row()).toMatchObject({ verdict: null });
+    expect((await row())!.state).not.toBe("ended");
+    expect(await facts(sessionId)).toEqual([]);
+
+    // The outbox back: the same end writes the row AND owes its fact.
+    resetRunnerReportDebounce();
+    await new Promise((r) => setTimeout(r, 5));
+    await run(report(OWNER), {
+      state: "ended",
+      proc: null,
+      headers: endHeaders(sessionId),
+    });
+    expect(await row()).toMatchObject({ state: "ended", verdict: "blocked" });
+    expect(await facts(sessionId)).toHaveLength(1);
+  });
+});
+
+// Pollers-vs-push plan b14ac588 Q3 (decision D1): `will_wake` ONLY when a
+// push is certain to deliver THIS wait's result (this conversation's
+// synap-bridge feed, bound to the session, waking kinds it hears): the wait
+// reads once and returns at once. Every other caller is REALLY held until its
+// timeout (the long-poll), asserted on the clock.
+describe("will_wake: the wait is not held when a push will deliver its result", () => {
+  const feed = (sessionId: string, timeoutSeconds: number) =>
+    runWithClientKey(CLIENT_KEY, () =>
+      sessionHandlers.synap_wait_for_answer!({
+        toolName: "synap_wait_for_answer",
+        args: {
+          scope: "conversation",
+          sessionId,
+          events: ["all"],
+          stamp: false,
+          timeoutSeconds,
+        },
+        userId: OWNER,
+        apiKeyScopes: ["mcp.read"],
+        agentUserId: AGENT,
+      } as never)
+    );
+  /** A session THIS conversation started, with the bridge's feed held on it. */
+  async function bridged(opts: { answer?: boolean } = {}) {
+    const s = await seed(opts);
+    await q(
+      `update focus_sessions set metadata = jsonb_build_object('clientKey', $2::text) where id = $1`,
+      [s.sessionId, CLIENT_KEY]
+    );
+    const held = feed(s.sessionId, 4);
+    // The feed's first read has run (it marks the feed held).
+    await new Promise((r) => setTimeout(r, 400));
+    return { ...s, held };
+  }
+  const agentWait = (
+    args: Record<string, unknown>,
+    clientKey = CLIENT_KEY,
+    agentUserId = AGENT
+  ) => runWithClientKey(clientKey, () => mcpWait(args, agentUserId));
+  /** The wait and how long it was held, in ms. */
+  const timed = async (call: Promise<Json>) => {
+    const started = Date.now();
+    const res = await call;
+    return { res, ms: Date.now() - started };
+  };
+  /** Held until its 1 s timeout: a long-poll, never an early return. */
+  const expectHeld = ({ res, ms }: { res: Json; ms: number }) => {
+    expect(res.status).toBe("timeout");
+    expect(ms).toBeGreaterThanOrEqual(900);
+  };
+
+  it("bridge: answers will_wake at once, never held, telling the agent to end its turn", async () => {
+    const { sessionId, held } = await bridged();
+    const answers = await timed(agentWait({ sessionId, timeoutSeconds: 30 }));
+    expect(answers.res.status).toBe("will_wake");
+    expect(answers.res.channel).toBe("bridge");
+    expect(answers.ms).toBeLessThan(2_000);
+    expect(answers.res.nextSince).toBeDefined();
+    expect(String(answers.res.next)).toMatch(/END YOUR TURN/);
+    const changes = await timed(
+      agentWait({
+        sessionId,
+        events: ["answer", "owner_message"],
+        timeoutSeconds: 30,
+      })
+    );
+    expect(changes.res.status).toBe("will_wake");
+    expect(changes.ms).toBeLessThan(2_000);
+    await held;
+  });
+
+  it("an answer already there is returned, never hidden behind will_wake", async () => {
+    const { sessionId, held } = await bridged({ answer: true });
+    const res = await agentWait({ sessionId, timeoutSeconds: 30 });
+    expect(res.status).toBe("answered");
+    expect(res.answers).toHaveLength(1);
+    expect(await pickedUpAt(sessionId)).toBeTruthy();
+    await held;
+  });
+
+  it("a kind the bridge renders no prompt for (stage_moved, all): REALLY held", async () => {
+    const { sessionId, held } = await bridged();
+    expectHeld(
+      await timed(
+        agentWait({ sessionId, events: ["stage_moved"], timeoutSeconds: 1 })
+      )
+    );
+    expectHeld(
+      await timed(agentWait({ sessionId, events: ["all"], timeoutSeconds: 1 }))
+    );
+    await held;
+  });
+
+  it("a peek, another conversation, a session the feed is not bound to: REALLY held", async () => {
+    const { sessionId, held } = await bridged();
+    expectHeld(
+      await timed(
+        agentWait({
+          sessionId,
+          stamp: false,
+          events: ["answer"],
+          timeoutSeconds: 1,
+        })
+      )
+    );
+    expectHeld(
+      await timed(
+        agentWait(
+          { sessionId, timeoutSeconds: 1 },
+          `key:${KEY_ID}|conv:claude-code:another-conversation`
+        )
+      )
+    );
+    const { sessionId: unbound } = await seed();
+    expectHeld(
+      await timed(agentWait({ sessionId: unbound, timeoutSeconds: 1 }))
+    );
+    await held;
+  });
+
+  it("a dispatch-bound agent is REALLY held: its binding wakes another run, never this wait", async () => {
+    const bound = randomUUID();
+    await q(
+      `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id)
+       values ($1, 'd@example.test', 'Routine', 'UTC', 'agent', 'claude-code-routine', null)`,
+      [bound]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state, metadata, created_at)
+       values (gen_random_uuid(), 'participant', $1, 'tool', gen_random_uuid()::text, 'dispatched_via', 'active', '{}'::jsonb, now())`,
+      [bound]
+    );
+    const { sessionId } = await seed();
+    expectHeld(await timed(mcpWait({ sessionId, timeoutSeconds: 1 }, bound)));
   });
 });

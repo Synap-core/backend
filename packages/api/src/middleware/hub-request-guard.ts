@@ -45,6 +45,18 @@
  *  - `upload` and `model` (a model or an outbound call): legitimately longer
  *    than 30 s. NOT timed, but COUNTED: they hold memory and sockets.
  *
+ * THE CALLER'S DEADLINE (plan "Writes that answer a timeout after they
+ * committed", decision A2 893fe259). A caller that gives up sooner than the
+ * pod (the control plane cuts its hop to the pod at 20 s) sends its remaining
+ * budget in {@link DEADLINE_HEADER} (`X-Synap-Deadline-Ms`). A timed request
+ * then answers before that budget runs out (less {@link DEADLINE_REPLY_MARGIN_MS}
+ * for the way back), not after the caller has gone. The budget is also handed
+ * to the work ({@link currentWriteBudget}, with the request's abort signal):
+ * a guarded WRITE (`services/write-receipts/write-requests.ts`) answers
+ * `pending` with an operation id {@link PENDING_LEAD_MS} before it, instead
+ * of the 503, and keeps its answer for the retry. An exempt route stays
+ * untimed; only its write wrapper reads the caller's deadline.
+ *
  * G9 STEP 2 (not built): a per-key cost/time budget is charged where
  * {@link runGuarded} acquires the slot; see the marked line.
  *
@@ -54,6 +66,7 @@
  * `code` survives).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { MiddlewareHandler } from "hono";
 import { createLogger } from "@synap-core/core";
 import { redactSecretPath } from "./redact-secret-path.js";
@@ -103,6 +116,74 @@ export const UNCOUNTED_KEY_TYPES: ReadonlySet<string> = new Set([
   "is_internal",
   "system",
 ]);
+
+// ── The caller's deadline ─────────────────────────────────────────────────
+
+/** The caller's remaining budget, in ms, when it sent the request. */
+export const DEADLINE_HEADER = "X-Synap-Deadline-Ms";
+/** Kept back from the caller's budget for the answer's way back. */
+export const DEADLINE_REPLY_MARGIN_MS = 1_000;
+/**
+ * A guarded write answers `pending` this long before the request's budget
+ * ends, so its answer always beats the guard's own 503.
+ */
+export const PENDING_LEAD_MS = 500;
+/** A larger header value is read as this (the in-flight lease bounds work). */
+const MAX_CLIENT_DEADLINE_MS = IN_FLIGHT_LEASE_MS;
+
+/**
+ * The caller's budget from {@link DEADLINE_HEADER}: a positive whole number
+ * of ms (capped at {@link MAX_CLIENT_DEADLINE_MS}), else null (absent or not
+ * a number: the request is guarded as before, never refused for it).
+ */
+export function parseClientDeadlineMs(
+  raw: string | null | undefined
+): number | null {
+  if (typeof raw !== "string" || !/^\s*\d+\s*$/.test(raw)) return null;
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(n, MAX_CLIENT_DEADLINE_MS);
+}
+
+/** What the guard hands the work it runs: how long it may take to answer. */
+export interface WriteBudget {
+  /**
+   * When (epoch ms) a guarded write must have answered `pending`: the
+   * request's budget less {@link PENDING_LEAD_MS}. null = no budget (an
+   * untimed route whose caller sent no deadline).
+   */
+  pendingAt: number | null;
+  /** Aborted when the caller's connection closed before the answer. */
+  signal?: AbortSignal;
+}
+
+const budgetScope = new AsyncLocalStorage<WriteBudget>();
+
+/** The budget of the request running now, or null outside a guarded request. */
+export function currentWriteBudget(): WriteBudget | null {
+  return budgetScope.getStore() ?? null;
+}
+
+/**
+ * How long a request may run before the guard answers: the timeout (a timed
+ * request), shortened to the caller's budget less the reply margin. null =
+ * never timed by the guard.
+ */
+export function requestBudgetMs(
+  policy: HubGuardPolicy,
+  clientDeadlineMs: number | null | undefined
+): { guardMs: number | null; budgetMs: number | null } {
+  const client =
+    typeof clientDeadlineMs === "number" && clientDeadlineMs > 0
+      ? Math.max(0, clientDeadlineMs - DEADLINE_REPLY_MARGIN_MS)
+      : null;
+  const guardMs = policy.timed
+    ? client === null
+      ? hubRequestTimeoutMs()
+      : Math.min(hubRequestTimeoutMs(), client)
+    : null;
+  return { guardMs, budgetMs: guardMs ?? client };
+}
 
 // ── What is exempt ────────────────────────────────────────────────────────
 
@@ -163,9 +244,16 @@ function exempt(
 export const HUB_REST_EXEMPT_ROUTES: readonly ExemptRoute[] = [
   // stream — SSE (events.ts)
   exempt("GET", "/events/stream", "stream"),
+  // an app's durable chat turn: the SSE of one model turn, and its replay
+  // (routers/hub-protocol/rest/chat.ts)
+  exempt("POST", "/chat/turns", "stream"),
+  exempt("GET", "/chat/turns/:turnId/events", "stream"),
   // long_poll — bounded wait for the person's answer, up to 90 s
   // (services/focus-sessions/wait-for-answers.ts WAIT_MAX_SECONDS)
   exempt("GET", "/focus-sessions/:id/answers/wait", "long_poll"),
+  // long_poll — a computer's waker waiting for news, up to 90 s (the same
+  // WAIT_MAX_SECONDS; computer-wakes.ts). Its plain poll stays timed.
+  exempt("GET", "/computers/me/wakes/wait", "long_poll"),
   // upload — bytes in the body (entities.ts, capture.ts, box-runs.ts) and the
   // bulk import surface (the edge's `import` class)
   exempt("POST", "/files", "upload"),
@@ -178,6 +266,7 @@ export const HUB_REST_EXEMPT_ROUTES: readonly ExemptRoute[] = [
   // model — a model or an outbound call per request
   exempt("POST", "/knowledge/answer", "model"),
   exempt("POST", "/files/:entityId/transcribe", "model"),
+  exempt("POST", "/media/transcribe", "model"),
   exempt("POST", "/discord/agent-turn", "model"),
   exempt("POST", "/discord/mail-feed/run", "model"),
   exempt("POST", "/discord/event-sync/run", "model"),
@@ -211,29 +300,6 @@ export function classifyHubRestRequest(
     if ((r.method === "*" || r.method === m) && r.pattern.test(rel))
       return r.kind;
   }
-  return null;
-}
-
-/** MCP tools that wait by design (a bounded long-poll, up to 90 s). */
-export const MCP_LONG_POLL_TOOLS: ReadonlySet<string> = new Set([
-  "synap_wait_for_answer",
-]);
-/** MCP tools that may run a model without declaring `openWorldHint`. */
-export const MCP_MODEL_TOOLS: ReadonlySet<string> = new Set(["synap_ask"]);
-
-/**
- * The exemption of one MCP `tools/call`, from the tool's own metadata:
- * `openWorldTools` = the tools that declare `openWorldHint: true`
- * (`openWorldToolNames`, routers/mcp/tools/index.ts).
- */
-export function classifyMcpToolCall(
-  toolName: string | undefined,
-  openWorldTools: ReadonlySet<string>
-): HubGuardExemption | null {
-  if (!toolName) return null;
-  if (MCP_LONG_POLL_TOOLS.has(toolName)) return "long_poll";
-  if (MCP_MODEL_TOOLS.has(toolName) || openWorldTools.has(toolName))
-    return "model";
   return null;
 }
 
@@ -286,6 +352,10 @@ export interface GuardedRequest {
   /** `METHOD path` (redacted) or `MCP tools/call <tool>`, for the log. */
   route: string;
   exemption: HubGuardExemption | null;
+  /** The caller's budget ({@link DEADLINE_HEADER}), parsed; null = none. */
+  clientDeadlineMs?: number | null;
+  /** The request's abort signal (aborted when the caller hangs up). */
+  signal?: AbortSignal;
 }
 
 export interface GuardAnswers<T> {
@@ -296,7 +366,8 @@ export interface GuardAnswers<T> {
 /**
  * Run `work` under the two rules. Answers what `work` answered, or
  * `answers.busy` (over the in-flight limit, `work` never starts) or
- * `answers.timedOut` (past the timeout, `work` keeps running).
+ * `answers.timedOut` (past the timeout, `work` keeps running). The work runs
+ * with its {@link WriteBudget} ({@link currentWriteBudget}).
  */
 export async function runGuarded<T>(
   req: GuardedRequest,
@@ -319,18 +390,28 @@ export async function runGuarded<T>(
     // G9 step 2 (not built): charge the key's cost/time budget here.
   }
 
+  const startedAt = Date.now();
+  const { guardMs, budgetMs } = requestBudgetMs(policy, req.clientDeadlineMs);
+  const budget: WriteBudget = {
+    pendingAt:
+      budgetMs === null
+        ? null
+        : startedAt + Math.max(0, budgetMs - PENDING_LEAD_MS),
+    ...(req.signal ? { signal: req.signal } : {}),
+  };
+
   let running: Promise<T>;
   try {
-    running = work();
+    running = budgetScope.run(budget, work);
   } catch (err) {
     release?.();
     throw err;
   }
   if (release) running.then(release, release);
 
-  if (!policy.timed) return running;
+  if (guardMs === null) return running;
 
-  const timeoutMs = hubRequestTimeoutMs();
+  const timeoutMs = guardMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<typeof TIMED_OUT>((resolve) => {
     timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs);
@@ -366,6 +447,8 @@ export function hubTimeoutBody(timeoutMs: number) {
     message:
       `The pod did not answer within ${Math.round(timeoutMs / 1000)} s. ` +
       "The work may still finish: check before retrying a write.",
+    // A write that timed out may have landed: neither applied nor failed.
+    outcome: "unknown" as const,
     timeoutMs,
   };
 }
@@ -406,6 +489,8 @@ export const hubRequestGuardMiddleware: MiddlewareHandler = async (c, next) => {
       key: hubRestGuardKey(get),
       route: `${c.req.method} ${redactSecretPath(c.req.path)}`,
       exemption: classifyHubRestRequest(c.req.method, c.req.path),
+      clientDeadlineMs: parseClientDeadlineMs(c.req.header(DEADLINE_HEADER)),
+      signal: c.req.raw.signal,
     },
     () => next(),
     {

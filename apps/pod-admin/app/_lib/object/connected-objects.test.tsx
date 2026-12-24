@@ -14,6 +14,8 @@ const mediaAsked: Array<{ documentId?: string; viaEntityId?: string | null }> =
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
+    // The frame's context (contract v3): none to wear here.
+    surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     graph: {
       getObjectGraph: {
         useQuery: () => ({
@@ -265,7 +267,7 @@ describe("ConnectedObjects", () => {
     expect(draw()).toContain('aria-busy="true"');
   });
 
-  it("with nothing connected, invites: the suggested nouns and the app door", () => {
+  it("with nothing connected, invites with the suggested nouns, and no door to another app", () => {
     const html = draw("task", [
       {
         slug: "project",
@@ -275,7 +277,8 @@ describe("ConnectedObjects", () => {
     ]);
     expect(html).toContain("Nothing is connected yet.");
     expect(html).toContain("Project");
-    expect(html).toContain("Open in app");
+    expect(html).not.toContain("Open in app");
+    expect(html).not.toContain("synap://");
   });
 
   it("with nothing connected and nothing to suggest, is omitted", () => {
@@ -402,7 +405,7 @@ describe("ConnectedObjects", () => {
       },
     };
     files = { [uid("f")]: { error: new Error("nope") } };
-    expect(draw()).toContain("Try again");
+    expect(draw()).toContain(">Try again<");
   });
 
   it("a connected HTML page is drawn WITHOUT the pod bridge and says so", () => {
@@ -442,7 +445,7 @@ describe("ConnectedObjects", () => {
     const frames = html.match(/<iframe\b[^>]*>/gi) ?? [];
     expect(frames).toHaveLength(1);
     expect(frames[0]).toMatch(/sandbox="allow-scripts"/);
-    expect(html).toContain("Shown without reading your pod.");
+    expect(html).toContain("Shown without reading your data.");
     expect(html).not.toContain("reads nothing from your pod until approved");
     const m = /srcDoc="([^"]*)"|srcdoc="([^"]*)"/i.exec(html);
     const srcdoc = (m?.[1] ?? m?.[2] ?? "").replace(/&quot;/g, '"');

@@ -1,5 +1,6 @@
 /**
- * The OWED SLOT a missing required param becomes on a session — ONE shape for
+ * The OWED SLOT the missing required params become on a session (ONE question
+ * per playbook, plan aad5dabc S7) — ONE shape for
  * every door that mints it: `createFocusSession` (a template's params, or a
  * TRACK's method params passed by `startStageSession`), the
  * `focus_session/create` approval executor (the same track params, re-read at
@@ -8,7 +9,7 @@
  *
  * The slot carries the param's typed ASK (`playbookParamAsk`,
  * `@synap-core/types/ask` — the same type map the web run form uses) and its
- * machine name (`paramName`), so answering it through the ONE answer door
+ * machine name (`paramName`; a form's fields are keyed by theirs), so answering it through the ONE answer door
  * writes the value into `metadata.params` ({@link paramValueFromAnswer}).
  *
  * ONLY FOR WORK A PERSON STARTED (founder decision E3, 2026-10-27). When an
@@ -18,11 +19,18 @@
  * back to that launcher as a refusal ({@link missingParamsRefusal}; the run
  * doors throw `PlaybookParamsError` with `onMissingRequired: "refuse"`), never
  * as a slot in the person's Needs you: the launcher was given the job of
- * supplying it.
+ * supplying it. The follow door holds the same rule since decision a93a7086
+ * Q4 (founder, 8 Dec 2026): an agent's follow is refused, a person's owes.
+ *
+ * RETIRED WHEN THE VALUE ARRIVES (decision a93a7086 Q4, finding 08c8dd19): a
+ * value given by another door (a re-follow's params, the goal's params, an
+ * answer to a sibling slot) retires the slot still asking for it
+ * ({@link retireSuppliedParamSlots}, `param_supplied`).
  */
 
 import type {
   ExpectedOutput,
+  OutputRetiredReason,
   PlaybookParam,
   PlaybookParamType,
   SlotAnswerValue,
@@ -30,12 +38,17 @@ import type {
 import {
   validatePlaybookParams,
   describeParamTypeError,
+  isAbsentParamValue,
 } from "@synap/playbooks";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
+import { deliverableOwedBy } from "@synap-core/types/units";
 import {
+  ASK_LIMITS,
   isCredentialFieldName,
   isDeclinedValue,
   playbookParamAsk,
+  playbookParamField,
+  type DynamicFormField,
 } from "@synap-core/types/ask";
 
 /** How the run came to be without the value — the `why`'s last sentence. */
@@ -45,12 +58,93 @@ export const PARAM_SLOT_CIRCUMSTANCE = {
   followed: "Nobody supplied it when this session began following it.",
 } as const;
 
+/** A param the context answered, and its value: pre-filled, never asked. */
+export interface InferredParam {
+  param: PlaybookParam;
+  value: unknown;
+}
+
+/** The value a form field can open with, or undefined when it cannot. */
+function initialOf(value: unknown): DynamicFormField["initial"] {
+  if (typeof value === "string") {
+    return value.length <= 2_000 ? value : undefined;
+  }
+  return typeof value === "number" || typeof value === "boolean"
+    ? value
+    : undefined;
+}
+
+/**
+ * The slots for the missing params: at most ONE question (plan aad5dabc S7).
+ *
+ *  - nothing missing → nothing asked, whatever was inferred;
+ *  - one missing and nothing inferred → its own typed ask (a tap for a choice);
+ *  - else → one form: the missing params, then the inferred ones pre-filled.
+ *
+ * A credential param is never a form field: it keeps its own plain slot.
+ */
 export function paramOwedSlots(
   missing: readonly PlaybookParam[],
   /** What needs the value — the playbook's or the track's name. */
   sourceName: string,
   owedAt: string,
-  circumstance: string = PARAM_SLOT_CIRCUMSTANCE.started
+  circumstance: string = PARAM_SLOT_CIRCUMSTANCE.started,
+  inferred: readonly InferredParam[] = []
+): ExpectedOutput[] {
+  const askable = missing.filter((p) => playbookParamAsk(p) !== null);
+  const known = inferred.flatMap(({ param, value }) => {
+    const initial = initialOf(value);
+    return initial === undefined || playbookParamAsk(param) === null
+      ? []
+      : [
+          {
+            ...playbookParamField(param),
+            required: param.required === true,
+            initial,
+          },
+        ];
+  });
+  if (askable.length === 0 || askable.length + known.length === 1) {
+    return singleParamSlots(missing, sourceName, owedAt, circumstance);
+  }
+  const names = askable.map((p) => `"${p.label?.trim() || p.name}"`).join(", ");
+  return [
+    {
+      kind: PARAM_SLOT_KIND,
+      label:
+        askable.length === 1
+          ? `Answer: ${askable[0]!.label?.trim() || askable[0]!.name}`
+          : `Inputs for ${sourceName}`,
+      owner: "human" as const,
+      blockedReason: "decision" as const,
+      why: `"${sourceName}" needs ${names}. ${circumstance}`,
+      owedSince: owedAt,
+      // The first one still asked: what the readers tell a param slot by.
+      paramName: askable[0]!.name,
+      ask: {
+        mode: "form" as const,
+        form: {
+          fields: [...askable.map(playbookParamField), ...known].slice(
+            0,
+            ASK_LIMITS.formFieldsMax
+          ),
+        },
+      },
+    },
+    ...singleParamSlots(
+      missing.filter((p) => !askable.includes(p)),
+      sourceName,
+      owedAt,
+      circumstance
+    ),
+  ];
+}
+
+function singleParamSlots(
+  missing: readonly PlaybookParam[],
+  sourceName: string,
+  owedAt: string,
+  circumstance: string
 ): ExpectedOutput[] {
   return missing.map((p) => {
     const ask = playbookParamAsk(p);
@@ -76,12 +170,15 @@ export function paramOwedSlots(
 
 /**
  * The refusal an AGENT gets instead of a param slot (E3): what is missing, by
- * name and type, and that nothing was started. Same naming as the slot's `why`.
+ * name and type, and that nothing was started (a start) or changed (a follow).
+ * Same naming as the slot's `why`.
  */
 export function missingParamsRefusal(
   missing: readonly PlaybookParam[],
   /** What needs the values — the playbook's or the track's name. */
-  sourceName: string
+  sourceName: string,
+  /** The door refusing: a start, or a follow of a live session (Q4). */
+  door: "start" | "follow" = "start"
 ): string {
   const named = missing
     .map(
@@ -93,7 +190,92 @@ export function missingParamsRefusal(
         }`
     )
     .join(", ");
-  return `"${sourceName}" needs ${named}. Nothing was started: pass ${missing.length === 1 ? "it" : "them"} in params and start again.`;
+  const them = missing.length === 1 ? "it" : "them";
+  return door === "follow"
+    ? `"${sourceName}" needs ${named}. Nothing was changed: pass ${them} in params with followPlaybookId and follow again.`
+    : `"${sourceName}" needs ${named}. Nothing was started: pass ${them} in params and start again.`;
+}
+
+/**
+ * The params a slot still asks the person for: its form's fields that open
+ * empty, else its one `paramName`. Empty when it asks nothing any more. Pure.
+ */
+export function askedParamNames(
+  slot: ExpectedOutput | null | undefined
+): string[] {
+  if (
+    !slot ||
+    typeof slot !== "object" ||
+    slot.kind !== PARAM_SLOT_KIND ||
+    !slot.paramName ||
+    slot.answer != null ||
+    deliverableOwedBy(slot) !== "you"
+  ) {
+    return [];
+  }
+  const fields = slot.ask?.mode === "form" ? slot.ask.form.fields : [];
+  return fields.length > 1
+    ? fields.filter((f) => f.initial === undefined).map((f) => f.key)
+    : [slot.paramName];
+}
+
+/**
+ * The param slots still asking the person for a value that has now ARRIVED,
+ * stamped retired `param_supplied` (decision a93a7086 Q4, finding 08c8dd19).
+ * `supplied` names the params that now hold a value, whatever door wrote it.
+ *
+ * A form asking for several drops the ones that arrived and retires with the
+ * last. Only a slot the person still owes (`deliverableOwedBy`) and never answered:
+ * an answered one keeps its answer, a done or retired one is history. A
+ * retirement, never a delete and never `done` (nobody answered THIS card), so
+ * clearing the two stamps puts it back. Pure; `null` = nothing to retire.
+ */
+export function retireSuppliedParamSlots(
+  outputs: readonly ExpectedOutput[],
+  supplied: Iterable<string>,
+  now: Date = new Date()
+): ExpectedOutput[] | null {
+  const names = new Set(supplied);
+  if (names.size === 0) return null;
+  const at = now.toISOString();
+  let changed = false;
+  const next = outputs.map((o) => {
+    const asked = askedParamNames(o);
+    const left = asked.filter((name) => !names.has(name));
+    if (left.length === asked.length) return o;
+    changed = true;
+    if (left.length > 0 && o.ask?.mode === "form") {
+      return {
+        ...o,
+        paramName: left[0]!,
+        ask: {
+          ...o.ask,
+          form: {
+            ...o.ask.form,
+            fields: o.ask.form.fields.filter(
+              (f) => !asked.includes(f.key) || left.includes(f.key)
+            ),
+          },
+        },
+      };
+    }
+    return {
+      ...o,
+      retiredAt: at,
+      retiredReason: "param_supplied" as const satisfies OutputRetiredReason,
+    };
+  });
+  return changed ? next : null;
+}
+
+/** The names in a params bag that hold a value (an empty string is none). Pure. */
+export function suppliedParamNames(params: unknown): string[] {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return [];
+  }
+  return Object.entries(params as Record<string, unknown>)
+    .filter(([, v]) => !isAbsentParamValue(v))
+    .map(([k]) => k);
 }
 
 /**
@@ -113,7 +295,15 @@ function paramTypeOfAsk(ask: ExpectedOutput["ask"]): {
       options: ask.options.map((o) => o.value ?? o.label),
     };
   }
-  const field = ask?.mode === "form" ? ask.form.fields[0] : undefined;
+  return paramTypeOfField(
+    ask?.mode === "form" ? ask.form.fields[0] : undefined
+  );
+}
+
+function paramTypeOfField(field: DynamicFormField | undefined): {
+  type: PlaybookParamType;
+  options?: string[];
+} {
   switch (field?.type) {
     case "number":
       return { type: "number" };
@@ -130,11 +320,12 @@ function paramTypeOfAsk(ask: ExpectedOutput["ask"]): {
 
 export type ParamAnswer =
   | { status: "none" }
-  | { status: "value"; name: string; value: unknown }
+  | { status: "value"; values: Record<string, unknown> }
   | { status: "invalid"; message: string };
 
 /**
- * The value an answer writes into `metadata.params`, for a param slot. Pure.
+ * The values an answer writes into `metadata.params`, for a param slot (one,
+ * or each field of its form). Pure.
  *
  * `none` — not a param slot, or one filed before `paramName` existed: the
  * answer is recorded as words and writes no param. `invalid` — the answer
@@ -159,6 +350,8 @@ export function paramValueFromAnswer(
       message: `"${name}" is a secret. Set it on the run, not in an answer.`,
     };
   }
+  const fields = slot.ask?.mode === "form" ? slot.ask.form.fields : [];
+  if (fields.length > 1) return formParamValues(fields, value);
   let raw: unknown;
   if (!value || value.type === "text") raw = text;
   else if (value.type === "confirm") raw = value.confirmed;
@@ -179,5 +372,50 @@ export function paramValueFromAnswer(
   if (!(name in resolution.declaredValues)) {
     return { status: "invalid", message: `"${name}" needs a value.` };
   }
-  return { status: "value", name, value: resolution.declaredValues[name] };
+  return {
+    status: "value",
+    values: { [name]: resolution.declaredValues[name] },
+  };
+}
+
+/**
+ * A form of several params. Words (a room reply) name no field, so they write
+ * none. A pre-filled value left as it was is already in the run's params: only
+ * what the person gave or changed is written, so a value another door wrote
+ * since is not undone.
+ */
+function formParamValues(
+  fields: readonly DynamicFormField[],
+  value: SlotAnswerValue | undefined
+): ParamAnswer {
+  if (value?.type !== "form") return { status: "none" };
+  const resolution = validatePlaybookParams(
+    fields.map((f) => ({
+      name: f.key,
+      label: f.label,
+      required: f.required === true && f.initial === undefined,
+      ...paramTypeOfField(f),
+    })),
+    value.values
+  );
+  if (resolution.typeErrors.length > 0) {
+    return {
+      status: "invalid",
+      message: resolution.typeErrors.map(describeParamTypeError).join(" "),
+    };
+  }
+  const missing = resolution.missingRequired[0];
+  if (missing) {
+    return {
+      status: "invalid",
+      message: `"${missing.label ?? missing.name}" needs a value.`,
+    };
+  }
+  const initial = new Map(fields.map((f) => [f.key, f.initial]));
+  const values = Object.fromEntries(
+    Object.entries(resolution.declaredValues).filter(
+      ([key, v]) => !isAbsentParamValue(v) && v !== initial.get(key)
+    )
+  );
+  return { status: "value", values };
 }

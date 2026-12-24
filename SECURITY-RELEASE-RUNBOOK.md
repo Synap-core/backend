@@ -67,6 +67,21 @@ release manifest keylessly with cosign; `install.sh` and the `synap` operator
 CLI check that signature. It creates GitHub releases and tags but never pushes a
 commit to a branch, so the `main` ruleset (§6) does not affect it.
 
+### 3.1 The security review a stable release needs
+
+A `v*` tag builds nothing unless its exact commit carries a passing
+`security/release-review` status. The Synap pod playbook "Review security
+before a release" posts it, each Monday and on demand; `pnpm release stable`
+tags the newest fast release that passed. Fast releases do not need it.
+
+- Tag refused as not reviewed: run the playbook on that commit, then re-run the
+  failed job.
+- Hotfix that can not wait: the founder posts the verdict himself, with the
+  reason, and it stays on the commit:
+  `node scripts/ci/security-review.mjs post <sha> --state passed --report <https link> --note "hotfix: <why>"`
+- Scan any of our repos by hand:
+  `node scripts/security/scan.mjs --dir <checkout> --base <last stable tag>`
+
 ## 4. Cross-repo read token (transition)
 
 CI lays out private sibling repositories beside this checkout for the
@@ -234,10 +249,16 @@ Ruleset **"base branch security"** on the default branch. After §5.3 it holds:
 - **Bypass list**: organization admins (always) and the Release App (always).
   Nothing else.
 
-`Full suite` includes `pnpm audit --prod --audit-level=high`. Once it is
-required, a new high advisory in a production dependency blocks every merge
-until it is fixed or ignored with a written reason (`auditConfig` in
-`pnpm-workspace.yaml`).
+`Full suite` and Preflight include `pnpm audit --prod --audit-level=high`, of
+what the change ADDS against its base only (`scripts/ci/security-audit.mjs
+compare`, founder 2026-12-02): a pull request that adds a high advisory in a
+production dependency is red until it is fixed or ignored with a written
+reason (`auditConfig` in `pnpm-workspace.yaml`). An advisory published against
+main's lockfile reddens no pull request: it is main's, owned by ONE issue
+`main red: security advisory <GHSA>` (label `security`) that
+`.github/workflows/security-audit.yml` opens every 6 hours, and every release
+(nightly, per green commit, tag, Run workflow) is refused while it is open
+(`docker-publish.yml`, release-checks, `security-audit.mjs full`).
 
 To undo, edit the ruleset in **Settings → Rules → Rulesets**. The script prints
 the ruleset as it was before writing, so the previous state is in the terminal.

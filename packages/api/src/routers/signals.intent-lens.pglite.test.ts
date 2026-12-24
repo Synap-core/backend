@@ -38,10 +38,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  // `profileSlugRows` reads `db.query.profiles` (relational API).
+  // `profileSlugRows` reads `db.query.profiles` (relational API). The proposal
+  // read redaction's by-id gate asks `isPodAdmin`, which reads
+  // `db.query.workspaces` and `db.query.workspaceMembers`.
   return {
     ...actual,
-    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+    db: drizzle(client, {
+      schema: {
+        profiles: actual.profiles as never,
+        workspaces: actual.workspaces as never,
+        workspaceMembers: actual.workspaceMembers as never,
+      },
+    }),
   };
 });
 
@@ -59,6 +67,11 @@ vi.mock("../services/signals/access-requests.js", async (orig) => ({
 // (`needs-you-folds.tripwire.test.ts`, `permission-sessions.pglite.test.ts`);
 // none here (this file creates no session_runners table).
 vi.mock("../services/signals/permission-sessions.js", () => ({
+  // 0497: the population read the router calls (terminal waits + nobody runs).
+  listSessionsWaitingOnYouToRun: async () => ({
+    sessions: [],
+    truncated: false,
+  }),
   listSessionsWaitingForPermission: async () => ({
     sessions: [],
     truncated: false,
@@ -66,6 +79,16 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 }));
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
+}));
+// What recent approvals landed that needs the person: pinned by its own
+// PGlite suite (`landed-needs.pglite.test.ts`); none here.
+vi.mock("../services/signals/landed-needs.js", () => ({
+  listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
+}));
+// An agent's proposed decisions, the same half's other read: pinned by their
+// own PGlite suite (`proposed-decisions.pglite.test.ts`); none here.
+vi.mock("../services/signals/proposed-decisions.js", () => ({
+  listProposedDecisionsPerson: async () => ({ rows: [], truncated: false }),
 }));
 // The viewer's open space invites: pinned by their own PGlite suite
 // (`space-invites.pglite.test.ts`); none here.
@@ -98,6 +121,8 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  apiKeys,
+  accessRequests,
   podMembers,
   projectMembers,
   proposals,
@@ -114,11 +139,13 @@ import {
   links,
   playbookRuns,
   relations,
-  profileWorkspaceAccess,
+  spaceAccess,
   profileProperties,
   propertyDefs,
+  documents,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const LEAD = randomUUID();
@@ -210,6 +237,8 @@ beforeAll(async () => {
     users,
     workspaces,
     workspaceMembers,
+    apiKeys,
+    accessRequests,
     podMembers,
     projectMembers,
     proposals,
@@ -231,14 +260,20 @@ beforeAll(async () => {
     // (plan e7f753db §9), which reads project relations and, for the
     // role-as-lens branch, which spaces a profile reaches.
     relations,
-    profileWorkspaceAccess,
+    spaceAccess,
     // ...and its lifecycle (getEffectiveLifecycles: profiles, then the
     // lifecycle links and their property defs).
     profileProperties,
     propertyDefs,
+    // A proposal that targets a document (here, a pending document create) is
+    // put through the proposal read redaction, which first asks which of the
+    // targeted documents exist.
+    documents,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]

@@ -77,6 +77,31 @@ export interface IsDelegationGrant {
    * a grant the pod already checked; the hub validates its shape again.
    */
   appGrant?: Record<string, unknown> | null;
+  /**
+   * An APP's chat turn acting as the person's Synap AI (`ceiling_required`
+   * claim): the hub bounds it by the person's Synap AI ceiling ONLY and
+   * refuses it when there is none, never the full-access delegation grant.
+   * The app's own grant is NOT carried (founder, 2 Dec 2026, pod ask
+   * "chat-turn-grant-model": the AI's reads have no logic tied to the app's
+   * grant). Unset: the person's own turn, as before.
+   */
+  ceilingRequired?: boolean;
+  /**
+   * An OUTSIDE AI's grant (`caller_grant` claim): an agent key started this
+   * Synap AI turn (the Hub `/chat/turns` door, founder decision 4, 19 Dec
+   * 2026). The hub bounds every call of the turn by the person's Synap AI
+   * ceiling INTERSECTED with this grant, so a narrow key never borrows Synap
+   * AI's wider reach. Only with `ceilingRequired`. Serialized like
+   * `appGrant` (`{ scopes, clientId }`); the hub validates its shape again.
+   */
+  callerGrant?: Record<string, unknown> | null;
+  /**
+   * The OUTSIDE AI that started this turn (`caller_agent` claim, its user
+   * id): governance inside the turn judges Synap AI, and the write gate also
+   * applies this AI's own write mode, the stricter of the two (decision 4).
+   * Only with `ceilingRequired`.
+   */
+  callerAgentUserId?: string | null;
 }
 
 /** The biggest `app_grant` claim a delegation may carry (bytes of JSON). */
@@ -90,6 +115,12 @@ export interface VerifiedIsDelegation {
   scopes: string[];
   /** The `app_grant` claim, or null for a delegation with no app grant. */
   appGrant: Record<string, unknown> | null;
+  /** The `ceiling_required` claim: an app's turn as the person's Synap AI. */
+  ceilingRequired: boolean;
+  /** The `caller_grant` claim: an outside AI's grant, or null. */
+  callerGrant: Record<string, unknown> | null;
+  /** The `caller_agent` claim: the outside AI that started the turn, or null. */
+  callerAgentUserId: string | null;
   /** The IS origin the token was minted for. */
   audience: string;
   jti: string;
@@ -143,14 +174,43 @@ export function mintIsDelegationToken(
       );
     appGrantClaim = { app_grant: grant.appGrant };
   }
+  let callerGrantClaim: Record<string, unknown> | undefined;
+  if (grant.callerGrant) {
+    // Only on a turn bounded by the ceiling: a caller grant on any other turn
+    // would be read by nothing and widen nothing, so it is a bug to mint.
+    if (!grant.ceilingRequired)
+      throw new PodIdentityError(
+        "POD_JWT_BAD_REQUEST",
+        "An outside AI's grant bounds only a ceiling-bound turn."
+      );
+    const json = JSON.stringify(grant.callerGrant);
+    if (Buffer.byteLength(json, "utf8") > IS_DELEGATION_APP_GRANT_MAX_BYTES)
+      throw new PodIdentityError(
+        "POD_JWT_BAD_REQUEST",
+        "This AI's grant is too large to delegate."
+      );
+    callerGrantClaim = { caller_grant: grant.callerGrant };
+  }
+  // The outside AI itself, for its write mode: as its grant, only on a
+  // ceiling-bound turn (nothing else reads it).
+  if (grant.callerAgentUserId && !grant.ceilingRequired)
+    throw new PodIdentityError(
+      "POD_JWT_BAD_REQUEST",
+      "An outside AI is named only on a ceiling-bound turn."
+    );
   return signPodJwt(
     { audience, purpose: IS_DELEGATION_PURPOSE },
     {
       ...(appGrantClaim ?? {}),
+      ...(callerGrantClaim ?? {}),
+      ...(grant.callerAgentUserId
+        ? { caller_agent: grant.callerAgentUserId }
+        : {}),
       sub: grant.operatorUserId,
       ...(grant.agentUserId ? { act: { sub: grant.agentUserId } } : {}),
       ...(grant.channelId ? { channel_id: grant.channelId } : {}),
       ...(grant.runId ? { run_id: grant.runId } : {}),
+      ...(grant.ceilingRequired ? { ceiling_required: true } : {}),
       scope: IS_DELEGATION_SCOPES.join(" "),
       max_exp: maxExp,
     },
@@ -277,6 +337,40 @@ export async function verifyIsDelegationToken(
       throw invalid("carries an invalid app grant");
     appGrant = raw as Record<string, unknown>;
   }
+  // FAIL CLOSED: anything but `true` present is a refused token, never read
+  // as "not required" (which would let the turn fall to the full grant).
+  if (
+    payload.ceiling_required !== undefined &&
+    payload.ceiling_required !== true
+  )
+    throw invalid("carries an invalid ceiling requirement");
+  const ceilingRequired = payload.ceiling_required === true;
+  // FAIL CLOSED, as `app_grant`: a present caller grant that is not an
+  // object of the bounded size, or one on a turn that is not ceiling-bound
+  // (nothing would read it), is a refused token.
+  let callerGrant: Record<string, unknown> | null = null;
+  if (payload.caller_grant !== undefined) {
+    const raw = payload.caller_grant;
+    if (
+      !ceilingRequired ||
+      raw === null ||
+      typeof raw !== "object" ||
+      Array.isArray(raw) ||
+      Buffer.byteLength(JSON.stringify(raw), "utf8") >
+        IS_DELEGATION_APP_GRANT_MAX_BYTES
+    )
+      throw invalid("carries an invalid caller grant");
+    callerGrant = raw as Record<string, unknown>;
+  }
+  // FAIL CLOSED, as `caller_grant`: present means a non-empty string on a
+  // ceiling-bound turn, else the token is refused (never read as "no AI",
+  // which would skip that AI's write mode).
+  const callerAgentUserId = optionalString(payload.caller_agent);
+  if (
+    callerAgentUserId === undefined ||
+    (callerAgentUserId !== null && !ceilingRequired)
+  )
+    throw invalid("carries an invalid outside AI");
 
   return {
     operatorUserId: sub,
@@ -285,6 +379,9 @@ export async function verifyIsDelegationToken(
     runId,
     scopes,
     appGrant,
+    ceilingRequired,
+    callerGrant,
+    callerAgentUserId,
     audience,
     jti: payload.jti as string,
     expiresAt: exp,
@@ -332,6 +429,9 @@ export async function refreshIsDelegationToken(
       runId: previous.runId,
       maxExpiresAt: previous.maxExpiresAt,
       appGrant: previous.appGrant,
+      ceilingRequired: previous.ceilingRequired,
+      callerGrant: previous.callerGrant,
+      callerAgentUserId: previous.callerAgentUserId,
     },
     now
   );

@@ -38,13 +38,17 @@ vi.mock("../utils/permission-check.js", () => ({
   checkPermissionOrPropose: vi.fn(async () => ({ allowed: true })),
   previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
   proposedMessageFor: vi.fn(() => "proposed"),
-  isJoinGate: vi.fn(() => false),
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
+  emitSideEffects: async () => {},
+  getBoss: () => ({ send: async () => null }),
+}));
 vi.mock("@synap/storage", () => ({
   storage: {
     buildPath: (u: string, k: string, id: string, ext: string) =>
@@ -181,5 +185,62 @@ describe("entities.create — the body document is stamped like its entity", () 
     const { doc } = await stamps(res.id);
     expect(doc.created_by_kind).toBe("human");
     expect(doc.agent_user_id).toBeNull();
+  });
+});
+
+// An entity body files no question (`ask-definition-guard.ts`, the interim
+// contract until decision D2 files it at approval): an agent's body holding a
+// question DEFINITION, as `content` or as the inline `properties.content`, is
+// refused with the fix and NO entity row is written. A person's keeps its bytes.
+describe("entities.create — an agent's unfiled question definition", () => {
+  const DEFINITION = [
+    ":::synap-ask",
+    "```json",
+    '{"key":"ship","ask":{"mode":"confirm"}}',
+    "```",
+    "",
+    "Ship it?",
+    ":::",
+  ].join("\n");
+  const rows = async (title: string) =>
+    (
+      await q(`select count(*)::int as n from entities where title = $1`, [
+        title,
+      ])
+    ).rows[0] as { n: number };
+
+  it("as `content`: refused with the body fix, no entity row", async () => {
+    await expect(
+      caller().create({
+        profileSlug: "note",
+        title: "Agent ask content",
+        content: `Plan.\n\n${DEFINITION}\n`,
+        agentUserId: AGENT,
+      } as never)
+    ).rejects.toThrow(
+      /does not file questions.*synap_create_document\(\{entityId\}\)/
+    );
+    expect(await rows("Agent ask content")).toEqual({ n: 0 });
+  });
+
+  it("as the inline `properties.content`: refused, no entity row", async () => {
+    await expect(
+      caller().create({
+        profileSlug: "note",
+        title: "Agent ask inline",
+        properties: { content: DEFINITION },
+        agentUserId: AGENT,
+      } as never)
+    ).rejects.toThrow(/does not file questions/);
+    expect(await rows("Agent ask inline")).toEqual({ n: 0 });
+  });
+
+  it("a person's body with the same block is written", async () => {
+    await caller().create({
+      profileSlug: "note",
+      title: "Person ask content",
+      content: `Plan.\n\n${DEFINITION}\n`,
+    } as never);
+    expect(await rows("Person ask content")).toEqual({ n: 1 });
   });
 });

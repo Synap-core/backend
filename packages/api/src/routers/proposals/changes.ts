@@ -5,6 +5,7 @@
  */
 
 import { parseBoxDeclaration } from "../../services/box-runs/box-spec.js";
+import { declaredReadOnly } from "../../services/capabilities/capability-drift.js";
 import type {
   ProposalFieldDrift,
   ProposalReviewChange,
@@ -14,6 +15,11 @@ import {
   resolveSpaceBriefFieldLabel,
 } from "@synap-core/types/vocabulary";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { spaceUpdatePreviewRows } from "../../services/package-updates/space-update-preview-rows.js";
+import {
+  describeDeclaredRead,
+  parseDeclaredReads,
+} from "@synap-core/types/cell-bridge";
 import {
   labelFromPath,
   valueTypeOf,
@@ -160,6 +166,43 @@ export function buildProposalChanges(
         },
       ];
     });
+  }
+
+  // ── Switching an extension (`operation: "set_extension"`) ────────────────
+  // What the switch says it will do (`planExtensionSwitch`), not its keys.
+  if (data.operation === "set_extension" && typeof data.on === "boolean") {
+    const state = (on: boolean) => (on ? "On" : "Off");
+    return [
+      {
+        path: "extension",
+        label: String(data.extensionName ?? data.slug),
+        operation: "update" as const,
+        before: state(!data.on),
+        after: state(data.on),
+        valueType: "string" as const,
+      },
+      ...(typeof data.preview === "string"
+        ? [
+            {
+              path: "extension.preview",
+              label: "What it does",
+              operation: "create" as const,
+              after: data.preview,
+              valueType: "string" as const,
+            },
+          ]
+        : []),
+    ];
+  }
+
+  // ── Space template update with its preview (`workspace/update`,
+  // `operation: "template_update"`) ─────────────────────────────────────
+  // The filing door read what approving changes on THIS space
+  // (`services/package-updates/space-update-preview.ts`): those rows, not
+  // the whole package's definition bag the generic fallback would emit.
+  if (data.operation === "template_update" && data.updatePreview) {
+    const rows = spaceUpdatePreviewRows(data.updatePreview);
+    if (rows) return rows;
   }
 
   const changes: ProposalReviewChange[] = [];
@@ -334,12 +377,24 @@ export function buildProposalChanges(
         )
       : null;
   const promotesBox = boxDeclaration?.ok === true;
+  // `readOnly: true` on a skill: once approved, every agent run of it skips
+  // review (the gate's read-only short-circuit). Named as that consequence.
+  const promotesReadOnly =
+    declaredReadOnly(
+      data.metadata && typeof data.metadata === "object"
+        ? (data.metadata as Record<string, unknown>)
+        : null
+    ) === true;
 
   // The playbook STRUCTURE keys, promoted for the same reason (see the block
   // after the allowedHosts promotion): resolved here so the fallback can skip
   // the raw copies it would otherwise also emit.
   const promotedStages = readPromotedStages(data.stages);
   const promotesScope = typeof data.scope === "string" && data.scope !== "";
+  // An HTML page's declared reads, its placement as a cell, and what a
+  // publish freezes onto the public web (decision D2): promoted as readable
+  // rows; the raw copies would be duplicates.
+  const pageRows = htmlPageReviewRows(data);
 
   // Generic fallback: one change per non-infra top-level key the entity-shape
   // walk above did not cover (no "properties." prefix). It used to run ONLY
@@ -361,10 +416,15 @@ export function buildProposalChanges(
     // opaque. When the promotion fires, this blob is a strict duplicate of it
     // plus noise (marketSource baselines, run counters) — the exact thing the
     // promotion exists to displace.
-    if (key === "metadata" && (promotesAllowedHosts || promotesBox)) continue;
+    if (
+      key === "metadata" &&
+      (promotesAllowedHosts || promotesBox || promotesReadOnly)
+    )
+      continue;
     // Promoted below as readable rows; the raw copy would be a duplicate.
     if (key === "stages" && promotedStages) continue;
     if (key === "scope" && promotesScope) continue;
+    if (pageRows.replaces.has(key)) continue;
     changes.push({
       path: key,
       label: labelFromPath(key),
@@ -453,14 +513,28 @@ export function buildProposalChanges(
     }
   }
 
+  // Field label, like the rows above: no vocabulary token to resolve. First on
+  // the card: approving it lets every later agent run skip review.
+  if (promotesReadOnly) {
+    changes.unshift({
+      path: "metadata.readOnly",
+      label: "Runs without review once approved",
+      operation,
+      before: undefined,
+      after: "Yes: declared read-only, so every agent run skips review",
+      valueType: "string",
+    });
+  }
+
   // ── The rest of a promoted bag: one row per key ────────────────────────────
   // The raw `metadata` row is skipped when a promotion fires, so every other
   // key it carries (a `readOnly` that makes every agent run automatic, for
   // one) gets its own row: a promotion displaces the blob, never what is in it.
-  if (promotesAllowedHosts || promotesBox) {
+  if (promotesAllowedHosts || promotesBox || promotesReadOnly) {
     const promoted = new Set([
       ...(promotesAllowedHosts ? ["allowedHosts"] : []),
       ...(promotesBox ? ["box"] : []),
+      ...(promotesReadOnly ? ["readOnly"] : []),
     ]);
     for (const [key, value] of Object.entries(
       data.metadata as Record<string, unknown>
@@ -503,13 +577,21 @@ export function buildProposalChanges(
   if (promotedStages) {
     // A stage's goal now, matched by its key (a pending update whose target
     // the caller read): the row reads before → after, not only the new goal.
-    const stagesNow = readPromotedStages(targetBeforeFor("stages"));
-    const goalNow = (key: string | undefined): string | undefined => {
-      if (!key || !stagesNow) return undefined;
-      const now = stagesNow.find((s) => s.key === key);
-      return now ? (now.goal ?? now.description) : undefined;
-    };
+    // With the stages read now, only what changes gets a row: a stage whole-
+    // equal to its current self is left out, a new key is a create, and a
+    // current key the list no longer holds is a delete. Without that read
+    // every stage is shown, as nothing can be compared.
+    const rawNow = targetBeforeFor("stages");
+    const stagesNow = readPromotedStages(rawNow);
+    const rawProposed = data.stages as unknown[];
     promotedStages.forEach((stage, i) => {
+      const at =
+        stage.key && stagesNow
+          ? stagesNow.findIndex((s) => s.key === stage.key)
+          : -1;
+      if (at >= 0 && sameFieldValue((rawNow as unknown[])[at], rawProposed[i]))
+        return;
+      const now = at >= 0 ? stagesNow![at] : undefined;
       const goal = stage.goal ?? stage.description ?? null;
       changes.push({
         path: `stages.${stage.key ?? i}`,
@@ -518,11 +600,35 @@ export function buildProposalChanges(
           (stage.key
             ? humanizeToken(stage.key)
             : `${labelFromPath("stage")} ${i + 1}`),
-        operation,
-        before: goalNow(stage.key),
+        operation: stagesNow && !now ? "create" : operation,
+        before: now ? (now.goal ?? now.description) : undefined,
         after: goal,
         valueType: valueTypeOf(goal),
       });
+    });
+    if (stagesNow) {
+      const proposedKeys = new Set(promotedStages.map((s) => s.key));
+      for (const now of stagesNow) {
+        if (!now.key || proposedKeys.has(now.key)) continue;
+        const before = now.goal ?? now.description ?? null;
+        changes.push({
+          path: `stages.${now.key}`,
+          label: now.name ?? humanizeToken(now.key),
+          operation: "delete",
+          before,
+          after: undefined,
+          valueType: valueTypeOf(before),
+        });
+      }
+    }
+  }
+
+  for (const row of pageRows.rows) {
+    changes.push({
+      ...row,
+      operation,
+      before: undefined,
+      valueType: valueTypeOf(row.after),
     });
   }
 
@@ -581,4 +687,98 @@ function readPromotedStages(value: unknown): PromotedStage[] | null {
       description: str(s.description),
     };
   });
+}
+
+/** What one declared reads list says, as words (`describeDeclaredRead`). */
+function declaredReadsAsWords(raw: unknown): string[] | null {
+  const parsed = parseDeclaredReads(raw);
+  return parsed.ok ? parsed.value.map(describeDeclaredRead) : null;
+}
+
+/**
+ * The review rows of an HTML page (surfaces review D2 / S2, security M2):
+ *   - a page made (`document/create` `type: "html"`, `surface/create` body
+ *     html): what it reads, or that it declares nothing and so reads
+ *     everything the viewer can see; and when approving also PLACES it as a
+ *     cell (`placeAs`);
+ *   - a page published (`share/create` with `pageReads`): which reads will be
+ *     frozen onto the public web, which the publish door will not run, or
+ *     that it declares nothing (an empty public snapshot).
+ * Field labels (not domain tokens), like the egress rows: no vocabulary door.
+ * `replaces`: the raw payload keys these rows stand for.
+ */
+function htmlPageReviewRows(data: Record<string, unknown>): {
+  rows: Array<{ path: string; label: string; after: unknown }>;
+  replaces: Set<string>;
+} {
+  const rows: Array<{ path: string; label: string; after: unknown }> = [];
+  const replaces = new Set<string>();
+  const spec =
+    data.spec && typeof data.spec === "object" && !Array.isArray(data.spec)
+      ? (data.spec as Record<string, unknown>)
+      : null;
+  const isPage = data.type === "html" || data.body === "html";
+  if (isPage) {
+    const raw = data.type === "html" ? data.reads : spec?.reads;
+    const words =
+      raw === undefined || raw === null ? null : declaredReadsAsWords(raw);
+    rows.push({
+      path: "reads",
+      label: "What this page reads",
+      after:
+        raw === undefined || raw === null
+          ? "It declares no reads, so it can read anything you can see"
+          : words && words.length > 0
+            ? words
+            : words
+              ? "Nothing: it declares that it reads nothing"
+              : raw,
+    });
+    if (data.type === "html") replaces.add("reads");
+  }
+  if (data.placeAs !== undefined && data.placeAs !== null) {
+    rows.push({
+      path: "placeAs",
+      label: "Also placed as a cell",
+      after: "Approving also places this page as a cell where it was asked",
+    });
+    replaces.add("placeAs");
+  }
+  const pageReads =
+    data.pageReads && typeof data.pageReads === "object"
+      ? (data.pageReads as {
+          public?: unknown;
+          withheld?: unknown;
+          undeclared?: unknown;
+        })
+      : null;
+  if (pageReads) {
+    replaces.add("pageReads");
+    if (pageReads.undeclared === true) {
+      rows.push({
+        path: "pageReads.public",
+        label: "Frozen onto the public page",
+        after:
+          "Nothing: the page declares no reads, so its public copy holds no data",
+      });
+    } else {
+      const pub = Array.isArray(pageReads.public) ? pageReads.public : [];
+      rows.push({
+        path: "pageReads.public",
+        label: "Frozen onto the public page",
+        after: pub.length > 0 ? pub : "Nothing",
+      });
+      const withheld = Array.isArray(pageReads.withheld)
+        ? pageReads.withheld
+        : [];
+      if (withheld.length > 0) {
+        rows.push({
+          path: "pageReads.withheld",
+          label: "Not published (the publish door refuses these reads)",
+          after: withheld,
+        });
+      }
+    }
+  }
+  return { rows, replaces };
 }

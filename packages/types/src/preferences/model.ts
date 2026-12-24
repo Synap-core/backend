@@ -70,6 +70,17 @@ export interface UIPreferences {
    * the onboarding step offers the choice once.
    */
   review?: ReviewPreferences;
+  /**
+   * The person's own console choice (founder, 15 Dec 2026, managed pods
+   * U1/U2): `showOperations` on shows the pod owner the admin console. Read
+   * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
+   */
+  console?: ConsoleViewPreferences;
+}
+
+/** `uiPreferences.console`: the person's own "Show pod operations" choice. */
+export interface ConsoleViewPreferences {
+  showOperations?: boolean;
 }
 
 export interface GraphPreferences {
@@ -96,6 +107,24 @@ export interface IntelligenceServicePreferences {
   defaultCompanionAgentId?: string;
 }
 
+/** The most repositories one grant names (the door refuses more). */
+export const GITHUB_GRANT_MAX_REPOSITORIES = 20;
+
+/**
+ * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
+ * person lets their agents push to GitHub from their computers, through a
+ * token the pod hands to one live claimed run at a time (`POST
+ * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
+ * by the person-only door (`preferences.setAgentGithubPush`); an agent never
+ * grants it.
+ */
+export interface AgentGithubPushGrant {
+  /** The repositories (`owner/name`) agents may push to, 1 to 20. */
+  repositories: string[];
+  /** When the person allowed it (ISO). */
+  grantedAt: string;
+}
+
 /** A `user_preferences` row, as the pod reads it. */
 export interface UserPreference {
   userId: string;
@@ -110,6 +139,10 @@ export interface UserPreference {
   onboardingCompleted: boolean;
   onboardingStep: string | null;
   homeLastSeenAt: Date | null;
+  /** The agent that orchestrates this person's work; null = Synap AI (0534). */
+  orchestratorAgentId: string | null;
+  /** Agents may push to these repositories; null = not allowed (0539). */
+  agentGithubPush: AgentGithubPushGrant | null;
   updatedAt: Date;
 }
 
@@ -127,5 +160,7 @@ export interface NewUserPreference {
   onboardingCompleted?: boolean;
   onboardingStep?: string | null;
   homeLastSeenAt?: Date | null;
+  orchestratorAgentId?: string | null;
+  agentGithubPush?: AgentGithubPushGrant | null;
   updatedAt?: Date;
 }

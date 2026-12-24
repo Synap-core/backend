@@ -4,9 +4,11 @@
  * Classifies the query's substrate intent, then queries the right store(s) in
  * parallel and returns ONE provenance-tagged answer: SEMANTIC via the Synap
  * Retrieval Engine (entities), PROCEDURAL via knowledge_keys (how-to docs),
- * EPISODIC via knowledge_facts (raw captures), LIBRARY via the person's kept
- * links/files/pages (found by title, URL, note, summary and the words of what
- * was read — `services/library/ask-lane.ts`). Semantic always runs (the
+ * EPISODIC via knowledge_facts (raw captures), LIBRARY via the person's
+ * Personal library — the links/files/pages they kept (found by title, URL,
+ * note, summary and the words of what was read — `services/library/ask-lane.ts`).
+ * The other libraries (entities wearing the `library` role) are POINTED TO,
+ * never searched here (`libraries`, below). Semantic always runs (the
  * backbone); procedural and library are cheap and always queried; the others
  * only when cued.
  *
@@ -15,11 +17,13 @@
  * store outage as "found nothing"), and carries the SRE's understanding + CRAG
  * verdict — so a caller (and the agent) can see the routing, never a black box.
  *
- * Scoping note (glass-box honesty): the three stores scope differently and that
- * is by design — semantic + episodic are userId-scoped; procedural (knowledge_keys
- * has no user-owner column) is addressed in the user's namespace via the
- * workspaceId slot, exactly as the sibling `GET /knowledge/search` does. A pinned
- * workspace narrows the semantic lens; a null lens means pod-wide for the user.
+ * Scoping note (glass-box honesty): with no space, every lane reads the
+ * caller's whole floor (procedural, which has no user-owner column, through the
+ * user's namespace in the workspaceId slot, as `GET /knowledge/search` does).
+ * An EXPLICIT `workspaceId` is a FILTER on every lane that can return a source
+ * (report fd03bd6d: a Demo-scoped ask cited pod-wide private records): only
+ * what is IN that space answers — see `SPACE LENS` below for each lane, and
+ * `services/retrieval/space-lens.ts` for what "in the space" means.
  *
  * See team/platform/unified-knowledge-access.mdx.
  */
@@ -27,6 +31,8 @@ import {
   db,
   knowledgeRepository,
   knowledgeKeysRepository,
+  playbooks as playbooksTable,
+  inArray,
 } from "@synap/database";
 import {
   findPendingTextMatches,
@@ -45,6 +51,7 @@ import {
 import type { RetrievalVerdict } from "../retrieval/grade.js";
 import type { RecallWindow } from "../retrieval/recall-window.js";
 import { projectIdsForAsk, readProjectsForAsk } from "./project-lane.js";
+import { entityIdsInSpace } from "../retrieval/space-lens.js";
 import { classifySubstrates, type SubstrateKind } from "./classify.js";
 import {
   COMMON_STOPWORDS,
@@ -62,6 +69,7 @@ import { structuredLookup } from "./structured.js";
 import type { AskDetail } from "./synthesize.js";
 import { searchLibraryForAsk } from "../library/ask-lane.js";
 import type { AskSpacesHint } from "../discover/space-catalog.js";
+import type { AskLibrariesHint } from "../libraries/discover.js";
 import { isQueueQuestion, type AskQueueBlock } from "./queue-question.js";
 import { withoutEpisodicNoise } from "./episodic-noise.js";
 import {
@@ -206,6 +214,16 @@ export interface AskResult {
    */
   spaces?: AskSpacesHint;
   /**
+   * The libraries this question is about (Libraries design b6ad886c, D5): a
+   * POINTER, never a search inside them — which library to search, and with
+   * which door (`synap_search_library`). Built from the hits (a hit that is a
+   * library or one of its items), the understood kinds and the question's
+   * words (`services/libraries/discover.ts`). ABSENT when no library the
+   * caller can read relates to the question; `{ status: "unavailable" }` when
+   * the read failed — never dropped.
+   */
+  libraries?: AskLibrariesHint;
+  /**
    * What is waiting on the person — present ONLY for a queue-type question
    * ("what is waiting on me", "qu'est-ce qui m'attend"), read from the same
    * sections as orient's `startHere`. Retrieval cannot answer such a question.
@@ -320,30 +338,59 @@ export async function ask(params: AskParams): Promise<AskResult> {
   // Project lens: `knowledge_keys` has no project column (pod-wide runbooks by
   // construction), so it cannot be narrowed — `classifySubstrates` therefore
   // keeps the lane only for an explicitly procedural ask under a project lens.
+  //
+  // SPACE LENS: the repository's workspace lens is "that space's overlay PLUS
+  // the pod-wide base" (`wsCondition`). A pod-wide runbook is the caller's own
+  // how-to, not a record of the space, so under a space only the space's own
+  // keys answer (read wider, then kept, so the floor does not starve).
   const proceduralP = substrates.includes("procedural")
     ? settle(
-        knowledgeKeysRepository.searchFullText(
-          query,
-          workspaceId ?? userId,
-          limit,
-          {
-            // Uncued runbooks join every question (no project lens), so they
-            // need a stronger match than a cued how-to ask.
-            minMatchedTerms: intent === "procedural" ? 2 : 3,
-            ignoreTerms: PROCEDURAL_IGNORED_TERMS,
-          }
-        )
+        knowledgeKeysRepository
+          .searchFullText(
+            query,
+            workspaceId ?? userId,
+            workspaceId ? limit * SPACE_LENS_WIDEN : limit,
+            {
+              // Uncued runbooks join every question (no project lens), so they
+              // need a stronger match than a cued how-to ask.
+              minMatchedTerms: intent === "procedural" ? 2 : 3,
+              ignoreTerms: PROCEDURAL_IGNORED_TERMS,
+            }
+          )
+          .then((rows) =>
+            workspaceId
+              ? (rows as Array<{ workspaceId?: string | null }>)
+                  .filter((r) => r.workspaceId === workspaceId)
+                  .slice(0, limit)
+              : rows
+          )
       )
     : Promise.resolve(null);
+  // SPACE LENS: `knowledge_facts` has no space — a remembered fact is the
+  // person's, pod-wide. Under a space only a fact drawn FROM a record in that
+  // space (`sourceEntityId`) answers; the rest (preferences, tool-run logs,
+  // personal notes) stay out of a space-scoped answer.
   const episodicP = substrates.includes("episodic")
-    ? settle(knowledgeRepository.searchFacts({ userId, query, limit }))
+    ? settle(
+        workspaceId
+          ? searchFactsInSpace({
+              userId,
+              workspaceId,
+              projectId,
+              query,
+              limit,
+            })
+          : knowledgeRepository.searchFacts({ userId, query, limit })
+      )
     : Promise.resolve(null);
   // LIBRARY — what the person kept (owner-floored, same rows as the Library).
   // A failed read is `status:"error"` + `degraded:["library"]`, never an empty
   // block; an index-only failure is `library:text-down` (partial, see above).
+  // SPACE LENS: the Library's own space lens (`libraryLensWhere`): only items
+  // kept in that space; personal (pod-wide) items stay out.
   const libraryP: Promise<(Settled & { textDown?: boolean }) | null> =
     substrates.includes("library")
-      ? searchLibraryForAsk({ userId, query, limit, projectId })
+      ? searchLibraryForAsk({ userId, query, limit, projectId, workspaceId })
           .then((lane): Settled & { textDown?: boolean } => ({
             status: "ok",
             items: lane.items,
@@ -377,10 +424,13 @@ export async function ask(params: AskParams): Promise<AskResult> {
   // substrate, so no substrate cue could route to it). Best-effort: a scan
   // hiccup degrades to "no pending block", NEVER fails recall — mirrors the
   // orient pending-nudge's try/catch in services/discover/discover.ts.
+  // SPACE LENS: only proposals filed in that space (its count also reaches the
+  // answer's prose, `prependPendingNotice`).
   const pendingP: Promise<PendingTextMatch[]> = findPendingTextMatches(db, {
     userId,
     query,
     limit: 5,
+    ...(workspaceId ? { workspaceId } : {}),
   }).catch((err) => {
     console.error("[ask] pending scan failed (degrading to no block):", err);
     return [];
@@ -481,28 +531,58 @@ export async function ask(params: AskParams): Promise<AskResult> {
       )
       .catch((): AskSpacesHint => ({ status: "unavailable" }));
 
+  // LIBRARIES pointer — which library to search for this, never a search
+  // inside one (D5). It marks its own failure as unavailable, so it cannot
+  // fail recall. Loaded lazily, like the spaces hint.
+  const librariesP: Promise<AskLibrariesHint | undefined> =
+    import("../libraries/discover.js")
+      .then(({ suggestLibrariesForAsk }) =>
+        suggestLibrariesForAsk({
+          userId,
+          query,
+          hits: semantic.entities as Array<{ id?: unknown }>,
+          kinds: semantic.understanding.profileTypes ?? [],
+        })
+      )
+      .catch((): AskLibrariesHint => ({ status: "unavailable" }));
+
   // QUEUE — a question about the review queue itself. Read from orient's own
   // `startHere` readers (never re-derived here); a failed section reads
   // `unavailable` inside the block, so this cannot fail recall.
-  const queueP: Promise<AskQueueBlock | undefined> = isQueueQuestion(query)
-    ? import("../discover/start-here.js")
-        .then(({ readWaitingOnPerson }) => readWaitingOnPerson(userId))
-        .catch((err) => {
-          console.error("[ask] queue read failed (no queue block):", err);
-          return undefined;
-        })
-    : Promise.resolve(undefined);
+  //
+  // SPACE LENS: the queue reader has no space (it is the person's whole
+  // queue), and a queue answer REPLACES synthesis with its counts. Under a
+  // space it is not read: the question is answered from that space's records
+  // like any other, never with the pod-wide queue.
+  const queueP: Promise<AskQueueBlock | undefined> =
+    isQueueQuestion(query) && !workspaceId
+      ? import("../discover/start-here.js")
+          .then(({ readWaitingOnPerson }) => readWaitingOnPerson(userId))
+          .catch((err) => {
+            console.error("[ask] queue read failed (no queue block):", err);
+            return undefined;
+          })
+      : Promise.resolve(undefined);
 
-  const [procedural, episodic, library, pendingMatches, spaces, queue, cat] =
-    await Promise.all([
-      proceduralP,
-      episodicP,
-      libraryP,
-      pendingP,
-      spacesP,
-      queueP,
-      catalogP,
-    ]);
+  const [
+    procedural,
+    episodic,
+    library,
+    pendingMatches,
+    spaces,
+    queue,
+    cat,
+    libraries,
+  ] = await Promise.all([
+    proceduralP,
+    episodicP,
+    libraryP,
+    pendingP,
+    spacesP,
+    queueP,
+    catalogP,
+    librariesP,
+  ]);
 
   const answers: AskAnswer[] = [
     { substrate: "semantic", items: semantic.entities, status: semanticStatus },
@@ -615,6 +695,7 @@ export async function ask(params: AskParams): Promise<AskResult> {
       ? { pending: { notice: PENDING_NOTICE, matches: pendingMatches } }
       : {}),
     ...(spaces ? { spaces } : {}),
+    ...(libraries ? { libraries } : {}),
     ...(queue ? { queue } : {}),
   };
 }
@@ -687,7 +768,86 @@ async function searchCatalogForAsk(args: {
   if (!skillsOk && !playbooks) return { status: "error", items: [] };
   return {
     status: "ok",
-    items,
+    items: args.workspaceId
+      ? await keepSpaceOwnCatalog(
+          items,
+          args.workspaceId,
+          skillsOk ? skills : null
+        )
+      : items,
     ...(!skillsOk || !playbooks ? { partial: true } : {}),
   };
+}
+
+/** How much wider a lane reads under a space lens before keeping its rows. */
+const SPACE_LENS_WIDEN = 3;
+
+/**
+ * SPACE LENS for the catalog lane. The find door reads a space as "the
+ * space's skills PLUS every pod- and user-tier skill and rule" (the skills
+ * door's three tiers) and playbooks likewise: right for "which tool fits",
+ * wrong for a space-scoped ANSWER, where the person's own rules would be cited
+ * as sources about the space (report fd03bd6d). Under a space only what
+ * belongs to it answers: a skill or rule stored in it, a playbook stored in
+ * it. The rest stays reachable through `synap_find` / `synap_load_skill`.
+ */
+async function keepSpaceOwnCatalog(
+  items: Record<string, unknown>[],
+  workspaceId: string,
+  skills: { matches: Array<{ id: string; workspaceId?: string | null }> } | null
+): Promise<Record<string, unknown>[]> {
+  const skillSpace = new Map(
+    (skills?.matches ?? []).map((m) => [m.id, m.workspaceId ?? null] as const)
+  );
+  const playbookIds = items
+    .filter((i) => i.kind === "playbook")
+    .map((i) => i.id as string);
+  const playbookSpace = new Map<string, string | null>();
+  if (playbookIds.length > 0) {
+    const rows = await db
+      .select({
+        id: playbooksTable.id,
+        workspaceId: playbooksTable.workspaceId,
+      })
+      .from(playbooksTable)
+      .where(inArray(playbooksTable.id, playbookIds));
+    for (const r of rows) playbookSpace.set(r.id, r.workspaceId ?? null);
+  }
+  return items.filter((i) => {
+    const id = i.id as string;
+    const space =
+      i.kind === "playbook" ? playbookSpace.get(id) : skillSpace.get(id);
+    return space === workspaceId;
+  });
+}
+
+/**
+ * The episodic lane under a space lens: the caller's remembered facts whose
+ * source record is in the space (`entityIdsInSpace`). Read wider than `limit`
+ * so the space filter does not starve the lane.
+ */
+async function searchFactsInSpace(args: {
+  userId: string;
+  workspaceId: string;
+  projectId?: string | null;
+  query: string;
+  limit: number;
+}): Promise<unknown[]> {
+  const facts = (await knowledgeRepository.searchFacts({
+    userId: args.userId,
+    query: args.query,
+    limit: args.limit * SPACE_LENS_WIDEN,
+  })) as Array<{ sourceEntityId?: string | null }>;
+  const sources = facts
+    .map((f) => f.sourceEntityId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  const inSpace = await entityIdsInSpace(
+    sources,
+    args.userId,
+    args.workspaceId,
+    args.projectId
+  );
+  return facts
+    .filter((f) => f.sourceEntityId && inSpace.has(f.sourceEntityId))
+    .slice(0, args.limit);
 }

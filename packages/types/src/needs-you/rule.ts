@@ -37,13 +37,26 @@
  *                         proposal on that session waits there too, unless a
  *                         gate waits on it (F2).
  *   `review_later`      — a real ask, owed more than 7 days, not a commitment,
- *                         blocking no open PR.
+ *                         blocking no open PR. A pending message to send
+ *                         outside the pod is a commitment: it never lands
+ *                         here unless its person set it aside (fee32117).
+ *                         Also every ask on ENDED work that is not Stopped,
+ *                         commitments included (decision a93a7086): still
+ *                         owed, never the headline, unless it blocks an
+ *                         open PR (live work: it stays in the headline).
  *   `changes_to_review` — a pending proposal nothing waits on: bookkeeping,
  *                         batch-approved, its own count (E6).
  *
  * The clauses are evaluated in one precedence (machine > stopped > working >
  * age), so one row has exactly one class. "Ended" is the terminal set
  * (`TERMINAL_SESSION_STATUSES`): a forming or scheduled session is not ended.
+ *
+ * A PLANNED step (`forming`, founder P2, 21 Nov 2026) owes nothing YET: its
+ * slots are in no list (`null`, like a done slot) until it starts. Not a
+ * fold — a step a year away is not "review later", it is not asked yet. It
+ * is the same rule as the owed-slot predicate's session clause
+ * (`owedSlotWhere`, `@synap/database`). A `scheduled` appointment keeps its
+ * asks: a playbook's params are asked before the slot opens.
  *
  * ── THE SQL TWIN ────────────────────────────────────────────────────────────
  * `needsYouSlotClassSql` (`@synap/database`, `needs-you-predicate.ts`) is this
@@ -72,11 +85,17 @@
 import { askEndsWithSession } from "../ask/ends-with-session.js";
 import { isSetAside } from "./set-aside.js";
 import type { AskCardSlot } from "../ask/card.js";
-import { TERMINAL_SESSION_STATUSES } from "../focus-sessions/statuses.js";
-import { deliverableOwedBy } from "../units/deliverable.js";
+import {
+  TERMINAL_SESSION_STATUSES,
+  isPlannedSessionStatus,
+} from "../focus-sessions/statuses.js";
+import { isOwedByYouIn } from "../units/deliverable.js";
 import { runnerStateWaitKind } from "../units/runner-state.js";
 import { WAIT_KIND_BALL } from "../units/wait-kind.js";
-import { REVIEW_LATER_AFTER_MS } from "../proposals/fate.js";
+import {
+  REVIEW_LATER_AFTER_MS,
+  isOutboundSendProposal,
+} from "../proposals/fate.js";
 import type { ProposalWaits } from "../proposals/fate.js";
 import { SESSION_WORKING_WINDOW_MS } from "../run-activity/live.js";
 import { WORK_CLOCK } from "../work-clock/index.js";
@@ -185,6 +204,8 @@ export interface NeedsYouSlotFacts {
   askedBy?: unknown;
   askCause?: unknown;
   criterionKey?: unknown;
+  /** On a criterion's grade slot: the output it grades (`isGradeAwaitingOutput`). */
+  outputKey?: unknown;
   paramName?: unknown;
   pendingRelay?: unknown;
   ask?: unknown;
@@ -198,6 +219,14 @@ export interface NeedsYouSlotFacts {
    * on the slot because an owed ask has exactly one person.
    */
   laterUntil?: unknown;
+  /**
+   * Filed PARKED (A4 check 3, `ExpectedOutput.parkedAt`): a routine question
+   * waiting on a machine fact. Still owed, in no list: no card, no push; the
+   * session read counts it ("N parked").
+   */
+  parkedAt?: unknown;
+  /** Folded under a head question of the same session (A5): `{ key }`. */
+  foldedInto?: unknown;
 }
 
 /** The session facts the rule reads, measured by the pod in one batched read. */
@@ -219,6 +248,15 @@ export interface NeedsYouSessionFacts {
    * activity clock stands in (an older reader).
    */
   lastAgentWorkAt?: Date | string | null;
+  /**
+   * The session's newest worker run ENDED (it said so, or it was replaced)
+   * and no runner of it is live (`sessionRunEnded`, the liveness read's
+   * runner facts; finding 6a5973e9). Working's clock then counts for nothing:
+   * the run's own closing posts, inside the window, are not an agent at
+   * work. A turn in flight still is. Absent = not measured (a reader that
+   * does not read the runners, the SQL twin): the window reading stands.
+   */
+  runEnded?: boolean;
   /** The floor for a session no agent has touched yet. */
   startedAt: Date | string | null;
   /**
@@ -228,6 +266,14 @@ export interface NeedsYouSessionFacts {
    * Absent / `false` = not measured or none: today's rule.
    */
   blocksOpenPr?: boolean;
+  /**
+   * The session's whole `expected_outputs` list, the slot included: a
+   * criterion's grade waits on the output it checks
+   * (`isGradeAwaitingOutput`). Absent = the slot is read alone, as before
+   * that rule; every pod reader passes it, as the SQL twin reads
+   * `expected_outputs` of the same row.
+   */
+  expectedOutputs?: readonly unknown[];
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -244,10 +290,17 @@ function timeOf(v: Date | string | null | undefined): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-/** Still owed by the person: THE deliverable rule (`OWED_SLOT_CLAUSES` in SQL). */
-function isOwed(slot: NeedsYouSlotFacts): boolean {
-  return (
-    deliverableOwedBy(slot as Parameters<typeof deliverableOwedBy>[0]) === "you"
+/**
+ * Still owed by the person, read in its session: THE deliverable rule
+ * (`owedSlotPredicateIn` in SQL).
+ */
+function isOwed(
+  slot: NeedsYouSlotFacts,
+  outputs: readonly unknown[] | undefined
+): boolean {
+  return isOwedByYouIn(
+    slot as Parameters<typeof isOwedByYouIn>[0],
+    outputs ?? []
   );
 }
 
@@ -322,7 +375,8 @@ export type NeedsYouSessionClass = "stopped" | "working" | "live";
 /**
  * Stopped (ended — the terminal set — or no agent evidence for 7 days, the
  * start counting as evidence), working (a turn in flight, or agent evidence
- * of work inside the working window), else live. A session with NO readable
+ * of work inside the working window unless the newest run ended:
+ * {@link needsYouAgentWorking}), else live. A session with NO readable
  * clock at all (no agent evidence and no start — a legacy row) is never
  * called stopped: an unreadable clock fails toward keeping, as `askFate` does.
  */
@@ -347,19 +401,25 @@ export function needsYouSessionClass(
 }
 
 /**
- * Working's clock alone: a turn in flight, or agent evidence of WORK inside
- * the working window (`lastAgentWorkAt`; absent = not measured, then the
+ * Working's clock alone: a turn in flight; else not while the newest run
+ * ended (`runEnded`, when measured); else agent evidence of WORK inside the
+ * working window (`lastAgentWorkAt`; absent = not measured, then the
  * activity clock stands in). THE answer to "is an agent at work on it" for
  * every reader that draws one: the rule above and the card's
- * `sessionUnitInput` (`agentAtWork`), so the two can never fork.
+ * `sessionUnitInput` (`agentAtWork`), so the two can never fork on the facts
+ * they are given.
  */
 export function needsYouAgentWorking(
-  session: Pick<NeedsYouSessionFacts, "turnInFlight" | "lastAgentWorkAt"> & {
+  session: Pick<
+    NeedsYouSessionFacts,
+    "turnInFlight" | "lastAgentWorkAt" | "runEnded"
+  > & {
     lastAgentActivityAt?: NeedsYouSessionFacts["lastAgentActivityAt"];
   },
   now: Date | number = Date.now()
 ): boolean {
   if (session.turnInFlight) return true;
+  if (session.runEnded === true) return false;
   const at = now instanceof Date ? now.getTime() : now;
   const work = timeOf(
     session.lastAgentWorkAt === undefined
@@ -369,9 +429,128 @@ export function needsYouAgentWorking(
   return work !== null && work >= at - NEEDS_YOU_WORKING_WINDOW_MS;
 }
 
+/** A slot still waiting on the person, by its plain facts (A5 fold). */
+function isStillAsked(o: {
+  owner?: unknown;
+  answer?: unknown;
+  retiredAt?: unknown;
+  status?: unknown;
+}): boolean {
+  return (
+    o.owner === "human" &&
+    o.answer === undefined &&
+    !o.retiredAt &&
+    o.status !== "done"
+  );
+}
+
+const foldKeyOf = (o: { foldedInto?: unknown }): string | null => {
+  const f = o.foldedInto as { key?: unknown } | null | undefined;
+  return f && typeof f.key === "string" && f.key ? f.key : null;
+};
+
+/**
+ * FOLDED AND HIDDEN (A5, lead decision 14 Dec): a question folded under a
+ * head (`foldedInto.key`) has no card while that head is still asked, nor
+ * while an EARLIER question folded under the same head is (the earliest
+ * becomes the head when the head closes: one card at a time, never auto-
+ * answered). Reads only the session's own slots; the SQL twin is
+ * `foldedHiddenSql` (@synap/database `needs-you-predicate.ts`).
+ */
+export function isFoldedHidden(
+  slot: {
+    foldedInto?: unknown;
+    owedSince?: unknown;
+    label?: unknown;
+  },
+  slots: ReadonlyArray<Record<string, unknown> | null | undefined>
+): boolean {
+  const head = foldKeyOf(slot);
+  if (!head) return false;
+  const since = typeof slot.owedSince === "string" ? slot.owedSince : "";
+  const label = typeof slot.label === "string" ? slot.label : "";
+  for (const o of slots) {
+    if (!o || o === slot || !isStillAsked(o)) continue;
+    if (o.key === head) return true;
+    if (foldKeyOf(o) !== head) continue;
+    const s = typeof o.owedSince === "string" ? o.owedSince : "";
+    const l = typeof o.label === "string" ? o.label : "";
+    if (s < since || (s === since && l < label)) return true;
+  }
+  return false;
+}
+
+/**
+ * How many folded questions wait behind THIS one (A5): the "+N more" a
+ * surface says on the current head, DERIVED from the session's slots (lead,
+ * 14 Dec: never stored, so a promoted head says it and an old one does not).
+ * A folded question waits behind its head while that head is still asked,
+ * else behind the earliest still-asked question folded under the same head.
+ * 0 for a slot that is not still asked or is itself hidden. Pure.
+ */
+export function foldedBehind(
+  slot: Record<string, unknown>,
+  slots: ReadonlyArray<Record<string, unknown> | null | undefined>
+): number {
+  if (!isStillAsked(slot) || isFoldedHidden(slot, slots)) return 0;
+  const all = slots.filter(
+    (o): o is Record<string, unknown> => !!o && isStillAsked(o)
+  );
+  const order = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+    const sa = typeof a.owedSince === "string" ? a.owedSince : "";
+    const sb = typeof b.owedSince === "string" ? b.owedSince : "";
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    const la = typeof a.label === "string" ? a.label : "";
+    const lb = typeof b.label === "string" ? b.label : "";
+    return la < lb ? -1 : la > lb ? 1 : 0;
+  };
+  let n = 0;
+  for (const f of all) {
+    const head = foldKeyOf(f);
+    if (!head || f === slot || !isFoldedHidden(f, slots)) continue;
+    const original = all.find((o) => o.key === head);
+    const behind =
+      original ?? all.filter((o) => foldKeyOf(o) === head).sort(order)[0];
+    if (behind === slot) n += 1;
+  }
+  return n;
+}
+
+/** The "+N more" line the owed projection adds to a head's `why` (A5). */
+const MORE_LINE_RE =
+  /\n*\+\d+ more questions? from this agent: open the session\.$/;
+
+/**
+ * `why` with the head's "+N more" line set to `n` (none at 0): the owed
+ * projection's, on read. Any line a client echoed back is replaced. Pure.
+ */
+export function withMoreLine(why: string | undefined, n: number): string {
+  const base = (why ?? "").replace(MORE_LINE_RE, "");
+  if (n <= 0) return base;
+  const line = `+${n} more ${n === 1 ? "question" : "questions"} from this agent: open the session.`;
+  return base ? `${base}\n\n${line}` : line;
+}
+
+/**
+ * `why` without a "+N more" line (review of #2014, F6): the line is derived
+ * on read, never stored, so a write that copied a card's `why` back drops it.
+ * `undefined` stays `undefined`; a `why` with no such line is returned as is.
+ * Pure.
+ */
+export function stripMoreLine<W extends string | undefined | null>(why: W): W {
+  if (typeof why !== "string" || !MORE_LINE_RE.test(why)) return why;
+  return why.replace(MORE_LINE_RE, "") as W;
+}
+
+/** Filed parked (A4 check 3): a non-empty `parkedAt` stamp. */
+export function isParked(slot: { parkedAt?: unknown }): boolean {
+  return typeof slot.parkedAt === "string" && slot.parkedAt.length > 0;
+}
+
 /**
  * THE rule for one slot on its session. `null` when the slot is not owed by
- * the person at all (done, retired, optional, the agent's): it is in no list.
+ * the person at all (done, retired, optional, the agent's) or its session is
+ * a planned step that has not started (P2): it is in no list.
  * On a stopped or working session only the agent's own question is Stopped /
  * Working; a person deliverable goes on to the age clause.
  */
@@ -380,7 +559,18 @@ export function classifyOwedAsk(
   session: NeedsYouSessionFacts,
   now: Date | number = Date.now()
 ): NeedsYouSlotClass | null {
-  if (!isOwed(slot)) return null;
+  if (!isOwed(slot, session.expectedOutputs)) return null;
+  if (isPlannedSessionStatus(session.status)) return null;
+  // Parked (A4 check 3): owed, but no card until its fact or its lapse.
+  if (isParked(slot)) return null;
+  // Folded under an open head (A5): no card until it is the head.
+  if (
+    isFoldedHidden(
+      slot,
+      (session.expectedOutputs ?? []) as ReadonlyArray<Record<string, unknown>>
+    )
+  )
+    return null;
   if (!needsYouHasRealAsker(slot)) return "from_system";
   const at = now instanceof Date ? now.getTime() : now;
   // The person's own Later wins until its time, like a request's
@@ -390,6 +580,13 @@ export function classifyOwedAsk(
   const blocksPr = session.blocksOpenPr === true;
   if (live === "stopped") {
     if (endsWithSession(slot) && !blocksPr) return "stopped";
+    // An ask on ENDED work is never the headline (decision a93a7086,
+    // founder 8 Dec 2026, replacing M4's "stays in the headline"): still
+    // owed, never retired here, drawn in Review later. A commitment too: a
+    // 41-day-old secret `provide` on a closed session sat in the headline.
+    // Unless it blocks an OPEN PR (lead, 8 Dec 2026): an open PR is live
+    // work, so the ask goes on to the age clause, where it never ages.
+    if (sessionEnded(session.status) && !blocksPr) return "review_later";
   } else if (live === "working") {
     // Same as Stopped: only the agent's own question waits behind its work.
     // A person deliverable is the person's whatever the agent does.
@@ -478,12 +675,27 @@ export interface NeedsYouProposalFacts {
    * later. Absent / `false` = not measured or none.
    */
   blocksOpenPr?: boolean;
+  /**
+   * The pod HOLDS it: it cannot apply yet and nobody can approve it into
+   * applying now (`cannotApplyYet(row).held`, `../proposals/cannot-apply`: a
+   * message to someone not connected, with no profile on file, or past the
+   * account's daily limit). Absent / `false` = not held.
+   */
+  held?: boolean;
+  /**
+   * The proposal's type: a message to send outside the pod
+   * (`isOutboundSendProposal`) is a commitment. Absent = not one.
+   */
+  proposalType?: string | null;
 }
 
 /**
- * THE rule for one pending proposal. A request the reader set aside ("Later")
- * is Review later for them until that time, whatever else holds: they chose
- * it. Otherwise it needs you only when something WAITS on
+ * THE rule for one pending proposal. A request the pod HOLDS (it cannot
+ * apply yet, `held`) is a change to review, never the headline: nobody can
+ * approve it into applying now. A message to send outside the pod needs you
+ * (a commitment, never aged and never set aside: finding fee32117, report
+ * bf70fc). A request the reader set aside ("Later") is Review later for them
+ * until that time, whatever else holds: they chose it. Otherwise it needs you only when something WAITS on
  * it (a gate, an owed slot, a parked run) on work that has not ended. A gate
  * is a commitment: it never waits behind a working agent and never ages. Any
  * other wait waits with its session while an agent works it (F2, E2's
@@ -496,7 +708,16 @@ export function classifyPendingProposal(
   now: Date | number = Date.now()
 ): NeedsYouProposalClass | null {
   if (p.status !== "pending") return null;
+  // HELD (plan 8032a127 D6): no headline card while the person cannot act;
+  // it stays counted, as a change to review, and the browser says why.
+  if (p.held === true) return "changes_to_review";
   const at = now instanceof Date ? now.getTime() : now;
+  // A message to send outside the pod is the person's to send, whatever
+  // became of the session that drafted it, however old (finding fee32117):
+  // a commitment, like a gate. Held is decided above. "Later" never parks it
+  // (report bf70fc, plan W5): the Later door refuses it, and a Later set
+  // before that is not read, so it stays here until decided or ended.
+  if (isOutboundSendProposal(p.proposalType)) return "needs_you";
   const snoozedUntil = timeOf(p.snoozedUntil);
   if (snoozedUntil !== null && snoozedUntil > at) return "review_later";
   if (!p.waits.waits) return "changes_to_review";

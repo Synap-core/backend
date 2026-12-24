@@ -25,14 +25,13 @@ const COPY =
  * the helper itself; `vocabulary` (structured-value imports it: a cycle);
  * `deferred-writes` (the guard's false branch would narrow a `string` to
  * `never`); `playbooks` (no `@synap-core/types` dependency); zod `.regex`
- * schemas; a harness's data `idPattern`; an e2e `toMatch` assertion.
+ * schemas; an e2e `toMatch` assertion.
  */
 const ALLOWED: Record<string, number> = {
   "packages/types/src/property-render/structured-value.ts": 1,
   "packages/types/src/vocabulary/index.ts": 1,
   "packages/types/src/proposals/deferred-writes.ts": 1,
   "packages/types/src/events/dev-loop.ts": 1,
-  "packages/types/src/agents/harnesses.ts": 1,
   "packages/playbooks/src/params.ts": 1,
   "packages/api/src/routers/hub-protocol/rest/_codecs/_openapi.ts": 1,
   "packages/test-e2e/src/utils/assertions.ts": 1,

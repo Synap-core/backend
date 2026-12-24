@@ -17,7 +17,11 @@ function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value !== null && typeof value === "object") {
     const source = value as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
+    // A null-prototype object: an own `__proto__` key (JSON.parse makes one,
+    // jsonb stores it) is kept as data instead of being swallowed by the
+    // inherited setter, so two different values never serialize alike (0466
+    // security review: the automation approval hash rides on this).
+    const out: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(source).sort()) {
       out[key] = sortKeys(source[key]);
     }

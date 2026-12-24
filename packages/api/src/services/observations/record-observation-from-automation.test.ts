@@ -1,7 +1,8 @@
 /**
  * An automation's `record_observation` step → `recordObservationFromAutomation`
- * → the ONE writer. Driven through the REAL `recordObservation` (only the
- * event store, the boss and the PR→session resolver are stubbed), so what is
+ * → the ONE writer. Driven through the REAL `recordObservation`, its REAL owe
+ * and delivery and the REAL reactors that hear it (only the event store and
+ * outbox, the boss and the PR→session resolver are stubbed), so what is
  * asserted is what the pod actually appends and enqueues:
  *   - the observation door's refusals hold here too (namespace, reserved phase,
  *     reserved subject type, the dev-loop contract) and nothing is recorded;
@@ -25,45 +26,50 @@ const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const appended: any[] = [];
 const sends: Array<[string, any]> = [];
 /** The owner's `users` row the door reads (its `userType`). */
-let ownerRows: Array<{ userType: string }> = [];
 /** The observation keys table: key → event id (null = claimed, in flight). */
 const factKeys = new Map<string, string | null>();
-/** The next append throws this, once. */
+/**
+ * The next owe's transaction throws this, once, before its first statement:
+ * the claim, the owe and the settle share it, so nothing is claimed or owed.
+ */
+let oweError: Error | null = null;
+/** The next delivery's `events` append throws this, once (the fact stays owed). */
 let appendError: Error | null = null;
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    getBoss: () => ({
-      send: async (queue: string, payload: any) => {
-        sends.push([queue, payload]);
-        return null;
-      },
-    }),
-  };
-});
+// The fact is OWED and delivered by the REAL @synap/events door on an
+// in-memory outbox (`memory-outbox.ts`); its reactors enqueue through the
+// global pg-boss, faked here.
+(globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+  send: async (queue: string, payload: any) => {
+    sends.push([queue, payload]);
+    return null;
+  },
+};
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const { memoryOutbox } = await import("../../__tests__/memory-outbox.js");
+  const outbox = memoryOutbox((e) => {
+    if (appendError) {
+      const err = appendError;
+      appendError = null;
+      throw err;
+    }
+    appended.push(e);
+  });
   return {
     ...actual,
+    ...outbox,
     db: {
-      select: () => ({
-        from: () => ({ where: () => ({ limit: async () => ownerRows }) }),
-      }),
-    },
-    getEventRepository: () => ({
-      append: async (e: any) => {
-        if (appendError) {
-          const err = appendError;
-          appendError = null;
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        if (oweError) {
+          const err = oweError;
+          oweError = null;
           throw err;
         }
-        appended.push(e);
-        return { id: `row-${appended.length}` };
+        return outbox.db.transaction(fn);
       },
-    }),
+    },
     claimObservationKey: async (_db: unknown, key: string) => {
       if (!factKeys.has(key)) {
         factKeys.set(key, null);
@@ -74,13 +80,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     settleObservationKey: async (_db: unknown, key: string, id: string) => {
       factKeys.set(key, id);
     },
-    releaseObservationKey: async (_db: unknown, key: string) => {
-      if (factKeys.get(key) === null) factKeys.delete(key);
-    },
   };
 });
 
-vi.mock("../dev-loop/pr-session-resolver.js", async () => ({
+vi.mock("../dev-loop/pr-session-resolver.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../dev-loop/pr-session-resolver.js")
+  >()),
   sessionForDevLoopFact: async () => null,
 }));
 
@@ -97,6 +103,16 @@ vi.mock("../api-keys.js", async (importOriginal) => {
 
 const { recordObservationFromAutomation } =
   await import("./record-observation-from-automation.js");
+// The reactors that hear an observation, as every process role registers
+// them (apps/api background-starters): the trigger hop and the sweep, the
+// holds' and the Waits'.
+const { registerObservationReactors } = await import("./record-observation.js");
+const { registerHoldResumeReactor } =
+  await import("@synap/jobs/workers/hold-resume.js");
+const { registerWaitsReactor } = await import("@synap/jobs/workers/waits.js");
+registerObservationReactors();
+registerHoldResumeReactor();
+registerWaitsReactor();
 
 const chain = {
   automationRunId: "run-1",
@@ -125,8 +141,8 @@ const record = (over: Record<string, unknown> = {}) =>
 beforeEach(() => {
   appended.length = 0;
   sends.length = 0;
-  ownerRows = [{ userType: "human" }];
   factKeys.clear();
+  oweError = null;
   appendError = null;
 });
 
@@ -154,8 +170,8 @@ describe("record_observation — the observation door's refusals", () => {
 describe("record_observation — recorded through the one writer", () => {
   it("records the fact for the owner in the automation's workspace", async () => {
     const { id } = await record();
-    expect(id).toBe("row-1");
     expect(appended).toHaveLength(1);
+    expect(id).toBe(appended[0].id);
     expect(appended[0]).toMatchObject({
       type: "dev.pr_merged",
       userId: "owner-1",
@@ -166,16 +182,25 @@ describe("record_observation — recorded through the one writer", () => {
   });
 
   it("the trigger hop carries the run's chain and names the owner", async () => {
-    await record();
+    const { id } = await record();
     const hop = sends.find(([q]) => q === "automation-trigger-match");
     expect(hop, "no trigger hop enqueued").toBeDefined();
     expect(hop![1]).toMatchObject({
       eventType: "dev.pr_merged",
       workspaceId: WS,
-      eventId: "row-1",
+      eventId: id,
       producerAgentUserId: "owner-1",
-      automationContext: chain,
+      // THE cause record (R2), never the older wire form.
+      cause: {
+        by: "automation",
+        automationId: "auto-1",
+        transitionId: "run-1",
+        chainId: "run-0",
+        depth: 1,
+        seenAutomationIds: ["auto-0", "auto-1"],
+      },
     });
+    expect(hop![1]).not.toHaveProperty("automationContext");
   });
 });
 
@@ -191,16 +216,52 @@ describe("record_observation — who the dev-loop sweep runs as", () => {
     });
   });
 
-  it("an agent owner: the event, the trigger hop and the sweep all name the agent", async () => {
-    ownerRows = [{ userType: "agent" }];
-    await record();
-    expect(appended[0].agentUserId).toBe("owner-1");
+  it("an agent-authored automation: the fact is the person's, the event, the trigger hop and the sweep name the agent", async () => {
+    // The person owns it (`ownerId`); the agent that authored it is its actor,
+    // carried on the run's chain.
+    await record({
+      automationContext: { ...chain, actorAgentUserId: "agent-1" },
+    });
+    expect(appended[0].agentUserId).toBe("agent-1");
     const hop = sends.find(([q]) => q === "automation-trigger-match");
-    expect(hop![1].producerAgentUserId).toBe("owner-1");
+    expect(hop![1].producerAgentUserId).toBe("agent-1");
     expect(sweepJob()![1]).toMatchObject({
       userId: "owner-1",
-      producerAgentUserId: "owner-1",
+      producerAgentUserId: "agent-1",
     });
+  });
+});
+
+describe("record_observation — how far the pod trusts the fact", () => {
+  const sweepJob = () => sends.find(([q]) => q === "dev-loop-observation");
+  const hop = () => sends.find(([q]) => q === "automation-trigger-match");
+
+  it("a person's own automation: asserted, on the row, the sweep job and the trigger hop", async () => {
+    await record();
+    expect(appended[0].data.trust).toBe("asserted");
+    expect(sweepJob()![1]).toMatchObject({ trust: "asserted" });
+    // Top level, beside `data`, never inside it (the fingerprint).
+    expect(hop()![1]).toMatchObject({ trust: "asserted" });
+    expect(hop()![1].data).not.toHaveProperty("trust");
+  });
+
+  it("an agent-authored automation on a manual or event trigger: keyed", async () => {
+    await record({
+      automationContext: { ...chain, actorAgentUserId: "agent-1" },
+    });
+    expect(appended[0].data.trust).toBe("keyed");
+    expect(sweepJob()![1]).toMatchObject({ trust: "keyed" });
+    expect(hop()![1]).toMatchObject({ trust: "keyed" });
+  });
+
+  it("an agent-authored automation whose trigger was a webhook delivery: asserted all the same", async () => {
+    await record({
+      unverifiedSource: true,
+      automationContext: { ...chain, actorAgentUserId: "agent-1" },
+    });
+    expect(appended[0].data.trust).toBe("asserted");
+    expect(appended[0].agentUserId).toBe("agent-1");
+    expect(sweepJob()![1]).toMatchObject({ trust: "asserted" });
   });
 });
 
@@ -240,12 +301,25 @@ describe("record_observation — one fact, one event", () => {
   });
 
   it("a failed write gives the key back, so the retry records the fact", async () => {
-    appendError = new Error("events table unavailable");
+    oweError = new Error("event outbox unavailable");
     await expect(record()).rejects.toThrow(/unavailable/);
     expect(appended).toHaveLength(0);
+    expect(sends).toHaveLength(0);
     const retry = await record();
     expect(retry.duplicate).toBeUndefined();
     expect(appended).toHaveLength(1);
+  });
+
+  it("a failed delivery costs the producer nothing: the fact is owed, its id answered, nothing fired yet", async () => {
+    appendError = new Error("events table unavailable");
+    const { id } = await record();
+    expect(id).toEqual(expect.any(String));
+    // No events row, so no follow-up: history and triggers never disagree
+    // about whether the fact happened. The sweeper delivers it later.
+    expect(appended).toHaveLength(0);
+    expect(sends).toHaveLength(0);
+    // The key is settled: a copy posted meanwhile is the same fact.
+    expect(await record()).toEqual({ id, duplicate: true });
   });
 
   it("a type with no key (a free-form dev.* fact) is recorded every time", async () => {
@@ -272,8 +346,27 @@ describe("record_observation — a fact a hold may wait on", () => {
     ]);
   });
 
+  it("the same merge wakes the Waits on that fact's key, naming the recorded fact (Waits plan W2)", async () => {
+    const { id } = await record({
+      data: {
+        repo: "Synap-core/Backend",
+        number: 12,
+        url: "https://github.com/Synap-core/backend/pull/12",
+        intoDefault: true,
+      },
+    });
+    expect(sends.filter(([q]) => q === "waits").map(([, d]) => d)).toEqual([
+      {
+        fanout: { refs: ["pr:synap-core/backend#12"] },
+        eventId: id,
+        cause: null,
+      },
+    ]);
+  });
+
   it("a fact no hold can wait on (a PR opened) wakes nothing", async () => {
     await record({ type: "dev.pr_opened", subjectId: "Synap-core/backend#14" });
     expect(holdJobs()).toEqual([]);
+    expect(sends.filter(([q]) => q === "waits")).toEqual([]);
   });
 });

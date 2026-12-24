@@ -46,6 +46,8 @@ import {
   presenceRequestSubject,
   presenceActionDigest,
   presenceActionSubject,
+  presenceApprovalSetDigest,
+  presenceApprovalSetSubject,
   presenceProofSchema,
   SENSITIVE_ACTIONS,
   type SensitiveActionPath,
@@ -61,6 +63,8 @@ import {
   presenceSensitivitySchema,
   presenceWaysIn,
 } from "@synap-core/types/presence";
+import { createLogger } from "@synap-core/core";
+import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
 import {
   and,
   db,
@@ -80,6 +84,10 @@ import {
   notifyFactorChanged,
   presenceFactorCounts,
 } from "../services/presence/factors.js";
+import {
+  readSignInFacts,
+  type SignInFactsRead,
+} from "../services/presence/sign-in-facts.js";
 import {
   activeTotpFactor,
   beginTotpEnrolment,
@@ -130,6 +138,8 @@ import {
   presencePodOrigin,
   PresenceError,
 } from "../services/presence/proof.js";
+
+const logger = createLogger({ module: "presence-router" });
 
 const SIGNED_IN = "Confirm it is you while signed in to your pod.";
 const LABEL_MAX = 64;
@@ -246,6 +256,18 @@ export const presenceRouter = router({
     .input(
       z.union([
         z.object({ proposalId: z.string().uuid() }),
+        z.object({
+          // ONE proof for a bulk approve (decision d3bf0b7b): every
+          // sensitive item of the batch, each at the revision the person saw.
+          approvalSet: z
+            .record(z.string().uuid(), z.number().int().nonnegative())
+            .refine(
+              (m) =>
+                Object.keys(m).length > 0 &&
+                Object.keys(m).length <= PROPOSAL_BATCH_MAX,
+              { message: `1 to ${PROPOSAL_BATCH_MAX} proposals` }
+            ),
+        }),
         z.object({ pendingKeyId: z.string().uuid() }),
         z.object({
           request: z.object({
@@ -286,6 +308,14 @@ export const presenceRouter = router({
       if ("proposalId" in input) {
         await assertProposalVisibleTo(input.proposalId, ctx.userId, { db });
         subject = input.proposalId;
+      } else if ("approvalSet" in input) {
+        // Each one must be the person's to see, as for one proposal.
+        for (const id of Object.keys(input.approvalSet)) {
+          await assertProposalVisibleTo(id, ctx.userId, { db });
+        }
+        subject = presenceApprovalSetSubject(
+          await presenceApprovalSetDigest(input.approvalSet)
+        );
       } else if ("pendingKeyId" in input) {
         const proposal = await openAgentConnectProposal(input.pendingKeyId);
         subject = proposal?.id ?? input.pendingKeyId;
@@ -392,9 +422,19 @@ export const presenceRouter = router({
    */
   factors: protectedProcedure.query(async ({ ctx }) => {
     assertSignedInPerson(ctx, SIGNED_IN);
-    const [counts, mode] = await Promise.all([
+    // The Kratos read must not take down the DB-backed counts that feed the
+    // nudge, the access step and /welcome: a failure is null (unmeasured),
+    // never false.
+    const signIn: Promise<SignInFactsRead> = readSignInFacts(ctx.userId).catch(
+      (err) => {
+        logger.warn({ err }, "could not read the caller's sign-in facts");
+        return { hasPassword: null, cloudLinked: null };
+      }
+    );
+    const [counts, mode, signInFacts] = await Promise.all([
       countsOf(ctx.userId),
       readPresenceMode(),
+      signIn,
     ]);
     return {
       /**
@@ -412,6 +452,14 @@ export const presenceRouter = router({
       recoveryCodes: counts.recoveryCodes,
       /** What "two ways in" counts (`presenceWaysIn`). */
       waysIn: presenceWaysIn(counts),
+      /**
+       * A password the caller set (never the random one a Synap Cloud join
+       * creates). The caller's own fact only; null when the sign-in service
+       * could not be read (the counts above still hold).
+       */
+      hasPassword: signInFacts.hasPassword,
+      /** The caller's account signs in with Synap Cloud; null as above. */
+      cloudLinked: signInFacts.cloudLinked,
     };
   }),
 

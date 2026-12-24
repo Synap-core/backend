@@ -34,6 +34,7 @@ import {
   describeConversionOp,
   isTemplateApplyUnfinished,
   readTemplateState,
+  type TemplatePackEntry,
   type TemplateState,
   type TemplateApplyStateName,
 } from "@synap/database";
@@ -51,6 +52,7 @@ import { createLogger } from "@synap-core/core";
 import { candidateSlugs } from "./skills/template-skills.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
+import { leftAsIsWarnings } from "./template-apply/start-left-as-is.js";
 import { SOURCE_ID_PATTERN } from "@synap-core/types/marketplace-source";
 import {
   requiredLinkDebtByWorkspace,
@@ -58,6 +60,12 @@ import {
   REQUIRED_LINK_DEBT_UNCHECKED_WARNING,
   type RequiredLinkDebt,
 } from "./links/required-links.js";
+import {
+  missingLifecyclesByWorkspace,
+  missingLifecycleWarning,
+  MISSING_LIFECYCLES_UNCHECKED_WARNING,
+  type MissingLifecycle,
+} from "./lifecycle/template-lifecycle-health.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   packageHasUpdate,
@@ -306,7 +314,9 @@ export function templateLifecycleWarning(
       : `The "${packageSlug}" template was retired.${why} It has no replacement; this space keeps working but gets no updates.`;
   }
   if (lifecycle === "unlisted") {
-    return `The "${packageSlug}" template is no longer in the catalog. This space keeps working but gets no updates.`;
+    // Hidden from the public list or removed: the pod reads only that list, so
+    // it cannot tell which. Say what is true of both.
+    return `The "${packageSlug}" template is no longer offered to new pods. Yours keeps working; the catalog has no new versions of it.`;
   }
   return null;
 }
@@ -382,6 +392,26 @@ export interface OverlayTemplateHealth {
    * template, or another overlay on it): its fields stay, nothing to move.
    */
   replacementHere: boolean;
+  /** Present = switched off on this space: never drifted, no update offered. */
+  off?: PackOffWire;
+}
+
+/**
+ * A switched-off extension as a door serves it: when, never the ids and values
+ * it holds for switching back on. `unreadable` = off, but the record is broken.
+ */
+export type PackOffWire = { at: string | null; unreadable?: true };
+
+function packOffWire(off: NonNullable<TemplatePackEntry["off"]>): PackOffWire {
+  return "unreadable" in off ? { at: null, unreadable: true } : { at: off.at };
+}
+
+/** A pack entry as a door serves it (`off` reduced to {@link PackOffWire}). */
+export function packWire(
+  pack: TemplatePackEntry
+): Omit<TemplatePackEntry, "off"> & { off?: PackOffWire } {
+  const { off, ...rest } = pack;
+  return { ...rest, ...(off ? { off: packOffWire(off) } : {}) };
 }
 
 /**
@@ -393,15 +423,19 @@ export interface OverlayTemplateHealth {
  */
 export function readOverlayLedger(
   settings: unknown
-): Array<{ slug: string; version: string | null }> {
+): Array<{ slug: string; version: string | null; off?: PackOffWire }> {
   const state = readTemplateState(settings);
   const identity = state?.slug ?? null;
   const seen = new Set<string>();
-  const out: Array<{ slug: string; version: string | null }> = [];
+  const out: ReturnType<typeof readOverlayLedger> = [];
   for (const p of state?.packs ?? []) {
     if (p.slug === identity || seen.has(p.slug)) continue;
     seen.add(p.slug);
-    out.push({ slug: p.slug, version: p.version });
+    out.push({
+      slug: p.slug,
+      version: p.version,
+      ...(p.off ? { off: packOffWire(p.off) } : {}),
+    });
   }
   return out;
 }
@@ -455,13 +489,15 @@ function failedApplySentence(slug: string | null): string {
  * The template state as a door serves it: the whole state object WITHOUT
  * `error` (the raw cause stays operator data — `templateInstallWire`).
  */
-export function templateStateWire(
-  state: TemplateState | null
-): Omit<TemplateState, "error"> | null {
+export function templateStateWire(state: TemplateState | null):
+  | (Omit<TemplateState, "error" | "packs"> & {
+      packs?: Array<ReturnType<typeof packWire>>;
+    })
+  | null {
   if (!state) return null;
-  const { error: _rawCause, ...wire } = state;
+  const { error: _rawCause, packs, ...wire } = state;
   void _rawCause;
-  return wire;
+  return { ...wire, ...(packs ? { packs: packs.map(packWire) } : {}) };
 }
 
 /** The plain sentence a person reads for an overlay that is not `current`. */
@@ -499,7 +535,7 @@ export function overlayHealthFor(
     ...(identity ? [identity] : []),
     ...ledger.map((o) => o.slug),
   ]);
-  return ledger.map(({ slug, version }) => {
+  return ledger.map(({ slug, version, off }) => {
     // An overlay has no apply record of its own — the space's is the
     // workspace row's, not the pack's.
     const h = templateHealthFor(slug, version, catalog, null);
@@ -513,18 +549,23 @@ export function overlayHealthFor(
       slug,
       installedVersion: h.installedVersion,
       latestVersion: h.latestVersion,
-      drifted: h.drifted,
+      drifted: off ? false : h.drifted,
       lifecycle,
       replacedBy: h.replacedBy,
       retiredReason: h.retiredReason,
-      lifecycleWarning: overlayLifecycleWarning(
-        slug,
-        lifecycle,
-        h.replacedBy,
-        h.retiredReason,
-        replacementHere
-      ),
+      lifecycleWarning: off
+        ? off.unreadable
+          ? `"${slug}" is switched off on this space, but the record of what was hidden cannot be read, so switching it on may not restore everything.`
+          : null
+        : overlayLifecycleWarning(
+            slug,
+            lifecycle,
+            h.replacedBy,
+            h.retiredReason,
+            replacementHere
+          ),
       replacementHere,
+      ...(off ? { off } : {}),
     };
   });
 }
@@ -725,6 +766,40 @@ export async function templateApplyWarningFor(
       heldDataChangeKeys(row.settings).length > 0 ||
       heldDataChangesUnreadable(row.settings),
   });
+}
+
+/**
+ * Is this space CURRENT: up to date with its own template and with every pack
+ * switched on over it? What a question's `resolvesWhen: template:<space>` and
+ * its Wait read. Proven only: `false` when the space is gone, follows no
+ * template, or its catalog version is not known (nothing to compare is not
+ * "current"). A pack the template catalog does not know is skipped, since the
+ * ledger also records packs that were never templates.
+ */
+export async function isSpaceTemplateCurrent(
+  workspaceId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  const state = readTemplateState(row?.settings);
+  if (!row || !state?.slug) return false;
+  const catalog = await resolveTemplateCatalog(templateSlugsOf(row.settings));
+  const upToDate = (h: {
+    installedVersion: string | null;
+    latestVersion: string | null;
+    drifted: boolean;
+  }) => !!h.installedVersion && !!h.latestVersion && !h.drifted;
+  return (
+    upToDate(
+      templateHealthFor(state.slug, state.version, catalog, row.settings)
+    ) &&
+    overlayHealthFor(row.settings, catalog)
+      .filter((o) => !o.off && o.latestVersion)
+      .every(upToDate)
+  );
 }
 
 // ─── Data changes an update is held for ─────────────────────────────────────
@@ -936,7 +1011,10 @@ export interface TemplateStepFields {
   pendingDataChanges: PendingDataChanges | null;
   /** An agent's pending update of this space. `null` = none. */
   updateProposal: TemplateUpdateProposal | null;
-  /** Row warnings about the step itself (a read that could not be checked). */
+  /**
+   * Row warnings about the step itself: a read that could not be checked, a
+   * template the last start left as it is (`leaveAsIsAtStart`).
+   */
   stepWarnings: string[];
 }
 
@@ -972,10 +1050,12 @@ export async function templateStepsByWorkspace(
       awaitingApproval,
       pendingDataChanges,
       updateProposal: proposalByWs.get(r.id) ?? null,
-      stepWarnings:
-        dataChanges.unchecked && pendingDataChanges
+      stepWarnings: [
+        ...(dataChanges.unchecked && pendingDataChanges
           ? [DATA_CHANGES_UNCHECKED_WARNING]
-          : [],
+          : []),
+        ...leftAsIsWarnings(r.id),
+      ],
     });
   }
   return out;
@@ -1020,11 +1100,21 @@ export interface WorkspaceTemplateHealth extends TemplateHealth {
    */
   missingRequiredLinks: RequiredLinkDebt[] | null;
   /**
+   * The kinds this space's template gives a `lifecycle` that the pod does not
+   * run as declared (`missingLifecyclesByWorkspace`: no kind, no lifecycle,
+   * another property, or a template option missing / with another
+   * category). Non-empty counts the space as DRIFTED: the version stamp
+   * cannot vouch for a lifecycle the pod does not have. `[]` = all run as
+   * declared; `null` = could not be checked (said in `warnings`).
+   */
+  missingLifecycles: MissingLifecycle[] | null;
+  /**
    * Non-fatal template problems in this space — the apply warning, a retired /
    * unlisted template (`lifecycleWarning`), each overlay's warning, a read
    * that could not be checked, and an `always` skill whose body is over the
-   * per-skill budget (it loads on demand instead), and one line per kind
-   * missing a required link. Empty when there are none.
+   * per-skill budget (it loads on demand instead), one line per kind
+   * missing a required link, and one line per kind not running its
+   * template's lifecycle. Empty when there are none.
    */
   warnings: string[];
 }
@@ -1101,22 +1191,45 @@ export async function listWorkspaceTemplateHealth(
   );
   const warningsByWs = await alwaysSkillWarningsByWorkspace(active);
   const stepsByWs = await templateStepsByWorkspace(active, viewerUserId);
-  const linkDebt = await requiredLinkDebtByWorkspace(
-    active.map((r) => r.id)
-  ).catch((err: unknown) => {
-    logger.warn({ err }, "required-link debt could not be read");
-    return null;
-  });
+  const [linkDebt, lifecycleDebt] = await Promise.all([
+    requiredLinkDebtByWorkspace(active.map((r) => r.id)).catch(
+      (err: unknown) => {
+        logger.warn({ err }, "required-link debt could not be read");
+        return null;
+      }
+    ),
+    missingLifecyclesByWorkspace(active).catch((err: unknown) => {
+      logger.warn({ err }, "template lifecycles could not be checked");
+      return null;
+    }),
+  ]);
   return active.map((r) => {
     const missingRequiredLinks = linkDebt ? (linkDebt.get(r.id) ?? []) : null;
+    // Every row has an entry; an absent one (a failed read) is unchecked.
+    const missingLifecycles = lifecycleDebt?.get(r.id) ?? null;
     const recorded = readTemplateState(r.settings);
     const pkgSlug = recorded?.slug ?? null;
-    const health = templateHealthFor(
+    const stamped = templateHealthFor(
       pkgSlug,
       recorded?.version ?? null,
       catalog,
       r.settings
     );
+    const health = {
+      ...stamped,
+      // Only what a re-apply can fix is drift: `other-property` (the kind already runs its own lifecycle, declareLifecycle
+      // answered `kept`) stays a warning and an entry, never a flag no update can clear.
+      drifted:
+        stamped.drifted ||
+        (missingLifecycles ?? []).some((m) => m.reason !== "other-property"),
+    };
+    // A retired / unlisted template already says it gets no updates; one
+    // that did not resolve for another reason says the check did not run.
+    const lifecyclesUnchecked =
+      missingLifecycles === null &&
+      pkgSlug !== null &&
+      stamped.lifecycle !== "retired" &&
+      stamped.lifecycle !== "unlisted";
     const overlays = overlayHealthFor(r.settings, catalog);
     const { stepWarnings, ...step } = stepsByWs.get(r.id)!;
     return {
@@ -1127,6 +1240,7 @@ export async function listWorkspaceTemplateHealth(
       overlays,
       ...step,
       missingRequiredLinks,
+      missingLifecycles,
       warnings: [
         ...(step.applyWarning ? [step.applyWarning] : []),
         ...stepWarnings,
@@ -1138,6 +1252,8 @@ export async function listWorkspaceTemplateHealth(
         ...(missingRequiredLinks
           ? missingRequiredLinks.map(requiredLinkDebtWarning)
           : [REQUIRED_LINK_DEBT_UNCHECKED_WARNING]),
+        ...(missingLifecycles ?? []).map(missingLifecycleWarning),
+        ...(lifecyclesUnchecked ? [MISSING_LIFECYCLES_UNCHECKED_WARNING] : []),
       ],
     };
   });

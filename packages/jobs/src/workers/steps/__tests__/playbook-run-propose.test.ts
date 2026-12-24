@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * PROPOSE MODE — a `playbook_run` node with `mode: "propose"` files ONE
@@ -52,40 +53,51 @@ vi.mock("../../../utils/run-in-flight.js", () => ({
 
 function chain(result: unknown[]) {
   const c: Record<string, unknown> = {};
-  for (const k of ["from", "where", "limit"]) c[k] = () => c;
+  for (const k of ["from", "where", "orderBy", "limit"]) c[k] = () => c;
   (c as { then: unknown }).then = (res: (v: unknown) => unknown) => res(result);
   return c;
 }
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { entities: { findFirst: h.entityFindFirstMock } },
-    select: () => chain(h.selectResults.shift() ?? []),
-  },
-  eq: vi.fn(),
-  and: vi.fn(),
-  drizzleSql: vi.fn(),
-  isNull: vi.fn(),
-  entities: {},
-  events: {},
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: h.insertPendingProposalMock,
-  deriveProposalProjectId: vi.fn(),
-  verifyPermission: vi.fn(),
+// The run floor is SQL; this suite stubs the database.
+vi.mock("../../entity-query-scope.js", () => ({
+  runEntityVisibilityWhere: () => undefined,
 }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { entities: { findFirst: h.entityFindFirstMock } },
+      select: () => chain(h.selectResults.shift() ?? []),
+    },
+    eq: vi.fn(),
+    and: vi.fn(),
+    drizzleSql: vi.fn(),
+    isNull: vi.fn(),
+    entities: {},
+    events: {},
+    proposals: {},
+    // The filing check reads who started the run.
+    automationRuns: {},
+    automations: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: h.insertPendingProposalMock,
+    deriveProposalProjectId: vi.fn(),
+    verifyPermission: vi.fn(),
+  })
+);
 vi.mock("@synap/database/schema", () => ({ users: {} }));
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: h.guardMock,
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
 vi.mock("../../../utils/realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
@@ -127,7 +139,7 @@ beforeEach(() => {
 
 describe("playbook_run — propose mode files a proposal and starts nothing", () => {
   it("files ONE playbook/run proposal carrying rule, playbook, params and subject", async () => {
-    h.selectResults.push([], [{ userType: "human" }]);
+    h.selectResults.push([]);
     const out = await executePlaybookRun(
       {
         playbookId: "pb-1",
@@ -181,7 +193,7 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
   });
 
   it("the node's project/track ride with the proposal (replayed by the approval executor)", async () => {
-    h.selectResults.push([], [{ userType: "human" }]);
+    h.selectResults.push([]);
     await executePlaybookRun(
       {
         playbookId: "pb-1",
@@ -202,7 +214,7 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
   });
 
   it("a second fire on the same (rule, subject) while one waits → skipped / already_proposed, no insert", async () => {
-    h.selectResults.push([{ id: "prop-waiting" }]);
+    h.selectResults.push([{ id: "prop-waiting", status: "pending" }]);
     const out = await executePlaybookRun(
       { playbookId: "pb-1", mode: "propose" },
       context({ subjectId: "ent-1" }),
@@ -220,7 +232,7 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
   });
 
   it("the rule's own goal (mustache resolved now) and agent ride with the proposal", async () => {
-    h.selectResults.push([], [{ userType: "human" }]);
+    h.selectResults.push([]);
     await executePlaybookRun(
       {
         playbookId: "pb-1",
@@ -241,14 +253,14 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
     expect(row.data.data.agentType).toBe("sales");
   });
 
-  it("an agent-owned rule proposes AS that agent", async () => {
-    h.selectResults.push([], [{ userType: "agent" }]);
+  it("an agent-authored rule proposes AS that agent, for the person who owns it", async () => {
+    h.selectResults.push([]);
     await executePlaybookRun(
       { playbookName: "Qualify a lead", mode: "propose" },
       context({}),
       "ws-1",
-      "agent-1",
-      AUTOMATION as never
+      "person-1",
+      { ...AUTOMATION, actorAgentUserId: "agent-1" } as never
     );
     const row = (
       h.insertPendingProposalMock.mock.calls as unknown[][]
@@ -257,6 +269,7 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
       data: { data: Record<string, unknown> };
     };
     expect(row.agentUserId).toBe("agent-1");
+    expect((row as { subjectUserId?: string }).subjectUserId).toBe("person-1");
     // Name-only node: the approval executor resolves it through the ONE door.
     expect(row.data.data.playbookName).toBe("Qualify a lead");
     expect(row.data.data.playbookId).toBeUndefined();
@@ -270,7 +283,7 @@ describe("playbook_run — propose mode files a proposal and starts nothing", ()
       message:
         'Nothing ran: "Research a Question" uses skills that are not enabled yet (source-triage). A request to enable them is waiting for the owner\'s review: https://pod/open/p-1',
     });
-    h.selectResults.push([], [{ userType: "human" }]);
+    h.selectResults.push([]);
     await expect(
       executePlaybookRun(
         { playbookName: "Research a Question", mode: "propose" },
@@ -352,7 +365,7 @@ describe("propose mode — one run per (playbook, subject) at a time", () => {
   });
 
   it("no run in flight → the proposal is filed as before", async () => {
-    h.selectResults.push([], [{ userType: "human" }]);
+    h.selectResults.push([]);
     const out = await executePlaybookRun(
       { playbookId: PB, mode: "propose" },
       context({ subjectId: "ent-1" }),
@@ -367,7 +380,7 @@ describe("propose mode — one run per (playbook, subject) at a time", () => {
   });
 
   it("no subject → nothing to ask (a run over nothing is not a duplicate)", async () => {
-    h.selectResults.push([], [{ userType: "human" }]);
+    h.selectResults.push([]);
     await executePlaybookRun(
       { playbookId: PB, mode: "propose" },
       context({}),

@@ -144,6 +144,8 @@ const {
   assertPresenceForAction,
   assertPresenceForApproval,
   assertPresenceForRequest,
+  setProofCovers,
+  verifyPresenceForApprovalSet,
 } = await import("./gate.js");
 const { invalidatePresenceMode, readPresenceMode, writePresenceMode } =
   await import("./mode.js");
@@ -519,6 +521,133 @@ describe("proof of presence: the gate", () => {
     });
     // GUARDRAIL: replayed.
     expect(await refusal(gate(SENSITIVE, proof))).toBe("PRESENCE_USED");
+  });
+
+  // ONE proof for a whole bulk approve (decision d3bf0b7b): the challenge
+  // names the set (sorted id@revision); verified and consumed once.
+  describe("one proof for a set of approvals (Approve all)", () => {
+    const THREE = [
+      SENSITIVE,
+      OTHER_SENSITIVE,
+      { ...SENSITIVE, id: crypto.randomUUID() },
+    ];
+    const set = Object.fromEntries(THREE.map((p, i) => [p.id, i]));
+    async function signSet(signed: Record<string, number>) {
+      const subject = presenceTypes.presenceApprovalSetSubject(
+        await presenceTypes.presenceApprovalSetDigest(signed)
+      );
+      const c = await issuePresenceChallenge({ userId: PERSON, subject });
+      return {
+        kind: "device_key",
+        challengeId: c.challengeId,
+        keyId: deviceKeyId,
+        signature: deviceSign(c.message),
+      } satisfies PresenceProof;
+    }
+
+    it("one assertion approves 3 sensitive items, each recorded, and is spent", async () => {
+      const proof = await signSet(set);
+      const proved = await verifyPresenceForApprovalSet({
+        userId: PERSON,
+        set,
+        proof,
+        door: "test",
+      });
+      for (const [i, proposal] of THREE.entries()) {
+        expect(setProofCovers(proved, proposal.id, i)).toBe(true);
+        expect(
+          await refusal(
+            assertPresenceForApproval({
+              userId: PERSON,
+              proposal,
+              door: "test",
+              setProof: proved,
+            })
+          )
+        ).toBe("accepted");
+      }
+      expect(
+        h.events.filter((e) => e.type === "presence.proved").map((e) => e.data)
+      ).toEqual(
+        THREE.map((p) =>
+          expect.objectContaining({
+            proposalId: p.id,
+            approvalSet: proved.subject,
+            challengeId: proof.challengeId,
+          })
+        )
+      );
+      // Spent: the same assertion cannot open a second batch.
+      expect(
+        await refusal(
+          verifyPresenceForApprovalSet({
+            userId: PERSON,
+            set,
+            proof,
+            door: "test",
+          })
+        )
+      ).toBe("PRESENCE_USED");
+    });
+
+    it("GUARDRAIL: a set changed after signing is refused (another id, or another revision)", async () => {
+      const proof = await signSet(set);
+      const added = { ...set, [crypto.randomUUID()]: 0 };
+      expect(
+        await refusal(
+          verifyPresenceForApprovalSet({
+            userId: PERSON,
+            set: added,
+            proof,
+            door: "test",
+          })
+        )
+      ).toBe("PRESENCE_INVALID");
+      const proof2 = await signSet(set);
+      expect(
+        await refusal(
+          verifyPresenceForApprovalSet({
+            userId: PERSON,
+            set: { ...set, [SENSITIVE.id]: 7 },
+            proof: proof2,
+            door: "test",
+          })
+        )
+      ).toBe("PRESENCE_INVALID");
+    });
+
+    it("GUARDRAIL: an item outside the signed set, or at another revision, is not covered and needs its own proof", async () => {
+      const proved = await verifyPresenceForApprovalSet({
+        userId: PERSON,
+        set,
+        proof: await signSet(set),
+        door: "test",
+      });
+      const outside = {
+        id: crypto.randomUUID(),
+        targetType: "entity",
+        proposalType: "delete",
+      };
+      expect(setProofCovers(proved, outside.id, 0)).toBe(false);
+      expect(setProofCovers(proved, SENSITIVE.id, 5)).toBe(false);
+      expect(setProofCovers(proved, SENSITIVE.id, undefined)).toBe(false);
+      // The batch door passes the set only to covered items: an uncovered
+      // sensitive item reaches the gate without it and is refused.
+      expect(await refusal(gate(outside))).toBe("PRESENCE_REQUIRED");
+      // A hand-built proof object (not verified here) is never accepted.
+      const forged = { ...proved };
+      expect(setProofCovers(forged, SENSITIVE.id, 0)).toBe(false);
+      expect(
+        await refusal(
+          assertPresenceForApproval({
+            userId: PERSON,
+            proposal: SENSITIVE,
+            door: "test",
+            setProof: forged,
+          })
+        )
+      ).toBe("PRESENCE_REQUIRED");
+    });
   });
 
   it("GUARDRAIL: a proof made for proposal A is refused on proposal B", async () => {

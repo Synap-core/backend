@@ -3,15 +3,27 @@
  * `getConnectionSyncStatus` builds from it.
  */
 import { db, inArray } from "@synap/database";
-import { ProposalStatus, proposals, secrets } from "@synap/database/schema";
+import { ProposalStatus, secrets } from "@synap/database/schema";
+import { remedyOf } from "@synap-core/types/failures";
 import type { ConnectionSyncStatusDraft } from "./connection-sync.js";
+import { effectivePhase, readProposalStatuses } from "./sync-phase.js";
+
+export {
+  effectivePhase,
+  readProposalStatuses,
+  type ImportDecision,
+} from "./sync-phase.js";
 
 /**
- * Two facts stored OUTSIDE the sync state, joined in one read each:
+ * The facts stored OUTSIDE the sync state, joined in one read each:
  *   - which broker connection a row mirrors, and whether its credential is
  *     known dead (`secrets.account_hint` / `connection_state`);
- *   - whether a failure's enable request is still open. A decided request is
- *     never offered as the fix; an APPROVED one marks the failure `resolved`.
+ *   - the proposals the rows name: a failure's enable request (a decided one
+ *     is never offered as the fix; an APPROVED one marks the failure
+ *     `resolved`) and the import a `review_ready` row waits on (its decision
+ *     is the row's phase, `effectivePhase`). One read for both.
+ * Every failure leaves with its ONE remedy, derived from what is left of it
+ * once its request is decided (a resolved one is a retry: `temporary`).
  * A failed read throws — never a row that silently lost its identity.
  */
 export async function withConnectionFacts(
@@ -20,14 +32,11 @@ export async function withConnectionFacts(
   const connectionIds = [
     ...new Set(rows.flatMap((r) => (r.connectionId ? [r.connectionId] : []))),
   ];
-  const requestIds = [
-    ...new Set(
-      rows.flatMap((r) =>
-        r.failure?.enableProposalId ? [r.failure.enableProposalId] : []
-      )
-    ),
-  ];
-  const [conns, requests] = await Promise.all([
+  const proposalIds = rows.flatMap((r) => [
+    ...(r.failure?.enableProposalId ? [r.failure.enableProposalId] : []),
+    ...(r.phase === "review_ready" && r.proposalId ? [r.proposalId] : []),
+  ]);
+  const [conns, statusOf] = await Promise.all([
     connectionIds.length === 0
       ? []
       : db
@@ -38,39 +47,51 @@ export async function withConnectionFacts(
           })
           .from(secrets)
           .where(inArray(secrets.id, connectionIds)),
-    requestIds.length === 0
-      ? []
-      : db
-          .select({ id: proposals.id, status: proposals.status })
-          .from(proposals)
-          .where(inArray(proposals.id, requestIds)),
+    readProposalStatuses(proposalIds),
   ]);
   const conn = new Map(conns.map((c) => [String(c.id), c]));
-  const requestStatus = new Map(
-    requests.map((r) => [String(r.id), String(r.status)])
-  );
   return rows.map((row) => {
     const c = row.connectionId ? conn.get(row.connectionId) : undefined;
-    const withIdentity: ConnectionSyncStatusDraft = row.connectionId
-      ? {
-          ...row,
-          brokerConnectionId: c?.accountHint ?? null,
-          connectionState:
-            c?.connectionState === "needs_reauth" ? "needs_reauth" : null,
-        }
-      : row;
-    const requestId = row.failure?.enableProposalId;
-    if (!requestId || !row.failure) return withIdentity;
-    const status = requestStatus.get(requestId);
-    if (status === ProposalStatus.PENDING) return withIdentity;
-    const { enableProposalId: _decided, ...failure } = row.failure;
+    const decided = effectivePhase(
+      row.phase,
+      row.proposalId,
+      row.proposalId ? statusOf.get(row.proposalId) : undefined
+    );
+    const withIdentity: ConnectionSyncStatusDraft = {
+      ...row,
+      ...(row.connectionId
+        ? {
+            brokerConnectionId: c?.accountHint ?? null,
+            connectionState:
+              c?.connectionState === "needs_reauth" ? "needs_reauth" : null,
+          }
+        : {}),
+      ...(decided.lastImport
+        ? { phase: decided.phase ?? undefined, lastImport: decided.lastImport }
+        : {}),
+    };
+    if (!row.failure) return withIdentity;
+    const requestId = row.failure.enableProposalId;
+    const status = requestId ? statusOf.get(requestId) : undefined;
+    const { enableProposalId: _request, ...rest } = row.failure;
+    const failure =
+      !requestId || status === ProposalStatus.PENDING
+        ? row.failure
+        : {
+            ...rest,
+            ...(status === ProposalStatus.APPROVED
+              ? { resolved: true as const }
+              : {}),
+          };
     return {
       ...withIdentity,
       failure: {
         ...failure,
-        ...(status === ProposalStatus.APPROVED
-          ? { resolved: true as const }
-          : {}),
+        remedy: failure.resolved
+          ? "temporary"
+          : remedyOf(failure.errorClass, {
+              hasDoor: !!failure.next || !!failure.enableProposalId,
+            }),
       },
     };
   });

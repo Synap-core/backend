@@ -4,13 +4,22 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_ACT_OP,
+  CELL_BRIDGE_MAX_WRITE_TEXT,
+  CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_BRIDGE_MAX_PROPERTIES_CHARS,
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_OP_NAMES,
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeWriteRefusal,
+  cellMayAct,
+  commandArgumentValues,
+  createRuleFrameScope,
+  CREATE_RULE_NEEDS_SPACE,
+  isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
+  pickBridgeFields,
   pickBridgeWritePayload,
 } from "./index.js";
 
@@ -18,15 +27,31 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, nothing more", () => {
+  it("is the four governed writes, the one block action, the two governed runs, the palette's three writes and a room's attachment, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
+        "act",
         "create_entity",
         "create_relation",
         "delete_entity",
         "update_entity",
+        // Frame contract 24: what a command bar runs.
+        "run_playbook",
+        "run_capability",
+        // Frame contract 39: the palette brain's writes.
+        "start_session",
+        "create_rule",
+        "run_command",
+        // Frame contract 50: a file attached in a room.
+        "attach_file",
       ].sort()
     );
+    // The person-gesture ops: the block action and, from frame contract 50,
+    // a room's attachment.
+    expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
+      CELL_BRIDGE_ACT_OP,
+      "attach_file",
+    ]);
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
       expect(isCellBridgeWriteOp(op)).toBe(false);
   });
@@ -68,7 +93,7 @@ describe("pickBridgeWritePayload", () => {
     });
   });
 
-  it("an update needs an id and properties; expectedStatus may be null", () => {
+  it("an update needs an id and properties or a title; expectedStatus may be null", () => {
     expect(
       pickBridgeWritePayload("update_entity", {
         id: ID,
@@ -79,10 +104,42 @@ describe("pickBridgeWritePayload", () => {
       ok: true,
       payload: { id: ID, properties: { status: "done" }, expectedStatus: null },
     });
-    expect(pickBridgeWritePayload("update_entity", { id: ID })).toEqual({
-      ok: false,
-      error: '"update_entity" needs properties.',
+    for (const nothing of [
+      { id: ID },
+      { id: ID, expectedStatus: "todo" },
+      { id: ID, title: undefined, properties: undefined },
+    ])
+      expect(pickBridgeWritePayload("update_entity", nothing)).toEqual({
+        ok: false,
+        error: '"update_entity" needs title or properties.',
+      });
+  });
+
+  it("an update may rename: a title alone, or with properties", () => {
+    expect(
+      pickBridgeWritePayload("update_entity", { id: ID, title: "Call Ada" })
+    ).toEqual({ ok: true, payload: { id: ID, title: "Call Ada" } });
+    expect(
+      pickBridgeWritePayload("update_entity", {
+        id: ID,
+        title: "Call Ada",
+        properties: { priority: "high" },
+      })
+    ).toEqual({
+      ok: true,
+      payload: { id: ID, title: "Call Ada", properties: { priority: "high" } },
     });
+    // A title is text of 1 to 500 characters: empty, too long or not text
+    // refuses the whole write.
+    for (const title of ["", "x".repeat(501), 7, null])
+      expect(
+        pickBridgeWritePayload("update_entity", {
+          id: ID,
+          title,
+          properties: { priority: "high" },
+        }).ok,
+        String(title)
+      ).toBe(false);
   });
 
   it("ids must be UUIDs; a relation type is a short slug", () => {
@@ -184,6 +241,70 @@ describe("pickBridgeWritePayload", () => {
     for (const payload of [null, "x", [], 1])
       expect(pickBridgeWritePayload("delete_entity", payload).ok).toBe(false);
   });
+
+  it("act carries an action slug, its subject's id, an input object and the fingerprint the person was shown; nothing else", () => {
+    expect(
+      pickBridgeWritePayload("act", {
+        action: "answer-ask",
+        subjectId: ID,
+        input: { slot: "budget", value: { type: "confirm", confirmed: true } },
+        fingerprint: "abc123",
+        door: "focusSessions.answerOutput",
+        workspaceId: ID2,
+        viewContext: { typeKey: "forged" },
+      })
+    ).toEqual({
+      ok: true,
+      payload: {
+        action: "answer-ask",
+        subjectId: ID,
+        input: { slot: "budget", value: { type: "confirm", confirmed: true } },
+        fingerprint: "abc123",
+      },
+    });
+    // Every field is required: no fingerprint, no act (nothing unchecked).
+    for (const missing of ["action", "subjectId", "input", "fingerprint"]) {
+      const payload: Record<string, unknown> = {
+        action: "answer-ask",
+        subjectId: ID,
+        input: { slot: "budget" },
+        fingerprint: "abc123",
+      };
+      delete payload[missing];
+      expect(pickBridgeWritePayload("act", payload)).toEqual({
+        ok: false,
+        error: `"act" needs ${missing}.`,
+      });
+    }
+    expect(
+      pickBridgeWritePayload("act", {
+        action: "answer-ask",
+        subjectId: ID,
+        input: JSON.parse('{"__proto__": {"x": 1}}') as unknown,
+        fingerprint: "abc123",
+      })
+    ).toEqual({ ok: false, error: 'input has a "__proto__" key.' });
+  });
+});
+
+describe("pickBridgeFields: the one checker of the field rules", () => {
+  it("a text field takes an answer's words, up to its own limit", () => {
+    const rules = { words: "text" } as const;
+    expect(pickBridgeFields("x", rules, { words: "y".repeat(600) })).toEqual({
+      ok: true,
+      value: { words: "y".repeat(600) },
+    });
+    for (const words of ["", "y".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1), 3])
+      expect(pickBridgeFields("x", rules, { words }).ok, String(words)).toBe(
+        false
+      );
+  });
+
+  it("oneOf refuses a whole that names none of its fields", () => {
+    expect(
+      pickBridgeFields("x", { a: "string", b: "string" }, {}, ["a", "b"])
+    ).toEqual({ ok: false, error: '"x" needs a or b.' });
+  });
 });
 
 describe("who may write", () => {
@@ -212,5 +333,169 @@ describe("who may write", () => {
         identity: { typeKey: "cell:acme:board" },
       })
     ).toMatch(/not a change a view can ask for/);
+  });
+});
+
+describe("the runs (frame contract 24)", () => {
+  it("a playbook run names the playbook by id and its params; nothing chooses who runs it", () => {
+    expect(
+      pickBridgeWritePayload("run_playbook", {
+        playbookId: ID,
+        params: { topic: "launch" },
+        runOn: "synap_ai",
+        handToAgentId: ID2,
+        workspaceId: "spoof",
+      })
+    ).toEqual({
+      ok: true,
+      payload: { playbookId: ID, params: { topic: "launch" } },
+    });
+    expect(pickBridgeWritePayload("run_playbook", { playbookId: "x" })).toEqual(
+      { ok: false, error: "playbookId must be an id." }
+    );
+    expect(pickBridgeWritePayload("run_playbook", {})).toEqual({
+      ok: false,
+      error: '"run_playbook" needs playbookId.',
+    });
+  });
+
+  it("a capability run names its verb and its arguments, checked as JSON", () => {
+    expect(
+      pickBridgeWritePayload("run_capability", {
+        verbId: "web.read",
+        params: { url: "https://example.com" },
+        trusted: true,
+      })
+    ).toEqual({
+      ok: true,
+      payload: { verbId: "web.read", params: { url: "https://example.com" } },
+    });
+    expect(
+      pickBridgeWritePayload("run_capability", {
+        verbId: "web.read",
+        params: { bad: () => 1 },
+      }).ok
+    ).toBe(false);
+    expect(pickBridgeWritePayload("run_capability", { params: {} })).toEqual({
+      ok: false,
+      error: '"run_capability" needs verbId.',
+    });
+  });
+});
+
+describe("cellMayAct: a host lets a frame act only for an installed cell that declares act", () => {
+  it("installed and declaring act: yes; anything less: no", () => {
+    const writes = [{ op: "document.room" }, { op: "act" }];
+    expect(cellMayAct({ writes, trustLevel: "installed" })).toBe(true);
+    // Code changed by another door demotes the row: it never acts.
+    expect(cellMayAct({ writes, trustLevel: "generated" })).toBe(false);
+    expect(cellMayAct({ writes, trustLevel: "trusted" })).toBe(false);
+    expect(
+      cellMayAct({ writes: [{ op: "document.room" }], trustLevel: "installed" })
+    ).toBe(false);
+    for (const row of [null, undefined, "act", { trustLevel: "installed" }])
+      expect(cellMayAct(row)).toBe(false);
+    expect(isCellBridgePersonWriteOp("act")).toBe(true);
+    for (const op of ["create_entity", "document.room", "", null])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+});
+
+describe("the palette brain's writes (frame contract 39)", () => {
+  const SPACE = "33333333-3333-4333-8333-333333333333";
+
+  it("start_session carries the goal alone: never a space, a project or who works it", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.start_session).toEqual({ goal: "text!" });
+    expect(
+      pickBridgeWritePayload("start_session", {
+        goal: "Ship the palette",
+        workspaceId: SPACE,
+        projectId: SPACE,
+        agentIds: ["a"],
+      })
+    ).toEqual({ ok: true, payload: { goal: "Ship the palette" } });
+    expect(pickBridgeWritePayload("start_session", {}).ok).toBe(false);
+    expect(pickBridgeWritePayload("start_session", { goal: "" }).ok).toBe(
+      false
+    );
+    expect(
+      pickBridgeWritePayload("start_session", {
+        goal: "x".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1),
+      }).ok
+    ).toBe(false);
+  });
+
+  it("create_rule carries its words and a scope kind; the space is the host's", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.create_rule).toEqual({
+      text: "text!",
+      scope: "string",
+    });
+    expect(
+      pickBridgeWritePayload("create_rule", {
+        text: "Always tag invoices",
+        scope: "workspace",
+        workspaceId: SPACE,
+      })
+    ).toEqual({
+      ok: true,
+      payload: { text: "Always tag invoices", scope: "workspace" },
+    });
+    expect(pickBridgeWritePayload("create_rule", { scope: "pod" }).ok).toBe(
+      false
+    );
+  });
+
+  it("a rule's scope: the host's space for a space rule, the pod on a page in none, never a space the frame names", () => {
+    expect(createRuleFrameScope(undefined, { workspaceId: SPACE })).toEqual({
+      ok: true,
+      scope: { kind: "workspace", workspaceId: SPACE },
+    });
+    expect(createRuleFrameScope(undefined, { workspaceId: null })).toEqual({
+      ok: true,
+      scope: { kind: "pod" },
+    });
+    expect(createRuleFrameScope("user", { workspaceId: SPACE })).toEqual({
+      ok: true,
+      scope: { kind: "user" },
+    });
+    expect(createRuleFrameScope("workspace", { workspaceId: null })).toEqual({
+      ok: false,
+      error: CREATE_RULE_NEEDS_SPACE,
+    });
+    expect(createRuleFrameScope("everyone", { workspaceId: SPACE }).ok).toBe(
+      false
+    );
+  });
+
+  it("run_command names the command by id and its inputs; each input is text", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.run_command).toEqual({
+      commandId: "uuid!",
+      argumentValues: "object",
+    });
+    expect(
+      pickBridgeWritePayload("run_command", {
+        commandId: ID,
+        argumentValues: { topic: "pricing" },
+        threadId: ID2,
+      })
+    ).toEqual({
+      ok: true,
+      payload: { commandId: ID, argumentValues: { topic: "pricing" } },
+    });
+    expect(
+      pickBridgeWritePayload("run_command", { commandId: "nope" }).ok
+    ).toBe(false);
+    expect(commandArgumentValues({ topic: "pricing" })).toEqual({
+      ok: true,
+      values: { topic: "pricing" },
+    });
+    expect(commandArgumentValues(undefined)).toEqual({ ok: true, values: {} });
+    expect(commandArgumentValues({ count: 3 }).ok).toBe(false);
+    expect(commandArgumentValues({ nested: { a: "b" } }).ok).toBe(false);
+  });
+
+  it("none of them is a person-gesture op: each is governed by the view's trust", () => {
+    for (const op of ["start_session", "create_rule", "run_command"])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
   });
 });

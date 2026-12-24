@@ -441,6 +441,8 @@ export interface KeyAccessGrant extends GrantDraft {
   readonly expiresAt: Date | string | null;
   /** The stored role it was built from (lineage), when the wire carries it. */
   readonly roleId?: string | null;
+  /** The built-in role (`GRANT_PRESETS` id) it was built from (lineage). */
+  readonly presetId?: string | null;
 }
 
 export interface KeyAccessLine {

@@ -34,7 +34,9 @@ import {
   type PackageContentsSummary,
 } from "../package-contents-summary.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { checkOneSpacePerDomain } from "../workspace-creation-service.js";
+import type { SpaceUpdatePreview } from "../package-updates/space-update-preview-rows.js";
 
 export type PackageApplyBody = z.infer<typeof PackageApplySchema>;
 
@@ -90,6 +92,7 @@ export async function admitTemplateApply(input: {
       userId,
       targetWorkspaceId: body.targetWorkspaceId,
     }),
+    dependencyProfiles: await resolveDependencyProfiles(body),
   });
   return preflight.ok
     ? { ok: true }
@@ -268,13 +271,25 @@ export function expandCatalogReference(
  * installing onto `targetWorkspaceId` is an update of THAT space, so RBAC
  * checks the caller's role on it.
  *
- * An agent (`agentUserId`) always proposes: `workspace/create` is floored for
- * agents (governance rung 2.09) and `workspace/update` is an ADMIN action.
- * An update stays a proposal even when the agent's key grant leaves out
+ * A person who is not a pod admin, or their agent, proposes too: a template
+ * reaches the whole pod, so the gate files it as a request only a pod admin
+ * approves (its template rung, `services/capabilities/install-scope.ts`;
+ * finding e5d12f7d).
+ * An agent (`agentUserId`) always proposes, in every pod mode: a template
+ * install is an INSTALL, and installs ask (founder, 17 Dec 2026: "Space-pack
+ * installs keep approval"), so a fresh install is forced to a proposal even
+ * where the agent's key holds `workspace.create` (the AI preset's inside
+ * class, which a blank space follows the pod's mode for) and the optimistic
+ * pod yields rung 2.09; `workspace/update` is an ADMIN action. An update
+ * stays a proposal even when the agent's key grant leaves out
  * `workspace.update` (`proposeBeyondGrant`); a create beyond the grant is
  * denied. A key holding `package.install` (PACKAGE_INSTALL_PERMISSION) is
  * permitted the install at rung 0, then governed like any write.
  */
+/** Why an agent's template install is a proposal in every pod mode. */
+export const AGENT_TEMPLATE_INSTALL_REASON =
+  "Installing a space pack is an install, so it asks you first, whatever the pod's mode.";
+
 export async function proposeTemplateApply(input: {
   userId: string;
   agentUserId?: string;
@@ -289,6 +304,12 @@ export async function proposeTemplateApply(input: {
    * untrusted-issuer rung), never applied directly. Safe by default.
    */
   catalogFixed?: boolean;
+  /**
+   * What approving changes on the space it updates
+   * (`package-updates/space-update-preview.ts`): stored on a template update
+   * as `updatePreview`, drawn as the card's rows. Ignored on a fresh install.
+   */
+  updatePreview?: SpaceUpdatePreview;
 }): Promise<ProposeTemplateApplyResult> {
   const { userId, agentUserId, body } = input;
   const packageSlug = body._meta?.slug?.trim() || undefined;
@@ -316,6 +337,14 @@ export async function proposeTemplateApply(input: {
     grantNamedPermission: packageInstallPermission(
       body.targetWorkspaceId ?? existingSpace?.id ?? null
     ),
+    // An agent's space-pack install asks in every mode (see above). Words:
+    // the template rung's own why.
+    ...(agentUserId
+      ? {
+          forcePropose: true,
+          forcedForMemberReason: AGENT_TEMPLATE_INSTALL_REASON,
+        }
+      : {}),
     // App-written content reaching the install only through the named
     // permission: always reviewed, even on a person's token (`catalogFixed`).
     ...(review ? { issuer: { kind: "connector", trusted: false } } : {}),
@@ -327,6 +356,9 @@ export async function proposeTemplateApply(input: {
         "untitled",
       ...(existingSpace
         ? { id: existingSpace.id, operation: "template_update" }
+        : {}),
+      ...(existingSpace && input.updatePreview
+        ? { updatePreview: input.updatePreview }
         : {}),
       definition: body,
       // What approving brings — spaces, kinds, views, what waits on a
@@ -393,7 +425,7 @@ export async function resolvePackageContents(
     }
   }
   if (definitions.size > 0) {
-    const { deriveConnection } =
+    const { deriveConnection, connectionRefOf, toolConnectRefs } =
       await import("../capabilities/capability-catalog.js");
     // No live connection state: what the capability REQUIRES, not whether
     // this person already connected it.
@@ -406,10 +438,13 @@ export async function resolvePackageContents(
     };
     for (const [key, def] of definitions) {
       const tools = Array.isArray(def.tools)
-        ? (def.tools as Array<{ credentialRef?: string | null }>)
+        ? (def.tools as Array<Parameters<typeof toolConnectRefs>[0] | null>)
         : [];
       const need = deriveConnection(
-        tools.map((t) => t?.credentialRef ?? null),
+        // Several ways to connect: judged by the one that can work.
+        tools.map((t) =>
+          t ? connectionRefOf(toolConnectRefs(t), none) : null
+        ),
         Array.isArray(def.vault) && def.vault.length > 0,
         none
       );

@@ -44,6 +44,7 @@ const MIGRATIONS = [
   join(MIGRATIONS_DIR, "0370_edit_video_intent.sql"),
   join(MIGRATIONS_DIR, "0413_media_intents.sql"),
   join(MIGRATIONS_DIR, "0429_compute_intents.sql"),
+  join(MIGRATIONS_DIR, "0472_search_library_intent.sql"),
 ];
 
 /**

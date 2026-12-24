@@ -1,0 +1,184 @@
+"use client";
+
+/**
+ * The command bar (⌘K, Ctrl+K off macOS): ONE copy for every signed-in page
+ * of pod admin, the console (`(admin)`) and the receiver pages (`/open/*`,
+ * `/proposal/*`, …) alike (founder, 7 Dec 2026: "the command bar can be
+ * opened anywhere"). Mounted once in the root `Providers`, the only level
+ * above both route groups; until then it lived in the console shell and an
+ * `/open` page had none.
+ *
+ *   - The chord on the window toggles it; a frame's chord (`synap:hotkey`,
+ *     `useFrameHotkeyDoor`) opens it, since a keydown inside a sandboxed
+ *     frame never reaches this window.
+ *   - Who gets it and with which role: `command-bar-model.ts`. A shell that
+ *     knows the role better reports it (`useCommandBarRole`): the console
+ *     shell (a member preview shrinks it), an `/open` page (it asked the pod).
+ *   - Escape (or a pick) closes it and focus goes back where it was when it
+ *     opened, into the frame when the chord came from one.
+ *
+ * Which bar opens is the one resolution's (frame contract 22, the
+ * `command-bar` host slot): a renderer cell kept warm in an overlay frame,
+ * else, and while that cell is not ready or when it failed, `SearchModal`.
+ */
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { isCommandBarChord } from "@synap-core/types/cell-bridge";
+import type { ConsoleRole } from "../../../lib/route-policy";
+import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
+import { ResolvedCommandBar } from "./resolved-command-bar";
+import {
+  BesideDoorProvider,
+  BesideReport,
+  type BesideDoor,
+} from "../beside/beside-host";
+import {
+  commandBarEnabled,
+  commandBarRole,
+  handedQuery,
+  returnFocus,
+  type FocusTarget,
+} from "./command-bar-model";
+
+export interface CommandBarControls {
+  /** Opens the bar, on `query` when one is handed over (Home's pill). */
+  open: (query?: string) => void;
+  close: () => void;
+  toggle: () => void;
+}
+
+export interface CommandBarSlotProps {
+  isOpen: boolean;
+  onClose: () => void;
+  /** What the bar opens on; empty unless a caller handed words over. */
+  initialQuery?: string;
+}
+
+/** The bar's controls, or null where there is no bar (signed out). */
+const CommandBarContext = createContext<CommandBarControls | null>(null);
+/** Where a shell reports the role it knows (null when it unmounts). */
+const CommandBarRoleContext = createContext<
+  ((role: ConsoleRole | null) => void) | null
+>(null);
+
+/**
+ * The bar the one resolution picks (frame contract 22): a renderer cell in a
+ * warm overlay frame, else `SearchModal` (`resolved-command-bar.tsx`).
+ */
+const DEFAULT_BAR = (props: CommandBarSlotProps) => (
+  <ResolvedCommandBar {...props} />
+);
+
+export function CommandBarProvider({
+  signedIn,
+  role,
+  initialOpen = false,
+  bar = DEFAULT_BAR,
+  children,
+}: {
+  /** The proxy found an identity on the request that loaded the app. */
+  signedIn: boolean;
+  /** The proxy's role (`x-pod-console-role`, `member` when it did not ask). */
+  role: ConsoleRole;
+  /** Test seam: the bar drawn open. */
+  initialOpen?: boolean;
+  /** Test seam: what is drawn as the bar. */
+  bar?: (props: CommandBarSlotProps) => ReactNode;
+  children: ReactNode;
+}) {
+  const [reported, setReported] = useState<ConsoleRole | null>(null);
+  // The page's beside door (its host reports it): a room the bar opens goes
+  // beside the page first, as from any door of the page.
+  const [beside, setBeside] = useState<BesideDoor | null>(null);
+  const [isOpen, setIsOpen] = useState(initialOpen);
+  const [initialQuery, setInitialQuery] = useState("");
+  const openRef = useRef(initialOpen);
+  const returnTo = useRef<FocusTarget | null>(null);
+  const enabled = commandBarEnabled(signedIn, reported);
+
+  const open = useCallback((query?: string) => {
+    if (openRef.current) return;
+    openRef.current = true;
+    // The chord passes nothing: the bar then opens empty, as it always did.
+    setInitialQuery(handedQuery(query));
+    const active = document.activeElement;
+    // An iframe is an HTMLElement: focusing it puts the reader back inside.
+    returnTo.current = active instanceof HTMLElement ? active : null;
+    setIsOpen(true);
+  }, []);
+  const close = useCallback(() => {
+    if (!openRef.current) return;
+    openRef.current = false;
+    setIsOpen(false);
+    const target = returnTo.current;
+    returnTo.current = null;
+    // After the modal has let go of focus (its own restore runs on close).
+    requestAnimationFrame(() => returnFocus(target));
+  }, []);
+  const toggle = useCallback(
+    () => (openRef.current ? close() : open()),
+    [open, close]
+  );
+
+  useEffect(() => {
+    if (!enabled) return;
+    // At `window`, so a field keeps its plain K; only the chord is taken.
+    function onKeyDown(e: KeyboardEvent) {
+      if (!isCommandBarChord(e)) return;
+      e.preventDefault();
+      toggle();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [enabled, toggle]);
+
+  const controls = useMemo<CommandBarControls>(
+    () => ({ open, close, toggle }),
+    [open, close, toggle]
+  );
+
+  return (
+    <CommandBarRoleContext.Provider value={setReported}>
+      <CommandBarContext.Provider value={enabled ? controls : null}>
+        <BesideReport value={setBeside}>{children}</BesideReport>
+        {enabled ? (
+          <ConsoleRoleProvider role={commandBarRole(role, reported)}>
+            <BesideDoorProvider value={beside}>
+              {bar({ isOpen, onClose: close, initialQuery })}
+            </BesideDoorProvider>
+          </ConsoleRoleProvider>
+        ) : null}
+      </CommandBarContext.Provider>
+    </CommandBarRoleContext.Provider>
+  );
+}
+
+/** The bar's controls, or null where there is none (a signed-out page). */
+export function useCommandBar(): CommandBarControls | null {
+  return useContext(CommandBarContext);
+}
+
+/** A shell that knows the reader's role says so while it is mounted. */
+export function useCommandBarRole(role: ConsoleRole): void {
+  const report = useContext(CommandBarRoleContext);
+  useEffect(() => {
+    if (!report) return;
+    report(role);
+    return () => report(null);
+  }, [report, role]);
+}
+
+/** `useCommandBarRole` for a server page: renders nothing. */
+export function CommandBarRole({ role }: { role: ConsoleRole }) {
+  useCommandBarRole(role);
+  return null;
+}

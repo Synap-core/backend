@@ -17,10 +17,20 @@ import {
   timestamp,
   jsonb,
   boolean,
+  integer,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { CONTENT_KINDS, type ContentKind } from "@synap-core/types/renderables";
+import {
+  CONTENT_KINDS,
+  type ContentKind,
+  type Placement,
+} from "@synap-core/types/renderables";
+import type { AnchorKind } from "@synap-core/types/surfaces";
+import type {
+  CellBridgeDeclaredReads,
+  CellBridgeDeclaredWrites,
+} from "@synap-core/types/cell-bridge";
 import { workspaces } from "./workspaces.js";
 
 export type WidgetRendererType =
@@ -76,6 +86,25 @@ export function isPackageCellRendererType(
 export type WidgetTrustLevel = "trusted" | "installed" | "generated";
 
 /**
+ * Where a stored cell type stands (migration 0457). `active` = placeable,
+ * `retired` = uninstalled (kept for history and undo). Backfilled from
+ * `is_active`; the writers that flip `is_active` write it too.
+ *
+ * A cell waiting on a person's approval is NOT a row: it lives in its pending
+ * `cell/define` proposal until approved (`defineCell` writes no row before
+ * that), and "proposed" is derived from those proposals at read time (the
+ * frame read door's `{kind: "proposal"}` surface runs one in review). A
+ * `proposed` row would clash with the `(type_key, workspace_id)` unique index
+ * (a proposed REVISION of an active cell has nowhere to live), with every
+ * reader that filters on `is_active`, and with peer sync, which maps any
+ * inactive row to `retired` (impact map 7f6aca0c §c). The `draft` and
+ * `proposed` values migration 0457 named were never written and are gone
+ * (plan 98b7dd37 wave 1); the column has no CHECK, so no migration.
+ */
+export const CELL_TYPE_STATUSES = ["active", "retired"] as const;
+export type CellTypeStatus = (typeof CELL_TYPE_STATUSES)[number];
+
+/**
  * Functional role of a widget/cell definition — what surface it targets.
  *
  *   - "widget"          → bento add-block picker item (the default)
@@ -99,11 +128,15 @@ export type WidgetRole =
  *   - "collection"     → renders a view of MANY entities
  *   - "widget"         → generic, content-agnostic — the DEFAULT; never a
  *                        profile assignment, only placeable
+ *   - "document"       → renders ONE text document (a bundle's document cell,
+ *                        a document's look); no profile assignment
+ *   - "command-bar"    → renders the host's command bar (the host slot a
+ *                        binding of `command-bar` names); no profile assignment
  *
  * The column is plain `text` with no CHECK (migration 0111), so widening the
  * list needs no migration. Every zod door that accepts a `contentKind` MUST
  * build its enum from this const (`z.enum(CONTENT_KINDS)`) rather than
- * retyping the five literals: a hand-copied projection has already drifted
+ * retyping the literals: a hand-copied projection has already drifted
  * once (`entity-card` existed here but not in the Control Plane's publish
  * schema, so an entity-card cell could not be shipped as a package at all).
  */
@@ -285,6 +318,59 @@ export const widgetDefinitions = pgTable(
      * clears it: nobody approved that content here).
      */
     contentSha256: text("content_sha256"),
+
+    /**
+     * The reads this cell type's frame DECLARES it makes
+     * (`CellBridgeDeclaredReads`, `@synap-core/types/cell-bridge`): a subset
+     * of the ceiling `CELL_BRIDGE_READ_OPS`, checked by the server on its one
+     * frame read door (`surfaces.frameRead`, Hub `POST /frame/read`), which
+     * refuses a read outside it (`FRAME_READ_UNDECLARED`).
+     *
+     * NULL = declares nothing: the door refuses every read (as `[]`, logged
+     * `declared: false`; finding e8258461). Every write stores a declaration
+     * (`defineCell`: the writer's, else the read ops the source names; a
+     * synced row: its source's), and conversion `d1.surfaces.cell-reads`
+     * filled the rows written before. `[]` = reads nothing. See migration
+     * 0456.
+     */
+    reads: jsonb("reads").$type<CellBridgeDeclaredReads>(),
+
+    /**
+     * The writes this cell type's frame DECLARES (`CellBridgeDeclaredWrites`,
+     * a subset of `CELL_BRIDGE_WRITE_OPS`). Stored for the hosts to check;
+     * the server does not enforce it yet (a frame write still goes through
+     * the governed doors and the cell type's trust). NULL = declares nothing.
+     */
+    writes: jsonb("writes").$type<CellBridgeDeclaredWrites>(),
+
+    /**
+     * Where this cell type stands: active | retired
+     * (`CELL_TYPE_STATUSES`; a proposed cell is a pending proposal, never a
+     * row). Backfilled from `is_active` (migration 0457);
+     * written with it by every writer that flips it.
+     */
+    status: text("status").notNull().default("active").$type<CellTypeStatus>(),
+
+    /** The markdown a host without this cell shows (the catalog's `fallback`). NULL = none. */
+    fallback: text("fallback"),
+
+    /** The bodies it may be placed in (the catalog's `placements`). NULL = every placement. */
+    placements: jsonb("placements").$type<Placement[]>(),
+
+    /** The objects it may be anchored to (`AnchorKind`). NULL = any. */
+    anchorKinds: jsonb("anchor_kinds").$type<AnchorKind[]>(),
+
+    /**
+     * The kept version this row holds now: `widget_definition_versions.version`
+     * of this cell (migration 0480). Set only by `recordCellVersion`
+     * (`@synap/api` `services/cells/cell-versions.ts`), in the transaction of
+     * the write it records.
+     *
+     * NULL = no kept version describes the row: a row replicated from another
+     * pod (`routers/sync.ts` clears it on every replicated write, as it clears
+     * `content_sha256`). Its next local write records the next version.
+     */
+    liveVersion: integer("live_version"),
 
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
       .defaultNow()

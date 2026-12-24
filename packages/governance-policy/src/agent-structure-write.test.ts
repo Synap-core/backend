@@ -9,8 +9,8 @@ import {
 
 /**
  * D1/D2 — an AGENT's structure writes (workspace, cell, renderer promotion,
- * playbook, automation create/activate) ALWAYS propose: no rule, ownership or
- * autoApproveFor wildcard can widen them.
+ * playbook, automation create/activate) ALWAYS propose: no rule (wildcard
+ * included) or ownership can widen them.
  *
  * Humans never reach `decideAgentPolicy`, so "a human write is unchanged" is a
  * property of the caller, not something this pure engine can witness.
@@ -72,7 +72,7 @@ describe("rung 2.09 — agent structure-write floor (D1/D2)", () => {
       expect(
         decideAgentPolicy({
           ...pair,
-          autoApproveFor: [`${pair.subjectType}.*`, "*"],
+          governanceRuleVerdict: "auto",
           writesRequireProposal: false,
         })
       ).toEqual(FLOORED);

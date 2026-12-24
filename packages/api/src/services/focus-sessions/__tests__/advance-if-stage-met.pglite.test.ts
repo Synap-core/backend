@@ -159,11 +159,15 @@ import {
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
+  BUILT_IN_REACTIONS,
+  LANE_ROLLUP_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
   STAGE_MET_REACTION_ID,
+  nextCause,
 } from "@synap/jobs/utils/reactions.js";
 import { advanceStageReactionEffect } from "../../reactions/advance-stage-effect.js";
+import { rollUpReactionEffect } from "../../reactions/roll-up-effect.js";
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(advanceStageReactionEffect);
@@ -445,6 +449,95 @@ describe("the last required output met moves the step on, by itself", () => {
     expect(await movesOf(post)).toEqual([
       { to: "Scripted", sid: id, rid: STAGE_MET_REACTION_ID },
     ]);
+  });
+});
+
+describe("a lane's rolled-up output moves its parent's step (W7)", () => {
+  /** A closed lane of `parent`, spawned for `forOutput`, that delivered `spec`. */
+  async function closedLane(parent: string, forOutput: string | null) {
+    const child = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at, closed_at)
+       values ($1, $2, 'Lane', 'Lane', 'closed', $3::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now(), now())`,
+      [
+        child,
+        USER,
+        JSON.stringify([
+          spec({
+            key: "spec",
+            status: "done",
+            satisfiedByEvidence: {
+              kind: "ref",
+              id: "https://example.com/spec",
+              at: new Date().toISOString(),
+            },
+          }),
+        ]),
+      ]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
+       values ($1, 'session', $2, 'session', $3, 'spawned_from', $4::jsonb, now())`,
+      [
+        randomUUID(),
+        child,
+        parent,
+        JSON.stringify(forOutput ? { forOutput } : {}),
+      ]
+    );
+    return child;
+  }
+  const owedSpec = { kind: "document", label: "Spec", status: "pending" };
+
+  /**
+   * The lane's close move, through its built-in rule's REAL `roll_up` effect
+   * (R5b): planned, then applied with the cause the reactions job gives it.
+   */
+  async function rollUpByRule(lane: string) {
+    const rule = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    const move = {
+      transitionId: randomUUID(),
+      subjectType: "focus_session",
+      subjectId: lane,
+      to: "closed",
+      category: "done",
+    } as never;
+    const cause = nextCause(rule.id, move);
+    const out = [];
+    for (const w of await rollUpReactionEffect.plan(move, rule)) {
+      out.push(
+        await rollUpReactionEffect.apply(w, {
+          transition: move,
+          reaction: rule,
+          cause,
+        })
+      );
+    }
+    return out;
+  }
+
+  it("the lane meets the step's last required output: build → review, through the same rule", async () => {
+    const id = await runAt({ stage: "build", outputs: [owedSpec] });
+    const lane = await closedLane(id, "spec");
+    expect(await rollUpByRule(lane)).toEqual([
+      { status: "applied", transitionIds: [] },
+    ]);
+    // The met slot's move carries the lane rule's cause; the rule chains, so
+    // the step rule hears it.
+    await react(id);
+    const s = await sessionOf(id);
+    expect(s.current_stage).toBe("review");
+    expect(s.status).toBe("active");
+  });
+
+  it("NEGATIVE: a lane spawned for no output moves nothing", async () => {
+    const id = await runAt({ stage: "build", outputs: [owedSpec] });
+    const lane = await closedLane(id, null);
+    expect(await rollUpByRule(lane)).toEqual([]);
+    await react(id);
+    expect((await sessionOf(id)).current_stage).toBe("build");
   });
 });
 
@@ -784,6 +877,40 @@ describe("one step per fact", () => {
     });
     await deliver(id);
     expect((await sessionOf(id)).current_stage).toBe("build");
+  });
+
+  it("a declared grade waiting on its output does NOT hold the step (W5)", async () => {
+    // A later stage's criterion the person grades, naming an output that
+    // stage brings in: its grade card is filed from the start, and it is not
+    // the person's move before the output is made.
+    const id = await runAt({
+      stage: "build",
+      outputs: [
+        spec(),
+        {
+          key: "check-the-launch-post-is-right",
+          kind: "criterion",
+          label: "Check: The launch post is right",
+          criterionKey: "post-is-right",
+          outputKey: "launch-post",
+          owner: "human",
+          status: "pending",
+          blockedReason: "decision",
+          owedSince: new Date().toISOString(),
+        },
+      ],
+      criteria: [
+        {
+          key: "post-is-right",
+          statement: "The launch post is right",
+          check: { kind: "human" },
+          outputKey: "launch-post",
+          stageKey: "review",
+        },
+      ],
+    });
+    await deliver(id);
+    expect((await sessionOf(id)).current_stage).toBe("review");
   });
 });
 

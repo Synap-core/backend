@@ -10,6 +10,7 @@ export type {
   McpServerConfig,
   IntelligenceHubRequest,
   IntelligenceHubResponse,
+  TurnPersonalityBody,
   AgentHubRequest,
   AgentHubResponse,
   HubResponse,

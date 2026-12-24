@@ -10,37 +10,43 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { TRPCError } from "@trpc/server";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
-vi.mock("@synap/database", () => {
-  const makeDb = () => ({
-    query: {
-      channels: {
-        findFirst: vi.fn(),
-      },
-      messages: {
-        findFirst: vi.fn(),
-        findMany: vi.fn(),
-      },
-      workspaceMembers: {
-        findFirst: vi.fn(),
-      },
-    },
-    insert: vi.fn(() => ({ values: vi.fn(() => Promise.resolve()) })),
-    update: vi.fn(() => ({
-      set: vi.fn(() => ({ where: vi.fn(() => Promise.resolve()) })),
-    })),
-  });
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const makeDb = () => ({
+        query: {
+          channels: {
+            findFirst: vi.fn(),
+          },
+          messages: {
+            findFirst: vi.fn(),
+            findMany: vi.fn(),
+          },
+          workspaceMembers: {
+            findFirst: vi.fn(),
+          },
+        },
+        insert: vi.fn(() => ({ values: vi.fn(() => Promise.resolve()) })),
+        update: vi.fn(() => ({
+          set: vi.fn(() => ({ where: vi.fn(() => Promise.resolve()) })),
+        })),
+      });
 
-  return {
-    db: makeDb(),
-    eq: vi.fn((a, b) => ({ type: "eq", a, b })),
-    and: vi.fn((...args) => ({ type: "and", args })),
-    gt: vi.fn((a, b) => ({ type: "gt", a, b })),
-  };
-});
+      return {
+        db: makeDb(),
+        eq: vi.fn((a, b) => ({ type: "eq", a, b })),
+        and: vi.fn((...args) => ({ type: "and", args })),
+        gt: vi.fn((a, b) => ({ type: "gt", a, b })),
+      };
+    })()
+  )
+);
 
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: vi.fn(),

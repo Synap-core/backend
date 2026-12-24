@@ -194,6 +194,47 @@ describe("recordValue — each value in its type's reading", () => {
   });
 });
 
+describe("proposedRecord — a field set to another item the pod did not name", () => {
+  // Live shape (request d4407543, 11 Dec 2026): an automation sets a change's
+  // `session` to a bare id. Dropped, the request drew an empty change under
+  // Approve and Reject.
+  it("is still a row, said as another item, never a bare id or nothing", () => {
+    const record = proposedRecord({
+      changes: [
+        {
+          path: "properties.session",
+          label: "Session",
+          operation: "update",
+          after: UUID,
+        },
+      ],
+      action: "update",
+      targetName: "Synap-core/backend#1878",
+      kind: "change",
+    });
+    expect(record?.fields.map((f) => [f.label, f.op, f.after])).toEqual([
+      ["Session", "change", { kind: "unnamed" }],
+    ]);
+  });
+
+  it("a machine key holding an id stays out (Advanced has it)", () => {
+    const record = proposedRecord({
+      changes: [
+        {
+          path: "properties.ownerId",
+          label: "OwnerId",
+          operation: "update",
+          after: UUID,
+        },
+      ],
+      action: "update",
+      targetName: "Ship it",
+      kind: "task",
+    });
+    expect(record?.fields).toEqual([]);
+  });
+});
+
 describe("proposedRecord — a skill create: the code is read whole, first", () => {
   // > 600 characters and > 40 lines: both the old text clip and the card's
   // fold would have cut it.
@@ -290,7 +331,7 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
     (_, i) => `- Rule ${i}: write the caption the way the brief says.`
   ).join("\n");
 
-  it("an update draws the body's rewrite whole, as its changes, first", () => {
+  it("an update draws the body's rewrite whole, as the text's changes, never a field", () => {
     const record = proposedRecord({
       action: "update",
       kind: "skill",
@@ -313,13 +354,11 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
       ],
     })!;
     expect(record.title).toBe("creative-director");
-    const field = record.fields[0]!;
-    expect(field.key).toBe("body");
+    // The text is the object (slice 1b): no "Body" field, the rest stay.
+    expect(record.fields.map((f) => f.key)).toEqual(["description"]);
     expect(after.length).toBeGreaterThan(9_000);
     // Read paragraph by paragraph: what went, and every character it became.
-    expect(field.after?.kind).toBe("changes");
-    const lines =
-      field.after?.kind === "changes" ? field.after.change.lines : [];
+    const lines = record.bodyChange?.lines ?? [];
     const added = lines
       .flatMap((l) =>
         l.op === "add" ? [l.text] : l.op === "change" ? [l.after] : []
@@ -332,11 +371,10 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
       .join("\n");
     expect(added).toContain(after);
     expect(removed).toContain("Keep the brand voice.");
-    expect(field.before).toBeUndefined();
-    expect(field.wide).toBe(true);
+    expect(record.body).toBeUndefined();
   });
 
-  it("with no before on record, the new body is drawn whole as written", () => {
+  it("with no before on record, the new body is the text whole, as a create's", () => {
     const record = proposedRecord({
       action: "update",
       kind: "skill",
@@ -344,11 +382,9 @@ describe("proposedRecord — a skill's instructions are never cut", () => {
         { path: "body", label: "Body", operation: "update" as const, after },
       ],
     })!;
-    expect(record.fields[0]!.after).toEqual({
-      kind: "code",
-      text: after,
-      lines: 300,
-    });
+    expect(record.fields).toEqual([]);
+    expect(record.body).toBe(after);
+    expect(record.bodyChange).toBeUndefined();
   });
 
   it("code reads as a line diff over the whole code (never a prose diff)", () => {
@@ -454,6 +490,43 @@ describe("graphRecords — a capture graph's new records", () => {
       ["e0", "Ada", "person", 1],
       ["$op1", "Acme", "company", 0],
     ]);
+  });
+});
+
+describe("graphRecords — an import's new records (S3 run 6121331d)", () => {
+  it("never shows the import's bookkeeping; its source path stays", () => {
+    const [record] = graphRecords(
+      {
+        operations: [
+          {
+            op: "create_entity",
+            ref: "c0_src0",
+            profileSlug: "note",
+            title: "EEducation",
+            properties: {
+              folder: "3. 2nd Brain",
+              sourcePath: "3. 2nd Brain/EEducation.md",
+              contentHash: "17ff4e00",
+              importSource: "dir:4869616f16285255",
+              importSourceDocumentId: UUID,
+              importFieldHashes: { body: "a", title: "b" },
+            },
+          },
+        ],
+      },
+      () => undefined
+    );
+    const keys = record!.fields.map((f) => f.key);
+    expect(keys).toContain("properties.folder");
+    expect(keys).toContain("properties.sourcePath");
+    for (const hidden of [
+      "properties.contentHash",
+      "properties.importSource",
+      "properties.importSourceDocumentId",
+      "properties.importFieldHashes",
+    ]) {
+      expect(keys).not.toContain(hidden);
+    }
   });
 });
 
@@ -867,5 +940,54 @@ describe("proposedRecord — a card whose renderer is an HTML page", () => {
     const f = record.fields[0]!;
     expect(f.after).toMatchObject({ kind: "page", html: PAGE });
     expect(f.before).toMatchObject({ kind: "page", html: "<p>old</p>" });
+  });
+});
+
+/*
+ * A playbook update listed every stage, four of seven word for word (proposal
+ * d254a96f, "Repo cleanup", founder 29 Nov 2026): a change to the same value
+ * is not a change.
+ */
+describe("proposedRecord — a change to the same value is not drawn", () => {
+  it("lists only the stages whose text changed", () => {
+    const record = proposedRecord({
+      action: "update",
+      targetName: "Repo cleanup",
+      kind: "playbook",
+      changes: [
+        {
+          path: "stages.scope",
+          label: "Scope the repo",
+          operation: "update",
+          before: "Read the repo's landing rule.",
+          after: "Read the repo's landing rule. Start from the finding.",
+        },
+        {
+          path: "stages.classify",
+          label: "Classify with evidence",
+          operation: "update",
+          before: "Run the classifier.",
+          after: "Run the classifier.",
+        },
+      ],
+    });
+    expect(record?.fields.map((f) => f.label)).toEqual(["Scope the repo"]);
+  });
+
+  it("a value set for the first time is still a change", () => {
+    const record = proposedRecord({
+      action: "update",
+      targetName: "Repo cleanup",
+      kind: "playbook",
+      changes: [
+        {
+          path: "description",
+          label: "Description",
+          operation: "update",
+          after: "Clean every branch.",
+        },
+      ],
+    });
+    expect(record?.fields.map((f) => f.label)).toEqual(["Description"]);
   });
 });

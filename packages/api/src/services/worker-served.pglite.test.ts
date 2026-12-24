@@ -37,6 +37,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { apiKeys } from "@synap/database/schema";
+import { runWithRunReport } from "@synap/database";
 import { recordWorkerServed, workerRunnerVersion } from "./worker-served.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -134,6 +135,71 @@ describe("recordWorkerServed — the stamp", () => {
       expect(await recordWorkerServed(key, header, NOW)).toBe(false);
     }
     expect(await stampOf(key)).toEqual({
+      worker_served_at: null,
+      worker_served_version: null,
+    });
+  });
+
+  it("a one-shot worker (X-Synap-Runner-Mode: once) never stamps (0497)", async () => {
+    const headers: Record<string, string> = {
+      "x-synap-runner": "synap-worker/0.9.1",
+      "x-synap-runner-mode": "once",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => headers[name],
+        () => recordWorkerServed(key, "synap-worker/0.9.1", NOW)
+      )
+    ).toBe(false);
+    expect(await stampOf(key)).toEqual({
+      worker_served_at: null,
+      worker_served_version: null,
+    });
+    // The same worker without the mode stamps (the control).
+    const plain: Record<string, string> = {
+      "x-synap-runner": "synap-worker/0.9.1",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => plain[name],
+        () => recordWorkerServed(key, "synap-worker/0.9.1", NOW)
+      )
+    ).toBe(true);
+  });
+
+  it("a run's own call (its MCP config: session, process, runner) stamps; a --once run's never (synap-cli#144)", async () => {
+    const run: Record<string, string> = {
+      "x-synap-session": randomUUID(),
+      "x-synap-process": "worker-host:901:1761700000000",
+      "x-synap-runner-state": "busy",
+      "x-synap-runner": "synap-worker/1.5.0",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => run[name],
+        () => recordWorkerServed(key, run["x-synap-runner"], NOW)
+      )
+    ).toBe(true);
+    expect(await stampOf(key)).toEqual({
+      worker_served_at: NOW,
+      worker_served_version: "1.5.0",
+    });
+    const onceKey = randomUUID();
+    await q(
+      `insert into api_keys (id, user_id, key_name, key_prefix, key_hash) values ($1, 'agent-c', 'c', 'synap_hub_live_', $2)`,
+      [onceKey, `hash-${onceKey}`]
+    );
+    const once: Record<string, string> = {
+      ...run,
+      "x-synap-runner-mode": "once",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => once[name],
+        () => recordWorkerServed(onceKey, once["x-synap-runner"], NOW)
+      )
+    ).toBe(false);
+    expect(await stampOf(onceKey)).toEqual({
       worker_served_at: null,
       worker_served_version: null,
     });

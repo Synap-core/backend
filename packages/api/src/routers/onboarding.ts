@@ -27,6 +27,8 @@ import type {
   OnboardingJourneyProgressRecord,
   WorkspaceSettings,
 } from "@synap/database";
+import { AccessContext } from "../access/context.js";
+import { readScopeHome } from "../services/surfaces/scope-home.js";
 import { podAdminProcedure, podProcedure, router } from "../trpc.js";
 import { startFirstSession } from "../services/focus-sessions/first-session.js";
 import { proposeSetup, undoSetup } from "../services/onboarding/setup.js";
@@ -56,6 +58,7 @@ import {
   readCloudAnswers,
 } from "../services/onboarding-start.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
+import { readConsoleView } from "../services/preferences/console-view.js";
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
 import {
   ownerPrivateVisibleWhere,
@@ -847,18 +850,22 @@ const startPatchSchemas = {
     slug: z.string().min(1).max(200),
     source: z.enum(["cloud", "here"]),
   }),
+  // Going past tools, projects or apps (Continue or Skip) records only that:
+  // each tool, project or app was installed through its own door.
+  tools: z.object({}).strict(),
+  projects: z.object({}).strict(),
+  apps: z.object({}).strict(),
   // Going past the secure-access step records only that: each way in was
   // added through its own door (passkeys, the authenticator app, codes).
   access: z.object({}).strict(),
-  // Going past the defaults step records only that: each switch was written
-  // by its own setting's door (presence.setMode, governanceRules.*, ...).
-  defaults: z.object({}).strict(),
 } as const;
 type RecordableStep = keyof typeof startPatchSchemas;
 const START_VALUE_KEY: Record<RecordableStep, string> = {
   intent: "intent",
+  tools: "tools",
+  projects: "projects",
+  apps: "apps",
   access: "access",
-  defaults: "defaults",
 };
 
 const startValuesOf = (
@@ -917,14 +924,26 @@ export const onboardingRouter = router({
           .filter((slug) => collectionSlugs.has(slug))
       ).size;
       const readiness = resolveReadiness(meaningfulEntityCount);
-      const hasPrimarySurface =
-        workspaceContext?.settings.layout?.primarySurface != null;
+      // The space's Home is the surface attached to it (the one store), never
+      // the retired `settings.layout.primarySurface` mirror. A website or an
+      // app is a link-document row (`body: "app"`, with `appId` for an app).
+      const lens = input.lens;
+      const homeAnchor =
+        lens.kind === "workspace" || lens.kind === "project_workspace"
+          ? ({ kind: "workspace", id: lens.workspaceId } as const)
+          : lens.kind === "project"
+            ? ({ kind: "project", id: lens.projectId } as const)
+            : null; // the pod lens has no scope to hold a Home
+      const home = homeAnchor
+        ? await readScopeHome(AccessContext.from(ctx), homeAnchor)
+        : null;
+      const hasPrimarySurface = home != null;
       const primarySurfaceKind = (() => {
-        const surface = workspaceContext?.settings.layout?.primarySurface;
-        if (!surface) return undefined;
-        if (surface.kind === "app" || surface.kind === "url") {
-          return surface.kind;
-        }
+        if (!home) return undefined;
+        // `as const`: the answer's type stays the literal union the shared
+        // hook reads ("app" | "url" | "other"), never widened to string.
+        if (home.body === "app")
+          return home.appId ? ("app" as const) : ("url" as const);
         return "other" as const;
       })();
       const signals = {
@@ -1304,7 +1323,11 @@ export const onboardingRouter = router({
    * pod admin.
    */
   startState: podProcedure.query(async ({ ctx }) => {
-    const admin = await isPodAdmin(ctx.userId);
+    // Setup is for whoever is shown the admin console (managed pods M4,
+    // founder 15 Dec 2026): a pod admin, or the owner once they turn
+    // operations on. An owner who keeps them off is a member here, and a
+    // member is never onboarded.
+    const admin = (await readConsoleView(ctx.userId)).view === "admin";
     const journey = await findJourney(
       ctx.userId,
       POD_LENS,
@@ -1325,22 +1348,29 @@ export const onboardingRouter = router({
         steps: [],
         next: null,
         counts: { done: 0, total: START_STEP_IDS.length },
+        facts: null,
         cloud: null,
         starts: undefined,
       };
     }
-    const steps = deriveStartSteps(
-      await gatherStartFacts({
-        userId: ctx.userId,
-        values,
-        journeyStatus: journey?.status ?? null,
-      })
-    );
+    const facts = await gatherStartFacts({
+      userId: ctx.userId,
+      values,
+      journeyStatus: journey?.status ?? null,
+    });
+    const steps = deriveStartSteps(facts);
     const intentOpen = !steps[0]!.done;
     return {
       due,
       journey: serializeJourney(journey),
       steps,
+      // What the pod observed, so a step page can say "3 tools installed" or
+      // show a failed read (null) as a failure, never as zero.
+      facts: {
+        toolsInstalled: facts.toolsInstalled,
+        projectsCount: facts.projectsCount,
+        waysIn: facts.waysIn,
+      },
       next: nextStartStep(steps),
       counts: {
         done: steps.filter((s) => s.done).length,
@@ -1463,11 +1493,12 @@ export const onboardingRouter = router({
 
       // The last recordable step finishes pod admin's journey: `start:done`
       // is the journey's own status, so the pod sets it here, never a client
-      // (founder, 7 Nov 2026: onboarding ends after the defaults).
-      const finishes =
-        nextStartStep(
-          deriveStartSteps({ ...afterFacts, journeyStatus: "completed" })
-        ) === null;
+      // (founder, 7 Nov 2026: onboarding ends after the access step).
+      // Read under `active`: a `completed` status marks every step done (a
+      // finished journey has nothing left), which would finish on any step.
+      const finishes = deriveStartSteps(afterFacts)
+        .filter((s) => s.id !== "start:done")
+        .every((s) => s.done);
 
       const journey = await saveJourney({
         userId: ctx.userId,

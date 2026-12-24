@@ -9,10 +9,6 @@
 
 import type { ReactNode } from "react";
 import type { AskProvideRef } from "@synap-core/types/ask";
-import { ExitLink } from "../../../../lib/exit-link";
-import { openIn } from "../../../../lib/open-in";
-import { useT } from "../../../../lib/i18n/locale-provider";
-import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import type { AskControlView, AskDraft, AskSlot } from "./ask-detail";
 
 export { RADIO_CARD } from "../../../_lib/request/refuse-sheet";
@@ -60,6 +56,12 @@ export interface ControlsProps {
   onAskWhatFor?: () => void;
   /** That question is in the room. */
   askedWhatFor?: boolean;
+  /** The person's own words to the AI, into the session room (the ask stays open). */
+  onAskAbout?: (note: string) => void;
+  /** That message is on its way. */
+  askingAbout?: boolean;
+  /** When the last one landed (0: none): a landed message folds the field. */
+  askSentAt?: number;
   /**
    * "Refuse…", drawn beside the control's own verb (a secret's Give) or in
    * the row under it — the same trigger on every mode.
@@ -70,18 +72,3 @@ export interface ControlsProps {
 export type ProvideControlProps = ControlsProps & {
   control: Extract<AskControlView, { mode: "provide" }>;
 };
-
-/** "Open in app" — where a new secret, or a larger file, is added. */
-export function OpenInAppLink({ sessionId }: { sessionId: string }) {
-  const t = useT(REQUEST_CATALOGS);
-  return (
-    <ExitLink
-      exit={openIn({
-        kind: "objectInApp",
-        objectKind: "session",
-        id: sessionId,
-      })}
-      label={t("ask.openInApp")}
-    />
-  );
-}

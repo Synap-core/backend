@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { decideAgentPolicy, PROPOSE_REASON } from "./index.js";
 
 /**
- * D6 — an AGENT defining a kind or role is ALWAYS a proposal: no rule,
- * ownership or autoApproveFor wildcard can widen it.
+ * D6 — an AGENT defining a kind or role is ALWAYS a proposal: no rule
+ * (wildcard included) or ownership can widen it.
  *
  * Humans never reach `decideAgentPolicy` (the gate runs it only for an agent
  * principal or the anonymous-AI source path), so "a human create is unchanged"
@@ -43,12 +43,12 @@ describe("rung 2.08 — agent-defined schema floor (D6)", () => {
     ).toEqual(FLOORED);
   });
 
-  it("an autoApproveFor wildcard CANNOT widen it (rung 4), nor a trusted twin agent", () => {
+  it("a wildcard auto rule CANNOT widen it, nor a trusted twin agent", () => {
     expect(
       decideAgentPolicy({
         subjectType: "profile",
         action: "create",
-        autoApproveFor: ["profile.*", "*"],
+        governanceRuleVerdict: "auto",
         writesRequireProposal: false,
       })
     ).toEqual(FLOORED);

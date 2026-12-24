@@ -35,7 +35,7 @@
 import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { focusSessions } from "../schema/focus-sessions.js";
-import { links } from "../schema/links.js";
+import { LINK_UNIQUE_EDGE_CONFLICT, links } from "../schema/links.js";
 import { isUuid } from "@synap-core/types/property-render";
 
 export interface RecordSessionSpawnInput {
@@ -53,6 +53,15 @@ export interface RecordSessionSpawnInput {
    * Shallow-merged as `metadata.suspended` (one slot, last push wins).
    */
   suspendedIntent?: string | null;
+  /**
+   * The key of the PARENT's output this child is spawned to deliver, stored
+   * as `metadata.forOutput` on the edge: the lane rollup
+   * (api `services/focus-sessions/lane-rollup.ts`) meets that one slot when
+   * the child closes done, and nothing else. The CALLER checks it first (the
+   * spawner may write the parent, the parent declares the output:
+   * `checkSpawnTarget`); this producer only records it.
+   */
+  forOutput?: string | null;
 }
 
 export type RecordSessionSpawnResult =
@@ -105,17 +114,9 @@ export async function recordSessionSpawn(
       toId: input.parentSessionId,
       linkType: "spawned_from",
       createdBy: input.userId,
-      metadata: {},
+      metadata: input.forOutput ? { forOutput: input.forOutput } : {},
     })
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    });
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT);
 
   const intent = input.suspendedIntent?.trim();
   if (!intent) return { linked: true, suspendedIntentRecorded: false };
@@ -161,9 +162,11 @@ export async function recordSessionSpawn(
  * cross-user disclosure — add the floor here before adding such a producer.
  */
 export async function getParentSessionId(
-  sessionId: string
+  sessionId: string,
+  /** Read on this handle (a caller's transaction); default the pool. */
+  executor: Pick<typeof db, "select"> = db
 ): Promise<string | null> {
-  const [row] = await db
+  const [row] = await executor
     .select({ toId: links.toId })
     .from(links)
     .where(
@@ -176,6 +179,54 @@ export async function getParentSessionId(
     )
     .limit(1);
   return row?.toId ?? null;
+}
+
+/** What a child was spawned from, and for which of the parent's outputs. */
+export type SessionSpawnTarget =
+  | { kind: "none" }
+  /** More than one `spawned_from` edge: no single parent to act on. */
+  | { kind: "ambiguous"; parentSessionIds: string[] }
+  | {
+      kind: "one";
+      parentSessionId: string;
+      /** `metadata.forOutput` on the edge; null = spawned for no output. */
+      forOutput: string | null;
+    };
+
+/**
+ * The parent of `sessionId` AND the output it was spawned for, for a caller
+ * that WRITES on the strength of the edge (the lane rollup). Unlike
+ * {@link getParentSessionId}, which takes any one edge, it refuses a session
+ * with several parents (`ambiguous`): acting on an arbitrary one is a guess.
+ * The same owner property as {@link getParentSessionId} holds.
+ */
+export async function getSessionSpawnTarget(
+  sessionId: string
+): Promise<SessionSpawnTarget> {
+  const rows = await db
+    .select({ toId: links.toId, metadata: links.metadata })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "session"),
+        eq(links.fromId, sessionId),
+        eq(links.toType, "session"),
+        eq(links.linkType, "spawned_from")
+      )
+    )
+    .limit(2);
+  if (rows.length === 0) return { kind: "none" };
+  if (rows.length > 1) {
+    return { kind: "ambiguous", parentSessionIds: rows.map((r) => r.toId) };
+  }
+  const raw = (rows[0]!.metadata as Record<string, unknown> | null)?.[
+    "forOutput"
+  ];
+  return {
+    kind: "one",
+    parentSessionId: rows[0]!.toId,
+    forOutput: typeof raw === "string" && raw.trim() ? raw.trim() : null,
+  };
 }
 
 /** Batch form of {@link getParentSessionId} — one query for a session list. */

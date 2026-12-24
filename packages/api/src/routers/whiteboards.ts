@@ -8,8 +8,43 @@
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { db, eq, desc, and, readDocumentVersionContent } from "@synap/database";
-import { views, documents, documentVersions } from "@synap/database/schema";
+import {
+  views,
+  documents,
+  documentVersions,
+  documentVersionPreReleaseColumns,
+  documentVersionIsDraft,
+} from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+
+/**
+ * Refuse a restore the open room will refuse: a room that failed to load the
+ * board (the realtime server's own flag, `YjsRoomStateReply.loadFailed`) or
+ * whose state cannot be decoded is a CONFLICT with the reason; a realtime
+ * server that does not answer is SERVICE_UNAVAILABLE. A closed room passes.
+ */
+async function assertRoomTakesRestore(
+  yjsRoomId: string,
+  documentId: string
+): Promise<void> {
+  const { readLiveRecords, BoardSceneReadError } =
+    await import("../services/whiteboards/read-board-scene.js");
+  try {
+    await readLiveRecords(yjsRoomId, documentId);
+  } catch (err) {
+    if (err instanceof BoardSceneReadError) {
+      throw new TRPCError({
+        code:
+          err.reason === "live_unavailable"
+            ? "SERVICE_UNAVAILABLE"
+            : "CONFLICT",
+        message: `The version was not restored: ${err.message}`,
+        cause: err,
+      });
+    }
+    throw err;
+  }
+}
 
 export const whiteboardsRouter = router({
   /**
@@ -90,6 +125,8 @@ export const whiteboardsRouter = router({
           where: eq(documentVersions.documentId, view.documentId),
           orderBy: desc(documentVersions.createdAt),
           limit: input.limit,
+          // Release fields (0533) stay out until versions slice 2.
+          columns: documentVersionPreReleaseColumns,
         }),
         db.query.documents.findFirst({
           where: eq(documents.id, view.documentId),
@@ -133,10 +170,13 @@ export const whiteboardsRouter = router({
 
       const yjsRoomId = view.yjsRoomId ?? `whiteboard-${view.documentId}`;
 
-      // Get version
-      const version = await db.query.documentVersions.findFirst({
+      // Get version: one OF THIS BOARD'S document (a version id of another
+      // document is "not found", never restored into this board).
+      const found = await db.query.documentVersions.findFirst({
         where: eq(documentVersions.id, input.versionId),
       });
+      const version =
+        found && found.documentId === view.documentId ? found : undefined;
 
       if (!version) {
         throw new TRPCError({
@@ -144,6 +184,12 @@ export const whiteboardsRouter = router({
           message: "Version not found",
         });
       }
+
+      // A room that failed to load its saved content refuses a restore (the
+      // realtime bridge answers 409 inside the job, where the person never
+      // sees it: their "Restoring…" never ended). Ask the room first and say
+      // why here; a realtime server that does not answer is a refusal too.
+      await assertRoomTakesRestore(yjsRoomId, view.documentId);
 
       // Publish restore job via pg-boss
       const { getBoss } = await import("@synap/jobs");
@@ -176,6 +222,8 @@ export const whiteboardsRouter = router({
     .query(async ({ input, ctx }) => {
       const version = await db.query.documentVersions.findFirst({
         where: eq(documentVersions.id, input.versionId),
+        // Release fields (0533) stay out until versions slice 2.
+        columns: documentVersionPreReleaseColumns,
       });
 
       if (!version) {
@@ -256,9 +304,27 @@ export const whiteboardsRouter = router({
         });
       }
 
-      await db
+      // A release is kept for good (0533): refused here, as a person's
+      // error, never a raw check_violation from the trigger. The delete
+      // names drafts only, so a version promoted between the read above and
+      // this write is kept and refused the same way.
+      const releaseRefusal = () =>
+        new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This version is a release: a release is kept for good and cannot be deleted.",
+        });
+      if (version.kind === "release") throw releaseRefusal();
+      const deleted = await db
         .delete(documentVersions)
-        .where(eq(documentVersions.id, input.versionId));
+        .where(
+          and(
+            eq(documentVersions.id, input.versionId),
+            documentVersionIsDraft()
+          )
+        )
+        .returning({ id: documentVersions.id });
+      if (deleted.length === 0) throw releaseRefusal();
 
       if (version.storageKey) {
         const { storage } = await import("@synap/storage");

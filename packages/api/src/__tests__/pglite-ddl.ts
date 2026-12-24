@@ -14,8 +14,18 @@
  * timestamps, `'{}'` for jsonb). Enums and other non-basic types map to `text`.
  * NOT emitted: NOT NULL, foreign keys, indexes, checks — a test that needs a
  * constraint asserts it on purpose, by adding it itself.
+ *
+ * ONE EXCEPTION, `waits`: its one-waiting-row unique index
+ * (`uq_waits_waiting`) is emitted with it, read from the migration that made
+ * it (never a hand copy), because the Waits write door's dedup IS that index
+ * (`INSERT … ON CONFLICT DO NOTHING`): without it a second bind silently makes
+ * a second waiting Wait, and a uniqueness bug never shows in a test (finding
+ * 38fe083b).
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as schema from "@synap/database/schema";
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -78,13 +88,225 @@ const OWING_TABLES: readonly PgTable[] = [
   schema.focusSessions,
 ];
 
-/** The DDL for several tables, in order (plus the outbox an owing table needs). */
+/**
+ * The tables whose door OWES its fact in the same transaction, in the event
+ * outbox (W-b): a channel message (`oweMessageEvent`, `message.sent` /
+ * `message.received`), a Wait change (`WAIT_FACT_DOOR`, `wait.*`), a
+ * session handed to an agent or a run's end on it (`attachSessionAgent`,
+ * `reportRunnerState`: `focus_session.agent_handed` / `.run_ended`), a
+ * proposal's review (`transitionProposal` owes `proposal.approved` /
+ * `.rejected` in its move's statement, E-β2), a notification
+ * (`NotificationService.create` owes `notification.created`). A fixture that
+ * stands one of them up gets `event_outbox` with it, so the write does not
+ * fail on a missing outbox (and roll back).
+ */
+const EVENT_OWING_TABLES: readonly PgTable[] = [
+  schema.messages,
+  schema.waits,
+  schema.focusSessions,
+  schema.proposals,
+  schema.notifications,
+];
+
+/**
+ * What a question's slot write also writes (plan b4e8769a A6/A7): every
+ * question the person owes binds its Wait in the slot door's transaction
+ * (`bindAskWaits`, from `oweSlotTransitions`), and each Wait change records a
+ * `wait.*` fact: owed into `event_outbox` (`WAIT_FACT_DOOR`, registered when
+ * @synap/events loads; {@link EVENT_OWING_TABLES}), else appended to
+ * `events`. A fixture with `focus_sessions` gets them, so the next door that
+ * files a question does not break it again (24 suites went red that way on
+ * #1889).
+ */
+const WAIT_TABLES: readonly PgTable[] = [schema.waits, schema.events];
+
+/**
+ * What a door that files a question READS before it writes (F5, the stakes
+ * rule: `readPodStakesFacts`): the pending `proposals` that make a question a
+ * commitment (the session's awaited gate, a human-only move on its entity).
+ * Read only, so no outbox. Created by {@link pgliteWaitsDdl} ("if not
+ * exists", after the suite's own tables) and not by `pgliteSchemaDdl`, whose
+ * suites name every table they stand up.
+ */
+const ASK_READ_TABLES: readonly PgTable[] = [schema.proposals];
+
+const WAITS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0499_waits.sql"
+);
+
+/**
+ * The migration's `uq_waits_waiting` statement, as written there. Throws when
+ * the migration no longer has it (the fixture would silently lose the dedup).
+ */
+export function waitsUniqueIndexDdl(): string {
+  const sql = readFileSync(WAITS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "uq_waits_waiting"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${WAITS_MIGRATION} has no uq_waits_waiting index statement.`
+    );
+  }
+  return m[0];
+}
+
+const LINKS_UNIQUE_EDGE_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0535_links_unique_edge_active.sql"
+);
+
+/**
+ * The migration's `idx_links_unique_edge` statement (one ACTIVE edge per
+ * from, to and type), as written there: a link door whose insert names it in
+ * its ON CONFLICT needs it. Throws when the migration no longer has it.
+ */
+export function linksUniqueEdgeDdl(): string {
+  const sql = readFileSync(LINKS_UNIQUE_EDGE_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${LINKS_UNIQUE_EDGE_MIGRATION} has no idx_links_unique_edge index statement.`
+    );
+  }
+  return m[0];
+}
+
+const VIEWS_SCOPED_SURFACE_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
+);
+
+/**
+ * The migration's `views_scoped_surface_uniq_idx` statement (one board per
+ * place, one pod board per person), as written there: the board resolver
+ * converges a racing second create on it. Throws when the migration no
+ * longer has it.
+ */
+export function viewsScopedSurfaceIndexDdl(): string {
+  const sql = readFileSync(VIEWS_SCOPED_SURFACE_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "views_scoped_surface_uniq_idx"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${VIEWS_SCOPED_SURFACE_MIGRATION} has no views_scoped_surface_uniq_idx index statement.`
+    );
+  }
+  return m[0];
+}
+
+const ACCESS_REQUESTS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0465_access_requests.sql"
+);
+
+/**
+ * The migration's two unique indexes of the access-request tables, as written
+ * there: the refusal record (one row per key and permission set) and the ONE
+ * open request per key are upserts on them, so without them a filing fails
+ * quietly. Throws when the migration no longer has one.
+ */
+export function accessRequestsUniqueIndexDdl(): string {
+  const sql = readFileSync(ACCESS_REQUESTS_MIGRATION, "utf8");
+  return ["access_refusals_key_set_uidx", "access_requests_open_key_uidx"]
+    .map((name) => {
+      const m = sql.match(
+        new RegExp(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}"[\\s\\S]*?;`)
+      );
+      if (!m) {
+        throw new Error(
+          `pglite-ddl: ${ACCESS_REQUESTS_MIGRATION} has no ${name} index statement.`
+        );
+      }
+      return m[0];
+    })
+    .join("\n");
+}
+
+const EVENT_OUTBOX_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0502_event_outbox.sql"
+);
+
+/**
+ * The migration's `event_outbox_dedupe_uq` statement: an owe with a dedupe key
+ * is an upsert on it, so without it that owe fails (and rolls its write back).
+ * Throws when the migration no longer has it.
+ */
+export function eventOutboxDedupeIndexDdl(): string {
+  const sql = readFileSync(EVENT_OUTBOX_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "event_outbox_dedupe_uq"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EVENT_OUTBOX_MIGRATION} has no event_outbox_dedupe_uq index statement.`
+    );
+  }
+  return m[0];
+}
+
+/** A table's DDL, plus its index when the fixture must carry one. */
+function tableWithIndexDdl(table: PgTable, ddl: string): string {
+  if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
+  if (table === schema.eventOutbox) {
+    return `${ddl}\n${eventOutboxDedupeIndexDdl()}`;
+  }
+  return ddl;
+}
+
+/**
+ * The tables whose reads also read `space_access` (a playbook or skill is
+ * usable and readable where it is shared: `usableInSpaceWhere`,
+ * `sharedReadableWhere`).
+ */
+const SHARED_TABLES: readonly PgTable[] = [schema.playbooks, schema.skills];
+
+/**
+ * The DDL for several tables, in order, plus what they need: the outbox an
+ * owing table writes, the grants a shareable table's reads join.
+ */
 export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
-  const owes =
-    tables.some((t) => OWING_TABLES.includes(t)) &&
-    !tables.includes(schema.lifecycleTransitionOutbox);
-  return [...tables, ...(owes ? [schema.lifecycleTransitionOutbox] : [])]
-    .map(pgliteTableDdl)
+  const needs = (of: readonly PgTable[], table: PgTable) =>
+    tables.some((t) => of.includes(t)) && !tables.includes(table);
+  return [
+    ...tables,
+    ...(needs(OWING_TABLES, schema.lifecycleTransitionOutbox)
+      ? [schema.lifecycleTransitionOutbox]
+      : []),
+    ...(needs(EVENT_OWING_TABLES, schema.eventOutbox)
+      ? [schema.eventOutbox]
+      : []),
+    ...(needs(SHARED_TABLES, schema.spaceAccess) ? [schema.spaceAccess] : []),
+    ...WAIT_TABLES.filter((t) => needs([schema.focusSessions], t)),
+  ]
+    .map((t) => tableWithIndexDdl(t, pgliteTableDdl(t)))
+    .join("\n");
+}
+
+/**
+ * The `waits`, `events` and `event_outbox` tables, and the `proposals` a
+ * question's door reads, each only if it is not there yet, for a suite that
+ * builds its own tables and writes a question's slot (see
+ * {@link WAIT_TABLES}, {@link EVENT_OWING_TABLES}, {@link ASK_READ_TABLES}).
+ * Run it AFTER the suite's own tables: a suite that creates `events` or
+ * `proposals` itself keeps its own.
+ */
+export function pgliteWaitsDdl(): string {
+  return [...WAIT_TABLES, schema.eventOutbox, ...ASK_READ_TABLES]
+    .map((t) =>
+      tableWithIndexDdl(
+        t,
+        pgliteTableDdl(t).replace(
+          /^create table /,
+          "create table if not exists "
+        )
+      )
+    )
     .join("\n");
 }
 

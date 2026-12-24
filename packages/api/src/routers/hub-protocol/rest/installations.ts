@@ -57,6 +57,7 @@ import {
   INSTALLATION_REQUEST_ACTIONS,
   listComputerOwnInstallations,
   listInstallations,
+  INSTALLATION_WAITING_REASONS,
   loadPersonsComputer,
   resolveCallerComputer,
   type ComputerRef,
@@ -96,6 +97,47 @@ const InstallationSchema = z
       .enum(["ok", "degraded", "drifted", "stale", "unknown", "failed"])
       .nullable(),
     healthDetail: z.string().nullable(),
+    settings: z
+      .record(z.string(), z.unknown())
+      .describe(
+        "What the person entered for this tool on this computer, as approved (`{}` when it declares none)"
+      ),
+    postInstall: z
+      .object({
+        steps: z.array(z.string()),
+        url: z.string().optional(),
+      })
+      .nullable()
+      .describe(
+        "The steps the person does once it is installed, for this computer's system; null when it declares none (or its block is broken: see postInstallProblem)"
+      ),
+    postInstallProblem: z
+      .string()
+      .nullable()
+      .describe(
+        "The approved snapshot's post-install block no longer passes the computer contract: why. Null when it is fine"
+      ),
+    toolState: z
+      .object({
+        state: z.enum(["running", "paused", "stopped"]),
+        reason: z.string().nullable(),
+        since: z.string().nullable(),
+        reportedAt: z.string(),
+      })
+      .nullable()
+      .describe(
+        "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
+      ),
+    waiting: z
+      .object({
+        reason: z.enum(INSTALLATION_WAITING_REASONS),
+        text: z.string(),
+        since: z.string().nullable(),
+      })
+      .nullable()
+      .describe(
+        "Why a planned installation has not started: the switch is off (INSTALLS_OFF), it is on but no live key of the computer carries it (INSTALLS_KEY_MISSING), the computer's worker was refused since it last asked for work because the key it sends lacks the permission (KEY_REFUSED, refused at `since`), no job of it is queued because it waits for a prerequisite (PREREQUISITE) or nothing queued it (NOT_QUEUED), the computer's runner never asked for work (RUNNER_NEVER_SEEN) or not since `since` (RUNNER_QUIET), else QUEUED; `text` is the sentence for the person. Null when it is not planned or a job of it is running"
+      ),
     updatedAt: z.string(),
   })
   .openapi("Installation");
@@ -108,6 +150,12 @@ export const InstallationRequestBodySchema = z
     computer: z.string().min(1).max(200).optional(),
     version: z.string().min(1).max(128).optional(),
     sessionId: z.string().uuid().optional(),
+    /**
+     * Install or update: settings for this tool on this computer
+     * (`manifest.settings`), merged over the ones kept, then the defaults.
+     * A key `null` clears it. A bad value is a 400 `INVALID_SETTINGS`.
+     */
+    settings: z.record(z.string(), z.unknown()).optional(),
   })
   .strict()
   .openapi("InstallationRequest");
@@ -204,9 +252,36 @@ export function registerInstallationsRoutes(app: HubHono): void {
             },
           },
         },
+        400: {
+          description:
+            "The settings are not valid (`code: INVALID_SETTINGS`): each problem by setting key in `problems` (`key: null` = the whole set), or settings sent with a check or a removal",
+          content: {
+            "application/json": {
+              schema: z
+                .object({
+                  code: z.literal("INVALID_SETTINGS"),
+                  error: z.string(),
+                  problems: z
+                    .array(
+                      z.object({
+                        key: z
+                          .string()
+                          .nullable()
+                          .describe(
+                            "The setting's key; null when the problem is with the whole set"
+                          ),
+                        message: z.string(),
+                      })
+                    )
+                    .optional(),
+                })
+                .openapi("InstallationSettingsInvalid"),
+            },
+          },
+        },
         409: {
           description:
-            'The computer cannot take it ("Installs from the pod" is off, or its placement refuses it), or nothing is installed to check or remove. On the pod (`computer: "pod"`): an action other than install, or a capability that runs only on a computer (`code: CANNOT_INSTALL`)',
+            'The computer cannot take it ("Installs from the pod" is off, or its placement refuses it), or nothing is installed to check or remove. A capability whose stored computer blocks (settings, login item, post-install) no longer pass the contract (`code: BROKEN_DEFINITION`). On the pod (`computer: "pod"`): an action other than install, or a capability that runs only on a computer (`code: CANNOT_INSTALL`)',
           content: { "application/json": { schema: ErrorSchema } },
         },
       },
@@ -282,12 +357,17 @@ export function registerInstallationsRoutes(app: HubHono): void {
           action: req.action,
           version: req.version ?? null,
           ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+          ...(req.settings ? { settings: req.settings } : {}),
         });
         if (out.status === "refused")
           return c.json(
             out.code === "DENIED"
               ? { error: out.error }
-              : { code: out.code, error: out.error },
+              : {
+                  code: out.code,
+                  error: out.error,
+                  ...(out.problems ? { problems: out.problems } : {}),
+                },
             out.httpStatus
           ) as never;
         if (out.status === "proposed")

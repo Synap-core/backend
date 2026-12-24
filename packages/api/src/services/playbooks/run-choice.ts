@@ -126,7 +126,9 @@ export async function readPlaybookRunChoice(p: {
     theirs.map((a) => ({
       agentUserId: a.agentUserId,
       name: a.name,
-      computer: a.computer?.name ?? null,
+      // What tells two alike agents apart: the computer it runs on, else
+      // where its key was last seen (no longer served as its computer).
+      computer: a.computer?.name ?? a.lastSeenOn ?? null,
       reach: a.reach,
     }))
   );

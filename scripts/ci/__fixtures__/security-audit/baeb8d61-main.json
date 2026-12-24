@@ -1,0 +1,44 @@
+{
+  "actions": [],
+  "advisories": {
+    "1113161": {
+      "findings": [
+        {
+          "version": "6.14.1",
+          "paths": [
+            "packages__api>@modelcontextprotocol/sdk>express>qs"
+          ]
+        }
+      ],
+      "id": 1113161,
+      "title": "qs's arrayLimit bypass in comma parsing allows denial of service",
+      "module_name": "qs",
+      "cves": [
+        "CVE-2026-2391"
+      ],
+      "vulnerable_versions": ">=6.7.0 <=6.14.1",
+      "patched_versions": ">=6.14.2",
+      "severity": "low",
+      "cwe": [
+        "CWE-20"
+      ],
+      "github_advisory_id": "GHSA-w7fw-mjwx-w883",
+      "url": "https://github.com/advisories/GHSA-w7fw-mjwx-w883",
+      "created": "2026-02-12T17:04:39.000Z"
+    }
+  },
+  "muted": [],
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 11,
+      "moderate": 56,
+      "high": 1,
+      "critical": 0
+    },
+    "dependencies": 1331,
+    "devDependencies": 0,
+    "optionalDependencies": 0,
+    "totalDependencies": 1331
+  }
+}

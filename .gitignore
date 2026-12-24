@@ -33,6 +33,10 @@ next-env.d.ts
 
 # Claude Code (worktrees, local settings, agent scratch state)
 .claude/
+# Per-machine MCP client config and Playwright MCP page snapshots: personal and
+# generated, never source.
+.mcp.json
+.playwright-mcp/
 
 # OS
 .DS_Store
@@ -73,6 +77,8 @@ kratos/kratos.yml.*
 # MinIO runtime data (never source-controlled)
 data/
 **/.minio.sys/
+# …but pod admin's Data section page is source (route `/data`).
+!apps/pod-admin/app/(admin)/data/
 
 # Cloudflare Wrangler build artifacts
 .wrangler/
@@ -95,3 +101,6 @@ deploy/state/
 
 # pnpm pack output (scripts/contracts-publish.mjs packs here, then copies out).
 packages/*/*.tgz
+
+# eslint cache (absolute local paths)
+.eslintcache

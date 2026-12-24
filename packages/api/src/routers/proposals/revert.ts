@@ -26,6 +26,7 @@ import {
   type DocumentEditRecord,
 } from "../../services/document-patch/document-edit-undo.js";
 import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
+import { readAppliedMove } from "./applied-move.js";
 
 // ---------------------------------------------------------------------------
 // Revert planning (pure — no DB, fully unit-testable)
@@ -72,6 +73,11 @@ export type ProposalRevertPlan =
       projectIds?: string[];
       linkIds?: string[];
       projectSubjectIds?: Record<string, string>;
+      /**
+       * Entity bodies an `update_entity` rewrote: each put back only while
+       * the body still holds what the write left (`undoDocumentEdit`).
+       */
+      documentEdits?: DocumentEditRecord[];
     }
   | { kind: "restore-delete"; entityId: string }
   /**
@@ -220,13 +226,18 @@ export function planProposalRevert(
         ?.rowPatches;
       const patches = (stamped ?? []).filter((p) => p.kind === "focus_session");
       if (patches.length > 0) {
-        return creationsPlanFromRecord({ rowPatches: patches });
+        // With it, the edge a goal filing wrote (`recordFilingLink`).
+        const linkIds = (materialized as CompleteMaterializedRecord).linkIds;
+        return creationsPlanFromRecord({
+          rowPatches: patches,
+          ...(linkIds?.length ? { linkIds } : {}),
+        });
       }
       return {
         kind: "unsupported",
         reason: stamped
           ? "Revert of this session update is not supported: it changed nothing, so there is nothing to undo."
-          : "Revert of this session update is not supported: undo restores a session's title, goal, progress, project and goal filing only (a goal filing that also listed its space on the project cannot be undone), and this change also touched something else (or was applied before undo records were kept).",
+          : "Revert of this session update is not supported: undo restores a session's title, goal, progress, project and goal filing only, and this change also touched something else (or was applied before undo records were kept).",
       };
     }
     if (
@@ -353,7 +364,8 @@ export function planProposalRevert(
       (plan.rendererBindingIds?.length ?? 0) === 0 &&
       (plan.sessionIds?.length ?? 0) === 0 &&
       (plan.projectIds?.length ?? 0) === 0 &&
-      (plan.linkIds?.length ?? 0) === 0;
+      (plan.linkIds?.length ?? 0) === 0 &&
+      (plan.documentEdits?.length ?? 0) === 0;
 
     // Fallback for LEGACY branches whose created id IS the proposal target and
     // which never stamped `materialized` at all (generic `.validated` entity
@@ -435,8 +447,11 @@ export function planProposalRevert(
         : proposal.data
     ) as Record<string, unknown> | null | undefined;
     const entityId = move?.entityId ?? move?.id;
-    const movedTo = move?.to;
-    const restoreTo = move?.expectedFrom;
+    // What the approval really moved, when it says (it applied from where
+    // the thing stood, or stopped part-way): else the move as filed.
+    const applied = readAppliedMove(proposal.data);
+    const movedTo = applied ? applied.to : move?.to;
+    const restoreTo = applied ? applied.from : move?.expectedFrom;
     if (
       typeof entityId === "string" &&
       typeof movedTo === "string" &&
@@ -625,6 +640,24 @@ export function revertableForRow(row: RevertPlannerInput): boolean {
 }
 
 /**
+ * The body rewrites still standing: an edit whose op was already undone on its
+ * own (`byOp[...].revertedAt`) is not put back a second time (it would read as
+ * "changed since" and be named as a skip for nothing).
+ */
+function liveDocumentEdits(
+  record: CompleteMaterializedRecord
+): DocumentEditRecord[] {
+  const undone = new Set(
+    Object.values(record.byOp ?? {})
+      .filter((entry) => entry.revertedAt && entry.documentEdit)
+      .map((entry) => JSON.stringify(entry.documentEdit))
+  );
+  return (record.documentEdits ?? []).filter(
+    (edit) => !undone.has(JSON.stringify(edit))
+  );
+}
+
+/**
  * The `delete-creations` plan for a materialized record — shared by
  * `planProposalRevert` (undo an approved proposal) and a connected plan's
  * COMPENSATION (undo what a failed plan had applied), so both undo from the
@@ -652,6 +685,9 @@ export function creationsPlanFromRecord(
     projectIds: [...(record.projectIds ?? [])],
     linkIds: [...(record.linkIds ?? [])],
     projectSubjectIds: { ...(record.projectSubjectIds ?? {}) },
+    ...(liveDocumentEdits(record).length
+      ? { documentEdits: liveDocumentEdits(record) }
+      : {}),
   };
 }
 
@@ -761,6 +797,7 @@ export function planProposalOpRevert(
         (d) => d.entityId === entry.entityId
       )
     );
+    if (entry.documentEdit) plan.documentEdits = [entry.documentEdit];
   } else if (entry.update) {
     // A config row a rebuild CHANGED: restore its own before, and only that.
     plan.rowPatches = (record.rowPatches ?? []).filter(
@@ -820,6 +857,7 @@ export function planProposalOpRevert(
       (plan.cellIds?.length ?? 0) +
       (plan.rendererBindingIds?.length ?? 0) +
       (plan.rowPatches?.length ?? 0) +
+      (plan.documentEdits?.length ?? 0) +
       plan.propertyDiffs.length ===
     0;
   if (empty) {

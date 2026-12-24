@@ -36,6 +36,7 @@
  * what its grant does not read (flows, without `playbook.read`) is listed in
  * `withheld`, never answered as empty.
  */
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import {
   and,
@@ -44,13 +45,12 @@ import {
   eq,
   getRequestGrant,
   inArray,
-  isNull,
   liveRunStatusWhere,
-  or,
   playbookRuns,
   playbooks,
   readStoredIntent,
   workspaces,
+  usableInSpaceWhere,
 } from "@synap/database";
 import {
   resolveStageCategory,
@@ -84,7 +84,9 @@ export const flowOfInput = z.object({
   ...boardLensInput,
   /** done/lost states count what entered them within the last N days. */
   window: z
-    .object({ days: z.number().int().min(1).max(366) })
+    .object({
+      days: z.number().int().min(1).max(TIME_READ_CAPS.dated.narrowedDays),
+    })
     .default({ days: 30 }),
   /** Cards per state (capped list; the count is always exact). */
   firstN: z.number().int().min(0).max(50).default(10),
@@ -188,14 +190,12 @@ export async function readFlowOf(
   // The space's flows and the pod-wide ones; no lens = every flow the
   // caller sees; `null` = pod-wide only.
   const flowSpace =
-    typeof lensWorkspaceId === "string"
-      ? or(
-          isNull(playbooks.workspaceId),
-          eq(playbooks.workspaceId, lensWorkspaceId)
-        )
-      : lensWorkspaceId === null
-        ? isNull(playbooks.workspaceId)
-        : undefined;
+    lensWorkspaceId === undefined
+      ? undefined
+      : usableInSpaceWhere(playbooks.workspaceId, lensWorkspaceId, {
+          type: "playbook",
+          id: playbooks.id,
+        });
 
   const [board, pbRows, workers, space] = await Promise.all([
     readBoard(

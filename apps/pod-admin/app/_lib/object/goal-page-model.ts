@@ -13,8 +13,12 @@ import type {
   GoalWriteResult,
 } from "@synap-core/types/goal";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { unitToneEnum } from "@synap-core/types/property-render";
 import type { StatusKind } from "../../(admin)/components/status-pill";
-import { unitTonePill } from "../../(admin)/components/status-tone";
+import {
+  statusKindForTone,
+  unitTonePill,
+} from "../../(admin)/components/status-tone";
 import { sessionStatusMark } from "./session-status";
 
 /** A goal mark as a console pill (the one unit-tone map, `unitTonePill`). */
@@ -26,7 +30,22 @@ export function goalPill(mark: GoalMarkView): {
   return { kind: unitTonePill(mark.tone), label: mark.label };
 }
 
-/** How many sessions the page lists before "Open in app" takes over. */
+/**
+ * The goal's own STATUS as a pill: a lifecycle status, so its tone is read as
+ * a session's status is (`statusMarkPill`). One "Active", one colour, on a
+ * page that shows both.
+ */
+export function goalStatusPill(mark: GoalMarkView): {
+  kind: StatusKind;
+  label: string;
+} {
+  return {
+    kind: statusKindForTone(unitToneEnum(mark.tone)),
+    label: mark.label,
+  };
+}
+
+/** How many sessions the page lists; past it the page says there are more. */
 export const GOAL_SESSIONS_CAP = 5;
 
 export interface GoalSessionRow {
@@ -43,6 +62,8 @@ export function goalSessionRows(
     title?: string | null;
     goal?: string | null;
     triage?: { pending?: boolean | null } | null;
+    /** Holds the close door's not-done record: such a close reads "Not done". */
+    verificationReport?: unknown;
   }>
 ): GoalSessionRow[] {
   return sessions.map((s) => {

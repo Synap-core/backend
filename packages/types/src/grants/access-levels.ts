@@ -3,10 +3,11 @@
  * sets what a credential may do (founder, 2026-10-23, the app consent page;
  * key pages plan 447800fe §5.1, decision 68d37853 answers 24 and 26).
  *
- *   Records   Off · View · Edit         (entity)
+ *   Records   Off · View · Edit         (entity, and the roles records wear)
  *   Content   Off · View · Edit         (document, view, relation)
  *   Work      Off · View · Edit         (project, session, proposal, …)
  *   Activity  Off · View · Post         (event; Post can be limited to families)
+ *   Agents and tools  Off · View · Edit (agent, skill, tool, installation, …)
  *   Decide    Off · On                  (approve, merge, archive, purge)
  *
  * The families ARE `GRANT_SUBJECT_GROUPS` (`./sections.ts`), kept to the
@@ -37,21 +38,27 @@ import {
 import { GRANT_SUBJECT_GROUPS } from "./sections.js";
 import { KEY_POWERFUL_ACTIONS } from "./key-draft.js";
 import { allowedQualifiers } from "./grammar.js";
+import { resolveAccessLevelLabel } from "../vocabulary/index.js";
 
 /** A family's one level. `post` is Activity's write; `on` is Decide's. */
 export type AccessLevel = "off" | "view" | "edit" | "post" | "on";
 
-/** The words on a level's segment. */
+/**
+ * The words on a level's segment: the access words every access screen says
+ * (None · See · Change · Full, `resolveAccessLevelLabel`, founder 29 Nov 2026,
+ * Access P4 sweep). Post is Activity's write, its Change; On is Decide's
+ * switch, approving, its Full.
+ */
 export const LEVEL_WORDS: Readonly<Record<AccessLevel, string>> = {
-  off: "Off",
-  view: "View",
-  edit: "Edit",
-  post: "Post",
-  on: "On",
+  off: resolveAccessLevelLabel("none", "en"),
+  view: resolveAccessLevelLabel("see", "en"),
+  edit: resolveAccessLevelLabel("change", "en"),
+  post: resolveAccessLevelLabel("change", "en"),
+  on: resolveAccessLevelLabel("full", "en"),
 };
 
 export type AccessFamilyId =
-  "records" | "content" | "work" | "activity" | "decide";
+  "records" | "content" | "work" | "activity" | "agents" | "decide";
 
 export interface AccessFamily {
   readonly id: AccessFamilyId;
@@ -65,7 +72,13 @@ export interface AccessFamily {
 /** Where a key acts (step 1 of the New key page, `./key-steps.ts`). */
 export type KeyScope = "pod" | "space" | "project";
 
-const LEVELED_GROUPS = ["records", "content", "work", "activity"] as const;
+const LEVELED_GROUPS = [
+  "records",
+  "content",
+  "work",
+  "activity",
+  "agents",
+] as const;
 
 /**
  * The families, in order. Derived from the sections and the catalog: a

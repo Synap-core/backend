@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   describeParamTypeError,
   mergeCriteria,
   readPlaybookParams,
@@ -17,8 +18,6 @@ import {
   recordSessionSpawn,
   drizzleSql,
   and,
-  or,
-  isNull,
   ne,
   playbooks,
   projectTracks,
@@ -27,17 +26,28 @@ import {
   transitionProposal,
   appendSessionStageHistory,
   startedByAgentPatch,
+  handedRolePatch,
   insertFocusSessionRow,
   workspacePlacementPatchFromProposal,
   getRequestGrant,
+  usableInSpaceWhere,
 } from "@synap/database";
+import { bornOpenReceipt } from "../../../services/focus-sessions/born-open.js";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
-import { isTrackClosed, nameSharedKeyOutputs } from "@synap-core/types/units";
+import {
+  STEP_DUE_BY_KEY,
+  STEP_PLANNED_FOR_KEY,
+  isStepDate,
+  isTrackClosed,
+  nameSharedKeyOutputs,
+  stepBirthStatus,
+} from "@synap-core/types/units";
 import { resolveTrackStatusLabel } from "@synap-core/types/vocabulary";
 import {
   registerProposalExecutor,
   type ProposalEffect,
+  type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 import {
@@ -49,13 +59,21 @@ import {
   applyOutputMutations,
   addOutputWireSchema,
   expectedOutputWireSchema,
+  mergeSessionMetadataSql,
   sanitizeDeclaredOutputs,
+  stampAskLife,
   withEvidenceVerdict,
   type CompleteOutputOutcome,
   type RetireOutputOutcome,
 } from "../../../services/focus-sessions/update-session.js";
+import {
+  AskResolvedBySchema,
+  AskResolvesWhenSchema,
+} from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
+import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
+import { applyUnitBlockerEdits } from "../../../services/links/unit-blockers.js";
 import {
   findOpenSessionTwin,
   sessionTwinLockKey,
@@ -81,8 +99,12 @@ import {
 } from "../../../services/playbooks/playbook-lifecycle.js";
 import { resolveFilingStage } from "../../../services/tracks/tracks-service.js";
 import { paramOwedSlots } from "../../../services/focus-sessions/param-slots.js";
+import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
 import { z } from "zod";
-import { sessionCriteriaSchema } from "../../../schemas/session-criteria.js";
+import {
+  sessionCriteriaSchema,
+  storedSessionCriteriaSchema,
+} from "../../../schemas/session-criteria.js";
 import type { Hold } from "@synap-core/types/lifecycle";
 
 /**
@@ -90,6 +112,73 @@ import type { Hold } from "@synap-core/types/lifecycle";
  * ⇒ null (the payload predates a door that would have refused it; writing it
  * would throw on the varchar, and a clipped name is a claim nobody made).
  */
+/**
+ * Approving an agent's removal of ANOTHER agent (`gateAgentRemoval`): the
+ * named agent is detached through the ONE detach door, floored on the
+ * session's own owner. No route question: taking work away needs no fit.
+ */
+async function approveAgentRemoval({
+  proposal,
+  userId,
+  input,
+  deps,
+}: Pick<ProposalExecutorArgs, "proposal" | "userId" | "input" | "deps">) {
+  const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+    {}) as Record<string, unknown>;
+  const sessionId = proposal.targetId;
+  const agentId =
+    typeof innerData.removeAgentId === "string" ? innerData.removeAgentId : "";
+  if (agentId.trim() === "") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Removal proposal ${input.proposalId} names no agent`,
+    });
+  }
+  const [owner] = await db
+    .select({ userId: focusSessions.userId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  const { detachSessionAgent } =
+    await import("../../../services/focus-sessions/attach-session-agent.js");
+  const { removalCause, REMOVE_AS } =
+    await import("../../../services/focus-sessions/child-run-acts.js");
+  // What the removal is (a child act the agent asked for), as filed.
+  const removeAs = (REMOVE_AS as readonly unknown[]).includes(
+    innerData.removeAs
+  )
+    ? (innerData.removeAs as (typeof REMOVE_AS)[number])
+    : undefined;
+  const detached = owner
+    ? await detachSessionAgent({
+        sessionId,
+        agentId,
+        userId: owner.userId,
+        // The person who approved it, and the agent that asked (0538).
+        fence: {
+          cause: removalCause({ removeAs }),
+          actor: { userId, agentUserId: proposal.agentUserId ?? null },
+          lineByUserId: userId,
+          key: input.proposalId,
+        },
+      })
+    : ({ status: "not_found" } as const);
+  if (detached.status === "not_found") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Focus session ${sessionId} not found`,
+    });
+  }
+  reportApproved(deps, proposal, input.proposalId);
+  deps.emitProposalReviewed(
+    input.proposalId,
+    proposal.workspaceId,
+    "approved",
+    userId
+  );
+  return { success: true, agentIds: detached.agentIds };
+}
+
 function storedTitle(value: unknown): string | null {
   const title = normalizeSessionTitle(typeof value === "string" ? value : null);
   return title && title.length <= SESSION_TITLE_MAX ? title : null;
@@ -221,7 +310,9 @@ export function registerFocusSessionExecutors(): void {
       const ownCriteria = parseProposedCriteria(
         innerData.criteria,
         proposal.targetId,
-        criteriaRefusals
+        criteriaRefusals,
+        // Its own list plus the goal's copies: more than one declared list.
+        storedSessionCriteriaSchema
       );
 
       // TRACK PARAMS (0274) — the answers the proposer's door resolved, re-
@@ -259,13 +350,29 @@ export function registerFocusSessionExecutors(): void {
       const plainCriteria =
         typeof innerData.playbookId === "string"
           ? []
-          : mergeCriteria(
+          : mergeWithinCap(
               ownCriteria,
               await visibleTemplateCriteria(
                 innerData.templateId,
                 proposal.workspaceId
-              )
+              ),
+              criteriaRefusals
             );
+      // The role the proposed start hands its agents in (`hand-role.ts`),
+      // re-checked at approval: one archived since is dropped and said back,
+      // the agents still handed.
+      const proposedRoster = (
+        Array.isArray(innerData.agentIds) ? innerData.agentIds : []
+      ).filter(
+        (id): id is string =>
+          typeof id === "string" && id !== proposal.agentUserId
+      );
+      const approvedRole =
+        proposedRoster.length > 0
+          ? await (
+              await import("../../../services/focus-sessions/hand-role.js")
+            ).roleAtApproval(userId, innerData, criteriaRefusals)
+          : null;
       const insertProposedSession = async (
         database: typeof db,
         correlationHolder: unknown
@@ -291,11 +398,22 @@ export function registerFocusSessionExecutors(): void {
             : {}),
           // The proposing agent started it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(proposal.agentUserId),
+          // The role the agents it is handed to wear (`handedRole`).
+          ...handedRolePatch(proposedRoster, approvedRole),
           // The rung that placed it in its space, as the direct insert stamps it.
           ...workspacePlacementPatchFromProposal(
             innerData.workspacePlacement,
             proposal.workspaceId
           ),
+          // The step's window and deadline (B5), as the direct start stores them.
+          ...approvedStepBirth(innerData).time,
+          // An agent's session is born open (`born-open.ts`): the approval is
+          // the person's yes. A start that asked to stay a draft stays one.
+          ...bornOpenReceipt({
+            acceptedBy: userId,
+            agentStarted: true,
+            draft: innerData.draft === true,
+          }),
         };
         // THE ONE row writer (`insert-focus-session.ts`). The fixed id is
         // conflict-safe: a row already at it writes nothing (zero rows).
@@ -304,6 +422,8 @@ export function registerFocusSessionExecutors(): void {
           {
             // id = proposal.targetId so any link built at propose time resolves.
             id: proposal.targetId,
+            // P4: born planned exactly as the direct start would have been.
+            status: approvedStepBirth(innerData).status,
             // The proposal's chain id, so a later create on the same chain finds
             // this row through the correlation idempotency instead of minting a
             // twin (the create-session door has always stamped its own).
@@ -344,9 +464,14 @@ export function registerFocusSessionExecutors(): void {
             // the slot actually becomes owed.
             // Track param slots are server-minted and appended AFTER the floor
             // (see create-session.ts) — never run through it.
-            expectedOutputs: sanitizeDeclaredOutputs(
-              (innerData.expectedOutputs as ExpectedOutput[] | undefined) ?? []
-            ).concat(trackParamSlots),
+            expectedOutputs: fileAskList(
+              [],
+              sanitizeDeclaredOutputs(
+                (innerData.expectedOutputs as ExpectedOutput[] | undefined) ??
+                  []
+              ).concat(trackParamSlots),
+              { door: "proposal_start" }
+            ),
             channelId: (innerData.channelId as string | undefined) ?? null,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
             criteria,
@@ -519,7 +644,9 @@ export function registerFocusSessionExecutors(): void {
             userId,
             innerData,
             ownCriteria,
+            criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
+            handedRole: handedRolePatch(proposedRoster, approvedRole),
           })
         : claimed.rows;
 
@@ -534,6 +661,13 @@ export function registerFocusSessionExecutors(): void {
       // own `.returning()` / affected-row count as the evidence, never re-derive
       // it from the code path that decided to write.
       const created = insertedSessions[0];
+      // GRADES DECLARED UP FRONT (W5), as the direct create files them: after
+      // the commit, never thrown over the session that exists.
+      if (created) {
+        const { fileDeclaredGradeSlots } =
+          await import("../../../services/focus-sessions/evaluations/record.js");
+        await fileDeclaredGradeSlots(created.id);
+      }
       const effect: ProposalEffect = {
         applied: "verified",
         rows: insertedSessions.length,
@@ -567,6 +701,23 @@ export function registerFocusSessionExecutors(): void {
         );
       } else if (created && typeof innerData.parentSessionId === "string") {
         try {
+          // The output this child is spawned FOR (W7): the same check as the
+          // direct path, on the agent that proposed the start.
+          const target =
+            typeof innerData.forOutput === "string" &&
+            innerData.forOutput.trim()
+              ? await resolveSpawnTarget({
+                  parentSessionId: innerData.parentSessionId,
+                  userId: proposal.subjectUserId as string,
+                  agentUserId: proposal.agentUserId ?? null,
+                  forOutput: innerData.forOutput,
+                })
+              : undefined;
+          if (target?.status === "refused") {
+            lineageRefusals.push(
+              `This session's target output "${target.key}" was not recorded (${target.reason}).`
+            );
+          }
           const spawn = await recordSessionSpawn({
             childSessionId: created.id,
             parentSessionId: innerData.parentSessionId,
@@ -576,6 +727,7 @@ export function registerFocusSessionExecutors(): void {
               typeof innerData.suspendedIntent === "string"
                 ? innerData.suspendedIntent
                 : null,
+            forOutput: target?.status === "recorded" ? target.key : null,
           });
           if (!spawn.linked) {
             lineageRefusals.push(
@@ -644,6 +796,43 @@ export function registerFocusSessionExecutors(): void {
             if (r.status === "failed") {
               lineageRefusals.push(
                 `Blocker session ${r.blockerSessionId} was not linked (${r.reason})${r.message ? `: ${r.message}` : ""}.`
+              );
+            }
+          }
+        }
+      }
+
+      // A decision (entity) or a goal it waits on, carried the same way and
+      // floored on the same principal: THE governed dependency door, applied
+      // as this approval (no second gate).
+      const idsOf = (v: unknown) =>
+        Array.isArray(v)
+          ? v.filter((id): id is string => typeof id === "string")
+          : [];
+      const unitAdd = {
+        entity: idsOf(innerData.blockedByEntityIds),
+        track: idsOf(innerData.blockedByTrackIds),
+      };
+      if (created && unitAdd.entity.length + unitAdd.track.length > 0) {
+        const floorUserId = proposal.subjectUserId;
+        if (!floorUserId) {
+          lineageRefusals.push(
+            `Blockers ${[...unitAdd.entity, ...unitAdd.track].join(", ")} were not linked: the proposal records no owner (subject_user_id).`
+          );
+        } else {
+          const { links } = await applyUnitBlockerEdits({
+            from: { type: "session", id: created.id },
+            add: unitAdd,
+            remove: { entity: [], track: [] },
+            userId: floorUserId,
+            sessionId: created.id,
+            approvedProposalId: input.proposalId,
+            door: "focus_session/create approval",
+          });
+          for (const r of links) {
+            if (r.status === "failed") {
+              lineageRefusals.push(
+                `Blocker ${r.blockerEntityId ?? r.blockerTrackId} was not linked (${r.reason})${r.message ? `: ${r.message}` : ""}.`
               );
             }
           }
@@ -861,6 +1050,7 @@ export function registerFocusSessionExecutors(): void {
         const goalChange = approvedSessionGoal(innerData, session.goal);
         if (goalChange.goal !== undefined) set.goal = goalChange.goal;
         // `null` (or blank) is the CLEAR — same explicit arm as the subject.
+        const metadataPatch: Record<string, unknown> = {};
         if (innerData.title === null || typeof innerData.title === "string") {
           set.title = storedTitle(innerData.title);
           // Provenance rides the rename: an agent's title is never replaced by
@@ -868,9 +1058,16 @@ export function registerFocusSessionExecutors(): void {
           const titleSource: SessionTitleSource = set.title
             ? "agent"
             : "derived";
-          set.metadata = drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(
-            { titleSource }
-          )}::jsonb`;
+          metadataPatch.titleSource = titleSource;
+        }
+        // The step's time (B5), re-checked: the payload sat in the queue. A
+        // date that no longer reads is dropped, never stored; `null` clears.
+        for (const key of [STEP_PLANNED_FOR_KEY, STEP_DUE_BY_KEY] as const) {
+          const v = innerData[key];
+          if (v === null || isStepDate(v)) metadataPatch[key] = v;
+        }
+        if (Object.keys(metadataPatch).length > 0) {
+          set.metadata = mergeSessionMetadataSql(metadataPatch);
         }
         if (typeof innerData.currentStage === "string") {
           set.currentStage = innerData.currentStage;
@@ -995,6 +1192,17 @@ export function registerFocusSessionExecutors(): void {
           Object.assign(set, trackFiling.set);
         }
 
+        // The role the add is handed in, THE approval rule (`roleAtApproval`):
+        // one archived since it was proposed is dropped and said on
+        // `refusals`; the agent is still added, the rest of the patch applied.
+        const roleRefusals: string[] = [];
+        const approvedHandRole =
+          typeof innerData.addAgentId === "string"
+            ? await (
+                await import("../../../services/focus-sessions/hand-role.js")
+              ).roleAtApproval(session.userId, innerData, roleRefusals)
+            : null;
+
         // DELIVERABLES. Carried into the gate payload by both proposing doors
         // and, until 2026-09-08, applied by NEITHER: the field set above was
         // hand-listed as status/progress/goal/currentStage, so approving a
@@ -1016,9 +1224,11 @@ export function registerFocusSessionExecutors(): void {
           {
             keepUnlisted: !!proposal.agentUserId,
             askedBy: proposal.agentUserId ?? null,
-          }
+          },
+          input.proposalId
         );
         if (goalChange.refusal) outputRefusals.push(goalChange.refusal);
+        outputRefusals.push(...roleRefusals);
 
         // CRITERIA. Carried by the proposing doors and, until now, applied by
         // none — an approved criteria change returned success and changed
@@ -1031,7 +1241,9 @@ export function registerFocusSessionExecutors(): void {
             ? parseProposedCriteria(
                 innerData.criteria,
                 sessionId,
-                criteriaRefusals
+                criteriaRefusals,
+                // An update sends the WHOLE stored list (its playbook's too).
+                storedSessionCriteriaSchema
               )
             : undefined;
         outputRefusals.push(...criteriaRefusals);
@@ -1070,6 +1282,7 @@ export function registerFocusSessionExecutors(): void {
             sessionId,
             agentId: innerData.addAgentId,
             userId: session.userId,
+            role: approvedHandRole,
           });
         }
 
@@ -1145,6 +1358,14 @@ export function registerFocusSessionExecutors(): void {
           after: updated,
         });
 
+        // GRADES DECLARED UP FRONT (W5): an approved criteria change keeps the
+        // grade slots in step, as the direct door does. Never throws.
+        if (set.criteria !== undefined && updated) {
+          const { fileDeclaredGradeSlots } =
+            await import("../../../services/focus-sessions/evaluations/record.js");
+          await fileDeclaredGradeSlots(sessionId);
+        }
+
         if (trackFiling && updated) {
           const { stampTrackFilingUses } =
             await import("../../../services/tracks/session-track-filing.js");
@@ -1153,6 +1374,7 @@ export function registerFocusSessionExecutors(): void {
             sessionWorkspaceId: updated.workspaceId ?? null,
             projectId: updated.projectId ?? null,
             userId,
+            receiptId: undoBefore ? input.proposalId : undefined,
           });
         }
 
@@ -1217,6 +1439,10 @@ export function registerFocusSessionExecutors(): void {
             // The session's OWN owner — the approver may be another human,
             // exactly as the roster append above is floored.
             userId: session.userId,
+            // An agent's follow stays an agent's follow once approved: a
+            // required param it left out is refused, not owed (E3, decision
+            // a93a7086 Q4).
+            requestedByAgentUserId: proposal.agentUserId ?? null,
             followPlaybookId: innerData.followPlaybookId,
             followStageKey:
               typeof innerData.followStageKey === "string"
@@ -1311,6 +1537,24 @@ export function registerFocusSessionExecutors(): void {
     },
   });
 
+  // ── focus_session / remove_agent ────────────────────────────────────────────
+  // The other half of the roster (`gateAgentRemoval`): an agent taking ANOTHER
+  // agent off the session, approved by a person. Its own door, so a rule that
+  // lets an agent hand work on never lets it take work away.
+  registerProposalExecutor({
+    key: "focus_session/remove_agent",
+    async execute(ctx) {
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, ctx.input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+      return approveAgentRemoval(ctx);
+    },
+  });
+
   // ── focus_session / assign_agent ────────────────────────────────────────────
   // An agent handing a session to ANOTHER agent (`agent-hand-off.ts`) lands here
   // once a person approves it: the named agent is appended through the ONE
@@ -1333,6 +1577,19 @@ export function registerFocusSessionExecutors(): void {
       const innerData = ((proposal.data as Record<string, unknown>)?.data ??
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
+
+      // A removal filed under this door before it had its own
+      // (`focus_session/remove_agent`): approved the same way. A REASSIGN
+      // carries both halves (`addAgentId` too) and is applied below.
+      const reassignFrom =
+        typeof innerData.removeAgentId === "string" &&
+        typeof innerData.addAgentId === "string"
+          ? innerData.removeAgentId
+          : null;
+      if (typeof innerData.removeAgentId === "string" && !reassignFrom) {
+        return approveAgentRemoval({ proposal, userId, input, deps });
+      }
+
       const agentId =
         typeof innerData.addAgentId === "string" ? innerData.addAgentId : "";
       if (agentId.trim() === "") {
@@ -1354,35 +1611,64 @@ export function registerFocusSessionExecutors(): void {
       }
 
       // THE route again, at approval: the agent may have been paused (or
-      // lost its link to the owner) since the hand-off was proposed.
-      const { handOffRefusal } =
+      // lost its link to the owner) since the hand-off was proposed, or its
+      // computer may no longer take this session's work.
+      const { handOffRefusal, requeueRunForHandOff } =
         await import("../../../services/focus-sessions/agent-hand-off.js");
+      const { readSessionWorkShape } =
+        await import("../../../services/agent-dispatch/work-fit.js");
       const refused = await handOffRefusal({
         ownerId: session.userId,
         agentId,
         agentName:
           typeof innerData.agentName === "string" ? innerData.agentName : null,
+        session: await readSessionWorkShape(sessionId),
+        // A session's roster hand-off refuses a pod agent (1342696f); a
+        // delegated slot admits it (the pod starts its turn).
+        refusePodAgent: typeof innerData.expectedLabel !== "string",
       });
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });
       }
+      // The role it is handed in, THE approval rule (`roleAtApproval`): one
+      // archived since the hand-off was proposed is dropped and said on
+      // `refusals`; the agent is still handed.
+      const refusals: string[] = [];
+      const { roleAtApproval } =
+        await import("../../../services/focus-sessions/hand-role.js");
+      const role = await roleAtApproval(session.userId, innerData, refusals);
 
-      const { attachSessionAgent } =
+      const { attachSessionAgent, reassignSessionAgent } =
         await import("../../../services/focus-sessions/attach-session-agent.js");
-      const attached = await attachSessionAgent({
-        sessionId,
-        agentId,
-        userId: session.userId,
-        viaProposalId: input.proposalId,
-      });
+      // A REASSIGN (plan 50e1ee8e W2): the new agent on and the old one off
+      // in ONE transaction, the old run fenced `reassign`, the person who
+      // approved and the agent that asked recorded (0538).
+      const reassigned = reassignFrom
+        ? await reassignSessionAgent({
+            sessionId,
+            agentId,
+            removeAgentId: reassignFrom,
+            userId: session.userId,
+            viaProposalId: input.proposalId,
+            role,
+            actor: { userId, agentUserId: proposal.agentUserId ?? null },
+          })
+        : null;
+      const attached = reassigned
+        ? reassigned.attached
+        : await attachSessionAgent({
+            sessionId,
+            agentId,
+            userId: session.userId,
+            viaProposalId: input.proposalId,
+            role,
+          });
       if (attached.status === "not_found") {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: `Focus session ${sessionId} not found`,
         });
       }
-
-      const refusals: string[] = [];
       if (typeof innerData.expectedLabel === "string") {
         const { delegateExpectedOutput } =
           await import("../../../services/focus-sessions/delegate-output.js");
@@ -1404,6 +1690,14 @@ export function registerFocusSessionExecutors(): void {
         }
       }
 
+      // Last: the run waits for the agent only once the hand-off landed.
+      await requeueRunForHandOff({
+        sessionId,
+        ownerId: session.userId,
+        agentId,
+        proposalId: input.proposalId,
+      });
+
       reportApproved(deps, proposal, input.proposalId);
       deps.emitProposalReviewed(
         input.proposalId,
@@ -1413,7 +1707,10 @@ export function registerFocusSessionExecutors(): void {
       );
       return {
         success: true,
-        agentIds: attached.agentIds,
+        agentIds:
+          reassigned?.detached.status === "detached"
+            ? reassigned.detached.agentIds
+            : attached.agentIds,
         ...(refusals.length > 0 ? { refusals } : {}),
       };
     },
@@ -1428,10 +1725,13 @@ export function registerFocusSessionExecutors(): void {
 function parseProposedCriteria(
   raw: unknown,
   sessionId: string,
-  refusals: string[]
+  refusals: string[],
+  schema:
+    | typeof sessionCriteriaSchema
+    | typeof storedSessionCriteriaSchema = sessionCriteriaSchema
 ): SessionCriterion[] {
   if (raw === undefined) return [];
-  const parsed = sessionCriteriaSchema.safeParse(raw);
+  const parsed = schema.safeParse(raw);
   if (parsed.success) return parsed.data as SessionCriterion[];
   logger.warn(
     { sessionId, issues: parsed.error.issues },
@@ -1441,6 +1741,31 @@ function parseProposedCriteria(
     `The criteria were not changed: ${parsed.error.issues[0]?.message ?? "invalid criteria"}.`
   );
   return [];
+}
+
+/**
+ * A start's criteria once its playbook's join (`mergeCriteria`), within what a
+ * session stores. The start door refused an overflowing list when the
+ * proposal was filed; a playbook that grew in the queue makes the proposer's
+ * own criteria drop here, REPORTED on `refusals`, never cut by a reader.
+ */
+function mergeWithinCap(
+  own: SessionCriterion[],
+  fromPlaybook: SessionCriterion[],
+  refusals: string[]
+): SessionCriterion[] {
+  const overflow = criteriaOverflow(own, fromPlaybook);
+  if (!overflow) return mergeCriteria(own, fromPlaybook);
+  // The playbook alone is past the cap: nothing the proposer sent can make
+  // room, and storing it would hand a reader a list to cut. Refused whole.
+  const playbookAlone = criteriaOverflow([], fromPlaybook);
+  if (playbookAlone) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: playbookAlone });
+  }
+  refusals.push(
+    `The session's own criteria were not applied, only its playbook's: ${overflow}`
+  );
+  return mergeCriteria([], fromPlaybook);
 }
 
 /**
@@ -1461,12 +1786,10 @@ async function visibleTemplateCriteria(
     .where(
       and(
         eq(playbooks.id, templateId as string),
-        workspaceId
-          ? or(
-              isNull(playbooks.workspaceId),
-              eq(playbooks.workspaceId, workspaceId)
-            )
-          : isNull(playbooks.workspaceId)
+        usableInSpaceWhere(playbooks.workspaceId, workspaceId, {
+          type: "playbook",
+          id: playbooks.id,
+        })
       )
     )
     .limit(1);
@@ -1494,8 +1817,12 @@ async function instantiateApprovedPlaybook(args: {
   innerData: Record<string, unknown>;
   /** The proposer's own criteria (already parsed); the playbook's join after. */
   ownCriteria: SessionCriterion[];
+  /** Where an own list the playbook leaves no room for is reported. */
+  criteriaRefusals: string[];
   /** The proposing agent: it started the session (`startedByAgentPatch`). */
   startedByAgentId: string | null;
+  /** The role its handed agents wear (`handedRolePatch`), checked at approval. */
+  handedRole: Record<string, Record<string, string>>;
 }) {
   const { innerData } = args;
   if (!args.workspaceId) {
@@ -1510,9 +1837,10 @@ async function instantiateApprovedPlaybook(args: {
   });
   const row = await instantiateSessionRow({
     id: args.sessionId,
-    criteria: mergeCriteria(
+    criteria: mergeWithinCap(
       args.ownCriteria,
-      collectPlaybookCriteria(playbook)
+      collectPlaybookCriteria(playbook),
+      args.criteriaRefusals
     ),
     correlationId: args.correlationId,
     playbookId: playbook.id,
@@ -1550,15 +1878,51 @@ async function instantiateApprovedPlaybook(args: {
     ...(typeof innerData.prompt === "string" && innerData.prompt.trim()
       ? { goalOverride: innerData.prompt }
       : {}),
+    // P4 / B5: born planned with its time, as the direct start.
+    status: approvedStepBirth(innerData).status,
     metadata: {
       ...startedByAgentPatch(args.startedByAgentId),
+      ...args.handedRole,
       ...workspacePlacementPatchFromProposal(
         innerData.workspacePlacement,
         args.workspaceId
       ),
+      ...approvedStepBirth(innerData).time,
     },
   });
   return row ? [row] : [];
+}
+
+/**
+ * The birth status and time an approved start carries (P4, B5): THE rule
+ * (`stepBirthStatus`) over what rode the proposal — `startNow`,
+ * `awaitsBlockers`, any `blockedBy*Ids`, and the dates the start door already
+ * validated (re-checked here: the payload sat in the queue). A date that no
+ * longer reads is dropped, never stored.
+ */
+function approvedStepBirth(innerData: Record<string, unknown>): {
+  status: "active" | "forming";
+  time: Record<string, string>;
+} {
+  const time: Record<string, string> = {};
+  for (const key of [STEP_PLANNED_FOR_KEY, STEP_DUE_BY_KEY] as const) {
+    const v = innerData[key];
+    if (isStepDate(v)) time[key] = v;
+  }
+  const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  return {
+    status: stepBirthStatus({
+      startNow: innerData.startNow === true,
+      hasBlockers:
+        innerData.awaitsBlockers === true ||
+        count(innerData.blockedBySessionIds) +
+          count(innerData.blockedByEntityIds) +
+          count(innerData.blockedByTrackIds) >
+          0,
+      plannedFor: time[STEP_PLANNED_FOR_KEY] ?? null,
+    }),
+    time,
+  };
 }
 
 /**
@@ -1581,7 +1945,9 @@ async function applyProposedOutputMutations(
   sessionId: string,
   innerData: Record<string, unknown>,
   ownerUserId: string,
-  opts: { keepUnlisted: boolean; askedBy: string | null }
+  opts: { keepUnlisted: boolean; askedBy: string | null },
+  /** Named on the slot moves, so a move never retires its own proposal. */
+  proposalId: string
 ): Promise<string[]> {
   const expectedOutputs = z
     .array(expectedOutputWireSchema)
@@ -1596,6 +1962,18 @@ async function applyProposedOutputMutations(
       ? innerData.retireOutput
       : undefined;
 
+  // The question lives the door vetted when it filed the patch: stamped
+  // after the merge, as on the direct path (`stampAskLife`). Parsed, never
+  // cast: a malformed one stamps nothing.
+  const askLife = z
+    .array(
+      z.object({
+        label: z.string().min(1),
+        resolvesWhen: AskResolvesWhenSchema,
+        resolvedBy: AskResolvedBySchema.optional(),
+      })
+    )
+    .safeParse(innerData.askLife);
   const patch = {
     ...(expectedOutputs.success
       ? { expectedOutputs: expectedOutputs.data }
@@ -1609,12 +1987,18 @@ async function applyProposedOutputMutations(
   const refusals: string[] = [];
   let report: CompleteOutputOutcome | undefined;
   let retired: RetireOutputOutcome | undefined;
-  await updateExpectedOutputsLocked(sessionId, (current) => {
-    const applied = applyOutputMutations(current, patch, opts);
-    report = applied.completeOutput;
-    retired = applied.retireOutput;
-    return applied.outputs;
-  });
+  await updateExpectedOutputsLocked(
+    sessionId,
+    (current) => {
+      const applied = applyOutputMutations(current, patch, opts);
+      report = applied.completeOutput;
+      retired = applied.retireOutput;
+      return askLife.success
+        ? stampAskLife(applied.outputs, askLife.data)
+        : applied.outputs;
+    },
+    { proposalId }
+  );
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
   if (retiredReport && retiredReport.result !== "retired") {
@@ -1633,7 +2017,7 @@ async function applyProposedOutputMutations(
         sessionId,
         userId: ownerUserId,
       });
-      report = withEvidenceVerdict(report, verdict.satisfied);
+      report = withEvidenceVerdict(report, verdict.satisfied, verdict.held);
     } catch {
       // The claim stands, unverified — reported below like any open claim.
     }

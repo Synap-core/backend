@@ -5,7 +5,7 @@ If you want your own app — a CRM, a portal, an internal tool — the public
 TypeScript SDK is the front door.
 
 > **Install:** `npm i @synap-core/sdk`
-> MIT (the SDK and contract packages stay MIT; the pod itself is PolyForm Noncommercial 1.0.0) · published to the public npm registry · typed tRPC client for your pod.
+> MIT, like every Synap client SDK and contract package (the pod itself is FSL-1.1-ALv2) · published to the public npm registry · typed tRPC client for your pod.
 
 This doc shows the minimum real integration. For the product's architecture and
 the data model it sits on, read [`ARCHITECTURE-OVERVIEW.md`](./ARCHITECTURE-OVERVIEW.md)
@@ -115,8 +115,7 @@ the model.
 
 ## 3. Self-hosting a pod
 
-Synap is source-available (PolyForm Noncommercial 1.0.0; commercial use needs a
-license) and self-hostable. On a Linux host with a domain
+Synap is source-available (FSL-1.1-ALv2) and self-hostable. On a Linux host with a domain
 pointing at it, the installer pulls the latest stable release (pre-built
 Docker images, no source build) and starts the stack behind Caddy with
 automatic HTTPS:
@@ -128,7 +127,7 @@ curl -fsSL https://github.com/synap-core/backend/releases/download/channel-stabl
 
 It installs Docker if needed. To try a pod on your own machine instead, run
 `./synap install --domain localhost` from a clone of the repository, which
-builds from source. Both paths, and the first-admin step, are in
+uses prebuilt packages. Both paths, and the first-admin step, are in
 [`deploy/README.md`](../deploy/README.md).
 
 Your pod is a real PostgreSQL database. Export it with `pg_dump` whenever you

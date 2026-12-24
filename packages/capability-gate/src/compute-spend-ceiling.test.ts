@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * The compute spend ceiling (0430, founder 18 Nov 2026: opt-in per pod, like
@@ -38,15 +39,17 @@ const fakeDb = {
   }),
 };
 
-vi.mock("@synap/database", () => ({
-  getDb: async () => fakeDb,
-  eq: (a: unknown, b: unknown) => ({ a, b }),
-  and: (...parts: unknown[]) => ({ and: parts }),
-  gte: (a: unknown, b: unknown) => ({ gte: [a, b] }),
-  ne: (a: unknown, b: unknown) => ({ ne: [a, b] }),
-  drizzleSql: () => ({ sql: true }),
-  getRequestGrant: () => undefined,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    getDb: async () => fakeDb,
+    eq: (a: unknown, b: unknown) => ({ a, b }),
+    and: (...parts: unknown[]) => ({ and: parts }),
+    gte: (a: unknown, b: unknown) => ({ gte: [a, b] }),
+    ne: (a: unknown, b: unknown) => ({ ne: [a, b] }),
+    drizzleSql: () => ({ sql: true }),
+    getRequestGrant: () => undefined,
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveGovernanceRule: (...args: unknown[]) =>

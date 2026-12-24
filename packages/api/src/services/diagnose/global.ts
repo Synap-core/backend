@@ -4,7 +4,7 @@
  * A no-arg `diagnose` runs a fixed checklist and returns a ranked health report.
  * The door only ORCHESTRATES + RANKS; every signal reuses a primitive that
  * already exists (the runs substrate, the pending-proposal reads,
- * `collapseProposalsToClusters`). All USER-floored — it aggregates across every
+ * `findProposalTwins`). All USER-floored — it aggregates across every
  * workspace the caller can see (the sovereign "whole brain"), narrowable with a
  * `workspaceId`.
  *
@@ -31,27 +31,26 @@ import {
   ownAgentUserFilter,
   authoredByUser,
 } from "../agent-identity-service.js";
-import { listRuns, listRunGroups } from "../runs/index.js";
+import {
+  listRuns,
+  listRecentlyFailingFlows,
+  countRecentlyStoppedFlows,
+  type RecentlyStoppedFlows,
+} from "../runs/index.js";
 import {
   DEFAULT_STUCK_THRESHOLD_HOURS,
   RECENT_FAILURE_WINDOW_DAYS,
   isRecentFailure,
 } from "@synap-core/types/run-activity";
-import {
-  collapseProposalsToClusters,
-  type ClusterInputRow,
-} from "../proposals/fingerprint.js";
+import { findProposalTwins } from "../proposals/twin-key.js";
 import { agentProposalCap } from "../../utils/permission-check.js";
 import type {
   GlobalHealthReport,
   HealthSection,
   HealthStatus,
 } from "./types.js";
-import {
-  IDLE_STALL_MINUTES,
-  classifyStalls,
-  type StallReport,
-} from "./stall.js";
+import { IDLE_STALL_MINUTES, cappedCount, type StallReport } from "./stall.js";
+import { readRunningStalls } from "./running-stalls.js";
 import {
   reviewQueueApproval,
   reviewQueueVerdict,
@@ -195,6 +194,11 @@ export interface GlobalSignals {
    * section says nothing about idleness rather than claiming none.
    */
   stall?: StallReport;
+  /**
+   * True when the running-runs read hit its limit, so `stuck` may be a floor.
+   * Optional: absent = not computed, and the headline claims nothing.
+   */
+  stuckCapped?: boolean;
   /** Minutes of no-progress that counts as idle (echoed into thresholds). */
   idleMinutes?: number;
   failedFlows: Array<{
@@ -209,6 +213,13 @@ export interface GlobalSignals {
     flowType?: "automation" | "playbook";
     flowId?: string;
   }>;
+  /**
+   * Flows that STOPPED at their budget in the same window (token budget or
+   * step limit, `countRecentlyStoppedFlows`): not failures, so they never
+   * make `failed_flows` degraded; the section names them as information.
+   * Optional: absent means NOT COMPUTED, and the section says nothing.
+   */
+  budgetStopped?: RecentlyStoppedFlows;
   backlog: {
     pending: number;
     oldestAgeHours: number | null;
@@ -227,6 +238,11 @@ export interface GlobalSignals {
      */
     oldestAgeHoursIncludingOutsideLens: number | null;
   };
+  /**
+   * Pending proposals filed more than once: groups of TWINS (the same change
+   * on the same target, `findProposalTwins`), the same groups
+   * `diagnose({type: "proposal"})` lists, so the two never disagree.
+   */
   duplicateClusters: Array<{ targetLabel: string; count: number }>;
   capabilities: CapabilityVerbPosture;
   agentActivity: Array<{ agentId: string; pendingCount: number; cap: number }>;
@@ -292,7 +308,7 @@ export function summarizeGlobalHealth(
           : "ok",
     headline:
       signals.stuck.length > 0
-        ? `${signals.stuck.length} run(s) still running past ${signals.stuckHours}h` +
+        ? `${cappedCount(signals.stuck.length, signals.stuckCapped === true)} run(s) still running past ${signals.stuckHours}h` +
           (idle.length > 0 ? `, ${idle.length} more idle` : "")
         : idle.length > 0
           ? `${idle.length} run(s) running but idle${
@@ -303,6 +319,7 @@ export function summarizeGlobalHealth(
           : "No stuck runs",
     detail: {
       count: signals.stuck.length,
+      capped: signals.stuckCapped === true,
       thresholdHours: signals.stuckHours,
       oldest: signals.stuck.slice(0, 5),
       idleCount: idle.length,
@@ -322,13 +339,22 @@ export function summarizeGlobalHealth(
     0
   );
   const failingFlows = signals.failedFlows.length;
+  // Budget stops are information: a run that hit its token budget or step
+  // limit broke nothing (#1369), so they never move the status; the headline
+  // names them so a flow that stopped does not silently vanish from health.
+  const stoppedFlows = signals.budgetStopped?.flows ?? 0;
+  const stoppedLine =
+    stoppedFlows > 0
+      ? `; ${stoppedFlows} flow(s) stopped at their budget (not failures)`
+      : "";
   sections.push({
     key: "failed_flows",
     status: failingFlows > 0 ? "degraded" : "ok",
     headline:
-      failingFlows > 0
+      (failingFlows > 0
         ? `${failingFlows} flow(s) failing in the last ${RECENT_FAILURE_WINDOW_DAYS} days`
-        : `No flow failed in the last ${RECENT_FAILURE_WINDOW_DAYS} days`,
+        : `No flow failed in the last ${RECENT_FAILURE_WINDOW_DAYS} days`) +
+      stoppedLine,
     detail: {
       flows: signals.failedFlows.slice(0, 10),
       /** THE health number: distinct flows with a failed run in the window. */
@@ -336,6 +362,14 @@ export function summarizeGlobalHealth(
       /** Failed runs inside the window, summed over those flows. */
       failedTotal,
       windowDays: RECENT_FAILURE_WINDOW_DAYS,
+      ...(signals.budgetStopped
+        ? {
+            /** Distinct flows that stopped at their budget (not failing). */
+            stoppedFlows: signals.budgetStopped.flows,
+            /** Their budget-stopped runs inside the window. */
+            stoppedRuns: signals.budgetStopped.runs,
+          }
+        : {}),
     },
   });
 
@@ -367,23 +401,24 @@ export function summarizeGlobalHealth(
     detail: { ...signals.backlog, mineOutsideLens },
   });
 
-  // Similar-proposal groups — a review-GROUPING signal, not a duplicate
-  // detector: `computeProposalFingerprint` clusters on a deliberately loose
-  // structural key (proposalType × targetType × name), so a cluster can
-  // legitimately contain distinct payloads that merely share that shape (see
-  // the file's own FINGERPRINT_CAUSE_EXTENSION note). It reads "N proposals
-  // want to change X" for the reviewer — it is NOT evidence of a governance
-  // bug. The strict, preventive de-duplication is `dedup_hash` + the 0208
-  // partial unique index, a separate mechanism this section does not surface.
-  // `attention` here means "worth a look", never "degraded" — a grouping is
-  // informational and must never register as a health failure.
+  // Duplicate proposals: TWINS only, the same change filed more than once
+  // (`findProposalTwins`, the key the class read and the agent duplicateRate
+  // use). It used to read the review grouping (`computeProposalFingerprint`),
+  // which keys every capability run on the capability: seven deletes of seven
+  // different notes raised this mark as one group of 7 (finding 9ae52db7).
+  // `attention`, never `degraded`: a twin wastes a review, it breaks nothing.
+  const twinGroups = signals.duplicateClusters.length;
+  const twinProposals = signals.duplicateClusters.reduce(
+    (sum, c) => sum + c.count,
+    0
+  );
   sections.push({
     key: "duplicate_proposals",
-    status: signals.duplicateClusters.length > 0 ? "attention" : "ok",
+    status: twinGroups > 0 ? "attention" : "ok",
     headline:
-      signals.duplicateClusters.length > 0
-        ? `${signals.duplicateClusters.length} proposal(s) grouped by similarity for review`
-        : "No similar-proposal groups pending review",
+      twinGroups > 0
+        ? `${twinGroups} pending proposal(s) filed more than once (${twinProposals} copies)`
+        : "No pending proposal filed twice",
     detail: { clusters: signals.duplicateClusters.slice(0, 10) },
   });
 
@@ -402,12 +437,7 @@ export function summarizeGlobalHealth(
         : cap.verbsAwaitingEnable > 0
           ? `${cap.verbsAwaitingEnable} verb(s) in ${cap.capabilitiesAwaitingEnable} capability(ies) not turned on — they refuse to run until turned on`
           : `${cap.installed} capability(ies) installed, all ${cap.verbs} verb(s) turned on`,
-    detail: {
-      ...cap,
-      // Read by the desktop app's FlowHealthBand until it reads
-      // `verbsAwaitingEnable`; drop it once that reader moves.
-      unapproved: cap.capabilitiesAwaitingEnable,
-    },
+    detail: { ...cap },
   });
 
   // Agent activity — degraded when an agent is at/over the daily cap.
@@ -627,6 +657,31 @@ async function readCapabilityVerbPosture(
 }
 
 /**
+ * Each agent's pending count with its REAL cap, not the base constant.
+ *
+ * `agentProposalCap` applies the trust multiplier (a proven agent — >=100
+ * recent proposals at >=95% approve rate — earns 3x); the base constant
+ * `AGENT_PENDING_PROPOSAL_CAP` would announce a cap hit for an agent well under
+ * its real cap, a false alarm that sends the user after a block that is not
+ * happening. One resolver, both surfaces (`diagnose(agentId)` uses it too).
+ */
+function withAgentCaps(
+  rows: ReadonlyArray<{ agentId: string | null; pendingCount: number }>
+): Promise<GlobalSignals["agentActivity"]> {
+  return Promise.all(
+    rows
+      .filter((a): a is { agentId: string; pendingCount: number } =>
+        Boolean(a.agentId)
+      )
+      .map(async (a) => ({
+        agentId: a.agentId,
+        pendingCount: a.pendingCount,
+        cap: await agentProposalCap(a.agentId),
+      }))
+  );
+}
+
+/**
  * Run the whole-pod health checklist for `userId`. `workspaceId` narrows the
  * floor to one lens; `stuckThresholdHours` overrides the "stuck" boundary.
  */
@@ -642,25 +697,40 @@ export async function diagnoseGlobal(params: {
   const now = Date.now();
   const scope = workspaceId ? { workspaceId } : undefined;
 
-  // Fire the independent reads together.
+  // Fire the independent reads together: ONE wave. The agent caps depend only
+  // on the agent-count read, so they chain off it (`.then`) instead of holding
+  // every other signal behind a second await. Every read here is a plain query
+  // on the shared pool (no transaction, no session state), so running them
+  // side by side changes no result, only when each one starts.
   // Chat is included in listRuns only for status=running|failed (or
   // flowType=chat) so successful Discord pings never flood stuck/failed.
   const [
-    runningRuns,
-    groups,
+    running,
+    failingFlows,
+    budgetStopped,
     failedChatRuns,
     backlogRow,
     // Author-floored twin of `backlogRow` — see the comment on its query.
     mineBacklogRow,
     pendingRows,
     capabilitiesSignal,
-    agentRows,
+    agentActivity,
+    reviewQueue,
+    schemaContract,
+    qualityByPromptVersion,
+    schemaHygiene,
+    resources,
   ] = await Promise.all([
     // Stuck: running runs across flows (per-flow cap 100), aged client-side.
-    // Includes chat turns still `running` past the threshold.
-    listRuns({ userId, status: "running", scope, limit: 100 }),
-    // Failed: per-flow failure counts (automation/playbook — already in-DB).
-    listRunGroups({ userId, scope, limit: 100 }),
+    // Includes chat turns still `running` past the threshold. The same read
+    // the pod-health metric `work.stuck` uses (`./running-stalls.ts`).
+    readRunningStalls({ userId, scope, agedHours: stuckHours, now }),
+    // Failed: the flows (automation/playbook) that failed inside the window,
+    // counted in-DB. Only those: aggregating every run of every flow
+    // (`listRunGroups`) cost ~220 ms on 64k runs to keep a handful of rows.
+    listRecentlyFailingFlows({ userId, scope, limit: 100 }),
+    // Budget stops in the same window, counted apart: never a failure.
+    countRecentlyStoppedFlows({ userId, scope }),
     // Failed chat turns (no flowId group) — B4: only failures, not successes.
     listRuns({ userId, flowType: "chat", status: "failed", scope, limit: 100 }),
     // Backlog: exact count + oldest age of pending proposals (user-floored).
@@ -702,15 +772,14 @@ export async function diagnoseGlobal(params: {
           workspaceId ? eq(proposals.workspaceId, workspaceId) : undefined
         )
       ),
-    // Duplicate clustering: a capped scan of the pending rows.
+    // Duplicate proposals (twins): a capped scan of the pending rows.
     db
       .select({
-        id: proposals.id,
         proposalType: proposals.proposalType,
         targetType: proposals.targetType,
         targetId: proposals.targetId,
+        dedupHash: proposals.dedupHash,
         data: proposals.data,
-        createdAt: proposals.createdAt,
         workspaceId: proposals.workspaceId,
       })
       .from(proposals)
@@ -750,31 +819,29 @@ export async function diagnoseGlobal(params: {
           // (utils/permission-check.ts) counts ONLY still-PENDING proposals —
           // the review queue the budget protects. An approved / rejected /
           // auto-approved row never sits in that queue, so none of them may be
-          // counted here; counting anything wider made the display announce a
-          // cap hit the enforcer was never enforcing. This is the FOURTH time
-          // in this area that two queries answering one question diverged
-          // (broken createdBy pair; hardcoded base cap; counter vs gate
-          // population; now display vs enforcer). Pinned by
+          // counted here: anything wider announces a cap hit the enforcer
+          // never enforces. Pinned by
           // `__tripwires__/diagnose-surface-parity.test.ts`.
           eq(proposals.status, ProposalStatus.PENDING)
         )
       )
-      .groupBy(proposals.agentUserId),
+      .groupBy(proposals.agentUserId)
+      .then(withAgentCaps),
+    // The queue's own effectiveness, floored by `proposalUserFloor` (the
+    // queue's OWN builder), not by the bare workspace lens the backlog counts
+    // use: mixing the two floors into one query is how this file's counts
+    // disagreed with `orient` before.
+    reviewQueueApproval({ userId, workspaceId }),
+    gatherSchemaContractSignal({ userId, workspaceId }),
+    readQualityByPromptVersionSignal({ userId, workspaceId }),
+    gatherSchemaHygieneSignal({ userId, workspaceId }),
+    // Pod-wide by nature: the lens never narrows the host's resources.
+    gatherResourcesSignal({ userId }),
   ]);
 
   // ONE pass over the running set produces BOTH halves of the signal — the aged
   // list (unchanged shape, unchanged meaning) and the progress-based idle list.
-  const stall = classifyStalls(
-    runningRuns.map((r) => ({
-      id: r.id,
-      flowType: r.flowType,
-      flowName: r.flowName,
-      startedAt: r.startedAt,
-      lastActivityAt: r.lastActivityAt,
-    })),
-    now,
-    { agedHours: stuckHours, idleMinutes: IDLE_STALL_MINUTES }
-  );
+  const { runs: runningRuns, stall } = running;
   const stuck = stall.aged.map((r) => ({
     id: r.id,
     flowType: r.flowType,
@@ -784,9 +851,8 @@ export async function diagnoseGlobal(params: {
 
   // Windowed at the source (W2 calm): a flow is failing iff it failed in the
   // last RECENT_FAILURE_WINDOW_DAYS; `failedCount` here is that window's count.
-  const failedFlows: GlobalSignals["failedFlows"] = groups
-    .filter((g) => g.recentFailedCount > 0)
-    .map(failingFlowOfGroup);
+  const failedFlows: GlobalSignals["failedFlows"] =
+    failingFlows.map(failingFlowOfGroup);
   // Chat has no flowId group — surface failed chat as one synthetic "Chat" row,
   // windowed the same way.
   // The SAME cutoff rule the flow groupers apply in SQL (`isRecentFailure`).
@@ -826,72 +892,19 @@ export async function diagnoseGlobal(params: {
       : null,
   };
 
-  const clusterRows: ClusterInputRow[] = pendingRows.map((r) => ({
-    id: r.id,
-    proposalType: r.proposalType,
-    targetType: r.targetType,
-    targetId: r.targetId,
-    data: r.data,
-    createdAt: r.createdAt,
-    workspaceId: r.workspaceId ?? null,
-  }));
-  const duplicateClusters = collapseProposalsToClusters(clusterRows)
-    .filter((c) => c.count > 1)
-    .map((c) => ({ targetLabel: c.targetLabel, count: c.count }))
-    .sort((a, b) => b.count - a.count);
-
-  const agentActivityCounts = agentRows
-    .filter((a): a is { agentId: string; pendingCount: number } =>
-      Boolean(a.agentId)
-    )
-    .map((a) => ({ agentId: a.agentId, pendingCount: a.pendingCount }));
-
-  // Resolve the REAL cap per agent, not the base constant.
-  //
-  // `agentProposalCap` applies the trust multiplier (a proven agent —
-  // >=100 recent proposals at >=95% approve rate — earns 3x). Hardcoding
-  // `AGENT_PENDING_PROPOSAL_CAP` here made this door announce
-  // "1 agent(s) hit the daily proposal cap" for an agent sitting at 13/30,
-  // while `diagnose(agentId)` correctly reported `cap: 30, atOrOverCap: false`
-  // from the same numbers. A health door raising a FALSE alarm is worse than
-  // the silent drop this section previously had: it sends the user to
-  // investigate a block that is not happening. One resolver, both surfaces.
-  // The queue's own effectiveness. Its own read (two small aggregates) rather
-  // than a term in the big Promise.all above: it is floored by
-  // `proposalUserFloor`, the queue's OWN builder, not by the bare workspace
-  // lens the backlog counts use — mixing the two floors into one query is how
-  // this file's counts disagreed with `orient` before. Still independent of
-  // `agentActivity` (which depends on `agentRows` from the big Promise.all),
-  // so the two awaits run concurrently rather than round-tripping serially.
-  const [
-    agentActivity,
-    reviewQueue,
-    schemaContract,
-    qualityByPromptVersion,
-    schemaHygiene,
-    resources,
-  ] = await Promise.all([
-    Promise.all(
-      agentActivityCounts.map(async (a) => ({
-        ...a,
-        cap: await agentProposalCap(a.agentId),
-      }))
-    ),
-    reviewQueueApproval({ userId, workspaceId }),
-    gatherSchemaContractSignal({ userId, workspaceId }),
-    readQualityByPromptVersionSignal({ userId, workspaceId }),
-    gatherSchemaHygieneSignal({ userId, workspaceId }),
-    // Pod-wide by nature: the lens never narrows the host's resources.
-    gatherResourcesSignal({ userId }),
-  ]);
+  // The same twins `diagnose({type: "proposal"})` lists (same function, same
+  // lens, same 1000-row scan).
+  const duplicateClusters = findProposalTwins(pendingRows);
 
   return summarizeGlobalHealth(
     {
       stuckHours,
       stuck,
+      stuckCapped: running.capped,
       stall,
       idleMinutes: IDLE_STALL_MINUTES,
       failedFlows,
+      budgetStopped,
       backlog,
       duplicateClusters,
       capabilities: capabilitiesSignal,

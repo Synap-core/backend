@@ -1,0 +1,197 @@
+/**
+ * A `proposals.list` row, LEAN: the parts of a proposal that grow without
+ * bound are left out of a LIST, and read once, whole, through `proposals.get`
+ * when its review opens (rules/read-performance, "lean by default, full on
+ * request"). Pure.
+ *
+ * WHY. One vault import (proposal f656542e, 17 Dec 2026: 2,471 operations,
+ * 903 records, 1,531 links) made every list that held it carry the whole
+ * graph: `/review?ids=f656542e` downloaded 7,280 KB per `proposals.list`
+ * call, 3.9-6.2 s each, five times in 25 s (each live refresh read it again).
+ * The rows of a list draw a heading, a requester, a verdict: none of them
+ * reads a graph's operations or its links. The review body reads the
+ * proposal itself (`proposals.get`).
+ *
+ * WHAT IS LEFT OUT, only past a bound, so every row of an ordinary size reads
+ * exactly as before (the readers of a list on the desktop and the phone draw
+ * small proposals from it):
+ *   - the stored operations (`data.operations`, and their copy on
+ *     `request.data`) past {@link LIST_LEAN_OPERATIONS_MAX};
+ *   - the review graph's links (`review.graph.relations`) past
+ *     {@link LIST_LEAN_RELATIONS_MAX} (its `relationCount` stays).
+ * What a list row reads stays: the summary, the review graph's records (a
+ * capture's title counts them), the duplicate check, an import's counts.
+ * A row that left something out says so (`listDetail: "lean"` and what it
+ * left out, `listOmitted`), so a reader that needs the whole proposal knows
+ * to read it; `detail: "full"` on the list returns every row whole.
+ *
+ * SUMMARY (`detail: "summary"`, asked for by a reader that draws only a
+ * heading, a requester and a verdict, e.g. pod admin's Requests page): the
+ * lean row, and also without any text longer than
+ * {@link LIST_SUMMARY_TEXT_MAX} inside `data`, `request` or `review`, each
+ * named in `listOmitted.texts`. WHY: one pending document edit (proposal
+ * 23c77e7e, 19 Dec 2026) carried its document body three times (`data`,
+ * the copy on `request.data`, the review's changes): 1.3 MB of the 5.0 MB
+ * Requests page read, refetched on every refresh. Not the default: the
+ * document editor's inline suggestions and the web review board read bodies
+ * from list rows (finding 9b2f9d5f).
+ */
+
+/** Operations a list row carries before it leaves them out. */
+export const LIST_LEAN_OPERATIONS_MAX = 100;
+/** Review-graph links a list row carries before it leaves them out. */
+export const LIST_LEAN_RELATIONS_MAX = 100;
+
+/**
+ * A text a SUMMARY row carries before it leaves it out, in characters. A
+ * heading, a name or a reason is far shorter (the median whole list row read
+ * live is about 5 KB); a body is far longer (the bodies on the live Requests
+ * page were 40 KB to 160 KB). A row of a summary list never draws a body.
+ */
+export const LIST_SUMMARY_TEXT_MAX = 16_384;
+
+/**
+ * What a lean row left out, by part: operations and links as counts, texts
+ * as the paths they were read at (`data.data.ops[0].content`). A type
+ * literal, not an interface: the list's output type spells it out where it
+ * is read.
+ */
+export type ListOmitted = {
+  operations?: number;
+  relations?: number;
+  texts?: string[];
+};
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/** `data` without its operations, when it holds more than the bound. */
+function leanPayload(data: unknown): { data: unknown; operations: number } {
+  if (!isObj(data) || !Array.isArray(data.operations)) {
+    return { data, operations: 0 };
+  }
+  const n = data.operations.length;
+  if (n <= LIST_LEAN_OPERATIONS_MAX) return { data, operations: 0 };
+  const { operations: _left, ...rest } = data;
+  return { data: rest, operations: n };
+}
+
+/**
+ * `value` without the texts longer than {@link LIST_SUMMARY_TEXT_MAX}: a key
+ * holding one is left out of its object, an array item holding one becomes
+ * `null` (the array keeps its order). Each path left out is pushed on `left`.
+ * Copy on write: a part with no such text is returned as it was.
+ */
+function withoutLongTexts(
+  value: unknown,
+  path: string,
+  left: string[]
+): unknown {
+  const tooLong = (v: unknown): boolean =>
+    typeof v === "string" && v.length > LIST_SUMMARY_TEXT_MAX;
+  if (Array.isArray(value)) {
+    let out: unknown[] | undefined;
+    value.forEach((item, i) => {
+      const at = `${path}[${i}]`;
+      let next: unknown;
+      if (tooLong(item)) {
+        left.push(at);
+        next = null;
+      } else {
+        next = withoutLongTexts(item, at, left);
+      }
+      if (next !== item) {
+        out ??= value.slice();
+        out[i] = next;
+      }
+    });
+    return out ?? value;
+  }
+  if (isObj(value)) {
+    let out: Obj | undefined;
+    for (const [key, item] of Object.entries(value)) {
+      const at = `${path}.${key}`;
+      if (tooLong(item)) {
+        left.push(at);
+        out ??= { ...value };
+        delete out[key];
+        continue;
+      }
+      const next = withoutLongTexts(item, at, left);
+      if (next !== item) {
+        out ??= { ...value };
+        out[key] = next;
+      }
+    }
+    return out ?? value;
+  }
+  return value;
+}
+
+/**
+ * The row as a list carries it: whole when it is of an ordinary size, else
+ * without the parts past their bound, marked. `texts` (a summary list): also
+ * without its long texts.
+ */
+export function leanListRow<
+  R extends { data?: unknown; request?: unknown; review?: unknown },
+>(
+  row: R,
+  /**
+   * `whole` (`detail: "full"`): the row whole, whatever its size. `texts`
+   * (`detail: "summary"`): also leave out every text past
+   * {@link LIST_SUMMARY_TEXT_MAX}.
+   */
+  opts: { whole?: boolean; texts?: boolean } = {}
+): R & {
+  listDetail?: "lean";
+  listOmitted?: { operations?: number; relations?: number; texts?: string[] };
+} {
+  if (opts.whole) return row;
+  const omitted: ListOmitted = {};
+  const data = leanPayload(row.data);
+  if (data.operations) omitted.operations = data.operations;
+  let request = row.request;
+  if (isObj(request)) {
+    const inner = leanPayload(request.data);
+    if (inner.operations) {
+      request = { ...request, data: inner.data };
+      omitted.operations = Math.max(omitted.operations ?? 0, inner.operations);
+    }
+  }
+  let review = row.review;
+  if (isObj(review) && isObj(review.graph)) {
+    const relations = review.graph.relations;
+    if (
+      Array.isArray(relations) &&
+      relations.length > LIST_LEAN_RELATIONS_MAX
+    ) {
+      review = { ...review, graph: { ...review.graph, relations: [] } };
+      omitted.relations = relations.length;
+    }
+  }
+  let lean = data.data;
+  if (opts.texts) {
+    const texts: string[] = [];
+    lean = withoutLongTexts(lean, "data", texts);
+    request = withoutLongTexts(request, "request", texts);
+    review = withoutLongTexts(review, "review", texts);
+    if (texts.length > 0) omitted.texts = texts;
+  }
+  if (
+    omitted.operations === undefined &&
+    omitted.relations === undefined &&
+    omitted.texts === undefined
+  ) {
+    return row;
+  }
+  return {
+    ...row,
+    data: lean,
+    request,
+    review,
+    listDetail: "lean",
+    listOmitted: omitted,
+  } as R & { listDetail: "lean"; listOmitted: ListOmitted };
+}

@@ -76,6 +76,8 @@ const KEEP_ACTION: Readonly<Record<ReviewPackage, string | null>> = {
   "hand-offs": "allow",
   knowledge: "keep",
   bookkeeping: "keep",
+  // News, nothing to decide (decision a93a7086 Q9): read one at a time.
+  "heads-up": null,
 };
 
 /** A package's "all" verb, through the vocabulary door. */
@@ -147,7 +149,11 @@ function CappedRows({
   );
 }
 
-/** The one "all" button of a set of rows, or nothing when none can be batched. */
+/**
+ * The one "all" button of a set of rows: what THE sweep rule takes
+ * (`keepAllOf`, the session page's `sweepPlan` rule), or nothing when it
+ * takes none. One request reads the bare verb, never "Approve all 1".
+ */
 function KeepAllButton({
   verb,
   rows,
@@ -171,7 +177,11 @@ function KeepAllButton({
       isDisabled={actions.busy}
       onPress={() => actions.keep(keep.rows)}
     >
-      {keep.left > 0 ? `${verb} ${n} of these` : `${verb} all ${n}`}
+      {keep.left > 0
+        ? `${verb} ${n} of these`
+        : n === 1
+          ? verb
+          : `${verb} all ${n}`}
     </Button>
   );
 }
@@ -298,6 +308,8 @@ function AskCards({
                   what={view.what}
                   holds={view.holds}
                   who={view.who}
+                  hero={view.hero}
+                  detail={view.detail}
                 />
                 <div>
                   {opens ? (

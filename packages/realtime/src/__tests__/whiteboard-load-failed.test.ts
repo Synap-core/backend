@@ -23,6 +23,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import * as Y from "yjs";
 
 const BOARD = "44444444-4444-4444-8444-444444444444";
@@ -43,21 +44,23 @@ vi.mock("@synap/auth", () => ({
   getKratosSessionByToken: vi.fn(),
   getKratosSessionByCookie: vi.fn(),
 }));
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { documents: { findFirst: mocks.findDocument } },
-    update: () => ({
-      set: (values: unknown) => {
-        mocks.updateSet(values);
-        return { where: async () => undefined };
-      },
-    }),
-  },
-  eq: (_column: unknown, value: unknown) => ({ value }),
-  and: vi.fn(),
-  claimDocumentRevision: vi.fn(),
-  INHERIT_LAST_AUTHOR: Symbol("inherit"),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { documents: { findFirst: mocks.findDocument } },
+      update: () => ({
+        set: (values: unknown) => {
+          mocks.updateSet(values);
+          return { where: async () => undefined };
+        },
+      }),
+    },
+    eq: (_column: unknown, value: unknown) => ({ value }),
+    and: vi.fn(),
+    claimDocumentRevision: vi.fn(),
+    INHERIT_LAST_AUTHOR: Symbol("inherit"),
+  })
+);
 vi.mock("@synap/database/schema", () => ({
   documents: { id: "documents.id" },
   documentSessions: {},

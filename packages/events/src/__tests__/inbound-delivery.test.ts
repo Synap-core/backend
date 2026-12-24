@@ -6,6 +6,7 @@
  * nothing and says why.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   rows: new Map<string, any>(),
@@ -15,19 +16,22 @@ const h = vi.hoisted(() => ({
   failOnce: new Set<string>(),
   queueDown: false,
 }));
-vi.mock("@synap/database", () => ({
-  db: {},
-  claimInboundDelivery: async (_db: unknown, id: string) =>
-    h.rows.get(id) ?? null,
-  settleInboundDelivery: async (_db: unknown, id: string, r: any) => {
-    h.settled.push({ id, ...r });
-    const row = h.rows.get(id);
-    if (row) row.delivered = r.delivered;
-  },
-  listDueInboundDeliveries: async () => [...h.rows.keys()],
-  pruneInboundDeliveries: async () => 0,
-}));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    claimInboundDelivery: async (_db: unknown, id: string) =>
+      h.rows.get(id) ?? null,
+    settleInboundDelivery: async (_db: unknown, id: string, r: any) => {
+      h.settled.push({ id, ...r });
+      const row = h.rows.get(id);
+      if (row) row.delivered = r.delivered;
+    },
+    listDueInboundDeliveries: async () => [...h.rows.keys()],
+    pruneInboundDeliveries: async () => 0,
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../side-effects.js", () => ({
@@ -52,6 +56,10 @@ import {
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,
+  N8N_INBOX_SOURCE,
+  CODE_HOST_EVENTS_SOURCE,
+  inboundSourceHandlerMissing,
+  registerInboundSourceHandler,
 } from "../inbound-delivery.js";
 
 function row(over: Record<string, unknown> = {}) {
@@ -169,5 +177,117 @@ describe("dispatchInboundDelivery", () => {
     h.rows.set("row-2", row({ id: "row-2", deliveryId: "gh-2" }));
     const r = await dispatchDueInboundDeliveries();
     expect(r).toEqual({ due: 2, delivered: 2, pruned: 0 });
+  });
+
+  it("an n8n inbox row fans out inbox_item.received FROM the row (0500)", async () => {
+    h.rows.set(
+      "row-n",
+      row({
+        id: "row-n",
+        subscriptionId: null,
+        source: N8N_INBOX_SOURCE,
+        deliveryId: "gmail:me@x:msg-1",
+        event: "inbox_item",
+        payload: {
+          provider: "gmail",
+          account: "me@x",
+          externalId: "msg-1",
+          type: "email",
+          title: "Invoice",
+          timestamp: "2026-12-09T10:00:00.000Z",
+          data: { from: "a@b" },
+        },
+      })
+    );
+    expect(await dispatchInboundDelivery("row-n")).toBe(true);
+    const trigger = h.fanned.find(
+      (f) => f.reactor === "automation-trigger-match"
+    );
+    expect(trigger?.payload).toMatchObject({
+      subjectType: "inbox_item",
+      action: "received",
+      subjectId: "row-n",
+      userId: "owner-1",
+      workspaceId: "ws-1",
+      data: {
+        provider: "gmail",
+        externalId: "msg-1",
+        title: "Invoice",
+        rawData: { from: "a@b" },
+        inboundDeliveryId: "row-n",
+      },
+    });
+    expect(h.settled[0]).toMatchObject({ complete: true });
+  });
+
+  it("an n8n inbox row the queue did not take stays owed", async () => {
+    h.queueDown = true;
+    h.rows.set(
+      "row-n",
+      row({ id: "row-n", subscriptionId: null, source: N8N_INBOX_SOURCE })
+    );
+    expect(await dispatchInboundDelivery("row-n")).toBe(false);
+    expect(h.settled[0]).toMatchObject({ complete: false });
+  });
+
+  describe("a door with its own act (github-app)", () => {
+    const codeHostRow = () =>
+      row({
+        id: "row-c",
+        subscriptionId: null,
+        source: CODE_HOST_EVENTS_SOURCE,
+        workspaceId: null,
+      });
+
+    it("runs the door's handler FROM the row, fans nothing out, settles complete", async () => {
+      const seen: unknown[] = [];
+      registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, async (r) => {
+        seen.push(r.id);
+      });
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(true);
+      expect(seen).toEqual(["row-c"]);
+      expect(h.fanned).toEqual([]);
+      expect(h.settled).toEqual([
+        { id: "row-c", delivered: [], complete: true, error: null },
+      ]);
+    });
+
+    it("a handler's note settles complete with the reason", async () => {
+      registerInboundSourceHandler(
+        CODE_HOST_EVENTS_SOURCE,
+        async () => "issues opened maps to no fact: stored only"
+      );
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(true);
+      expect(h.settled[0]).toMatchObject({
+        complete: true,
+        error: "issues opened maps to no fact: stored only",
+      });
+    });
+
+    it("a handler that throws leaves the row owed, never settled as 'no space'", async () => {
+      registerInboundSourceHandler(CODE_HOST_EVENTS_SOURCE, async () => {
+        throw new Error("write failed");
+      });
+      h.rows.set("row-c", codeHostRow());
+      expect(await dispatchInboundDelivery("row-c")).toBe(false);
+      expect(h.settled).toEqual([
+        { id: "row-c", delivered: [], complete: false, error: "write failed" },
+      ]);
+    });
+
+    it("a source with no handler in this process stays owed", async () => {
+      h.rows.set(
+        "row-x",
+        row({ id: "row-x", subscriptionId: null, source: "unregistered-door" })
+      );
+      expect(await dispatchInboundDelivery("row-x")).toBe(false);
+      expect(h.settled[0]).toMatchObject({
+        complete: false,
+        error: inboundSourceHandlerMissing("unregistered-door"),
+      });
+      expect(h.fanned).toEqual([]);
+    });
   });
 });

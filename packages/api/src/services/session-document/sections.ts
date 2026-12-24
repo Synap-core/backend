@@ -121,6 +121,14 @@ export interface SectionInput {
   attributes: Record<string, string>;
 }
 
+/** The opener line of a section: the ONE place its directive text is written. */
+export function serializeSectionOpener(
+  colons: string,
+  attributes: Record<string, string>
+): string {
+  return `${colons}${SECTION_DIRECTIVE}${serializeAttributes(attributes)}`;
+}
+
 export function serializeSection(input: SectionInput): string {
   assertSectionBody(input.body);
   // Min 4 (the report convention), and more than any colon line in the body.
@@ -130,9 +138,9 @@ export function serializeSection(input: SectionInput): string {
     if (key !== "id") attributes[key] = attributeValue(value);
   }
   const title = input.title.replace(/[\r\n]+/g, " ").trim();
-  const body = input.body.replace(/\s+$/, "");
+  const body = input.body.trimEnd();
   return [
-    `${colons}${SECTION_DIRECTIVE}${serializeAttributes(attributes)}`,
+    serializeSectionOpener(colons, attributes),
     `## ${title}`,
     ...(body ? ["", body] : []),
     colons,
@@ -161,7 +169,7 @@ export function upsertSectionInMarkdown(
     );
     return { markdown: lines.join("\n"), replaced: true };
   }
-  const head = markdown.replace(/\s+$/, "");
+  const head = markdown.trimEnd();
   return {
     markdown: head ? `${head}\n\n${block}\n` : `${block}\n`,
     replaced: false,
@@ -244,7 +252,7 @@ export function upsertHeadingBlockInMarkdown(
   }
   const block = [`## ${title}`, ...(body ? ["", body] : [])];
   if (at.length === 0) {
-    const head = markdown.replace(/\s+$/, "");
+    const head = markdown.trimEnd();
     return {
       markdown: head
         ? `${head}\n\n${block.join("\n")}\n`

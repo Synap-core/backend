@@ -9,16 +9,20 @@
  * rewrites every taught tool token to the name the SERVING door exposes, and marks
  * the ones the door lacks with a closing note — the source text is never changed.
  *
- * ONE name table: token → pod tool resolves through `MCP_TOOL_TEACHING_KEYS`
- * (`tool-verb-aliases.ts`, the existing bridge, read in reverse) and pod tool →
- * door name through `DOOR_TOOL_NAMES` (generated from the two door manifests).
+ * ONE name table, the tool definitions (`routers/mcp/define-tool.ts`): token →
+ * pod tool through each tool's teaching keys (read in reverse), pod tool →
+ * door name through `toolNameOnDoor`.
  * The tripwire `__tripwires__/skill-tool-tokens-resolve.test.ts` proves every
  * token taught by a skill file resolves here or is classified below.
  */
 
-import type { SkillDoor } from "../../routers/mcp/door-tool-names.build.js";
-import { DOOR_TOOL_NAMES } from "../../routers/mcp/door-tool-names.generated.js";
-import { MCP_TOOL_TEACHING_KEYS } from "../../routers/mcp/tool-verb-aliases.js";
+import {
+  canonicalToolName,
+  isPodToolName,
+  toolNameOnDoor,
+  toolTeachingKeys,
+  type SkillDoor,
+} from "../../routers/mcp/define-tool.js";
 
 export type { SkillDoor };
 
@@ -34,8 +38,6 @@ export const IS_ONLY_TOOL_TOKENS: Record<string, string> = {
     "in-app assistant only; list_profiles returns each kind's fields",
   get_bento_schema: "in-app assistant only (workspace layout read)",
   focus_surface: "in-app assistant only (drives the user's open screen)",
-  place_on_whiteboard:
-    "in-app assistant only (drives the user's open whiteboard)",
   link_entity_to_thread:
     "in-app assistant only (binds the current chat thread)",
   link_document_to_thread:
@@ -102,6 +104,16 @@ export const NOT_A_DOOR_TOOL_TOKENS: Record<string, string> = {
     "a run tool of the pod's AI (`LONG_RUN_FLOOR` in @synap/playbooks): a playbook run reads the brand kit with it; a name a playbook's `tools` lists, not a door tool",
   focus_session:
     "a session's subject type, and the prefix of its events (`focus_session.transition.completed`), not a tool",
+  propose_reaction:
+    "a cleanup pack action (`CLEANUP_PACK_ACTIONS`, @synap-core/types/pod-hygiene), an item of the builtin verb pod_hygiene.propose_pack run through run_capability, not a tool",
+  link_use:
+    "a pod health metric key (`work.link_use`, services/health/metrics), read through synap_diagnose type work, not a tool",
+  run_flow:
+    'a reaction rule effect (`{ effect: "run_flow" }`, a `ReactionDo` in packages/jobs/src/utils/reactions.ts) that runs an automation, not a tool',
+  start_playbook:
+    'a reaction rule effect (`{ effect: "start_playbook" }`, a `ReactionDo` in packages/jobs/src/utils/reactions.ts) that starts a playbook run, not a tool',
+  create_next_occurrence:
+    'a reaction rule effect (`{ effect: "create_next_occurrence" }`, a `ReactionDo` in packages/jobs/src/utils/reactions.ts) that files a recurring thing\'s next occurrence, not a tool',
 };
 
 /** Human door name for the closing note. Product copy, not a domain token. */
@@ -112,10 +124,10 @@ const DOOR_LABEL: Record<SkillDoor, string> = {
 
 /** The pod MCP tool a taught token names, or `null` when it names none. */
 export function resolveTaughtToolToken(token: string): string | null {
-  if (DOOR_TOOL_NAMES[token]) return token;
-  if (DOOR_TOOL_NAMES[`synap_${token}`]) return `synap_${token}`;
-  const teachers = Object.entries(MCP_TOOL_TEACHING_KEYS)
-    .filter(([tool, keys]) => DOOR_TOOL_NAMES[tool] && keys.includes(token))
+  if (isPodToolName(token)) return token;
+  if (isPodToolName(`synap_${token}`)) return `synap_${token}`;
+  const teachers = Object.entries(toolTeachingKeys())
+    .filter(([, keys]) => keys.includes(token))
     .map(([tool]) => tool);
   // An ambiguous alias (two tools teach it) resolves to neither: guessing would
   // hand the agent the wrong tool with full confidence.
@@ -156,9 +168,12 @@ function rewriteTokens(
       missing.set(token, isOnly);
       return `${token}${MISSING_MARK}`;
     }
-    const podTool = resolveTaughtToolToken(token);
-    if (!podTool) return token;
-    const name = DOOR_TOOL_NAMES[podTool]![door];
+    const taught = resolveTaughtToolToken(token);
+    if (!taught) return token;
+    // An old name (an alias) is unlisted on the pod's own door: taught there
+    // as the tool it stands for. The connector keeps its frozen name.
+    const podTool = door === "pod-mcp" ? canonicalToolName(taught) : taught;
+    const name = toolNameOnDoor(podTool, door);
     if (name) return name;
     missing.set(podTool, `not on ${DOOR_LABEL[door]}`);
     return `${podTool}${MISSING_MARK}`;

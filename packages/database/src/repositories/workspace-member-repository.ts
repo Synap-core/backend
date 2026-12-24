@@ -8,6 +8,7 @@ import type { EventRepository } from "./event-repository.js";
 import { workspaceMembers, invites } from "../schema/index.js";
 import { eq, and } from "drizzle-orm";
 import { pauseAutomationsOfRemovedMember } from "../utils/automation-owner-access.js";
+import { mirrorPodRoleFromSpace } from "../utils/pod-role.js";
 
 export interface AddMemberInput {
   workspaceId: string;
@@ -48,6 +49,10 @@ export class WorkspaceMemberRepository {
       })
       .returning();
 
+    // A seat in the pod-admin space is the pod role: the record follows it
+    // (R3 W1 dual-write; a no-op for every other space).
+    await mirrorPodRoleFromSpace(this.db, input);
+
     // Delete invite if provided
     if (input.inviteId) {
       await this.db.delete(invites).where(eq(invites.id, input.inviteId));
@@ -75,6 +80,8 @@ export class WorkspaceMemberRepository {
   }
 
   async remove(input: RemoveMemberInput, actingUserId: string): Promise<void> {
+    // Agents hold no seat: an agent acting for this person loses the space
+    // with the person's membership, because it acts through it.
     await this.db
       .delete(workspaceMembers)
       .where(
@@ -83,6 +90,9 @@ export class WorkspaceMemberRepository {
           eq(workspaceMembers.userId, input.userId)
         )
       );
+
+    // Leaving the pod-admin space ends the pod role (R3 W1 dual-write).
+    await mirrorPodRoleFromSpace(this.db, input);
 
     // Offboarding offboards (audit F9): what ran for this person in the space
     // (their automations, and their agents') stops with their membership.
@@ -97,10 +107,7 @@ export class WorkspaceMemberRepository {
       userId: actingUserId,
       source: "api",
       timestamp: new Date(),
-      data: {
-        workspaceId: input.workspaceId,
-        userId: input.userId,
-      },
+      data: { workspaceId: input.workspaceId, userId: input.userId },
       metadata: {},
     });
   }
@@ -119,6 +126,9 @@ export class WorkspaceMemberRepository {
         )
       )
       .returning();
+
+    // A role in the pod-admin space is the pod role (R3 W1 dual-write).
+    await mirrorPodRoleFromSpace(this.db, input);
 
     await this.eventRepo.append({
       id: crypto.randomUUID(),

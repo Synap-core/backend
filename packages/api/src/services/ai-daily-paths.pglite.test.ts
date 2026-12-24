@@ -12,7 +12,9 @@
  *   - real routers for the doors that do not pass the gate (hub
  *     `channels.sendExternalMessage`, `agentUsers.disconnect`).
  *
- * Founder rule: the AI changes anything, never deletes, never approves,
+ * Founder rule: the AI changes anything inside the pod (a soft delete with
+ * Undo, an archive, a new space, switching an automation on: the INSIDE class,
+ * which the pod's mode decides), never purges or hard-deletes, never approves,
  * nothing outward-facing or administrative.
  *
  * NOT COVERED (stated): a room post (`postChannelMessage`) is not a governed
@@ -69,6 +71,7 @@ import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import { attachAgentKeyGrant } from "./agent-identity-service.js";
 import { previewPermissionDecision } from "../utils/permission-check.js";
 import { mcpToolAllowed, restDoorAllowed } from "../access/grant-door-fence.js";
+import { toolDefinition } from "../routers/mcp/define-tool.js";
 import { grantReadClause } from "../access/grant-read.js";
 import {
   assertAgentKeyMayReject,
@@ -201,7 +204,9 @@ describe("the key minted for a new AI carries the preset (non-vacuity)", () => {
 describe("a new AI CAN do its daily work", () => {
   it("reads through the aggregate MCP doors: ask, orient, find", () => {
     for (const tool of ["synap_ask", "synap_orient", "synap_find"])
-      expect(mcpToolAllowed(tool, true, grant), tool).toBe(true);
+      expect(mcpToolAllowed(toolDefinition(tool)?.access, grant), tool).toBe(
+        true
+      );
   });
 
   // Each pair is the door's own gate call:
@@ -217,6 +222,10 @@ describe("a new AI CAN do its daily work", () => {
     ["facet", "attach", {}],
     ["cell", "define", { name: "draft" }],
     ["relation", "create", {}],
+    // The inside class (founder, 17 Dec 2026): the key never refuses it; the
+    // pod's mode decides apply vs ask.
+    ["entity", "delete", { profileSlug: "note" }],
+    ["automation", "activate", {}],
   ] as const)(
     "%s.%s reaches review or runs — never refused",
     async (s, a, d) => {
@@ -226,7 +235,9 @@ describe("a new AI CAN do its daily work", () => {
   );
 
   it("posts in its session room: a write tool, past the read fence (no grant rung on a room post)", () => {
-    expect(mcpToolAllowed("synap_post_message", false, grant)).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_post_message")?.access, grant)
+    ).toBe(true);
   });
 
   it("waits on its own proposal: GET /proposals/:id passes, the same door as MCP", () => {
@@ -234,7 +245,9 @@ describe("a new AI CAN do its daily work", () => {
     // while `synap_get_proposal` read the same row (finding 9a415c59).
     const path = `/proposals/${randomUUID()}`;
     expect(restDoorAllowed("GET", path, grant)).toBe(true);
-    expect(mcpToolAllowed("synap_get_proposal", true, grant)).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_proposal")?.access, grant)
+    ).toBe(true);
   });
 
   it("rejects (withdraws) its OWN proposal", async () => {
@@ -247,8 +260,6 @@ describe("a new AI CAN do its daily work", () => {
 
 describe("a new AI CANNOT", () => {
   it.each([
-    ["entity", "delete", { profileSlug: "note" }],
-    ["automation", "activate", {}],
     ["automation", "execute", {}],
     ["automation", "delete", {}],
     ["apiKey", "create", {}],
@@ -270,7 +281,7 @@ describe("a new AI CANNOT", () => {
       asAgentKey(() =>
         assertAgentKeyMayReject({ agentUserId: OTHER_AGENT }, "reject")
       )
-    ).toThrow(/only reject its own/);
+    ).toThrow(/may not reject this proposal/);
   });
 
   it("read the vault: the read hook narrows secrets to nothing, the door is fenced", () => {

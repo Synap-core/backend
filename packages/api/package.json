@@ -50,6 +50,11 @@
       "import": "./dist/trpc-refusal.js",
       "default": "./dist/trpc-refusal.js"
     },
+    "./session-marks": {
+      "types": "./dist/account-recovery/session-marks.d.ts",
+      "import": "./dist/session-marks.js",
+      "default": "./dist/session-marks.js"
+    },
     "./services/DeliveryService": {
       "types": "./dist/services/DeliveryService.d.ts",
       "import": "./dist/services/DeliveryService.js",
@@ -61,12 +66,12 @@
     "src"
   ],
   "scripts": {
-    "dev": "export $(grep -v '^#' ../../.env | xargs) && tsx watch src/index.ts",
-    "start": "export $(grep -v '^#' ../../.env | xargs) && tsx src/index.ts",
+    "dev": "test -f ../../.env && export $(grep -v '^#' ../../.env | xargs) && tsx watch src/index.ts",
+    "start": "test -f ../../.env && export $(grep -v '^#' ../../.env | xargs) && tsx src/index.ts",
     "build": "node ../../skills/build.mjs && rm -rf dist && tsc -p tsconfig.types.json && API_TYPES_SCHEMA_HASH=$(node scripts/print-schema-hash.mjs) tsup && pnpm gen-types",
     "gen-types": "node scripts/gen-types.mjs",
     "gen:capability-schema": "tsx src/contracts/gen-capability-execute-schema.ts",
-    "gen:mcp-manifest": "export $(grep -v '^#' ../../.env | xargs) && PINO_PRETTY=false tsx src/routers/mcp/tools/gen-manifest.ts",
+    "gen:mcp-manifest": "test -f ../../.env && export $(grep -v '^#' ../../.env | xargs) && PINO_PRETTY=false tsx src/routers/mcp/tools/gen-manifest.ts",
     "gen-types:check": "node scripts/gen-types.mjs --check",
     "gen-docs": "node scripts/gen-sdk-docs.mjs",
     "typecheck": "NODE_OPTIONS=\"--max-old-space-size=6144 ${NODE_OPTIONS:-}\" tsc --noEmit",
@@ -111,6 +116,7 @@
     "esbuild": "^0.25.0",
     "gray-matter": "^4.0.3",
     "hono": "^4.12.10",
+    "htmlparser2": "^10.1.0",
     "isolated-vm": "^6.0.2",
     "jsonwebtoken": "^9.0.2",
     "linkedom": "^0.18.13",
@@ -145,5 +151,5 @@
     "trpc",
     "router"
   ],
-  "license": "PolyForm-Noncommercial-1.0.0"
+  "license": "FSL-1.1-ALv2"
 }

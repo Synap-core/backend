@@ -66,7 +66,6 @@ import {
   ProposalStatus,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 import {
   MAX_WHAT_WORKED_PARTS,
   readCriteria,
@@ -395,6 +394,8 @@ export interface LessonsScanPlaybook {
   id: string;
   name: string;
   workspaceId: string | null;
+  /** The definition version these stages were read at. */
+  version: number;
   stages: StoredStage[];
   /** Where the playbook-level lessons and what worked live. */
   metadata: Record<string, unknown>;
@@ -410,6 +411,12 @@ export interface PlaybookLessonsProposalData {
    */
   data: {
     id: string;
+    /**
+     * The version the revision was built from: the approval replays it as the
+     * update's compare-and-set, so a revision built on an older definition is
+     * refused, never laid over a newer one (report 64ffd4e5).
+     */
+    expectedVersion: number;
     stages?: StoredStage[];
     metadata?: { lessons?: string[]; whatWorked?: WhatWorked | null };
   };
@@ -482,11 +489,15 @@ export async function runPlaybookLessonsScan(
 
   for (const playbook of candidates) {
     try {
-      const { sessions, evaluations } = await deps.loadRows(
+      const loaded = await deps.loadRows(
         playbook.id,
         playbook.userId,
         closedAfter
       );
+      const { sessions } = loaded;
+      // A grade given late to an old run is never evidence here: grading old
+      // runs must not file a proposal the person has to answer.
+      const evaluations = loaded.evaluations.filter((e) => !e.backfill);
       // INSTANTIATED runs only. A session ATTACHED to this playbook while
       // already live (`metadata.followedVia`) did not run under it — most of
       // its work happened before the definition was bound — so it is not
@@ -617,6 +628,7 @@ export async function runPlaybookLessonsScan(
       const data: PlaybookLessonsProposalData = {
         data: {
           id: playbook.id,
+          expectedVersion: playbook.version,
           ...(stagesChanged
             ? { stages: applyRevisedLessons(playbook.stages, revised) }
             : {}),
@@ -705,6 +717,7 @@ async function loadCandidatePlaybooks(
       id: playbooks.id,
       name: playbooks.name,
       workspaceId: playbooks.workspaceId,
+      version: playbooks.version,
       stages: playbooks.stages,
       metadata: playbooks.metadata,
       status: playbooks.status,
@@ -727,6 +740,7 @@ async function loadCandidatePlaybooks(
         id: row.id,
         name: row.name,
         workspaceId: row.workspaceId ?? null,
+        version: row.version ?? 1,
         stages: Array.isArray(row.stages) ? (row.stages as StoredStage[]) : [],
         metadata:
           row.metadata && typeof row.metadata === "object"
@@ -800,23 +814,6 @@ export const playbookLessonsDbDeps: PlaybookLessonsScanDeps = {
       },
       db
     );
-
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId: playbook.userId,
-      data: {
-        proposalStatus: "created",
-        targetType: PLAYBOOK_TARGET_TYPE,
-        changeType: PLAYBOOK_UPDATE_PROPOSAL_TYPE,
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id },
-        "playbook-lessons-scanner: emitSideEffects failed (non-fatal)"
-      );
-    });
 
     logger.info(
       {

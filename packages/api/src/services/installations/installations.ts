@@ -34,7 +34,16 @@
  * report them.
  */
 
-import { and, db, desc, drizzleSql, eq, inArray, ne } from "@synap/database";
+import {
+  and,
+  db,
+  desc,
+  drizzleSql,
+  eq,
+  inArray,
+  ne,
+  or,
+} from "@synap/database";
 import {
   capabilities,
   hostJobs,
@@ -49,20 +58,30 @@ import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   installKind,
   CapabilityComputerSpecSchema,
+  ComputerBlockError,
   placementRefusal,
+  postInstallFor,
+  recipeEffect,
+  recipeSchema,
+  type PostInstall,
 } from "@synap-core/types/capability-manifest";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
+  hostRunnerRefused,
+  hostRunnerSeenAt,
   listMachines,
+  loadHostRunnerKeyHolders,
   machineName,
   type MachineView,
 } from "../machine-roster.js";
 import {
   HELD_INSTALLATION_STATUSES,
+  HOST_RUNNER_SEEN_WRITE_SECONDS,
   installationHealth,
   isoDurationSeconds,
   releaseOrphanedInstallation,
   TOOL_REVERIFY_DEFAULT_SECONDS,
+  toolStateFresh,
   type InstallationHealthVerdict,
 } from "../host-jobs/host-jobs.js";
 import {
@@ -96,8 +115,14 @@ export interface ComputerRef {
   name: string;
   os: string | null;
   arch: string | null;
-  /** "Installs from the pod" is on (the computer's key carries `host.runner`). */
+  /** "Installs from the pod" is on (the switch, `agentMetadata.hostsServices`). */
   installsFromPod: boolean;
+  /**
+   * One of its live keys carries `host.runner`, the scope the host-job door
+   * reads (`liveKeyCarriesHostRunner`). The switch on with this false: an
+   * install would wait forever, so it is refused with its own reason.
+   */
+  hostRunnerKey: boolean;
 }
 
 const computerColumns = {
@@ -116,7 +141,7 @@ type ComputerSelect = {
   agentMetadata: unknown;
 };
 
-function toRef(r: ComputerSelect): ComputerRef {
+function toRef(r: ComputerSelect, hostRunnerKey: boolean): ComputerRef {
   const meta = (r.agentMetadata ?? {}) as {
     platform?: string;
     arch?: string;
@@ -129,6 +154,7 @@ function toRef(r: ComputerSelect): ComputerRef {
     os: meta.platform ?? null,
     arch: meta.arch ?? null,
     installsFromPod: meta.hostsServices === true,
+    hostRunnerKey,
   };
 }
 
@@ -161,13 +187,17 @@ export async function resolveCallerComputer(identity: {
   }
   if (machine.agentType !== MACHINE_AGENT_TYPE) return null;
   if (!machine.owner || machine.owner !== identity.userId) return null;
-  return toRef(machine);
+  const holders = await loadHostRunnerKeyHolders([machine.id]);
+  return toRef(machine, holders.has(machine.id));
 }
 
 /** A computer of the person's roster, as the installation doors name it. */
 export function computerRefOf(
   personId: string,
-  m: Pick<MachineView, "id" | "name" | "platform" | "arch" | "hostsServices">
+  m: Pick<
+    MachineView,
+    "id" | "name" | "platform" | "arch" | "hostsServices" | "hostRunnerKey"
+  >
 ): ComputerRef {
   return {
     id: m.id,
@@ -176,6 +206,7 @@ export function computerRefOf(
     os: m.platform,
     arch: m.arch,
     installsFromPod: m.hostsServices,
+    hostRunnerKey: m.hostRunnerKey,
   };
 }
 
@@ -238,17 +269,244 @@ export interface InstallationView {
   /** Derived at read, never stored; null while the lifecycle has not run. */
   health: InstallationHealthVerdict | null;
   healthDetail: string | null;
+  /**
+   * What the person entered for this tool on this computer, as approved
+   * (`installations.settings`, checked against `manifest.settings`). `{}`
+   * when it declares none.
+   */
+  settings: Record<string, unknown>;
+  /**
+   * The steps the person does once it is installed (`manifest.postInstall`),
+   * for this computer's system (observed, else as the computer reported it);
+   * null when it declares none for that system (or its block is broken:
+   * `postInstallProblem` then says why, never read as "none").
+   */
+  postInstall: PostInstall | null;
+  /** The approved snapshot's `postInstall` block does not pass the contract: why. */
+  postInstallProblem: string | null;
+  /**
+   * What the tool last said about ITSELF (`health.tool`): running, paused by
+   * the person, or stopped with its reason. Null when it said nothing, or
+   * when what it said is older than its check window (`toolStateFresh`, the
+   * same rule the health reads), so a stale "stopped" is never shown.
+   */
+  toolState: {
+    state: "running" | "paused" | "stopped";
+    reason: string | null;
+    since: string | null;
+    reportedAt: string;
+  } | null;
+  /**
+   * Why a planned installation has not started, derived at read
+   * (`installationWaiting`); null when it is not planned, or a job of it is
+   * already leased or running.
+   */
+  waiting: InstallationWaiting | null;
   updatedAt: string;
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
+// ── Why a planned install waits ─────────────────────────────────────────────
+
+/** Why a planned installation has not started, in the order it is checked. */
+export const INSTALLATION_WAITING_REASONS = [
+  "INSTALLS_OFF",
+  "INSTALLS_KEY_MISSING",
+  "KEY_REFUSED",
+  "PREREQUISITE",
+  "NOT_QUEUED",
+  "RUNNER_NEVER_SEEN",
+  "RUNNER_QUIET",
+  "QUEUED",
+] as const;
+export type InstallationWaitingReason =
+  (typeof INSTALLATION_WAITING_REASONS)[number];
+
+export interface InstallationWaiting {
+  reason: InstallationWaitingReason;
+  /** One plain sentence for the person. */
+  text: string;
+  /** For RUNNER_QUIET: when the computer last asked for work; for KEY_REFUSED: when its key was refused. */
+  since: string | null;
+}
+
+/**
+ * A runner that has not leased for this long is "quiet". Its last-seen time
+ * is written at most every {@link HOST_RUNNER_SEEN_WRITE_SECONDS} (5 min), so
+ * a live runner's is never older than that plus one lease pass: twice the
+ * write interval (10 min) never calls a live runner quiet.
+ */
+export const HOST_RUNNER_QUIET_SECONDS = 2 * HOST_RUNNER_SEEN_WRITE_SECONDS;
+
+/** The sentence for "the switch is on, but no live key carries it". */
+export function installsKeyMissingText(computerName: string): string {
+  return `"Installs from the pod" is on for ${computerName}, but its key does not have the permission to install yet: press Repair on its page, or reconnect ${computerName}.`;
+}
+
+/**
+ * The sentence for "its worker asked for its installs with a key that lacks
+ * `host.runner`, and was refused". Pure.
+ */
+export function keyRefusedText(
+  computerName: string,
+  at: Date,
+  keyHint: string | null
+): string {
+  const key = keyHint ? ` (key …${keyHint})` : "";
+  return `${computerName} tried to pick up its installs at ${plainMoment(at)} with a key that does not have the permission to install${key}. Press Repair on its page; if it is still refused, reconnect it: run synap pods reconnect on ${computerName}.`;
+}
+
+/** What the waiting derivation reads of the installation's jobs. */
+export interface WaitingJobs {
+  /** A lifecycle job of it is leased or running. */
+  inFlight: boolean;
+  /** A lifecycle job of it is queued (the runner's next pass takes it). */
+  queued: boolean;
+  /** Another lifecycle job is leased or running on its computer: its runner is busy, not quiet. */
+  computerBusy: boolean;
+  /** The capabilities it needs first on its computer (`requiredCapabilityKeys`). */
+  prerequisites: readonly string[];
+}
+
+/** What the waiting derivation reads of the computer. */
+export interface WaitingComputer {
+  name: string;
+  installsFromPod: boolean;
+  hostRunnerKey: boolean;
+  /** When its host runner last leased; null = never. */
+  hostRunnerSeenAt: Date | null;
+  /**
+   * When its worker was last refused at the host-job door for its key's
+   * scope (`hostRunnerRefused`); null = never.
+   */
+  hostRunnerRefusedAt: Date | null;
+  /** The last 4 characters of that refused key's id; null when unknown. */
+  hostRunnerRefusedKeyHint: string | null;
+}
+
+/** "9 Dec 2026, 14:05 UTC": a moment a person reads, the same on every door. */
+function plainMoment(d: Date): string {
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
+}
+
+/**
+ * Why this installation waits, or null when it does not: only a `planned`
+ * one the person still wants, with no job of it leased or running. Checked
+ * in order: the switch is off; the switch is on but no live key carries
+ * `host.runner` (the lease door refuses the computer); the computer's worker
+ * WAS refused at the lease door since it last leased (the key it sends lacks
+ * `host.runner`, whatever its other keys carry: what "never seen" or "quiet"
+ * would hide); no job of it is
+ * queued (it waits for a prerequisite, `nextJobFor`, or nothing queued it);
+ * its runner never leased; it has not leased for
+ * {@link HOST_RUNNER_QUIET_SECONDS} while nothing else runs there; else it
+ * is queued for the runner's next pass. Pure.
+ */
+export function installationWaiting(
+  row: Pick<InstallationRow, "status" | "desiredState">,
+  computer: WaitingComputer,
+  jobs: WaitingJobs,
+  now: Date = new Date()
+): InstallationWaiting | null {
+  if (row.status !== "planned" || row.desiredState !== "installed") return null;
+  if (jobs.inFlight) return null;
+  if (!computer.installsFromPod)
+    return {
+      reason: "INSTALLS_OFF",
+      text: `${computer.name} does not take installs: turn on "Installs from the pod" on its page.`,
+      since: null,
+    };
+  if (!computer.hostRunnerKey)
+    return {
+      reason: "INSTALLS_KEY_MISSING",
+      text: installsKeyMissingText(computer.name),
+      since: null,
+    };
+  const refused = computer.hostRunnerRefusedAt;
+  if (
+    refused &&
+    (!computer.hostRunnerSeenAt || refused > computer.hostRunnerSeenAt)
+  )
+    return {
+      reason: "KEY_REFUSED",
+      text: keyRefusedText(
+        computer.name,
+        refused,
+        computer.hostRunnerRefusedKeyHint
+      ),
+      since: refused.toISOString(),
+    };
+  if (!jobs.queued)
+    return jobs.prerequisites.length > 0
+      ? {
+          reason: "PREREQUISITE",
+          text: `It waits for ${jobs.prerequisites.join(", ")} on ${computer.name}: it starts once ${jobs.prerequisites.length > 1 ? "those are" : "that is"} installed.`,
+          since: null,
+        }
+      : {
+          reason: "NOT_QUEUED",
+          text: "Nothing is queued for it: remove it and install it again.",
+          since: null,
+        };
+  const seen = computer.hostRunnerSeenAt;
+  if (!seen)
+    return {
+      reason: "RUNNER_NEVER_SEEN",
+      text: `${computer.name} has not asked for its installs yet: check that Synap is running on it.`,
+      since: null,
+    };
+  if (
+    !jobs.computerBusy &&
+    (now.getTime() - seen.getTime()) / 1000 > HOST_RUNNER_QUIET_SECONDS
+  )
+    return {
+      reason: "RUNNER_QUIET",
+      text: `${computer.name} has not asked for work since ${plainMoment(seen)}: check that Synap is running on it.`,
+      since: seen.toISOString(),
+    };
+  return {
+    reason: "QUEUED",
+    text: jobs.computerBusy
+      ? `Queued: ${computer.name} is busy with another install and picks it up next.`
+      : `Queued: ${computer.name} picks it up on its next pass.`,
+    since: null,
+  };
+}
+
 export function toInstallationView(
   row: InstallationRow,
   computerName: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  computerOs: string | null = null,
+  /** What the waiting derivation reads; absent, a planned row reads no wait. */
+  waitingOn: { computer: WaitingComputer; jobs: WaitingJobs } | null = null
 ): InstallationView {
   const health = installationHealth(row, now);
+  let postInstall: PostInstall | null = null;
+  let postInstallProblem: string | null = null;
+  try {
+    postInstall = postInstallFor(row.manifest, row.observedOs ?? computerOs);
+  } catch (err) {
+    if (!(err instanceof ComputerBlockError)) throw err;
+    postInstallProblem = err.message;
+  }
   return {
     id: row.id,
     computerId: row.machineUserId,
@@ -266,11 +524,50 @@ export function toInstallationView(
     verifiedAt: iso(row.verifiedAt),
     health: health.health,
     healthDetail: health.detail,
+    settings: row.settings ?? {},
+    postInstall,
+    postInstallProblem,
+    toolState: toolStateOf(row, now),
+    waiting: waitingOn
+      ? installationWaiting(row, waitingOn.computer, waitingOn.jobs, now)
+      : null,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-async function namesOf(ids: readonly string[]): Promise<Map<string, string>> {
+/** The tool's own word on itself while it is fresh (`toolStateFresh`); else null. */
+function toolStateOf(
+  row: Pick<InstallationRow, "health" | "manifest">,
+  now: Date
+): InstallationView["toolState"] {
+  const tool = row.health?.tool;
+  if (!tool || !toolStateFresh(tool.reportedAt, row.manifest ?? {}, now))
+    return null;
+  return {
+    state: tool.state,
+    reason: tool.reason ?? null,
+    since: tool.since ?? null,
+    reportedAt: tool.reportedAt,
+  };
+}
+
+/**
+ * Each computer's name, the system it reported (`agent_metadata.platform`),
+ * its switch, when its host runner last leased and when its key was last
+ * refused at the lease door.
+ */
+async function namesOf(ids: readonly string[]): Promise<
+  Map<
+    string,
+    {
+      name: string;
+      os: string | null;
+      installsFromPod: boolean;
+      hostRunnerSeenAt: Date | null;
+      hostRunnerRefused: { at: Date; keyHint: string | null } | null;
+    }
+  >
+> {
   if (ids.length === 0) return new Map();
   const rows = await db
     .select({
@@ -280,7 +577,25 @@ async function namesOf(ids: readonly string[]): Promise<Map<string, string>> {
     })
     .from(users)
     .where(inArray(users.id, [...ids]));
-  return new Map(rows.map((r) => [r.id, machineName(r)]));
+  return new Map(
+    rows.map((r) => {
+      const meta = r.agentMetadata as {
+        platform?: unknown;
+        hostsServices?: unknown;
+      } | null;
+      const platform = meta?.platform;
+      return [
+        r.id,
+        {
+          name: machineName(r),
+          os: typeof platform === "string" ? platform : null,
+          installsFromPod: meta?.hostsServices === true,
+          hostRunnerSeenAt: hostRunnerSeenAt(r.agentMetadata),
+          hostRunnerRefused: hostRunnerRefused(r.agentMetadata),
+        },
+      ];
+    })
+  );
 }
 
 /**
@@ -420,11 +735,98 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
       a.machineUserId.localeCompare(b.machineUserId) ||
       a.capabilityKey.localeCompare(b.capabilityKey)
   );
-  const names = await namesOf([...new Set(rows.map((r) => r.machineUserId))]);
-  const now = new Date();
-  return rows.map((r) =>
-    toInstallationView(r, names.get(r.machineUserId) ?? r.machineUserId, now)
+  // Why a planned one waits needs its computer's key and whether a job of
+  // it is out: read once for the whole list, only for the planned rows.
+  const planned = rows.filter(
+    (r) => r.status === "planned" && r.desiredState === "installed"
   );
+  const plannedComputers = [...new Set(planned.map((r) => r.machineUserId))];
+  const [names, keyHolders, open] = await Promise.all([
+    namesOf([...new Set(rows.map((r) => r.machineUserId))]),
+    loadHostRunnerKeyHolders(plannedComputers),
+    openLifecycleJobs(
+      planned.map((r) => r.id),
+      plannedComputers
+    ),
+  ]);
+  const now = new Date();
+  return rows.map((r) => {
+    const computer = names.get(r.machineUserId);
+    const name = computer?.name ?? r.machineUserId;
+    // A computer the read did not find gives no reason: "the switch is off"
+    // would be a guess, not a fact.
+    if (!computer) return toInstallationView(r, name, now, null, null);
+    return toInstallationView(r, name, now, computer.os ?? null, {
+      computer: {
+        name,
+        installsFromPod: computer.installsFromPod,
+        hostRunnerKey: keyHolders.has(r.machineUserId),
+        hostRunnerSeenAt: computer.hostRunnerSeenAt ?? null,
+        hostRunnerRefusedAt: computer.hostRunnerRefused?.at ?? null,
+        hostRunnerRefusedKeyHint: computer.hostRunnerRefused?.keyHint ?? null,
+      },
+      jobs: {
+        inFlight: open.inFlight.has(r.id),
+        queued: open.queued.has(r.id),
+        computerBusy: open.busyComputers.has(r.machineUserId),
+        prerequisites: requiredCapabilityKeys(
+          r,
+          r.observedOs ?? computer.os ?? null
+        ),
+      },
+    });
+  });
+}
+
+/**
+ * The open lifecycle jobs the waiting derivation reads, in ONE read: which of
+ * the installations `ids` have one leased or running (`inFlight`) or queued
+ * (`queued`), and which of the `computers` run one now (`busyComputers`).
+ */
+async function openLifecycleJobs(
+  ids: readonly string[],
+  computers: readonly string[]
+): Promise<{
+  inFlight: Set<string>;
+  queued: Set<string>;
+  busyComputers: Set<string>;
+}> {
+  const out = {
+    inFlight: new Set<string>(),
+    queued: new Set<string>(),
+    busyComputers: new Set<string>(),
+  };
+  if (ids.length === 0) return out;
+  const rows = await db
+    .select({
+      installationId: hostJobs.installationId,
+      machineUserId: hostJobs.machineUserId,
+      status: hostJobs.status,
+    })
+    .from(hostJobs)
+    .where(
+      and(
+        ne(hostJobs.kind, "verb"),
+        or(
+          and(
+            inArray(hostJobs.installationId, [...ids]),
+            inArray(hostJobs.status, ["queued", "leased", "running"])
+          ),
+          and(
+            inArray(hostJobs.machineUserId, [...computers]),
+            inArray(hostJobs.status, ["leased", "running"])
+          )
+        )
+      )
+    );
+  const mine = new Set(ids);
+  for (const r of rows) {
+    const running = r.status === "leased" || r.status === "running";
+    if (running) out.busyComputers.add(r.machineUserId);
+    if (!r.installationId || !mine.has(r.installationId)) continue;
+    (running ? out.inFlight : out.queued).add(r.installationId);
+  }
+  return out;
 }
 
 // ── The manifest a request installs ────────────────────────────────────────
@@ -489,6 +891,9 @@ export function installRefusal(
 ): string | null {
   if (!computer.installsFromPod)
     return `Turn on "Installs from the pod" for ${computer.name} first.`;
+  // The switch is on, but the host-job door reads the KEY's scope: with no
+  // live key carrying it, the install would sit planned with nothing moving.
+  if (!computer.hostRunnerKey) return installsKeyMissingText(computer.name);
   return placementRefusal(capability.manifest, {
     os: computer.os,
     arch: computer.arch,
@@ -531,21 +936,45 @@ export interface DefinitionChange {
   same: boolean;
   recipesAdded: string[];
   recipesRemoved: string[];
+  /**
+   * The recipes that run WITHOUT the person's approval after the update and
+   * did not before: new recipes declaring `effect: "read"`, and recipes that
+   * now declare it. Named on the card: approving them is approving that.
+   */
+  recipesNowRead: string[];
 }
 
-/** The recipe names a computer block declares (flat, or under `spec`). */
-function recipeNamesOf(manifest: Record<string, unknown>): string[] {
+/** The raw recipes a computer block declares (flat, or under `spec`). */
+function rawRecipesOf(manifest: Record<string, unknown>): unknown[] {
   const spec =
     manifest.spec && typeof manifest.spec === "object"
       ? (manifest.spec as Record<string, unknown>)
       : manifest;
-  return Array.isArray(spec.recipes)
-    ? spec.recipes
-        .map((r) =>
-          r && typeof r === "object" ? (r as { name?: unknown }).name : null
-        )
-        .filter((n): n is string => typeof n === "string")
-    : [];
+  return Array.isArray(spec.recipes) ? spec.recipes : [];
+}
+
+/** The recipe names a computer block declares (flat, or under `spec`). */
+function recipeNamesOf(manifest: Record<string, unknown>): string[] {
+  return rawRecipesOf(manifest)
+    .map((r) =>
+      r && typeof r === "object" ? (r as { name?: unknown }).name : null
+    )
+    .filter((n): n is string => typeof n === "string");
+}
+
+/**
+ * The recipes a computer block declares as READS (`effect: "read"`), each
+ * checked by the one schema: an agent's run of one may run without asking
+ * (`recipeReadVerdict`), so the install and update cards name them.
+ */
+export function readRecipeNamesOf(manifest: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const raw of rawRecipesOf(manifest)) {
+    const parsed = recipeSchema.safeParse(raw);
+    if (parsed.success && recipeEffect(parsed.data) === "read")
+      out.push(parsed.data.name);
+  }
+  return out;
 }
 
 /**
@@ -559,10 +988,14 @@ export function definitionChange(
 ): DefinitionChange {
   const before = new Set(recipeNamesOf(approved));
   const after = new Set(recipeNamesOf(current));
+  const readBefore = new Set(readRecipeNamesOf(approved));
   return {
     same: deepEqual(approved, current),
     recipesAdded: [...after].filter((n) => !before.has(n)),
     recipesRemoved: [...before].filter((n) => !after.has(n)),
+    recipesNowRead: readRecipeNamesOf(current).filter(
+      (n) => !readBefore.has(n)
+    ),
   };
 }
 
@@ -574,16 +1007,22 @@ export function definitionChange(
  * does an UPDATE when the pod's capability has a newer definition than the
  * installation's snapshot (`current`): it widens what runs on the computer
  * (founder decision 2: upgrades ask). An update to the definition already
- * approved is a repair.
+ * approved is a repair. Settings that differ from the ones kept
+ * (`req.settings`, resolved) are a change the person approves too.
  */
 export function requestNeedsApproval(
   row: InstallationRow | null,
-  req: { action: InstallationRequestAction; version?: string | null },
+  req: {
+    action: InstallationRequestAction;
+    version?: string | null;
+    settings?: Record<string, unknown> | null;
+  },
   current?: Record<string, unknown> | null
 ): boolean {
   if (req.action === "verify") return false;
   if (req.action === "remove") return true;
   if (!row || !row.approvedAt || row.desiredState !== "installed") return true;
+  if (req.settings && !deepEqual(req.settings, row.settings ?? {})) return true;
   if (
     req.action === "update" &&
     !req.version &&
@@ -597,9 +1036,12 @@ export function requestNeedsApproval(
 /**
  * Write what the person approved (directly, or by approving an agent's
  * ask), then reconcile. A first install creates the live row with the
- * manifest AS APPROVED; a new version updates the asked half and the
- * snapshot; a removal sets the desired state. Returns the installation and
- * the job it queued, if any.
+ * manifest AS APPROVED and its settings; a new version or new settings
+ * update the asked half and the snapshot (an installed tool whose settings
+ * changed runs an `update`); a removal sets the desired state. `settings`
+ * are already resolved against `capability.manifest` (`resolveSettings`);
+ * absent, the row keeps its own. Returns the installation and the job it
+ * queued, if any.
  */
 export async function applyInstallationRequest(input: {
   computer: ComputerRef;
@@ -608,6 +1050,7 @@ export async function applyInstallationRequest(input: {
   version?: string | null;
   approverId: string;
   proposalId?: string | null;
+  settings?: Record<string, unknown>;
 }): Promise<{ installation: InstallationRow; jobId: string | null }> {
   const now = new Date();
   const live = await loadLiveInstallation(
@@ -641,6 +1084,7 @@ export async function applyInstallationRequest(input: {
         capabilityKey: input.capability.capabilityKey,
         machineUserId: input.computer.id,
         manifest: input.capability.manifest,
+        settings: input.settings ?? {},
         capabilityVersion: input.capability.version,
         desiredState: "installed",
         desiredVersion: input.version ?? null,
@@ -662,12 +1106,19 @@ export async function applyInstallationRequest(input: {
     const upgrade =
       live.status === "installed" &&
       (input.version ?? null) !== (live.desiredVersion ?? null);
+    // New settings reach an installed tool by an update: the runner writes
+    // them and restarts what reads them (its login item).
+    const resettle =
+      live.status === "installed" &&
+      input.settings !== undefined &&
+      !deepEqual(input.settings, live.settings ?? {});
     [row] = (await db
       .update(installations)
       .set({
         desiredState: "installed",
         desiredVersion: input.version ?? live.desiredVersion,
         manifest: input.capability.manifest,
+        ...(input.settings !== undefined ? { settings: input.settings } : {}),
         capabilityVersion: input.capability.version,
         capabilityId: input.capability.capabilityId,
         approvedAt: now,
@@ -677,12 +1128,20 @@ export async function applyInstallationRequest(input: {
       })
       .where(eq(installations.id, live.id))
       .returning()) as [InstallationRow];
-    if (upgrade || input.action === "update") kindHint = "update";
+    if (upgrade || resettle || input.action === "update") kindHint = "update";
     // The person approved a repair (their own ask, or the pod's "try
     // again" card): it runs now, whatever the self-heal ladder says.
     else if (input.action === "install") kindHint = repairKindFor(live);
   }
   const jobId = await reconcileInstallation(row, { kind: kindHint });
+  // Where its data lives (a `location` setting): made ready under this same
+  // approval, on every install, update or repair, so a step that failed is
+  // tried again (each step is idempotent: one open folder job, one pending
+  // engine ask, the library kept on the installation).
+  if (input.action !== "remove") {
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(row);
+  }
   if (input.action === "install" && !jobId) {
     // An install that waits for a prerequisite nobody approved on this
     // computer: ONE ask, now, never one per lease.
@@ -737,7 +1196,8 @@ export function requiredCapabilityKeys(
   row: Pick<InstallationRow, "capabilityKey" | "manifest">,
   os: string | null
 ): string[] {
-  const placement = (row.manifest.placement ?? {}) as {
+  // A row written before its manifest was stored (or a test's bare row) has none: no prerequisite.
+  const placement = (row.manifest?.placement ?? {}) as {
     requires?: { capabilities?: Array<{ slug?: unknown; os?: unknown }> };
   };
   const keys = new Set<string>();

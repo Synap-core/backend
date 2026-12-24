@@ -59,10 +59,9 @@ import {
   insertPendingProposal,
   ProposalStatus,
   GUIDELINE_KEY,
-  owedSlotPredicateSql,
+  owedSlotPredicateIn,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 import { REMEDIABLE_BLOCKED_REASONS } from "@synap/playbooks";
 
 const logger = createLogger({ module: "blocked-slot-recurrence-scanner" });
@@ -254,7 +253,7 @@ export function draftGuidelineText(cluster: BlockedSlotCluster): string {
 
 /**
  * Every owed, blocked slot in the window, flattened in SQL. "Owed" is THE
- * shared predicate (`owedSlotPredicateSql`, @synap/database) — never a local
+ * shared predicate (`owedSlotPredicateIn`, @synap/database) — never a local
  * copy of its clauses, which is how this scanner once drifted from the tray.
  *
  * `jsonb_array_elements` ERRORS on a non-array value and `expected_outputs` is
@@ -287,7 +286,7 @@ async function loadBlockedSlots(): Promise<BlockedSlotRow[]> {
            THEN ${focusSessions.expectedOutputs}
            ELSE '[]'::jsonb END
     ) AS slot
-    WHERE ${owedSlotPredicateSql}
+    WHERE ${owedSlotPredicateIn(focusSessions.expectedOutputs)}
       AND slot->>'blockedReason' IS NOT NULL
       AND slot->>'owedSince' >= ${cutoff}
     LIMIT ${SCAN_LIMIT}
@@ -379,7 +378,7 @@ async function proposeRemedy(cluster: BlockedSlotCluster): Promise<void> {
     },
   };
 
-  const { proposal } = await insertPendingProposal({
+  await insertPendingProposal({
     workspaceId: cluster.workspaceId,
     targetType: "governance",
     targetId: cluster.userId,
@@ -389,23 +388,6 @@ async function proposeRemedy(cluster: BlockedSlotCluster): Promise<void> {
     proposedByUserId: null,
     // OWNER FLOOR (0248): the human these blocks land on decides.
     subjectUserId: cluster.userId,
-  });
-
-  void emitSideEffects({
-    subjectType: "proposal",
-    action: "created",
-    subjectId: proposal.id,
-    userId: cluster.userId,
-    data: {
-      proposalStatus: "created",
-      targetType: "governance",
-      changeType: WORK_GUIDELINE_PROPOSAL_TYPE,
-    },
-  }).catch((err) => {
-    logger.warn(
-      { err, proposalId: proposal.id },
-      "blocked-slot-recurrence-scanner: emitSideEffects failed (non-fatal)"
-    );
   });
 
   logger.info(

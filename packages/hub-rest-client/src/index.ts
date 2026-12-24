@@ -38,7 +38,12 @@ export { HubRestClient } from "./client.js";
 export type { HubRestClientConfig } from "./client.js";
 
 // Errors
-export { HubApiError } from "./errors.js";
+export {
+  HubApiError,
+  HubOutcomeUnknownError,
+  HubWritePendingError,
+} from "./errors.js";
+export type { HubOperation } from "./client.js";
 
 // Setup utilities
 export { checkPodHealth, setupAgent } from "./setup.js";
@@ -62,6 +67,9 @@ export type {
   HubSingleResponse,
   // Relations & Graph
   HubRelation,
+  HubRelationEnd,
+  HubEntityRowLink,
+  HubEntityRowRelations,
   HubConfigLink,
   HubEntityNeighbours,
   HubGraphNode,
@@ -75,6 +83,8 @@ export type {
   HubDiscoverResult,
   HubDiscoverProfile,
   HubDiscoverProperty,
+  HubPropertyRole,
+  HubDiscoverKindLink,
   HubDiscoverOptions,
   HubOrientScope,
   HubOrientDetail,
@@ -102,6 +112,16 @@ export type {
   HubFileUrl,
   // Views
   HubView,
+  HubSurfaceAnchorKind,
+  HubSurfaceRow,
+  HubSurfacesForObject,
+  HubSurfaceRef,
+  HubSurfaceProposed,
+  HubCreateSurfaceInput,
+  HubCreateSurfaceResult,
+  HubAttachSurfaceInput,
+  HubAttachSurfaceResult,
+  HubDetachSurfaceResult,
   HubBentoArrangementResult,
   HubWidgetDefinition,
   // Search
@@ -219,6 +239,8 @@ export type {
   HubWorkGraphPullRequest,
   HubWorkGraphHold,
   HubWorkGraphGoal,
+  HubWorkGraphDecision,
+  HubWorkGraphEntity,
   GetFocusSessionOptions,
   HubFocusSessionWithContinuation,
   HubSessionCriterion,

@@ -6,8 +6,10 @@
  * A runner is one choice or an ordered list of fallbacks
  * (`PlaybookRunner`, `@synap/playbooks`). Each choice is EXPANDED into
  * candidates from the roster the hand-off doors already read
- * (`readAgentsForHandoff`): an agent by id; a role (`users.agent_role`, or one
- * of the agent's preset keys); an engine (`users.agent_type`); narrowed to a
+ * (`readAgentsForHandoff`): an agent by id; a role — a PERSONALITY's slug
+ * (0506): the agent's default (`users.agent_role`), one it can also be
+ * (`agent_personalities`), or one of its preset keys; an engine
+ * (`users.agent_type`); narrowed to a
  * computer by name or id (`matchComputer`, the installations door's rule).
  * Whether a candidate may take the person's work is THE route's answer, read
  * through the roster (`canTakeYourWork`, from `namedVerdicts`); whether it can
@@ -28,11 +30,14 @@
  */
 
 import { and, db, inArray, isNotNull } from "@synap/database";
-import { agentConfigs, users } from "@synap/database/schema";
+import { agentConfigs } from "@synap/database/schema";
+import { readAgentRoles } from "./agent-roles.js";
 import type {
   RunnerPassedOver,
   RunnerRequiresState,
+  WorkProtocol,
 } from "@synap-core/types/agents";
+import { readAllowedWork } from "./work-fit.js";
 import {
   runnerChoices,
   type PlaybookRunner,
@@ -90,17 +95,20 @@ interface Candidate {
   preset: string | null;
 }
 
-/** Roles and preset keys of the roster's agents, read once. */
+/**
+ * Roles (default personalities), personalities they can also be, and preset
+ * keys of the roster's agents, read once: the roles through THE roles read
+ * (`readAgentRoles`, one grouped query, shared with the roster).
+ */
 async function loadRoles(agentIds: readonly string[]): Promise<{
   role: Map<string, string | null>;
+  held: Map<string, Set<string>>;
   presets: Map<string, Set<string>>;
 }> {
-  if (agentIds.length === 0) return { role: new Map(), presets: new Map() };
-  const [roleRows, presetRows] = await Promise.all([
-    db
-      .select({ id: users.id, role: users.agentRole })
-      .from(users)
-      .where(inArray(users.id, [...agentIds])),
+  if (agentIds.length === 0)
+    return { role: new Map(), held: new Map(), presets: new Map() };
+  const [roles, presetRows] = await Promise.all([
+    readAgentRoles(agentIds),
     db
       .select({ userId: agentConfigs.userId, key: agentConfigs.presetKey })
       .from(agentConfigs)
@@ -118,10 +126,13 @@ async function loadRoles(agentIds: readonly string[]): Promise<{
     set.add(r.key);
     presets.set(r.userId, set);
   }
-  return {
-    role: new Map(roleRows.map((r) => [r.id, r.role ?? null])),
-    presets,
-  };
+  const role = new Map<string, string | null>();
+  const held = new Map<string, Set<string>>();
+  for (const [id, r] of roles) {
+    role.set(id, r.default);
+    if (r.also.length) held.set(id, new Set(r.also));
+  }
+  return { role, held, presets };
 }
 
 function needsRoster(choices: readonly PlaybookRunnerRef[]): boolean {
@@ -183,6 +194,13 @@ export async function resolveRunner(p: {
   requires?: readonly string[] | null;
   /** Synap AI may run it (the playbook's executor is not `external-agent`). */
   synapAiAllowed: boolean;
+  /**
+   * The session's work protocol, when the work is a known session (what its
+   * playbook declares, `sessionWorkProtocol`): a candidate whose template does not accept it or
+   * whose computer does not take it is passed over as `refused` (decision
+   * a47cab7b, `work-fit.ts`). Absent: not matched (no session yet).
+   */
+  work?: WorkProtocol;
 }): Promise<ResolvedRunner> {
   // "self" names the run's own agent: at the playbook level, nobody.
   const choices = runnerChoices(p.runner).filter((c) => c !== "self");
@@ -194,9 +212,19 @@ export async function resolveRunner(p: {
     ? await readAgentsForHandoff(p.ownerId)
     : { agents: [] as HandoffAgent[], computers: [] };
   const theirs = roster.agents.filter((a) => a.reach !== "pod");
-  const { role, presets } = needsRoster(choices)
-    ? await loadRoles(theirs.map((a) => a.agentUserId))
-    : { role: new Map(), presets: new Map() };
+  const [{ role, held, presets }, allowedWork] = await Promise.all([
+    needsRoster(choices)
+      ? loadRoles(theirs.map((a) => a.agentUserId))
+      : { role: new Map(), held: new Map(), presets: new Map() },
+    p.work && theirs.length > 0
+      ? readAllowedWork(theirs.map((a) => a.agentUserId))
+      : null,
+  ]);
+  /** The candidate may not be handed this session's kind of work. */
+  const misfits = (agentUserId: string) =>
+    !!p.work &&
+    !!allowedWork &&
+    !(allowedWork.get(agentUserId) ?? []).includes(p.work);
   let computersRead: Promise<ComputerRef[]> | null = null;
   const computers = () => (computersRead ??= listPersonsComputers(p.ownerId));
 
@@ -236,7 +264,7 @@ export async function resolveRunner(p: {
         choice: index,
         persona:
           typeof choice === "object" && "synapAi" in choice
-            ? choice.synapAi.persona
+            ? (choice.synapAi.persona ?? null)
             : null,
       });
       continue;
@@ -249,17 +277,24 @@ export async function resolveRunner(p: {
         candidates = [{ choice: index, agent, preset: choice.preset ?? null }];
       }
     } else if ("role" in choice) {
+      // The role is a personality's slug (0506): its default, one it can
+      // also be, or a preset key.
       const fits = theirs.filter(
         (a) =>
           role.get(a.agentUserId) === choice.role ||
+          held.get(a.agentUserId)?.has(choice.role) ||
           presets.get(a.agentUserId)?.has(choice.role)
       );
       candidates = (await onComputer(fits, choice.computer)).map((agent) => ({
         choice: index,
         agent,
-        // A role met by a preset runs as that preset; by `agent_role`, as is.
+        // A role met by a preset runs as that preset; by its default or a
+        // personality it can also be, as is (no preset of that key exists).
         preset:
-          role.get(agent.agentUserId) === choice.role ? null : choice.role,
+          role.get(agent.agentUserId) !== choice.role &&
+          presets.get(agent.agentUserId)?.has(choice.role)
+            ? choice.role
+            : null,
       }));
     } else if ("engine" in choice) {
       const fits = theirs.filter((a) => a.agentType === choice.engine);
@@ -283,7 +318,8 @@ export async function resolveRunner(p: {
       seen.add(c.agent.agentUserId);
       if (
         !c.agent.canTakeYourWork ||
-        (c.agent.reach !== "pull" && c.agent.reach !== "dispatch")
+        (c.agent.reach !== "pull" && c.agent.reach !== "dispatch") ||
+        misfits(c.agent.agentUserId)
       ) {
         passedOver.push({
           choice: index,

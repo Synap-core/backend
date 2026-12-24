@@ -9,13 +9,15 @@ export const entitiesCollectionSchema: CollectionCreateSchema = {
   fields: [
     // Required fields
     { name: "id", type: "string", facet: false },
-    { name: "title", type: "string" },
     { name: "userId", type: "string", facet: true, index: true },
     { name: "workspaceId", type: "string", facet: true, index: true },
     { name: "createdAt", type: "int64", index: true },
     { name: "updatedAt", type: "int64", index: true },
 
     // Optional fields
+    // `entities.title` is nullable: a required title rejected every untitled
+    // entity at import (finding 2d40acc3). Still the first `query_by` field.
+    { name: "title", type: "string", optional: true },
     { name: "content", type: "string", optional: true },
     { name: "description", type: "string", optional: true },
     { name: "entityType", type: "string", facet: true, optional: true },
@@ -34,6 +36,15 @@ export const entitiesCollectionSchema: CollectionCreateSchema = {
     {
       name: "visibleInWorkspaces",
       type: "string[]",
+      facet: true,
+      optional: true,
+    },
+    // A POD-WIDE entity's home space (`entities.home_workspace_id`): the
+    // members of that space may read it (`homeSpaceSharedWhere`), so they find
+    // it. Absent on a workspace row and on an un-homed pod-wide row.
+    {
+      name: "homeWorkspaceId",
+      type: "string",
       facet: true,
       optional: true,
     },

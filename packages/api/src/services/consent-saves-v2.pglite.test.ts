@@ -30,7 +30,15 @@
  * transaction given), `isPodAdmin` (a set).
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -1117,4 +1125,101 @@ describe("R7 — person tokens and projects (review tests)", () => {
     await q(`update projects set status = 'archived' where id = $1`, [temp]);
     expect(reached(await effectiveKeyGrant(key.id, stored))).toEqual([P_SOLO]);
   });
+});
+
+describe("P — All spaces keeps a read with no pod-wide form in the app's declared spaces (founder, 4 Dec 2026, option 3)", () => {
+  // Brand is made from the app's declared template: its declared space.
+  // Shared the person reads but the app did not declare; Hidden they cannot
+  // see.
+  beforeAll(async () => {
+    await q(
+      `update oauth_clients set requested_templates = $1 where client_id = $2`,
+      [["studio-space", "studio-archive"], STUDIO]
+    );
+    await q(`update workspaces set package_slug = $1 where id = $2`, [
+      "studio-space",
+      BRAND,
+    ]);
+    await q(`update workspaces set package_slug = $1 where id = $2`, [
+      "studio-archive",
+      HIDDEN,
+    ]);
+  });
+  afterAll(async () => {
+    await q(
+      `update oauth_clients set requested_templates = '{}' where client_id = $1`,
+      [STUDIO]
+    );
+    await q(`update workspaces set package_slug = null where id in ($1, $2)`, [
+      BRAND,
+      HIDDEN,
+    ]);
+  });
+
+  const pinned = (spaces: string[], permissions = [NOTE_READ]): AppAccess =>
+    access({
+      permissions: [READ],
+      read: { spaces: "all", projects: "all", pinned: { permissions, spaces } },
+    });
+
+  it("the consent context names the declared spaces the person may read (never one they cannot see)", async () => {
+    const ctx = await getOAuthConsentContext(authorizeParams() as never, OWNER);
+    expect(ctx.app!.access!.places.read.declaredSpaceIds).toEqual([BRAND]);
+  });
+
+  it("stores and mints exactly: the pod-wide read unpinned, the other in its declared space only", async () => {
+    const { status, body } = await exchange(
+      await allow({ access: pinned([BRAND]) })
+    );
+    expect(status).toBe(200);
+    const r = (await row())!;
+    expect(r.approved_access!.read).toEqual({
+      spaces: "all",
+      projects: [],
+      pinned: { permissions: [NOTE_READ], spaces: [BRAND] },
+    });
+    expect(
+      sorted(r.approved_requests!.map((p) => [p.permission, p.workspaceId]))
+    ).toEqual(
+      sorted([
+        [READ, null],
+        [NOTE_READ, BRAND],
+      ])
+    );
+    expect(await scopesOf(body.access_token)).toEqual(
+      sorted([
+        { permissions: [READ], spaces: null, projects: null },
+        { permissions: [NOTE_READ], spaces: [BRAND], projects: null },
+      ])
+    );
+    expect(body.synap_access.read.pinned.permissions).toEqual([NOTE_READ]);
+    expect(
+      body.synap_access.read.pinned.spaces.map(
+        (s: { id: string; name: string }) => [s.id, s.name]
+      )
+    ).toEqual([[BRAND, "Brand"]]);
+  });
+
+  it.each([
+    ["a space the app did not declare", pinned([SHARED]), /did not declare/],
+    [
+      "a declared space the person cannot see",
+      pinned([HIDDEN]),
+      /a space you cannot see/,
+    ],
+    [
+      "a read the app never asked",
+      pinned([BRAND], ["entity.zz.read"]),
+      /did not ask for it/,
+    ],
+  ])(
+    "%s is refused, and nothing is stored",
+    async (_label, chosen, message) => {
+      await allow({ access: pinned([BRAND]) });
+      await expectRefusedUnchanged(() => allow({ access: chosen }), message);
+      await expect(allow({ access: chosen })).rejects.not.toThrow(
+        /Hidden|Secret/
+      );
+    }
+  );
 });

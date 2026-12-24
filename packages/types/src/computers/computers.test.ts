@@ -7,9 +7,11 @@ import {
   RECONNECT_COMMAND,
   computerKeyRead,
   computerKeyState,
+  computerNameKey,
   daysLeft,
   days,
   isLiveKey,
+  plainComputerName,
   platformLabel,
   seenLine,
 } from "./index.js";
@@ -83,6 +85,18 @@ describe("the small helpers", () => {
     expect(platformLabel("freebsd")).toBe("Freebsd");
     expect(platformLabel("  ")).toBeNull();
     expect(platformLabel(null)).toBeNull();
+  });
+
+  it("one Mac is one name: plainComputerName / computerNameKey drop .local", () => {
+    expect(plainComputerName(" MacBook-Pro.local ")).toBe("MacBook-Pro");
+    expect(plainComputerName("MacBook-Pro.LOCAL")).toBe("MacBook-Pro");
+    expect(plainComputerName("devbox")).toBe("devbox");
+    expect(plainComputerName(null)).toBe("");
+    // Only a trailing `.local`: a name that merely contains it stays.
+    expect(plainComputerName("local.lab")).toBe("local.lab");
+    expect(computerNameKey("MacBook-Pro.local")).toBe(
+      computerNameKey("macbook-pro")
+    );
   });
 
   it("the commands spell from the ONE connect command", () => {

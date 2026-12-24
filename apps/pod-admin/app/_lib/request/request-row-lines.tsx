@@ -24,7 +24,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { RequestRowPart } from "@synap-core/types/needs-you";
-import { lensRowExpiry } from "@synap-core/types/lens";
+import { lensRowExpiry, type LensRowHero } from "@synap-core/types/lens";
+import { MediaView } from "../media/media-view";
+import { isStillImage, outputPreview } from "../object/output-preview-model";
 import { formatRelative } from "../../../lib/format";
 import { toneTextClass } from "../tone";
 import { DoorMark } from "./door-mark";
@@ -99,6 +101,30 @@ function Part({ part }: { part: RequestRowPart }) {
   }
 }
 
+/**
+ * The picture an ask shows (its hand-back `show[0]`, plan 25a50ba4 L2), beside
+ * the lines: a still image only, through the ONE media door. Anything else
+ * (a page, a file, nothing to preview) draws nothing: the row says the rest.
+ */
+function RowHero({ hero }: { hero: LensRowHero }) {
+  const preview = outputPreview({
+    kind: hero.kind,
+    refId: hero.id,
+    media: hero.media,
+  });
+  if (preview.kind !== "media" || !isStillImage(preview)) return null;
+  return (
+    <span className="relative z-10 shrink-0" data-row-hero={hero.id}>
+      <MediaView
+        media={preview.media}
+        alt={hero.title ?? ""}
+        size="row"
+        viaEntityId={preview.viaEntityId}
+      />
+    </span>
+  );
+}
+
 export function RequestRowLines({
   family,
   what,
@@ -107,6 +133,9 @@ export function RequestRowLines({
   lead,
   trail,
   titleSlot,
+  hero,
+  detail,
+  answerSlot,
 }: {
   family: RequestFamily;
   what: readonly RequestRowPart[];
@@ -118,6 +147,12 @@ export function RequestRowLines({
   trail?: ReactNode;
   /** Draws the title (the button that opens the decision); default: the text. */
   titleSlot?: (text: string) => ReactNode;
+  /** The picture the request shows (`RequestRowView.hero`); absent = none. */
+  hero?: LensRowHero | null;
+  /** The agent's why, under the question (`RequestRowView.detail`); absent = none. */
+  detail?: string | null;
+  /** A confirm's yes / no, on the row (`RequestRowView.answers`); absent = none. */
+  answerSlot?: ReactNode;
 }) {
   const tile = what.find((p) => p.kind === "tile");
   const title = what.find((p) => p.kind === "text" && p.role === "title");
@@ -157,7 +192,16 @@ export function RequestRowLines({
             {expiryView.label}
           </span>
         )}
+        {detail && (
+          <span
+            data-row-text="detail"
+            className="min-w-0 break-words type-meta leading-snug text-foreground/70"
+          >
+            {detail}
+          </span>
+        )}
         {trail}
+        {answerSlot && <div className="relative z-10 mt-1">{answerSlot}</div>}
         {holds.length > 0 && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/80">
             {holds.map((p, i) => (
@@ -177,6 +221,7 @@ export function RequestRowLines({
           </div>
         )}
       </div>
+      {hero && <RowHero hero={hero} />}
     </div>
   );
 }

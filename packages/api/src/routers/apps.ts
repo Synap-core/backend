@@ -24,9 +24,18 @@
  * approval per space, write mode); `narrow` and `setWriteMode` are the
  * owner's; `adminPodApps` / `adminRevokeClient` / `adminPolicy` /
  * `adminSetPolicy` the pod admin's, never an agent's.
+ *
+ * Apps MADE on the pod (`madeOnPod`) are not this table: they are entities of
+ * the system kind `app` (design 490b7334), read through the access layer.
  */
 
 import { presenceInput } from "../utils/presence-input.js";
+import {
+  podAppApprovalId,
+  podAppTrustId,
+  presenceProofSchema,
+} from "@synap-core/types/presence";
+import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { AppAccessInputSchema } from "../services/app-access-input.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -60,10 +69,24 @@ import {
 } from "../services/app-connect.js";
 import {
   countLiveUnverifiedConnections,
+  POD_APPS_MODES,
   readPodAppPolicy,
+  revokePodApproval,
   setPodAppPolicy,
+  type PodAppPolicy,
 } from "../services/pod-app-policy.js";
+import {
+  approvePodAppFor,
+  podApprovalsForAdmin,
+  podTrustsForAdmin,
+  trustPodAppFor,
+  untrustPodAppFor,
+  podApprovedApps,
+} from "../services/pod-app-approval.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
+import { readMadeOnPod } from "../services/made-on-pod.js";
+import { AccessContext } from "../access/index.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
 import type { Context } from "../types/context.js";
 
 const PublicId = z.string().min(1).max(200);
@@ -86,6 +109,16 @@ function refuseAgentCredential(ctx: Context, act: string): void {
       message: `An agent credential cannot ${act} — sign in as a pod admin.`,
     });
   }
+}
+
+/** The pod admin's read of the policy: the mode, the approvals flagged, what stays live. */
+async function adminPolicyView(policy: PodAppPolicy) {
+  return {
+    ...policy,
+    approved: await podApprovalsForAdmin(policy),
+    trusted: await podTrustsForAdmin(policy),
+    unverifiedLive: await countLiveUnverifiedConnections(),
+  };
 }
 
 export const appsRouter = router({
@@ -474,28 +507,173 @@ export const appsRouter = router({
     ),
 
   /**
-   * The pod's pod-app policy (F4): may members connect apps that are not
-   * Synap apps (default yes). `unverifiedLive` counts the connections such
-   * apps hold now — the switch gates NEW connections only.
+   * The pod's pod-app policy: which apps members may connect (`mode`: all,
+   * synap_only, approved_only; decision 15a58e96), the apps approved for the
+   * whole pod (each flagged `lapsed` when its document changed since), and
+   * `allowUnverified` (F4, `mode === "all"`) for an older screen.
+   * `unverifiedLive` counts the connections apps that are not Synap apps
+   * hold now — a mode gates NEW connections only.
    */
   adminPolicy: podAdminProcedure.query(async ({ ctx }) => {
     refuseAgentCredential(ctx, "read the pod's app policy");
-    return {
-      ...(await readPodAppPolicy()),
-      unverifiedLive: await countLiveUnverifiedConnections(),
-    };
+    return adminPolicyView(await readPodAppPolicy());
   }),
 
+  /** Set the mode (or, from an older screen, the F4 switch). */
   adminSetPolicy: podAdminProcedure
-    .input(z.object({ allowUnverified: z.boolean() }))
+    .use(requireFreshAuthentication)
+    .input(
+      z.union([
+        z.object({ mode: z.enum(POD_APPS_MODES) }),
+        z.object({ allowUnverified: z.boolean() }),
+      ])
+    )
     .mutation(async ({ ctx, input }) => {
       refuseAgentCredential(ctx, "change the pod's app policy");
-      return {
-        ...(await setPodAppPolicy({
-          allowUnverified: input.allowUnverified,
-          changedBy: ctx.userId,
-        })),
-        unverifiedLive: await countLiveUnverifiedConnections(),
-      };
+      return adminPolicyView(
+        await setPodAppPolicy({ ...input, changedBy: ctx.userId })
+      );
     }),
+
+  /**
+   * Approve an app for the WHOLE pod (decision 15a58e96): every member then
+   * connects it with no consent screen, within what it may do here, in
+   * their own spaces. Named by its client id (from a member's connection, or
+   * typed) or by the host it redirects to (an AI client that registers
+   * itself, such as claude.ai). Its document is read again now: the approval
+   * holds for that document only. A person's act, freshly signed in, with
+   * a proof of presence for this approval (`pod_app_approval`).
+   */
+  adminApprovePodApp: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        clientId: z.string().min(1).max(512).optional(),
+        redirectHost: z.string().min(1).max(260).optional(),
+        // Narrows what it may do; omitted = everything it declares.
+        permissions: z.array(z.string().min(1).max(200)).max(256).optional(),
+        /**
+         * Proof of presence (W3) for THIS approval (`pod_app_approval`,
+         * `podAppApprovalId`): every member then connects the app with no
+         * screen and no proof of their own, so the proof their consent would
+         * have asked is asked here, once.
+         */
+        presence: presenceProofSchema.optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "approve an app for the pod");
+      const { presence, ...approval } = input;
+      await assertPresenceForRequest({
+        userId: ctx.userId,
+        kind: "pod_app_approval",
+        id: await podAppApprovalId(approval),
+        proof: presence ?? null,
+        door: "trpc.apps.adminApprovePodApp",
+      });
+      return adminPolicyView(
+        await approvePodAppFor({ ...approval, adminUserId: ctx.userId })
+      );
+    }),
+
+  /**
+   * Mark an app trusted (founder, 20 Dec 2026): it may open the pod's confirm
+   * sheet and hear the person's answer. It acts as the person already; trust
+   * never gives it approve, which only the person's own tap holds. For the
+   * document it serves now: a changed document ends it. A person's act,
+   * freshly signed in, with a proof of presence for this app
+   * (`pod_app_trust`).
+   */
+  adminTrustApp: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        clientId: z.string().min(1).max(512),
+        presence: presenceProofSchema.optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "trust an app");
+      await assertPresenceForRequest({
+        userId: ctx.userId,
+        kind: "pod_app_trust",
+        id: await podAppTrustId(input.clientId),
+        proof: input.presence ?? null,
+        door: "trpc.apps.adminTrustApp",
+      });
+      return adminPolicyView(
+        await trustPodAppFor({
+          clientId: input.clientId,
+          adminUserId: ctx.userId,
+        })
+      );
+    }),
+
+  /** End an app's trust at once (nothing is asked: taking trust away). */
+  adminUntrustApp: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(z.object({ clientId: z.string().min(1).max(512) }))
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "end an app's trust");
+      return adminPolicyView(
+        await untrustPodAppFor({
+          clientId: input.clientId,
+          adminUserId: ctx.userId,
+        })
+      );
+    }),
+
+  /**
+   * End an app's pod approval. Members who connected it keep their own
+   * connection (end it with `adminRevokeClient`); new members see the
+   * consent screen, or under `approved_only` cannot connect it.
+   */
+  adminRevokePodApproval: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        clientId: z.string().min(1).max(512).optional(),
+        redirectHost: z.string().min(1).max(260).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "end an app's approval for the pod");
+      const { removed, policy } = await revokePodApproval({
+        ...input,
+        changedBy: ctx.userId,
+      });
+      if (!removed) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "This app is not approved for the pod.",
+        });
+      }
+      return adminPolicyView(policy);
+    }),
+
+  /**
+   * "Apps your company uses": the apps a pod admin approved for the whole
+   * pod, for every member: name, domain, what each may do and its link.
+   * Never anyone's connections (those are `adminPodApps`, admin only).
+   */
+  podApproved: protectedProcedure.query(() => podApprovedApps()),
+
+  /**
+   * "Made on your pod" (pod admin › Apps): the app RECORDS (system kind `app`),
+   * the published sites no record names yet, and the reader's own connections
+   * they may record as made by them (`claimable`), each section failing on its
+   * own (`services/made-on-pod.ts`). `mine` marks what the reader made. Every member reads what the access layer
+   * lets them read; a pod admin, as a person, reads all (decision 58ced0a0).
+   */
+  madeOnPod: protectedProcedure.query(async ({ ctx }) => {
+    const asPerson = !isAgentCaller({
+      agentUserId: ctx.agentUserId,
+      keyType: ctx.keyType,
+    });
+    return readMadeOnPod({
+      access: AccessContext.from(ctx),
+      podAdmin: asPerson && (await isPodAdmin(ctx.userId)),
+      personUserId: asPerson ? ctx.userId : null,
+    });
+  }),
 });

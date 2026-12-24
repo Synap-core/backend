@@ -268,8 +268,12 @@ describe("(B) tool/create approval materializes instead of no-op", () => {
     expect(TOOL_CREATE_BLOCK).toContain("alreadyApproved");
   });
 
-  it("it preserves the proposing agent as author", () => {
-    expect(TOOL_CREATE_BLOCK).toMatch(/createdBy:\s*proposal\.agentUserId/);
+  it("the person it was proposed for owns it; the proposing agent is its actor", () => {
+    expect(TOOL_CREATE_BLOCK).toMatch(
+      /ownerOfProposal\(\s*db,\s*proposal,\s*userId\s*\)/
+    );
+    expect(TOOL_CREATE_BLOCK).toMatch(/createdBy:\s*owner\.ownerId/);
+    expect(TOOL_CREATE_BLOCK).toMatch(/agentUserId:\s*owner\.agentUserId/);
   });
 
   it("tools.create stores the FULL insert shape on the gate, not name-only", () => {
@@ -283,6 +287,7 @@ describe("(B) tool/create approval materializes instead of no-op", () => {
     for (const field of [
       "inputSchema",
       "credentialRef",
+      "authBinding",
       "executor",
       "config",
       "metadata",
@@ -290,5 +295,15 @@ describe("(B) tool/create approval materializes instead of no-op", () => {
     ]) {
       expect(permBlock).toContain(`${field}:`);
     }
+  });
+
+  it("an approved tool keeps the auth binding its capability declared", () => {
+    // An agent's install proposes each tool; the binding it declared
+    // (`authBinding`, capability auth lane A1) must survive the approval,
+    // not fall back to the column default.
+    expect(TOOL_CREATE_BLOCK).toMatch(
+      /toolAuthBindingSchema\.safeParse\(\s*innerData\.authBinding\s*\)/
+    );
+    expect(TOOL_CREATE_BLOCK).toMatch(/authBinding:\s*authBinding\.data/);
   });
 });

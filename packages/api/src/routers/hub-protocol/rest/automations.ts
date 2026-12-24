@@ -8,6 +8,7 @@ import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import {
   AutomationLifecycleRequestSchema,
   CreateAutomationRequestSchema,
+  DryRunAutomationRequestSchema,
   ListAutomationsQuerySchema,
   TriggerAutomationRequestSchema,
   UpdateAutomationRequestSchema,
@@ -23,10 +24,38 @@ import {
   resolveActingContext,
   resolveActorId,
   type HubHono,
+  type HubVariables,
   readJsonBody,
+  requireUuidParam,
 } from "./_shared.js";
+import type { Context } from "hono";
 import { jsonGoverned } from "../proposal-response.js";
 import { AUTOMATION_SCHEMA } from "./automation-schema-doc.js";
+import { convertStartersToActivators } from "../../../services/playbooks/convert-starters.js";
+import { starterConversionDeps } from "../convert-starters-door.js";
+
+const ConvertStartersRequestSchema = z.object({
+  /** Default true: report only. */
+  dryRun: z.boolean().optional(),
+  workspaceId: z.string().uuid().nullable().optional(),
+});
+
+const ConvertStartersResponseSchema = z.object({
+  dryRun: z.boolean(),
+  outcomes: z.array(
+    z.object({
+      automationId: z.string(),
+      automationName: z.string(),
+      playbookId: z.string(),
+      status: z.enum(["converted", "would_convert", "skipped", "failed"]),
+      activatorKey: z.string().optional(),
+      reason: z.string().optional(),
+      activatorWrite: z.enum(["proposed", "applied"]).optional(),
+      retireWrite: z.enum(["proposed", "applied"]).optional(),
+      proposalIds: z.array(z.string()).optional(),
+    })
+  ),
+});
 
 export function registerAutomationsRoutes(app: HubHono): void {
   // ── OpenAPI metadata for /automations* routes ────────────────────────────
@@ -42,6 +71,28 @@ export function registerAutomationsRoutes(app: HubHono): void {
     },
     responses: {
       200: { description: "Created automation", schema: WireAutomationSchema },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/convert-starters",
+    tags: ["Automations"],
+    summary: "Move one-step starts onto their processes",
+    description:
+      "Turns each live automation whose whole flow is `trigger → run one playbook` into an activator declared on that playbook (with its params), and archives the automation. Both writes go through the governed doors: an agent's call files proposals, a person's applies. `dryRun` (default true) reports what would move and writes nothing. A flow with steps of its own, and a start an activator cannot say exactly, are skipped with the reason.",
+    request: {
+      body: ConvertStartersRequestSchema,
+    },
+    responses: {
+      200: {
+        description:
+          "One outcome per starter: converted (with the proposals filed), would_convert, skipped (with the reason) or failed",
+        schema: ConvertStartersResponseSchema,
+      },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -104,6 +155,52 @@ export function registerAutomationsRoutes(app: HubHono): void {
     responses: {
       200: {
         description: "Trigger result (run id, status, optional output)",
+        schema: z.record(z.string(), z.unknown()),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Automation not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/dry-run",
+    tags: ["Automations"],
+    summary: "Dry-run an unsaved automation",
+    description:
+      "Previews what the automation in `definition` would do, step by step, on its latest real matching events (default 5): the write each step would make (before and after for an edit), the call outside the pod it would make (never made), and whether it would need approval. Writes nothing.",
+    request: {
+      body: DryRunAutomationRequestSchema,
+    },
+    responses: {
+      200: {
+        description:
+          "Dry-run result: the previewed runs (one per event) and caveats",
+        schema: z.record(z.string(), z.unknown()),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/{automationId}/dry-run",
+    tags: ["Automations"],
+    summary: "Dry-run an automation",
+    description:
+      "Previews what this automation would do, step by step, on its latest real matching events (default 5). Writes nothing and calls nothing outside the pod. Only the person it runs for (or their agent) may preview it.",
+    request: {
+      params: z.object({ automationId: z.string() }),
+      body: DryRunAutomationRequestSchema,
+    },
+    responses: {
+      200: {
+        description:
+          "Dry-run result: the previewed runs (one per event) and caveats",
         schema: z.record(z.string(), z.unknown()),
       },
       400: { description: "Bad request", schema: ErrorSchema },
@@ -288,6 +385,56 @@ export function registerAutomationsRoutes(app: HubHono): void {
   });
 
   /**
+   * POST /automations/convert-starters
+   *
+   * Static: declared BEFORE every `/automations/:automationId/...` route.
+   * Writes only through the governed doors, as the caller (an agent's call
+   * files proposals). `dryRun` defaults to true.
+   */
+  app.post("/automations/convert-starters", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const read = await readJsonBody(c);
+    if (!read.ok) return read.res;
+    const parsed = ConvertStartersRequestSchema.safeParse(read.body ?? {});
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "Bad body" },
+        400
+      );
+    }
+    const confined = confineWorkspaceOrForbidden(
+      c,
+      parsed.data.workspaceId ?? null
+    );
+    if (!confined.ok) return c.json({ error: confined.error }, 403);
+    const dryRun = parsed.data.dryRun ?? true;
+    try {
+      const outcomes = await convertStartersToActivators({
+        deps: starterConversionDeps({
+          userId: c.get("userId"),
+          scopes: c.get("scopes"),
+          agentUserId: c.get("agentUserId"),
+          sessionId: c.get("sessionId"),
+          keyType: c.get("keyType"),
+          keyWorkspaceId: c.get("keyWorkspaceId"),
+        }),
+        userId: c.get("userId"),
+        workspaceId: confined.workspaceId,
+        dryRun,
+      });
+      return c.json({ dryRun, outcomes });
+    } catch (err) {
+      logger.error({ err }, "automations.convert-starters failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  /**
    * GET /automations/schema
    *
    * Static, agent-readable automation reference document. Registered with the
@@ -338,6 +485,104 @@ export function registerAutomationsRoutes(app: HubHono): void {
         httpStatusForTrpcError(err)
       );
     }
+  });
+
+  /**
+   * POST /automations/dry-run (unsaved `definition`) and
+   * POST /automations/:automationId/dry-run (stored). A read: writes nothing.
+   */
+  const dryRun = async (
+    c: Context<{ Variables: HubVariables }>,
+    automationId: string | undefined
+  ) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const jsonRead = await readJsonBody(c);
+    if (!jsonRead.ok) return jsonRead.res;
+    const parsed = DryRunAutomationRequestSchema.safeParse(jsonRead.body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.message }, 400);
+    }
+    const body = parsed.data;
+    if (automationId ? body.definition : !body.definition) {
+      return c.json(
+        {
+          error: automationId
+            ? "A stored automation is named by the path: send no definition."
+            : "definition is required (or POST /automations/{id}/dry-run).",
+        },
+        400
+      );
+    }
+    // Service-key workspace confinement: pin/clamp BOTH workspaces (the
+    // events lens and an unsaved automation's space) before either reaches
+    // resolveActingContext or the caller.
+    const confined = confineWorkspaceOrForbidden(c, body.workspaceId ?? null);
+    if (!confined.ok) return c.json({ error: confined.error }, 403);
+    const confinedDefinition = body.definition
+      ? confineWorkspaceOrForbidden(c, body.definition.workspaceId ?? null)
+      : null;
+    if (confinedDefinition && !confinedDefinition.ok) {
+      return c.json({ error: confinedDefinition.error }, 403);
+    }
+    // SECURITY: the acting identity comes from the verified auth context,
+    // never `body.userId` alone.
+    const acting = await resolveActingContext(c, {
+      userId: body.userId,
+      ...(confined.workspaceId ? { workspaceId: confined.workspaceId } : {}),
+    });
+    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+    const ctxAgentUserId = c.get("agentUserId") as string | undefined;
+
+    try {
+      const caller = await getCaller(c, {
+        userId: acting.userId,
+        workspaceId: acting.workspaceId,
+      });
+      const result = await caller.automations.dryRunAutomation({
+        userId: acting.userId,
+        workspaceId: acting.workspaceId,
+        ...(ctxAgentUserId ? { agentUserId: ctxAgentUserId } : {}),
+        ...(automationId ? { id: automationId } : {}),
+        ...(body.definition
+          ? {
+              definition: {
+                ...body.definition,
+                // A confined key's definition lands in its pinned space.
+                workspaceId:
+                  confinedDefinition && confinedDefinition.ok
+                    ? (confinedDefinition.workspaceId ?? null)
+                    : null,
+                triggerConfig: (body.definition.triggerConfig ?? {}) as Record<
+                  string,
+                  unknown
+                >,
+                flowDefinition: body.definition.flowDefinition as {
+                  nodes: Array<Record<string, unknown>>;
+                  edges: Array<Record<string, unknown>>;
+                },
+              },
+            }
+          : {}),
+        ...(body.eventCount ? { eventCount: body.eventCount } : {}),
+        ...(body.windowDays ? { windowDays: body.windowDays } : {}),
+      });
+      return c.json(result);
+    } catch (err) {
+      logger.error({ err }, "automations.dryRun failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  };
+  // Static route first (Hono matches in order).
+  app.post("/automations/dry-run", (c) => dryRun(c, undefined));
+  app.post("/automations/:automationId/dry-run", (c) => {
+    const automationId = requireUuidParam(c, "automationId");
+    if (automationId instanceof Response) return automationId;
+    return dryRun(c, automationId);
   });
 
   /**
@@ -461,11 +706,18 @@ export function registerAutomationsRoutes(app: HubHono): void {
           | {
               nodes: Record<string, unknown>[];
               edges: Record<string, unknown>[];
+              precondition?: string;
             }
           | undefined,
         status: body.status as
           "draft" | "active" | "paused" | "error" | undefined,
         metadata: body.metadata as Record<string, unknown> | undefined,
+        ...(typeof body.expectedVersion === "number"
+          ? { expectedVersion: body.expectedVersion }
+          : {}),
+        ...(typeof body.reasoning === "string" && body.reasoning
+          ? { reasoning: body.reasoning }
+          : {}),
       });
       return jsonGoverned(c, result);
     } catch (err) {

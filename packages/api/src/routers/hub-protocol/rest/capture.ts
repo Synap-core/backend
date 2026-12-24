@@ -6,6 +6,7 @@ import { HUB_WRITE_SOURCES } from "@synap-core/types/proposals";
 import {
   deriveWorkspacePlacementView,
   type CapturePlacement,
+  type IsFailureAction,
 } from "@synap-core/types";
 import { pendingSwitchFromPlacement } from "../../../lib/workspace-decision.js";
 import { z } from "zod";
@@ -18,24 +19,32 @@ import { captureRouter } from "../../capture.js";
 import { getDefaultActiveService } from "../../../utils/intelligence-routing.js";
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
-import { db } from "@synap/database";
+import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
+import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
 import { buildCaptureNarrativeSummary } from "../../../services/capture-agent/capture-narrative.js";
 import { loadRouteSuggestions } from "../../../services/routing/load-route-suggestions.js";
 import { captureStatusForReceiptState } from "../../../services/capture-agent/capture-receipt-state.js";
-import { captureSkillStepProblems } from "../../../services/capture-agent/capture-plan.js";
+import {
+  CAPTURE_PLAN_KEYS,
+  captureSkillStepProblems,
+} from "../../../services/capture-agent/capture-plan.js";
 import {
   buildDegradedNextStep,
-  describeDegradedForAgent,
-  isDegradedReasonRetryable,
+  describeDegradedCapture,
 } from "../../../services/capture-agent/capture-degraded-guidance.js";
+import type { AiFailureClass } from "../../../utils/ai-failure.js";
 import {
   submitCaptureGraph,
   CaptureGraphValidationError,
 } from "../../../services/capture-agent/submit-capture-graph.js";
 import { CompositePlanApplyError } from "../../../utils/materialize-composite.js";
+import {
+  FencedPlanStepError,
+  needsAHomeOf,
+} from "../../../services/capture-agent/fenced-capture-graph.js";
 import { validateCaptureGraphRefs } from "./_capture-graph-dedup.js";
 import {
   shouldPersistCapturePlan,
@@ -54,9 +63,22 @@ import {
   ImportApplyRequestSchema,
 } from "./_codecs/misc.js";
 import { ImportOrchestrator } from "../../../services/import-orchestrator.js";
+import {
+  describeCorpusWait,
+  readCorpusQueueCounts,
+} from "../../../services/import/corpus-job-wait.js";
+import {
+  readCorpusJob,
+  readCorpusRunProgress,
+} from "../../../services/import/corpus-job-read.js";
+import { RUN_PROGRESS_STATES } from "../../../services/intake/record-session-run-manifest.js";
+import { refuseCorpusPlacementAtEnqueue } from "../../../services/import/item-homes.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
-import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
+import {
+  IMPORT_CORPUS_QUEUE,
+  IMPORT_CORPUS_SEND_OPTIONS,
+} from "@synap/jobs/workers/import-corpus-worker.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -75,12 +97,16 @@ import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { resolveVerifiedSessionId } from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
+import {
+  FORMAT_SNIFF_HEAD_BYTES,
+  sniffImageFormat,
+} from "../../../services/media-copy/image-sniff.js";
 
 /**
  * Body for POST /import/enqueue-corpus.
  *
- * Reuses the tRPC procedure's own schema (item caps + the 48MB aggregate byte
- * budget) so the two doors onto `analyzeLarge` can never drift apart. Adds only
+ * Reuses the large-corpus schema declared once in routers/import.ts (item caps
+ * + the 48MB aggregate byte budget). Adds only
  * the Hub-REST convention of an optional acting `userId` (service keys act for
  * a user; `resolveActingContext` rejects a mismatch on a session key).
  */
@@ -121,6 +147,18 @@ const CorpusJobOutputSchema = z
         })
       )
       .optional(),
+    /**
+     * A re-run of a source root (`sourceRootId`): counts (new, unchanged,
+     * changed, updated, conflicts, moved, deletedInPod, missing) and the rows
+     * of the changed, moved, deleted and missing files. Absent otherwise.
+     */
+    reimport: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * True when the run filed nothing because the same read already waits
+     * for review: `proposalId` is that proposal, and no file was read again
+     * (no counts). Absent otherwise.
+     */
+    deduplicated: z.literal(true).optional(),
   })
   .nullable();
 
@@ -128,9 +166,72 @@ const CorpusJobStatusSchema = z.object({
   jobId: z.string(),
   state: z.string(),
   createdOn: z.union([z.string(), z.date()]).nullable(),
+  /** ISO time the worker took the job; null while it waits. */
+  startedOn: z.string().nullable(),
   completedOn: z.union([z.string(), z.date()]).nullable(),
+  /**
+   * Set only while the job waits to start (`created` / `retry`): how long, and
+   * why, from what the queue shows (services/import/corpus-job-wait.ts).
+   */
+  waiting: z
+    .object({ sinceSeconds: z.number(), reason: z.string() })
+    .nullable(),
   output: CorpusJobOutputSchema,
+  /**
+   * The run session the job belongs to (its page is the run), and where the
+   * run stands as that session records it. Null on a job queued without a
+   * session, and on pods older than the field.
+   */
+  sessionId: z.string().nullable().optional(),
+  /**
+   * True when the run's progress could not be read: `progress` is then null
+   * and UNMEASURED, never "no progress". Absent otherwise.
+   */
+  progressUnreadable: z.boolean().optional(),
+  progress: z
+    .object({
+      state: z.enum(RUN_PROGRESS_STATES),
+      jobId: z.string().nullable(),
+      filesTotal: z.number(),
+      filesProcessed: z.number().nullable(),
+      filesFailed: z.number().nullable(),
+      chunk: z.number().optional(),
+      chunks: z.number().optional(),
+      /** Why a failed run stopped, when it was a refusal a person can act on. */
+      reason: z.string().optional(),
+      updatedAt: z.string(),
+    })
+    .nullable()
+    .optional(),
 });
+
+/**
+ * The job output a poller may read: a COMPLETED job's ImportCorpusResult,
+ * projected to its declared keys. A failed job's pg-boss output is the thrown
+ * error serialized (message, stack): internal detail that never leaves the
+ * pod (the run's progress says a refusal in words, `progress.reason`).
+ */
+export function corpusJobOutputForPoll(
+  state: string,
+  output: unknown
+): Record<string, unknown> | null {
+  if (state !== "completed" || !output || typeof output !== "object") {
+    return null;
+  }
+  const o = output as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(CorpusJobOutputSchema.unwrap().shape)) {
+    if (o[k] !== undefined) out[k] = o[k];
+  }
+  return out;
+}
+
+/** A pg-boss timestamp (a Date from node-postgres) as ISO, or null. */
+function isoOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const d = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
 
 const GRAPH_WRITE_SOURCES = new Set(HUB_WRITE_SOURCES);
 type GraphWriteSource =
@@ -166,7 +267,7 @@ export function registerCaptureRoutes(app: HubHono): void {
     tags: ["Capture"],
     summary: "AI-structure raw input into entity proposals",
     description:
-      "Sends free-form text (and optional URL/HTML/context) to the AI capture pipeline. Returns proposed entities ready for /capture/execute. A human caller (no agent key) instead gets the result of filing the plan as a pending composite proposal: status, proposalId, reviewUrl, summary, entityCount, relationCount, bindingCount, applied, writeReceipt, plus (only when non-empty) duplicateCheck, relationsFailed, unmodeledProperties and project. Fields degraded, degradedReason and extraction report a degraded extraction. degradedReason is a pod reason (is_auth_error | is_invalid_response | is_empty_result) or an Intelligence Service configuration state (vision_provider_not_configured, pdf_scanned_needs_ocr, transcription_provider_not_configured, unsupported_type). The latter are configuration states, not outages; do not tell a user to retry.",
+      "Sends free-form text (and optional URL/HTML/context) to the AI capture pipeline. Returns proposed entities ready for /capture/execute. A human caller (no agent key) instead gets the result of filing the plan as a pending composite proposal: status, proposalId, reviewUrl, summary, entityCount, relationCount, bindingCount, applied, writeReceipt, plus (only when non-empty) duplicateCheck, relationsFailed, unmodeledProperties and project. Fields degraded, degradedReason and extraction report a degraded extraction. degradedReason is a pod reason (is_auth_error | is_invalid_response | is_empty_result), an Intelligence Service refusal code for an AI availability state (credits_empty, account_quota_exceeded, llm_budget_exceeded, …), or an Intelligence Service configuration state (vision_provider_not_configured, pdf_scanned_needs_ocr, transcription_provider_not_configured, unsupported_type). Refusals and configuration states are not outages; do not tell a user to retry.",
     request: {
       body: CaptureStructureRequestSchema,
     },
@@ -271,7 +372,7 @@ export function registerCaptureRoutes(app: HubHono): void {
     tags: ["Import"],
     summary: "Poll a background corpus-import job",
     description:
-      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success.",
+      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods. `sessionId` is the run session the job belongs to (the run's page); `progress` is where the run stands as that session records it (state, files structured of the total, chunk); both null when the job has no session or wrote no progress yet, absent on older pods.",
     request: {
       params: z.object({ jobId: uuidPathParam }),
     },
@@ -287,9 +388,9 @@ export function registerCaptureRoutes(app: HubHono): void {
   /**
    * POST /import/enqueue-corpus
    *
-   * Hub REST door onto the BACKGROUND large-import path — the same call
-   * `trpc.import.enqueueLargeImport` makes (routers/import.ts). Nothing is
-   * reimplemented here: chunking, cross-chunk dedup and the single governed
+   * Hub REST door onto the BACKGROUND large-import path: the one door onto
+   * the `import-corpus` queue (the tRPC `enqueueLargeImport` door had no
+   * client and was removed, intake waves 3+6). Nothing is reimplemented here: chunking, cross-chunk dedup and the single governed
    * `import.graph` proposal all live in `ImportOrchestrator.analyzeLarge`,
    * which the worker reaches through the handler slot filled at api boot (IoC,
    * apps/api/src/index.ts). This route only validates, authorizes, and enqueues.
@@ -349,6 +450,16 @@ export function registerCaptureRoutes(app: HubHono): void {
       return c.json({ error: corpusActor.error }, 400);
 
     try {
+      // Refused now (403), not in the worker where no caller hears it.
+      // The run's session lands in a space of a fenced key's grant, never none.
+      const sessionSpace = await refuseCorpusPlacementAtEnqueue(db, {
+        userId,
+        workspaceId: acting.workspaceId,
+        aiStructure: body.aiStructure,
+        items: body.items,
+      });
+      const corpusGrant = getRequestGrant();
+      const corpusKeyId = getRequestApiKeyId();
       // The run room exists BEFORE the job is queued and the job names it, so a
       // session cancel can find a corpus that has not started. The verified
       // `X-Session-Id` when present, else a minted intake session.
@@ -356,7 +467,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         await import("../../../services/import/session.js");
       const session = await resolveImportSession(
         {
-          workspaceId: acting.workspaceId ?? null,
+          workspaceId: sessionSpace,
           userId,
           // Same origin derivation as /import/analyze — a bare `{}` here
           // always minted an `origin:"human"` room for an agent-key caller.
@@ -365,21 +476,37 @@ export function registerCaptureRoutes(app: HubHono): void {
         {
           source: body.source as never,
           items: body.items,
-          sessionId: (c.get("sessionId") as string | undefined) ?? null,
+          // ONLY an explicit body handle (the CLI's `--session <id>`), never
+          // the `X-Session-Id` header: the CLI tags EVERY call with the
+          // conversation's session, so honouring it here parented every
+          // corpus run under the calling agent's work session and gave it
+          // that session's project (finding c56ef9c7). No explicit session:
+          // a top-level run (founder, plan e4d69d6b decision 2). The body
+          // handle is still verified (owner floor) in `resolveImportSession`.
+          sessionId: body.sessionId ?? null,
         }
       );
-      // Same payload as trpc.import.enqueueLargeImport (ImportCorpusPayload).
-      const jobId = await getBoss().send(IMPORT_CORPUS_QUEUE, {
-        userId,
-        workspaceId: acting.workspaceId,
-        source: body.source,
-        items: body.items,
-        aiStructure: body.aiStructure,
-        ...(session.sessionId ? { sessionId: session.sessionId } : {}),
-        // The worker files the proposal: it needs the acting agent to
-        // attribute it, exactly as /import/analyze does.
-        ...(corpusAgentUserId ? { agentUserId: corpusAgentUserId } : {}),
-      });
+      // The worker's ImportCorpusPayload, with the queue's send options:
+      // never redelivered while it runs.
+      const jobId = await getBoss().send(
+        IMPORT_CORPUS_QUEUE,
+        {
+          userId,
+          workspaceId: acting.workspaceId,
+          source: body.source,
+          items: body.items,
+          aiStructure: body.aiStructure,
+          ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
+          ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+          // The worker files the proposal: it needs the acting agent to
+          // attribute it, exactly as /import/analyze does.
+          ...(corpusAgentUserId ? { agentUserId: corpusAgentUserId } : {}),
+          // ...and the key's grant, so the key fence holds in the worker.
+          ...(corpusGrant ? { grant: corpusGrant } : {}),
+          ...(corpusGrant && corpusKeyId ? { apiKeyId: corpusKeyId } : {}),
+        },
+        IMPORT_CORPUS_SEND_OPTIONS
+      );
 
       logger.info(
         {
@@ -407,7 +534,11 @@ export function registerCaptureRoutes(app: HubHono): void {
     } catch (err) {
       logger.error({ err, userId }, "POST /import/enqueue-corpus failed");
       return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          // A key's unplaced items, as a list (not only in the sentence).
+          ...(needsAHomeOf(err) ?? {}),
+        },
         httpStatusForTrpcError(err)
       );
     }
@@ -457,18 +588,25 @@ export function registerCaptureRoutes(app: HubHono): void {
     const { userId } = acting;
 
     try {
-      // includeArchive: a completed job moves to the archive table within
-      // minutes, and "completed" is exactly the state a poller waits for.
-      const job = await getBoss().getJobById<{ userId?: string }>(
-        IMPORT_CORPUS_QUEUE,
-        jobId,
-        { includeArchive: true }
-      );
+      // The job row WITHOUT its payload (the corpus, up to 48 MB), live or
+      // archived: a completed job moves to the archive table within minutes,
+      // and "completed" is exactly the state a poller waits for.
+      const job = await readCorpusJob(jobId);
 
       // Ownership floor: a jobId is guessable-adjacent and the payload carries
       // the corpus. Only the submitter may read it — an unrelated caller gets
       // the same 404 as a nonexistent job (no existence oracle).
-      if (!job || job.data?.userId !== userId) {
+      if (!job || job.userId !== userId) {
+        return c.json({ error: "No such corpus-import job" }, 404);
+      }
+      // A scoped key reads only the job IT queued (the enqueue door stamps
+      // its key on the job): the person's other runs stay out of its reach.
+      // Without this door a scoped key (an agent's, the CLI's computer key)
+      // could not follow its own import at all (dogfood 14 Dec 2026).
+      if (
+        isFencedGrant(getRequestGrant()) &&
+        (!job.apiKeyId || job.apiKeyId !== getRequestApiKeyId())
+      ) {
         return c.json({ error: "No such corpus-import job" }, 404);
       }
 
@@ -478,15 +616,52 @@ export function registerCaptureRoutes(app: HubHono): void {
       // 1 of 3 files and recorded filesFailed: 2 on the proposal was reported
       // as a clean success. Absence (older pod, or job not finished) is
       // `null` = UNKNOWN, and consumers must not read it as "nothing failed".
-      const output =
-        (job.output as Record<string, unknown> | null | undefined) ?? null;
+      // Only a COMPLETED job's result, projected: a failed job's pg-boss
+      // output is its serialized error (stack included).
+      const output = corpusJobOutputForPoll(job.state, job.output);
+
+      // ADDITIVE: why a job has not started (a run sat 49 minutes in
+      // `created` and the poller could print nothing but that word), and the
+      // run session's progress (one run = one session). Read together; a
+      // failed progress read degrades that field (`progressUnreadable`),
+      // never the whole answer.
+      const waitingState = job.state === "created" || job.state === "retry";
+      const [counts, progressRead] = await Promise.all([
+        waitingState ? readCorpusQueueCounts(getBoss()) : null,
+        job.sessionId
+          ? readCorpusRunProgress(job.sessionId, userId).then(
+              (progress) => ({ ok: true as const, progress }),
+              (err: unknown) => {
+                logger.warn(
+                  { err, jobId, sessionId: job.sessionId },
+                  "corpus job poll: run progress unreadable"
+                );
+                return { ok: false as const, progress: null };
+              }
+            )
+          : { ok: true as const, progress: null },
+      ]);
+      const waiting = waitingState
+        ? describeCorpusWait({
+            state: job.state,
+            createdOn: job.createdOn,
+            now: Date.now(),
+            counts,
+          })
+        : null;
+      const progress = progressRead.progress;
 
       return c.json({
         jobId,
         state: job.state,
-        createdOn: job.createdOn ?? null,
-        completedOn: job.completedOn ?? null,
+        createdOn: isoOrNull(job.createdOn),
+        startedOn: isoOrNull(job.startedOn),
+        completedOn: isoOrNull(job.completedOn),
+        waiting,
         output,
+        sessionId: job.sessionId ?? null,
+        progress,
+        ...(progressRead.ok ? {} : { progressUnreadable: true }),
       });
     } catch (err) {
       logger.error({ err, userId, jobId }, "GET /import/corpus-job failed");
@@ -787,8 +962,6 @@ export function registerCaptureRoutes(app: HubHono): void {
           sessionId: graph.scope.sessionId,
           ...(graph.deduped ? { deduped: true } : {}),
           ...(graph.dedupedAs ? { dedupedAs: graph.dedupedAs } : {}),
-          // Kept whole on a workspace join (finding 590ca76a): nothing landed.
-          ...(graph.joinGate ? { joinGate: graph.joinGate } : {}),
           ...((result as { intake?: unknown }).intake
             ? { intake: (result as { intake?: unknown }).intake }
             : {}),
@@ -797,11 +970,16 @@ export function registerCaptureRoutes(app: HubHono): void {
             ? { duplicateCheck: graph.duplicateCheck }
             : {}),
           ...(graph.requiredLinks
-            ? { requiredLinks: graph.requiredLinks, warnings: graph.warnings }
+            ? { requiredLinks: graph.requiredLinks }
             : {}),
+          // Near-twin refusals and missing required links, one sentence each.
+          ...(graph.warnings ? { warnings: graph.warnings } : {}),
           ...(graph.relationsFailed
             ? { relationsFailed: graph.relationsFailed }
             : {}),
+          // Part of an applied capture landed: what did, each member that
+          // needs a fix, and what waits (the same answer synap_capture gives).
+          ...(graph.partial ? { partial: graph.partial } : {}),
           ...(graph.unmodeledProperties
             ? { unmodeledProperties: graph.unmodeledProperties }
             : {}),
@@ -876,6 +1054,17 @@ export function registerCaptureRoutes(app: HubHono): void {
         const reason =
           typeof degradedReason === "string" ? degradedReason : undefined;
         const salvage = (result as { proposals?: unknown }).proposals;
+        const words = describeDegradedCapture(
+          reason,
+          (
+            result as {
+              degradedDetail?: {
+                failureClass?: AiFailureClass;
+                action?: IsFailureAction;
+              };
+            }
+          ).degradedDetail
+        );
         return c.json({
           ...(result as unknown as Record<string, unknown>),
           // NOT a receipt status: no graph was submitted, so there is no
@@ -884,8 +1073,8 @@ export function registerCaptureRoutes(app: HubHono): void {
           // never happened. Mirrors the sibling `needs_input` literal, which is
           // a caller-state word for the same reason.
           status: "not_structured",
-          degradedMessage: describeDegradedForAgent(reason),
-          degradedRetryable: isDegradedReasonRetryable(reason),
+          degradedMessage: words.message,
+          degradedRetryable: words.retryable,
           // Echoed under an explicit name so the agent does not have to know
           // that a degraded `proposals` is a fallback rather than a real plan.
           // Already `/capture/execute`-shaped (tempId/profileSlug/title/…) —
@@ -1151,6 +1340,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         projectId: body.projectId ?? null,
         forceSession: body.forceSession,
         previewOnly: body.previewOnly,
+        ...(body.sourceRootId ? { sourceRootId: body.sourceRootId } : {}),
       });
 
       logger.info(
@@ -1169,7 +1359,11 @@ export function registerCaptureRoutes(app: HubHono): void {
     } catch (err) {
       logger.error({ err, userId }, "POST /import/analyze failed");
       return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          // A key's unplaced items, as a list (not only in the sentence).
+          ...(needsAHomeOf(err) ?? {}),
+        },
         httpStatusForTrpcError(err)
       );
     }
@@ -1395,9 +1589,12 @@ export function registerCaptureRoutes(app: HubHono): void {
           413
         );
       }
-      fileMime = file.type || "application/octet-stream";
       fileName = file.name || "source.bin";
       fileBuffer = Buffer.from(await file.arrayBuffer());
+      // An image's type is its bytes', never its name's (finding be596c79).
+      fileMime =
+        sniffImageFormat(fileBuffer.subarray(0, FORMAT_SNIFF_HEAD_BYTES)) ??
+        (file.type || "application/octet-stream");
     }
 
     try {
@@ -1494,6 +1691,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         content?: string;
         properties?: Record<string, unknown>;
         existingEntityId?: string;
+        /** Records this item is not the same as (near-twin refusal, `aiPosture.nearTwin`). */
+        distinctFrom?: string[];
         facets?: Array<{
           profileSlug: string;
           status?: string;
@@ -1511,41 +1710,19 @@ export function registerCaptureRoutes(app: HubHono): void {
         branchPurpose?: "client-comms" | "team";
         title?: string;
       }>;
-      // CONNECTED PLAN steps — refs share the entity ref namespace; validated
-      // in full (refs, cycles, limits, ownership, evidence) by the core.
-      sessions?: unknown[];
-      documents?: unknown[];
-      projects?: unknown[];
-      links?: unknown[];
-      // RULE LOOP config steps — same ref namespace, same proposal. Carried
-      // here too so this door and `synap_capture` accept the SAME call: a
-      // capability one door can express and the other cannot is the fork this
-      // codebase keeps re-discovering.
-      skills?: unknown[];
-      automations?: unknown[];
-      rules?: unknown[];
       summary?: string;
     } | null;
 
-    const planArrays = body
-      ? {
-          sessions: Array.isArray(body.sessions) ? body.sessions : [],
-          documents: Array.isArray(body.documents) ? body.documents : [],
-          projects: Array.isArray(body.projects) ? body.projects : [],
-          links: Array.isArray(body.links) ? body.links : [],
-          skills: Array.isArray(body.skills) ? body.skills : [],
-          automations: Array.isArray(body.automations) ? body.automations : [],
-          rules: Array.isArray(body.rules) ? body.rules : [],
-        }
-      : {
-          sessions: [],
-          documents: [],
-          projects: [],
-          links: [],
-          skills: [],
-          automations: [],
-          rules: [],
-        };
+    // Every plan step array (`CAPTURE_PLAN_KEYS`, the list `synap_capture`
+    // reads too): a step one door can express and the other cannot is the
+    // fork this codebase keeps re-discovering. Refs share the entity ref
+    // namespace; validated in full by the core.
+    const planArrays = Object.fromEntries(
+      CAPTURE_PLAN_KEYS.map((key) => {
+        const items = (body as Record<string, unknown> | null)?.[key];
+        return [key, Array.isArray(items) ? items : []];
+      })
+    ) as Record<(typeof CAPTURE_PLAN_KEYS)[number], unknown[]>;
     const planStepCount = Object.values(planArrays).reduce(
       (n, items) => n + items.length,
       0
@@ -1557,8 +1734,7 @@ export function registerCaptureRoutes(app: HubHono): void {
     ) {
       return c.json(
         {
-          error:
-            "entities[] is required (at least one), unless the call carries a plan step (sessions[] / documents[] / projects[] / links[] / skills[] / automations[] / rules[])",
+          error: `entities[] is required (at least one), unless the call carries a plan step (${CAPTURE_PLAN_KEYS.map((k) => `${k}[]`).join(" / ")})`,
         },
         400
       );
@@ -1796,6 +1972,14 @@ export function registerCaptureRoutes(app: HubHono): void {
               : {}),
           },
           400
+        );
+      }
+      // A key limited to spaces filed a plan step outside them: refused at
+      // filing, naming the step and its failure class. Nothing was filed.
+      if (err instanceof FencedPlanStepError) {
+        return c.json(
+          { error: err.message, errorClass: err.errorClass, step: err.step },
+          403
         );
       }
       // An agent-mode plan that auto-applied and did NOT apply whole: every

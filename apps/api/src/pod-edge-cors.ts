@@ -38,6 +38,30 @@ import {
 } from "./cors-origin.js";
 import { validateExplicitPodSessionToken } from "./explicit-pod-session.js";
 
+/**
+ * Every request header a first-party or approved client SENDS must be listed
+ * here, not only the ones the pod reads. A header the client attaches but CORS
+ * omits fails the preflight, and a failed preflight takes down the ENTIRE tRPC
+ * surface for that origin (Chromium answers `net::ERR_FAILED` before the pod
+ * sees the request), not just the one feature:
+ *   - `X-Project-Id` / `X-Session-Id`: read by the tRPC context.
+ *   - `trpc-accept`: sent by `httpBatchStreamLink` (`podBatchLinks`) on every
+ *     batched query; the pod streams the batch as jsonl when it is present.
+ *     Missing here, desktop 0.7.9 could read nothing (30 Nov 2026).
+ *   - `X-Synap-Client`: every Synap client names itself (usage telemetry).
+ */
+export const POD_EDGE_ALLOWED_HEADERS = [
+  "Content-Type",
+  "Authorization",
+  "Cookie",
+  "X-Workspace-Id",
+  "X-Project-Id",
+  "X-Session-Id",
+  "X-Session-Token",
+  "trpc-accept",
+  "X-Synap-Client",
+] as const;
+
 export const podEdgeCorsMiddleware: MiddlewareHandler = async (c, next) => {
   // Credentialless public doors (`/api/hub/public/*`) are NEVER this
   // middleware's business: no credentialed ACAO/ACAC, no 403 for an unknown
@@ -81,13 +105,7 @@ export const podEdgeCorsMiddleware: MiddlewareHandler = async (c, next) => {
     );
     c.header(
       "Access-Control-Allow-Headers",
-      // Every header `createContext()` READS must be listed here. A header the
-      // context reads but CORS omits is a landmine: the first cross-origin
-      // client that attaches it fails preflight, and preflight failure takes
-      // down the ENTIRE tRPC surface for that origin — not just the one feature.
-      // `X-Project-Id` was read at context.ts:91 while absent here; `X-Session-Id`
-      // joined it when the tRPC door started resolving focus sessions.
-      "Content-Type, Authorization, Cookie, X-Workspace-Id, X-Project-Id, X-Session-Id, X-Session-Token"
+      POD_EDGE_ALLOWED_HEADERS.join(", ")
     );
     // Retry-After and the draft-7 RateLimit pair (hono-rate-limiter) say how
     // long a 429 lasts. Unexposed, a console on another origin cannot read

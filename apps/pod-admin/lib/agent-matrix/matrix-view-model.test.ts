@@ -156,34 +156,33 @@ const MATRIX = matrix([
 ]);
 
 describe("marks", () => {
-  it("draws each mark with its glyph, tone and vocabulary words", () => {
+  it("draws each mark as a run mode with the vocabulary words", () => {
     expect(
       markView({ mark: "auto", split: { auto: 2, ask: 0, off: 0 } })
     ).toEqual({
-      glyph: "✓",
-      tone: "success",
-      label: "Acts",
+      mode: "auto",
+      label: "Goes ahead",
       splitWords: null,
     });
     expect(
-      markView({ mark: "off", split: { auto: 0, ask: 0, off: 1 } }).glyph
-    ).toBe("—");
+      markView({ mark: "off", split: { auto: 0, ask: 0, off: 1 } }).mode
+    ).toBe("never");
   });
 
-  it("a collapsed group shows ◐ + the split, never one member's verdict", () => {
+  it("a collapsed group shows mixed + the split, never one member's verdict", () => {
     const claude = visibleRows(MATRIX, new Set(), false).rows[0]!;
     const deals = claude.cells["process:pb"]!;
     expect(deals.mark).toBe("mixed");
     const view = markView(deals);
-    expect(view.glyph).toBe("◐");
-    expect(view.splitWords).toBe("3 acts, 1 asks first");
+    expect(view.mode).toBe("mixed");
+    expect(view.splitWords).toBe("3 goes ahead, 1 asks first");
   });
 
   it("a floors cell says it is locked to a screen reader", () => {
     const label = cellAriaLabel("cc-1", FLOORS, ALLOWED.cells["floors"]!);
     expect(label).toBe("cc-1, Floors: Asks first, locked platform limit");
     expect(cellAriaLabel("cc-1", DEALS, ALLOWED.cells["process:pb"]!)).toBe(
-      "cc-1, Work a deal (Sales): Acts"
+      "cc-1, Work a deal (Sales): Goes ahead"
     );
   });
 });
@@ -449,9 +448,9 @@ describe("one agent's grid (Agents & work leads with the agents)", () => {
     const base = "/approvals";
     expect(agentsAndWorkHref(base)).toBe(base);
     expect(agentsAndWorkHref(base, { agentUserId: "a b" })).toBe(
-      "/approvals?view=grid&agent=a%20b"
+      "/approvals?view=work&agent=a%20b"
     );
-    expect(agentsAndWorkHref(base, "grid")).toBe("/approvals?view=grid");
+    expect(agentsAndWorkHref(base, "grid")).toBe("/approvals?view=work");
   });
 
   it("sends an approval's door to its own row on Approvals", () => {

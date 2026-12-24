@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { Hono } from "hono";
 import { createLogger } from "@synap-core/core";
+import { WEBHOOK_EVENT_HEADERS } from "@synap-core/types/automations";
 import {
   db,
   eq,
@@ -12,6 +13,7 @@ import {
   messagingAccounts,
   webhookSubscriptions,
   resolveVaultSecret,
+  parseVaultReference,
   resolveIdentity,
   ProfileResolutionService,
   recordInboundDelivery,
@@ -46,11 +48,15 @@ import { markWebhookSeen } from "../services/connectors/mark-webhook-seen.js";
 import { submitCaptureGraph } from "../services/capture-agent/submit-capture-graph.js";
 import { stageCaptureSources } from "../services/intake/record-structure-intake.js";
 import { getCaptureAgentUserId } from "../services/capture-agent/ensure-capture-agent.js";
+import type { CalBookingPayload } from "../services/calcom/map-booking-to-graph.js";
 import {
-  mapBookingToGraph,
-  type CalBookingPayload,
-} from "../services/calcom/map-booking-to-graph.js";
+  bookingGraphFor,
+  calBookingIdempotencyKey,
+} from "../services/calcom/booking-graph.js";
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
+import { bodyLimit } from "hono/body-limit";
+import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
+import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
 import {
   postizWebhookPayload,
@@ -77,6 +83,46 @@ function tokensMatch(a: string, b: string): boolean {
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
+/**
+ * Redeem a token-in-path route's signing secret from `webhook.secretVaultRef`.
+ * The mint door (`provisionInboundWebhook`, `signingSecret`) stores it as a
+ * `vault://<id>` reference; `resolveVaultSecret` takes the bare id (and an
+ * optional field), so the reference is parsed first. A value that is not a
+ * reference is passed as it is (a bare id written by hand). Never logged.
+ */
+function redeemWebhookSecret(
+  secretVaultRef: string,
+  ownerUserId: string
+): Promise<string | null> {
+  const ref = parseVaultReference(secretVaultRef);
+  return ref
+    ? resolveVaultSecret(ref.secretId, ownerUserId, ref.fieldName)
+    : resolveVaultSecret(secretVaultRef, ownerUserId);
+}
+
+/**
+ * The signing secret of an inbound source, or null when it cannot be read.
+ * A source made or rotated since 0562 keeps it in its owner's vault
+ * (`secret_ref`, `vault://<id>`), redeemed as the owner (`user_id`), the
+ * person whose vault `createInboundWebhookSource` wrote; a reference that does
+ * not parse is unreadable, never passed on as a bare id. A source made before
+ * keeps its plain `secret` (moved to the vault on its next rotation). Never
+ * logged.
+ */
+async function inboundSourceSecret(subscription: {
+  userId: string;
+  secret: string | null;
+  secretRef: string | null;
+}): Promise<string | null> {
+  if (subscription.secretRef) {
+    const ref = parseVaultReference(subscription.secretRef);
+    return ref
+      ? resolveVaultSecret(ref.secretId, subscription.userId, ref.fieldName)
+      : null;
+  }
+  return subscription.secret;
+}
+
 // Generic inbound webhook — external backend → Synap
 // Static route must appear before /:id dynamic routes (Hono ordering rule)
 // Inbound webhook bodies are small trigger payloads, not bulk uploads — cap
@@ -84,6 +130,14 @@ function tokensMatch(a: string, b: string): boolean {
 // `app.use("*", rateLimitMiddleware)` — multi-class crud default 500/15m per
 // Bearer-hash or IP — already throttles.)
 const MAX_INBOUND_WEBHOOK_BODY = 1 * 1024 * 1024; // 1 MB
+/**
+ * Mailgun's parsed POST carries the email's files in the body. The per-file
+ * ceiling is the door's (25 MB, `CONNECTOR_ATTACHMENT_POLICY`); Mailgun
+ * documents no inbound size cap (25 MB is its SENDING cap), so this is OUR
+ * bound: one 25 MB message plus the parsed copies of its text and headers.
+ * Beyond it the request is refused (413) before anything is read.
+ */
+const MAX_MAILGUN_INBOUND_BODY = 40 * 1024 * 1024; // 40 MB
 
 // Senders sign the SAME way (`sha256=<hex>` HMAC-SHA256 of the raw body with
 // the subscription secret) but under different header names. Synap's own name
@@ -93,11 +147,9 @@ const SIGNATURE_HEADERS = ["x-synap-signature", "x-hub-signature-256"];
 // Forwarded on the automation event so a flow can branch on the event type and
 // a consumer can dedupe a redelivery. Absent when the sender sends none.
 // Synap's own names are the ones its outbound worker sends (chat.v1, event.v1).
-const EVENT_TYPE_HEADERS = [
-  "x-synap-event",
-  "x-synap-event-type",
-  "x-github-event",
-];
+// The ONE list a webhook automation's event filter is documented against
+// (`WEBHOOK_EVENT_HEADERS`, @synap-core/types/automations).
+const EVENT_TYPE_HEADERS = WEBHOOK_EVENT_HEADERS.map((h) => h.toLowerCase());
 const DELIVERY_ID_HEADERS = ["x-synap-delivery-id", "x-github-delivery"];
 // The handshake event a sender posts when the webhook is created: answered 2xx
 // once authenticated, never forwarded to automations.
@@ -143,18 +195,29 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
   });
 
   // Uniform auth failure: an unknown/inactive/outbound subscription, a bad
-  // signature and a revoked creating key return the SAME 401 body, so a caller
-  // cannot enumerate which subscription ids exist. Verify HMAC-SHA256 —
-  // timingSafeEqual needs equal-length buffers.
+  // signature, a secret that cannot be read and a revoked creating key return
+  // the SAME 401 body, so a caller cannot enumerate which subscription ids
+  // exist. Verify HMAC-SHA256 — timingSafeEqual needs equal-length buffers.
   const header = (name: string) => c.req.header(name);
   const signature = firstHeader(header, SIGNATURE_HEADERS) ?? "";
-  const expected = subscription
-    ? `sha256=${createHmac("sha256", subscription.secret).update(rawBody).digest("hex")}`
-    : "";
+  const signingSecret = subscription
+    ? await inboundSourceSecret(subscription)
+    : null;
+  if (subscription && signingSecret == null) {
+    logger.warn(
+      { subscriptionId, reason: "secret_unresolvable" },
+      "Inbound webhook source's signing secret cannot be read (secret_unresolvable)"
+    );
+  }
+  const expected =
+    signingSecret != null
+      ? `sha256=${createHmac("sha256", signingSecret).update(rawBody).digest("hex")}`
+      : "";
   const sigBuf = Buffer.from(signature);
   const expBuf = Buffer.from(expected);
   const sigValid =
     subscription != null &&
+    signingSecret != null &&
     sigBuf.length === expBuf.length &&
     timingSafeEqual(sigBuf, expBuf);
 
@@ -245,9 +308,21 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
 // Cal.com POSTs booking events here. We verify the signature (header
 // `x-cal-signature-256` = hex HMAC-SHA256 of the RAW body, NO `sha256=` prefix —
 // different from Synap's own `/inbound` scheme), dedup on booking uid + trigger,
-// and turn a BOOKING_CREATED into ONE composite `capture/graph` proposal
-// (person wearing the `lead` role at engaged + company + event, never a deal —
-// W15) via the shared submitCaptureGraph door.
+// and turn a BOOKING_CREATED into ONE composite capture graph (person wearing
+// the `lead` role at engaged + company + event, never a deal — W15; plus the
+// booking's `attribution-event` linked to the person) via the shared
+// submitCaptureGraph door.
+//
+// LANDS DIRECTLY, GOVERNED (founder, 26 Nov 2026: storing data from a
+// connected tool is a data-only create). The graph is filed by the Capture
+// agent for the tool's person, so `submitCaptureGraph` takes its agent-mode
+// terminal: every member is scored by the ONE resolver
+// (`captureGraphMemberVerdict` → `resolveAgentGovernanceDecision`, the engine
+// the automation door's `checkAutomationWriteOrPropose` also runs). Under the
+// default policy every member is a create on the `DEFAULT_AUTO_APPROVE` floor,
+// so the booking is applied at once; a space or agent tightened to propose,
+// a possible duplicate, or a pod with no Capture agent files ONE reviewable
+// proposal instead. There is no bypass here: the policy decides.
 // The `event` entity is event-sync-shaped, so an approved booking also mirrors to
 // a native Discord scheduled event with no Google-Calendar dependency.
 //
@@ -355,7 +430,7 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
   const workspaceId = cfg.workspaceId ?? calTool.workspaceId ?? null;
 
   // Redeem the webhook signing secret from the vault (never logged).
-  const secret = await resolveVaultSecret(cfg.secretVaultRef, ownerUserId);
+  const secret = await redeemWebhookSecret(cfg.secretVaultRef, ownerUserId);
   if (!secret) {
     logger.error({ toolId: calTool.id }, "cal.com webhook: secret unresolved");
     return c.json({ error: "Webhook not configured" }, 500);
@@ -371,7 +446,11 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
     return c.json({ error: "Invalid signature" }, 401);
   }
 
-  let envelope: { triggerEvent?: string; payload?: CalBookingPayload } | null;
+  let envelope: {
+    triggerEvent?: string;
+    createdAt?: string;
+    payload?: CalBookingPayload;
+  } | null;
   try {
     envelope = JSON.parse(rawBody);
   } catch {
@@ -396,10 +475,23 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
   // `markSeen` is only set once the work actually landed, so an unapplied
   // reschedule/cancel (event not materialized yet) is NOT recorded as handled.
   let markSeen = false;
+  // What became of a BOOKING_CREATED: applied at once, or filed for review.
+  let landed: "applied" | "proposed" | undefined;
   try {
     if (trigger === "BOOKING_CREATED") {
-      const actor = (await getCaptureAgentUserId()) ?? ownerUserId;
-      const { entities: graphEntities, relations } = mapBookingToGraph(payload);
+      // Capture acts, through the membership of the tool's person.
+      const captureAgentId = await getCaptureAgentUserId();
+      // The booking's attribution-event is timed at the booking's creation:
+      // the payload's own `createdAt` when it has one, else the envelope's
+      // (Cal.com stamps it when the booking fires), else now.
+      const { entities: graphEntities, relations } = await bookingGraphFor(
+        payload,
+        {
+          userId: ownerUserId,
+          workspaceId,
+          receivedAt: envelope?.createdAt?.trim() || new Date().toISOString(),
+        }
+      );
       // The RAW door: the verified body is staged as a capture source owned by
       // the tool's HUMAN owner BEFORE anything is filed. `markSeen` stops Cal.com
       // retrying, so a body we could not store must NOT be marked handled — the
@@ -418,9 +510,10 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
           `cal.com webhook: raw body NOT stored (${rawStaged.errors.join("; ")})`
         );
       }
-      await submitCaptureGraph({
+      const filed = await submitCaptureGraph({
         sourceDocumentIds: rawStaged.sourceDocumentIds,
-        userId: actor,
+        userId: ownerUserId,
+        ...(captureAgentId ? { agentUserId: captureAgentId } : {}),
         workspaceId,
         entities: graphEntities,
         relations,
@@ -447,10 +540,13 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
           // tool. It also OVERRIDES the content hash, so a re-delivery with an
           // edited payload returns the prior proposal rather than filing a new
           // one — acceptable for a booking (uid+trigger identifies the event),
-          // but only once the key cannot collide across tools.
-          idempotencyKey: `calcom:${calTool.id}:${seenKey}`,
+          // but only once the key cannot collide across tools. The backfill
+          // files under the SAME key, so neither lane can land a booking (or
+          // its attribution-event) twice.
+          idempotencyKey: calBookingIdempotencyKey(calTool.id, uid, trigger),
         },
       });
+      landed = filed?.applied === true ? "applied" : "proposed";
       markSeen = true;
     } else if (trigger === "BOOKING_RESCHEDULED") {
       const startDate = (payload.startTime ?? payload.start)?.trim();
@@ -494,7 +590,7 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
   // Mark seen via the shared race-safe single-leaf writer (see markWebhookSeen).
   await markWebhookSeen(calTool.id, "calcom", seenKey);
 
-  return c.json({ received: true }, 200);
+  return c.json({ received: true, ...(landed ? { landed } : {}) }, 200);
 });
 
 // ── Fireflies inbound webhook — meeting transcripts → channel/message ─────────
@@ -566,7 +662,7 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
   // Signature (defense-in-depth): only when a signing secret is provisioned. Verify
   // the SHA-256 HMAC in `x-hub-signature` (`sha256=<hex>`) against the vault secret.
   if (cfg.secretVaultRef) {
-    const secret = await resolveVaultSecret(cfg.secretVaultRef, ownerUserId);
+    const secret = await redeemWebhookSecret(cfg.secretVaultRef, ownerUserId);
     if (!secret) {
       logger.error(
         { toolId: ffTool.id },
@@ -679,13 +775,27 @@ interface MailgunWebhookConfig {
   seen?: Record<string, string>;
 }
 
+// The Content-Length check in the handler stops a declared oversize cheaply,
+// before any lookup; this cuts a CHUNKED body (no Content-Length) at the same
+// bound. Form parsing buffers the whole body, and the bound is 40x the other
+// webhooks' (the email's files ride it), so it must hold for every body.
+webhooksInboundRouter.use(
+  // A wildcard path, not the token route's own: the inbound-webhook-providers
+  // tripwire reads every token-route literal in this file as a provider route.
+  "/mailgun/*",
+  bodyLimit({
+    maxSize: MAX_MAILGUN_INBOUND_BODY,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  })
+);
+
 webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   const token = c.req.param("token");
 
   const contentLength = c.req.header("content-length");
   if (
     contentLength &&
-    Number.parseInt(contentLength, 10) > MAX_INBOUND_WEBHOOK_BODY
+    Number.parseInt(contentLength, 10) > MAX_MAILGUN_INBOUND_BODY
   ) {
     return c.json({ error: "Payload too large" }, 413);
   }
@@ -711,7 +821,7 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   const workspaceId = cfg.workspaceId ?? mgTool.workspaceId ?? null;
 
   // Redeem the webhook signing key from the vault (never logged).
-  const secret = await resolveVaultSecret(cfg.secretVaultRef, ownerUserId);
+  const secret = await redeemWebhookSecret(cfg.secretVaultRef, ownerUserId);
   if (!secret) {
     logger.error({ toolId: mgTool.id }, "mailgun webhook: secret unresolved");
     return c.json({ error: "Webhook not configured" }, 500);
@@ -781,6 +891,8 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     fallbackMessageId
   );
 
+  const attachments = collectMailgunAttachments(form);
+
   // Dedup: already ingested (seen-map keyed on Message-Id) → ack no-op.
   if (cfg.seen && cfg.seen[mapped.messageId]) {
     return c.json({ received: true, deduped: true }, 200);
@@ -844,6 +956,21 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   // Mark seen via the shared race-safe single-leaf writer.
   if (result.recorded) {
     await markWebhookSeen(mgTool.id, "mailgun", mapped.messageId);
+    // The email's own files (no fetch): held through the one door, bound to
+    // this channel + message, AFTER the message is recorded and marked seen
+    // (a Mailgun retry then dedups instead of holding twice). A refused file
+    // is a visible `heldFailure` on the message.
+    if (attachments.files.length + attachments.overCap > 0) {
+      if (result.messageRowId) {
+        await holdMailgunAttachments({
+          channelId: result.channelId,
+          messageId: result.messageRowId,
+          userId: ownerUserId,
+          workspaceId,
+          collected: attachments,
+        });
+      }
+    }
   }
 
   return c.json({ received: true, deduped: !result.recorded }, 200);

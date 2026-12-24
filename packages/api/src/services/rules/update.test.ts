@@ -57,9 +57,17 @@ vi.mock("@synap/database", async (importOriginal) => {
       select: () => ({ from: () => ({ where: async () => automationRows }) }),
       update: (table: unknown) => ({
         set: (values: Record<string, unknown>) => ({
-          where: async () => {
+          // Awaited directly, or with `.returning()` (the status door).
+          where: () => {
             if (table === actual.skills) skillUpdates.push(values);
             else automationUpdates.push(values);
+            const done = Promise.resolve([] as unknown[]) as Promise<
+              unknown[]
+            > & {
+              returning: () => Promise<unknown[]>;
+            };
+            done.returning = async () => [];
+            return done;
           },
         }),
       }),
@@ -435,6 +443,24 @@ describe("refusals and misses", () => {
     expect(result.status).toBe("denied");
   });
 
+  it("refuses a PROSE rule and names the door that edits it (decision D1)", async () => {
+    // category 'rule', no `metadata.rule`: its words are its skill body. This
+    // door rebuilds `metadata.rule`, so editing here would turn a guideline
+    // skill into a rule-loop row behind the person's back.
+    storedRow = {
+      id: RULE_ID,
+      category: "rule",
+      metadata: { autoLoad: false },
+    };
+    const result = await update({ sentence: GOOD_SENTENCE });
+    expect(result).toMatchObject({
+      status: "denied",
+      reason: expect.stringContaining("synap_update_skill"),
+    });
+    expect(skillUpdates).toHaveLength(0);
+    expect(materializeCalls).toHaveLength(0);
+  });
+
   it("refuses — and writes NOTHING — when the automation door rejects", async () => {
     // The door validates against the live catalog: checks the pure compiler
     // cannot make. A failure there means the edited rule cannot run, so the rule
@@ -557,6 +583,38 @@ describe("run policy survives a recompile", () => {
     expect((def.triggerConfig as Record<string, unknown>).maxRunsPerDay).toBe(
       2
     );
+  });
+
+  it("keeps the schedule's zone when a scope change re-creates the behaviour (decision 4dd3094e)", async () => {
+    // Its sentence names no zone; its automation carries one (0464's "UTC",
+    // or a zone set on the automation). Re-created in another space, it keeps
+    // that zone, never its owner's. Europe/Paris: no default produces it, so
+    // only the carry can (with "UTC" stored, a compiler that still wrote its
+    // old "UTC" default passed by chance).
+    automationRows = [
+      {
+        ...automationRows[0],
+        workspaceId: "other-ws",
+        triggerConfig: { expression: "0 9 * * *", timezone: "Europe/Paris" },
+      },
+    ];
+    const result = await update({
+      sentence: {
+        ...GOOD_SENTENCE,
+        trigger: {
+          triggerType: "cron" as const,
+          cronFrequency: "daily" as const,
+          cronTime: "09:00",
+        },
+      },
+      scope: { kind: "workspace", workspaceId: "ws-1" },
+    });
+    expect(result).toMatchObject({ status: "updated" });
+    const def = materializeCalls.at(-1)?.definition as Record<string, unknown>;
+    expect(def.triggerConfig).toMatchObject({
+      expression: "0 9 * * *",
+      timezone: "Europe/Paris",
+    });
   });
 
   it("adds no cap the behaviour never had", async () => {

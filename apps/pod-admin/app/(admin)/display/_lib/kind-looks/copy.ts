@@ -1,0 +1,259 @@
+/**
+ * A kind's look (its Default view and Building blocks › In use): its words, as catalogs (`@synap-core/types/i18n`).
+ * English is the source and the type. DRAFT French ("vous"), awaiting the
+ * founder's review.
+ */
+import {
+  ambientCatalogLocale,
+  createT,
+  type Catalog,
+} from "@synap-core/types/i18n";
+
+export const en = {
+  "section.hint": "How each kind of record is drawn, everywhere it shows.",
+  "filter.chosenBy": "Chosen by",
+  "chosen.you": "You",
+  "chosen.space": "Space",
+  "chosen.pod": "Pod",
+  "chosen.builtIn": "Not chosen",
+  explain:
+    "The nearest choice wins: yours, then the space's, then the pod's. A change you make here is sent for review when it is not yours to make.",
+  "row.parts": "Card: {card} · Detail: {detail}",
+  "row.failed": "Couldn't read how this kind looks.",
+  "row.loading": "Reading its look…",
+  "builtIn.card": "Synap default",
+  "builtIn.page": "Synap default",
+  "action.more": "More for {name}",
+  "action.resetCard": "Reset card to default",
+  "action.resetDetail": "Reset detail to default",
+  "action.openRequest": "Open request",
+  "state.sentForReview": "Sent for review",
+  "state.custom": "Custom",
+  "state.default": "Synap default",
+  "state.failed": "Couldn’t read",
+  "list.failed": "Couldn't load the pod's kinds.",
+  "list.looksFailed": "Couldn't read how some kinds look.",
+  "list.empty": "This pod has no kinds yet.",
+  "list.noMatch": "No kind matches these filters.",
+  "defaults.line":
+    "{n, plural, one {# kind uses Synap’s default} other {# kinds use Synap’s default}}",
+  "list.noneChosen":
+    "No kind has a look of its own yet: open one below to choose a cell for it.",
+  "change.part.card": "Card",
+  "change.part.detail": "Detail",
+  "change.noCells": "No cell is made for this part yet.",
+  "change.cellsFailed": "Couldn't read the pod's cells.",
+  "change.noSpace":
+    "You are not in any space, so the change cannot be sent. Join a space first.",
+  "change.failed": "That change wasn't made: {reason}",
+  "reset.title": "Reset the {part} of {name}?",
+  "reset.consequence":
+    "{name} goes back to the look the next choice gives it ({who}). Nothing else changes.",
+  "reset.confirm": "Reset",
+  "reset.who.user": "the space's or the pod's",
+  "reset.who.workspace": "the pod's",
+  "reset.who.pod": "the built-in look",
+  "toast.applied": "{name} now looks the new way.",
+  "toast.proposed": "Sent for review: {name}",
+  "toast.reset": "{name} is back to its default.",
+  "use.title.cell": "Use {name} for",
+  "use.title.kind": "Change how {kind} looks",
+  "use.open.kind": "Change its default view…",
+  "dv.title": "Default view",
+  "dv.hint": "How this kind is drawn everywhere it shows.",
+  "dv.default": "Synap’s default draws it. Choose a cell to draw it your way.",
+  "use.where.part": "Which part",
+  "use.where.cellFor":
+    "{part, select, card {Which cell draws its card} other {Which cell draws its detail page}}",
+  "use.search.kind": "Find a kind",
+  "use.search.cell": "Find a cell",
+  "use.mark.replaces": "Replaces",
+  "use.mark.adds": "Adds",
+  "use.mark.reading": "Reading…",
+  "use.mark.failed": "Couldn’t read",
+  "use.mark.pending": "Sent for review",
+  "use.blocked.pending":
+    "A change of its look waits for review: open the request.",
+  "use.blocked.failed":
+    "Couldn’t read its look, so what it replaces can’t be said.",
+  "use.blocked.reading": "Reading its look…",
+  "use.retry": "Try again",
+  "use.showAll": "Show all {n}",
+  "use.none.kinds":
+    "{part, select, card {This cell already draws the card of every kind.} other {This cell already draws the detail page of every kind.}}",
+  "use.none.match": "No kind matches.",
+  "use.none.cellMatch": "No cell matches.",
+  "use.kindsFailed": "Couldn’t read the pod’s kinds.",
+  "use.looksFailed": "Couldn’t read how some kinds look.",
+  "use.answer.where":
+    "{kind} · {part, select, card {card} other {detail page}}",
+  "use.who": "Who sees it",
+  "use.who.user": "Just me",
+  "use.who.workspace": "Everyone in a space",
+  "use.who.pod": "The whole pod",
+  "use.who.space": "Which space",
+  "use.who.spacePlaceholder": "Choose a space",
+  "use.who.noSpace": "You are in no space where {kind} shows.",
+  "use.who.spacesFailed": "Couldn’t read your spaces.",
+  "use.who.spacesLoading": "Reading your spaces…",
+  "use.chain.new": "{name} · {who} (new)",
+  "use.chain.you": "You",
+  "use.chain.pod": "The pod",
+  "use.chain.aSpace": "A space",
+  "use.chain.line": "{name} · {who}",
+  "use.adds": "Synap’s default draws it now: nothing is replaced.",
+  "use.keeps":
+    "{who, select, you {Your own choice is nearer: you keep seeing {name}.} space {A space’s own choice is nearer: people there keep seeing {name}.} other {{name} is nearer and keeps drawing.}}",
+  "use.nearer.workspace":
+    "Anyone in {space} who chose their own look keeps it.",
+  "use.nearer.pod": "Any space or person that chose its own look keeps it.",
+  "use.reading":
+    "{scope, select, user {Reading what you see now…} pod {Reading what the whole pod shows now…} other {Reading what {space} shows now…}}",
+  "use.readFailed":
+    "{scope, select, user {Couldn’t read what you see now, so what it replaces can’t be said yet.} pod {Couldn’t read what the whole pod shows now, so what it replaces can’t be said yet.} other {Couldn’t read what {space} shows now, so what it replaces can’t be said yet.}}",
+  "use.applies":
+    "It applies now when this change is yours to make; otherwise it is sent for review.",
+  "use.submit":
+    "{part, select, card {Use for {kind} cards} other {Use for {kind} detail pages}}",
+  "use.where.fits": "Places this cell fits",
+  "use.now.chosen":
+    "Now: {name}, chosen by {who, select, you {you} space {a space} pod {the pod} other {nobody}}",
+  "use.now.default": "Now: Synap’s default",
+  "use.back": "Back",
+  "use.who.everyoneIn": "Everyone in {space}",
+  "use.mark.replacesFor":
+    "{scope, select, user {Replaces, for you} pod {Replaces, for the whole pod} other {Replaces, for {space}}}",
+  "use.mark.addsFor":
+    "{scope, select, user {Adds, for you} pod {Adds, for the whole pod} other {Adds, for {space}}}",
+  "use.mark.keeps": "A nearer choice stays",
+  "use.cancel": "Cancel",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "section.hint":
+    "Comment chaque type d’enregistrement est dessiné, partout où il s’affiche.",
+  "filter.chosenBy": "Choisi par",
+  "chosen.you": "Vous",
+  "chosen.space": "Espace",
+  "chosen.pod": "Pod",
+  "chosen.builtIn": "Non choisi",
+  explain:
+    "Le choix le plus proche l’emporte : le vôtre, puis celui de l’espace, puis celui du pod. Un changement fait ici part en relecture quand il ne vous revient pas.",
+  "row.parts": "Carte : {card} · Détail : {detail}",
+  "row.failed": "Impossible de lire l’apparence de ce type.",
+  "row.loading": "Lecture de son apparence…",
+  "builtIn.card": "Par défaut de Synap",
+  "builtIn.page": "Par défaut de Synap",
+  "action.more": "Plus pour {name}",
+  "action.resetCard": "Remettre la carte par défaut",
+  "action.resetDetail": "Remettre le détail par défaut",
+  "action.openRequest": "Ouvrir la demande",
+  "state.sentForReview": "Envoyé en relecture",
+  "state.custom": "Personnalisée",
+  "state.default": "Par défaut de Synap",
+  "state.failed": "Lecture impossible",
+  "list.failed": "Impossible de charger les types du pod.",
+  "list.looksFailed": "Impossible de lire l’apparence de certains types.",
+  "list.empty": "Ce pod n’a encore aucun type.",
+  "list.noMatch": "Aucun type ne correspond à ces filtres.",
+  "defaults.line":
+    "{n, plural, one {# type utilise la vue par défaut de Synap} other {# types utilisent la vue par défaut de Synap}}",
+  "list.noneChosen":
+    "Aucun type n’a encore sa propre apparence : ouvrez-en un ci-dessous pour lui choisir une cellule.",
+  "change.part.card": "Carte",
+  "change.part.detail": "Détail",
+  "change.noCells": "Aucune cellule n’est faite pour cette partie.",
+  "change.cellsFailed": "Impossible de lire les cellules du pod.",
+  "change.noSpace":
+    "Vous n’êtes dans aucun espace : le changement ne peut pas être envoyé. Rejoignez d’abord un espace.",
+  "change.failed": "Ce changement n’a pas été fait : {reason}",
+  "reset.title": "Remettre la partie {part} de {name} par défaut ?",
+  "reset.consequence":
+    "{name} reprend l’apparence que donne le choix suivant ({who}). Rien d’autre ne change.",
+  "reset.confirm": "Remettre par défaut",
+  "reset.who.user": "celui de l’espace ou du pod",
+  "reset.who.workspace": "celui du pod",
+  "reset.who.pod": "l’apparence intégrée",
+  "toast.applied": "{name} a sa nouvelle apparence.",
+  "toast.proposed": "Envoyé en relecture : {name}",
+  "toast.reset": "{name} a retrouvé sa vue par défaut.",
+  "use.title.cell": "Utiliser {name} pour",
+  "use.title.kind": "Changer l’apparence de {kind}",
+  "use.open.kind": "Changer sa vue par défaut…",
+  "dv.title": "Vue par défaut",
+  "dv.hint": "La façon dont ce type est dessiné partout où il apparaît.",
+  "dv.default":
+    "La vue par défaut de Synap le dessine. Choisissez une cellule pour le dessiner à votre façon.",
+  "use.where.part": "Quelle partie",
+  "use.where.cellFor":
+    "{part, select, card {Quelle cellule dessine sa carte} other {Quelle cellule dessine sa page détail}}",
+  "use.search.kind": "Trouver un type",
+  "use.search.cell": "Trouver une cellule",
+  "use.mark.replaces": "Remplace",
+  "use.mark.adds": "Ajoute",
+  "use.mark.reading": "Lecture…",
+  "use.mark.failed": "Lecture impossible",
+  "use.mark.pending": "Envoyé en relecture",
+  "use.blocked.pending":
+    "Un changement de son apparence attend une relecture : ouvrez la demande.",
+  "use.blocked.failed":
+    "Impossible de lire son apparence : ce qu’elle remplacerait ne peut pas être dit.",
+  "use.blocked.reading": "Lecture de son apparence…",
+  "use.retry": "Réessayer",
+  "use.showAll": "Tout afficher ({n})",
+  "use.none.kinds":
+    "{part, select, card {Cette cellule dessine déjà la carte de chaque type.} other {Cette cellule dessine déjà la page détail de chaque type.}}",
+  "use.none.match": "Aucun type ne correspond.",
+  "use.none.cellMatch": "Aucune cellule ne correspond.",
+  "use.kindsFailed": "Impossible de lire les types du pod.",
+  "use.looksFailed": "Impossible de lire l’apparence de certains types.",
+  "use.answer.where":
+    "{kind} · {part, select, card {carte} other {page détail}}",
+  "use.who": "Qui le voit",
+  "use.who.user": "Moi seulement",
+  "use.who.workspace": "Tout le monde dans un espace",
+  "use.who.pod": "Tout le pod",
+  "use.who.space": "Quel espace",
+  "use.who.spacePlaceholder": "Choisir un espace",
+  "use.who.noSpace": "Vous n’êtes dans aucun espace où {kind} s’affiche.",
+  "use.who.spacesFailed": "Impossible de lire vos espaces.",
+  "use.who.spacesLoading": "Lecture de vos espaces…",
+  "use.chain.new": "{name} · {who} (nouveau)",
+  "use.chain.you": "Vous",
+  "use.chain.pod": "Le pod",
+  "use.chain.aSpace": "Un espace",
+  "use.chain.line": "{name} · {who}",
+  "use.adds":
+    "La vue par défaut de Synap le dessine aujourd’hui : rien n’est remplacé.",
+  "use.keeps":
+    "{who, select, you {Votre propre choix est plus proche : vous continuez à voir {name}.} space {Le choix propre d’un espace est plus proche : ses membres continuent à voir {name}.} other {{name} est plus proche et continue à s’afficher.}}",
+  "use.nearer.workspace":
+    "Les membres de {space} qui ont choisi leur propre apparence la gardent.",
+  "use.nearer.pod":
+    "Les espaces et les personnes qui ont choisi leur propre apparence la gardent.",
+  "use.reading":
+    "{scope, select, user {Lecture de ce que vous voyez aujourd’hui…} pod {Lecture de ce que tout le pod affiche aujourd’hui…} other {Lecture de ce que {space} affiche aujourd’hui…}}",
+  "use.readFailed":
+    "{scope, select, user {Impossible de lire ce que vous voyez aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.} pod {Impossible de lire ce que tout le pod affiche aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.} other {Impossible de lire ce que {space} affiche aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.}}",
+  "use.applies":
+    "Le changement s’applique tout de suite quand il vous revient ; sinon, il part en relecture.",
+  "use.submit":
+    "{part, select, card {Utiliser pour les cartes {kind}} other {Utiliser pour les pages détail {kind}}}",
+  "use.where.fits": "Où cette cellule peut servir",
+  "use.now.chosen":
+    "Aujourd’hui : {name}, choisi par {who, select, you {vous} space {un espace} pod {le pod} other {personne}}",
+  "use.now.default": "Aujourd’hui : la vue par défaut de Synap",
+  "use.back": "Retour",
+  "use.who.everyoneIn": "Tout le monde dans {space}",
+  "use.mark.replacesFor":
+    "{scope, select, user {Remplace, pour vous} pod {Remplace, pour tout le pod} other {Remplace, pour {space}}}",
+  "use.mark.addsFor":
+    "{scope, select, user {Ajoute, pour vous} pod {Ajoute, pour tout le pod} other {Ajoute, pour {space}}}",
+  "use.mark.keeps": "Un choix plus proche reste",
+  "use.cancel": "Annuler",
+};
+
+/** The section's translator, in the ambient catalog locale. */
+export function kindLooksT() {
+  return createT(ambientCatalogLocale(), { en, fr });
+}

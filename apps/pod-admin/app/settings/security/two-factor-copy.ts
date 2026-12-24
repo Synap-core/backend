@@ -13,7 +13,6 @@ export const en = {
   "totp.inUse": "In use",
   "totp.added": "{label}, added {when}",
   "totp.loadFailed": "Couldn’t load your authenticator app.",
-  "totp.retry": "Try again",
   "totp.add": "Add an authenticator app",
   "totp.defaultLabel": "Authenticator app",
   "totp.scan":
@@ -27,7 +26,7 @@ export const en = {
   "totp.remove": "Remove",
   "totp.remove.title": "Remove your authenticator app?",
   "totp.remove.consequence":
-    "Its codes stop confirming it’s you right away. Every device of yours is told.",
+    "Its codes stop confirming it’s you right away. You’re told everywhere you’re signed in.",
   "totp.remove.confirm": "Remove",
   "totp.failed": "Not changed.",
   "totp.reauth": "Sign in again",
@@ -41,7 +40,6 @@ export const fr: Catalog<typeof en> = {
   "totp.inUse": "Utilisée",
   "totp.added": "{label}, ajoutée {when}",
   "totp.loadFailed": "Impossible de charger votre app d’authentification.",
-  "totp.retry": "Réessayer",
   "totp.add": "Ajouter une app d’authentification",
   "totp.defaultLabel": "App d’authentification",
   "totp.scan":
@@ -55,7 +53,7 @@ export const fr: Catalog<typeof en> = {
   "totp.remove": "Retirer",
   "totp.remove.title": "Retirer votre app d’authentification ?",
   "totp.remove.consequence":
-    "Ses codes cessent aussitôt de confirmer que c’est vous. Chacun de vos appareils en est informé.",
+    "Ses codes cessent aussitôt de confirmer que c’est vous. Vous en êtes informé partout où vous êtes connecté.",
   "totp.remove.confirm": "Retirer",
   "totp.failed": "Rien n’a changé.",
   "totp.reauth": "Se reconnecter",

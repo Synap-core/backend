@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,60 +56,68 @@ function render(node: unknown): string {
   return String(node);
 }
 
-vi.mock("@synap/database", () => {
-  const drizzleSql: any = (
-    strings: TemplateStringsArray,
-    ...values: unknown[]
-  ) => ({
-    strings: [...strings],
-    values,
-  });
-  return {
-    drizzleSql,
-    and: (...conds: unknown[]) => conds,
-    eq: () => "eq",
-    isNull: () => "isNull",
-    profileSlugScopeCondition: async () => "kindScope",
-    // The pod's one pod→CP credential door on its legacy relay-key branch (the
-    // pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
-    podCpAuthHeaders: async () =>
-      h.credential
-        ? {
-            via: "relay-key",
-            headers: { Authorization: `Bearer ${h.credential.key}` },
-            bearer: h.credential.key,
-            expiresAt: h.credential.expiresAt,
-          }
-        : null,
-    db: {
-      // The demand read selects `toolKey`; the pod_settings read selects `id`.
-      select: (shape: Record<string, unknown>) => {
-        if (!("toolKey" in shape)) return chain([{ id: "ps-1" }]);
-        const q = chain(h.demandRows);
-        const where = q.where;
-        q.where = (cond: unknown) => {
-          h.demandWhereSql.push(render(cond));
-          return where(cond);
-        };
-        return q;
-      },
-      update: () => ({
-        set: (v: { settings: { values: unknown[] } }) => ({
-          where: async () => {
-            h.stamps.push(JSON.parse(String(v.settings.values[1])));
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const drizzleSql: any = (
+        strings: TemplateStringsArray,
+        ...values: unknown[]
+      ) => ({
+        strings: [...strings],
+        values,
+      });
+      return {
+        drizzleSql,
+        and: (...conds: unknown[]) => conds,
+        eq: () => "eq",
+        isNull: () => "isNull",
+        profileSlugScopeCondition: async () => "kindScope",
+        // The pod's one pod→CP credential door on its legacy relay-key branch (the
+        // pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
+        podCpAuthHeaders: async () =>
+          h.credential
+            ? {
+                via: "relay-key",
+                headers: { Authorization: `Bearer ${h.credential.key}` },
+                bearer: h.credential.key,
+                expiresAt: h.credential.expiresAt,
+              }
+            : null,
+        db: {
+          // The demand read selects `toolKey`; the pod_settings read selects `id`.
+          select: (shape: Record<string, unknown>) => {
+            if (!("toolKey" in shape)) return chain([{ id: "ps-1" }]);
+            const q = chain(h.demandRows);
+            const where = q.where;
+            q.where = (cond: unknown) => {
+              h.demandWhereSql.push(render(cond));
+              return where(cond);
+            };
+            return q;
           },
-        }),
-      }),
-    },
-  };
-});
+          update: () => ({
+            set: (v: { settings: { values: unknown[] } }) => ({
+              where: async () => {
+                h.stamps.push(JSON.parse(String(v.settings.values[1])));
+              },
+            }),
+          }),
+        },
+      };
+    })()
+  )
+);
 
 vi.mock("@synap/database/schema", () => ({
   entities: { properties: "properties", type: "type", deletedAt: "deletedAt" },
   podSettings: { id: "id", settings: "settings", createdAt: "createdAt" },
 }));
 
-vi.mock("@synap-core/core", () => ({ createLogger: () => h.logger }));
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
+  createLogger: () => h.logger,
+}));
 
 import {
   buildToolDemandPayload,

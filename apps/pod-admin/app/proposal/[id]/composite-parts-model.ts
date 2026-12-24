@@ -30,6 +30,7 @@ import {
   type ProposalPartReach,
   type ProposalReviewGraph,
   type ProposalTurnsOn,
+  type ReviewPlaybookActivator,
 } from "@synap-core/types/proposals";
 import {
   formatFieldLabel,
@@ -51,6 +52,7 @@ import {
   type RecordField,
   type RecordValue,
 } from "./proposal-record-model";
+import { proposalPageT } from "./copy";
 
 /** The keys of the pod's projection that list a proposal's parts. */
 export type GraphItemKey = {
@@ -112,6 +114,38 @@ function field(key: string, value: RecordValue | null): RecordField[] {
   ];
 }
 
+/**
+ * The door of each update card, by its ref: the row it rewrites (its object
+ * kind and id) and, for a record, its own kind, for "Open note".
+ */
+export function updateDoorsOf(
+  graph: ProposalReviewGraph | undefined
+): Map<string, { kind: string; id: string; objectKind: string | null }> {
+  return new Map(
+    (graph?.updates ?? []).map((u) => [
+      u.ref,
+      { kind: u.kind, id: u.targetId, objectKind: u.profileSlug ?? null },
+    ])
+  );
+}
+
+/** A list of words (a record's tags) as tags, never as a JSON array. */
+function listValue(value: unknown): RecordValue | null {
+  return Array.isArray(value) && value.every((v) => typeof v === "string")
+    ? tags(value as string[])
+    : null;
+}
+
+/** A JSON excerpt the pod stored for a value that is not text, read back. */
+function parsed(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    // Text, not a JSON excerpt: it is drawn as text.
+    return value;
+  }
+}
+
 function tags(items: readonly string[] | null | undefined): RecordValue | null {
   const clean = (items ?? []).map((i) => i.trim()).filter(Boolean);
   return clean.length ? { kind: "tags", items: clean } : null;
@@ -124,6 +158,44 @@ function tags(items: readonly string[] | null | undefined): RecordValue | null {
  */
 function reach(value: ProposalPartReach | undefined): RecordValue | null {
   return value ? text(partReachWords(value)) : null;
+}
+
+/** One start of a plan's playbook, in words: when, and what it then does. */
+function activatorWords(a: ReviewPlaybookActivator): string {
+  const t = proposalPageT();
+  const when =
+    a.on === "schedule" && a.cron
+      ? ruleWhenWords("cron", {
+          expression: a.cron,
+          ...(a.timezone ? { timezone: a.timezone } : {}),
+        }).text
+      : [
+          humanizeToken(a.on),
+          ...(Array.isArray(a.status) ? a.status : a.status ? [a.status] : []),
+        ].join(" ");
+  if (a.problem) return t("playbook.start.invalid", { when });
+  if (a.handToAgentId) return t("playbook.start.handedTo", { when });
+  if (a.mode === "run") return t("playbook.start.run", { when });
+  if (a.mode === "appointment")
+    return t("playbook.start.appointment", { when });
+  return t("playbook.start.propose", { when });
+}
+
+/** Who runs a playbook, as declared (`PlaybookRunner`): a name, never an id. */
+function runnerWords(runner: unknown): string | null {
+  const one = (r: unknown): string | null => {
+    if (typeof r === "string") return humanizeToken(r);
+    if (!r || typeof r !== "object") return null;
+    const o = r as Record<string, unknown>;
+    if (o.synapAi !== undefined) return humanizeToken("synap_ai");
+    if (typeof o.role === "string") return humanizeToken(o.role);
+    if (typeof o.engine === "string") return humanizeToken(o.engine);
+    if (typeof o.agentId === "string") return resolveObjectNoun("agent");
+    return null;
+  };
+  const list = Array.isArray(runner) ? runner : [runner];
+  const words = list.map(one).filter((w): w is string => !!w);
+  return words.length ? words.join(", ") : null;
 }
 
 function status(raw: string): RecordValue {
@@ -157,6 +229,27 @@ function newRoles(
         return r.status ? `${noun} · ${resolveStatusLabel(r.status)}` : noun;
       })
   );
+}
+
+/** The space a step names when it is not the proposal's own. */
+function space(
+  graph: ProposalReviewGraph,
+  step: { workspaceRef?: string; workspaceId?: string }
+): RecordValue | null {
+  if (step.workspaceRef) {
+    return text(
+      graph.workspaces?.find((w) => w.ref === step.workspaceRef)?.name ??
+        step.workspaceRef
+    );
+  }
+  return step.workspaceId
+    ? {
+        kind: "ref",
+        objectKind: "workspace",
+        id: step.workspaceId,
+        name: resolveObjectNoun("workspace"),
+      }
+    : null;
 }
 
 /** What a stored flow runs: its first action in words, else every step named. */
@@ -210,13 +303,14 @@ const DRAWERS = {
       const flow = opByRef.get(a.ref)?.flowDefinition as
         { triggerConfig?: Record<string, unknown> } | null | undefined;
       return record("automations", a.ref, "automation", a.name, [
-        // Born off: an approved automation never starts firing on its own.
+        // On once approved, unless the op keeps it off.
         ...field("status", status(a.bornEnabled ? "active" : "draft")),
         ...field(
           "trigger",
           text(ruleWhenWords(a.triggerType, flow?.triggerConfig ?? null).text)
         ),
         ...field("runs", flowRuns(flow)),
+        ...field("workspace", space(graph, a)),
         ...field("canReach", reach(a.reach)),
         ...field("description", text(a.description)),
       ]);
@@ -291,12 +385,68 @@ const DRAWERS = {
       ];
     });
   },
+  workspaces: ({ graph }) =>
+    (graph.workspaces ?? []).map((w) =>
+      record("workspaces", w.ref, "workspace", w.name, [])
+    ),
+  kinds: ({ graph }) =>
+    (graph.kinds ?? []).map((k) =>
+      record("kinds", k.ref, "profile", k.displayName, [
+        ...field("slug", text(k.slug)),
+        ...field("fields", text(String(k.fieldCount))),
+        ...field(
+          "entityScope",
+          k.entityScope ? text(resolveObjectNoun(k.entityScope)) : null
+        ),
+        ...field("workspace", space(graph, k)),
+      ])
+    ),
+  lifecycles: ({ graph }) =>
+    (graph.lifecycles ?? []).map((l) => {
+      const kind = l.kindRef
+        ? graph.kinds?.find((k) => k.ref === l.kindRef)?.displayName
+        : undefined;
+      return record("lifecycles", l.ref, "lifecycle", kind ?? null, [
+        ...field("property", text(l.property)),
+        ...field(
+          "options",
+          tags(
+            l.options.map(
+              (o) =>
+                `${resolveStatusLabel(o.key)} · ${resolveStatusLabel(o.category)}`
+            )
+          )
+        ),
+        ...field(
+          "initialStatus",
+          l.initialStatus ? status(l.initialStatus) : null
+        ),
+      ]);
+    }),
   playbooks: ({ graph }) =>
     (graph.playbooks ?? []).map((p) =>
       record("playbooks", p.ref, "playbook", p.name, [
         ...field("status", status(p.bornStatus)),
         ...field("goalTemplate", text(p.goalTemplate)),
-        ...field("subject", text(resolveObjectNoun(p.subjectProfileSlug))),
+        ...field(
+          "subject",
+          text(
+            p.noSubject
+              ? proposalPageT()("playbook.noSubject")
+              : resolveObjectNoun(p.subjectProfileSlug)
+          )
+        ),
+        // Each start becomes a live rule once approved: read them all.
+        ...field("startsOn", tags((p.activators ?? []).map(activatorWords))),
+        ...field("runner", text(runnerWords(p.runner))),
+        ...field("tools", tags(p.tools)),
+        ...field(
+          "stages",
+          p.stageCount
+            ? text(proposalPageT()("playbook.steps", { n: p.stageCount }))
+            : null
+        ),
+        ...field("workspace", space(graph, p)),
         ...field("description", text(p.description)),
       ])
     ),
@@ -314,6 +464,7 @@ const DRAWERS = {
           v.lifecycleOf ? text(resolveObjectNoun(v.lifecycleOf)) : null
         ),
         ...field("widgets", tags(v.widgets)),
+        ...field("workspace", space(graph, v)),
       ])
     ),
   cells: ({ graph, opByRef }) =>
@@ -345,6 +496,7 @@ const DRAWERS = {
         ...field("reads", tags(c.bridgeOps?.reads)),
         ...field("writes", tags(c.bridgeOps?.writes)),
         ...field("existingCell", text(c.existingCellKey)),
+        ...field("workspace", space(graph, c)),
         ...field("description", text(c.description)),
         ...field(
           "showsOn",
@@ -359,16 +511,39 @@ const DRAWERS = {
     }),
   updates: ({ graph, opByRef }) =>
     (graph.updates ?? []).map((u) => {
-      // The new values whole, from the stored op's patch.
-      const patch = (opByRef.get(u.ref)?.patch ?? {}) as Op;
+      // The ops this card draws (one record's updates are one card): each
+      // field's new value whole, from the op that sets it.
+      const patches = (u.refs ?? [u.ref]).map(
+        (ref) => (opByRef.get(ref)?.patch ?? {}) as Op
+      );
+      const wholeOf = (key: string): unknown => {
+        for (const patch of [...patches].reverse()) {
+          // A record's properties are drawn one by one (the pod's own split).
+          const props = patch.properties;
+          if (
+            u.op === "update_entity" &&
+            props &&
+            typeof props === "object" &&
+            !Array.isArray(props) &&
+            key in props
+          ) {
+            return (props as Op)[key];
+          }
+          if (key in patch) return patch[key];
+        }
+        return undefined;
+      };
       const fields = u.fields.flatMap((f) => {
-        const whole = patch[f.key];
-        // What it holds now (the pod reads it while pending): a short
-        // instruction read whole becomes its changes; else before → after.
+        const whole = wholeOf(f.key);
+        // A text the record holds as its body, inline or as its document.
+        const prose =
+          f.key === "body" || (u.op === "update_entity" && f.key === "content");
+        // What it holds now (the pod reads it while pending): a text read
+        // whole becomes its changes; else before → after.
         const rewrite =
           f.before === undefined || f.beforeTruncated
             ? null
-            : f.key === "body"
+            : prose
               ? proseChanges(f.before, whole)
               : f.key === "code"
                 ? codeChanges(f.before, whole)
@@ -379,12 +554,18 @@ const DRAWERS = {
             ? f.key === "body" || f.key === "code"
               ? codeValue(whole)
               : text(whole)
-            : text(f.truncated ? `${f.value}…` : f.value));
+            : (listValue(whole) ??
+              text(f.truncated ? `${f.value}…` : f.value)));
         if (!value) return [];
+        // Read and empty: said empty (`null`), never left unsaid.
         const before =
-          rewrite || f.before === undefined
+          rewrite || (f.before === undefined && !f.beforeEmpty)
             ? undefined
-            : text(f.beforeTruncated ? `${f.before}…` : f.before);
+            : f.before === undefined
+              ? null
+              : (listValue(parsed(f.before)) ??
+                text(f.beforeTruncated ? `${f.before}…` : f.before) ??
+                null);
         const base = field(f.key, value)[0]!;
         return [
           {
@@ -395,25 +576,21 @@ const DRAWERS = {
           },
         ];
       });
+      // A record is said in its own words: its kind and its name.
+      const kind = u.profileSlug ?? u.kind;
       return record(
         "updates",
         u.ref,
-        u.kind,
+        kind,
         buildObjectActionTitle({
           action: "update",
-          objectKind: u.kind,
+          objectKind: kind,
           objectName: u.targetName,
         }),
-        [
-          ...field("target", {
-            kind: "ref",
-            objectKind: u.kind,
-            id: u.targetId,
-            name: u.targetName ?? resolveObjectNoun(u.kind),
-          }),
-          ...field("canReach", reach(u.reach)),
-          ...fields,
-        ],
+        // The row it rewrites is named by the heading and opened by the
+        // card's door (`updateDoorsOf`), never a "Target" row marked as
+        // added (S3 walk, proposal d9eade6c).
+        [...field("canReach", reach(u.reach)), ...fields],
         "update"
       );
     }),
@@ -423,11 +600,33 @@ const DRAWERS = {
         ...field("description", text(p.description)),
       ])
     ),
+  tracks: ({ graph }) =>
+    (graph.tracks ?? []).map((t) =>
+      record("tracks", t.ref, "track", t.name, [
+        ...field("direction", text(t.direction)),
+        ...field("serves", text(t.parentRef ?? t.parentGoalId)),
+        ...field("waitsOn", tags(t.blockedBy)),
+      ])
+    ),
   sessions: ({ graph }) =>
     (graph.sessions ?? []).map((s) =>
       record("sessions", s.ref, "focus_session", s.displayTitle, [
         ...field("goal", text(s.goal)),
       ])
+    ),
+  sessionUpdates: ({ graph }) =>
+    (graph.sessionUpdates ?? []).map((u) =>
+      record(
+        "sessionUpdates",
+        u.ref,
+        "focus_session",
+        u.title ?? `session ${u.sessionId.slice(0, 8)}`,
+        [
+          ...field("goal", text(u.goal)),
+          ...(u.status ? field("status", status(u.status)) : []),
+        ],
+        "update"
+      )
     ),
   documents: ({ graph, opByRef }) =>
     (graph.documents ?? []).map((d) =>
@@ -455,6 +654,17 @@ const DRAWERS = {
         from: l.fromLabel,
         verb: humanizeToken(l.type),
         to: l.toLabel,
+      },
+    })),
+  linkRemovals: ({ graph }) =>
+    (graph.linkRemovals ?? []).map((r) => ({
+      source: "linkRemovals" as const,
+      shape: "edge" as const,
+      edge: {
+        ref: r.itemRef,
+        from: `session ${r.fromSessionId.slice(0, 8)}`,
+        verb: `no longer ${humanizeToken("blocked_by")}`,
+        to: `${r.toKind === "entity" ? "decision" : r.toKind === "track" ? "goal" : "session"} ${r.toId.slice(0, 8)}`,
       },
     })),
 } satisfies Record<GraphItemKey, Drawer>;

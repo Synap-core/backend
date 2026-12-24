@@ -22,6 +22,8 @@ import {
   resolveProfileIcon,
 } from "../../../utils/profile-presentation.js";
 
+import type { KindRelevance } from "@synap-core/types/profiles/space-relevance";
+import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { defineProfile } from "../define-profile.js";
 import {
@@ -61,7 +63,7 @@ export function registerProfilesRoutes(app: HubHono): void {
     responses: {
       200: {
         description:
-          "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds). `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
+          "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds, relevance). Order: the space's own kinds, then the ones it uses, then every other. `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
         schema: z.union([
           z.array(WireProfileDigestSchema),
           z.array(WireProfileSchema),
@@ -160,7 +162,7 @@ export function registerProfilesRoutes(app: HubHono): void {
    *
    * Default (no `detail` param): lightweight digest per profile —
    *   { id, slug, displayName, entityScope, scope, description, icon,
-   *     profileKind, applicableKinds }
+   *     profileKind, applicableKinds, relevance? }
    * Pass `?detail=full` to receive the complete profile row.
    */
   app.get("/profiles", async (c) => {
@@ -182,13 +184,21 @@ export function registerProfilesRoutes(app: HubHono): void {
         userId,
         workspaceId,
       });
+      // The space's own kinds, then the ones it uses, then every other; same
+      // rows, same order in both shapes.
+      const { profiles, relevanceError } = await orderProfilesForSpace(
+        { userId: c.get("userId") as string },
+        workspaceId,
+        result.profiles
+      );
       if (detail === "full") {
-        return c.json(result);
+        return c.json({
+          ...result,
+          profiles,
+          ...(relevanceError ? { relevanceError } : {}),
+        });
       }
       // Default: lightweight digest — strip heavy JSONB renderer/hint columns
-      const profiles = Array.isArray(result)
-        ? result
-        : ((result as unknown as { profiles: unknown[] }).profiles ?? []);
       const digests = (
         profiles as Array<{
           id: string;
@@ -201,6 +211,7 @@ export function registerProfilesRoutes(app: HubHono): void {
           uiHints?: unknown;
           profileKind?: "kind" | "role";
           applicableKinds?: string[] | null;
+          relevance?: KindRelevance;
         }>
       ).map((p) => ({
         id: p.id,
@@ -215,6 +226,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         // An omitted discriminator is a legacy primary kind, never a role.
         profileKind: p.profileKind ?? "kind",
         applicableKinds: p.applicableKinds ?? null,
+        ...(p.relevance ? { relevance: p.relevance } : {}),
       }));
       return c.json(digests);
     } catch (err) {
@@ -348,7 +360,9 @@ export function registerProfilesRoutes(app: HubHono): void {
       slot?: "list" | "detail" | "dashboard";
       cellKey?: string;
       props?: Record<string, unknown>;
-      scope?: "workspace" | "pod";
+      scope?: "workspace" | "pod" | "project";
+      /** The project of a `scope: 'project'` binding (0487). */
+      projectId?: string;
       surface?: "app" | "mcp-app";
       reasoning?: string;
       agentUserId?: string;
@@ -391,6 +405,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         cellKey: body.cellKey,
         props: body.props,
         scope: body.scope,
+        ...(body.projectId ? { projectId: body.projectId } : {}),
         ...(body.surface ? { surface: body.surface } : {}),
         reasoning: body.reasoning,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
@@ -565,6 +580,11 @@ export function registerProfilesRoutes(app: HubHono): void {
       uiHints?: Record<string, unknown>;
       /** A declared lifecycle's initial status (`null` clears it). */
       initialStatus?: string | null;
+      /** This date field's temporal role on one kind (`null` role clears it). */
+      temporalRole?: {
+        profileId: string;
+        role: "at" | "start" | "end" | "due" | null;
+      };
       agentUserId?: string;
       sourceMessageId?: string;
       reasoning?: string;
@@ -603,6 +623,9 @@ export function registerProfilesRoutes(app: HubHono): void {
         uiHints: body.uiHints,
         ...(body.initialStatus !== undefined
           ? { initialStatus: body.initialStatus }
+          : {}),
+        ...(body.temporalRole !== undefined
+          ? { temporalRole: body.temporalRole }
           : {}),
         reasoning: body.reasoning,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
@@ -651,6 +674,13 @@ export function registerProfilesRoutes(app: HubHono): void {
         slot: LegacyRendererSlotSchema.optional().describe(
           "Deprecated alias: list → entity-profile, detail → entity-detail, dashboard → collection."
         ),
+        projectId: z
+          .string()
+          .uuid()
+          .optional()
+          .describe(
+            "The project the host renders inside: a project's own look beats the space's there. Ignored when you cannot read the project."
+          ),
       }),
     },
     responses: {
@@ -693,6 +723,9 @@ export function registerProfilesRoutes(app: HubHono): void {
     // One object's id — enables the `·object` rungs of `renderer_bindings`.
     // Absent = per-KIND resolution, unchanged.
     const subjectId = c.req.query("subjectId") || undefined;
+    // The project the host renders inside — enables the `project` rungs
+    // (0487). Absent = no project context, unchanged.
+    const projectId = c.req.query("projectId") || undefined;
     const profileSlug = c.req.param("slug");
 
     if (!userId || !workspaceId) {
@@ -742,6 +775,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         profileSlug,
         contentKind,
         subjectId,
+        projectId,
       });
       return c.json(result);
     } catch (err) {

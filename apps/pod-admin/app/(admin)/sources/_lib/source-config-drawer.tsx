@@ -8,16 +8,17 @@
  */
 
 import { Button } from "@heroui/react";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { AlertTriangle, CheckCircle2, Plug } from "lucide-react";
 import { useEffect, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { openIn } from "../../../../lib/open-in";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { DetailDrawer } from "../../components/detail-drawer";
-import { HandoffCard } from "../../components/handoff-card";
+import { StopNote } from "../../components/stop-note";
 import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
 import { SOURCE_CATALOGS } from "./copy";
@@ -39,6 +40,10 @@ export function SourceConfigDrawer({
 }) {
   const t = useT(SOURCE_CATALOGS);
   const utils = trpc.useUtils();
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
   // The answer belongs to the row it was asked for: opening another source
   // never shows the previous one's result.
   const [outcome, setOutcome] = useState<{
@@ -52,6 +57,7 @@ export function SourceConfigDrawer({
       setOutcome({ id: vars.id, result: testOutcome(res, t) });
       // The probe persisted its verdict on the row: re-read the list.
       void utils.sourceConfigs.list.invalidate();
+      void utils.connectors.sources.invalidate();
     },
     onError: (err, vars) => {
       if (redirectToLoginIfUnauthorized(err)) return;
@@ -65,7 +71,7 @@ export function SourceConfigDrawer({
       isOpen={!!row}
       onClose={onClose}
       title={row?.name ?? t("drawer.fallbackTitle")}
-      subtitle={row ? row.providerType : undefined}
+      subtitle={row ? resolveServiceName(row.providerType) : undefined}
     >
       {row ? (
         <div className="flex flex-col gap-4">
@@ -83,8 +89,19 @@ export function SourceConfigDrawer({
                   />
                 ),
               },
-              { label: t("fact.provider"), value: row.providerType },
-              { label: t("fact.scope"), value: scopeLabel(row, t) },
+              {
+                label: t("fact.provider"),
+                value: resolveServiceName(row.providerType),
+              },
+              {
+                label: t("fact.scope"),
+                value: scopeLabel(
+                  row,
+                  (spaces.data ?? []).find((s) => s.id === row.workspaceId)
+                    ?.name ?? null,
+                  t
+                ),
+              },
               {
                 label: t("fact.lastTest"),
                 value: lastTestLine(row, formatRelative(row.lastTestedAt), t),
@@ -97,7 +114,6 @@ export function SourceConfigDrawer({
                     },
                   ]
                 : []),
-              { label: t("fact.id"), value: row.id, mono: true },
             ]}
           />
           {row.description ? (
@@ -148,13 +164,9 @@ export function SourceConfigDrawer({
             </div>
           </SectionCard>
 
-          <HandoffCard
-            icon={Plug}
-            title={t("edit.title")}
-            body={t("edit.body")}
-            exit={openIn({ kind: "settings", section: "connectors" })}
-            cta={t("edit.cta")}
-          />
+          <StopNote icon={Plug} title={t("edit.title")} body={t("edit.body")} />
+
+          <AdvancedPanel ids={[{ label: t("fact.id"), value: row.id }]} />
         </div>
       ) : null}
     </DetailDrawer>

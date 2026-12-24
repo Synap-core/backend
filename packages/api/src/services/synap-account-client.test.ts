@@ -88,6 +88,53 @@ describe("resolveSynapAccountMint", () => {
   });
 });
 
+describe("the account door is the installed template's, else the floor's", () => {
+  it("a template that declares the account door mints its own agent, by its name", () => {
+    // Windsurf is pod-only on the floor.
+    expect(resolveSynapAccountMint({ harness: "windsurf" }).agentType).toBe(
+      "generic"
+    );
+    const templates = [
+      {
+        slug: "windsurf",
+        name: "Windsurf Editor",
+        harness: "windsurf",
+        doors: ["account", "pod"] as HarnessDoor[],
+      },
+    ];
+    expect(
+      resolveSynapAccountMint({ harness: "windsurf" }, templates)
+    ).toMatchObject({
+      agentType: "windsurf",
+      agentLabel: "Windsurf Editor via Synap account",
+    });
+    expect(registrySlugForHarness("windsurf-ide", templates)).toBe("windsurf");
+  });
+
+  it("a template that declares no doors keeps the floor's", () => {
+    const templates = [
+      { slug: "chatgpt", name: "ChatGPT", harness: "chatgpt", doors: null },
+    ];
+    expect(
+      resolveSynapAccountMint({ harness: "chatgpt" }, templates).agentType
+    ).toBe("chatgpt");
+  });
+
+  it("a template that declares pod only closes the account door", () => {
+    const templates = [
+      {
+        slug: "cursor",
+        name: "Cursor",
+        harness: "cursor",
+        doors: ["pod"] as HarnessDoor[],
+      },
+    ];
+    expect(
+      resolveSynapAccountMint({ harness: "cursor" }, templates).agentType
+    ).toBe("generic");
+  });
+});
+
 describe("isSynapAccountKey", () => {
   it("a key /mcp/redeem minted: its origin says so", () => {
     expect(isSynapAccountKey({ origin: SYNAP_ACCOUNT_KEY_ORIGIN })).toBe(true);

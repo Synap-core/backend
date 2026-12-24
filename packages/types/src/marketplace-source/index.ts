@@ -4,7 +4,7 @@
  *
  * Shared by the pod (the sync that reads a source, the install door that
  * enforces its trust level, the `marketplace.sources.*` admin doors) and the
- * console (the Sources tab, the Catalog's source filter, the detail page), so
+ * console (the Catalogs tab, the Catalog's source filter, the detail page), so
  * a trust rule cannot mean one thing on the server and another on screen.
  *
  * Pure: zod + data, no I/O, no crypto (signature checks live with the sync in
@@ -22,6 +22,14 @@ import type { RENDERER_BUNDLE_KIND } from "../renderables/renderer-bundle.js";
 
 /** The built-in source: Synap's own catalog. It can be disabled, never removed. */
 export const OFFICIAL_SOURCE_ID = "synap";
+
+/**
+ * The slug of Synap's own vendor on the control plane (`vendors.slug`, the one
+ * the signed index stamps as `vendor` on Synap's rows). A package whose vendor
+ * is this one is Synap's; any other vendor's package is a third party's, even
+ * when it is listed under the official source.
+ */
+export const OFFICIAL_VENDOR_SLUG = "synap-official";
 
 /**
  * How far the pod trusts a source:
@@ -104,6 +112,24 @@ export const MARKETPLACE_KIND_ALIASES: Readonly<
   workflow: "automation",
 };
 
+/**
+ * A kind as a caller may name it: the pod's token, or the Control Plane's
+ * category name for it (`workflow` → `automation`). Every door that takes a
+ * kind wraps the kinds it accepts here, so the two vocabularies never split
+ * again.
+ */
+export function withMarketplaceKindAliases<T extends z.ZodType>(kinds: T) {
+  return z.preprocess(
+    (k) => (typeof k === "string" ? (MARKETPLACE_KIND_ALIASES[k] ?? k) : k),
+    kinds
+  );
+}
+
+/** A catalog kind, its Control Plane names accepted. */
+export const marketplacePackageKindSchema = withMarketplaceKindAliases(
+  z.enum(MARKETPLACE_PACKAGE_KINDS)
+);
+
 /** An https URL — never `http:`, `javascript:` or `data:`; it may be shown as a link. */
 export const httpsUrlSchema = z
   .string()
@@ -135,10 +161,7 @@ const ed25519KeySchema = z
 /** The fields every listing carries, whoever serves the index. */
 const indexPackageShape = {
   slug: z.string(),
-  kind: z.preprocess(
-    (k) => (typeof k === "string" ? (MARKETPLACE_KIND_ALIASES[k] ?? k) : k),
-    z.enum(MARKETPLACE_PACKAGE_KINDS)
-  ),
+  kind: marketplacePackageKindSchema,
   version: z.string().min(1).max(100),
   displayName: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),

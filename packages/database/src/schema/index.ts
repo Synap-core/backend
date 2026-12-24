@@ -26,6 +26,10 @@ export * from "./mcp-connect-codes.js";
 export * from "./device-auth-requests.js";
 export * from "./presence.js";
 export * from "./key-requests.js";
+// Access P3: refusals recorded per key, and the one request that widens it (0465)
+export * from "./access-requests.js";
+// Personalities: a stored way Synap AI works, picked on a chat turn (0471)
+export * from "./personalities.js";
 export * from "./pod-oauth.js";
 export * from "./webhook_subscriptions.js";
 
@@ -113,6 +117,9 @@ export * from "./agent-configs.js";
 // Agent Templates (0404): AI programs installed by the catalog kind `agent`
 export * from "./agent-templates.js";
 
+// Agent Duties (0469): what an agent is for, chosen from a catalog
+export * from "./agent-duties.js";
+
 // NEW: MCP Servers (workspace-level Model Context Protocol server registry)
 export * from "./mcp-servers.js";
 
@@ -127,6 +134,14 @@ export * from "./profile-relations.js";
 // NEW: Secrets Vault (encrypted password/key storage)
 export * from "./secrets-vault.js";
 
+// Connection sync state (0547): one person's sync run state and intake rules
+// per connection x kind, off the shared provider tool row (finding b2c546a4).
+export * from "./connection-sync-state.js";
+
+// Code-host landings (0574): the space each of a person's GitHub installations
+// brings its facts into, chosen on the GitHub account page.
+export * from "./code-host-landings.js";
+
 // NEW: Session-Scoped Memory System
 // Sessions group messages into bounded interaction periods.
 // CompactedStates are offline-produced structured memory snapshots.
@@ -138,6 +153,12 @@ export * from "./knowledge-keys.js";
 
 // NEW: Dynamic Widget Registry
 export * from "./widget-definitions.js";
+// Every kept version of a cell definition (0480)
+export * from "./widget-definition-versions.js";
+
+// Frame read log: every read a framed surface asked the frame read door for (0456)
+export * from "./frame-read-log.js";
+export * from "./frame-drafts.js";
 
 // NEW: Entity External Links (connector sync tracking)
 export * from "./entity-external-links.js";
@@ -204,11 +225,11 @@ export * from "./host-jobs.js";
 export * from "./api-usage-buckets.js";
 // Server faults — the exact cause of each 5xx by errorId, pod admins only (0392)
 export * from "./server-faults.js";
+// Perf report — statement intervals and MCP tool timings, pod admins only (0570)
+export * from "./perf-report.js";
 
-// DEPRECATED: Agent Skills merged into skills table (migration 0130_merge_agent_skills.sql).
-// The agent-skills.ts table definition is kept for migration reference only.
-// All consumers should use `skills` from skills.ts.
-// export * from "./agent-skills.js";
+// Agent Skills were merged into the `skills` table (migration 0133_merge_agent_skills.sql);
+// the `agent_skills` table is gone and its declaration deleted. Use `skills` from skills.ts.
 
 // NEW: Artifacts (artifact ledger — lifecycle + provenance on cell instances; Phase 1 of Desk system)
 export * from "./artifacts.js";
@@ -274,6 +295,8 @@ export * from "./renderer-bundles.js";
 // to governance_rules' verdicts). First axis: daily_write_count → rung 2.56.
 export * from "./governance-ceilings.js";
 export * from "./compute-leases.js";
+// Devices (0461): the devices registry (`fleet`).
+export * from "./devices.js";
 // Realtime room tickets (0438): a pod app opens a live Yjs room.
 export * from "./realtime-room-tickets.js";
 
@@ -294,3 +317,41 @@ export * from "./status-wait-episode.js";
 // Inbound webhook deliveries + observation keys (0372, pipeline-health W1):
 // stored before the door answers, and one row per observed fact.
 export * from "./inbound-deliveries.js";
+
+// Health snapshots (0476, pod health W1): one stored reading per registered
+// health metric per tick.
+export * from "./health-snapshots.js";
+
+// Waits (0499, Waits plan W1): one row per Wait; the one write door is
+// services/waits/waits-service.ts.
+export * from "./waits.js";
+
+// The event outbox (0502, durable-events plan E2): one row per fact a door
+// owes; the door is `oweEvent` (@synap/events), the store
+// services/event-outbox.ts.
+export * from "./event-outbox.js";
+
+// The scheduled jobs' run ledger (0532): one row per scheduled pg-boss queue;
+// the write is services/scheduled-job-runs.ts.
+export * from "./scheduled-job-runs.js";
+
+// Write receipts (0531): a guarded write's claim and first answer, replayed to
+// a retry (Hub Idempotency-Key, MCP write tools); the store is
+// packages/api/src/services/write-receipts/write-receipts.ts.
+export * from "./write-receipts.js";
+
+// Projections of the events log (0548): the newest snapshot per repo and the
+// newest activity per session, written by triggers on `events`; read joined to
+// their event through the read door (@synap/database/read-events).
+export * from "./event-projections.js";
+
+// The needs-you agent clock per session (0550): the newest agent event and
+// the newest that is not the asking, written by triggers on `events`; read by
+// `sessionAgentEventClocks` (utils/needs-you-predicate.ts) for an unbounded page.
+export * from "./session-agent-clock.js";
+
+// Needs-you as one table (0568): one row per attention item.
+export * from "./needs-you-items.js";
+
+// What stopped a session (0572).
+export * from "./session-blocks.js";

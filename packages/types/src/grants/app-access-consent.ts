@@ -12,7 +12,9 @@
  *  1. Every permission was asked (exactly, as the offer lists it).
  *  2. Reads in All spaces only for reads the app declared pod-wide that are
  *     a pod-wide read (D1, decision e1b59d38 "B"). All spaces includes every
- *     project (Q1).
+ *     project (Q1). Beside them, All spaces may carry PINNED reads (founder,
+ *     4 Dec 2026, option 3): reads it asked that have no pod-wide form, each
+ *     held only in the spaces the app declared (`pinnedReadSpaces`).
  *  3. Reads in named spaces / projects: only places the person may give a
  *     read in. "all" projects is a live pin, always within (it is minted as
  *     the projects the person can see at each mint, `grantScopesForAccess`).
@@ -32,6 +34,7 @@ import {
   LiftTooLargeError,
   NO_APP_ACCESS,
   normalizeAppAccess,
+  pinnedReadsOf,
   scopesOfPairs,
   type AccessAllOrIds,
   type AccessPair,
@@ -51,6 +54,12 @@ export interface AppAccessCeiling {
    * AND a pod-wide read (`isPodWideReadPermission`).
    */
   readonly allSpacesReads: readonly string[];
+  /**
+   * Where a read with no pod-wide form may hold under All spaces (pinned
+   * reads): the spaces the person may read that the app DECLARED, made from
+   * one of its `synap_templates`. Absent or empty: none (fail closed).
+   */
+  readonly pinnedReadSpaces?: readonly string[];
   /** Where the person may give a read. */
   readonly read: {
     readonly spaces: readonly string[];
@@ -69,6 +78,8 @@ export type AccessBeyondReason =
   | "not-asked"
   /** A read in All spaces the app did not declare pod-wide, or no pod-wide read. */
   | "not-all-spaces"
+  /** A pinned read in a space the app did not declare (or the person may not read). */
+  | "not-declared-space"
   /** A place the person may not give this tier in. */
   | "not-offered";
 
@@ -115,6 +126,26 @@ export function appAccessBeyond(
           tier: "read",
         });
     }
+  }
+  // Pinned reads (rule 2): each asked, each space declared by the app AND
+  // one the person may read in.
+  const pinned = pinnedReadsOf(a);
+  const readable = new Set(ceiling.read.spaces);
+  const declared = new Set(
+    (ceiling.pinnedReadSpaces ?? []).filter((id) => readable.has(id))
+  );
+  for (const permission of pinned.permissions) {
+    if (!asked.has(permission))
+      out.push({ reason: "not-asked", permission, where: null, tier: null });
+  }
+  for (const id of pinned.spaces) {
+    if (!declared.has(id))
+      out.push({
+        reason: "not-declared-space",
+        permission: null,
+        where: { kind: "space", id },
+        tier: "read",
+      });
   }
   const places = (
     tier: "read" | "write",
@@ -203,8 +234,11 @@ export function documentScopes(
     if (list.length > 0)
       out.push({ permissions: [...permissions], [key]: [...list] });
   };
-  if (a.read.spaces === "all") add(reads, null, []);
-  else {
+  if (a.read.spaces === "all") {
+    add(reads, null, []);
+    const pinned = pinnedReadsOf(a);
+    add(pinned.permissions, "workspaceIds", pinned.spaces);
+  } else {
     add(reads, "workspaceIds", a.read.spaces);
     add(reads, "projectIds", a.read.projects);
   }
@@ -220,6 +254,7 @@ export function appAccessGivesAnything(access: AppAccess): boolean {
   const writes = a.permissions.some((p) => !isReadPermission(p));
   const somewhere = (ids: AccessAllOrIds) => ids === "all" || ids.length > 0;
   return (
+    pinnedReadsOf(a).permissions.length > 0 ||
     (reads && (somewhere(a.read.spaces) || somewhere(a.read.projects))) ||
     (writes && (a.write.spaces.length > 0 || a.write.projects.length > 0))
   );
@@ -241,7 +276,11 @@ export interface AccessCompatPair {
  * write space. Never wider than the access (the project part is left out,
  * a pair cannot name a project). `exact`: the pairs say everything the
  * access says (it names no project, and under All spaces it has only
- * pod-wide reads, which its pairs hold as pod pairs).
+ * pod-wide reads, which its pairs hold as pod pairs). Pinned reads are held
+ * as pairs in each of their spaces, but such pairs never lift back to this
+ * access (a pod read beside a space read is a re-consent), so an access with
+ * them is never `exact`: a short ask then adds through v2, never by merging
+ * pairs that would drop the stored access.
  */
 export function pairsOfAccess(access: AppAccess): {
   pairs: AccessCompatPair[];
@@ -269,6 +308,10 @@ export function pairsOfAccess(access: AppAccess): {
       if (a.write.projects.length > 0) exact = false;
     }
   }
+  const pinned = pinnedReadsOf(a);
+  for (const permission of pinned.permissions)
+    for (const id of pinned.spaces) pairs.push({ permission, workspaceId: id });
+  if (pinned.permissions.length > 0) exact = false;
   return { pairs, exact };
 }
 
@@ -453,6 +496,11 @@ export interface NamedAppAccess {
     readonly spaces: "all" | readonly NamedSpace[];
     /** "all" under All spaces too (Q1: every project is included). */
     readonly projects: "all" | readonly NamedProject[];
+    /** Under All spaces: the reads that stay in their declared spaces. */
+    readonly pinned?: {
+      readonly permissions: readonly string[];
+      readonly spaces: readonly NamedSpace[];
+    };
   };
   readonly write: {
     readonly spaces: readonly NamedSpace[];
@@ -484,7 +532,8 @@ export interface ReconsentView {
  * An access clamped to a ceiling: what is beyond is dropped, never added
  * (a re-consent's pre-fill). Under All spaces, a read that may not ride All
  * spaces is DROPPED (review of #1197: falling back to every readable space
- * and every project would pre-fill wider than the old pairs).
+ * and every project would pre-fill wider than the old pairs); pinned reads
+ * keep only what was asked, in the declared spaces the person may read.
  */
 export function clampAppAccess(
   access: AppAccess,
@@ -502,12 +551,20 @@ export function clampAppAccess(
   );
   const keep = (ids: AccessAllOrIds, offered: readonly string[]) =>
     ids === "all" ? "all" : ids.filter((id) => offered.includes(id));
+  const pinned = pinnedReadsOf(a);
+  const declared = (ceiling.pinnedReadSpaces ?? []).filter((id) =>
+    ceiling.read.spaces.includes(id)
+  );
   return normalizeAppAccess({
     version: APP_ACCESS_VERSION,
     permissions,
     read: {
       spaces: keep(a.read.spaces, ceiling.read.spaces),
       projects: keep(a.read.projects, ceiling.read.projects),
+      pinned: {
+        permissions: pinned.permissions.filter((p) => asked.has(p)),
+        spaces: pinned.spaces.filter((id) => declared.includes(id)),
+      },
     },
     write: {
       spaces: a.write.spaces.filter((id) => ceiling.write.spaces.includes(id)),

@@ -2,13 +2,13 @@
  * Hub Protocol - Views Router
  *
  * Governance:
- *   - listViews:   auto-approved (read)
+ *   - listViews:   auto-approved (read), the VISIBLE floor (viewReadableWhere)
  *   - createView:  auto-approved (view.create in DEFAULT_AUTO_APPROVE)
  *   - updateView:  generates proposal (requires user review)
  *   - deleteView:  NOT exposed — agents cannot delete views
  */
 
-import { grantReadPredicate } from "../../access/grant-read.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router } from "../../trpc.js";
@@ -19,7 +19,7 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
-import { getDb, and, eq } from "@synap/database";
+import { getDb, and, desc, drizzleSql, eq } from "@synap/database";
 import { views } from "@synap/database/schema";
 import {
   bentoBlockArrangeErrors,
@@ -27,7 +27,12 @@ import {
   placeableInstalledKeys,
   renderableArrangeError,
 } from "../../services/cells/renderables.js";
+import {
+  countHiddenViews,
+  viewsShownWhere,
+} from "../../services/extensions/hidden.js";
 import { recordSessionArtifact } from "../../services/focus-sessions/record-session-artifact.js";
+import { viewAnchorMetadataProblem } from "../../services/surfaces/attach.js";
 import {
   ViewContentSchema,
   assertPipelineHasLifecycle,
@@ -90,7 +95,7 @@ async function assertViewConfigPlaceable(
     if (errors.length > 0) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `Bento update rejected unknown or under-specified widgets (keys come from synap_list_widgets):\n- ${errors.join("\n- ")}`,
+        message: `Bento update rejected unknown or under-specified cells (keys come from synap_list_cells):\n- ${errors.join("\n- ")}`,
       });
     }
   }
@@ -98,7 +103,12 @@ async function assertViewConfigPlaceable(
 
 export const hubViewsRouter = router({
   /**
-   * List views in a workspace
+   * List the views the caller can SEE: the same floor as the
+   * operator `views.list` (`viewReadableWhere`: a workspace view by
+   * membership, a pod-personal view by its owner, a view exposed to one of
+   * the caller's projects), not only the views they created — an owner-only
+   * list hid a co-worker's board, so "list before you create" could not hold.
+   * `workspaceId` and `projectId` narrow.
    * Requires: hub-protocol.read scope
    */
   listViews: scopedProcedure(["hub-protocol.read"])
@@ -106,43 +116,44 @@ export const hubViewsRouter = router({
       z.object({
         userId: z.string(),
         workspaceId: z.string().uuid().nullable().optional(),
+        projectId: z.string().uuid().optional(),
         profileId: z.string().uuid().optional(),
         type: z.string().optional(),
+        /**
+         * Answer `{ views, hiddenByExtensions }`: how many more match but are
+         * left out because the extension that brought them is off.
+         */
+        withHidden: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
-      const db = await getDb();
-
-      const rows = await db.query.views.findMany({
-        where: and(
-          // Scope to the caller's own views — mirrors the operator views.list
-          // (eq userId). Without it the optional filters degrade to a null-where
-          // returning every view on the pod.
-          eq(views.userId, ctx.userId as string),
-          // W1 — the calling key's grant (`view` subject), narrow-only.
-          grantReadPredicate(views),
-          input.workspaceId
-            ? eq(views.workspaceId, input.workspaceId)
-            : undefined,
-          input.type ? eq(views.type, input.type) : undefined,
-          input.profileId
-            ? // views store scopeProfileIds as JSONB array — simple text match
-              // For simplicity, filter by profileId in memory after fetch
-              undefined
-            : undefined
-        ),
-        orderBy: (views, { desc }) => [desc(views.updatedAt)],
+      // The access layer applies the visible floor (the `views` rule,
+      // `viewReadableWhere`) and the calling key's grant (`view` subject,
+      // narrow-only); the filters below only narrow inside it.
+      const scoped = scopedDb(
+        AccessContext.from(ctx as Parameters<typeof AccessContext.from>[0])
+      );
+      const asked = and(
+        input.workspaceId
+          ? eq(views.workspaceId, input.workspaceId)
+          : undefined,
+        input.projectId ? eq(views.projectId, input.projectId) : undefined,
+        input.type ? eq(views.type, input.type) : undefined,
+        input.profileId
+          ? drizzleSql`${views.scopeProfileIds} @> ARRAY[${input.profileId}]::uuid[]`
+          : undefined
+      );
+      const rows = await scoped.findMany<Record<string, unknown>>(views, {
+        where: and(asked, await viewsShownWhere()),
+        orderBy: [desc(views.updatedAt)],
       });
-
-      // If profileId requested, filter by scopeProfileIds
-      if (input.profileId) {
-        return rows.filter((v: any) => {
-          const ids: string[] = v.scopeProfileIds ?? [];
-          return ids.includes(input.profileId!);
-        });
-      }
-
-      return rows;
+      if (!input.withHidden) return rows;
+      return {
+        views: rows,
+        hiddenByExtensions: await countHiddenViews(
+          and(scoped.predicate(views), asked)
+        ),
+      };
     }),
 
   /**
@@ -183,6 +194,12 @@ export const hubViewsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      // An agent door never stamps the metadata that anchors a view (a home,
+      // a scoped board, a session's board, an entity's bento).
+      const anchorProblem = viewAnchorMetadataProblem(input.metadata);
+      if (anchorProblem) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: anchorProblem });
+      }
       const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
       const userId = ctx.userId!;
       // The session handle rides on the caller context so `views.create`'s
@@ -263,6 +280,10 @@ export const hubViewsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      const anchorProblem = viewAnchorMetadataProblem(input.metadata);
+      if (anchorProblem) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: anchorProblem });
+      }
       const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
       const userId = ctx.userId!;
       let workspaceId = input.workspaceId ?? ctx.workspaceId ?? undefined;
@@ -340,12 +361,14 @@ export const hubViewsRouter = router({
         };
       }
 
+      // The session handle rides along as on create, so the view's fact
+      // names the session the write belongs to (`viewFactReceipt`).
       const callerContext = await createHubProtocolCallerContext(
         userId,
         ctx.scopes || [],
         workspaceId,
         ctx.sourceMessageId ?? undefined,
-        undefined,
+        ctx.sessionId ?? undefined,
         agentUserId
       );
       const caller = regularViewsRouter.createCaller(callerContext);
@@ -448,7 +471,7 @@ export const hubViewsRouter = router({
       if (invalid.length > 0) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `Bento arrange rejected unknown or under-specified widgets:\n- ${invalid.join("\n- ")}`,
+          message: `Bento arrange rejected unknown or under-specified cells:\n- ${invalid.join("\n- ")}`,
         });
       }
 

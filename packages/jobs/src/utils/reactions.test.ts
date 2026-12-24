@@ -4,17 +4,32 @@
  * its depth cap, conflicts, D3's proposal into done or lost, a paused rule.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import {
+  ANSWER_ROUTER_REACTION_ID,
+  BLOCKED_RUN_ASK_REACTION_ID,
   BUILT_IN_REACTIONS,
+  ENDED_ASK_REACTION_ID,
+  ENDED_SESSION_MERGED_REACTION_ID,
+  CRITERIA_UNMET_REACTION_ID,
+  LANE_ROLLUP_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
+  REPEAT_NEXT_REACTION_ID,
   STAGE_MET_REACTION_ID,
   bornReceiptTransition,
+  chainAllowsNextLink,
+  decideDispatch,
   decideReactionWrites,
   declaredSubjectTypes,
+  factReactionMatches,
+  isFactWhen,
+  isReactableFactType,
   isReactionEnabled,
+  listenedFactTypes,
   listReactions,
   nextCause,
+  reactionAlwaysOnWhy,
   reactionMatches,
   reactionReason,
   registerReactionSource,
@@ -67,6 +82,11 @@ describe("the built-in rules", () => {
         20,
       ],
       [
+        BLOCKED_RUN_ASK_REACTION_ID,
+        "A run nobody started asks you who should run it",
+        25,
+      ],
+      [
         "builtin:approved-output-reaches-status",
         "A stage's approved work moves its thing to the stage's result",
         30,
@@ -76,7 +96,159 @@ describe("the built-in rules", () => {
         "A step whose work is all met moves on to the next step",
         40,
       ],
+      [
+        CRITERIA_UNMET_REACTION_ID,
+        "A session that ends with required criteria unmet tells you",
+        50,
+      ],
+      [
+        REPEAT_NEXT_REACTION_ID,
+        "A repeating item that is closed makes its next one",
+        60,
+      ],
+      [
+        LANE_ROLLUP_REACTION_ID,
+        "A lane that delivers its output meets its parent's",
+        70,
+      ],
+      [
+        ANSWER_ROUTER_REACTION_ID,
+        "Your answer reaches what asked the question",
+        80,
+      ],
+      [
+        ENDED_ASK_REACTION_ID,
+        "Doing something once settles it for every session that asked",
+        90,
+      ],
+      [
+        ENDED_SESSION_MERGED_REACTION_ID,
+        "A session that ends hands its shared card to the next that asked",
+        91,
+      ],
     ]);
+  });
+
+  it("R5b: a session's close meets the parent output it was spawned for, applied, and its move chains", () => {
+    const lane = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    expect(lane).toMatchObject({
+      via: { link: "spawned_for" },
+      do: { effect: "roll_up" },
+      // The met output may complete the parent's step: the step rules hear it.
+      chains: true,
+      terminal: "apply",
+    });
+    expect(lane.terminalWhy).toMatch(/lane/);
+    const move = (to: string, category: "done" | "lost") => ({
+      subjectType: "focus_session" as const,
+      to,
+      category,
+    });
+    expect(reactionMatches(lane, move("closed", "done"))).toBe(true);
+    // A lane that ended lost delivered nothing.
+    expect(reactionMatches(lane, move("cancelled", "lost"))).toBe(false);
+    expect(reactionMatches(lane, move("failed", "lost"))).toBe(false);
+  });
+
+  it("R5c: a run moved to blocked asks its person; every answer is routed; both are acts that hear any cause", () => {
+    const ask = BUILT_IN_REACTIONS.find(
+      (r) => r.id === BLOCKED_RUN_ASK_REACTION_ID
+    )!;
+    expect(ask).toMatchObject({
+      when: { subjectType: "playbook_run", to: ["blocked"] },
+      via: { link: "subject" },
+      do: { effect: "ask", question: "run_blocked" },
+      hearsUnchained: true,
+    });
+    const route = BUILT_IN_REACTIONS.find(
+      (r) => r.id === ANSWER_ROUTER_REACTION_ID
+    )!;
+    expect(route).toMatchObject({
+      when: { on: "fact", type: ["focus_session.slot_answered.completed"] },
+      via: { link: "subject" },
+      do: { effect: "route_answer" },
+      hearsUnchained: true,
+    });
+    // The answer's fact is one a rule may hear, and the reactor listens to it.
+    expect(isReactableFactType("focus_session.slot_answered.completed")).toBe(
+      true
+    );
+    expect(
+      factReactionMatches(route, {
+        type: "focus_session.slot_answered.completed",
+      })
+    ).toBe(true);
+    expect(
+      factReactionMatches(route, { type: "focus_session.slot_asked.completed" })
+    ).toBe(false);
+  });
+
+  it("recurring items: a thing's own close from an open category makes its next one, nothing else does", () => {
+    const next = BUILT_IN_REACTIONS.find(
+      (r) => r.id === REPEAT_NEXT_REACTION_ID
+    )!;
+    expect(next).toMatchObject({
+      via: { link: "subject" },
+      do: { effect: "create_next_occurrence" },
+      hearsUnchained: true,
+    });
+    const close = {
+      subjectType: "entity" as const,
+      to: "done",
+      category: "done" as const,
+      fromCategory: "active" as const,
+      role: null,
+      profileSlug: "task",
+    };
+    expect(reactionMatches(next, close)).toBe(true);
+    expect(
+      reactionMatches(next, { ...close, to: "dropped", category: "lost" })
+    ).toBe(true);
+    // Any kind, and a move with no known starting category.
+    expect(
+      reactionMatches(next, { ...close, profileSlug: null, fromCategory: null })
+    ).toBe(true);
+    // A role's move on its facet is not the thing's close.
+    expect(reactionMatches(next, { ...close, role: "client" })).toBe(false);
+    // A move between two closed options is not a close.
+    expect(
+      reactionMatches(next, {
+        ...close,
+        to: "dropped",
+        category: "lost",
+        fromCategory: "done",
+      })
+    ).toBe(false);
+    // A reopen is not a close.
+    expect(
+      reactionMatches(next, {
+        ...close,
+        to: "active",
+        category: "active",
+        fromCategory: "done",
+      })
+    ).toBe(false);
+  });
+
+  it("R5d: an ended session's unmet criteria are told through notify, never on cancel", () => {
+    const told = BUILT_IN_REACTIONS.find(
+      (r) => r.id === CRITERIA_UNMET_REACTION_ID
+    )!;
+    expect(told).toMatchObject({
+      when: { subjectType: "focus_session", to: ["closed", "failed"] },
+      via: { link: "subject" },
+      do: { effect: "notify", notification: "session.closed.criteria_unmet" },
+    });
+    const move = (to: string, category: "done" | "lost") => ({
+      subjectType: "focus_session" as const,
+      to,
+      category,
+    });
+    expect(reactionMatches(told, move("closed", "done"))).toBe(true);
+    expect(reactionMatches(told, move("failed", "lost"))).toBe(true);
+    expect(reactionMatches(told, move("cancelled", "lost"))).toBe(false);
   });
 
   it("default 3 opts out of D3 and says why; default 4 never moves into done or lost", () => {
@@ -86,10 +258,20 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs and slots only", () => {
-    expect(
-      [...new Set(BUILT_IN_REACTIONS.map((r) => r.when.subjectType))].sort()
-    ).toEqual(["playbook_run", "proposal", "slot"]);
+  it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
+    // A fact rule (R4) has no subjectType: a built-in that became one shows
+    // here as `fact:<types>`, never silently drops out of the list.
+    const heard = BUILT_IN_REACTIONS.map((r) =>
+      isFactWhen(r.when) ? `fact:${r.when.type.join(",")}` : r.when.subjectType
+    );
+    expect([...new Set(heard)].sort()).toEqual([
+      "entity",
+      "fact:focus_session.slot_answered.completed",
+      "focus_session",
+      "playbook_run",
+      "proposal",
+      "slot",
+    ]);
   });
 });
 
@@ -170,8 +352,15 @@ describe("the one list", () => {
       "declared:b",
       OUTCOME_MET_REACTION_ID,
       "builtin:stopped-run-needs-you",
+      BLOCKED_RUN_ASK_REACTION_ID,
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
+      CRITERIA_UNMET_REACTION_ID,
+      REPEAT_NEXT_REACTION_ID,
+      LANE_ROLLUP_REACTION_ID,
+      ANSWER_ROUTER_REACTION_ID,
+      ENDED_ASK_REACTION_ID,
+      ENDED_SESSION_MERGED_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -180,6 +369,43 @@ describe("the one list", () => {
     expect(await isReactionEnabled("builtin:stopped-run-needs-you")).toBe(true);
     expect(await isReactionEnabled("nope")).toBe(false);
     expect(declaredSubjectTypes().has("entity")).toBe(true);
+  });
+
+  it("the rules that carry core plumbing are always on, whatever their row says", async () => {
+    // Paused rows (from before they were marked, or written past the pause
+    // door's refusal) change nothing: an answer must always reach its kind.
+    registerReactionStateSource(
+      async () =>
+        new Map([
+          [ANSWER_ROUTER_REACTION_ID, false],
+          [BLOCKED_RUN_ASK_REACTION_ID, false],
+          [ENDED_ASK_REACTION_ID, false],
+          [ENDED_SESSION_MERGED_REACTION_ID, false],
+          ["builtin:stopped-run-needs-you", false],
+        ])
+    );
+    expect(await isReactionEnabled(ANSWER_ROUTER_REACTION_ID)).toBe(true);
+    expect(await isReactionEnabled(BLOCKED_RUN_ASK_REACTION_ID)).toBe(true);
+    // Paused, the asks merged into another session's would never settle.
+    expect(await isReactionEnabled(ENDED_ASK_REACTION_ID)).toBe(true);
+    expect(await isReactionEnabled(ENDED_SESSION_MERGED_REACTION_ID)).toBe(
+      true
+    );
+    // Any other rule keeps its owner's pause.
+    expect(await isReactionEnabled("builtin:stopped-run-needs-you")).toBe(
+      false
+    );
+    // Exactly those, each with the reason a pause is refused.
+    expect(
+      BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
+    ).toEqual([
+      BLOCKED_RUN_ASK_REACTION_ID,
+      ANSWER_ROUTER_REACTION_ID,
+      ENDED_ASK_REACTION_ID,
+      ENDED_SESSION_MERGED_REACTION_ID,
+    ]);
+    expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
+    expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
   });
 });
 
@@ -296,6 +522,97 @@ describe("the guards", () => {
     ).toMatchObject({ code: "not_chained" });
   });
 
+  it("a rule that hears unchained moves goes on with its ACTS only; its moves, and other rules' acts, stay not_chained", () => {
+    const made = rule("maker");
+    const caused = {
+      transitionId: "t-2",
+      cause: {
+        reactionId: "maker",
+        transitionId: "t-1",
+        chainId: "t-1",
+        depth: 1,
+      },
+    };
+    const act: PlannedWrite = { ...write("e9", "make:e9"), kind: "act" };
+    const move = write("e8", "x");
+    const out = decideReactionWrites({
+      source: caused,
+      planned: [
+        {
+          reaction: rule("hears", { hearsUnchained: true }),
+          writes: [act, move],
+        },
+        { reaction: rule("deaf"), writes: [{ ...act }] },
+      ],
+      causedBy: made,
+    });
+    expect(
+      out.decided.map((d) => [d.reaction.id, d.write.target.subjectId])
+    ).toEqual([["hears", "e9"]]);
+    expect(out.decided[0]!.cause).toMatchObject({
+      reactionId: "hears",
+      chainId: "t-1",
+      depth: 2,
+    });
+    expect(
+      out.skipped.map((k) => [k.reaction.id, k.write.target.subjectId, k.code])
+    ).toEqual([
+      ["deaf", "e9", "not_chained"],
+      ["hears", "e8", "not_chained"],
+    ]);
+
+    // The depth cap still stops its act.
+    const deep = decideReactionWrites({
+      source: {
+        transitionId: "t-9",
+        cause: { ...caused.cause, depth: MAX_REACTION_DEPTH },
+      },
+      planned: [
+        { reaction: rule("hears", { hearsUnchained: true }), writes: [act] },
+      ],
+      causedBy: made,
+    });
+    expect(deep.decided).toEqual([]);
+    expect(deep.skipped[0]).toMatchObject({ code: "chain_depth" });
+  });
+
+  it("a move an automation caused fires its reactions, one link deeper in the automation's chain", () => {
+    // The automation's hop as the trigger matcher reads it (reactions plan R1).
+    const byAutomation = {
+      transitionId: "t-2",
+      cause: causeOfAutomationChain({
+        automationRunId: "run-2",
+        automationId: "auto-b",
+        chainDepth: 1,
+        rootRunId: "run-1",
+      }),
+    };
+    const out = decideReactionWrites({
+      source: byAutomation,
+      planned: [{ reaction: rule("next"), writes: [write("e9", "x")] }],
+      causedBy: null,
+    });
+    expect(out.skipped).toEqual([]);
+    expect(out.decided).toHaveLength(1);
+    expect(out.decided[0]!.cause).toEqual({
+      reactionId: "next",
+      transitionId: "t-2",
+      chainId: "run-1",
+      depth: 2,
+    });
+    // The depth cap still holds across it.
+    expect(
+      decideReactionWrites({
+        source: {
+          ...byAutomation,
+          cause: { ...byAutomation.cause, depth: MAX_REACTION_DEPTH },
+        },
+        planned: [{ reaction: rule("next"), writes: [write("e9", "x")] }],
+        causedBy: null,
+      }).skipped[0]
+    ).toMatchObject({ code: "chain_depth" });
+  });
+
   it(`stops a chain deeper than ${MAX_REACTION_DEPTH}, even one that chains`, () => {
     const chaining = rule("roll", { chains: true });
     const at = (depth: number) =>
@@ -319,6 +636,46 @@ describe("the guards", () => {
       code: "chain_depth",
       cause: { depth: MAX_REACTION_DEPTH + 1, chainId: "c" },
     });
+  });
+
+  it("a lane whose close sits at the cap still rolls up: the roll-up is not under the chain guard", () => {
+    // As #2004's stage-child settle: the system finishing a structure the
+    // playbook declared, not a rule reacting. Any other rule there stops.
+    const rollUp = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    expect(rollUp.underChainGuard).toBe(false);
+    expect(
+      BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
+        (r) => r.id
+      )
+    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    const other = rule("other", { chains: true });
+    const atCap = decideReactionWrites({
+      source: {
+        transitionId: "t-lane-closed",
+        cause: {
+          reactionId: STAGE_MET_REACTION_ID,
+          transitionId: "t-0",
+          chainId: "c",
+          depth: MAX_REACTION_DEPTH,
+        },
+      },
+      planned: [
+        { reaction: rollUp, writes: [write("parent-slot", "done", "done")] },
+        { reaction: other, writes: [write("e2", "x")] },
+      ],
+      causedBy: BUILT_IN_REACTIONS.find((r) => r.id === STAGE_MET_REACTION_ID)!,
+    });
+    expect(atCap.decided.map((d) => d.reaction.id)).toEqual([
+      LANE_ROLLUP_REACTION_ID,
+    ]);
+    expect(atCap.skipped).toEqual([
+      expect.objectContaining({
+        reaction: expect.objectContaining({ id: "other" }),
+        code: "chain_depth",
+      }),
+    ]);
   });
 
   it("two rules writing one target with different values: a logged conflict, nothing applied there", () => {
@@ -360,6 +717,33 @@ describe("the guards", () => {
     ]);
   });
 
+  it("an act competes only with the same act: two different acts on one target both apply, the same act twice is one", () => {
+    const act = (subjectId: string, to: string): PlannedWrite => ({
+      ...write(subjectId, to),
+      kind: "act",
+      expectedFrom: null,
+    });
+    const out = decideReactionWrites({
+      source: SOURCE,
+      planned: [
+        { reaction: rule("a"), writes: [act("e1", "notify:x")] },
+        { reaction: rule("b"), writes: [act("e1", "run_flow:f")] },
+        { reaction: rule("c"), writes: [act("e1", "notify:x")] },
+        // A move on the same target is not an act's competitor either.
+        { reaction: rule("d"), writes: [write("e1", "shipped")] },
+      ],
+      causedBy: null,
+    });
+    expect(out.decided.map((d) => [d.reaction.id, d.write.to])).toEqual([
+      ["a", "notify:x"],
+      ["b", "run_flow:f"],
+      ["d", "shipped"],
+    ]);
+    expect(out.skipped.map((s) => [s.reaction.id, s.code])).toEqual([
+      ["c", "same_write"],
+    ]);
+  });
+
   it("D3: a move into done or lost is proposed, unless the rule opts out", () => {
     const decide = (r: ReactionDeclaration, cat: PlannedWrite["toCategory"]) =>
       decideReactionWrites({
@@ -371,6 +755,19 @@ describe("the guards", () => {
     expect(decide(rule("a"), "lost")).toBe("propose");
     expect(decide(rule("a"), "paused")).toBe("apply");
     expect(decide(rule("a", { terminal: "apply" }), "done")).toBe("apply");
+    // An act moves no status: D3 never applies to it.
+    expect(
+      decideReactionWrites({
+        source: SOURCE,
+        planned: [
+          {
+            reaction: rule("a"),
+            writes: [{ ...write("e1", "notify:x", "done"), kind: "act" }],
+          },
+        ],
+        causedBy: null,
+      }).decided[0]!.mode
+    ).toBe("apply");
   });
 });
 
@@ -445,5 +842,199 @@ describe("a receipt born decided (pod default 3's other trigger)", () => {
     for (const status of ["approval_failed", "reverted", "pending"]) {
       expect(bornReceiptTransition({ ...row, status })).toBeNull();
     }
+  });
+});
+
+describe("THE dispatcher, shared with the automation matcher (R2)", () => {
+  const automation = (id: string, matches = true) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      candidate: {
+        id,
+        match: () => {
+          calls.push(id);
+          return matches ? { eventType: "e" } : null;
+        },
+      },
+    };
+  };
+
+  it("a reaction's move keeps the chain's cycle list, one link deeper", () => {
+    expect(
+      nextCause("r", {
+        transitionId: "t-2",
+        cause: causeOfAutomationChain({
+          automationRunId: "run-1",
+          automationId: "auto-a",
+          chainDepth: 1,
+          chainAutomationIds: ["auto-a"],
+        }),
+      })
+    ).toEqual({
+      reactionId: "r",
+      transitionId: "t-2",
+      chainId: "run-1",
+      depth: 2,
+      seenAutomationIds: ["auto-a"],
+    });
+  });
+
+  it("one depth gate for both engines: a link may go as deep as the cap, never deeper", () => {
+    expect(chainAllowsNextLink(null)).toBe(true);
+    expect(chainAllowsNextLink({ depth: MAX_REACTION_DEPTH - 1 })).toBe(true);
+    expect(chainAllowsNextLink({ depth: MAX_REACTION_DEPTH })).toBe(false);
+  });
+
+  it("automations, in order: chain depth, then the cycle list, then the trigger (read only past both)", () => {
+    const fresh = automation("fresh");
+    const seen = automation("seen");
+    const nomatch = automation("nomatch", false);
+    const out = decideDispatch({
+      cause: {
+        reactionId: "r",
+        transitionId: "t",
+        chainId: "c",
+        depth: 1,
+        seenAutomationIds: ["seen"],
+      },
+      automations: [fresh.candidate, seen.candidate, nomatch.candidate],
+    });
+    expect(out.runs.map((r) => r.candidate.id)).toEqual(["fresh"]);
+    expect(out.runs[0]!.view).toEqual({ eventType: "e" });
+    expect(out.skippedRuns.map((s) => [s.candidate.id, s.code])).toEqual([
+      ["seen", "cycle"],
+      ["nomatch", "no_match"],
+    ]);
+    // The cycle list is read before the trigger: a seen automation's trigger
+    // is never evaluated.
+    expect(seen.calls).toEqual([]);
+    expect(fresh.calls).toEqual(["fresh"]);
+
+    const deep = automation("deep");
+    const atCap = decideDispatch({
+      cause: {
+        by: "automation",
+        automationId: "x",
+        transitionId: "run",
+        chainId: "c",
+        depth: MAX_REACTION_DEPTH,
+      },
+      automations: [deep.candidate],
+    });
+    expect(atCap.runs).toEqual([]);
+    expect(atCap.skippedRuns[0]).toMatchObject({ code: "chain_depth" });
+    expect(deep.calls).toEqual([]);
+  });
+
+  it("the reactions half reads the ONE cause it is given, not the source move's own", () => {
+    // A caller that knows the chain another way (a session's stamp, a
+    // wait's cause) hands it as `cause`; the move is not rewritten.
+    const chain = causeOfAutomationChain({
+      automationRunId: "run-1",
+      automationId: "auto-a",
+      chainDepth: 1,
+      rootRunId: "run-0",
+      chainAutomationIds: ["auto-a"],
+    });
+    const out = decideDispatch({
+      cause: chain,
+      reactions: {
+        source: SOURCE,
+        planned: [{ reaction: rule("a"), writes: [write("e1", "x")] }],
+        causedBy: null,
+      },
+    });
+    expect(out.reactions.decided).toHaveLength(1);
+    expect(out.reactions.decided[0]!.cause).toEqual({
+      reactionId: "a",
+      transitionId: "t-1",
+      chainId: "run-0",
+      depth: 2,
+      seenAutomationIds: ["auto-a"],
+    });
+    // At the cap, the given cause stops it although the move carries none.
+    const atCap = decideDispatch({
+      cause: { ...chain, depth: MAX_REACTION_DEPTH },
+      reactions: {
+        source: SOURCE,
+        planned: [{ reaction: rule("a"), writes: [write("e1", "x")] }],
+        causedBy: null,
+      },
+    });
+    expect(atCap.reactions.decided).toEqual([]);
+    expect(atCap.reactions.skipped[0]).toMatchObject({ code: "chain_depth" });
+  });
+
+  it("decides both engines' candidates for one event in one call", () => {
+    const out = decideDispatch({
+      cause: null,
+      reactions: {
+        source: SOURCE,
+        planned: [{ reaction: rule("a"), writes: [write("e1", "x")] }],
+        causedBy: null,
+      },
+      automations: [automation("auto").candidate],
+    });
+    expect(out.reactions.decided).toHaveLength(1);
+    expect(out.runs).toHaveLength(1);
+  });
+});
+
+describe("R4: a durable fact as a trigger", () => {
+  const onFact = rule("on-closed", {
+    when: { on: "fact", type: ["focus_session.closed.completed"] },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "n.x" },
+  });
+
+  it("only a catalogued fact that reaches the fan-out may be listened to", () => {
+    expect(isReactableFactType("focus_session.closed.completed")).toBe(true);
+    expect(isReactableFactType("entity.create.completed")).toBe(true);
+    // Logged only: no reactor ever receives it.
+    expect(isReactableFactType("focus_session.update.completed")).toBe(false);
+    // A projection signal is a refresh hint, never a trigger.
+    expect(isReactableFactType("connection_sync.progress.completed")).toBe(
+      false
+    );
+    // Not in the catalog at all.
+    expect(isReactableFactType("made.up.completed")).toBe(false);
+  });
+
+  it("a fact rule matches its types only, and never a move", () => {
+    expect(
+      factReactionMatches(onFact, { type: "focus_session.closed.completed" })
+    ).toBe(true);
+    expect(
+      factReactionMatches(onFact, { type: "proposal.created.completed" })
+    ).toBe(false);
+    expect(
+      reactionMatches(onFact, {
+        subjectType: "focus_session",
+        to: "closed",
+        category: "done",
+      })
+    ).toBe(false);
+    // A move rule never matches a fact.
+    expect(
+      factReactionMatches(BUILT_IN_REACTIONS[0]!, {
+        type: "proposal.created.completed",
+      })
+    ).toBe(false);
+  });
+
+  it("the reactor listens to the fact types its sources declare", () => {
+    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
+      false
+    );
+    registerReactionSource({
+      id: "facts",
+      subjectTypes: [],
+      factTypes: ["focus_session.closed.completed"],
+      list: async () => [onFact],
+    });
+    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
+      true
+    );
   });
 });

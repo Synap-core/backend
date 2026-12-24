@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // Boundary mocks. handleEntityEmbedding is thin orchestration: load the entity
 // row, build the embedding text, fetch the vector from the IS, upsert it. We
@@ -12,6 +13,7 @@ const {
   fetchMock,
   buildTextMock,
   resolveEndpointMock,
+  podEmbeddingModel,
   bodies,
 } = vi.hoisted(() => ({
   // The worker issues up to TWO selects per job (the entity row, then the
@@ -26,6 +28,8 @@ const {
     endpoint: "http://is.local",
     apiKey: "test-key",
   })),
+  // The pod's embedding model (`intelligenceDefaults.embeddingModelId`).
+  podEmbeddingModel: { value: undefined as string | undefined },
   // The STORED body (`loadDocumentBodyTexts`), per document id.
   bodies: {
     texts: new Map<string, string>(),
@@ -33,66 +37,70 @@ const {
   },
 }));
 
-vi.mock("@synap/database", () => ({
-  sql: sqlMock,
-  resolveDefaultIntelligenceEndpoint: resolveEndpointMock,
-  // Like the real reader: the stored text, turned to prose by the caller's
-  // `markdownText` (the fixtures here are markdown bodies).
-  loadDocumentBodyTexts: vi.fn(
-    async (
-      _db: unknown,
-      ids: string[],
-      opts: { markdownText: (m: string) => string }
-    ) => ({
-      texts: new Map(
-        ids
-          .filter((id) => bodies.texts.has(id))
-          .map((id) => [id, opts.markdownText(bodies.texts.get(id)!)])
-      ),
-      failed: new Map(
-        ids
-          .filter((id) => bodies.failed.has(id))
-          .map((id) => [id, bodies.failed.get(id)!])
-      ),
-    })
-  ),
-  entities: {
-    id: "entities.id",
-    title: "entities.title",
-    type: "entities.type",
-    preview: "entities.preview",
-    properties: "entities.properties",
-    documentId: "entities.document_id",
-  },
-  // The worker also reads the linked document's latest version to fold its text
-  // into the embedding. Missing from this mock, the worker's destructuring threw
-  // `No "documentVersions" export is defined` — which is what made these two
-  // tests fail before they could assert anything.
-  documentVersions: {
-    content: "document_versions.content",
-    documentId: "document_versions.document_id",
-    version: "document_versions.version",
-  },
-  eq: vi.fn(),
-  desc: vi.fn(),
-  // The worker loads live facets (Kind+Facets) before deciding to embed. No
-  // facets attached in these boundary cases → the embedding text is title-only,
-  // which is what the assertions below pin. Present so the mock covers every
-  // `@synap/database` export the worker destructures.
-  getEffectiveFacets: vi.fn(async () => []),
-  db: {
-    // Minimal query-builder shape covering BOTH shapes the worker uses:
-    // .where().limit() (entity) and .where().orderBy().limit() (doc version).
-    select: vi.fn(() => {
-      const rows = selectRows.value.shift() ?? [];
-      const terminal = { limit: vi.fn(async () => rows) };
-      const afterWhere = { ...terminal, orderBy: vi.fn(() => terminal) };
-      return { from: vi.fn(() => ({ where: vi.fn(() => afterWhere) })) };
-    }),
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    sql: sqlMock,
+    resolveDefaultIntelligenceEndpoint: resolveEndpointMock,
+    readPodEmbeddingModel: async () => podEmbeddingModel.value,
+    // Like the real reader: the stored text, turned to prose by the caller's
+    // `markdownText` (the fixtures here are markdown bodies).
+    loadDocumentBodyTexts: vi.fn(
+      async (
+        _db: unknown,
+        ids: string[],
+        opts: { markdownText: (m: string) => string }
+      ) => ({
+        texts: new Map(
+          ids
+            .filter((id) => bodies.texts.has(id))
+            .map((id) => [id, opts.markdownText(bodies.texts.get(id)!)])
+        ),
+        failed: new Map(
+          ids
+            .filter((id) => bodies.failed.has(id))
+            .map((id) => [id, bodies.failed.get(id)!])
+        ),
+      })
+    ),
+    entities: {
+      id: "entities.id",
+      title: "entities.title",
+      type: "entities.type",
+      preview: "entities.preview",
+      properties: "entities.properties",
+      documentId: "entities.document_id",
+    },
+    // The worker also reads the linked document's latest version to fold its text
+    // into the embedding. Missing from this mock, the worker's destructuring threw
+    // `No "documentVersions" export is defined` — which is what made these two
+    // tests fail before they could assert anything.
+    documentVersions: {
+      content: "document_versions.content",
+      documentId: "document_versions.document_id",
+      version: "document_versions.version",
+    },
+    eq: vi.fn(),
+    desc: vi.fn(),
+    // The worker loads live facets (Kind+Facets) before deciding to embed. No
+    // facets attached in these boundary cases → the embedding text is title-only,
+    // which is what the assertions below pin. Present so the mock covers every
+    // `@synap/database` export the worker destructures.
+    getEffectiveFacets: vi.fn(async () => []),
+    db: {
+      // Minimal query-builder shape covering BOTH shapes the worker uses:
+      // .where().limit() (entity) and .where().orderBy().limit() (doc version).
+      select: vi.fn(() => {
+        const rows = selectRows.value.shift() ?? [];
+        const terminal = { limit: vi.fn(async () => rows) };
+        const afterWhere = { ...terminal, orderBy: vi.fn(() => terminal) };
+        return { from: vi.fn(() => ({ where: vi.fn(() => afterWhere) })) };
+      }),
+    },
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
@@ -107,12 +115,51 @@ const asJob = (data: Record<string, unknown>) =>
 
 beforeEach(() => {
   selectRows.value = [];
+  podEmbeddingModel.value = undefined;
   bodies.texts.clear();
   bodies.failed.clear();
   sqlMock.mockClear();
   buildTextMock.mockClear();
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+});
+
+/** The JSON body of the one IS embeddings call. */
+const sentBody = () =>
+  JSON.parse(
+    (fetchMock.mock.calls[0] as [string, { body: string }])[1].body
+  ) as Record<string, unknown>;
+
+describe("handleEntityEmbedding — the pod's embedding model (BYOK)", () => {
+  const okVector = () =>
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ embedding: new Array(1536).fill(0.1) }),
+    });
+
+  it("sends the pod's embedding model to the IS when one is set", async () => {
+    podEmbeddingModel.value = "openai/text-embedding-3-small";
+    okVector();
+
+    await handleEntityEmbedding(
+      asJob({ entityId: "e-byok", userId: "u", title: "Sample note" })
+    );
+
+    expect(sentBody()).toEqual({
+      text: "text-to-embed",
+      model: "openai/text-embedding-3-small",
+    });
+  });
+
+  it("sends no model when none is set: the IS default, as before", async () => {
+    okVector();
+
+    await handleEntityEmbedding(
+      asJob({ entityId: "e-default", userId: "u", title: "Sample note" })
+    );
+
+    expect(sentBody()).toEqual({ text: "text-to-embed" });
+  });
 });
 
 describe("handleEntityEmbedding", () => {

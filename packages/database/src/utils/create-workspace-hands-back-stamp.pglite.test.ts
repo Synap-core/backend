@@ -122,6 +122,63 @@ async function settingsOf(id: string): Promise<Record<string, unknown>> {
 }
 
 describe("the create/resume core hands the stamp back", () => {
+  it("a fresh install records which names are the template's, so a later rename by the person is known as theirs", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: {
+        workspaceName: "Stamped",
+        profiles: [{ slug: "stamped_kind", displayName: "Stamped kind" }],
+        views: [
+          {
+            name: "Stamped list",
+            type: "table",
+            scopeProfileSlug: "stamped_kind",
+          },
+          { name: "Stamped board", type: "bento" },
+        ],
+      } as never,
+      userId: USER,
+      packageSlug: "stamped",
+      createdBy: "user",
+    });
+    expect(readTemplateState(await settingsOf(r.workspaceId))).toMatchObject({
+      nameFromTemplate: "Stamped",
+      builtByTemplate: true,
+    });
+    expect(
+      (
+        await q<{ ui_hints: unknown }>(
+          `select ui_hints from profiles where slug = 'stamped_kind'`
+        )
+      )[0]!.ui_hints
+    ).toMatchObject({
+      nameFromCatalog: "Stamped kind",
+      nameFromPackage: "stamped",
+    });
+    const views = await q<{ name: string; metadata: unknown }>(
+      `select name, metadata from views where workspace_id = $1 and name like 'Stamped%'`,
+      [r.workspaceId]
+    );
+    expect(views).toHaveLength(2);
+    for (const v of views)
+      expect(v.metadata).toMatchObject({
+        installedByPackage: "stamped",
+        nameFromTemplate: v.name,
+      });
+  });
+
+  it("a space the person names while installing carries no template name", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: { workspaceName: "Stamped too" },
+      workspaceName: "Mon espace",
+      userId: USER,
+      packageSlug: "stamped-too",
+      createdBy: "user",
+    });
+    expect(
+      readTemplateState(await settingsOf(r.workspaceId))?.nameFromTemplate
+    ).toBeUndefined();
+  });
+
   it("(1) a fresh create: pendingVersionStamp returned, nothing stamped, still pending", async () => {
     const r = await createWorkspaceFromDefinition({
       definition: { workspaceName: "Hand back" },
@@ -198,5 +255,48 @@ describe("the create/resume core hands the stamp back", () => {
       slug: "boot-identity",
       version: "h-2",
     });
+  });
+});
+
+describe("the create core hands the start page back and never writes the mirror", () => {
+  it("(4) a crm-shaped url start page is returned as `startPage`; settings.layout.primarySurface is absent", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: {
+        workspaceName: "Start page crm",
+        layoutConfig: {
+          sidebarItems: [],
+          primarySurface: {
+            kind: "url",
+            url: "https://crm.example.com",
+            title: "CRM",
+          },
+        },
+      },
+      userId: USER,
+      packageSlug: "start-page-crm",
+      createdBy: "provisioning",
+    });
+    expect(r.startPage).toEqual({
+      kind: "url",
+      url: "https://crm.example.com",
+      title: "CRM",
+    });
+    const s = await settingsOf(r.workspaceId);
+    expect(
+      (s.layout as Record<string, unknown> | undefined)?.primarySurface
+    ).toBeUndefined();
+    expect(
+      Object.prototype.hasOwnProperty.call(s.layout ?? {}, "primarySurface")
+    ).toBe(false);
+  });
+
+  it("(5) a definition with no primarySurface returns no startPage", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: { workspaceName: "Start page none" },
+      userId: USER,
+      packageSlug: "start-page-none",
+      createdBy: "provisioning",
+    });
+    expect(r.startPage).toBeUndefined();
   });
 });

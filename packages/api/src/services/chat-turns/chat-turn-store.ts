@@ -6,7 +6,11 @@ import {
   chatTurns,
   db,
   messages,
+  oweMessageEvent,
+  type EmitMessageEventArgs,
+  type OwedMessageEvent,
 } from "@synap/database";
+import type { OweExecutor, OwedEvent } from "@synap/events";
 
 // Re-export for call-site convenience; UUID shaping lives in a sibling module
 // so raw hash construction is not co-located with messages inserts
@@ -58,6 +62,15 @@ export async function createOrGetChatTurn(input: {
  * Reserve an idempotent turn and persist its triggering user message in one
  * transaction. A retry can therefore never attach to a running turn whose
  * timeline message was lost between separate writes.
+ *
+ * `messageFact`: the message's `message.sent` / `message.received` fact,
+ * OWED in the same transaction when (and only when) this call created the
+ * turn and its message (W-b). The caller dispatches `owed` after this
+ * returns (`dispatchMessageEvent`).
+ *
+ * `alsoOwe`: the caller's fan-out facts of that message landing
+ * (`channel_message.created`), owed in the same transaction under the same
+ * rule; the caller delivers `owedFacts` after commit (`dispatchOwed`).
  */
 export async function createOrGetChatTurnWithUserMessage(input: {
   turn: {
@@ -68,7 +81,14 @@ export async function createOrGetChatTurnWithUserMessage(input: {
     assistantMessageId: string;
   };
   userMessage: typeof messages.$inferInsert;
-}): Promise<{ turn: DurableChatTurn; created: boolean }> {
+  messageFact?: EmitMessageEventArgs;
+  alsoOwe?: (tx: OweExecutor) => Promise<OwedEvent[]>;
+}): Promise<{
+  turn: DurableChatTurn;
+  created: boolean;
+  owed?: OwedMessageEvent | null;
+  owedFacts?: OwedEvent[];
+}> {
   return db.transaction(async (tx) => {
     const [created] = await tx
       .insert(chatTurns)
@@ -80,7 +100,11 @@ export async function createOrGetChatTurnWithUserMessage(input: {
 
     if (created) {
       await tx.insert(messages).values(input.userMessage);
-      return { turn: created, created: true };
+      const owed = input.messageFact
+        ? await oweMessageEvent(tx, input.messageFact)
+        : null;
+      const owedFacts = input.alsoOwe ? await input.alsoOwe(tx) : [];
+      return { turn: created, created: true, owed, owedFacts };
     }
 
     const [existing] = await tx
@@ -200,7 +224,10 @@ export async function finishChatTurn(input: {
 
 /**
  * CAS-claim a previously-failed turn back to running so the same requestId can
- * re-invoke the model. Clears error + completedAt.
+ * re-invoke the model. Clears error + completedAt, and starts its clock again
+ * (`startedAt`): the chat-turn reaper fails a running turn by its START, so a
+ * reopened turn keyed on its first start would be reaped mid-run (finding
+ * 6a5973e9, the 30-minute bound).
  *
  * Returns true only if THIS caller won the claim (row was still `failed`).
  * Concurrent retries that lose must treat the turn as in_progress — not re-run IS.
@@ -214,6 +241,7 @@ export async function reopenChatTurn(turnId: string): Promise<boolean> {
       status: ChatTurnStatus.RUNNING,
       error: null,
       completedAt: null,
+      startedAt: new Date(),
       updatedAt: new Date(),
     })
     .where(

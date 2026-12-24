@@ -16,6 +16,17 @@ export const en = {
   "approve.partialHint":
     "{n, plural, one {# part wasn’t applied.} other {# parts weren’t applied.}}",
   "approve.already": "Already approved: nothing changed",
+  // A capture that filed part of itself: what landed and what needs the
+  // person, never "nothing changed" (founder, 3 Dec 2026).
+  "approve.partialApply": "{filed} of {total} filed",
+  "approve.needsYou":
+    "{n, plural, one {# needs you} other {# need you}}: open the request to fix it.",
+  "approve.needsYouFix":
+    "{n, plural, one {# needs you} other {# need you}}: {fix}",
+  "fix.shareKind": "make {kind} usable in {space}",
+  "fix.fileElsewhere": "file it in {space} instead",
+  "fix.createKind": "create the kind {kind}",
+  "fix.connect": "connect {service}",
   "approve.failed": "Couldn’t approve this request",
   // A proposal is rejected: the verb its decision bar said.
   "reject.applied": "Request rejected",
@@ -50,6 +61,8 @@ export const en = {
   "batchApprove.none": "Nothing approved",
   "batchApprove.failedHint":
     "{n, plural, one {# couldn’t be approved: the reason is listed on the page.} other {# couldn’t be approved: the reasons are listed on the page.}}",
+  "batchApprove.needsInputHint":
+    "{n, plural, one {# needs your input: it is listed on the page.} other {# need your input: they are listed on the page.}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -59,6 +72,15 @@ export const fr: Catalog<typeof en> = {
   "approve.partialHint":
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",
   "approve.already": "Déjà approuvée : rien n’a changé",
+  "approve.partialApply": "{filed} sur {total} classés",
+  "approve.needsYou":
+    "{n, plural, one {# attend votre action} other {# attendent votre action}} : ouvrez la demande pour corriger.",
+  "approve.needsYouFix":
+    "{n, plural, one {# attend votre action} other {# attendent votre action}} : {fix}",
+  "fix.shareKind": "rendre {kind} utilisable dans {space}",
+  "fix.fileElsewhere": "le classer plutôt dans {space}",
+  "fix.createKind": "créer le type {kind}",
+  "fix.connect": "connecter {service}",
   "approve.failed": "Impossible d’approuver cette demande",
   "reject.applied": "Demande rejetée",
   "reject.failed": "Impossible de rejeter cette demande",
@@ -93,6 +115,8 @@ export const fr: Catalog<typeof en> = {
   "batchApprove.none": "Aucune demande approuvée",
   "batchApprove.failedHint":
     "{n, plural, one {# n’a pas pu être approuvée : la raison est indiquée sur la page.} other {# n’ont pas pu être approuvées : les raisons sont indiquées sur la page.}}",
+  "batchApprove.needsInputHint":
+    "{n, plural, one {# attend votre réponse : elle est indiquée sur la page.} other {# attendent votre réponse : elles sont indiquées sur la page.}}",
 };
 
 /** The receipt's translator, in the ambient catalog locale. */

@@ -9,15 +9,25 @@ import {
   type WorkReleasePart,
 } from "@synap-core/types/work-release";
 import {
+  AI_MARKET_VERBS,
   AI_READ_PROPOSE_ROLE_ID,
   aiDefaultCapabilities,
   GRANT_PRESETS,
 } from "@synap-core/types/grants";
+import { toolDefinition } from "../routers/mcp/define-tool.js";
 import {
   GRANT_DOOR_UNSUPPORTED,
   hubRouteClass,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   GRANT_WRITE_DOOR_UNSUPPORTED,
+  discoverGrantReach,
+  FENCED_RAW_VERBS,
+  fenceRefusalCode,
+  fencedRawVerbPermission,
+  FRAME_READ_FULL,
+  frameReadsWhole,
+  frameRoomAdmission,
+  grantReadsInSpace,
   isFencedGrant,
   isUnboundedFullAccess,
   mcpToolAllowed,
@@ -25,7 +35,10 @@ import {
   ownerWideDoorAllowed,
   packagePreflightReadable,
   restDoorAllowed,
+  restDoorRefusal,
   runDetailReadable,
+  skillReadableByGrant,
+  statusOfReach,
   sessionPacketReadable,
   TRPC_KEY_MUTATION_DOORS,
   trpcProcedureAllowed,
@@ -33,6 +46,7 @@ import {
   timelineReach,
   workGraphReach,
   workReleaseReach,
+  WORKER_VIEW_SUBJECTS,
 } from "./grant-door-fence.js";
 
 describe("isFencedGrant", () => {
@@ -77,6 +91,12 @@ const AI = key({
     .grant.permissions,
 });
 const DOC_ONLY = key({ permissions: ["document.read"] });
+/** The AI preset without the marketplace verbs (F2): it reaches no run. */
+const AI_WITHOUT_MARKET = key({
+  permissions: GRANT_PRESETS.find(
+    (r) => r.id === AI_READ_PROPOSE_ROLE_ID
+  )!.grant.permissions.filter((p) => !AI_MARKET_VERBS.includes(p)),
+});
 /** A uuid: every id a declared door names is one. */
 const U = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
 
@@ -167,6 +187,132 @@ describe("GET /runs/:id (one run): admitted to a key that reads playbooks, narro
     expect(
       runDetailReadable(key({ permissions: ["*"], workspaceIds: ["w1"] }))
     ).toBe(false);
+  });
+});
+
+describe("GET /workers: admitted to a key that reads playbooks, a worker shown where it reads runs and approvals", () => {
+  it("an app pinned to its space with playbook.read is admitted; without it, refused", () => {
+    expect(
+      restDoorAllowed(
+        "GET",
+        "/workers",
+        key({ permissions: ["playbook.read"], workspaceIds: ["w1"] })
+      )
+    ).toBe(true);
+    expect(
+      restDoorAllowed(
+        "GET",
+        "/workers",
+        key({ permissions: ["automation.read", "proposal.read"] })
+      )
+    ).toBe(false);
+    expect(restDoorAllowed("GET", "/workers", key({ permissions: [] }))).toBe(
+      false
+    );
+  });
+  it("grantReadsInSpace: every subject, in that space, never through a project or object pin", () => {
+    const both = ["automation.read", "proposal.read"];
+    const g = (scope: Record<string, unknown>) =>
+      grantReadsInSpace(key(scope), WORKER_VIEW_SUBJECTS, "w1");
+    expect(g({ permissions: both, workspaceIds: ["w1"] })).toBe(true);
+    expect(g({ permissions: both })).toBe(true); // unpinned
+    expect(g({ permissions: ["*"] })).toBe(true);
+    expect(g({ permissions: both, workspaceIds: ["w2"] })).toBe(false);
+    expect(g({ permissions: ["automation.read"], workspaceIds: ["w1"] })).toBe(
+      false
+    );
+    expect(
+      g({ permissions: both, workspaceIds: ["w1"], projectIds: ["p1"] })
+    ).toBe(false);
+    expect(g({ permissions: both, entityIds: ["e1"] })).toBe(false);
+    expect(g({ permissions: [] })).toBe(false);
+    // A row in no space: only an unpinned scope reads it.
+    expect(
+      grantReadsInSpace(
+        key({ permissions: both, workspaceIds: ["w1"] }),
+        WORKER_VIEW_SUBJECTS,
+        null
+      )
+    ).toBe(false);
+    // Two scopes, one subject each, both in the space: read (as the seams).
+    expect(
+      grantReadsInSpace(
+        key(
+          { permissions: ["automation.read"], workspaceIds: ["w1"] },
+          { permissions: ["proposal.read"], workspaceIds: ["w1"] }
+        ),
+        WORKER_VIEW_SUBJECTS,
+        "w1"
+      )
+    ).toBe(true);
+  });
+});
+
+describe("GET /agent-skills/executable: an AI turn reads the skills its skill.read reaches (decision 88c51839 #1)", () => {
+  const LIST = "/agent-skills/executable";
+  const ONE = `/agent-skills/executable/${U}`;
+  it("admits a key holding skill.read, pinned or not: the hub door narrows the rows", () => {
+    for (const grant of [
+      key({ permissions: ["skill.read"] }),
+      key({ permissions: ["skill.read"], workspaceIds: ["w1"] }),
+      // The Synap AI ceiling is held as an app (`clientId: synap-ai`).
+      { scopes: [{ permissions: ["skill.read"] }], clientId: "synap-ai" },
+    ] as never[]) {
+      expect(restDoorAllowed("GET", LIST, grant)).toBe(true);
+      expect(restDoorAllowed("GET", ONE, grant)).toBe(true);
+    }
+  });
+  it("refuses a key without skill.read, naming it; a deny-all key too", () => {
+    for (const path of [LIST, ONE]) {
+      expect(restDoorAllowed("GET", path, DOC_ONLY)).toBe(false);
+      expect(restDoorAllowed("GET", path, key({ permissions: [] }))).toBe(
+        false
+      );
+      expect(restDoorRefusal("GET", path, DOC_ONLY).missing).toEqual([
+        "skill.read",
+      ]);
+    }
+  });
+  it("only a uuid: a static sibling is not admitted by the :id declaration", () => {
+    expect(
+      restDoorAllowed(
+        "GET",
+        "/agent-skills/executable/abc",
+        key({ permissions: ["skill.read"] })
+      )
+    ).toBe(false);
+  });
+  it("skillReadableByGrant: a row in the scope's space, or any row for an unpinned scope", () => {
+    const inW1 = key({ permissions: ["skill.read"], workspaceIds: ["w1"] });
+    expect(skillReadableByGrant(null, "w2")).toBe(true); // a person
+    expect(skillReadableByGrant(key({ permissions: ["*"] }), null)).toBe(true);
+    expect(
+      skillReadableByGrant(key({ permissions: ["skill.read"] }), "w2")
+    ).toBe(true);
+    expect(
+      skillReadableByGrant(key({ permissions: ["skill.read"] }), null)
+    ).toBe(true);
+    expect(skillReadableByGrant(inW1, "w1")).toBe(true);
+    expect(skillReadableByGrant(inW1, "w2")).toBe(false);
+    // A pod-wide or personal skill is in no space: a space pin never reads it.
+    expect(skillReadableByGrant(inW1, null)).toBe(false);
+    // skill.read must be held IN that place, not anywhere.
+    expect(
+      skillReadableByGrant(
+        key(
+          { permissions: ["skill.read"], workspaceIds: ["w1"] },
+          { permissions: ["entity.*.read"], workspaceIds: ["w2"] }
+        ),
+        "w2"
+      )
+    ).toBe(false);
+    expect(
+      skillReadableByGrant(
+        key({ permissions: ["skill.read"], projectIds: ["p1"] }),
+        "w1"
+      )
+    ).toBe(false);
+    expect(skillReadableByGrant(DOC_ONLY, null)).toBe(false);
   });
 });
 
@@ -286,7 +432,7 @@ describe("one proposal by id: Hub GET /proposals/:id is the MCP door's rule (fin
   it("REST and MCP answer the same for every key: one rule, not two", () => {
     for (const g of [AGENT, PINNED, PROPOSALS_ONLY, DOC_ONLY, DENY_ALL, AI])
       expect(restDoorAllowed("GET", P, g)).toBe(
-        mcpToolAllowed("synap_get_proposal", true, g)
+        mcpToolAllowed(toolDefinition("synap_get_proposal")?.access, g)
       );
   });
 
@@ -444,14 +590,26 @@ describe("self-introspection doors", () => {
 
 describe("mcpToolAllowed", () => {
   it("read tools only when seamed; classified write tools always", () => {
-    expect(mcpToolAllowed("synap_get_entities", true, DOC_ONLY)).toBe(true);
-    expect(mcpToolAllowed("synap_ask", true, DOC_ONLY)).toBe(false);
-    expect(mcpToolAllowed("synap_create_entity", false, DOC_ONLY)).toBe(true);
-    expect(mcpToolAllowed("synap_not_classified", true, AI)).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_entities")?.access, DOC_ONLY)
+    ).toBe(true);
+    expect(mcpToolAllowed(toolDefinition("synap_ask")?.access, DOC_ONLY)).toBe(
+      false
+    );
+    expect(
+      mcpToolAllowed(toolDefinition("synap_create_entity")?.access, DOC_ONLY)
+    ).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_not_classified")?.access, AI)
+    ).toBe(false);
   });
   it("an unclassified non-read tool is refused (closed by default, R1)", () => {
-    expect(mcpToolAllowed("synap_not_classified", false, AI)).toBe(false);
-    expect(mcpToolAllowed("synap_not_classified", undefined, AI)).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_not_classified")?.access, AI)
+    ).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_not_classified")?.access, AI)
+    ).toBe(false);
   });
   it("a write tool that returns rows passes its read door", () => {
     const PINNED_AI = key({
@@ -462,17 +620,27 @@ describe("mcpToolAllowed", () => {
     // The same rule as its REST twin GET /focus-sessions/:id/answers/wait.
     const S = "11111111-1111-4111-8111-111111111111";
     for (const grant of [AI, PINNED_AI, DOC_ONLY]) {
-      expect(mcpToolAllowed("synap_wait_for_answer", false, grant)).toBe(
+      expect(
+        mcpToolAllowed(toolDefinition("synap_wait_for_answer")?.access, grant)
+      ).toBe(
         restDoorAllowed("GET", `/focus-sessions/${S}/answers/wait`, grant)
       );
     }
-    expect(mcpToolAllowed("synap_wait_for_answer", false, AI)).toBe(true);
-    expect(mcpToolAllowed("synap_wait_for_answer", false, PINNED_AI)).toBe(
-      false
-    );
-    expect(mcpToolAllowed("synap_get_channel", false, AI)).toBe(true);
-    expect(mcpToolAllowed("synap_get_channel", false, PINNED_AI)).toBe(false);
-    expect(mcpToolAllowed("synap_get_channel", false, DOC_ONLY)).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_wait_for_answer")?.access, AI)
+    ).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_wait_for_answer")?.access, PINNED_AI)
+    ).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_channel")?.access, AI)
+    ).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_channel")?.access, PINNED_AI)
+    ).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_channel")?.access, DOC_ONLY)
+    ).toBe(false);
   });
   it.each([
     "synap_ask",
@@ -481,11 +649,13 @@ describe("mcpToolAllowed", () => {
     "synap_get_entity",
     "synap_list_sessions",
   ])("the AI preset may call %s", (tool) => {
-    expect(mcpToolAllowed(tool, true, AI)).toBe(true);
+    expect(mcpToolAllowed(toolDefinition(tool)?.access, AI)).toBe(true);
   });
   it("an aggregate door needs EVERY subject it reads, unnarrowed", () => {
     // document.read alone does not read the entities ask returns.
-    expect(mcpToolAllowed("synap_ask", true, DOC_ONLY)).toBe(false);
+    expect(mcpToolAllowed(toolDefinition("synap_ask")?.access, DOC_ONLY)).toBe(
+      false
+    );
     // Every subject, but only one kind of entity: ask cannot narrow to it.
     const oneKind = key({
       permissions: [
@@ -497,40 +667,62 @@ describe("mcpToolAllowed", () => {
         "project.read",
       ],
     });
-    expect(mcpToolAllowed("synap_ask", true, oneKind)).toBe(false);
+    expect(mcpToolAllowed(toolDefinition("synap_ask")?.access, oneKind)).toBe(
+      false
+    );
     // Every subject, but narrowed to one workspace: refused.
     const ai = GRANT_PRESETS.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!
       .grant.permissions;
     expect(
       mcpToolAllowed(
-        "synap_ask",
-        true,
+        toolDefinition("synap_ask")?.access,
         key({ permissions: ai, workspaceIds: ["w1"] })
       )
     ).toBe(false);
     // The same scope beside an unnarrowed one passes (any ONE scope suffices).
     expect(
       mcpToolAllowed(
-        "synap_ask",
-        true,
+        toolDefinition("synap_ask")?.access,
         key({ permissions: ai, workspaceIds: ["w1"] }, { permissions: ai })
       )
     ).toBe(true);
-    expect(mcpToolAllowed("synap_diagnose", true, AI)).toBe(false);
+    // The diagnose door is NARROWED (the service narrows itself): admitted for
+    // a key that reads entities, refused for one that does not.
+    expect(mcpToolAllowed(toolDefinition("synap_diagnose")?.access, AI)).toBe(
+      true
+    );
+    expect(
+      mcpToolAllowed(toolDefinition("synap_diagnose")?.access, DOC_ONLY)
+    ).toBe(false);
   });
   it("a deny-all key passes no declared door, even one that reads no subject", () => {
     const denyAll = key({ permissions: [] });
-    expect(mcpToolAllowed("synap_load_skill", true, denyAll)).toBe(false);
-    expect(mcpToolAllowed("synap_ask", true, denyAll)).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_load_skill")?.access, denyAll)
+    ).toBe(false);
+    expect(mcpToolAllowed(toolDefinition("synap_ask")?.access, denyAll)).toBe(
+      false
+    );
     expect(restDoorAllowed("POST", "/knowledge/ask", denyAll)).toBe(false);
-    expect(mcpToolAllowed("synap_load_skill", true, DOC_ONLY)).toBe(true);
-    expect(mcpToolAllowed("synap_load_skill", true, AI)).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_load_skill")?.access, DOC_ONLY)
+    ).toBe(true);
+    expect(mcpToolAllowed(toolDefinition("synap_load_skill")?.access, AI)).toBe(
+      true
+    );
   });
   it("hub POST reads follow the same declaration", () => {
     expect(restDoorAllowed("POST", "/knowledge/ask", AI)).toBe(true);
     expect(restDoorAllowed("POST", "/knowledge/ask", DOC_ONLY)).toBe(false);
-    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(false);
-    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(false);
+    expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(true);
+    expect(restDoorAllowed("POST", "/diagnose", DOC_ONLY)).toBe(false);
+    // F2 (19 Dec 2026): the AI preset holds the marketplace verbs, which it
+    // asks for by name at /capabilities/execute (the route checks the verb);
+    // without them it still reaches no run.
+    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(true);
+    expect(
+      restDoorAllowed("POST", "/capabilities/execute", AI_WITHOUT_MARKET)
+    ).toBe(false);
   });
 });
 
@@ -555,12 +747,83 @@ describe("the intent actions doors admit a key that runs an intent", () => {
   ])("%s %s", (method, path) => {
     expect(restDoorAllowed(method, path, POSTER)).toBe(true);
     expect(restDoorAllowed(method, path, ANY_RUN)).toBe(true);
-    expect(restDoorAllowed(method, path, AI)).toBe(false);
+    expect(restDoorAllowed(method, path, AI_WITHOUT_MARKET)).toBe(false);
     expect(restDoorAllowed(method, path, DOC_ONLY)).toBe(false);
+  });
+  it("a marketplace verb opens the execute door only (F2), not the intent list", () => {
+    const SEARCHER = key({ permissions: ["market.search"] });
+    expect(restDoorAllowed("POST", "/capabilities/execute", SEARCHER)).toBe(
+      true
+    );
+    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(true);
+    expect(restDoorAllowed("GET", "/capabilities/actions", SEARCHER)).toBe(
+      false
+    );
+    expect(restDoorAllowed("GET", "/capabilities/actions", AI)).toBe(false);
+  });
+  it("health.read opens the execute door only (22 Dec 2026), for pod_health.read_section by name", () => {
+    const HEALTH = key({ permissions: ["health.read"] });
+    expect(restDoorAllowed("POST", "/capabilities/execute", HEALTH)).toBe(true);
+    expect(restDoorAllowed("GET", "/capabilities/actions", HEALTH)).toBe(false);
+    expect(restDoorAllowed("POST", "/diagnose", HEALTH)).toBe(false);
+    expect(fencedRawVerbPermission("pod_health.read_section")).toBe(
+      "health.read"
+    );
+  });
+  it("the verbs a fenced key may name are a short named list, each with its own permission", () => {
+    expect([...FENCED_RAW_VERBS].sort()).toEqual([
+      "market.install",
+      "market.search",
+      "pod_health.read_section",
+    ]);
+    expect(fencedRawVerbPermission("market.search")).toBe("market.search");
+    expect(fencedRawVerbPermission("market.install")).toBe("market.install");
+    // Every other verb (and no inherited key) is not one: intent-only.
+    for (const verb of [
+      "gmail_send",
+      "measure.check",
+      "pod_health",
+      "pod_health.*",
+      "constructor",
+      "toString",
+    ])
+      expect(fencedRawVerbPermission(verb), verb).toBeNull();
   });
   it("a run grant opens no other door", () => {
     expect(restDoorAllowed("GET", "/capabilities", POSTER)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", POSTER)).toBe(false);
+  });
+  it("a refused run names the run it needs, not a read", () => {
+    const r = restDoorRefusal(
+      "POST",
+      "/capabilities/execute",
+      AI_WITHOUT_MARKET
+    );
+    expect(r.missing).toEqual(["capability.run"]);
+    expect(r.error).toContain("does not let it run this");
+    expect(r.error).toContain("'capability.run'");
+    expect(r.error).toContain("Nothing was attempted");
+    expect(r.error).not.toMatch(/read/);
+  });
+  it("a refusal naming what is missing answers GRANT_PERMISSION_MISSING; a dead end keeps its code", () => {
+    const run = restDoorRefusal(
+      "POST",
+      "/capabilities/execute",
+      AI_WITHOUT_MARKET
+    );
+    expect(fenceRefusalCode(run.missing)).toBe("GRANT_PERMISSION_MISSING");
+    const unclassified = restDoorRefusal("GET", "/events", AI);
+    expect(unclassified.missing).toBeUndefined();
+    expect(fenceRefusalCode(unclassified.missing)).toBe(
+      "GRANT_DOOR_UNSUPPORTED"
+    );
+    expect(fenceRefusalCode([])).toBe("GRANT_DOOR_UNSUPPORTED");
+    expect(fenceRefusalCode(null)).toBe("GRANT_DOOR_UNSUPPORTED");
+  });
+  it("a refused read still says read", () => {
+    expect(
+      restDoorRefusal("GET", "/agent-skills/executable", DOC_ONLY).error
+    ).toContain("does not let it read this");
   });
 });
 
@@ -906,26 +1169,32 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
       ok
     );
     expect(
-      mcpToolAllowed("synap_get_work_release", true, app(...permissions))
+      mcpToolAllowed(
+        toolDefinition("synap_get_work_release")?.access,
+        app(...permissions)
+      )
     ).toBe(ok);
   });
 
   it("the read: snapshots of the scope's spaces, sessions when read, holders never", () => {
+    // The merge facts of the PRs its snapshots list (option B, 2 Dec 2026).
     expect(workReleaseReach(app("event.dev.read", "session.read"))).toEqual({
       full: false,
       snapshotSpaces: ["builder"],
-      withheld: ["holders", "pullRequests"],
+      withheld: ["holders"],
+      factsRead: "merge",
     });
-    // A CI-only event read reaches no snapshot (they are `dev`).
+    // A CI-only event read reaches no snapshot (they are `dev`), so no PR it
+    // already sees: no fact either.
     expect(workReleaseReach(app("event.ci.read", "session.read"))).toEqual({
       full: false,
       snapshotSpaces: [],
       withheld: ["snapshots", "holders", "pullRequests"],
+      factsRead: "none",
     });
     expect(workReleaseReach(app("event.dev.read")).withheld).toEqual([
       "sessions",
       "holders",
-      "pullRequests",
     ]);
     // A project or object pin names no event row: no snapshot.
     expect(
@@ -951,7 +1220,57 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
           { permissions: ["session.read"], workspaceIds: ["a"] }
         )
       )
-    ).toEqual({ full: false, snapshotSpaces: "all", withheld: ["holders"] });
+    ).toEqual({
+      full: false,
+      snapshotSpaces: "all",
+      withheld: ["holders"],
+      factsRead: "all",
+    });
+  });
+
+  it("the PR facts of a pinned key: the merge facts of its snapshots' rows, never for a key that may write dev events", () => {
+    // Session reach alone sees no snapshot row: no fact.
+    expect(workReleaseReach(app("session.read", "channel.read"))).toMatchObject(
+      {
+        withheld: ["snapshots", "holders", "pullRequests"],
+        factsRead: "none",
+      }
+    );
+    // A key that may record a dev event could post a snapshot naming any PR:
+    // withheld, whatever family or pin spells the create.
+    for (const create of [
+      app("event.dev.read", "event.dev.create"),
+      app("event.dev.read", "event.create"),
+      app("event.dev.read", "event"),
+      key({ permissions: ["*"], workspaceIds: ["builder"] }),
+      key(
+        { permissions: ["event.dev.read"], workspaceIds: ["builder"] },
+        { permissions: ["event.dev.create"], workspaceIds: ["elsewhere"] }
+      ),
+      key(
+        { permissions: ["event.dev.read"], workspaceIds: ["builder"] },
+        { permissions: ["event.create"], projectIds: ["p1"] }
+      ),
+    ]) {
+      const reach = workReleaseReach(create);
+      expect(reach.snapshotSpaces).toEqual(["builder"]);
+      expect(reach.withheld).toContain("pullRequests");
+      expect(reach.factsRead).toBe("none");
+    }
+    // A create of another family proves nothing about dev snapshots.
+    expect(
+      workReleaseReach(app("event.dev.read", "event.ci.create"))
+    ).toMatchObject({
+      withheld: ["sessions", "holders"],
+      factsRead: "merge",
+    });
+    // Holders are never shared with a narrowed key, whatever it reads.
+    for (const g of [
+      app("event.dev.read", "session.read"),
+      key({ permissions: ["event.dev.read", "session.read"] }),
+    ]) {
+      expect(workReleaseReach(g).withheld).toContain("holders");
+    }
   });
 
   it("default-closed: every part of the read a pinned key does not reach is withheld", () => {
@@ -967,11 +1286,16 @@ describe("the release door (finding 4d14ce47): an app reads Ship, narrowed", () 
     const open = parts.filter(
       (p) => !reached.withheld.includes(p as WorkReleasePart)
     );
-    expect(open.sort()).toEqual(["sessions", "snapshots"]);
+    expect(open.sort()).toEqual(["pullRequests", "sessions", "snapshots"]);
   });
 
   it("CONTROL: a person, a full key, or one reading every subject unbounded keeps the whole read", () => {
-    const whole = { full: true, snapshotSpaces: "all", withheld: [] };
+    const whole = {
+      full: true,
+      snapshotSpaces: "all",
+      withheld: [],
+      factsRead: "all",
+    };
     expect(workReleaseReach(null)).toEqual(whole);
     expect(workReleaseReach(key({ permissions: ["*"] }))).toEqual(whole);
     expect(
@@ -1124,7 +1448,6 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
       "/capabilities/catalog",
       ["tool.read", "skill.read", "link.read", "automation.read"],
     ],
-    ["/discover", ["entity.read", "relation_def.read"]],
     ["/memory", ["entity.read", "preference.read"]],
     ["/widget-definitions", ["widget.read"]],
   ];
@@ -1158,6 +1481,40 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
           key({ permissions: subjects, workspaceIds: ["w1"] })
         )
       ).toBe(false);
+      expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
+    }
+  );
+  // THE SCHEMA DOOR (founder decision D3): NARROWED like /flow. A pinned
+  // key holding `entity.<kind>.read` is admitted (the route narrows it to
+  // the space it names: discover-schema.pglite.test.ts); a key reading no
+  // kind, or deny-all, is refused here. The computer's key (every kind,
+  // unpinned) still passes and still gets the whole answer.
+  it.each(["/discover", "/discover/"])(
+    "GET %s: a pinned key reading a kind is admitted; one reading none is refused",
+    (path) => {
+      expect(restDoorAllowed("GET", path, COMPUTER)).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["entity.note.read"], workspaceIds: ["w1"] })
+        )
+      ).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["entity.read", "relation_def.read"] })
+        )
+      ).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["session.read"], workspaceIds: ["w1"] })
+        )
+      ).toBe(false);
+      expect(restDoorAllowed("GET", path, DOC_ONLY)).toBe(false);
       expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
     }
   );
@@ -1220,20 +1577,33 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
     (path) => {
       for (const k of [COMPUTER, PINNED, DENY_ALL, DOC_ONLY])
         expect(restDoorAllowed("GET", path, k), String(k)).toBe(
-          mcpToolAllowed("synap_load_skill", true, k)
+          mcpToolAllowed(toolDefinition("synap_load_skill")?.access, k)
         );
       expect(restDoorAllowed("GET", path, PINNED)).toBe(true);
       expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
     }
   );
-  it("the skill doors open no code skill and no deeper path", () => {
+  it("the skill doors open no deeper path; code skills only on skill.read (EXECUTABLE_SKILLS)", () => {
     for (const path of [
-      "/agent-skills/executable",
-      `/agent-skills/executable/${U}`,
       "/agent-skills/by-slug/rules/start-here",
       "/agent-skills/not-a-uuid",
     ])
       expect(restDoorAllowed("GET", path, COMPUTER), path).toBe(false);
+    // LOAD_SKILL (any live key) never opens the code skills: the same key
+    // without skill.read is refused them (decision 88c51839 #1).
+    const withoutSkill = aiDefaultCapabilities().filter(
+      (p) => !p.startsWith("skill.")
+    );
+    // Non-vacuity: the AI preset does hold a skill permission to take away.
+    expect(withoutSkill.length).toBeLessThan(aiDefaultCapabilities().length);
+    const noSkillRead = key({ permissions: withoutSkill });
+    for (const path of [
+      "/agent-skills/executable",
+      `/agent-skills/executable/${U}`,
+    ]) {
+      expect(restDoorAllowed("GET", path, COMPUTER), path).toBe(true);
+      expect(restDoorAllowed("GET", path, noSkillRead), path).toBe(false);
+    }
   });
   it("GET /import/units-job/:id: polled by a key that can start an import", () => {
     const path = `/import/units-job/${U}`;
@@ -1287,15 +1657,12 @@ describe("Raycast's REST twins of MCP read tools: one rule per reader", () => {
     expect(restDoorAllowed("GET", `${path}/`, COMPUTER)).toBe(true);
   });
 
-  it.each(TWINS)(
-    "GET %s answers every key as MCP %s does",
-    (path, tool, readOnly) => {
-      for (const g of [COMPUTER, PINNED, DENY_ALL, DOC_ONLY, AI])
-        expect(restDoorAllowed("GET", path, g)).toBe(
-          mcpToolAllowed(tool, readOnly, g)
-        );
-    }
-  );
+  it.each(TWINS)("GET %s answers every key as MCP %s does", (path, tool) => {
+    for (const g of [COMPUTER, PINNED, DENY_ALL, DOC_ONLY, AI])
+      expect(restDoorAllowed("GET", path, g)).toBe(
+        mcpToolAllowed(toolDefinition(tool)?.access, g)
+      );
+  });
 
   it.each(TWINS)(
     "GET %s stays refused to a pinned, deny-all or partial key",
@@ -1356,6 +1723,11 @@ describe("a computer's waker poll: GET /computers/me/wakes", () => {
     expect(restDoorAllowed("GET", "/computers/me/wakes", COMPUTER)).toBe(true);
     expect(restDoorAllowed("GET", "/computers/me/wakes/", COMPUTER)).toBe(true);
     expect(hubRouteClass("GET", "/computers/me/wakes")).toBe("read");
+    // Its long-poll: the same caller, the same list.
+    expect(restDoorAllowed("GET", "/computers/me/wakes/wait", COMPUTER)).toBe(
+      true
+    );
+    expect(hubRouteClass("GET", "/computers/me/wakes/wait")).toBe("read");
   });
   it("opens the poll only, never a sibling", () => {
     expect(restDoorAllowed("GET", "/computers/me", COMPUTER)).toBe(false);
@@ -1386,9 +1758,12 @@ describe("the needs-you door: an app reads what needs the person, narrowed", () 
   );
 
   it("MCP synap_needs_you keeps its rule: every subject, unbounded", () => {
-    expect(mcpToolAllowed("synap_needs_you", true, app("session.read"))).toBe(
-      false
-    );
+    expect(
+      mcpToolAllowed(
+        toolDefinition("synap_needs_you")?.access,
+        app("session.read")
+      )
+    ).toBe(false);
     const all = key({
       permissions: [
         "session.read",
@@ -1397,8 +1772,31 @@ describe("the needs-you door: an app reads what needs the person, narrowed", () 
         "entity.read",
       ],
     });
-    expect(mcpToolAllowed("synap_needs_you", true, all)).toBe(true);
+    expect(mcpToolAllowed(toolDefinition("synap_needs_you")?.access, all)).toBe(
+      true
+    );
     expect(restDoorAllowed("GET", "/needs-you", all)).toBe(true);
+  });
+
+  it("the paging params (fold, offset, detail) widen nothing: the fence reads the tool and the route, not their arguments", () => {
+    // Paging reads through the SAME `signals.needsYou`, so the halves a
+    // narrowed key does not read stay withheld on every page (pinned by
+    // `intent-surfaces.needs-you.app-grant.pglite.test.ts`).
+    const narrowed = app("session.read");
+    expect(
+      mcpToolAllowed(toolDefinition("synap_needs_you")?.access, narrowed)
+    ).toBe(false);
+    const all = key({
+      permissions: [
+        "session.read",
+        "proposal.read",
+        "channel.read",
+        "entity.read",
+      ],
+    });
+    expect(mcpToolAllowed(toolDefinition("synap_needs_you")?.access, all)).toBe(
+      true
+    );
   });
 
   it("the whole read: a person, a full key, a key reading every subject unbounded — never a pinned one", () => {
@@ -1449,8 +1847,12 @@ describe("the work graph and timeline doors: an app reads them under its grant (
 
   it("MCP keeps the whole rule: a session-only key is refused there", () => {
     const narrow = podWide("session.read");
-    expect(mcpToolAllowed("synap_get_work_graph", true, narrow)).toBe(false);
-    expect(mcpToolAllowed("synap_get_timeline", true, narrow)).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_work_graph")?.access, narrow)
+    ).toBe(false);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_get_timeline")?.access, narrow)
+    ).toBe(false);
   });
 
   it("whole for a person, a full key, a key reading every subject unbounded", () => {
@@ -1567,13 +1969,19 @@ describe("a PROJECT pin is narrowed like a space pin (app-permission plan W1)", 
 
   it("an aggregate READS door refuses a project pin as it refuses a space pin", () => {
     for (const tool of ["synap_list_sessions", "synap_list_proposals"]) {
-      expect(mcpToolAllowed(tool, true, IN_SPACE)).toBe(false);
-      expect(mcpToolAllowed(tool, true, IN_PROJECT)).toBe(false);
+      expect(mcpToolAllowed(toolDefinition(tool)?.access, IN_SPACE)).toBe(
+        false
+      );
+      expect(mcpToolAllowed(toolDefinition(tool)?.access, IN_PROJECT)).toBe(
+        false
+      );
     }
     // The seamed MCP lists pass both.
     for (const tool of ["synap_list_tracks", "synap_list_views"]) {
-      expect(mcpToolAllowed(tool, true, IN_SPACE)).toBe(true);
-      expect(mcpToolAllowed(tool, true, IN_PROJECT)).toBe(true);
+      expect(mcpToolAllowed(toolDefinition(tool)?.access, IN_SPACE)).toBe(true);
+      expect(mcpToolAllowed(toolDefinition(tool)?.access, IN_PROJECT)).toBe(
+        true
+      );
     }
   });
 
@@ -1600,5 +2008,231 @@ describe("GET /renderers/host-modules: the renderer kit, full keys only", () => 
       expect(restDoorAllowed("GET", "/renderers/host-modules/", g)).toBe(false);
     }
     expect(hubRouteClass("GET", "/renderers/host-modules")).toBe("read");
+  });
+});
+
+describe("GET /status-of: the per-subject status door for a pinned key", () => {
+  const PINNED = key({
+    permissions: ["entity.read", "session.read"],
+    workspaceIds: ["w1"],
+  });
+  const FULL = key({ permissions: ["*"] });
+  const UNPINNED = key({ permissions: aiDefaultCapabilities() });
+  const NO_ENTITY = key({
+    permissions: ["session.read"],
+    workspaceIds: ["w1"],
+  });
+
+  it("admits a space-pinned key holding entity.read, and not one without it", () => {
+    expect(restDoorAllowed("GET", "/status-of", PINNED)).toBe(true);
+    expect(restDoorAllowed("GET", "/status-of/", PINNED)).toBe(true);
+    expect(restDoorAllowed("GET", "/status-of", NO_ENTITY)).toBe(false);
+    expect(restDoorAllowed("GET", "/status-of", key({ permissions: [] }))).toBe(
+      false
+    );
+  });
+
+  it("GET /orient (statusOf rides it) stays refused to the pinned key", () => {
+    expect(restDoorAllowed("GET", "/orient", PINNED)).toBe(false);
+  });
+
+  it("a full-access and an unpinned key keep their doors", () => {
+    expect(restDoorAllowed("GET", "/status-of", FULL)).toBe(true);
+    expect(restDoorAllowed("GET", "/status-of", UNPINNED)).toBe(true);
+    expect(restDoorAllowed("GET", "/orient", UNPINNED)).toBe(true);
+  });
+
+  it("only a person, a full key or one reading every subject unbounded is answered whole", () => {
+    expect(statusOfReach(null).whole).toBe(true);
+    expect(statusOfReach(FULL as never).whole).toBe(true);
+    expect(statusOfReach(PINNED as never).whole).toBe(false);
+    expect(
+      statusOfReach(
+        key({
+          permissions: [
+            "entity.read",
+            "session.read",
+            "track.read",
+            "proposal.read",
+            "channel.read",
+            "link.read",
+            "event.read",
+            "playbook.read",
+            "project.read",
+          ],
+        }) as never
+      ).whole
+    ).toBe(true);
+  });
+});
+
+describe("discoverGrantReach — what a fenced key reads of the schema in one space (D3)", () => {
+  const app = (...scopes: Array<Record<string, unknown>>) =>
+    ({ scopes, clientId: "an-app" }) as never;
+  it("a scope pinned to the space: its kinds there, roles and relations only when granted", () => {
+    const r = discoverGrantReach(
+      app({
+        permissions: ["entity.note.read", "entity.quote.read", "relation.read"],
+        workspaceIds: ["w1"],
+      }),
+      "w1"
+    );
+    expect(r.reachesSpace).toBe(true);
+    expect([...(r.kinds as Set<string>)].sort()).toEqual(["note", "quote"]);
+    expect(r.roles).toBe(false);
+    expect(r.relations).toBe(true);
+  });
+  it("another space: nothing reaches it", () => {
+    const r = discoverGrantReach(
+      app({ permissions: ["entity.note.read"], workspaceIds: ["w1"] }),
+      "w2"
+    );
+    expect(r.reachesSpace).toBe(false);
+    expect([...(r.kinds as Set<string>)]).toEqual([]);
+    expect(r.relations).toBe(false);
+  });
+  it("S3: an app's pod-wide read never reaches a space by itself: only beside a spaces scope there, and at the base lens", () => {
+    const g = app(
+      { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+      { permissions: ["entity.person.read"], workspaceIds: null }
+    );
+    const w2 = discoverGrantReach(g, "w2");
+    expect(w2.reachesSpace).toBe(false);
+    expect([...(w2.kinds as Set<string>)]).toEqual([]);
+    const w1 = discoverGrantReach(g, "w1");
+    expect(w1.reachesSpace).toBe(true);
+    expect([...(w1.kinds as Set<string>)].sort()).toEqual(["note", "person"]);
+    const base = discoverGrantReach(g, null);
+    expect(base.reachesSpace).toBe(true);
+    expect([...(base.kinds as Set<string>)]).toEqual(["person"]);
+    // A pod-wide read alone: the base lens, never a space.
+    const podOnly = app({
+      permissions: ["entity.person.read"],
+      workspaceIds: null,
+    });
+    expect(discoverGrantReach(podOnly, "w1").reachesSpace).toBe(false);
+    expect(discoverGrantReach(podOnly, null).reachesSpace).toBe(true);
+  });
+  it("a spaces scope never counts at the base lens; an unbounded key's scope counts everywhere", () => {
+    expect(
+      discoverGrantReach(
+        app({ permissions: ["entity.note.read"], workspaceIds: ["w1"] }),
+        null
+      ).reachesSpace
+    ).toBe(false);
+    const unbounded = key({ permissions: ["entity.note.read"] });
+    expect(discoverGrantReach(unbounded, "w9").reachesSpace).toBe(true);
+    expect(discoverGrantReach(unbounded, null).reachesSpace).toBe(true);
+  });
+  it("a kind readable in one space only is not read in the other", () => {
+    const g = app(
+      { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+      { permissions: ["entity.quote.read"], workspaceIds: ["w2"] }
+    );
+    expect([...(discoverGrantReach(g, "w1").kinds as Set<string>)]).toEqual([
+      "note",
+    ]);
+    expect([...(discoverGrantReach(g, "w2").kinds as Set<string>)]).toEqual([
+      "quote",
+    ]);
+  });
+  it("entity.read reads every kind; facet.read the roles; relation_def.read the vocabulary", () => {
+    const r = discoverGrantReach(
+      app({
+        permissions: ["entity.read", "facet.read", "relation_def.read"],
+        workspaceIds: ["w1"],
+      }),
+      "w1"
+    );
+    expect(r.kinds).toBe("all");
+    expect(r.roles).toBe(true);
+    expect(r.relations).toBe(true);
+  });
+  it("fails closed: a project or object pin, a deny-all scope, an empty space list reach no space", () => {
+    for (const scope of [
+      { permissions: ["entity.read"], projectIds: ["p1"] },
+      { permissions: ["entity.read"], entityIds: ["e1"] },
+      { permissions: [], workspaceIds: ["w1"] },
+      { permissions: ["entity.read"], workspaceIds: [] },
+    ]) {
+      const r = discoverGrantReach(app(scope), "w1");
+      expect(r.reachesSpace, JSON.stringify(scope)).toBe(false);
+      expect(r.kinds, JSON.stringify(scope)).not.toBe("all");
+    }
+  });
+});
+
+describe("POST /frame/read: a room on channel.read (finding aaacfde6)", () => {
+  const SPACE = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+  const pinnedWith = (...permissions: string[]) =>
+    key({ permissions, workspaceIds: [SPACE] });
+  const allTen = key({
+    permissions: FRAME_READ_FULL.map((s) => `${s}.read`),
+  });
+
+  it("a key pinned to a space that holds channel.read is admitted; without it, refused", () => {
+    expect(
+      restDoorAllowed("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(
+      restDoorAllowed(
+        "POST",
+        "/frame/read",
+        pinnedWith("channel.read", "proposal.read", "session.read")
+      )
+    ).toBe(true);
+    expect(
+      restDoorAllowed("POST", "/frame/read", pinnedWith("proposal.read"))
+    ).toBe(false);
+    expect(restDoorAllowed("POST", "/frame/read", DOC_ONLY)).toBe(false);
+  });
+
+  it("a key that reads all ten pod-wide, unpinned, passes as before", () => {
+    expect(restDoorAllowed("POST", "/frame/read", allTen)).toBe(true);
+    expect(frameReadsWhole(allTen)).toBe(true);
+  });
+
+  it("only a key reading all ten unbounded reads the whole floor; a pinned one does not", () => {
+    expect(frameReadsWhole(pinnedWith("channel.read"))).toBe(false);
+    // Pinned to a space, every subject: still a room caller (a pin never reads whole).
+    expect(
+      frameReadsWhole(
+        key({
+          permissions: FRAME_READ_FULL.map((s) => `${s}.read`),
+          workspaceIds: [SPACE],
+        })
+      )
+    ).toBe(false);
+    // A person's own session or an unfenced key has no fence to pass.
+    expect(frameReadsWhole(null)).toBe(true);
+    expect(frameReadsWhole(key({ permissions: ["*"] }))).toBe(true);
+  });
+
+  it("frameRoomAdmission marks only a fenced, not-whole key on POST /frame/read (the room arm); every other caller is unmarked", () => {
+    expect(
+      frameRoomAdmission("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(frameRoomAdmission("POST", "/frame/read", allTen)).toBe(false);
+    expect(frameRoomAdmission("POST", "/frame/read", null)).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/frame/read", key({ permissions: ["*"] }))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("GET", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/entities", pinnedWith("channel.read"))
+    ).toBe(false);
+  });
+
+  it("the refusal never tells a key that asked for a cell that channel.read opens it", () => {
+    const refusal = restDoorRefusal(
+      "POST",
+      "/frame/read",
+      pinnedWith("proposal.read")
+    );
+    expect(refusal.missing).toEqual(["channel.read"]);
+    expect(refusal.error).toMatch(/room/);
+    expect(refusal.error).toMatch(/cell, page or board is read as the person/);
   });
 });

@@ -141,6 +141,12 @@ export const knowledgeRouter = router({
         query: z.string().min(1).max(2000),
         /** Lens — narrows recall. Null/absent = pod-wide (caller's floor). */
         workspaceId: z.string().uuid().nullable().optional(),
+        /**
+         * Project lens (a project's id), as Hub `POST /knowledge/answer` takes
+         * it: pure narrowing, orthogonal to `workspaceId` (`AskParams`). The
+         * command bar on a project's page asks with it (frame `ask.answer`).
+         */
+        projectId: z.string().uuid().nullable().optional(),
         limit: z.number().min(1).max(100).optional(),
         /** sources | brief | full (default) — see `AskDetail`. */
         detail: z.enum(ASK_DETAILS).optional(),
@@ -152,6 +158,7 @@ export const knowledgeRouter = router({
         catalog,
         focus,
       } = await resolveKnowledgeLens(ctx.userId, input.workspaceId, {
+        projectId: input.projectId ?? null,
         agentUserId: ctx.agentUserId,
       });
 
@@ -159,6 +166,7 @@ export const knowledgeRouter = router({
         query: input.query,
         userId: ctx.userId,
         workspaceId: lensWs,
+        projectId: input.projectId ?? null,
         focus,
         limit: input.limit,
         catalog,
@@ -220,6 +228,14 @@ export const knowledgeRouter = router({
          * to guess between an outage and a refusal.
          */
         failureClass: synthesis.failureClass,
+        /**
+         * Present only when synthesis failed and runbooks matched: the
+         * opening of each (at most 3, 600 chars), so the guidance survives
+         * the AI answer layer being down. Same field on every door. An
+         * optional key, so a client's typed mock of this answer need not
+         * spell it.
+         */
+        ...(synthesis.excerpts ? { excerpts: synthesis.excerpts } : {}),
         /**
          * Present only when source items were dropped to fit the model budget
          * (`{ omitted, total }`). An answer synthesized from a truncated source

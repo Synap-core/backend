@@ -21,6 +21,15 @@ const h = vi.hoisted(() => ({
   container: null as unknown,
   approveCalls: [] as unknown[],
   switches: new Map<string, (on: boolean) => void>(),
+  /** `governanceRules.listAll`'s rows; `rulesFailed` = the read failed. */
+  rules: [] as unknown[],
+  rulesFailed: false,
+  /** `connectors.*` (the web connect, lane A3). */
+  connectors: {
+    providers: undefined as unknown,
+    sessionCalls: [] as unknown[],
+    disconnectCalls: [] as unknown[],
+  },
 }));
 
 vi.mock("../../../../lib/trpc", async () => {
@@ -40,6 +49,16 @@ vi.mock("../../../../lib/trpc", async () => {
         await import("../../presence/__tests__/trpc-double")
       ).presenceTrpcDouble(),
       useUtils: () => ({}),
+      connectors: (
+        await import("../../connect/__tests__/trpc-double")
+      ).connectorsTrpcDouble(h.connectors),
+      preferences: (
+        await import("../../connect/__tests__/trpc-double")
+      ).codeHostTrpcDouble(
+        (
+          await import("../../connect/__tests__/trpc-double")
+        ).codeHostDoubleState()
+      ),
       capabilities: {
         containers: {
           get: query(
@@ -85,7 +104,37 @@ vi.mock("../../../../lib/trpc", async () => {
         },
       },
       governanceRules: {
-        // Each action asks first, the pod's answer when no rule names it.
+        // The approval rows (lane W3): the page reads its tool's rows here.
+        listAll: {
+          useQuery: () =>
+            h.rulesFailed
+              ? {
+                  data: undefined,
+                  isLoading: false,
+                  isSuccess: false,
+                  isError: true,
+                  error: {
+                    message: "boom",
+                    data: { code: "INTERNAL_SERVER_ERROR" },
+                  },
+                  refetch: () => undefined,
+                }
+              : {
+                  data: { rules: h.rules },
+                  isLoading: false,
+                  isSuccess: true,
+                  isError: false,
+                  error: null,
+                  refetch: () => undefined,
+                },
+        },
+        create: {
+          useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        },
+        revoke: {
+          useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        },
+        // Whether each action may run on its own (a public post never may).
         actionModes: {
           useQuery: (input: { actions: string[] }) => ({
             data: {
@@ -129,6 +178,16 @@ vi.mock("../../../../lib/exit-link", () => ({
 }));
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
 vi.mock("./tool-runs", () => ({ ToolRuns: () => null }));
+// The body's renderer resolution is tested on its own (`engine-pages.test.tsx`):
+// here no cell answers, so the page's own body draws.
+vi.mock("../content/rendered-object", () => ({
+  RenderedObject: (p: { fallback: unknown }) =>
+    typeof p.fallback === "function"
+      ? (p.fallback as (c: { notInstalled: boolean }) => unknown)({
+          notInstalled: false,
+        })
+      : p.fallback,
+}));
 
 import { ObjectPage } from "../object-page";
 import { CapabilityObject } from "./capability-object";
@@ -191,6 +250,10 @@ beforeEach(() => {
   h.approveCalls.length = 0;
   h.switches.clear();
   h.container = null;
+  h.rules = [];
+  h.rulesFailed = false;
+  h.connectors.providers = undefined;
+  h.connectors.sessionCalls.length = 0;
 });
 
 describe("a capability whose access to the service is off", () => {
@@ -293,5 +356,229 @@ describe("an add-on's page", () => {
     expect(page).toContain("Apify");
     expect(page).toContain("It runs through Apify’s access");
     expect(html).not.toContain("data-addons");
+  });
+});
+
+/* ── "When an AI uses it": the approval rows (lane W3) ─────────────────── */
+
+const AGENT = "44444444-4444-4444-8444-444444444444";
+let seq = 0;
+const rule = (over: Record<string, unknown>) => ({
+  id: `rule-${++seq}`,
+  principalKind: "any",
+  agentUserId: null,
+  agentLabel: null,
+  principalClass: null,
+  scopeKind: "pod",
+  workspaceId: null,
+  targetKind: "capability",
+  targetPattern: CAP,
+  targetProfile: null,
+  verdict: "auto",
+  sourceProposalId: null,
+  createdBy: "user:founder",
+  ...over,
+});
+
+describe("a tool's page reads the approval rows", () => {
+  it("names each action in words, never its raw id (finding 47ff4216)", () => {
+    h.card = hetzner();
+    const html = render();
+    const page = text(html);
+    // The catalog labels the action with its id; the page says it in words.
+    expect(page).not.toMatch(/>\s*hcloud_create_server\s*</);
+    expect(html).not.toMatch(/>hcloud_create_server</);
+    expect(page).toContain("Hcloud create server");
+  });
+
+  it("no row: every AI asks first, by default, on the tool and each action", () => {
+    h.card = hetzner();
+    const html = render();
+    expect(html).toContain(
+      'data-everyone-mode="ask" data-everyone-from="default"'
+    );
+    expect(html).not.toContain('data-everyone-mode="auto"');
+  });
+
+  it("everyone × the whole tool → auto: the top control says so and each action follows it", () => {
+    h.card = hetzner();
+    h.rules = [rule({ targetPattern: CAP, verdict: "auto" })];
+    const html = render();
+    expect(html).toContain(
+      'data-everyone-mode="auto" data-everyone-from="tool"'
+    );
+    // Never the old lie: an action with no row of its own is NOT "asks first".
+    expect(html).not.toContain('data-everyone-from="default"');
+    expect(text(html)).toContain("Same as the tool");
+    expect(text(html)).toContain("It follows the whole tool: goes ahead.");
+  });
+
+  it("a row on one action outranks the tool's row", () => {
+    h.card = hetzner();
+    h.rules = [
+      rule({ targetPattern: CAP, verdict: "auto" }),
+      rule({ targetPattern: "hcloud_create_server", verdict: "deny" }),
+    ];
+    const html = render();
+    expect(html).toContain(
+      'data-everyone-mode="never" data-everyone-from="action"'
+    );
+  });
+
+  it("an agent's exception is listed under its action, a door to the agent with Take back", () => {
+    h.card = hetzner();
+    h.rules = [
+      rule({
+        principalKind: "agent",
+        agentUserId: AGENT,
+        agentLabel: "Scout",
+        targetPattern: "hcloud_list_servers",
+        verdict: "auto",
+      }),
+    ];
+    const html = render();
+    expect(html).toContain("data-approval-exceptions");
+    expect(html).toContain(`href="/agents/${AGENT}"`);
+    expect(text(html)).toContain("Take back");
+    // On a tool's page the line is titled by WHO it is for; the action
+    // (narrower than the tool) leads the second line, never the tool's name.
+    const line = html.slice(html.indexOf("data-approval-exceptions"));
+    expect(text(line)).toMatch(/Scout Hcloud list servers · Pod-wide · From:/);
+    expect(text(line)).not.toContain("(Hetzner Cloud)");
+    // Never a stray separator: no "· ·", no line that starts with "·".
+    expect(text(line)).not.toMatch(/·\s*·/);
+    // The exception is not every AI's mode.
+    expect(html).not.toContain('data-everyone-mode="auto"');
+  });
+
+  it("a member reads the rows without doors or a way back", () => {
+    h.card = hetzner();
+    h.rules = [
+      rule({
+        principalKind: "agent",
+        agentUserId: AGENT,
+        agentLabel: "Scout",
+        targetPattern: CAP,
+      }),
+    ];
+    const html = render(false);
+    expect(html).toContain("data-approval-exceptions");
+    // A whole-tool row has no action: its second line starts with where.
+    const line = text(html.slice(html.indexOf("data-approval-exceptions")));
+    expect(line).toMatch(/Scout Pod-wide · From:/);
+    expect(line).not.toMatch(/Scout · /);
+    expect(html).not.toContain(`href="/agents/${AGENT}"`);
+    expect(text(html)).not.toContain("Take back");
+    expect(text(html)).toContain("A pod admin sets how it runs for every AI.");
+  });
+
+  it("a failed read says so with a retry, never 'asks first'", () => {
+    h.card = hetzner();
+    h.rulesFailed = true;
+    const html = render();
+    expect(html).toContain("data-approvals-failed");
+    const page = text(html);
+    expect(page).toContain("Its approvals couldn’t be read.");
+    expect(page).toContain("Try again");
+    expect(html).not.toContain("data-everyone-mode");
+  });
+});
+
+/* ── Its provider account, connected on the web (lane A3) ───────────────── */
+
+/** A Google capability whose account is not connected (or expired). */
+function needsGoogle(state: "missing" | "expired" = "missing") {
+  return {
+    ...hetzner(),
+    name: "Google Calendar",
+    status: "needs_connection",
+    connection: {
+      required: true,
+      kind: "provider",
+      provider: "google",
+      state,
+    },
+    nextAction: {
+      kind: "connect",
+      hint: 'Connect google (OAuth) to enable "Google Calendar".',
+      url: "https://pod.example/open/capability/x",
+      opensIn: "web",
+    },
+  };
+}
+
+const googleRow = (over: Record<string, unknown> = {}) => ({
+  configured: true,
+  nangoStatus: "ok",
+  tier: "local",
+  connectorLimit: -1,
+  providers: [
+    {
+      id: "google",
+      provider: "google",
+      displayName: "Google",
+      connected: false,
+      ...over,
+    },
+  ],
+});
+
+describe("a capability whose provider account is not connected", () => {
+  it("connects on the web: Connect Google is the header's primary, never 'Connect in app'", () => {
+    h.card = needsGoogle();
+    h.connectors.providers = googleRow();
+    const html = render();
+    expect(html).toContain('data-provider-connect="not_connected"');
+    expect(html).toContain('data-connect-provider="google"');
+    const page = text(html);
+    expect(page).toContain("Connect Google");
+    expect(page).not.toContain("Connect in app");
+    // The one primary: drawn once, in the header (the section omits it).
+    expect(html.split('data-connect-provider="google"').length - 1).toBe(1);
+  });
+
+  it("no broker on this pod: says so plainly, no Connect", () => {
+    h.card = needsGoogle();
+    h.connectors.providers = {
+      ...googleRow(),
+      configured: false,
+      providers: [],
+    };
+    const html = render();
+    expect(html).toContain('data-provider-connect="no_broker"');
+    expect(text(html)).toContain("Accounts can’t be connected here yet.");
+    expect(html).not.toContain("data-connect-provider");
+  });
+
+  it("expired: Reconnect Google in the header", () => {
+    h.card = needsGoogle("expired");
+    h.connectors.providers = googleRow({
+      connected: true,
+      connectionId: "conn-1",
+    });
+    const html = render();
+    expect(html).toContain('data-provider-connect="reconnect"');
+    expect(text(html)).toContain("Reconnect Google");
+  });
+
+  it("a credential that is not a provider account offers no connect act and no door to another app", () => {
+    h.card = {
+      ...needsGoogle(),
+      connection: { required: true, kind: "vault", state: "missing" },
+      nextAction: {
+        kind: "connect",
+        hint: 'Connect the credential for "Google Calendar".',
+      },
+    };
+    const html = render();
+    expect(html).not.toContain("data-provider-connect");
+    expect(text(html)).not.toContain("Connect in app");
+    expect(html).not.toContain("synap://");
+  });
+
+  it("a capability that needs no provider account draws no Account section", () => {
+    h.card = hetzner();
+    const html = render();
+    expect(html).not.toContain("data-provider-connect");
   });
 });

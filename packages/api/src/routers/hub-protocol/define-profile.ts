@@ -22,17 +22,18 @@ import {
   normalizeEnumOptions,
   readStoredEnum,
   withAddedEnumOption,
+  isTemporalRole,
+  isPropertyRole,
+  propertyRoleOf,
   type EffectiveProperty,
+  type PropertyRole,
+  type TemporalRole,
 } from "@synap/database";
 
 import type { ProposedKindField } from "../../services/profiles/proposed-kind-field.js";
 
 import type { HubProtocolCaller } from "./rest/_shared.js";
 import { withReviewUrl } from "./proposal-response.js";
-import {
-  isJoinGate,
-  proposedMessageFor,
-} from "../../utils/permission-check.js";
 
 const PROPERTY_VALUE_TYPES: string[] = Object.values(PropertyValueType);
 
@@ -122,7 +123,7 @@ function normalizationNotice(
  * valid ones ride the kind's proposal as `deferredFields`). An invalid spec
  * becomes its ledger entry, never a write.
  */
-function checkFieldSpec(
+export function checkFieldSpec(
   spec: Record<string, unknown>
 ):
   | { field: ProposedKindField; normalized: { normalizedFrom?: string } }
@@ -243,6 +244,36 @@ export async function defineProfile(
   // then the agent's proposal limit). The direct path ignores them and adds
   // them below through ONE `createPropertyDefs`.
   const checkedFields = fieldSpecs.map(checkFieldSpec);
+  // A field's declared ROLE, by stored slug: `role` (founder decision D1:
+  // at, start, end, due, status, amount, reference, title, identifier) or the
+  // older `temporalRole` (the date roles only); null clears. It never rides a
+  // field's create: it is set on an EXISTING field through the edit door,
+  // below, in the spelling the caller used.
+  const declaredRoles = new Map<
+    string,
+    { role: PropertyRole | null; spelling: "role" | "temporalRole" }
+  >();
+  // A `role` that is not one: said on the field, never silently dropped.
+  const invalidRoles = new Map<string, string>();
+  for (const spec of fieldSpecs) {
+    if (typeof spec.slug !== "string") continue;
+    const key = slugifyPropertyKey(spec.slug) || spec.slug;
+    if ("role" in spec && spec.role !== undefined) {
+      if (spec.role === null || isPropertyRole(spec.role)) {
+        declaredRoles.set(key, { role: spec.role, spelling: "role" });
+      } else {
+        invalidRoles.set(key, String(spec.role));
+      }
+    } else if (
+      "temporalRole" in spec &&
+      (spec.temporalRole === null || isTemporalRole(spec.temporalRole))
+    ) {
+      declaredRoles.set(key, {
+        role: spec.temporalRole,
+        spelling: "temporalRole",
+      });
+    }
+  }
   const carried = checkedFields.flatMap((c) => ("field" in c ? [c.field] : []));
   const refusedFields = checkedFields.flatMap((c) =>
     "entry" in c ? [c.entry] : []
@@ -368,6 +399,72 @@ export async function defineProfile(
     }
   }
 
+  // A field that ALREADY exists and declares a different temporal role: the
+  // property-def EDIT door (governed: an agent gets a proposal) sets it on
+  // this kind's link and re-indexes the kind's records. A NEW field's role
+  // waits until the field exists (its outcome says so).
+  const roleOutcomeBySlug = new Map<string, Record<string, unknown>>();
+  for (const field of carried) {
+    const invalid = invalidRoles.get(field.slug);
+    if (invalid !== undefined) {
+      roleOutcomeBySlug.set(field.slug, {
+        status: "error",
+        error: `"${invalid}" is not a property role: at, start, end, due, amount, reference, title or identifier (status is the kind's lifecycle).`,
+      });
+      continue;
+    }
+    const declared = declaredRoles.get(field.slug);
+    if (!declared) continue;
+    const { role, spelling } = declared;
+    const stored = storedOf(field);
+    if (!stored) {
+      roleOutcomeBySlug.set(field.slug, {
+        status: "deferred",
+        message: `'${field.slug}' does not exist on this kind yet, so its ${spelling === "role" ? "role" : "temporal role"} was not set. Once it exists, re-call ${labels.door} with the same field and \`${spelling}\` to set it.`,
+      });
+      continue;
+    }
+    const storedRole =
+      spelling === "role"
+        ? propertyRoleOf(stored)
+        : (stored.temporalRole ?? null);
+    if (storedRole === role) continue;
+    try {
+      roleOutcomeBySlug.set(
+        field.slug,
+        withReviewUrl({
+          ...((await caller.profiles.updatePropertyDef({
+            userId: input.userId,
+            workspaceId: input.workspaceId,
+            propertyDefId: stored.id,
+            ...(spelling === "role"
+              ? { role: { profileId, role } }
+              : {
+                  temporalRole: {
+                    profileId,
+                    // Read through `isTemporalRole` above for this spelling.
+                    role: role as TemporalRole | null,
+                  },
+                }),
+            reasoning:
+              input.reasoning ??
+              (role === null
+                ? `'${field.slug}' no longer holds a role on '${profileSlug}'.`
+                : isTemporalRole(role)
+                  ? `'${field.slug}' is the ${role} date of '${profileSlug}' records, so the time window counts them.`
+                  : `'${field.slug}' is the ${role} of '${profileSlug}' records, so an app reads them by meaning.`),
+            ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+          })) as Record<string, unknown>),
+        })
+      );
+    } catch (err) {
+      roleOutcomeBySlug.set(field.slug, {
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   // A field ALREADY on the kind that did not grow is reported `unchanged`
   // BEFORE anything is filed (ticket fd146324): the create door never rewrites
   // a stored definition, so a create proposal for it could only be approved
@@ -377,7 +474,10 @@ export async function defineProfile(
     if (outcomeBySlug.has(field.slug)) continue;
     const stored = storedOf(field);
     if (!stored || changesLink(stored, field)) continue;
-    outcomeBySlug.set(field.slug, alreadyOnKind(stored, field.slug));
+    outcomeBySlug.set(
+      field.slug,
+      roleOutcomeBySlug.get(field.slug) ?? alreadyOnKind(stored, field.slug)
+    );
   }
 
   // ONE call for every other valid field (ticket a375443d): on an existing
@@ -407,33 +507,9 @@ export async function defineProfile(
       })) as {
         status: string;
         proposalId?: string | null;
-        proposalType?: string;
-        deferred?: true;
         properties?: Array<Record<string, unknown>>;
       };
-      if (
-        batch.status === "proposed" &&
-        batch.proposalId &&
-        isJoinGate(batch.proposalType)
-      ) {
-        // A workspace JOIN gate filed INSTEAD of the fields' proposal
-        // (ticket a51e36e4): the id is the join's, never the fields'.
-        fieldsProposal = withReviewUrl({
-          status: JOIN_REQUIRED,
-          proposalId: batch.proposalId,
-          message: proposedMessageFor(
-            batch.proposalType,
-            "",
-            batch.deferred === true
-          ),
-        });
-        for (const field of toCreate) {
-          outcomeBySlug.set(field.slug, {
-            status: JOIN_REQUIRED,
-            joinProposalId: batch.proposalId,
-          });
-        }
-      } else if (batch.status === "proposed" && batch.proposalId) {
+      if (batch.status === "proposed" && batch.proposalId) {
         fieldsProposal = withReviewUrl({
           status: "proposed",
           proposalId: batch.proposalId,
@@ -473,6 +549,19 @@ export async function defineProfile(
               status: "error",
               error: "No outcome was reported for this field.",
             }),
+            // The role's own receipt when it is not already the field's.
+            ...(roleOutcomeBySlug.has(checked.field.slug) &&
+            outcomeBySlug.get(checked.field.slug) !==
+              roleOutcomeBySlug.get(checked.field.slug)
+              ? {
+                  [invalidRoles.has(checked.field.slug)
+                    ? "role"
+                    : (declaredRoles.get(checked.field.slug)?.spelling ??
+                      "temporalRole")]: roleOutcomeBySlug.get(
+                    checked.field.slug
+                  ),
+                }
+              : {}),
           }
   );
 
@@ -486,9 +575,6 @@ export async function defineProfile(
     },
   };
 }
-
-/** A field's status when a workspace JOIN must be approved first. */
-const JOIN_REQUIRED = "join_required";
 
 /** Does the declaration change a setting the profile LINK holds? */
 function changesLink(stored: EffectiveProperty, field: ProposedKindField) {

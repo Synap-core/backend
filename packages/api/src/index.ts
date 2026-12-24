@@ -21,6 +21,8 @@ export { runApprovalJob } from "./services/proposals/approval-runs.js";
 export { runAskLaterReturn } from "./services/focus-sessions/ask-later.js";
 // The store-first bulk import job (handler slot of @synap/jobs import-units).
 export { runImportUnitsJob } from "./services/import/import-units-job.js";
+// The large corpus import job (handler slot of @synap/jobs import-corpus).
+export { runImportCorpusJob } from "./services/import/import-corpus-job.js";
 // The Library light read: the job handler + hourly sweep the app registers in
 // the @synap/jobs slots at boot.
 export {
@@ -29,6 +31,7 @@ export {
 } from "./services/library/light-read-queue.js";
 // The Library keep-alive pass (daily): the app registers it in its @synap/jobs slot.
 export { runLibraryKeepAlive } from "./services/library/keep-alive.js";
+export { expireLibraryRelayFiles } from "./services/libraries/add.js";
 // The morning brief pass (every 15 min): the app registers it in its @synap/jobs slot.
 export { runMorningBriefs } from "./services/morning-brief/morning-brief.js";
 export { hubProtocolRouter } from "./routers/hub-protocol/index.js";
@@ -64,7 +67,8 @@ export {
   getAgentIdBySlug,
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
-export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/tools/index.js";
+export { mcpToolTimings } from "./routers/mcp/tool-timings.js";
+export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
 export { oauthApp } from "./routers/oauth/routes.js";
@@ -85,6 +89,13 @@ export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
+export {
+  backfillManagedPodSynapAiReach,
+  grantOwnerSynapAiDefaultReach,
+  grantPodOwnerSynapAiReachIfNeverSet,
+} from "./services/synap-ai-ceiling.js";
+export { upgradeUntouchedAiPreset } from "./services/ai-preset-upgrade.js";
+export { ensurePodGeneralSpace } from "./services/pod-general-space.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,
@@ -122,6 +133,12 @@ export {
   notifyCapabilityUpdatesAvailable,
   CAPABILITY_UPDATE_GROUP_KEY,
 } from "./services/capabilities/notify-capability-updates.js";
+// The renderer bundle's update pass, after each official catalog sync.
+export {
+  syncRendererBundleUpdates,
+  type RendererBundleSyncOutcome,
+  type RendererUpdateSettings,
+} from "./services/renderers/renderer-bundle-updates.js";
 export {
   reconcileStandaloneConfigsToTemplates,
   detachStandaloneConfigSource,
@@ -139,9 +156,12 @@ export {
 // person is asked once (D10).
 export {
   selfHealAgentTemplateLinks,
-  registerAgentTemplateAnswerReactor,
   type SelfHealReport,
 } from "./services/agent-templates/self-heal.js";
+// Pod care (decision 9c39c3b4): the owner's card for a disk alert; its answer
+// (routed by the answer router, R5c) runs the fix they picked through the
+// host action door.
+export { runPodCare, type PodCareReport } from "./services/pod-care/index.js";
 export {
   orderWorkspacesByTemplateDependencies,
   type OrderableWorkspaceRow,
@@ -165,10 +185,14 @@ export { healthRouter } from "./routers/health.js";
 export { projectsRouter } from "./routers/projects.js";
 export { sourceConfigsRouter } from "./routers/source-configs.js";
 export { adminSourceConfigsRouter } from "./routers/admin-source-configs.js";
+// The code-host events the Control Plane forwards (POST /api/code-host/events).
+export { codeHostEventsRouter } from "./routers/code-host-events.js";
+export { registerCodeHostDeliveryHandler } from "./services/github/code-host-delivery.js";
 export {
   DeliveryService,
   type DeliveryRequest,
   type DeliveryResult,
+  type DeliveryChannelTarget,
   type DeliverySurface,
   type DeliveryContent,
 } from "./services/DeliveryService.js";
@@ -209,7 +233,13 @@ export {
   appSessionMiddleware,
   bearerCredential,
 } from "./middleware/app-session.js";
-export { refuseGuestSession } from "./access/guest-containment.js";
+export {
+  admitPodReadSession,
+  refuseGuestSession,
+} from "./access/guest-containment.js";
+// The renderer bundle's sha-addressed module door (decision a2e3315c):
+// `GET /api/renderers/modules/:sha256` reads one module of the active set.
+export { readRendererHostModuleBySha256 } from "./services/renderers/read-renderer-bundle.js";
 // "Is this person inside this pod at all?" — `/api/session` returns it so a
 // client renders "No access to this pod" instead of collecting 403s.
 export { podAccessOf, type PodAccess } from "./access/pod-access.js";
@@ -236,6 +266,9 @@ export {
   notifyFactorChanged,
 } from "./services/presence/factors.js";
 export { redeemPasskeyChangeGrant } from "./services/presence/passkey-change.js";
+// Provider account access (contract b64cc9f4): the person hears that the
+// pod's federation issuer asked for a one-time password link.
+export { notifyProviderAccountLink } from "./notifications/provider-account-link-notice.js";
 // New recovery codes (`/api/account-recovery/codes`) are a new proof factor:
 // a person who holds one proves presence through the same gate.
 export { assertPresenceForRequest } from "./services/presence/gate.js";
@@ -412,10 +445,17 @@ export {
   notifyIntelligenceServiceUnhealthy,
   type NotifyIntelligenceServiceUnhealthyInput,
 } from "./services/connection-health/notify-service-unhealthy.js";
+// Exported for @synap/jobs' `registerParkedEventsSignal` IoC slot (the
+// event outbox sweeper's parked types → one bell card per type per day).
+export { raiseParkedEventSignals } from "./services/event-outbox/parked-events-signal.js";
 export {
   runCalBackfill,
   type RunCalBackfillResult,
 } from "./services/calcom/run-cal-backfill.js";
+export {
+  sweepDegradedCaptures,
+  type DegradedSweepResult,
+} from "./services/captures/restructure-degraded-captures.js";
 export {
   runFirefliesIngest,
   type RunFirefliesIngestInput,
@@ -443,6 +483,12 @@ export {
 export { runEntityMediaCopy } from "./services/media-copy/copy-entity-media.js";
 export { backfillEntityMediaCopies } from "./services/media-copy/backfill-media-copy.js";
 export { backfillLibraryItemMedia } from "./services/media-copy/backfill-library-media.js";
+export {
+  backfillFalBookmarkMedia,
+  FAL_BOOKMARK_BACKFILL_RUN_CEILING,
+  FAL_BOOKMARK_BACKFILL_RUN_MAX,
+  type FalBookmarkBackfillReport,
+} from "./services/media-copy/backfill-fal-bookmark-media.js";
 export { backfillDocumentTitleHeadings } from "./services/document-title/backfill-title-heading.js";
 export { registerEntityMediaCopyReactor } from "./services/media-copy/media-copy-reactor.js";
 // An automation's `record_observation` step reaches the ONE observation writer
@@ -483,6 +529,7 @@ export {
   type ResolvedKindSyncConfig,
 } from "./services/event-sync/connection-sync.js";
 export { reconcileLiveConnections } from "./services/capabilities/capability-nango-sync.js";
+export { refreshPokedConnectionScopes } from "./services/capabilities/connection-scopes.js";
 export { scanStaleProposals } from "./services/proposals/scan-stale-proposals.js";
 // Exported for @synap/jobs' learning-loop IoC slots (governance-tighten-cron,
 // prompt-quality-cron): jobs cannot import this package statically.
@@ -506,6 +553,9 @@ export {
 // Pod health (plan P3, G10): the 2-min resource check (@synap/jobs'
 // `registerPodHealthHandler` IoC slot), the event-loop reader apps/api fills,
 // and the read the provision status reports.
+// Pod health metrics (plan 8e355eba W1): the 15-min tick that stores the
+// registered metrics' readings (@synap/jobs' `registerHealthMetricsHandler`).
+export { runHealthTick } from "./services/health/tick.js";
 export {
   runPodHealthCheck,
   readPodHealth,
@@ -513,6 +563,13 @@ export {
   podResourcesStatus,
   registerEventLoopP99Reader,
 } from "./services/pod-health/index.js";
+// Search readiness (finding 31554d20): /health's `search` field reads the same
+// derivation as the pod's `search` resource alert.
+export {
+  cachedSearchReadiness,
+  checkSearchReadiness,
+  type SearchReadiness,
+} from "@synap/search";
 // Plan "Pod resilience" G7b: apps/api reads deploy/state/events.jsonl and
 // hands the host heal's events here (the same mount and audience as U4).
 export {
@@ -530,29 +587,101 @@ export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposa
 export { registerSessionUnblockReactor } from "./notifications/session-unblock-reactor.js";
 // Same close event: a child run that works a step of another run (a stage that
 // `uses` a playbook) hands its outputs back and moves that run on.
-export { registerStageChildReactor } from "./services/playbooks/stage-child.js";
+export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
+export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
 // A `proposed` decision is a question for the person: the decision-ask
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
-export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
+// Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
+export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
+// Exported for @synap/jobs' `registerAppliedApprovalFailureRecorder` IoC slot:
+// a request already approved that a worker failed to apply.
+export { recordAppliedApprovalFailure } from "./services/proposals/record-applied-approval-failure.js";
 // Session recall runner — apps/api fills the @synap/jobs `registerSessionRecallRunner`
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
+// An ended playbook run is graded once: the reactor on its close, and the
+// runner for @synap/jobs' `registerEndedRunGrader` slot.
+export {
+  gradeEndedRun,
+  registerEndedRunGradeReactor,
+} from "./services/focus-sessions/grade-ended-run.js";
 // Same close event, different news: the session ENDED with required criteria
-// still unmet. See session-criteria-unmet-reactor.ts.
-export { registerSessionCriteriaUnmetReactor } from "./notifications/session-criteria-unmet-reactor.js";
+// still unmet: the words of the built-in rule's notice (R5d).
+export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
 // The goal loop (W4): a run closing in a goal, or the goal moving / its loop
 // switched on, makes the goal look for its next run (goal-loop-reactor.ts);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
+export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
+// An import run whose every proposal was declined closes on the decision
+// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
+export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
+// An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
+// the pod's own sweep, run from its owed delivery (record-observation.ts).
+export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// THE wake door as a Wait's effect (`wake_session`), registered at boot.
+export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
+export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";
+export {
+  closeProposalWaitEffect,
+  coverMootWaits,
+} from "./services/proposals/close-moot-proposal.js";
+// Its producers for news (a lane's run ended or closed, a blocked run's
+// answer): the reactor that binds those wake Waits, registered at boot.
+export { registerSessionWakeReactor } from "./services/focus-sessions/session-wake-waits.js";
+// A decision's timeout as a Wait's effect (W5c), registered at boot.
+export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
+// Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
+// gate held because AI was not available grades again when AI is back.
+export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
+// Exported for @synap/jobs' `registerAskCloser` IoC slot (A7): a question's
+// Wait closes it through the slot door, in the Wait's own transaction.
+export { closeAskOnWait } from "./services/focus-sessions/close-ask.js";
+// Exported for @synap/jobs' `registerTemplateCurrentReader` IoC slot: a Wait
+// on `template:<space>` reads template health.
+export { isSpaceTemplateCurrent } from "./services/template-health.js";
+// Exported for @synap/jobs' `registerAiAvailabilityNotifier` IoC slot: the
+// payers' notice when the pulled AI availability changes (W3 C5).
+export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js";
 export { meetOutcomesReactionEffect } from "./services/reactions/meet-outcomes-effect.js";
 export { reachStageStatusReactionEffect } from "./services/reactions/reach-stage-status-effect.js";
 export { advanceStageReactionEffect } from "./services/reactions/advance-stage-effect.js";
+// The explicit-target effects (R3), shared by reactions and Waits: each acts
+// on one target through its own door.
+export {
+  notifyEffect,
+  notifyReactionEffect,
+  registerReactionNotice,
+  type ReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./services/reactions/notify-effect.js";
+export {
+  closeAskEffect,
+  closeAskReactionEffect,
+} from "./services/reactions/close-ask-effect.js";
+export {
+  resumeEffect,
+  resumeReactionEffect,
+} from "./services/reactions/resume-effect.js";
+export {
+  runFlowEffect,
+  runFlowReactionEffect,
+} from "./services/reactions/run-flow-effect.js";
+export {
+  startPlaybookEffect,
+  startPlaybookReactionEffect,
+} from "./services/reactions/start-playbook-effect.js";
+// Recurring items, the close half (was the repeat-next reactor).
+export {
+  nextItemEffect,
+  createNextOccurrenceReactionEffect,
+} from "./services/reactions/create-next-occurrence-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,
@@ -560,6 +689,14 @@ export {
 // Reactions: the roll-up a relation declares (its effect, its source of
 // declarations), each rule's pause, and the pass that seeds their rows.
 export { rollUpReactionEffect } from "./services/reactions/roll-up-effect.js";
+// R5c: the question kinds, one registry: a rule asks one (`ask`), and the
+// person's answer reaches the kind that asked it (`route_answer`).
+export {
+  askReactionEffect,
+  routeAnswerReactionEffect,
+} from "./services/reactions/answer-router.js";
+// S4: an ask that ends settles, or frees, the ones merged into it.
+export { settleMergedAsksReactionEffect } from "./services/reactions/settle-merged-asks-effect.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
@@ -577,6 +714,13 @@ export { sweepGoalLoops } from "./services/tracks/goal-loop.js";
 // its structured Outcome / Definition of done / Produced / Decisions sections.
 export { registerClosingReportReactor } from "./services/session-document/closing-report-reactor.js";
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
+// The needs-you projection: facts that change a row queue a job; apps/api
+// fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
+// Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
+export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
+export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
+export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
+export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
 export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   runEventEnd,
@@ -601,6 +745,7 @@ export {
 export { resolveNeedVerb } from "./services/needs/space-needs.js";
 // The boot backfill of the spaces' need bindings (0426).
 export { backfillSpaceNeedBindings } from "./services/needs/space-need-coverage.js";
+export { moveLegacyInboundSecrets } from "./services/webhooks/move-legacy-inbound-secrets.js";
 // Exported for @synap/jobs' `registerSessionCloser` IoC slot. A session's
 // TERMINAL status has ONE door (@synap-core/types/focus-sessions) — three job
 // workers stamped `status:'closed'` with a raw UPDATE and skipped the review
@@ -688,8 +833,12 @@ export {
   reconcileInstalledPacks,
   type InstalledPackReconcileOutcome,
 } from "./services/reconcile-installed-packs.js";
+export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export { templateGuessOf } from "./services/template-apply/template-guess.js";
+export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
+export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,

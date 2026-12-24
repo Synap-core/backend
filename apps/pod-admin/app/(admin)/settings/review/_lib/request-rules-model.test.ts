@@ -44,13 +44,38 @@ describe("requestRules — the always and never a person set on a request", () =
     expect(rule.what).toBe("messaging://unipile");
   });
 
+  // Design c38564eb: the sheet's "your AIs" level writes an every-AI row; the
+  // receipt says "Take it back in Settings", so Settings lists it.
+  it("lists a request's rule for every AI, named as your AIs", () => {
+    const [rule] = requestRules([
+      row({
+        principalKind: "any",
+        agentUserId: null,
+        agentLabel: undefined,
+        verdict: "auto",
+        targetProfile: "change",
+      }),
+    ]);
+    expect(rule).toMatchObject({ agent: null, verdict: "auto" });
+    // Its kind is named, never the bare verb.
+    expect(rule!.what).toMatch(/change/i);
+    // A rule for every AI that no request set stays out.
+    expect(
+      requestRules([
+        row({
+          principalKind: "any",
+          agentUserId: null,
+          sourceProposalId: null,
+        }),
+      ])
+    ).toEqual([]);
+  });
+
   it("leaves out what Settings did not get from a request", () => {
     expect(
       requestRules([
         // a settings mirror or posture row: no request behind it
         row({ sourceProposalId: null }),
-        // a rule for every AI, not one
-        row({ principalKind: "any", agentUserId: null }),
         // a rule that only asks: nothing to take back
         row({ verdict: "propose" }),
         // an always hand-off: the switch above already shows it

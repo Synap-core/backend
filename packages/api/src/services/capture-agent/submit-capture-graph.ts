@@ -46,11 +46,13 @@ import {
   getWorkspaceMembership,
   ProfileResolutionService,
   PropertyValidationService,
+  moveMisnamedLifecycle,
   resolveGraphWorkspaceFromSlugs,
   reservedEntityKindReason,
   type WorkspacePlacement,
   type ModeledField,
   deriveProposalProjectId,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import {
   authoredByUser,
@@ -59,6 +61,7 @@ import {
 import type { PendingWorkspaceSwitch } from "../../lib/workspace-decision.js";
 import { createLogger } from "@synap-core/core";
 import {
+  isDomainOperation,
   type HubWriteSource,
   type CompositeProposalOperation,
   type CompositeCreateAutomationOp,
@@ -68,15 +71,24 @@ import {
   type CompositeCreateRuleOp,
   type CompositeCreatePlaybookOp,
   type CompositeCreateViewOp,
+  type CompositeCreateCellOp,
+  type CompositeBindRendererOp,
+  type CompositeCreateWorkspaceOp,
+  type CompositeDefineKindOp,
+  type CompositeDeclareLifecycleOp,
   type CompositeUpdateOperation,
   type CompositeCreateSessionOp,
   type CompositeCreateSkillOp,
+  type CompositeCreateTrackOp,
+  type CompositeRemoveLinkOp,
+  type CompositeUpdateSessionOp,
   type PlanProjectEvidence,
 } from "@synap-core/types/proposals";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { preflightPlanOperations } from "./capture-plan-preflight.js";
 import { completeKnowledgeProposalProperties } from "../proposals/complete-knowledge-proposal.js";
 import {
+  CAPTURE_PLAN_KEYS,
   hasComposedSteps,
   planStepSummaries,
   type CapturePlanProblem,
@@ -88,8 +100,14 @@ import {
 } from "../../utils/event-backed-proposal.js";
 import {
   materializeCompositeGraph,
+  readPartialMaterialization,
   type MaterializeRelationFailure,
 } from "../../utils/materialize-composite.js";
+import {
+  memberRepairsOf,
+  partialApplyOf,
+  type ProposalPartialApply,
+} from "../proposals/member-fixes.js";
 import { makeExternalLinkIdempotency } from "../../utils/entity-link-idempotency.js";
 import {
   computeCaptureGraphIdempotencyKey,
@@ -111,20 +129,23 @@ import { openLink } from "../../utils/deep-links.js";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import { captureGraphMemberVerdict } from "./capture-graph-governance.js";
 import {
-  parkWriteOnWorkspaceJoin,
-  proposedMessageFor,
+  AGENT_PERSON_NOT_MEMBER,
+  gateAdmitsWorkspace,
   refuseAtAgentPendingCap,
 } from "../../utils/permission-check.js";
-import type { DeferredWrite } from "@synap-core/types/proposals/deferred-writes";
 import {
+  FencedPlanStepError,
   fenceCaptureGraphOperations,
+  fencedCaptureDefaultSpace,
   grantMayLinkRecord,
 } from "./fenced-capture-graph.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import {
   buildMaterializedRecord,
+  materializedIdsOf,
   runMaterializationUnderReceipt,
   stampMaterialized,
+  type MaterializedIds,
 } from "../proposals/stamp-materialized.js";
 import { loadRelationTypeValidator } from "../../utils/relation-types.js";
 import {
@@ -135,6 +156,17 @@ import {
   storedScopeOfProposal,
   type StoredCaptureScope,
 } from "./stored-capture-scope.js";
+import {
+  nearTwinAdvice,
+  nearTwinAdviceWarnings,
+  nearTwinEvidenceOps,
+  nearTwinRefusal,
+  nearTwinWarnings,
+  withoutDeclaredDistinct,
+  type NearTwinAdvice,
+  type NearTwinRefusal,
+} from "./capture-near-twin.js";
+import { refusingTwins } from "../duplicates/near-twin.js";
 import {
   collapseDuplicateEntities,
   type CaptureGraphEntity,
@@ -167,7 +199,8 @@ export interface CaptureGraphInvalidEntity {
 export interface CaptureGraphUnmodeledEntity {
   label: string;
   profileSlug: string;
-  unmodeled: Array<{ key: string; didYouMean?: string }>;
+  /** `movedTo`: the kind's status field, where the pod stored the value. */
+  unmodeled: Array<{ key: string; didYouMean?: string; movedTo?: string }>;
 }
 
 /**
@@ -246,6 +279,15 @@ export interface CapturePlanInput {
   /** `evidence` is server-stamped; a caller-supplied one is ignored. */
   projects?: Array<Omit<CompositeCreateProjectOp, "op" | "evidence">>;
   links?: Array<Omit<CompositeCreateLinkOp, "op">>;
+  /** Goals (`create_track`), started before the sessions that join them. */
+  tracks?: Array<Omit<CompositeCreateTrackOp, "op">>;
+  /**
+   * RE-PLAN edits on existing steps (`update_session`, `remove_link`),
+   * carried WITH their discriminant. Both capture doors (`synap_capture`
+   * declares them; Hub REST); `synap_revise_proposal` takes them as
+   * operations.
+   */
+  edits?: Array<CompositeUpdateSessionOp | CompositeRemoveLinkOp>;
   /**
    * ── Rule Loop config steps (NS1) ─────────────────────────────────────
    * The FACT (an instruction `skills` row), the BEHAVIOUR (an `automations`
@@ -255,9 +297,9 @@ export interface CapturePlanInput {
    * because the materializer runs pass 0a (skills) to completion before pass
    * 0b (automations) and the automation door's catalog check is a live read.
    *
-   * `enabled` is accepted on an automation only so a producer can STATE its
-   * intent — it is forced false at materialization (approve-first), and the
-   * override is reported, never swallowed.
+   * `enabled` on an automation is the status asked for: a person's approval
+   * of the batch keeps it (absent = active); an agent's automation no person
+   * approved is born draft.
    */
   skills?: Array<Omit<CompositeCreateSkillOp, "op">>;
   automations?: Array<Omit<CompositeCreateAutomationOp, "op">>;
@@ -273,6 +315,20 @@ export interface CapturePlanInput {
    * `views.create`.
    */
   views?: Array<Omit<CompositeCreateViewOp, "op">>;
+  /**
+   * A playbook's UI: generated cells and the object pages they show on. A
+   * renderer's `target.ref` / `cellRef` name steps of this plan.
+   */
+  cells?: Array<Omit<CompositeCreateCellOp, "op">>;
+  renderers?: Array<Omit<CompositeBindRendererOp, "op">>;
+  /**
+   * A domain: its space, its kinds and their lifecycles. Every other step may
+   * live in the space (`workspaceRef`) and name the kinds (`subjectProfileRef`,
+   * `kindRef`); the person approves the whole domain once.
+   */
+  workspaces?: Array<Omit<CompositeCreateWorkspaceOp, "op">>;
+  kinds?: Array<Omit<CompositeDefineKindOp, "op">>;
+  lifecycles?: Array<Omit<CompositeDeclareLifecycleOp, "op">>;
   /**
    * Changes to rows an earlier bundle made (a Library rebuild): a Tool's
    * body, a Template's goal, a List's name, the group container's note.
@@ -297,21 +353,24 @@ export interface CapturePlanStepReceipt extends PlanStepSummary {
   loadWith?: string;
 }
 
+// The one list of step arrays (`capture-plan.ts`) names exactly this input's
+// keys, in both directions.
+const _planKeysAreInputKeys: ReadonlyArray<keyof CapturePlanInput> =
+  CAPTURE_PLAN_KEYS;
+void _planKeysAreInputKeys;
+type _EveryPlanKeyListed =
+  Exclude<
+    keyof CapturePlanInput,
+    (typeof CAPTURE_PLAN_KEYS)[number]
+  > extends never
+    ? true
+    : never;
+const _everyPlanKeyListed: _EveryPlanKeyListed = true;
+void _everyPlanKeyListed;
+
 /** True when a plan input carries any step. */
 export function hasPlanSteps(plan: CapturePlanInput | undefined): boolean {
-  return (
-    (plan?.sessions?.length ?? 0) +
-      (plan?.documents?.length ?? 0) +
-      (plan?.projects?.length ?? 0) +
-      (plan?.links?.length ?? 0) +
-      (plan?.skills?.length ?? 0) +
-      (plan?.automations?.length ?? 0) +
-      (plan?.rules?.length ?? 0) +
-      (plan?.playbooks?.length ?? 0) +
-      (plan?.views?.length ?? 0) +
-      (plan?.updates?.length ?? 0) >
-    0
-  );
+  return CAPTURE_PLAN_KEYS.some((key) => (plan?.[key]?.length ?? 0) > 0);
 }
 
 /**
@@ -457,6 +516,13 @@ export interface SubmitCaptureGraphInput {
    */
   plan?: CapturePlanInput;
   summary?: string;
+  /**
+   * A proposal the POD files (a loop: the pathway re-plan), never a person's
+   * own act nor an agent's: `author` is the row's `createdBy`, and `data`
+   * carries the loop's own facts (what its budget and one-pending rule
+   * count). Always the pending path: refused with an agent key.
+   */
+  filedByPod?: { author: `system:${string}`; data: Record<string, unknown> };
 }
 
 /**
@@ -492,7 +558,15 @@ export interface SubmitCaptureGraphResult {
    * its ref, kind and label. Pending steps carry `id: null` — ids exist only
    * once the plan applies. Omitted for a graph with no plan step.
    */
-  plan?: { steps: CapturePlanStepReceipt[] };
+  plan?: {
+    steps: CapturePlanStepReceipt[];
+    /**
+     * Applied plans only: each step's ref → the real id it produced (the
+     * map a proposal read gives once a pending plan applies). Absent while
+     * pending: refs never map to guessed ids.
+     */
+    materializedIds?: MaterializedIds;
+  };
   /** The session this proposal was filed in (its room is where it is discussed). */
   sessionId?: string | null;
   /**
@@ -559,7 +633,12 @@ export interface SubmitCaptureGraphResult {
    * refused (D3.2). Omitted when nothing is missing (`clear`).
    */
   requiredLinks?: RequiredLinkCheck;
-  /** One sentence per missing required link (`requiredLinkWarnings`). */
+  /**
+   * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
+   * founder decision a74280cf), one per record an item may be the same as
+   * (`nearTwinAdviceWarnings`, never refused), then one per missing required
+   * link (`requiredLinkWarnings`).
+   */
   warnings?: string[];
   /**
    * Per-coordinate PROJECT outcome — `linked` when a real pin stamped
@@ -579,18 +658,18 @@ export interface SubmitCaptureGraphResult {
    */
   relationsFailed?: MaterializeRelationFailure[];
   /**
-   * The agent is not a member of a space this graph lands in, so NOTHING was
-   * written: the whole graph is kept on that space's workspace-JOIN request
-   * (`proposalId` names the join) and replayed, all of it, as the agent once a
-   * person approves the join (finding 590ca76a). `deferred: false` when the
-   * join could not keep it (the agent retries after approval). Omitted
-   * otherwise.
+   * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+   * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+   * could not be filed with the fix to offer and why, and how many links
+   * wait on them. Omitted when the whole graph landed.
    */
-  joinGate?: {
-    proposalId: string;
-    deferred: boolean;
-    ref?: string;
-    message: string;
+  partial?: ProposalPartialApply & {
+    failed: Array<{
+      key: string;
+      title?: string;
+      errorClass: string;
+      reason: string;
+    }>;
   };
   writeReceipt: {
     /**
@@ -700,11 +779,24 @@ export async function buildCaptureGraphOperations(
         evidence?: unknown;
       }) => ({ op: "create_project" as const, ...p })
     ),
+    // Goals: the call-level project pin files a goal that names none.
+    ...(plan?.tracks ?? []).map((t) => ({
+      op: "create_track" as const,
+      ...t,
+      ...(!t.projectRef && !t.projectId && resolvedProjectId
+        ? { projectId: resolvedProjectId }
+        : {}),
+    })),
     ...(plan?.sessions ?? []).map((sess) => ({
       op: "create_session" as const,
       ...sess,
-      // The call-level project pin files a session that names none.
-      ...(!sess.projectRef && !sess.projectId && resolvedProjectId
+      // The call-level project pin files a session that names none — unless
+      // it joins a goal, which implies its project.
+      ...(!sess.projectRef &&
+      !sess.projectId &&
+      !sess.trackRef &&
+      !sess.trackId &&
+      resolvedProjectId
         ? { projectId: resolvedProjectId }
         : {}),
     })),
@@ -713,6 +805,10 @@ export async function buildCaptureGraphOperations(
       ...d,
     })),
     ...(plan?.links ?? []).map((l) => ({ op: "create_link" as const, ...l })),
+    // Re-plan edits keep their own discriminant (only these two).
+    ...(plan?.edits ?? []).filter(
+      (e) => e.op === "update_session" || e.op === "remove_link"
+    ),
     // ── Rule Loop config steps (NS1) ─────────────────────────────────────
     // Emitted in fact → behaviour → rule order so the array reads the way the
     // materializer applies it. Apply order is fixed by its passes, not by
@@ -729,6 +825,20 @@ export async function buildCaptureGraphOperations(
       ...p,
     })),
     ...(plan?.views ?? []).map((v) => ({ op: "create_view" as const, ...v })),
+    ...(plan?.cells ?? []).map((c) => ({ op: "create_cell" as const, ...c })),
+    ...(plan?.renderers ?? []).map((b) => ({
+      op: "bind_renderer" as const,
+      ...b,
+    })),
+    ...(plan?.workspaces ?? []).map((w) => ({
+      op: "create_workspace" as const,
+      ...w,
+    })),
+    ...(plan?.kinds ?? []).map((k) => ({ op: "define_kind" as const, ...k })),
+    ...(plan?.lifecycles ?? []).map((l) => ({
+      op: "declare_lifecycle" as const,
+      ...l,
+    })),
     ...(plan?.updates ?? []),
   ];
 
@@ -742,6 +852,42 @@ export async function buildCaptureGraphOperations(
     );
   }
   return operations;
+}
+
+/**
+ * The kinds a plan defines (`define_kind` steps), by the slug a record names
+ * them with: the step's slug, and the slug the kind door stores
+ * (`slugifyPropertyKey`, the one normalisation), each with the field slugs it
+ * declares required (`checkFieldSpec`, the door's own field check).
+ */
+async function planDefinedKinds(
+  operations: CompositeProposalOperation[]
+): Promise<Map<string, { required: string[] }>> {
+  const kinds = new Map<string, { required: string[] }>();
+  const defined = operations.filter(
+    (op): op is CompositeDefineKindOp => op.op === "define_kind"
+  );
+  if (defined.length === 0) return kinds;
+  const [{ slugifyPropertyKey }, { checkFieldSpec }] = await Promise.all([
+    import("@synap/database"),
+    import("../../routers/hub-protocol/define-profile.js"),
+  ]);
+  for (const op of defined) {
+    if (typeof op.slug !== "string" || !op.slug) continue;
+    const required = (Array.isArray(op.fields) ? op.fields : []).flatMap(
+      (spec) => {
+        const checked = checkFieldSpec(spec);
+        return "field" in checked &&
+          checked.field.required === true &&
+          checked.field.defaultValue === undefined
+          ? [checked.field.slug]
+          : [];
+      }
+    );
+    kinds.set(op.slug, { required });
+    kinds.set(slugifyPropertyKey(op.slug) || op.slug, { required });
+  }
+  return kinds;
 }
 
 /**
@@ -781,10 +927,32 @@ export async function preflightCaptureGraphOperations(
   const invalidEntities: CaptureGraphInvalidEntity[] = [];
   const unmodeledProperties: CaptureGraphUnmodeledEntity[] = [];
   const modeledFields: CaptureGraphModeledFields = {};
+  const planKinds = await planDefinedKinds(operations);
   for (const op of operations) {
     if (op.op !== "create_entity") continue;
     // Linking an existing entity materializes nothing new — no props to check.
     if (op.existingEntityId) continue;
+    // A record of a kind THIS plan defines (report 678f3b): the kind does not
+    // exist until the plan applies (its step runs before every record), so it
+    // resolves against the plan, never against the pod. Its required fields
+    // are the ones the plan declares; the kind door judges the rest.
+    const planKind = planKinds.get(op.profileSlug);
+    if (planKind) {
+      const props = op.properties ?? {};
+      const missing = planKind.required.filter(
+        (slug) => props[slug] === undefined || props[slug] === null
+      );
+      if (missing.length > 0)
+        invalidEntities.push({
+          label: op.title || op.ref || op.profileSlug,
+          profileSlug: op.profileSlug,
+          errors: missing.map(
+            (slug) =>
+              `"${slug}" is required by the kind "${op.profileSlug}" this plan defines`
+          ),
+        });
+      continue;
+    }
     // RESERVED KINDS (e.g. `project`) are refused HERE, with the floor's own
     // wording — not filed as a proposal that `entities.create` refuses at
     // approve. A project is a plan step, never an entity.
@@ -814,7 +982,6 @@ export async function preflightCaptureGraphOperations(
       });
       continue;
     }
-    const propsToCheck: Record<string, unknown> = { ...(op.properties ?? {}) };
     // `content` is folded in the way the materializer does (a long body becomes
     // a linked document, a short one inlines to properties.content) so a profile
     // that required `content` isn't falsely flagged when a body was provided.
@@ -823,14 +990,17 @@ export async function preflightCaptureGraphOperations(
     // linked body document). A `content` the caller put in `properties` still
     // reports — that one IS a property key.
     const bodyFolded = !!op.content && !("content" in (op.properties ?? {}));
-    if (op.content) propsToCheck.content = op.content;
     const {
       valid,
       errors,
       unmodeled: reported,
       modeled,
+      moved,
     } = await propertyValidation.validateEntityCreateForProposal(
-      propsToCheck,
+      {
+        ...(op.properties ?? {}),
+        ...(op.content ? { content: op.content } : {}),
+      },
       profile.id,
       workspaceId,
       {
@@ -839,6 +1009,11 @@ export async function preflightCaptureGraphOperations(
           (profile.defaultValues as Record<string, unknown>) ?? {},
       }
     );
+    // The kind's status sent under another key is filed under its field (the
+    // validator checked it there; `movedTo` on the report says so).
+    if (moved.length > 0 && op.properties) {
+      op.properties = moveMisnamedLifecycle(op.properties, moved).properties;
+    }
     modeledFields[op.profileSlug] ??= modeled;
     if (!valid) {
       invalidEntities.push({
@@ -945,7 +1120,12 @@ export async function validateCaptureRelationTypes(
 
   const validateRelationType = await loadRelationTypeValidator(
     database,
-    workspaceId
+    workspaceId,
+    operations.flatMap((op) =>
+      op.op === "create_workspace"
+        ? (op.relationDefs ?? []).map((d) => d.slug)
+        : []
+    )
   );
   const problems: CaptureRelationProblem[] = [];
   const badSlugs = new Set<string>();
@@ -1009,6 +1189,11 @@ export async function validateCompositeOperations(
  * the SAME ops builder → the SAME preflight → relation slugs through the ONE
  * relation vocabulary validator. Writes nothing.
  *
+ * The key's fence runs too, as filing runs it (`fenceCaptureGraphOperations`,
+ * before preflight, in the space filing would use): a step the key may not
+ * file comes back as a plan problem, a whole-graph refusal as `fenceRefusal`.
+ * Before, the dry run said `valid` and the real send was refused.
+ *
  * NOT seen (decided only at write time): identity dedup against EXISTING
  * entities (a match links instead of creating, which would skip the property
  * check for that entity), workspace re-routing of a lens-less graph, project
@@ -1036,6 +1221,8 @@ export async function dryRunCaptureGraph(
   planProblems: CapturePlanProblem[];
   /** Connected plan only: the steps as they would be filed (pending). */
   planSteps?: CapturePlanStepReceipt[];
+  /** The key's fence refused the whole graph (no step named): its words. */
+  fenceRefusal?: string;
 }> {
   const collapsed = collapseDuplicateEntities(
     input.entities,
@@ -1049,12 +1236,35 @@ export async function dryRunCaptureGraph(
     workspaceId: input.workspaceId,
     plan: rewritePlanEntityRefs(input.plan, collapsed.refRewrites),
   });
+  // The fence filing runs, in the space filing would land in (a pod-wide
+  // graph from a key not limited to spaces goes to the default space).
+  const fenceProblems: CapturePlanProblem[] = [];
+  let fenceRefusal: string | undefined;
+  try {
+    await fenceCaptureGraphOperations(builtOperations, {
+      workspaceId:
+        input.workspaceId ?? (await fencedCaptureDefaultSpace(input.userId)),
+      bindingCount: 0,
+    });
+  } catch (err) {
+    if (err instanceof FencedPlanStepError) {
+      const op = builtOperations[err.step.index];
+      fenceProblems.push({
+        opIndex: err.step.index,
+        ...(err.step.ref ? { ref: err.step.ref } : {}),
+        op: (op?.op ?? err.step.op) as CapturePlanProblem["op"],
+        message: err.message,
+      });
+    } else if (err instanceof TRPCError && err.code === "FORBIDDEN") {
+      fenceRefusal = err.message;
+    } else throw err;
+  }
   const {
     invalidEntities,
     unmodeledProperties,
     modeledFields,
     unresolvedProfiles,
-    planProblems,
+    planProblems: preflightProblems,
     operations,
   } = await preflightCaptureGraphOperations(
     database,
@@ -1080,10 +1290,11 @@ export async function dryRunCaptureGraph(
     relationsFailed,
     entityCount: collapsed.entities.length,
     relationCount: collapsed.relations.length,
-    planProblems,
+    planProblems: [...fenceProblems, ...preflightProblems],
     ...(hasComposedSteps(operations)
       ? { planSteps: planStepReceipts(operations) }
       : {}),
+    ...(fenceRefusal ? { fenceRefusal } : {}),
   };
 }
 
@@ -1092,6 +1303,10 @@ export async function submitCaptureGraph(
 ): Promise<SubmitCaptureGraphResult> {
   const { userId } = input;
   let workspaceId = input.workspaceId ?? null;
+  if (input.filedByPod && input.agentUserId) {
+    // An agent key would auto-apply what the pod may only propose.
+    throw new Error("A proposal the pod files carries no agent key.");
+  }
 
   // PROJECT NAME-REF (piece D). A plan may name a project instead of passing a
   // UUID. Resolve it here, at the submit boundary, with the SAME precedence as a
@@ -1185,6 +1400,23 @@ export async function submitCaptureGraph(
         { err, userId },
         "capture/graph: workspace placement resolve failed — staying pod-wide"
       );
+    }
+  }
+  // A key limited by its grant files nothing pod-wide (the fence refuses it):
+  // a graph placement left pod-wide lands in the person's default space (a
+  // fresh pod's general space), said on the receipt, never silent.
+  if (workspaceId === null) {
+    const fallback = await fencedCaptureDefaultSpace(userId);
+    if (fallback) {
+      workspaceId = fallback;
+      placement = {
+        workspaceId: fallback,
+        rung: 6,
+        reason:
+          "This key files into a space, and no space was named or inferred: it went to your default space.",
+        candidates: placement?.candidates ?? [],
+      };
+      pendingWorkspaceSwitch = undefined;
     }
   }
   const placementReceipt = {
@@ -1313,6 +1545,8 @@ export async function submitCaptureGraph(
   // owner-private, and a bare `isNull(workspaceId)` admitted every user's
   // pod-personal rows — their titles then rode the proposal and the receipt.
   const itemChecks: DuplicateCheck[] = [];
+  const nearTwinRefusals: NearTwinRefusal[] = [];
+  const nearTwinAdvised: NearTwinAdvice[] = [];
   const toResolve = graphEntities.filter((e) => !e.existingEntityId);
   if (toResolve.length > 0) {
     const weakScope = and(
@@ -1342,6 +1576,7 @@ export async function submitCaptureGraph(
           kind: e.profileSlug,
         }),
         properties: e.properties,
+        description: e.description ?? null,
         recordScope: weakScope,
         forRef: e.ref,
         ...(pending ? { pending } : {}),
@@ -1368,7 +1603,57 @@ export async function submitCaptureGraph(
           continue;
         }
       }
-      itemChecks.push(answer.check);
+      // NEAR-TWIN (founder decision a74280cf, "refuse twins"): an AGENT's
+      // item that says what an OPEN record of its kind already says is not
+      // filed beside it. It is linked onto that record (its relations land
+      // there, none of its fields are written) and its evidence is appended
+      // to the record by an `update_entity` op of this same graph, governed
+      // with it. The caller reads why in `warnings`; `distinctFrom` naming
+      // the twin files it as new. A person's own capture is never refused.
+      const checked =
+        answer.nearTwins?.status === "checked" ? answer.nearTwins : null;
+      const refusing =
+        input.agentUserId && checked
+          ? refusingTwins(checked.twins, e.distinctFrom)
+          : [];
+      const twin = refusing[0];
+      if (checked && twin && (await grantMayLinkRecord(twin.id))) {
+        nearTwinRefusals.push(
+          nearTwinRefusal(e, twin, checked.posture.appendTo)
+        );
+        logger.info(
+          {
+            userId,
+            agentUserId: input.agentUserId,
+            forRef: e.ref,
+            kind: e.profileSlug,
+            twinId: twin.id,
+            similarity: twin.similarity,
+          },
+          "capture/graph: near-twin refused onto the existing record"
+        );
+        e.existingEntityId = twin.id;
+        e.properties = {};
+        delete e.description;
+        delete e.content;
+        delete e.facets;
+        continue;
+      }
+      // A twin the caller declared distinct is not a duplicate question.
+      const distinct = new Set(
+        (e.distinctFrom ?? []).map((id) => id.toLowerCase())
+      );
+      // What it may be the same as, without being refused: said, not reviewed.
+      if (answer.nearTwins?.status === "checked") {
+        nearTwinAdvised.push(
+          ...nearTwinAdvice(e, answer.nearTwins.twins, distinct)
+        );
+      }
+      itemChecks.push(
+        distinct.size === 0
+          ? answer.check
+          : withoutDeclaredDistinct(answer.check, distinct)
+      );
     }
   }
   const duplicateCheck =
@@ -1423,9 +1708,12 @@ export async function submitCaptureGraph(
     workspaceId,
     ...(planInput ? { plan: planInput } : {}),
   });
+  // A refused near-twin's evidence, appended to the record it was linked onto.
+  builtOperations.push(...nearTwinEvidenceOps(nearTwinRefusals));
   // A key limited to spaces captures only inside its grant, on BOTH terminals
-  // (auto-apply and pending): each record pinned to the graph's space and
-  // checked by the gate's rung 0, every other op refused.
+  // (auto-apply and pending): each record and plan step pinned to the graph's
+  // space and checked by the gate's rung 0; a skill, automation or playbook,
+  // a new space, project or goal, and any arm not decided yet are refused.
   await fenceCaptureGraphOperations(builtOperations, {
     workspaceId,
     bindingCount: bindings.length,
@@ -1464,109 +1752,57 @@ export async function submitCaptureGraph(
     // Rejected BEFORE any proposal is filed — pending-proposal-one-door untouched.
     throw new CaptureGraphValidationError(invalidEntities, submitProblems);
   }
+  // A plan files no question: an agent's `create_document` step or entity
+  // body holding a question DEFINITION is refused here, before any proposal
+  // (the approval writers refuse a plan filed before this, too).
+  assertNoUnfiledAskDefinition(
+    operations.flatMap((op) =>
+      (op.op === "create_document" || op.op === "create_entity") &&
+      typeof (op as { content?: unknown }).content === "string"
+        ? [(op as { content: string }).content]
+        : []
+    ),
+    input.agentUserId
+  );
   const homes = computeImportHomes(operations);
   const isPlan = hasComposedSteps(operations);
 
   // ── WORKSPACE JOIN: the whole graph, or nothing (finding 590ca76a) ───────
-  // An agent that is not a member of a space the graph lands in used to reach
-  // the gate one write at a time: the first write into that space was kept on
-  // the join, the materializer then stopped, and approving the join replayed
-  // that ONE entity (the receipt read `approval_failed`, the rest was lost).
-  // Asked here, before either terminal and before anything is written: the
-  // graph is kept WHOLE on the join and replayed through this same door once
-  // the join is approved, where it auto-applies or files for review as a
-  // member's graph would. After validation, so a graph that could never apply
-  // is refused now rather than kept.
+  // A graph lands all or nothing: an agent whose person may not write in a
+  // space the graph lands in is refused before anything is written.
   if (input.agentUserId) {
-    const kept: KeptCaptureGraph = {
-      // Names the row on the join's review card (`deriveDeferredWritesReview`).
-      title: summary,
-      entities: input.entities,
-      relations: input.relations ?? [],
-      bindings: input.bindings ?? [],
-      ...(input.plan ? { plan: input.plan } : {}),
-      // Where it was placed now: the replay lands in the same space.
-      workspaceId,
-      projectId: resolvedProjectId,
-      ...(input.summary ? { summary: input.summary } : {}),
-      source,
-      ...(input.channelId ? { channelId: input.channelId } : {}),
-      ...(input.sourceMessageId
-        ? { sourceMessageId: input.sourceMessageId }
-        : {}),
-      ...(input.sessionSource ? { sessionSource: input.sessionSource } : {}),
-      ...(input.rawSource ? { rawSource: input.rawSource } : {}),
-      ...(input.sourceDocumentIds?.length
-        ? { sourceDocumentIds: input.sourceDocumentIds }
-        : {}),
-    };
-    const park = await parkWriteOnWorkspaceJoin({
-      userId,
-      agentUserId: input.agentUserId,
-      workspaceIds: [
+    const spaces = new Set(
+      [
         workspaceId,
         ...operations.map(
           (op) =>
             (op as { targetWorkspaceId?: string | null }).targetWorkspaceId
         ),
-      ],
-      permissionAction: "create",
-      subjectType: CAPTURE_GRAPH_JOIN_PAIR.subjectType,
-      action: CAPTURE_GRAPH_JOIN_PAIR.action,
-      data: kept as unknown as Record<string, unknown>,
-      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-      projectId: resolvedProjectId,
-      ...(input.sourceMessageId
-        ? { sourceMessageId: input.sourceMessageId }
-        : {}),
-      ...(input.channelId ? { threadId: input.channelId } : {}),
-    });
-    if (park && "denied" in park && park.denied) {
-      throw new TRPCError({ code: "FORBIDDEN", message: park.reason });
-    }
-    if (park && "proposalId" in park && park.proposalId) {
-      const joinId = park.proposalId;
-      const deferred = park.deferred === true;
-      const parkedScope: StoredCaptureScope = {
-        workspaceId,
-        projectId: resolvedProjectId,
-        sessionId: input.sessionId ?? null,
-      };
-      return {
-        proposalId: joinId,
-        entityCount: graphEntities.length,
-        relationCount: relations.length,
-        bindingCount: bindings.length,
-        reviewUrl: park.reviewUrl,
-        summary,
-        applied: false,
-        ...(isPlan ? { plan: { steps: planStepReceipts(operations) } } : {}),
-        sessionId: parkedScope.sessionId,
-        scope: parkedScope,
-        joinGate: {
-          proposalId: joinId,
-          deferred,
-          ...(park.deferredRef ? { ref: park.deferredRef } : {}),
-          message: proposedMessageFor(park.proposalType, summary, deferred),
-        },
-        ...(projectOutcome ? { project: projectOutcome } : {}),
-        ...placementReceipt,
-        writeReceipt: {
-          state: "pending",
-          proposalId: joinId,
-          ...(park.reviewUrl ? { reviewUrl: park.reviewUrl } : {}),
-          effectiveWorkspaceId: workspaceId,
-          ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
-          ...(projectOutcome ? { project: projectOutcome } : {}),
-          source,
-        },
-      };
+      ].filter((w): w is string => typeof w === "string")
+    );
+    for (const space of spaces) {
+      if (
+        !(await gateAdmitsWorkspace({
+          userId,
+          workspaceId: space,
+          action: "create",
+        }))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: AGENT_PERSON_NOT_MEMBER,
+        });
+      }
     }
   }
   // A project step below the agent evidence floor is shown to a human with
   // its marker — it can never be auto-applied past that human.
+  // A domain's space, kinds and lifecycles are a person's: their own doors
+  // always propose for an agent (a lifecycle for a person too).
   const planNeedsReview = operations.some(
-    (op) => op.op === "create_project" && op.evidence?.belowAgentFloor === true
+    (op) =>
+      (op.op === "create_project" && op.evidence?.belowAgentFloor === true) ||
+      isDomainOperation(op)
   );
 
   // NOTE: `summary`, `source`, `bindingNote` are computed ABOVE (before the
@@ -1587,10 +1823,17 @@ export async function submitCaptureGraph(
   const requiredLinks = await checkRequiredLinksForGraph(operations, db);
   const requiredLinkAdvisory =
     requiredLinks.status !== "clear" ? { requiredLinks } : {};
-  const requiredLinkReply =
-    requiredLinks.status !== "clear"
-      ? { requiredLinks, warnings: requiredLinkWarnings(requiredLinks) }
-      : {};
+  const replyWarnings = [
+    ...nearTwinWarnings(nearTwinRefusals),
+    ...nearTwinAdviceWarnings(nearTwinAdvised),
+    ...(requiredLinks.status !== "clear"
+      ? requiredLinkWarnings(requiredLinks)
+      : []),
+  ];
+  const requiredLinkReply = {
+    ...(requiredLinks.status !== "clear" ? { requiredLinks } : {}),
+    ...(replyWarnings.length > 0 ? { warnings: replyWarnings } : {}),
+  };
 
   // Reusable proposal-provenance block (rawSource is bounded, proposal-data-only).
   const proposalProvenance = input.rawSource
@@ -1792,16 +2035,53 @@ export async function submitCaptureGraph(
             ? { governanceProposalId: captureProposalId }
             : {}),
         };
-        const materialized = await materializeAgentGraphUnderReceipt(
-          compositeCtx,
-          {
+        let materialized: Awaited<
+          ReturnType<typeof materializeAgentGraphUnderReceipt>
+        >;
+        try {
+          materialized = await materializeAgentGraphUnderReceipt(compositeCtx, {
             receipt: captureReceipt,
             operations,
             agentUserId: input.agentUserId ?? null,
             source,
             idempotencyKey,
-          }
-        );
+          });
+        } catch (err) {
+          // PART of it landed (`applyWhatItCan`): the receipt already records
+          // what landed, each member that could not be filed and what waits
+          // (`runMaterializationUnderReceipt`). The caller is told exactly
+          // that, never the first member's error as if nothing landed.
+          const partialReply = captureReceipt?.id
+            ? await readCapturePartial(captureReceipt.id, err)
+            : null;
+          if (!partialReply) throw err;
+          const scope: StoredCaptureScope = storedScopeOfProposal(
+            captureReceipt!
+          );
+          return {
+            proposalId: captureReceipt!.id,
+            entityCount: graphEntities.length,
+            relationCount: partialReply.relationCount,
+            bindingCount: bindings.length,
+            reviewUrl: undefined,
+            summary,
+            applied: true,
+            sessionId: scope.sessionId,
+            scope,
+            ...(projectOutcome ? { project: projectOutcome } : {}),
+            ...placementReceipt,
+            partial: partialReply.partial,
+            writeReceipt: {
+              state: "partial",
+              proposalId: captureReceipt!.id,
+              effectiveWorkspaceId: scope.workspaceId,
+              ...(scope.projectId ? { projectId: scope.projectId } : {}),
+              ...(projectOutcome ? { project: projectOutcome } : {}),
+              source,
+              entityIds: partialReply.entityIds,
+            },
+          };
+        }
 
         // Complete the receipt inserted BEFORE materialization: fill in what
         // actually landed, so the row is traceable, shows in the Proposals app,
@@ -1841,6 +2121,14 @@ export async function submitCaptureGraph(
           }
         }
 
+        // Every step's ref → the id it got, read off the record the receipt
+        // row carries (the SAME map a proposal read gives once a pending plan
+        // applies): report 251a3e.
+        const appliedIds = isPlan
+          ? materializedIdsOf({
+              materialized: buildMaterializedRecord(materialized),
+            })
+          : undefined;
         return {
           proposalId: recordId,
           entityCount: graphEntities.length,
@@ -1890,6 +2178,7 @@ export async function submitCaptureGraph(
                       ),
                     ])
                   ),
+                  ...(appliedIds ? { materializedIds: appliedIds } : {}),
                 },
               }
             : {}),
@@ -1975,6 +2264,8 @@ export async function submitCaptureGraph(
     // dedup. A webhook/cron/human-confirm caller still has no agentUserId, so
     // it stays correctly unattributed.
     ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+    // The pod's own proposal (a loop): its machine author, not the person.
+    ...(input.filedByPod ? { createdBy: input.filedByPod.author } : {}),
     // Why an agent's graph waits: the duplicate door (B2c), else the reason
     // the first proposing member was given, as the single-entity gate stores.
     ...(input.agentUserId && (possibleDuplicate || memberReason)
@@ -1995,6 +2286,8 @@ export async function submitCaptureGraph(
     // `bindings` rides alongside operations; the approve flow applies them after
     // materialization (resolving entityRef → real id).
     data: {
+      // The loop's own facts first: nothing it says can replace the plan.
+      ...(input.filedByPod?.data ?? {}),
       operations,
       // This is the actual origin stamped at materialization; graph is a
       // transport shape, not an origin the entity router understands.
@@ -2063,78 +2356,6 @@ export async function submitCaptureGraph(
 }
 
 /**
- * The pair a capture graph is kept under on a workspace join: the capture
- * door's own governed-door key (`entity/capture.graph`), replayable
- * (`REPLAYABLE_DEFERRED_PAIRS`).
- */
-export const CAPTURE_GRAPH_JOIN_PAIR = {
-  subjectType: "entity",
-  action: "capture.graph",
-} as const;
-
-/** A whole capture graph as the join keeps it (`DeferredWrite.data`). */
-interface KeptCaptureGraph {
-  title: string;
-  entities: CaptureGraphEntity[];
-  relations: CaptureGraphRelation[];
-  bindings: CaptureGraphBinding[];
-  plan?: CapturePlanInput;
-  workspaceId: string | null;
-  projectId: string | null;
-  summary?: string;
-  source: HubWriteSource;
-  channelId?: string;
-  sourceMessageId?: string;
-  sessionSource?: SubmitCaptureGraphInput["sessionSource"];
-  rawSource?: SubmitCaptureGraphInput["rawSource"];
-  sourceDocumentIds?: string[];
-}
-
-/**
- * Replay a graph kept on an APPROVED join (`services/governance/
- * deferred-writes.ts` calls it as the agent, inside the key's grant): the
- * whole graph goes through this door again, now as a member, and lands as a
- * member's graph would: auto-applied, or filed for review. The answer is in
- * the replay table's words (`readDoorAnswer`).
- */
-export async function replayKeptCaptureGraph(
-  w: DeferredWrite
-): Promise<Record<string, unknown>> {
-  const d = w.data as unknown as KeptCaptureGraph;
-  const result = await submitCaptureGraph({
-    userId: w.userId,
-    agentUserId: w.agentUserId,
-    workspaceId: d.workspaceId,
-    projectId: d.projectId,
-    ...(w.sessionId ? { sessionId: w.sessionId } : {}),
-    ...(d.sessionSource ? { sessionSource: d.sessionSource } : {}),
-    source: d.source,
-    ...(d.channelId ? { channelId: d.channelId } : {}),
-    ...(d.sourceMessageId ? { sourceMessageId: d.sourceMessageId } : {}),
-    ...(d.rawSource ? { rawSource: d.rawSource } : {}),
-    ...(d.sourceDocumentIds?.length
-      ? { sourceDocumentIds: d.sourceDocumentIds }
-      : {}),
-    entities: d.entities,
-    relations: d.relations,
-    bindings: d.bindings,
-    ...(d.plan ? { plan: d.plan } : {}),
-    ...(d.summary ? { summary: d.summary } : {}),
-  });
-  if (result.joinGate) {
-    // Another space still misses the agent: never a write, said as one.
-    return {
-      status: "proposed",
-      proposalType: "join",
-      proposalId: result.proposalId,
-    };
-  }
-  return result.applied
-    ? { status: result.writeReceipt.state, id: result.proposalId }
-    : { status: "proposed", proposalId: result.proposalId };
-}
-
-/**
  * The composite ctx an agent graph materializes under when the policy let it
  * execute: a DIRECT operator write, `governanceProposalId` naming its
  * `auto_approved` receipt only once that row exists (the FK).
@@ -2147,6 +2368,50 @@ export interface AgentGraphMaterializeCtx {
   workspaceRole: string;
   sessionId: string | null;
   governanceProposalId?: string;
+}
+
+/**
+ * What a capture that applied part of itself answers its caller, read off its
+ * receipt as the failure path stamped it (`runMaterializationUnderReceipt`):
+ * the same reading the approve door answers a person with (`partialApplyOf`),
+ * plus each failed member's reason, the records that landed and the links.
+ * Null when the materializer's throw was not a partial apply (`err` carries
+ * no member failure), or the receipt records no failed member: the caller
+ * then re-throws, as before.
+ */
+export async function readCapturePartial(
+  proposalId: string,
+  err: unknown
+): Promise<{
+  partial: NonNullable<SubmitCaptureGraphResult["partial"]>;
+  entityIds: string[];
+  relationCount: number;
+} | null> {
+  if (!readPartialMaterialization(err)?.memberFailures?.length) return null;
+  const [row] = await db
+    .select({ data: proposals.data })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const partial = row ? partialApplyOf(row.data) : null;
+  if (!row || !partial) return null;
+  const materialized = (row.data as { materialized?: Record<string, unknown> })
+    .materialized;
+  const ids = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return {
+    partial: {
+      ...partial,
+      failed: memberRepairsOf(row.data).map((m) => ({
+        key: m.key,
+        ...(m.title ? { title: m.title } : {}),
+        errorClass: m.errorClass,
+        reason: m.reason,
+      })),
+    },
+    entityIds: ids(materialized?.entityIds),
+    relationCount: ids(materialized?.relationIds).length,
+  };
 }
 
 /**
@@ -2191,6 +2456,9 @@ export async function materializeAgentGraphUnderReceipt(
         ),
       {
         source,
+        // A capture applies what it can: a member that cannot be filed is
+        // recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+        applyWhatItCan: true,
         // Homes are per-op via stampScopeAwareHomesOnOps (targetWorkspaceId
         // on workspace-scoped kinds only). Do NOT blanket workspaceScoped —
         // that re-pinned pod identity into the graph home (folder prison).
@@ -2212,6 +2480,7 @@ export async function materializeAgentGraphUnderReceipt(
           proposal: {
             id: receipt?.id ?? null,
             sessionId,
+            agentUserId,
           },
         }),
         // Rule Loop callers — the SAME three canonical doors proposal

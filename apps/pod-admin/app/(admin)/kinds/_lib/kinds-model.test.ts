@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { openIn } from "../../../../lib/open-in";
 import {
-  kindAppTarget,
   kindPill,
   kindRows,
   recordsLine,
   retireOutcome,
   schemaFindings,
   scopeLabel,
+  shownTidyItems,
   tidyItems,
+  TIDY_ROW_CAP,
   type DiagnoseSectionLike,
   type ProfileLike,
 } from "./kinds-model";
@@ -183,9 +183,9 @@ describe("tidyItems", () => {
       profileId: "p-empty",
       workspaceId: "w1",
     });
-    // A shared kind has no space to file in — the app, never a guessed one.
+    // A shared kind has no space to file in: no act, never a guessed one.
     expect(items.find((i) => i.key === "zero:p-shared-empty")!.action).toEqual({
-      kind: "app",
+      kind: "none",
     });
   });
 
@@ -194,7 +194,8 @@ describe("tidyItems", () => {
     expect(twin.sentence).toContain(
       "2 kinds are named “project” (Builder, CRM)"
     );
-    expect(twin.action.kind).toBe("app");
+    expect(twin.action.kind).toBe("none");
+    expect(twin.sentence).not.toMatch(/in the app/);
     expect(twin.focusId).toBe("p-proj-a");
     const link = items.find((i) => i.key === "link:task:legacy_due")!;
     expect(link.title).toBe("Task");
@@ -237,15 +238,19 @@ describe("retireOutcome", () => {
   });
 });
 
-describe("kindAppTarget", () => {
-  it("opens the desktop Data app on the Kinds tab, filtered to the slug", () => {
-    expect(openIn(kindAppTarget("contact")).href).toBe(
-      "synap://open/app/data?tab=profiles&kindSlugs=contact"
-    );
+describe("shownTidyItems", () => {
+  const many = Array.from({ length: 84 }, (_, i) => `item-${i}`);
+
+  it("draws at most TIDY_ROW_CAP rows until Show all is asked for", () => {
+    expect(TIDY_ROW_CAP).toBe(3);
+    expect(shownTidyItems(many, false)).toEqual(["item-0", "item-1", "item-2"]);
   });
 
-  it("keeps a slug with a separator in ONE param, never a second one", () => {
-    const href = openIn(kindAppTarget("a&b=c,d")).href;
-    expect(new URL(href).searchParams.getAll("kindSlugs")).toEqual(["a&b=c,d"]);
+  it("draws every row once Show all is asked for", () => {
+    expect(shownTidyItems(many, true)).toHaveLength(84);
+  });
+
+  it("draws a short list whole", () => {
+    expect(shownTidyItems(["a", "b"], false)).toEqual(["a", "b"]);
   });
 });

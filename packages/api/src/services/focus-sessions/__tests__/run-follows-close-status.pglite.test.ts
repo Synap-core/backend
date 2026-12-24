@@ -102,14 +102,17 @@ vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   playbooks,
   playbookRuns,
+  sessionStageRuns,
   proposals,
   notifications,
   notificationPreferences,
   users,
   vaultGrants,
+  sessionRunners,
 } from "@synap/database";
 import {
   completeFocusSession,
@@ -136,9 +139,13 @@ const q = <T>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   for (const t of [
     focusSessions,
+    eventOutbox,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     playbooks,
     playbookRuns,
+    sessionStageRuns,
     proposals,
     notifications,
     notificationPreferences,
@@ -155,6 +162,15 @@ beforeAll(async () => {
       join(
         dirname(fileURLToPath(import.meta.url)),
         "../../../../../database/migrations/0267_session_criteria_and_evaluations.sql"
+      ),
+      "utf8"
+    )
+  );
+  await h.client!.exec(
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../../../database/migrations/0571_session_evaluations_criterion.sql"
       ),
       "utf8"
     )

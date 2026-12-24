@@ -48,6 +48,8 @@ import {
 import type { EventRepository } from "../repositories/event-repository.js";
 import { uploadDocumentVersionSnapshot } from "../utils/document-version-storage.js";
 import { createDocumentWithContent } from "../utils/claim-document-revision.js";
+import { assertNoUnfiledAskDefinition } from "../utils/ask-definition-guard.js";
+import { isHtmlPageBody } from "../utils/html-page.js";
 // The ONE long-form heuristic every writer surface calls.
 import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 
@@ -57,10 +59,17 @@ const logger = createLogger({ module: "entity-body-service" });
  * Map a mime type → `documents.type`. Behavior-identical to file-upload.ts's
  * `documentTypeForMimeType` (returns "file" for unknown/binary — the DB column
  * is free `text`, so the value is stored verbatim).
+ *
+ * An uploaded HTML file is stored as an inert FILE (its bytes, downloadable),
+ * never as a runnable page (surfaces review S6, 27 Nov 2026): a page runs
+ * code in every viewer's frame, so it is written only through the HTML page
+ * door (`createHtmlPage`: the size cap, the declared reads, its review). It
+ * is checked before the `text/` rule, which would otherwise make it a `text`
+ * document with an html mime: a page too (`isFramePage`).
  */
 function documentTypeForMimeType(mimeType: string): string {
   if (mimeType === "text/markdown") return "markdown";
-  if (mimeType === "text/html") return "html";
+  if (isHtmlPageBody({ mimeType })) return "file";
   if (mimeType.startsWith("text/")) return "text";
   if (mimeType === "application/json") return "code";
   if (mimeType === "application/pdf") return "pdf";
@@ -100,6 +109,12 @@ interface SetBodyCommon {
   /** Human-facing document title. */
   title?: string;
   provenance: BodyProvenance;
+  /**
+   * Text mode only: make the body a document whatever its length (skips the
+   * long-form heuristic). A file note imported from a vault always has a body
+   * document; a short capture does not (it stays `properties.content`).
+   */
+  forceDocument?: boolean;
 }
 
 export type SetBodyParams =
@@ -213,9 +228,24 @@ export class EntityBodyService {
   ): Promise<SetBodyResult> {
     const { text, entityId, userId, workspaceId, title, provenance } = params;
     if (!text) return {};
-    // Behavior-preserving: apply the EXISTING heuristic. The always-document
-    // flip (materialize every body) is Wave 4, NOT here.
-    if (!shouldMaterializeAsDocument(text)) return { inlineContent: text };
+    // An agent's body holding a question DEFINITION is refused, short or long,
+    // BEFORE the inline/document split and outside the fold-back below: no
+    // body door files questions (`ask-definition-guard.ts`), and a refusal
+    // folded into `properties.content` would store the block raw after all.
+    assertNoUnfiledAskDefinition(
+      [text],
+      provenance.agentUserId,
+      "write",
+      "body",
+      // The pod's own words are kept inside any request, a key's included.
+      !provenance.agentUserId && provenance.createdByKind === "system"
+        ? { writer: "person" }
+        : undefined
+    );
+    // The heuristic decides unless the caller says this body is always a
+    // document (`forceDocument`: an imported file note).
+    if (!params.forceDocument && !shouldMaterializeAsDocument(text))
+      return { inlineContent: text };
 
     try {
       // The ONE create door: fresh-key upload + row + v1 checkpoint.

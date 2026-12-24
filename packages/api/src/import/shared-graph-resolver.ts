@@ -21,7 +21,7 @@
  * import its `normTitle` (single source of truth).
  */
 
-import { normTitle } from "./import-deep.js";
+import { normTitle, variantTitleKey } from "./import-deep.js";
 
 /** Live-search delegate — same signature as `makeGraphResolver(...)` returns. */
 type LiveResolve = (
@@ -34,17 +34,18 @@ type LiveResolve = (
 const MAX_EXISTING_NAME_HINTS = 120;
 
 export class SharedGraphResolver {
-  /** "slug|normTitle" → synthetic ref of an entity created in an earlier chunk. */
+  /** "slug|variantTitleKey" → synthetic ref of an entity created in an earlier chunk. */
   private readonly refByKey = new Map<string, string>();
   /** Accumulated normalized entity titles (the `existingEntityNames` hint). */
   private readonly seenTitles = new Set<string>();
-  /** Memoized live-search results — "slug|normTitle" → realId | null. */
+  /** Memoized live-search results — "slug|variantTitleKey" → realId | null. */
   private readonly existingResolved = new Map<string, string | null>();
 
   constructor(private readonly liveResolve: LiveResolve) {}
 
   private static key(slug: string, title: string): string {
-    return `${slug}|${normTitle(title)}`;
+    // The same merge key as the deep importer's own (title variants are one).
+    return `${slug}|${variantTitleKey(title)}`;
   }
 
   /**
@@ -54,7 +55,8 @@ export class SharedGraphResolver {
    *
    * The returned id may be a synthetic ref (for an earlier-chunk creation) — the
    * deep importer treats it as `existingEntityId`, and on materialize that ref
-   * resolves to the real id via the cumulative ref→id map (applyLarge seeds it).
+   * resolves to the real id through the ref→id map of the one materialize
+   * call that applies the whole graph.
    */
   async resolveExisting(slug: string, title: string): Promise<string | null> {
     const k = SharedGraphResolver.key(slug, title);

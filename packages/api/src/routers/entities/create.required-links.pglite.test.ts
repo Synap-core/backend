@@ -50,13 +50,14 @@ vi.mock("../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: h.gate,
   previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
   proposedMessageFor: vi.fn(() => "proposed"),
-  isJoinGate: vi.fn(() => false),
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));

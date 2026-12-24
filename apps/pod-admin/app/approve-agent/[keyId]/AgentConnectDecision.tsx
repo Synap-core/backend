@@ -16,11 +16,11 @@
  * Each host draws its own frame and its own outcome.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@heroui/react";
 import { Check } from "lucide-react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { publicPodUrl } from "../../../lib/public-pod-url";
+import { usePodAddress } from "../../../lib/pod-address";
 import {
   approveLabel,
   viewPendingAccess,
@@ -47,6 +47,8 @@ import {
 import { AgentInComputerBlock } from "./AgentInComputerBlock";
 import { usePresence } from "../../_lib/presence/presence-provider";
 import { approvePendingKey } from "../../_lib/presence/pending-key-approval";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 /** What the pending key would be allowed to do — read from the pod, never assumed. */
 type DetailsRead =
@@ -58,7 +60,7 @@ type DetailsRead =
       /** 0395: the computer, job and permission — null off a computer. */
       computer: AgentInComputerView | null;
     }
-  | { state: "failed"; message: string };
+  | { state: "failed" };
 
 export type AgentConnectStep =
   | { kind: "idle" }
@@ -69,7 +71,7 @@ export type AgentConnectStep =
 
 export function useAgentConnect(keyId: string, agentType: string) {
   const [step, setStep] = useState<AgentConnectStep>({ kind: "idle" });
-  const podUrl = useMemo(() => publicPodUrl(), []);
+  const podUrl = usePodAddress();
   const [details, setDetails] = useState<DetailsRead>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The agent's other connections the person chose to switch off too.
@@ -98,11 +100,8 @@ export function useAgentConnect(keyId: string, agentType: string) {
           });
       })
       .catch((err) => {
-        if (live)
-          setDetails({
-            state: "failed",
-            message: err instanceof Error ? err.message : "Couldn't read",
-          });
+        console.warn("[approve-agent] could not read its access:", err);
+        if (live) setDetails({ state: "failed" });
       });
     return () => {
       live = false;
@@ -174,7 +173,7 @@ export function useAgentConnect(keyId: string, agentType: string) {
       } catch (err) {
         setStep({
           kind: "error",
-          message: err instanceof Error ? err.message : "Something went wrong",
+          message: personError(err),
         });
       }
     },
@@ -222,15 +221,11 @@ export function AgentConnectDecision({
           <p className="text-small text-foreground/65">Reading…</p>
         )}
         {details.state === "failed" && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-2 text-small text-danger"
-          >
-            <span>Couldn&apos;t read what it asks for: {details.message}</span>
-            <Button size="sm" variant="flat" onPress={agent.retry}>
-              Retry
-            </Button>
-          </div>
+          <ResourceRowError
+            compact
+            message="Couldn't read what it asks for."
+            onRetry={agent.retry}
+          />
         )}
         {details.state === "ok" && <PendingAccessBlock view={details.view} />}
       </div>

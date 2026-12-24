@@ -86,6 +86,46 @@ describe("buildProviderRequest — GraphQL transport", () => {
   });
 });
 
+/**
+ * Ticket 2c70d9: `linkedin_list_posts` called without `identifier` built
+ * `/acct/users//posts`, and the provider answered an empty list, read as
+ * "no posts". A path parameter left blank is now refused by name, before
+ * any call; a blank query value is still dropped.
+ */
+describe("buildProviderRequest — a blank path parameter is refused by name", () => {
+  const listPosts: ProviderVerbSpec = {
+    tool: "unipile",
+    method: "GET",
+    pathTemplate: "/{{accountId}}/users/{{identifier}}/posts",
+    query: { cursor: "{{cursor}}" },
+  };
+
+  it("missing, null, empty or blank: throws naming the parameter", () => {
+    for (const identifier of [undefined, null, "", "  "]) {
+      expect(() =>
+        buildProviderRequest(listPosts, { accountId: "acct", identifier })
+      ).toThrow(/path parameter "identifier" is missing/);
+    }
+  });
+
+  it("present: the path is built and the blank query key still dropped", () => {
+    const parts = buildProviderRequest(listPosts, {
+      accountId: "acct",
+      identifier: "me",
+    });
+    expect(parts.path).toBe("/acct/users/me/posts");
+    expect(parts.query).toBe("");
+  });
+
+  it("the run door sends nothing", async () => {
+    mockDispatch.mockReset();
+    await expect(
+      executeProviderVerb(listPosts, { accountId: "acct" }, opts)
+    ).rejects.toThrow(/path parameter "identifier" is missing/);
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+});
+
 describe("executeProviderVerb — GraphQL execution", () => {
   beforeEach(() => mockDispatch.mockReset());
 

@@ -39,6 +39,14 @@ export type CloudState =
   | { status: "not-linked" }
   | { status: "failed"; reason: string };
 
+// ── Step ids (one-flow onboarding) ─────────────────────────────────────────
+
+/**
+ * Every step id a page here is drawn for: the pod's ids, plus `defaults`,
+ * whose page stays reachable but is no longer a step of the journey.
+ */
+export type StepId = StartStepId | "start:defaults";
+
 /** `onboarding.startState`, the fields pod-admin reads. */
 export interface StartState {
   due: boolean;
@@ -47,30 +55,57 @@ export interface StartState {
     progress?: { values?: { start?: StartValues } };
   } | null;
   next: StartStepId | null;
+  /**
+   * What the pod counted (a fact it derives); null = it could not count. The
+   * whole object is null for a member, who is not onboarded.
+   */
+  facts?: {
+    toolsInstalled: number | null;
+    projectsCount: number | null;
+    waysIn: number | null;
+  } | null;
   cloud: CloudState | null;
   starts?: StartCard[];
+}
+
+/** The counts a step page shows; null = unmeasured, never 0. */
+export function stepCountsOf(state: StartState): {
+  toolsInstalled: number | null;
+  projectsCount: number | null;
+} {
+  return {
+    toolsInstalled: state.facts?.toolsInstalled ?? null,
+    projectsCount: state.facts?.projectsCount ?? null,
+  };
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
 
 /**
- * Each step's page. Pod admin's journey is the work question (`/start`), the
- * secure-access step (`/start/access`) and the defaults (`/start/defaults`),
- * then done (founder, 7 Nov 2026, session 539e519b): the pod finishes the
- * journey when the defaults are passed. `start:done` is never a page: an
- * open journey whose next step is `done` goes Home. Add a step to
- * `STEPS_WITH_PAGE` only together with its page: the guard in
- * `start-shell.test.tsx` derives the existing pages from `app/`.
+ * Each step's page, in the order the trail shows them: the work question
+ * (`/start`), the tools, the first projects, the apps now approved, then
+ * secure access (`/start/access`), then done (plan 07f25702, one flow).
+ * `start:done` is never a page: an open journey whose next step is `done`
+ * goes Home. The defaults page (`/start/defaults`) stays reachable but is no
+ * longer a step on the trail. Add a step to `STEPS_WITH_PAGE` only together
+ * with its page: the guard in `start-shell.test.tsx` derives the existing
+ * pages from `app/`.
  */
 export const STEPS_WITH_PAGE: readonly StartStepId[] = [
   "start:intent",
+  "start:tools",
+  "start:projects",
+  "start:apps",
   "start:access",
-  "start:defaults",
 ];
 
-export function startStepHref(step: StartStepId): string {
+/** The page the defaults step lives on: reachable, off the trail. */
+const DEFAULTS_HREF = "/start/defaults";
+
+export function startStepHref(step: StepId): string {
   if (step === "start:intent") return "/start";
   if (step === "start:done") return navHref("home");
+  if (step === "start:defaults") return DEFAULTS_HREF;
   if (STEPS_WITH_PAGE.includes(step)) {
     return `/start/${step.slice("start:".length)}`;
   }
@@ -84,12 +119,16 @@ export function startBandStep(param: string | null): StartStepId | null {
 }
 
 /** "Step N of M" — the trail every `/start` page shows. */
-export function startStepNumber(step: StartStepId): {
+export function startStepNumber(step: StepId): {
   n: number;
   of: number;
 } {
-  // `done` is not a step the person takes: the trail counts the pages.
-  return { n: START_STEP_IDS.indexOf(step) + 1, of: STEPS_WITH_PAGE.length };
+  // `done` is not a step the person takes: the trail counts the pages. The
+  // defaults page is off the trail: it reads as the last step.
+  const of = STEPS_WITH_PAGE.length;
+  const pages: readonly StepId[] = STEPS_WITH_PAGE;
+  const at = pages.indexOf(step);
+  return { n: at === -1 ? of : at + 1, of };
 }
 
 /**
@@ -153,6 +192,57 @@ export function stepPageDestination(
     return { kind: "redirect", href: startStepHref("start:intent") };
   }
   return { kind: "render", state: read.data };
+}
+
+// ── The "Continue setup" line ───────────────────────────────────────────────
+
+/**
+ * Where the line is never drawn: the journey's own pages (they ARE the
+ * setup) and sign-in. The console shell is not mounted on them today; the
+ * model still refuses them, so a shell mounted wider never nags a person
+ * about the step they are on.
+ */
+const NO_SETUP_LINE_PATHS = ["/start", "/login"] as const;
+
+/** The console's "Continue setup" line: the step it names and where it leads. */
+export interface ContinueSetupLine {
+  step: StartStepId;
+  /** "Step n of of", the same count the `/start` trail shows. */
+  n: number;
+  of: number;
+  href: string;
+}
+
+/**
+ * The line every console page shows while onboarding is due for this
+ * person (founder, 19 Dec 2026: "we don't forget the user when they move
+ * away from it"). Only `/` sent a person back to `/start`; a deep link, Home
+ * included, said nothing. It reads the same `onboarding.startState` the root
+ * gate reads, and the same rule: a pod admin, and the pod says `due`.
+ *
+ * `read` is null while the pod has not answered in this page life, and when
+ * the read FAILED: the line is a nudge, never the door, and a failed read is
+ * never drawn as "setup is done" nor guessed as "setup is due" (Home's band
+ * says the failure where the root gate lands). A journey whose next step is
+ * `done` (or none) has nothing left the person can do: no line.
+ */
+export function continueSetupLine(input: {
+  role: ConsoleRole | null;
+  pathname: string;
+  read: Pick<StartState, "due" | "next"> | null;
+}): ContinueSetupLine | null {
+  const { role, pathname, read } = input;
+  if (role !== "admin" || !read || !read.due) return null;
+  if (
+    NO_SETUP_LINE_PATHS.some(
+      (p) => pathname === p || pathname.startsWith(`${p}/`)
+    )
+  ) {
+    return null;
+  }
+  const step = read.next;
+  if (step === null || !STEPS_WITH_PAGE.includes(step)) return null;
+  return { step, ...startStepNumber(step), href: startStepHref(step) };
 }
 
 // ── S1 ──────────────────────────────────────────────────────────────────────

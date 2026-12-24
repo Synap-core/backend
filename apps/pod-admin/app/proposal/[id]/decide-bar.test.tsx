@@ -86,6 +86,15 @@ vi.mock("../../../lib/trpc", async () => ({
           isPending: false,
         }),
       },
+      // What work can start once it applied: none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: null,
@@ -135,7 +144,8 @@ vi.mock("../../../lib/trpc", async () => ({
 }));
 
 import { ProposalReview } from "./ProposalReview";
-import { alwaysEn } from "./copy";
+import { alwaysEn, en as pageEn } from "./copy";
+import { approveInput } from "./use-proposal-decision";
 
 /** A proposal's one verb, reject (the vocabulary door), and the rule menu's trigger. */
 const REFUSE_TRIGGER = new RegExp(
@@ -178,7 +188,24 @@ function request(status: string) {
       changeType: "create",
       data: record,
     },
-    review: { changes: [] },
+    // What the pod's review says it creates: the page draws it, so the bar
+    // stands over a change the reader sees (never over an empty one).
+    review: {
+      changes: [
+        {
+          path: "title",
+          label: "Title",
+          operation: "create",
+          after: "Ada Lovelace",
+        },
+        {
+          path: "properties.role",
+          label: "Role",
+          operation: "create",
+          after: "CTO",
+        },
+      ],
+    },
   };
 }
 
@@ -355,5 +382,43 @@ describe("one pending state for the whole bar", () => {
     render();
     expect(menuProps.always?.onRunningChange).toBeTypeOf("function");
     expect(menuProps.never?.onRunningChange).toBeTypeOf("function");
+  });
+});
+
+describe("allow without review: the person's tick on an AI-made verb's request", () => {
+  const TICK = pageEn["decide.allowWithoutReview"].split("“")[0]!.trim();
+
+  it("the pod's offer (proposals.get) draws the tick beside Approve, the action named in words", () => {
+    state.proposal = {
+      ...request("pending"),
+      allowWithoutReview: { verb: "fr_company_lookup" },
+    };
+    const html = render();
+    expect(html).toContain("data-allow-without-review");
+    const seen = text(html);
+    expect(seen).toContain(TICK);
+    expect(seen).not.toContain("fr_company_lookup");
+    expect(seen).toContain(
+      pageEn["decide.allowWithoutReviewHint"].slice(0, 30)
+    );
+  });
+
+  it("CONTROL: no offer from the pod, no tick", () => {
+    state.proposal = { ...request("pending"), allowWithoutReview: null };
+    const html = render();
+    expect(html).not.toContain("data-allow-without-review");
+    expect(text(html)).not.toContain(TICK);
+  });
+
+  it("a ticked approve sends allowWithoutReview; an unticked one does not", () => {
+    expect(approveInput(ID, { allowWithoutReview: true }, 0)).toEqual({
+      proposalId: ID,
+      expectedRevision: 0,
+      allowWithoutReview: true,
+    });
+    expect(approveInput(ID, {}, 0)).toEqual({
+      proposalId: ID,
+      expectedRevision: 0,
+    });
   });
 });

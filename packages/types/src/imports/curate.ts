@@ -373,6 +373,23 @@ export function isImportSession(metadata: unknown): boolean {
   return readImportCuration(metadata) !== null;
 }
 
+/**
+ * True iff a session is an import RUN of any door: a curate import
+ * (`importCuration`) or a run the import door minted (`intake.door` =
+ * `"import"`, analyze and the corpus job). The one rule the pod's
+ * `focusSessions.importRun` and pod admin's session page both read.
+ */
+export function isImportRunSession(metadata: unknown): boolean {
+  if (isImportSession(metadata)) return true;
+  if (!metadata || typeof metadata !== "object") return false;
+  const intake = (metadata as Record<string, unknown>).intake;
+  return (
+    !!intake &&
+    typeof intake === "object" &&
+    (intake as Record<string, unknown>).door === "import"
+  );
+}
+
 /** Items of a group, in stable order. */
 export function importItemsInGroup(
   items: readonly ImportItemView[],

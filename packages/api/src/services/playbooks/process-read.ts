@@ -48,10 +48,11 @@ import {
   isNull,
   ne,
   notInArray,
-  or,
+  drizzleSql,
   automations,
   playbookAutomations,
   playbooks,
+  usableInSpaceWhere,
 } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
 import {
@@ -416,8 +417,11 @@ export function processHealthOf(input: {
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
-/** A session list WHERE for the reader's own sessions of any kind (the owner floor). */
-function sessionsWhere(
+/**
+ * A session list WHERE for the reader's own sessions of any kind (the owner
+ * floor). Also the runs digest's floor (`runs-digest.ts`).
+ */
+export function sessionsWhere(
   reader: ProcessReader,
   extra: Partial<Parameters<typeof sessionListConditions>[0]>
 ) {
@@ -447,6 +451,7 @@ async function readAutomations(
       name: automations.name,
       role: playbookAutomations.role,
       triggerType: automations.triggerType,
+      triggerConfig: automations.triggerConfig,
       status: automations.status,
       sortOrder: playbookAutomations.sortOrder,
       nextRunAt: automations.nextRunAt,
@@ -470,6 +475,8 @@ async function readAutomations(
       name: r.name,
       role: r.role ?? "member",
       triggerType: r.triggerType,
+      triggerConfig:
+        (r.triggerConfig as Record<string, unknown> | null) ?? null,
       status: r.status,
       sortOrder: r.sortOrder ?? null,
       nextRunAt: r.nextRunAt ? new Date(r.nextRunAt).toISOString() : null,
@@ -482,7 +489,10 @@ async function readAutomations(
 /**
  * The automations the reader can see that belong to NO live process: no
  * `playbook_automations` row to a playbook that is not archived. Archived
- * automations are left out. Same space narrowing as the cards. THROWS on a
+ * automations are left out. Inside a space: the ones that space USES
+ * (`filterUsedInSpace`, THE rule `reactionUsedIn`: its own, and a pod-level
+ * one only when it watches a kind the space declares or is scoped to a thing
+ * homed there). Every space (`all`) or none (`null`): unchanged. THROWS on a
  * failed read (the caller names it unavailable, never an empty list).
  */
 async function readAutomationsOutside(
@@ -499,15 +509,20 @@ async function readAutomationsOutside(
     .from(playbookAutomations)
     .innerJoin(playbooks, eq(playbooks.id, playbookAutomations.playbookId))
     .where(and(access.predicate(playbooks), ne(playbooks.status, "archived")));
+  const inSpace = narrowSpace !== "all" && narrowSpace !== null;
+  // Lazy: space-relevance reaches the space-contract chain, which imports the
+  // playbooks router back (a load-time cycle: `updateInputSchema` undefined).
+  const {
+    filterUsedInSpace,
+    spaceAutomationCandidatesWhere,
+    SPACE_AUTOMATION_SCAN_CAP,
+  } = await import("../automations/space-relevance.js");
   const space =
     narrowSpace === "all"
       ? undefined
       : narrowSpace === null
         ? isNull(automations.workspaceId)
-        : or(
-            isNull(automations.workspaceId),
-            eq(automations.workspaceId, narrowSpace)
-          );
+        : spaceAutomationCandidatesWhere(narrowSpace);
   const rows = await db
     .select({
       id: automations.id,
@@ -515,6 +530,9 @@ async function readAutomationsOutside(
       triggerType: automations.triggerType,
       status: automations.status,
       workspaceId: automations.workspaceId,
+      // What the space rule reads: the trigger only, never the flow's steps.
+      triggerConfig: automations.triggerConfig,
+      flowTriggerConfig: drizzleSql<unknown>`${automations.flowDefinition} -> 'triggerConfig'`,
     })
     .from(automations)
     .where(
@@ -526,8 +544,14 @@ async function readAutomationsOutside(
       )
     )
     .orderBy(asc(automations.name))
-    .limit(LIST_LIMIT);
-  return rows.map((r) => ({
+    .limit(inSpace ? SPACE_AUTOMATION_SCAN_CAP : LIST_LIMIT);
+  const listed = inSpace
+    ? (await filterUsedInSpace(reader, narrowSpace, rows)).used.slice(
+        0,
+        LIST_LIMIT
+      )
+    : rows;
+  return listed.map((r) => ({
     id: r.id,
     name: r.name,
     triggerType: r.triggerType,
@@ -943,14 +967,12 @@ async function listProcessCards(
   input: { workspaceId?: string | null }
 ): Promise<ProcessSummary[]> {
   const narrow =
-    typeof input.workspaceId === "string"
-      ? or(
-          isNull(playbooks.workspaceId),
-          eq(playbooks.workspaceId, input.workspaceId)
-        )
-      : input.workspaceId === null
-        ? isNull(playbooks.workspaceId)
-        : undefined;
+    input.workspaceId === undefined
+      ? undefined
+      : usableInSpaceWhere(playbooks.workspaceId, input.workspaceId, {
+          type: "playbook",
+          id: playbooks.id,
+        });
   const rows = await scopedDb(AccessContext.from(reader)).findMany<Row>(
     playbooks,
     {

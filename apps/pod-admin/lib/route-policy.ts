@@ -3,8 +3,9 @@
  *
  * Three tiers, decided by pathname alone:
  *
- *   • public     — the proxy never runs (`MATCHER_EXCLUDED_PREFIXES`): sign-in,
- *                  recovery, setup, invites, `/api/*`, static assets.
+ *   • public     — the proxy never gates (`MATCHER_EXCLUDED_PREFIXES`): sign-in,
+ *                  recovery, setup, invites, `/api/*`, static assets. On the
+ *                  public pages it only adds the frame policy (`frame-csp.ts`).
  *   • signed-in  — any Kratos session: the self-service receivers
  *                  (`isSelfService`) and the member console (`/home`,
  *                  `/review`, D8).
@@ -14,6 +15,8 @@
  * the tiers are unit-tested, and so the console-nav tripwire can prove no
  * admin page sits under a prefix that would silently strip its gate.
  */
+
+import { isPublicCopyPath } from "./public-copy";
 
 /**
  * Path prefixes the proxy matcher skips, WITHOUT a trailing slash: the matcher
@@ -37,7 +40,7 @@ export const MATCHER_EXCLUDED_PREFIXES = [
   "invite",
 ] as const;
 
-/** True when the proxy never sees this path (no session check, no role check). */
+/** True when the proxy never gates this path (no session check, no role check). */
 export function isMatcherExcluded(pathname: string): boolean {
   const rest = pathname.replace(/^\//, "");
   return MATCHER_EXCLUDED_PREFIXES.some((p) => rest.startsWith(p));
@@ -66,6 +69,14 @@ export function isSelfService(path: string): boolean {
     // reach — it only stops `pod_admin` being required to manage secrets that
     // are already yours.
     path === "/my-vault" ||
+    // Your OWN accounts and secrets (`/accounts`) and the landing every
+    // "connect your <service>" ends on (`/accounts/connect`). `connectors.*`
+    // run as the signed-in person (their own connections), `secretsVault.*`
+    // are scoped to `ctx.userId`, and `proposals.get`/`.approve` re-check the
+    // reviewer, so this grants no reach — it only stops a member being 403'd
+    // on connecting their own Gmail from Synap AI's ask.
+    path === "/accounts" ||
+    path === "/accounts/connect" ||
     // The page of ONE of your secrets: `secretsVault.getDetailBundle`,
     // `revokeGrant` and `markCompromised` all filter on `ctx.userId` (a
     // secret that is not yours is NOT_FOUND), so the sub-path grants no reach.
@@ -74,8 +85,8 @@ export function isSelfService(path: string): boolean {
     // to the computers you approved, and `rename` / `setKeyTtl` / `revoke`
     // re-load the computer and refuse anyone but its owner or a pod admin
     // (`loadManageableMachine`), so this grants no reach.
-    path === "/my-computers" ||
-    path.startsWith("/my-computers/") ||
+    path === "/my-devices" ||
+    path.startsWith("/my-devices/") ||
     // Your OWN push settings and phones. `notifCenter.pushPrefs` /
     // `setPushPrefs` / `listDevices` / `revokeDevice` are floored on the
     // caller's `userId` (another person's phone answers NOT_FOUND, pod admins
@@ -109,6 +120,12 @@ export function isSelfService(path: string): boolean {
     // person's request is NOT_FOUND); requiring pod_admin would stop every
     // member from approving a key for their own computer.
     path.startsWith("/keys/requests/") ||
+    // Allowing a request to widen ONE of your keys (Access P3, a refusal
+    // turned into a request). `access.requests.get` / `.allow` / `.dismiss`
+    // re-check the signed-in session and answer only the key's owner or a
+    // pod admin (anyone else is NOT_FOUND); requiring pod_admin would stop
+    // every member from allowing what their own agent was refused.
+    path.startsWith("/access/requests/") ||
     path.startsWith("/connection-requests/") ||
     // A proposal reviewer is usually a workspace editor, not a pod admin;
     // `proposals.get`/`.approve` re-check editor role server-side, so we only
@@ -124,10 +141,12 @@ export function isSelfService(path: string): boolean {
 
 /**
  * The console pages a non-admin member may open: Home, Requests (Review),
- * History and Settings › Review, plus
+ * History, Settings › Review, Tools, Know-how's Skills and Rules, plus
  * `/`, which only redirects to Home. Their data is user-floored server-side
- * (`diagnose.global`, `signals`), so opening them grants no reach — the role
- * only decides which nav the viewer is shown.
+ * (`diagnose.global`, `signals`, each line below says how), so opening them
+ * grants no reach — the role only decides which nav the viewer is shown.
+ * Opening a page is a decision about the reads behind it, read by read, never
+ * a nav edit.
  *
  * Exact paths, not prefixes: a page added later under `/home/…` or
  * `/review/…` is an admin page until someone decides otherwise here.
@@ -145,16 +164,147 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // on the caller; a rule it offers is checked by `governanceRules`' own
   // gate), so it grants no reach.
   "/settings/review",
+  // Tools, read-only (decision 8ec6b558, audit of plan Lane C): every read
+  // is floored on the caller. `capabilities.compositions` and
+  // `capabilities.catalog` keep the capabilities of spaces they can see
+  // (`userVisibleWhere`), `skills.list {allSpaces}` the pod's, their own and
+  // their spaces' skills (`visibleSkillsWhere`), `workspaces.list` their
+  // memberships. The page makes no write; a row opens `/open/<kind>/<id>`,
+  // which re-checks. So it grants no reach.
+  "/tools",
+  // Know-how also reads `knowhow.overview`: rows floored by
+  // `visibleSkillsWhere`, agents by the roster floor (`queryAgentUsers`),
+  // personal rows named to their person only, exceptions counted through
+  // `userVisibleWhere` (what `governanceRules.listAll` lists). No write.
+  // Know-how › Skills, read-only: the instruction skills they can see, the
+  // reads Tools makes (`skills.list {allSpaces}`, floored by
+  // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
+  // makes no write; a member's row opens `/open/skill/<id>`, which
+  // re-checks. So it grants no reach.
+  "/knowhow/skills",
+  // Know-how › Rules, read-only: the rules that apply to their work.
+  // `skills.list {allSpaces}` is floored by `visibleSkillsWhere` (pod rules,
+  // their own, their spaces'), `skills.listRules` the same way,
+  // `workspaces.list` by membership. The page makes no write; a member's
+  // row opens `/open/skill/<id>`, which re-checks. So it grants no reach.
+  // (It was `/rules` until 11 Dec 2026, which now redirects here.)
+  "/knowhow/rules",
+  // Spaces, as a member's grid (Lane M audit, decision 8ec6b558): the page
+  // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
+  // spaces, entities they may read, projects they may see), never the pod
+  // admin's `adminOverview`. A member's card opens `/open/workspace/<id>`
+  // (the space's map, user-floored), and create / archive / delete are not
+  // drawn for them (each is re-checked server-side anyway). No reach.
+  "/workspaces",
+  // Projects, as a member's grid: `projects.cards`, floored like
+  // `projects.list` (owner, space member or project member; used spaces
+  // through `userVisibleWhere`), never `adminList`. A card opens
+  // `/open/project/<id>`, which re-checks. No reach.
+  "/projects",
+  // Processes, read-only: `playbooks.processes` is floored (scopedDb,
+  // process-read.ts); space names come from `workspaces.list` (their
+  // memberships), never `adminListAll`. A row opens `/open/playbook/<id>`.
+  "/processes",
+  // Automations: `automations.listPage` (scopedDb predicate), `runs.groups`
+  // and `skills.listReactionRules` (caller's userId), `playbooks.processes`
+  // are floored; space names from `workspaces.list`. Its writes are the
+  // member's own acts, re-checked on the loaded row
+  // (`automations.pause` / `activate` / `trigger`: `assertWorkspaceWrite`;
+  // `automations.move`: `moveToSpace` checks the home and the destination);
+  // the pod's own rules (`skills.setReactionRule`) are not switchable by a
+  // member here. A row opens `/open/automation/<id>`, which re-checks. No
+  // reach.
+  "/automations",
+  // Members, read-only: `workspaces.listPodMembers` lists the humans of the
+  // caller's own spaces. Pod admins (an `adminListAll` read), pending
+  // invites (owner-only), Add people and the member drawer (admin acts) are
+  // not drawn for a member. No reach.
+  "/members",
+  // Marketplace, Catalog only: `marketplace.list` is `readableBy` the
+  // caller. Its Updates and Sources views (pod admin reads) are not drawn
+  // for a member, and a member's install is a request
+  // (`personInstallsDirectly`, decided by the install rung). No reach.
+  "/marketplace",
+  // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
+  // member can read. `documents.list` is floored on the caller
+  // (`accessScopeWhere`: their spaces and their own pod-wide documents;
+  // `filedDocumentWhere`: filed documents only), and its filters only
+  // narrow that floor (documents.list-filters.pglite.test: a viewer, a
+  // stranger and a member naming a space they are not in list none of
+  // another's). Space names come from `workspaces.list` (their
+  // memberships), never `adminListAll`. New document is `documents.create`,
+  // which re-checks the write on the resolved space (`assertWorkspaceWrite`).
+  // A row opens `/open/document/<id>`, which re-checks. No reach.
+  "/documents",
+  // Pages: the HTML documents of the same list, the same door
+  // (`documents.list` with `type: "html"`, the caller's floor); a row opens
+  // `/open/document/<id>`, which re-checks. No reach.
+  "/pages",
+  // Sources: the caller's OWN list. `connectors.sources` with `whose: "mine"`
+  // is floored on the caller (`everyone` is refused to a non-admin inside the
+  // service), the same floor `connectors.syncStatus` has. No reach.
+  "/sources",
+  // Add a source: a member is offered only their OWN service connection
+  // (`connectors.providers`, the connect widget their own accounts page
+  // uses). The webhook path calls `integrations.adminCreateInboundSource`
+  // (`podAdminProcedure`): its row and its step are absent for a member
+  // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
+  "/sources/add",
+  // Welcome: the invited member's setup (connect your accounts, the apps your
+  // admin trusts, keep your access). Reads: `tools.list` (`userVisibleWhere`),
+  // `connectors.providers` (the caller's own connections), `apps.podApproved`
+  // (what every member reads), `apps.list` (the caller's own apps),
+  // `presence.factors` (the caller's own). Each is floored on the caller and
+  // the page writes nothing itself (Connect opens `/accounts/connect`, a
+  // passkey `/settings/security/passkeys`, both self-service). No reach.
+  "/welcome",
 ]);
 
+/**
+ * Member pages one segment under a member list: the page of one catalog
+ * package (`/marketplace/<slug>`, its reads are `marketplace.get` /
+ * `marketplace.list`, `readableBy` the caller; its install is a request for
+ * a member). Never a sibling page the list also holds (`except`): the
+ * Marketplace's Updates (`/marketplace/updates`) stays admin.
+ */
+const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
+  parent: string;
+  except: readonly string[];
+}> = [
+  { parent: "/marketplace", except: ["updates"] },
+  // The page of ONE source (`/sources/<id>`): its reads re-check the owner.
+  // The add flow (`/sources/add`) is a sibling page, listed above.
+  { parent: "/sources", except: ["add"] },
+];
+
 export function isMemberConsolePath(path: string): boolean {
-  return MEMBER_CONSOLE_PATHS.has(path);
+  if (MEMBER_CONSOLE_PATHS.has(path)) return true;
+  return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
+    if (!path.startsWith(`${parent}/`)) return false;
+    const rest = path.slice(parent.length + 1);
+    return rest.length > 0 && !rest.includes("/") && !except.includes(rest);
+  });
+}
+
+/**
+ * Whether a receiver page may offer this reader a door to Home: only when the
+ * pod ANSWERED the role probe (`podAdminRole`), with the two answers `proxy.ts`
+ * lets through to `/home` (a member console path). An unanswered probe offers
+ * nothing: a door the reader is bounced from is worse than none
+ * (`receiver-shell.tsx`). Decided on the server, never guessed on the client.
+ */
+export function opensHome(
+  role: "admin" | "member" | "unavailable" | null
+): boolean {
+  return (
+    (role === "admin" || role === "member") && isMemberConsolePath("/home")
+  );
 }
 
 export type RouteAccess = "public" | "signed-in" | "admin";
 
 export function routeAccess(path: string): RouteAccess {
-  if (isMatcherExcluded(path)) return "public";
+  if (isMatcherExcluded(path) || isPublicCopyPath(path)) return "public";
   if (isSelfService(path) || isMemberConsolePath(path)) return "signed-in";
   return "admin";
 }
@@ -170,12 +320,15 @@ const BANNED_ADMIN_PREFIXES = [
   ...MATCHER_EXCLUDED_PREFIXES.map((p) => `${p}*`),
   "apps/",
   "approve-agent*",
+  // The published copy page (`/d/<token>`, `lib/public-copy.ts`).
+  "d/",
   "open/",
   "proposal/",
   "connect",
   "connection-requests/",
   "device",
   "keys/requests/",
+  "access/requests/",
   "my-*",
   "settings/security",
   "link-cloud",
@@ -205,4 +358,95 @@ export function parseConsoleRole(
 ): ConsoleRole {
   // Fail toward the smaller nav: a missing header must never show admin pages.
   return value === "admin" ? "admin" : "member";
+}
+
+// ─── The console a person is shown (founder, 15 Dec 2026, managed pods U1) ──
+
+/**
+ * The request header the proxy stamps for the pod OWNER only: their own
+ * "Show pod operations" choice, `on` or `off`. Absent for everyone else (an
+ * admin always runs operations, a member never does), so the account menu
+ * offers the switch only to an owner. Like the role header, it shapes what
+ * the console offers, is never forwarded from the client, and grants nothing.
+ */
+export const CONSOLE_OPERATIONS_HEADER = "x-pod-console-operations";
+
+export type OperationsChoice = "on" | "off";
+
+export function parseOperationsChoice(
+  value: string | null | undefined
+): OperationsChoice | null {
+  return value === "on" || value === "off" ? value : null;
+}
+
+/**
+ * A cookie the console sets when the person changes their choice
+ * (`/api/console-view`). The proxy's 30 s memory of "which console?"
+ * (`gate-cache.ts`) keys on it too, so the next page asks the pod again at
+ * once. Its value is a random nonce: it never decides the answer, the pod
+ * does.
+ */
+export const CONSOLE_VIEW_COOKIE = "pod_console_view";
+
+/** The pod's answer to "which console?" (`preferences.consoleView`). */
+export interface PodConsoleView {
+  podRole: "owner" | "admin" | null;
+  showOperations: boolean;
+  view: ConsoleRole;
+}
+
+export interface ConsoleShown {
+  /** The console the nav, Home and the palette offer. */
+  role: ConsoleRole;
+  /** The owner's switch, for the account menu; null for anyone else. */
+  operations: OperationsChoice | null;
+  /** The pod answered: the proxy may remember it. */
+  settled: boolean;
+}
+
+/**
+ * What the console shows, from the role probe (the gate: may they open admin
+ * pages?) and the pod's view answer. It can only SHRINK the probe's answer:
+ * a member is a member whatever the view says, and an owner with operations
+ * off keeps the admin gate (they keep their powers and their deep links) but
+ * is shown the member console. When the view could not be read, an admin is
+ * shown what the probe said, unsettled, so the next page asks again.
+ */
+export function consoleShown(
+  gateRole: ConsoleRole,
+  answer: PodConsoleView | "unavailable" | null
+): ConsoleShown {
+  if (gateRole === "member") {
+    return { role: "member", operations: null, settled: true };
+  }
+  if (answer === null || answer === "unavailable") {
+    return { role: "admin", operations: null, settled: false };
+  }
+  return {
+    role: answer.view,
+    operations:
+      answer.podRole === "owner"
+        ? answer.showOperations
+          ? "on"
+          : "off"
+        : null,
+    settled: true,
+  };
+}
+
+/**
+ * What the viewer may OPEN, from what the proxy stamped: the console shown
+ * and the owner's operations choice. Only the pod owner is ever stamped a
+ * choice, and only after the admin gate let them through (`consoleShown`: a
+ * gate member gets none), so "shown the member console with operations
+ * `off`" is exactly the owner who keeps operations off and keeps every
+ * admin power. Everyone else opens what they are shown. An admin's member
+ * preview (`effectiveConsoleRole`) shrinks the shown role while the choice
+ * is `on` or absent, so a preview opens what a member opens.
+ */
+export function consoleGate(
+  shown: ConsoleRole,
+  operations: OperationsChoice | null
+): ConsoleRole {
+  return shown === "admin" || operations === "off" ? "admin" : "member";
 }

@@ -26,7 +26,10 @@ import {
   desc,
   inArray,
   getActingAgentUserId,
+  ownerAndActor,
+  readPodInternalDefault,
   userVisibleWhere,
+  type OwnerAndActor,
   type SQL,
 } from "@synap/database";
 import { skills, tools } from "@synap/database/schema";
@@ -37,11 +40,9 @@ import {
   createLinks,
   deleteLink,
 } from "../services/links/links-service.js";
+import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { requireUserId } from "../utils/user-scoped.js";
-import {
-  visibleSkillsAnyWorkspaceWhere,
-  visibleSkillsWhere,
-} from "../services/skills/visibility.js";
+import { visibleSkillsWhere } from "../services/skills/visibility.js";
 import {
   assertMayChangeSkill,
   defaultSkillScope,
@@ -50,6 +51,7 @@ import {
 } from "../services/skills/skill-write-authority.js";
 import { alwaysSkillBudgetWarningsOnEdit } from "../services/skills/template-skills.js";
 import { ruleNotExpiredWhere } from "../services/rules/expiry.js";
+import { everyTurnSkillFits } from "@synap-core/types/space-brief";
 import { ruleSentenceSchema } from "../services/rules/sentence-schema.js";
 import {
   ruleEditFieldsSchema,
@@ -63,30 +65,32 @@ import {
 } from "../utils/permission-check.js";
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import {
-  allowedHostsChanged,
-  boxDeclarationChanged,
-  proposeOnlyLoosened,
-  readOnlyWidened,
-  skillExecFieldsChanged,
-} from "../services/capabilities/skill-exec-fields.js";
+  APPROVED_VERSION_IN_USE_NOTE,
+  SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE,
+  agentEditHold,
+  isPersonApprovedSkillEdit,
+  skillEditNeedsApproval,
+} from "../services/skills/skill-edit-approval.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
+import {
+  assertUnchangedSinceBase,
+  editBaseOf,
+  type EditBase,
+} from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
-import {
-  checkPodFilesAtAsk,
-  resolvePodFilesAtRun,
-} from "../services/capabilities/file-parameters.js";
+import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
 import { setSkillApproved } from "../services/capabilities/set-skill-approved.js";
 import { skillBornApproved } from "../services/capabilities/skill-born-approved.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { randomUUID } from "crypto";
 import { parseSkillMd } from "../skills/skill-md-parser.js";
 import { parseSkillToml } from "../skills/skill-toml-parser.js";
-import { runSkill } from "../services/skills/run-skill.js";
 import { checkSkillCode } from "@synap-core/types/skill-code";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   SKILL_SLUG_PATTERN,
   SKILL_SLUG_PATTERN_MESSAGE,
@@ -348,6 +352,13 @@ export type InsertSkillGovernedInput = typeof skills.$inferInsert & {
    * anyone else's row there ⇒ a fresh id. `id` itself stays ignored.
    */
   adoptId?: string;
+  /**
+   * Who the row is stamped for when this door runs as someone else: an
+   * approval replays as the approver, but the person it was filed for owns
+   * the skill and the agent that wrote it is its actor. Stamping only: the
+   * gate and the born-approved rule still read `userId` / `agentUserId`.
+   */
+  owner?: OwnerAndActor;
   /** Folded into the audit-log `data` for observability, e.g. "install_from_url". */
   auditSource: string;
 };
@@ -374,6 +385,7 @@ export async function insertSkillGoverned(
     presence,
     auditSource,
     adoptId,
+    owner: stampFor,
     id: _ignoredId,
     approved: _ignoredApproved,
     status: _ignoredStatus,
@@ -387,7 +399,7 @@ export async function insertSkillGoverned(
       .from(skills)
       .where(eq(skills.id, adoptId))
       .limit(1);
-    if (taken?.userId === values.userId) {
+    if (taken?.userId === (stampFor?.ownerId ?? values.userId)) {
       return { status: "installed", skill: taken };
     }
     if (!taken) adoptedId = adoptId;
@@ -410,6 +422,7 @@ export async function insertSkillGoverned(
     (values.scope ?? "pod") === "pod" &&
     !(await holdsSkillAuthority(values.userId, {
       workspaceId: values.workspaceId,
+      scope: "pod",
     }))
   ) {
     return { status: "denied", reason: POD_SKILL_PUBLISH_MESSAGE };
@@ -451,6 +464,10 @@ export async function insertSkillGoverned(
     // No door through here declares `requires` tools (the `skill/create`
     // executor writes them after, and re-decides with them).
     requiredTools: [],
+    // Rule 4 (the optimistic pod): read only for an agent's skill.
+    podInternalDefaultOn: authorAgentUserId
+      ? (await readPodInternalDefault(db)).enabled
+      : false,
   });
   // A person's door creating a skill ON: only with a proof (or report mode).
   const approved =
@@ -463,17 +480,35 @@ export async function insertSkillGoverned(
         })
       : bornOn;
 
-  const [skill] = await db
-    .insert(skills)
-    .values({
-      ...values,
-      id: skillId,
-      status: "active",
-      approved,
-    })
-    .returning();
+  const owner =
+    stampFor ?? (await ownerAndActor(db, values.userId, authorAgentUserId));
+  // The row and its fact commit together (durable events W-d2).
+  const { skill, owed } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(skills)
+      .values({
+        ...values,
+        id: skillId,
+        userId: owner.ownerId,
+        agentUserId: owner.agentUserId,
+        status: "active",
+        approved,
+      })
+      .returning();
+    const owedFact = await oweEvent(tx, {
+      subjectType: "skill",
+      action: "create",
+      subjectId: row.id,
+      userId: values.userId,
+      workspaceId: values.workspaceId ?? null,
+      data: {},
+      delivery: "full",
+    });
+    return { skill: row, owed: owedFact };
+  });
 
-  auditLog({
+  // The audit row IS the fact's one events row (same type, the owed id).
+  await auditLog({
     subjectType: "skill",
     action: "create",
     phase: "completed",
@@ -481,15 +516,10 @@ export async function insertSkillGoverned(
     userId: values.userId,
     workspaceId: values.workspaceId ?? undefined,
     data: { name: values.name, kind: values.kind, source: auditSource },
+    id: owed.id,
+    timestamp: owed.at,
   });
-
-  emitSideEffects({
-    subjectType: "skill",
-    action: "create",
-    subjectId: skill.id,
-    userId: values.userId,
-    workspaceId: values.workspaceId ?? undefined,
-  });
+  await dispatchOwed(owed);
 
   // Dynamic, like the other enable-request imports here: the proposer's module
   // graph stays out of this router's load.
@@ -529,6 +559,42 @@ function isDefinitionApplier(ctx: unknown): boolean {
   );
 }
 
+/** "Every turn" is an instruction's delivery, and only for one that fits. */
+function assertMayBeEveryTurn(
+  kind: string,
+  skill: { name: string; description?: string | null; body?: string | null }
+): void {
+  if (kind !== "instruction") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Only an instruction skill can be sent every turn.",
+    });
+  }
+  if (!everyTurnSkillFits(skill)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This skill is too long to send every turn. Shorten it, or keep it loaded when it fits.",
+    });
+  }
+}
+
+/**
+ * The base of a skill edit: the fingerprint of every column it writes and of
+ * every metadata key it patches, as the skill stands when the edit is filed.
+ */
+function skillEditBase(
+  existing: Record<string, unknown>,
+  columnPatch: Record<string, unknown>,
+  metadataPatch: Record<string, unknown> | undefined
+): EditBase {
+  const paths = [
+    ...Object.keys(columnPatch).filter((k) => columnPatch[k] !== undefined),
+    ...Object.keys(metadataPatch ?? {}).map((k) => `metadata.${k}`),
+  ];
+  return editBaseOf(existing, paths);
+}
+
 export const skillsRouter = router({
   /**
    * List skills for the current user
@@ -546,11 +612,16 @@ export const skillsRouter = router({
           /** When true, return only approved skills (the agent-tool loader uses this). */
           approved: z.boolean().optional(),
           /**
-           * Every space the reader can see, not one (`visibleSkillsAnyWorkspaceWhere`):
+           * Every space the reader can see, not one (`visibleSkillsWhere` with `allSpaces`):
            * the pod-wide lens of a control-plane list. Without it and without
            * `workspaceId`, a space's skills are not listed. Wins over `workspaceId`.
            */
           allSpaces: z.boolean().optional(),
+          /**
+           * Also list expired rules: an owner-facing list keeps them, to renew
+           * or delete them. Omitted (every agent read), they are out.
+           */
+          includeExpired: z.boolean().optional(),
           limit: z.number().min(1).max(100).default(50),
           offset: z.number().min(0).default(0),
         })
@@ -560,10 +631,14 @@ export const skillsRouter = router({
       const userId = requireUserId(ctx.userId);
       const conditions: SQL[] = [];
 
+      const includeExpired = input?.includeExpired === true;
       conditions.push(
         input?.allSpaces
-          ? visibleSkillsAnyWorkspaceWhere(userId)
-          : visibleSkillsWhere(userId, input?.workspaceId)
+          ? visibleSkillsWhere(userId, undefined, {
+              allSpaces: true,
+              includeExpired,
+            })
+          : visibleSkillsWhere(userId, input?.workspaceId, { includeExpired })
       );
       // An EXPIRED rule must stop acting. This is the read the IS
       // `dynamic-skill-loader` reaches through `/agent-skills/executable`, so
@@ -573,7 +648,7 @@ export const skillsRouter = router({
       // NOTE: deliberately NOT applied to `GET /api/hub/rules` — the owner must
       // still SEE an expired rule to renew or delete it. Expiry stops a rule
       // from ACTING, it does not hide it.
-      conditions.push(ruleNotExpiredWhere());
+      if (!includeExpired) conditions.push(ruleNotExpiredWhere());
 
       if (input?.kind) {
         conditions.push(eq(skills.kind, input.kind));
@@ -612,6 +687,8 @@ export const skillsRouter = router({
         workspaceId: z.string().uuid().optional(),
         /** Resolve it in any space the reader can see (a page reached by id alone). */
         allSpaces: z.boolean().optional(),
+        /** An owner-facing page opens an expired rule too, to renew it. */
+        includeExpired: z.boolean().optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -620,8 +697,13 @@ export const skillsRouter = router({
         where: and(
           eq(skills.id, input.id),
           input.allSpaces
-            ? visibleSkillsAnyWorkspaceWhere(userId)
-            : visibleSkillsWhere(userId, input.workspaceId)
+            ? visibleSkillsWhere(userId, undefined, {
+                allSpaces: true,
+                includeExpired: input.includeExpired === true,
+              })
+            : visibleSkillsWhere(userId, input.workspaceId, {
+                includeExpired: input.includeExpired === true,
+              })
         ),
       });
 
@@ -679,16 +761,45 @@ export const skillsRouter = router({
          * here in a way it is not in Zapier.
          */
         draft: z.boolean().default(false),
+        /**
+         * How hard the rule is meant: `guidance` (the default) or `must`.
+         * Words only — the pod enforces neither (`@synap-core/types/skill-rule`).
+         */
+        strength: z.enum(RULE_STRENGTHS).optional(),
+        /** WHY — shown to the reviewer when an agent's create is proposed. */
+        reasoning: z.string().max(2000).optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
+         * renderer cell makes a rule), as pod admin's frame host stamps it:
+         * an IDENTITY, never a trust claim. Its trust is resolved below from
+         * the pod's own rows (`resolveViewTrust`) and handed to the gate as
+         * the issuer: a view that cannot be proven trusted proposes.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const { createRuleGoverned } =
         await import("../services/rules/create.js");
+      const ruleWorkspaceId =
+        input.scope.workspaceId ?? ctx.workspaceId ?? null;
+      // A framed view's rule: its trust from the pod's own rows.
+      const issuer = input.viewContext
+        ? await (
+            await import("../services/view-trust-service.js")
+          ).resolveViewTrust(input.viewContext, userId, ruleWorkspaceId)
+        : undefined;
       const result = await createRuleGoverned({
         userId,
         ...(ctx.agentUserId ? { agentUserId: ctx.agentUserId } : {}),
-        workspaceId: input.scope.workspaceId ?? ctx.workspaceId ?? null,
+        ...(issuer ? { issuer } : {}),
+        workspaceId: ruleWorkspaceId,
         intent: input.intent,
         scope: input.scope,
         ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
@@ -696,6 +807,8 @@ export const skillsRouter = router({
         automationIds: input.automationIds,
         ...(input.sentence ? { sentence: input.sentence } : {}),
         ...(input.draft ? { draft: true } : {}),
+        ...(input.strength ? { strength: input.strength } : {}),
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
         auditSource: "rules.createRule",
       });
       // CONTRACT, deliberate and different from the Hub REST door (which maps
@@ -882,7 +995,7 @@ export const skillsRouter = router({
     )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
-      const { readRuleMetadata, RULE_CATEGORY } =
+      const { readRuleView, RULE_CATEGORY } =
         await import("../services/rules/index.js");
       const rows = await ctx.db.query.skills.findMany({
         where: and(
@@ -915,8 +1028,12 @@ export const skillsRouter = router({
         rows.map((row: typeof skills.$inferSelect) => row.id)
       );
       const materialized = rows.flatMap((row: typeof skills.$inferSelect) => {
-        const rule = readRuleMetadata(row.metadata);
-        return rule
+        // A PROSE rule (category 'rule', no `metadata.rule`) is listed too
+        // (decision D1): its words are its body, and it has no automation, so
+        // the health fields below read empty for it.
+        const view = readRuleView(row);
+        const rule = view?.rule;
+        return view && rule
           ? [
               {
                 id: row.id,
@@ -925,6 +1042,10 @@ export const skillsRouter = router({
                 workspaceId: row.workspaceId,
                 createdAt: row.createdAt,
                 rule,
+                /** `loop` (the rule loop wrote it) or `prose` (a guideline skill). */
+                form: view.form,
+                /** `guidance` (the default) or `must` — words, never enforcement. */
+                strength: view.strength,
                 /**
                  * The rule's automations, from the `activates` edge — the
                  * membership store. Prefer this over `rule.behaviours`, which
@@ -1010,8 +1131,13 @@ export const skillsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
-      const { readRuleMetadata, RULE_CATEGORY, RULE_METADATA_KEY } =
-        await import("../services/rules/index.js");
+      const {
+        readRuleMetadata,
+        isProseRule,
+        PROSE_RULE_EDIT_MESSAGE,
+        RULE_CATEGORY,
+        RULE_METADATA_KEY,
+      } = await import("../services/rules/index.js");
       const { withRuleExpiry } = await import("../services/rules/expiry.js");
 
       const row = await ctx.db.query.skills.findFirst({
@@ -1036,8 +1162,9 @@ export const skillsRouter = router({
       if (!metadata) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message:
-            "This skill is categorised as a rule but carries no rule metadata, so there is no review date to move.",
+          message: isProseRule(row)
+            ? PROSE_RULE_EDIT_MESSAGE
+            : "This skill is categorised as a rule but carries no rule metadata, so there is no review date to move.",
         });
       }
 
@@ -1045,6 +1172,54 @@ export const skillsRouter = router({
       // else changed" guarantee is asserted in `expiry.test.ts` against the
       // pure function, not through a mocked database here.
       const next = withRuleExpiry(metadata, input.expiresAt);
+
+      // An agent moving an approved rule's review date later (or removing it)
+      // asks a person, as `skills.update` does. The proposal IS that one-field
+      // `skill/update`, so its approval replays there and nothing else moves.
+      const actingAgentUserId = getActingAgentUserId() ?? ctx.agentUserId;
+      // The gate below runs for an agent only: every key is held to its grant.
+      await assertKeyMayWrite({
+        subjectType: "skill",
+        action: "update",
+        workspaceId: row.workspaceId,
+      });
+      if (actingAgentUserId && row.approved) {
+        const patch = { [RULE_METADATA_KEY]: next };
+        const needsApproval = await skillEditNeedsApproval({
+          edit: { columns: {}, metadata: patch },
+          existing: row,
+          userId,
+          byAgent: true,
+        });
+        if (needsApproval) {
+          const perm = await checkPermissionOrPropose({
+            userId,
+            agentUserId: actingAgentUserId,
+            workspaceId: row.workspaceId ?? undefined,
+            subjectType: "skill",
+            action: "update",
+            ...agentEditHold({ needsApproval, byAgent: true, approved: true }),
+            data: {
+              id: row.id,
+              metadata: patch,
+              __editBase: skillEditBase(row, {}, patch),
+            },
+          });
+          if ("denied" in perm && perm.denied) {
+            throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+          }
+          if ("proposalId" in perm) {
+            return {
+              id: input.id,
+              // The date still in force, not the one asked for.
+              expiresAt: metadata.expiresAt ?? null,
+              status: "proposed" as const,
+              proposalId: perm.proposalId,
+              note: APPROVED_VERSION_IN_USE_NOTE,
+            };
+          }
+        }
+      }
 
       await ctx.db
         .update(skills)
@@ -1057,7 +1232,11 @@ export const skillsRouter = router({
         })
         .where(eq(skills.id, input.id));
 
-      return { id: input.id, expiresAt: next.expiresAt ?? null };
+      return {
+        id: input.id,
+        expiresAt: next.expiresAt ?? null,
+        status: "updated" as const,
+      };
     }),
 
   /**
@@ -1179,7 +1358,7 @@ export const skillsRouter = router({
     )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
-      const { readRuleMetadata, detectRuleDivergence, RULE_CATEGORY } =
+      const { readRuleView, detectRuleDivergence, RULE_CATEGORY } =
         await import("../services/rules/index.js");
       const row = await ctx.db.query.skills.findFirst({
         where: and(
@@ -1193,10 +1372,11 @@ export const skillsRouter = router({
           })
         ),
       });
-      const rule = row ? readRuleMetadata(row.metadata) : null;
-      if (!row || !rule) {
+      const view = row ? readRuleView(row) : null;
+      if (!row || !view) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Rule not found" });
       }
+      const rule = view.rule;
       // MEMBERSHIP from the `skill --activates--> automation` EDGE — the store.
       // `rule.behaviours[]` is consulted only for the flowHash snapshot, keyed
       // by the ids the edge yields.
@@ -1218,6 +1398,10 @@ export const skillsRouter = router({
           workspaceId: row.workspaceId,
           createdAt: row.createdAt,
           rule: { ...rule, ...(factSkillId ? { factSkillId } : {}) },
+          /** `loop` (the rule loop wrote it) or `prose` (a guideline skill). */
+          form: view.form,
+          /** `guidance` (the default) or `must` — words, never enforcement. */
+          strength: view.strength,
         },
         divergence,
       };
@@ -1315,10 +1499,18 @@ export const skillsRouter = router({
          *  skill is gated by the agent's grant/role, not silently evaluated
          *  as if the human owner created it directly. */
         agentUserId: z.string().uuid().optional(),
+        /** WHY — shown to the reviewer when an agent's create is proposed. */
+        reasoning: z.string().max(2000).optional(),
         /** Free-form metadata bag persisted on the skill row — e.g. the
          *  marketplace source-link (`marketSource`) a standalone-install stamps
          *  so a published fix can reconcile the installed skill. */
         metadata: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * An instruction skill's delivery: `true` = its words are sent every
+         * turn (`metadata.autoLoad`, what the IS honours), `false` or absent =
+         * loaded when the work calls for it.
+         */
+        everyTurn: z.boolean().optional(),
         /**
          * A proof of presence for `skill:new:<name>` (W3 slice 3): a skill
          * this door would create ON is born on only with it (or in report
@@ -1355,6 +1547,7 @@ export const skillsRouter = router({
         isDefinitionApplier(ctx) ||
         (await holdsSkillAuthority(userId, {
           workspaceId: input.workspaceId,
+          scope: "pod",
         }));
       if (input.scope === "pod" && !mayPublishPod) {
         throw new TRPCError({
@@ -1410,10 +1603,14 @@ export const skillsRouter = router({
       assertSkillCodeAllowed(kind, input.code, input.executionMode);
       // A box skill carries its declaration in `metadata.box`, normalised
       // here so the proposal, the review and the stored row read ONE shape.
+      if (input.everyTurn) assertMayBeEveryTurn(kind, input);
       const metadata = boxSkillMetadata({
         executionMode: input.executionMode,
         kind,
-        metadata: input.metadata,
+        metadata:
+          input.everyTurn === undefined
+            ? input.metadata
+            : { ...input.metadata, autoLoad: input.everyTurn },
       });
 
       // A declared tool must exist and be visible to the author NOW — a
@@ -1446,6 +1643,7 @@ export const skillsRouter = router({
         workspaceId: input.workspaceId,
         subjectType: "skill",
         action: "create",
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
         // Widened (object-proposal manifest W1): carry the FULL resolved insert
         // shape (matching insertSkillGoverned's `values`) so an approved proposal
         // materializes a real skill via the shared insertSkillGoverned door. Only
@@ -1484,9 +1682,9 @@ export const skillsRouter = router({
           ...(requiredToolIds.length
             ? { requiredToolIds, requiredToolNames }
             : {}),
-          // A box skill's declaration (packages, hosts, limits) IS what the
-          // person approves with the code, and what the approved row runs.
-          ...(input.executionMode === "box" && metadata ? { metadata } : {}),
+          // What the approved row stores, as the direct insert below does: a
+          // box declaration or a `readOnly` is what the person approves.
+          ...(metadata ? { metadata } : {}),
         },
         agentUserId: input.agentUserId,
       });
@@ -1515,66 +1713,88 @@ export const skillsRouter = router({
       //    become the bypass the shared door exists to prevent. Normally an agent create
       //    returns `proposed` before reaching here — this closes the case where
       //    a governance rule has widened `skill/create` to auto for an agent.
-      const [skill] = await db
-        .insert(skills)
-        .values({
-          id: skillId,
-          userId,
-          // Pod-wide by default: only stamp a workspace when the caller explicitly
-          // narrows to one. No workspace context → pod-wide (NULL).
-          workspaceId: input.workspaceId ?? null,
+      const owner = await ownerAndActor(db, userId, input.agentUserId);
+      // Decided before the transaction: the gate reads through `db`, and a
+      // read on another connection must not run while the write holds one.
+      const approved = await bornOnUnlessUnproved(
+        skillBornApproved({
           kind,
-          scope,
-          agentTypes: input.agentTypes ?? null,
-          slug: input.slug ?? null,
-          name: input.name,
-          description: input.description,
-          body: input.body ?? null,
-          code: input.code ?? null,
-          providerSpec:
-            (input.providerSpec as ProviderVerbSpec | undefined) ?? null,
-          parameters: input.parameters || {},
-          category: input.category,
+          code: input.code,
+          providerSpec: input.providerSpec,
+          agentUserId: input.agentUserId,
           executionMode: input.executionMode,
-          timeoutSeconds: input.timeoutSeconds,
-          // The definition-declared routing intent (applier-only). Omitted when
-          // the definition declares none → the column stays NULL, which is the
-          // honest reading for a skill that declares no intent.
-          ...(input.intent ? { intent: input.intent } : {}),
-          // The reader's declared URLs (applier-only); omitted → NULL, not a reader.
-          ...(input.urlPatterns?.length
-            ? { urlPatterns: input.urlPatterns }
-            : {}),
-          // The intent input map (applier-only); omitted → NULL, not offered
-          // to apps for the intent.
-          ...(input.inputMap
-            ? { inputMap: input.inputMap as SkillInputMap }
-            : {}),
-          // Persist the caller-supplied metadata bag (e.g. the marketplace
-          // source-link); omitted → the column default `{}` applies.
-          ...(metadata ? { metadata } : {}),
-          status: "active",
-          approved: await bornOnUnlessUnproved(
-            skillBornApproved({
-              kind,
-              code: input.code,
-              providerSpec: input.providerSpec,
-              agentUserId: input.agentUserId,
-              executionMode: input.executionMode,
-              metadata,
-              // Declared now, linked just below: the rule must see them.
-              requiredTools: requiredToolIds,
-            }),
-            input.agentUserId,
-            {
-              userId,
-              name: input.name,
-              proof: input.presence ?? null,
-              door: "skills.create",
-            }
-          ),
-        })
-        .returning();
+          metadata,
+          // Declared now, linked just below: the rule must see them.
+          requiredTools: requiredToolIds,
+          // Rule 4 (the optimistic pod): read only for an agent's skill.
+          podInternalDefaultOn: input.agentUserId
+            ? (await readPodInternalDefault(db)).enabled
+            : false,
+        }),
+        input.agentUserId,
+        {
+          userId,
+          name: input.name,
+          proof: input.presence ?? null,
+          door: "skills.create",
+        }
+      );
+      // The row and its fact commit together (durable events W-d2).
+      const { skill, owed } = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(skills)
+          .values({
+            id: skillId,
+            userId: owner.ownerId,
+            agentUserId: owner.agentUserId,
+            // Pod-wide by default: only stamp a workspace when the caller explicitly
+            // narrows to one. No workspace context → pod-wide (NULL).
+            workspaceId: input.workspaceId ?? null,
+            kind,
+            scope,
+            agentTypes: input.agentTypes ?? null,
+            slug: input.slug ?? null,
+            name: input.name,
+            description: input.description,
+            body: input.body ?? null,
+            code: input.code ?? null,
+            providerSpec:
+              (input.providerSpec as ProviderVerbSpec | undefined) ?? null,
+            parameters: input.parameters || {},
+            category: input.category,
+            executionMode: input.executionMode,
+            timeoutSeconds: input.timeoutSeconds,
+            // The definition-declared routing intent (applier-only). Omitted when
+            // the definition declares none → the column stays NULL, which is the
+            // honest reading for a skill that declares no intent.
+            ...(input.intent ? { intent: input.intent } : {}),
+            // The reader's declared URLs (applier-only); omitted → NULL, not a reader.
+            ...(input.urlPatterns?.length
+              ? { urlPatterns: input.urlPatterns }
+              : {}),
+            // The intent input map (applier-only); omitted → NULL, not offered
+            // to apps for the intent.
+            ...(input.inputMap
+              ? { inputMap: input.inputMap as SkillInputMap }
+              : {}),
+            // Persist the caller-supplied metadata bag (e.g. the marketplace
+            // source-link); omitted → the column default `{}` applies.
+            ...(metadata ? { metadata } : {}),
+            status: "active",
+            approved,
+          })
+          .returning();
+        const owedFact = await oweEvent(tx, {
+          subjectType: "skill",
+          action: "create",
+          subjectId: row.id,
+          userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+        return { skill: row, owed: owedFact };
+      });
 
       if (requiredToolIds.length > 0) {
         await replaceSkillRequiredTools({
@@ -1584,8 +1804,8 @@ export const skillsRouter = router({
         });
       }
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "skill",
         action: "create",
         phase: "completed",
@@ -1593,16 +1813,12 @@ export const skillsRouter = router({
         userId,
         workspaceId: input.workspaceId,
         data: { name: input.name },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "skill",
-        action: "create",
-        subjectId: skill.id,
-        userId,
-        workspaceId: input.workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       // 5. An agent's skill born off with no person reviewing it (a rule
       //    granted the create): ONE "turn this on?" request for the person.
@@ -1682,6 +1898,32 @@ export const skillsRouter = router({
          * skill's baseline could never advance past the first reconcile.
          */
         metadata: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * The delivery, as on `create` (`metadata.autoLoad`). An agent turning
+         * it ON widens what is put in every prompt: it re-earns approval.
+         */
+        everyTurn: z.boolean().optional(),
+        /**
+         * The definition applier's columns, as on `create`: an agent's
+         * re-applied definition is held as an update carrying them. Refused
+         * from anyone else.
+         */
+        intent: z.string().min(1).nullable().optional(),
+        urlPatterns: z
+          .array(z.string().min(1).max(300))
+          .max(64)
+          .nullable()
+          .optional(),
+        inputMap: z.record(z.string(), z.unknown()).nullable().optional(),
+        /** WHY — shown to the reviewer when an agent's edit is proposed. */
+        reasoning: z.string().max(2000).optional(),
+        /**
+         * The base this edit was proposed on (`services/proposals/edit-base`):
+         * stamped by the gate when it files the proposal, so the approval's
+         * replay writes only if the touched fields still hold those values.
+         * `__`: server-stamped, never drawn on the review card.
+         */
+        __editBase: z.record(z.string(), z.string()).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1692,10 +1934,33 @@ export const skillsRouter = router({
       const {
         id,
         agentUserId: _agentUserId,
-        metadata: metadataPatch,
+        reasoning,
+        metadata: rawMetadataPatch,
+        everyTurn,
         requiredToolIds: requestedToolIds,
+        __editBase: filedBase,
         ...updateData
       } = input;
+      const personApprovedEdit = isPersonApprovedSkillEdit(ctx);
+      if (
+        (input.intent !== undefined ||
+          input.urlPatterns !== undefined ||
+          input.inputMap !== undefined) &&
+        !isDefinitionApplier(ctx) &&
+        !personApprovedEdit
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "intent, urlPatterns and inputMap come only from a capability definition; install or update its package instead.",
+        });
+      }
+      // The delivery lives in the bag, so it is patched (and replayed from an
+      // approved proposal) as metadata.
+      const metadataPatch =
+        everyTurn === undefined
+          ? rawMetadataPatch
+          : { ...rawMetadataPatch, autoLoad: everyTurn };
 
       // Verify skill exists and user has access (owner or pod-scoped)
       const existingSkill = await ctx.db.query.skills.findFirst({
@@ -1718,7 +1983,10 @@ export const skillsRouter = router({
       if (
         input.scope === "pod" &&
         existingSkill.scope !== "pod" &&
-        !(await holdsSkillAuthority(userId, existingSkill))
+        !(await holdsSkillAuthority(userId, {
+          workspaceId: existingSkill.workspaceId,
+          scope: "pod",
+        }))
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -1733,6 +2001,28 @@ export const skillsRouter = router({
       const writtenKind = skillKindAfterUpdate(input, existingSkill.kind);
       const writtenMode = input.executionMode ?? existingSkill.executionMode;
       assertSkillCodeAllowed(writtenKind, input.code, writtenMode);
+      if (everyTurn) {
+        assertMayBeEveryTurn(writtenKind, {
+          name: input.name ?? existingSkill.name,
+          description: input.description ?? existingSkill.description,
+          body: input.body ?? existingSkill.body,
+        });
+      }
+      // `category: "rule"` makes a skill a rule, pushed into every piece of
+      // work in its scope (decision D1). Refused before the gate, so no
+      // proposal is filed for a change that could never apply.
+      const { skillCategoryChangeProblem } =
+        await import("../services/rules/index.js");
+      const categoryProblem = skillCategoryChangeProblem({
+        nextCategory: input.category,
+        currentCategory: existingSkill.category,
+        metadata: existingSkill.metadata,
+        kind: writtenKind,
+        currentKind: existingSkill.kind,
+      });
+      if (categoryProblem) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: categoryProblem });
+      }
       // A box declaration edit is parsed by the same rule as create, and a
       // box skill is never read-only: judged on the bag the UPDATE stores
       // (the patch shallow-merged onto the live bag, below), so a live
@@ -1775,7 +2065,7 @@ export const skillsRouter = router({
       // ALS value first (set server-side at every key-auth entry point, so an
       // agent key cannot drop it by omitting `input.agentUserId`), then
       // `input`/`ctx` where no scope was entered. Read by the gate AND by the
-      // body re-approval reset below — the reset once read `input.agentUserId`
+      // approval decision below — which once read `input.agentUserId`
       // alone, so a direct tRPC call from an agent key that left the field out
       // kept its body rewrite approved.
       const actingAgentUserId =
@@ -1784,25 +2074,78 @@ export const skillsRouter = router({
         ctx.agentUserId ??
         undefined;
 
-      // 1. Permission check
+      // The columns as the UPDATE writes them: empty code is stored as null
+      // (documentation + optional Code), and the kind is the one the scan
+      // judged (`skillKindAfterUpdate`).
+      const written: Record<string, unknown> = {
+        ...updateData,
+        ...(updateData.code !== undefined
+          ? { code: updateData.code.trim() ? updateData.code : null }
+          : {}),
+        ...(writtenKind !== existingSkill.kind ? { kind: writtenKind } : {}),
+      };
+
+      // Does this edit need a person's approval (again)? Asked once, BEFORE
+      // the gate, and read by both the gate and the write below.
+      const execChanged = await skillEditNeedsApproval({
+        edit: {
+          columns: written,
+          metadata: metadataPatch,
+          requiredToolsWidened:
+            requiredToolIds !== undefined &&
+            (await requiredToolsWidened(userId, id, requiredToolIds)),
+        },
+        existing: existingSkill,
+        userId,
+        byAgent: !!actingAgentUserId,
+      });
+
+      // The replay of an edit a person approved: that approval is the new
+      // version's, so the skill stays on. Whoever may change a skill may not
+      // always turn it on (its author, for what it runs): then the approval is
+      // refused, and the approved version stays in use.
+      if (
+        personApprovedEdit &&
+        execChanged &&
+        existingSkill.approved &&
+        !(await holdsSkillAuthority(userId, existingSkill))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: SKILL_EDIT_APPROVAL_AUTHORITY_MESSAGE,
+        });
+      }
+
+      // 1. Permission check. An agent's edit that needs approval stays in its
+      //    proposal, under an auto rule too: the approved version keeps serving.
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: actingAgentUserId,
         workspaceId: existingSkill.workspaceId || undefined,
         subjectType: "skill",
         action: "update",
+        ...agentEditHold({
+          needsApproval: execChanged,
+          byAgent: !!actingAgentUserId,
+          approved: existingSkill.approved,
+        }),
+        ...(reasoning ? { reasoning } : {}),
         // Widened (gate-payload sufficiency): `{ id }` described NO change, so an
         // approved skill-update proposal had nothing to apply. Carry the raw
         // patch (`updateData` = input minus `id`/`agentUserId`/`metadata`, plus
         // the metadata patch under its own key) — i.e. exactly the procedure
         // INPUT, so an approve-executor replays this same mutation and re-derives
-        // `kind`/`code`-emptying and the `execChanged` re-approval reset itself
+        // `kind`/`code`-emptying and the `execChanged` decision itself
         // rather than storing a half-applied result. Only the PROPOSED row's
         // stored data widens; the granted path below is byte-untouched.
         data: {
           id,
           ...updateData,
           ...(metadataPatch ? { metadata: metadataPatch } : {}),
+          // The base the approval is checked against (lost update, 3e98af1b).
+          __editBase:
+            filedBase ??
+            skillEditBase(existingSkill, updateData, metadataPatch),
           // Replayed by the `skill/update` executor (procedure input); the
           // names are display-only and stripped by this input schema.
           ...(requiredToolIds !== undefined
@@ -1815,108 +2158,90 @@ export const skillsRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
       }
       if ("proposalId" in perm) {
-        return { status: "proposed" as const, proposalId: perm.proposalId };
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          ...(existingSkill.approved
+            ? { note: APPROVED_VERSION_IN_USE_NOTE }
+            : {}),
+        };
       }
-
-      // Documentation + optional Code: empty code is stored as null, and the
-      // kind is the one the scan judged (`skillKindAfterUpdate`).
-      if (updateData.code !== undefined) {
-        const trimmed = updateData.code.trim();
-        (updateData as Record<string, unknown>).code = trimmed
-          ? updateData.code
-          : null;
-      }
-      if (writtenKind !== existingSkill.kind) {
-        (updateData as Record<string, unknown>).kind = writtenKind;
-      }
-
-      // Security: if any execution-defining field actually CHANGES, the skill
-      // may now run different code — reset approval so an approved skill can't
-      // be silently re-pointed to execute untrusted code. Computed HERE, after
-      // the normalization above, so it compares exactly the values the UPDATE
-      // writes (an emptied `code` normalizes to null, and a derived `kind` is
-      // already resolved) rather than the raw input.
-      const execChanged =
-        skillExecFieldsChanged(
-          updateData as Record<string, unknown>,
-          existingSkill as unknown as Record<string, unknown>
-        ) ||
-        // An AGENT rewriting `body` must re-earn approval. `body` is not
-        // executable, so it isn't in RE_APPROVAL_FIELDS — but for an
-        // `instruction` skill the body IS injected verbatim into an agent's
-        // system prompt (is-agent-executor.ts). Without this, an agent could
-        // take an already-approved instruction skill and rewrite its body while
-        // it KEPT `approved: true` — precisely the "hostile fetched content
-        // persists itself into the prompt" path the approval gate exists to
-        // stop. Deliberately PRESENCE-based, not value-based: an agent that
-        // submits a body must re-earn approval even in the edge case where the
-        // text is unchanged. The same holds for a PERSON who is not the
-        // skill's author (F6: a pod admin editing another member's skill):
-        // only the author's own edit keeps the approval it had.
-        (updateData.body !== undefined &&
-          (!!actingAgentUserId || existingSkill.userId !== userId)) ||
-        // Widening the sandbox's egress allowlist is an execution change: it is
-        // what decides which hosts an approved skill may reach. It cannot ride
-        // in `RE_APPROVAL_FIELDS` because `metadata` is peeled off `updateData`
-        // above and merged separately, so the fields check never sees it.
-        allowedHostsChanged(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // Turning `metadata.readOnly` ON makes the capability gate auto-run
-        // this verb before any grant rung — a reviewed action becomes an
-        // unattended one. Same peeled-off-metadata blind spot as above.
-        readOnlyWidened(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // Turning a declared `metadata.proposeOnly` OFF lets an auto grant or
-        // rule run a verb that always asked: the same escalation.
-        proposeOnlyLoosened(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // A box skill's packages, hosts and limits were approved with its
-        // code; a change is new code or a wider egress allowlist.
-        boxDeclarationChanged(
-          metadataPatch as Record<string, unknown> | undefined,
-          existingSkill.metadata as Record<string, unknown> | null
-        ) ||
-        // A tool ADDED to `requires` is reach the person never approved;
-        // dropping one only narrows it, so it keeps the approval.
-        (requiredToolIds !== undefined &&
-          (await requiredToolsWidened(userId, id, requiredToolIds)));
 
       // The column is typed `ProviderVerbSpec`; the input accepts the open
       // `z.record` shape the spec is stored as. Narrow it for the write — same
-      // cast `create` applies above — WITHOUT peeling it off `updateData`, which
-      // the RE_APPROVAL_FIELDS check and the audit payload both read.
-      const columnPatch = updateData as Omit<
+      // cast `create` applies above.
+      const columnPatch = written as Omit<
         typeof updateData,
-        "providerSpec"
-      > & { providerSpec?: ProviderVerbSpec };
+        "providerSpec" | "inputMap"
+      > & {
+        providerSpec?: ProviderVerbSpec;
+        inputMap?: SkillInputMap | null;
+      };
 
       // 2. Direct DB operation
-      const [_updated] = await db
-        .update(skills)
-        .set({
-          ...columnPatch,
-          // Shallow-merge the metadata patch onto the existing bag (never replace)
-          // — same semantics as views/automations update.
-          ...(metadataPatch
-            ? {
-                metadata: {
-                  ...((existingSkill.metadata as Record<string, unknown>) ??
-                    {}),
-                  ...metadataPatch,
-                },
-              }
-            : {}),
-          ...(execChanged ? { approved: false } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(skills.id, id))
-        .returning();
+      const writeSkillRow = (
+        exec: Pick<typeof db, "update">,
+        currentMetadata: unknown
+      ) =>
+        exec
+          .update(skills)
+          .set({
+            ...columnPatch,
+            // Shallow-merge the metadata patch onto the existing bag (never
+            // replace) — same semantics as views/automations update.
+            ...(metadataPatch
+              ? {
+                  metadata: {
+                    ...((currentMetadata as Record<string, unknown>) ?? {}),
+                    ...metadataPatch,
+                  },
+                }
+              : {}),
+            ...(execChanged && !personApprovedEdit ? { approved: false } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(skills.id, id))
+          .returning();
+
+      // An approved proposal carries its base: re-read the row under a lock and
+      // write only if the touched fields still hold it, so a second approval
+      // never erases the first (finding 3e98af1b). No base: as before.
+      // The write and its fact commit together (durable events W-d2), on
+      // both paths.
+      const { updated: _updated, owed } = await db.transaction(async (tx) => {
+        let rows: Awaited<ReturnType<typeof writeSkillRow>>;
+        if (filedBase) {
+          const [current] = await tx
+            .select()
+            .from(skills)
+            .where(eq(skills.id, id))
+            .for("update");
+          if (!current) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Skill not found",
+            });
+          }
+          assertUnchangedSinceBase(
+            "skill",
+            current as unknown as Record<string, unknown>,
+            filedBase
+          );
+          rows = await writeSkillRow(tx, current.metadata);
+        } else {
+          rows = await writeSkillRow(tx, existingSkill.metadata);
+        }
+        const owedFact = await oweEvent(tx, {
+          subjectType: "skill",
+          action: "update",
+          subjectId: id,
+          userId,
+          workspaceId: existingSkill.workspaceId || null,
+          data: {},
+          delivery: "full",
+        });
+        return { updated: rows[0], owed: owedFact };
+      });
 
       if (requiredToolIds !== undefined) {
         await replaceSkillRequiredTools({
@@ -1926,8 +2251,8 @@ export const skillsRouter = router({
         });
       }
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "skill",
         action: "update",
         phase: "completed",
@@ -1935,19 +2260,15 @@ export const skillsRouter = router({
         userId,
         workspaceId: existingSkill.workspaceId || undefined,
         data: {
-          ...updateData,
+          ...written,
           ...(requiredToolIds !== undefined ? { requiredToolIds } : {}),
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "skill",
-        action: "update",
-        subjectId: id,
-        userId,
-        workspaceId: existingSkill.workspaceId || undefined,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       // 5. Authoring warning (WARN, never refuse): a body now over the
       // always-on budget, on a skill some space links `mode: "always"`, will
@@ -1959,8 +2280,8 @@ export const skillsRouter = router({
         );
       }
 
-      // 6. An agent's change switched the skill off (a rule granted the edit,
-      //    so no person reviewed it): ONE "turn this on?" request for the
+      // 6. An agent changed a skill that was already off (a rule granted the
+      //    edit, so no person reviewed it): ONE "turn this on?" request for the
       //    person, so an edited skill never sits off unseen either.
       if (execChanged && actingAgentUserId && _updated && !_updated.approved) {
         const { requestAgentSkillTurnOn } =
@@ -2057,11 +2378,23 @@ export const skillsRouter = router({
         return { status: "proposed" as const, proposalId: perm.proposalId };
       }
 
-      // 2. Direct DB operation
-      await db.delete(skills).where(eq(skills.id, input.id));
+      // 2. Direct DB operation: the delete and its fact commit together
+      //    (durable events W-d2).
+      const owed = await db.transaction(async (tx) => {
+        await tx.delete(skills).where(eq(skills.id, input.id));
+        return oweEvent(tx, {
+          subjectType: "skill",
+          action: "delete",
+          subjectId: input.id,
+          userId,
+          workspaceId: existingSkill.workspaceId || null,
+          data: {},
+          delivery: "full",
+        });
+      });
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "skill",
         action: "delete",
         phase: "completed",
@@ -2069,16 +2402,12 @@ export const skillsRouter = router({
         userId,
         workspaceId: existingSkill.workspaceId || undefined,
         data: { id: input.id },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "skill",
-        action: "delete",
-        subjectId: input.id,
-        userId,
-        workspaceId: existingSkill.workspaceId || undefined,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "deleted" as const,
@@ -2088,8 +2417,11 @@ export const skillsRouter = router({
   /**
    * Execute a skill by ID
    *
-   * Runs through the one skill door (`runSkill`): the pod's sandbox unless
-   * SKILL_RUNTIME=is. Updates execution metadata (count + lastTestedAt) on success.
+   * Runs through THE post-gate runner (`runResolvedSkill`), the one the
+   * capability door and an approved proposal use: its kind routing, the pod
+   * files resolved at run, the declared outside media held as pod files, the
+   * write-back and the proven mark. Updates execution metadata (count +
+   * lastTestedAt) on success.
    */
   execute: protectedProcedure
     .input(
@@ -2246,54 +2578,62 @@ export const skillsRouter = router({
       }
       // decision === "run" → fall through to execute.
 
-      // The ONE skill door (R2): the pod runs it unless SKILL_RUNTIME=is. The
-      // person's own run carries no agent and no verb act: an in-skill write is
-      // the person's, gated as theirs.
-      // POD FILES: read again, a fresh signed URL in place of each id, one
-      // `file.sent` event per file — the same resolution the capability runner
-      // does (`runResolvedSkill`).
-      const filesResolved = await resolvePodFilesAtRun(skill, input.input, {
-        userId,
-        workspaceId: skill.workspaceId ?? null,
-      });
-      if (!filesResolved.ok) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: filesResolved.message,
-        });
-      }
-      const runParameters = filesResolved.parameters ?? {};
-
-      let result: {
-        success: boolean;
-        result?: unknown;
-        error?: string;
-        executionTimeMs: number;
-      };
+      // THE post-gate runner (`runResolvedSkill`), the one the capability door
+      // and an approved proposal use, so nothing a run owes is skipped on this
+      // path: the kind routing (a builtin or declarative verb by its tier, a
+      // code skill through the one skill door, R2), the pod files read again
+      // with a fresh signed URL each and one `file.sent` event per file, the
+      // outside media the verb declares held as pod files (`heldMedia`), the
+      // write-back and the proven mark. The person's own run carries no agent:
+      // an in-skill write is the person's, gated as theirs.
+      const { runResolvedSkill } =
+        await import("../services/capabilities/execute-capability.js");
+      const startedAt = Date.now();
+      let outcome: Awaited<ReturnType<typeof runResolvedSkill>>;
       try {
-        const envelope = await runSkill({
-          skillId: input.id,
+        outcome = await runResolvedSkill(skill, input.input, {
           userId,
-          parameters: runParameters,
           workspaceId: skill.workspaceId ?? null,
-          // `:bytes` files: their handles resolve in this run's bridges only.
-          ...(filesResolved.podFiles
-            ? { podFiles: filesResolved.podFiles }
-            : {}),
         });
-        result = {
-          ...envelope,
-          executionTimeMs: envelope.executionTimeMs ?? 0,
-        };
       } catch (err) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Skill execution failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
+      if (outcome.kind === "not_found") {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.message });
+      }
+      if (outcome.kind === "deny") {
+        throw new TRPCError({ code: "FORBIDDEN", message: outcome.reason });
+      }
+      const executionTimeMs = Date.now() - startedAt;
+      const result: {
+        success: boolean;
+        result?: unknown;
+        error?: string;
+        executionTimeMs: number;
+        errorClass?: string;
+        providerRef?: string;
+        reasonCode?: string;
+        held?: unknown;
+      } =
+        outcome.kind === "run"
+          ? { success: true, result: outcome.result, executionTimeMs }
+          : {
+              success: false,
+              error: outcome.message,
+              executionTimeMs,
+              ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
+              ...(outcome.providerRef
+                ? { providerRef: outcome.providerRef }
+                : {}),
+              ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
+              ...(outcome.held ? { held: outcome.held } : {}),
+            };
 
       // Update execution metadata on success. A box script is only queued
-      // here (`runSkill`): it has not run yet.
+      // here (by the one skill door): it has not run yet.
       if (result.success && !isQueuedBoxRunResult(result.result)) {
         const currentMeta =
           (skill.metadata as Record<string, unknown> | null) ?? {};
@@ -2316,9 +2656,10 @@ export const skillsRouter = router({
     }),
 
   /**
-   * Approve or revoke approval for a skill's execution. Owner-gated (workspace
-   * owner, or pod-admin for pod-wide null-workspace skills) — mirrors
-   * `mcpServersRouter.setApproved`. An unapproved skill is refused by the
+   * Approve or revoke approval for a skill's execution. Gated in
+   * `setSkillApproved` on the skill's scope (`holdsSkillAuthority`): a pod
+   * admin for a pod-scoped or unscoped skill whatever space it names, the
+   * workspace owner for one that stays in its space. An unapproved skill is refused by the
    * backend/IS executor and is not loaded as an agent tool.
    */
   setApproved: protectedProcedure

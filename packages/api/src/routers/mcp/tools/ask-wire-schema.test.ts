@@ -41,6 +41,8 @@ const shared = {
   reversible: false,
   dedupeKey: "k1",
   lookedAt: [{ kind: "entity", id: "e1" }],
+  did: "Drew the seven states",
+  show: [{ kind: "entity", id: "e1" }],
 };
 const VALID: Array<[string, Record<string, unknown>]> = [
   ["confirm bare", { mode: "confirm" }],
@@ -106,6 +108,7 @@ const VALID: Array<[string, Record<string, unknown>]> = [
     },
   ],
   ["act", { mode: "act", url: "https://x.test", steps: ["one", "two"] }],
+  ["act + nextTime", { mode: "act", nextTime: { line: "A nightly rule" } }],
   [
     "provide connection",
     { mode: "provide", provide: { kind: "connection", service: "github" } },

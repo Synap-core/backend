@@ -17,7 +17,10 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
-import type { WorkspaceDefinitionInput } from "@synap/database";
+import {
+  layerOneUnconvergedLines,
+  type WorkspaceDefinitionInput,
+} from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   materializeWorkspaceCore,
@@ -44,6 +47,7 @@ import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import { itemsWaiting, readTemplateItems } from "./template-items.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 export { resolveTarget, findLegacyWorkspaceMatch } from "./resolve-target.js";
@@ -76,6 +80,12 @@ export interface ApplyTemplateInput {
   };
   /** The door, for logs. */
   source: string;
+  /**
+   * The catalog source (an added source's id) this package is installed from;
+   * omitted for the official catalog. Its dependencies resolve from the
+   * official catalog first, then from this source (`resolvePackageDependencies`).
+   */
+  catalogSource?: string;
   /** Install onto this existing space (compose), whatever the package declares. */
   targetWorkspaceId?: string;
   /**
@@ -91,6 +101,13 @@ export interface ApplyTemplateInput {
    * Other doors run it only when the body brings layer-2 content.
    */
   alwaysRunLayerTwo?: boolean;
+  /**
+   * A person saw this update's changes to what the space already holds
+   * (`template-items.ts`) and ticked the ones they want, already written.
+   * Without it, what waits keeps the apply unfinished: the update stays
+   * offered, with its tick boxes.
+   */
+  itemChoicesMade?: boolean;
   /**
    * The server resolved `definition` from the catalog itself (installFrom-
    * Catalog, adopt, a catalog install): the catalog's version names it, and
@@ -180,12 +197,61 @@ async function normalizeCatalogBody(
     Record<string, unknown>;
 }
 
+/**
+ * The catalog's own definition of `slug`, when the body a person approved IS
+ * that definition — else undefined. What decides it is the server's own read
+ * of the catalog (`resolveWorkspaceTemplate`: the pod's catalog cache, else
+ * the frozen bundle) compared by CONTENT with the body, both through the same
+ * normalization layer 2 applies and the same content hash the version stamp
+ * uses (`appliedPackageVersion`: `_meta` and the request-only fields are not
+ * content). Nothing the caller sends can make it true except the catalog's
+ * content itself: a label, a slug or a version claimed in `_meta` is not
+ * compared, and one changed field (an automation the agent added or edited)
+ * makes it false. A read that fails, or a body that does not parse, is "not
+ * the catalog's": the body keeps the agent's governance.
+ *
+ * Why it exists: a FRESH create (and a compose, and an unchanged space)
+ * never carries `layerOne.packageDefinition` — only a re-sync does — so an
+ * approved agent install of a catalog package ran layer 2 as the agent, and
+ * every catalog automation was refused as "AI-authored" for lacking the data
+ * contract an AI's own automation must declare (finding 15e7ba09). A catalog
+ * automation is the publisher's, not the agent's; the person approved it.
+ */
+async function approvedCatalogDefinition(
+  slug: string,
+  body: Record<string, unknown>
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const { resolveWorkspaceTemplate } =
+      await import("../capabilities/resolve-workspace-template.js");
+    const resolved = await resolveWorkspaceTemplate(slug);
+    if (!resolved) return undefined;
+    const catalog = resolved.packageDefinition as unknown as Record<
+      string,
+      unknown
+    >;
+    const [sent, own] = await Promise.all([
+      normalizeCatalogBody(body),
+      normalizeCatalogBody(catalog),
+    ]);
+    return appliedPackageVersion(sent) === appliedPackageVersion(own)
+      ? catalog
+      : undefined;
+  } catch (err) {
+    logger.warn(
+      { err, slug },
+      "template apply: could not compare the approved body with the catalog — it keeps the agent's governance"
+    );
+    return undefined;
+  }
+}
+
 /** Run layer 2 on a space. A throw is REPORTED, never thrown (decision 3). */
 async function applyLayerTwo(args: {
   workspaceId: string;
   userId: string;
   body: PackagePostWorkspaceBody;
-  posture: { agentUserId?: string; enrollAgentUserId?: string };
+  posture: { agentUserId?: string };
   scopes: string[];
   source: string;
 }): Promise<LayerTwoReport> {
@@ -339,6 +405,7 @@ export async function applyTemplate(
         userId,
         agentUserId: actor.agentUserId,
         selfSlug: identity.packageSlug,
+        catalogSource: input.catalogSource,
         targetWorkspaceId: input.targetWorkspaceId,
         packageSlug: identity.packageSlug,
         packageVersion: version,
@@ -376,6 +443,7 @@ export async function applyTemplate(
       linkedAgentId: identity.linkedAgentId,
       onProgress: input.onProgress,
       adoptWorkspaceId: input.adoptWorkspaceId,
+      catalogSource: input.catalogSource,
     });
     workspaceId = layerOne.workspaceId;
     outcome = layerOne.outcome;
@@ -420,7 +488,7 @@ export async function applyTemplate(
   let finished: FinishTemplateApplyResult | null = null;
   const runLayerTwo = (
     body: PackagePostWorkspaceBody,
-    posture: { agentUserId?: string; enrollAgentUserId?: string }
+    posture: { agentUserId?: string }
   ) =>
     applyLayerTwo({
       workspaceId,
@@ -433,11 +501,36 @@ export async function applyTemplate(
   // An overlay pack composed onto a base that keeps its own template: the
   // outcome is the pack's — never recorded as the base's own (the finisher).
   const overlay = core.status === "composed" && !core.reconcile.identityStamped;
-  const finish = (rest: FinishInput) =>
-    finishWithTruth(
+  // What layer 1 itself did not converge (a template lifecycle the re-sync or
+  // the compose could not declare, a kind it left out): the finisher withholds the stamp for it,
+  // like a layer-2 item that did not land.
+  const layerOneFailures = layerOneUnconvergedLines(
+    layerOne?.reconciled ??
+      (core.status === "composed" ? core.reconcile : undefined)
+  );
+  const finish = async (rest: FinishInput) => {
+    const waiting =
+      input.itemChoicesMade || outcome === "unchanged" || !identity.packageSlug
+        ? []
+        : itemsWaiting(
+            await readTemplateItems({
+              workspaceId,
+              packageSlug: identity.packageSlug,
+              definition: layerOne?.resyncedDefinition ?? definition,
+              playbooks: (
+                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
+              ).playbooks,
+            })
+          );
+    return finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
-      { ...rest, overlay }
+      {
+        ...rest,
+        overlay,
+        layerOneFailures: [...layerOneFailures, ...waiting],
+      }
     );
+  };
 
   // An APPROVED apply runs what the person approved, even on an unchanged
   // space (the agent's own additions to a same-version body — they keep the
@@ -469,11 +562,16 @@ export async function applyTemplate(
       finished = await finish({ built: false });
     }
   } else {
-    const catalog = layerOne?.packageDefinition as
-      Record<string, unknown> | undefined;
+    // The catalog body: what a re-sync resolved, else — for an agent's
+    // APPROVED apply — the catalog's own definition when the approved body
+    // is exactly it (`approvedCatalogDefinition`).
+    const catalog = (layerOne?.packageDefinition ??
+      (actor.approved && actor.agentUserId && identity.packageSlug
+        ? await approvedCatalogDefinition(identity.packageSlug, callerBody)
+        : undefined)) as Record<string, unknown> | undefined;
     let body: (PackagePostWorkspaceBody & Record<string, unknown>) | null =
       callerBody;
-    let posture: { agentUserId?: string; enrollAgentUserId?: string } = {
+    let posture: { agentUserId?: string } = {
       agentUserId: actor.agentUserId,
     };
     if (catalog) {
@@ -497,7 +595,7 @@ export async function applyTemplate(
       // Approver authority covers ONLY what the server resolved from the
       // catalog: a person approved that package. Anything else is the
       // agent's own body and keeps the agent's governance.
-      if (actor.approved) posture = { enrollAgentUserId: actor.agentUserId };
+      if (actor.approved) posture = {};
     }
     if (body && (input.alwaysRunLayerTwo || declaresLayerTwo(body)))
       layer2 = await runLayerTwo(body, posture);
@@ -518,7 +616,8 @@ export async function applyTemplate(
           workspaceId,
           finished,
           identity.packageSlug,
-          overlay
+          overlay,
+          layerOneFailures
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
@@ -559,7 +658,9 @@ export async function unfinishedWarning(
   finished: Pick<FinishTemplateApplyResult, "state">,
   slug: string | undefined,
   /** An overlay pack: the base's record is not its own — never read. */
-  overlay = false
+  overlay = false,
+  /** What layer 1 did not converge: said when the space's record is not read. */
+  reasons: readonly string[] = []
 ): Promise<string | null> {
   let read: string | null = null;
   // Nothing read (an overlay, or a read that threw) is never "none pending".
@@ -574,6 +675,8 @@ export async function unfinishedWarning(
     );
   }
   if (read) return read;
+  if (reasons.length > 0)
+    return `Not finished: part of ${slug ?? "the template"} did not apply (${reasons.join("; ")}).`;
   if (finished.state === "awaiting-approval")
     return unread
       ? "Waiting for approval of the proposals this update filed."

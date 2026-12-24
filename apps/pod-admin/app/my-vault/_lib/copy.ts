@@ -15,7 +15,7 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  list: "My vault",
+  list: "Secrets",
   loading: "Loading this secret…",
   retry: "Try again",
   "status.compromised": "Marked compromised",
@@ -76,7 +76,6 @@ export const en = {
   "fact.category": "Category",
   "fact.address": "Address",
   "fact.id": "Secret ID",
-  "settings.link": "Open Settings → Vault",
   "danger.compromised.label": "Mark as compromised",
   "danger.compromised.description": "When you think this secret has leaked.",
   "danger.compromised.consequence":
@@ -94,7 +93,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  list: "Mon coffre",
+  list: "Secrets",
   loading: "Chargement du secret…",
   retry: "Réessayer",
   "status.compromised": "Marqué compromis",
@@ -159,7 +158,6 @@ export const fr: Catalog<typeof en> = {
   "fact.category": "Catégorie",
   "fact.address": "Adresse",
   "fact.id": "Identifiant du secret",
-  "settings.link": "Ouvrir Réglages → Coffre",
   "danger.compromised.label": "Marquer comme compromis",
   "danger.compromised.description": "Quand vous pensez que ce secret a fuité.",
   "danger.compromised.consequence":

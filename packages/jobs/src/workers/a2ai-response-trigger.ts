@@ -54,10 +54,18 @@ import {
   messages,
   persistAssistantReply,
   agentOverridesForTurn,
+  claimRun,
+  loadAgentDisplayName,
+  drizzleSql,
+  playbookRuns,
+  stampMessagesSeenByAgent,
   RoutedSource,
   type AgentTurnOverrides,
 } from "@synap/database";
+import type { SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createNotificationViaService } from "../utils/notification-creator.js";
+import { runTurnPersisted } from "../utils/run-turn-persisted.js";
 
 const logger = createLogger({ module: "a2ai-response-trigger" });
 
@@ -91,8 +99,14 @@ export interface A2AIResponseTriggerData {
 
 /**
  * pg-boss job options for A2AI response trigger.
- * `singletonKey` is set per-send to userMessageId (see trigger-auto-respond)
- * so concurrent double-enqueue cannot schedule two IS calls for one message.
+ * `singletonKey` is set per-send to userMessageId (see trigger-auto-respond),
+ * but on this standard-policy queue a bare key dedups NOTHING (pg-boss
+ * 10.4.2 `src/plans.js`: only `singletonSeconds` sets the `singleton_on` that
+ * `job_i4` indexes): a concurrent double-enqueue is two jobs. What keeps it
+ * to ONE IS call is the turn ledger (`chat_turns`, keyed on the message id:
+ * the handler skips a turn already running or answered). No
+ * `singletonSeconds` on purpose: a window would also swallow the re-trigger
+ * of a DROPPED turn (`ask-about-slot.ts`), which must run.
  */
 export const A2AI_TRIGGER_JOB_OPTIONS: PgBoss.SendOptions = {
   retryLimit: 3,
@@ -101,6 +115,20 @@ export const A2AI_TRIGGER_JOB_OPTIONS: PgBoss.SendOptions = {
 };
 
 export const A2AI_TRIGGER_QUEUE = "a2ai-response-trigger";
+
+/**
+ * SQL: an A2AI turn for the session `sessionId` is waiting in pg-boss or being
+ * worked (read off pg-boss's own table, as `/health` does). A run whose turn
+ * waits there has not been passed over: no worker could take it yet.
+ */
+export function a2aiTurnPendingIn(sessionId: SQL | AnyPgColumn): SQL {
+  return drizzleSql`EXISTS (
+    SELECT 1 FROM pgboss.job a2ai
+    WHERE a2ai.name = ${A2AI_TRIGGER_QUEUE}
+      AND a2ai.state IN ('created', 'retry', 'active')
+      AND a2ai.data ->> 'focusSessionId' = ${sessionId}::text
+  )`;
+}
 
 type DurableHeadlessTurn = typeof chatTurns.$inferSelect;
 
@@ -229,6 +257,16 @@ async function notifyA2AIFailure(input: {
     // Title/category/priority are NOT passed: they are the registry type's to
     // declare, and restating them here is how two producers of one type drift.
     // `{{agentName}}` / `{{errorMessage}}` fill the declared templates.
+    // The agent's NAME, never its type token ("meta encountered an error").
+    let agentName = input.agentType;
+    try {
+      agentName = await loadAgentDisplayName({
+        agentUserId: input.agentUserId,
+        agentType: input.agentType,
+      });
+    } catch {
+      // a failed name lookup must not drop the alert: the type still names it
+    }
     await createNotificationViaService({
       type: "agent.task_failed",
       userId: input.userId,
@@ -237,7 +275,7 @@ async function notifyA2AIFailure(input: {
       sourceId: input.turnId,
       groupKey,
       data: {
-        agentName: input.agentType,
+        agentName,
         errorMessage: input.errorMessage,
       },
     });
@@ -426,7 +464,8 @@ export async function handleA2AIResponseTrigger(
     }
 
     // Concurrent job while turn is still running with no assistant yet —
-    // do not double-call IS (singletonKey usually prevents; ledger guard).
+    // do not double-call IS. This ledger IS the guard: the queue's bare
+    // singletonKey dedups nothing (see A2AI_TRIGGER_JOB_OPTIONS).
     if (turn.status === ChatTurnStatus.RUNNING) {
       logger.info(
         { channelId, userMessageId, turnId: turn.id },
@@ -444,6 +483,27 @@ export async function handleA2AIResponseTrigger(
         );
         return;
       }
+    }
+  }
+
+  // The turn starts now: a run on this session waiting for Synap AI is
+  // claimed by it (`queued` → `running`). Never thrown: a failed claim leaves
+  // the run queued for the reaper to judge, never a lost turn.
+  if (job.data.focusSessionId) {
+    try {
+      await claimRun(db, {
+        where: and(
+          eq(playbookRuns.sessionId, job.data.focusSessionId),
+          drizzleSql`${playbookRuns.holder} ->> 'kind' = 'synap_ai'`
+        ),
+        holder: { kind: "synap_ai", id: agentUserId ?? null },
+        reason: "Synap AI started its turn.",
+      });
+    } catch (err) {
+      logger.warn(
+        { err, channelId, focusSessionId: job.data.focusSessionId },
+        "A2AI: the run's claim was not written"
+      );
     }
   }
 
@@ -477,6 +537,30 @@ export async function handleA2AIResponseTrigger(
     streamError = result.error;
     aiSteps = result.steps;
     partialFailure = result.partialFailure;
+    // The turn ran with the person's message as its trigger: in a session's
+    // room that is the "Seen by the agent" mark (`seen-by-agent.ts`). Once,
+    // and only for a turn that ANSWERED (text, no error, nothing partial): a
+    // call that failed, even one that resolved with its error, never read it.
+    // Never thrown.
+    if (
+      job.data.focusSessionId &&
+      result.text &&
+      !result.error &&
+      !result.partialFailure
+    ) {
+      try {
+        await stampMessagesSeenByAgent({
+          channelId,
+          messageIds: [userMessageId],
+          agentUserId: agentUserId ?? null,
+        });
+      } catch (err) {
+        logger.warn(
+          { err, channelId, userMessageId },
+          "A2AI: the seen-by-agent mark was not stamped"
+        );
+      }
+    }
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     logger.error(
@@ -622,6 +706,12 @@ export async function handleA2AIResponseTrigger(
       // task failed would contradict what the user can read, on a path that is
       // also not retried. Silence is not the alternative — the truncation is
       // stated in the message itself, and the ledger row carries the evidence.
+      if (job.data.focusSessionId) {
+        await runTurnPersisted({
+          sessionId: job.data.focusSessionId,
+          userMessageId,
+        });
+      }
       return;
     }
 
@@ -629,6 +719,12 @@ export async function handleA2AIResponseTrigger(
       turnId: turn.id,
       status: "completed",
     });
+    if (job.data.focusSessionId) {
+      await runTurnPersisted({
+        sessionId: job.data.focusSessionId,
+        userMessageId,
+      });
+    }
 
     logger.info(
       {

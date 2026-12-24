@@ -324,6 +324,11 @@ describe("lean session read on the MCP door fits under the reply cap", () => {
       })),
       params: { repo: "synap-backend", takes: ["file-1", "file-2"] },
     };
+    // The playbook DECLARES the work type the worker launches it with.
+    await q(
+      `insert into playbooks (id, created_by, name, goal_template, work) values ($1, $2, 'Ship it', 'Ship it', 'code')`,
+      [PLAYBOOK, OWNER]
+    );
     await q(
       `insert into focus_sessions (id, user_id, workspace_id, project_id, title, goal, status, expected_outputs, stages, metadata, playbook_id, origin, channel_id, created_at, updated_at, started_at)
        values ($1, $2, null, null, 'Fat session', $3, 'active', $4::jsonb, $5::jsonb, $6::jsonb, $7, 'human', $8, now(), now(), now())`,
@@ -378,13 +383,15 @@ describe("lean session read on the MCP door fits under the reply cap", () => {
     expect(block.text.length).toBeLessThanOrEqual(REPLY_CAP_CHARS);
     const parsed = JSON.parse(block.text);
     expect(parsed.truncated).toBeUndefined();
-    // What the worker reads: the room, the playbook, the params, the output kinds, the outcomes.
+    // What the worker reads: the room, the playbook, its work type, the params, the output kinds, the outcomes.
     expect(parsed.session).toMatchObject({
       id: FAT,
       channelId: FAT_CH,
       playbookId: PLAYBOOK,
       metadata: { params: { repo: "synap-backend" } },
     });
+    // How to run it: what the session's playbook declares (decision 6b4012f0).
+    expect(parsed.session.work).toBe("code");
     expect(parsed.session.expectedOutputs[0].kind).toBe("pull_request");
     expect(parsed.session.stages[0].expectedOutputs[0].kind).toBe("code");
     expect(parsed.outcomes.status).toBe("ok");
@@ -424,10 +431,11 @@ describe("deploys gate read (C8)", () => {
 });
 
 describe("detail argument", () => {
-  it("defaults to full, accepts the three values, refuses the rest", () => {
+  it("defaults to full, accepts the four values, refuses the rest", () => {
     expect(parseSessionReadDetail(undefined)).toBe("full");
     expect(parseSessionReadDetail("lean")).toBe("lean");
     expect(parseSessionReadDetail("deploys")).toBe("deploys");
-    expect(parseSessionReadDetail("brief")).toBeNull();
+    expect(parseSessionReadDetail("brief")).toBe("brief");
+    expect(parseSessionReadDetail("resume")).toBeNull();
   });
 });

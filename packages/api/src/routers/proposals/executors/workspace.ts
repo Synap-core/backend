@@ -1,25 +1,25 @@
+import { isEditBase } from "../../../services/proposals/edit-base.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
-  drizzleSql,
   proposals,
   eq,
   getWorkspaceMembership,
-  users,
-  workspaceMembers,
-  workspaces,
   transitionProposal,
 } from "@synap/database";
-import { readDeferredWrites } from "@synap-core/types/proposals/deferred-writes";
 import { ProposalStatus } from "@synap/database/schema";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { createLogger } from "@synap-core/core";
-import { auditLog } from "../../../utils/audit-log.js";
 import { workspaceRuntimePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
 import {
   registerProposalExecutor,
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import {
+  assertMayInstallTemplate,
+  workspaceWriteAppliesTemplate,
+} from "../../../services/capabilities/install-scope.js";
 import type { Context } from "../../../context.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-workspace" });
@@ -63,6 +63,27 @@ async function executeTemplateApplyApproval({
     .where(eq(proposals.id, input.proposalId));
   if (alreadyDone?.status === ProposalStatus.APPROVED) {
     return { success: true, alreadyApproved: true };
+  }
+
+  // A space update filed through the package-updates door applies the version
+  // its card shows, or nothing (`assertFiledSpaceUpdateCurrent`).
+  if (inner.operation === "template_update" && typeof inner.id === "string") {
+    const { PACKAGE_UPDATES_VIA, assertFiledSpaceUpdateCurrent } =
+      await import("../../../services/package-updates/apply-whole.js");
+    if (inner.via === PACKAGE_UPDATES_VIA)
+      await assertFiledSpaceUpdateCurrent({
+        slug: String(inner.packageSlug ?? ""),
+        workspaceId: inner.id,
+        updatePreview: inner.updatePreview,
+      });
+  }
+
+  // A template reaches the whole pod: only a pod admin applies an approved
+  // install of one (finding e5d12f7d). The install rung already admits no
+  // one else to approve it; this is the backstop where it lands. A plain
+  // create (a name, no package) is not a template install.
+  if (workspaceWriteAppliesTemplate(proposal.proposalType, proposal.data)) {
+    await assertMayInstallTemplate(userId, "approve");
   }
 
   const { applyTemplate } =
@@ -141,12 +162,19 @@ async function executeTemplateApplyApproval({
     })
   );
   const workspaceId = applied.workspaceId;
+  const refusals = layerTwoRefusals(applied, input.proposalId);
 
   // Stamp the produced workspaceId onto the proposal row so clients/revert
   // can recover it (ProposalMaterializedRecord has no workspaceIds field —
-  // store as a sibling lifecycle key next to materialized).
-  await markApproved(proposal, input.proposalId, userId, applied);
-  const refusals = layerTwoRefusals(applied, input.proposalId);
+  // store as a sibling lifecycle key next to materialized), with what the
+  // apply did (`runResult`).
+  await markApproved(
+    proposal,
+    input.proposalId,
+    userId,
+    applied,
+    applyRunResult(applied, refusals, packageSlug)
+  );
 
   // Report to IS telemetry (fire-and-forget — never blocks)
   reportApproved(deps, proposal, input.proposalId);
@@ -208,7 +236,8 @@ async function markApproved(
   proposal: ProposalExecutorArgs["proposal"],
   proposalId: string,
   userId: string,
-  applied: TemplateApplyResult
+  applied: TemplateApplyResult,
+  runResult: TemplateApplyRunResult
 ): Promise<void> {
   await transitionProposal(db, {
     to: ProposalStatus.APPROVED,
@@ -216,6 +245,7 @@ async function markApproved(
       data: {
         ...((proposal.data as Record<string, unknown> | null | undefined) ??
           {}),
+        runResult,
         materializedWorkspaceId: applied.workspaceId,
         materializeStatus: applied.materializeStatus,
         // Every space THIS approval minted (the template's own, then each
@@ -276,6 +306,36 @@ function layerTwoRefusals(
   return applied.warning ? [applied.warning] : [];
 }
 
+/** What an approved template apply did, stamped on the proposal (`data.runResult`). */
+type TemplateApplyRunResult =
+  { finished: true } | { finished: false; reason: string };
+
+/**
+ * Whether the approved apply finished, and when not, the pod's sentence for
+ * why. Perso pod, 18 Nov 2026 (8ef951e8): Operations' update read "approved"
+ * twice while its new playbook waited on a proposal and the version never
+ * moved, and the reason went only to the approve reply, so the proposal never
+ * said it. The approval stays APPROVED (a layer-2 failure never fails the
+ * door, decision 3 of 2026-10-13); the row says what the apply did.
+ */
+function applyRunResult(
+  applied: TemplateApplyResult,
+  refusals: string[],
+  slug: string | undefined
+): TemplateApplyRunResult {
+  if (refusals.length > 0)
+    return { finished: false, reason: refusals.join(" ") };
+  const version = applied.pendingVersionStamp;
+  if (!version || applied.finished?.versionStamped) return { finished: true };
+  const run = slug
+    ? ` Run \`synap templates update ${slug}\` to finish it.`
+    : "";
+  return {
+    finished: false,
+    reason: `Not finished: the update did not reach version ${version}.${run}`,
+  };
+}
+
 /** Register the workspace/* approve executors. */
 export function registerWorkspaceExecutors(): void {
   // ── workspace / create ─────────────────────────────────────────────────────
@@ -298,172 +358,6 @@ export function registerWorkspaceExecutors(): void {
   registerProposalExecutor({
     key: "workspace/create",
     execute: executeTemplateApplyApproval,
-  });
-
-  // ── workspace / join ───────────────────────────────────────────────────────
-  registerProposalExecutor({
-    key: "workspace/join",
-    // Adds a member / exposes a resource: lasting access for someone.
-    widensCredential: true,
-    async execute({ proposal, payload, userId, input, deps }) {
-      void payload;
-      const joinData = (proposal.data ?? {}) as Record<string, unknown>;
-
-      // Pre-flight: `proposals.workspaceId` has NO foreign key to `workspaces`
-      // (workspaceMembers does, ON DELETE CASCADE), so a pending join can
-      // outlive the workspace it targets. Without this check, approve would
-      // emit `.validated`, flip the row APPROVED, and only THEN — in the
-      // materializer worker, async — hit the membership insert's FK violation.
-      // The reviewer would see success while no membership was ever granted.
-      // This does not replace the materializer's FK (still the backstop for
-      // any other route into that insert); it only turns the failure loud and
-      // synchronous on the approve path instead of silent and deferred.
-      //
-      // Resolve the target the SAME way `materializeWorkspace` does
-      // (`data.workspaceId || workspaceId || subjectId` in materializer.ts) —
-      // the audit event below stamps `data.workspaceId: proposal.workspaceId`
-      // and the worker is invoked with that same `proposal.workspaceId`, so
-      // both arms of that `||` collapse to `proposal.workspaceId`, falling
-      // back to `proposal.targetId` (the materializer's `subjectId`).
-      const targetWorkspaceId = proposal.workspaceId || proposal.targetId;
-      if (targetWorkspaceId) {
-        const [existing] = await db
-          .select({ id: workspaces.id })
-          .from(workspaces)
-          .where(eq(workspaces.id, targetWorkspaceId));
-        if (!existing) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              `Workspace ${targetWorkspaceId} no longer exists — this join ` +
-              "proposal cannot be approved and should be rejected.",
-          });
-        }
-      }
-
-      const agentUserId =
-        proposal.agentUserId ??
-        (typeof joinData.agentUserId === "string"
-          ? joinData.agentUserId
-          : null);
-      const role =
-        joinData.role === "owner" ||
-        joinData.role === "editor" ||
-        joinData.role === "viewer"
-          ? joinData.role
-          : "editor";
-      // Defence-in-depth, the materializer's rule: a join only ever makes an
-      // AGENT user row a member.
-      const [agentRow] = agentUserId
-        ? await db
-            .select({ userType: users.userType })
-            .from(users)
-            .where(eq(users.id, agentUserId))
-        : [];
-      if (
-        !targetWorkspaceId ||
-        !agentUserId ||
-        agentRow?.userType !== "agent"
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This join request names no agent to add (or its requester is not " +
-            "an agent), so no membership can be granted — reject it.",
-        });
-      }
-
-      const validatedEvent = await auditLog({
-        subjectType: "workspace",
-        action: "join",
-        phase: "validated",
-        throwOnError: true,
-        subjectId: proposal.targetId,
-        userId,
-        workspaceId: proposal.workspaceId ?? undefined,
-        correlationId:
-          typeof joinData.correlationId === "string"
-            ? joinData.correlationId
-            : undefined,
-        data: {
-          role: typeof joinData.role === "string" ? joinData.role : "editor",
-          agentUserId: proposal.agentUserId ?? joinData.agentUserId,
-          workspaceId: proposal.workspaceId,
-          approvedBy: userId,
-          approvedAt: new Date().toISOString(),
-          approvalComment: input.comment,
-          sourceProposalId: input.proposalId,
-        },
-        source: "api",
-      });
-
-      // MEMBERSHIP IS SYNCHRONOUS (#6): the row lands in the SAME transaction
-      // as the APPROVED flip, so the moment the join reads approved the agent
-      // IS a member — the deferred writes below replay against it. The
-      // materializer still receives `workspace.join.validated` and finds the
-      // row already there (its existing idempotent skip); it is the backstop
-      // for any other route into that insert, no longer the writer.
-      const { rows: inserted, approved } = await db.transaction(async (tx) => {
-        const rows = await tx
-          .insert(workspaceMembers)
-          .values({ workspaceId: targetWorkspaceId, userId: agentUserId, role })
-          .onConflictDoNothing()
-          .returning({ id: workspaceMembers.id });
-        const [approved] = await transitionProposal(tx, {
-          to: ProposalStatus.APPROVED,
-          set: {
-            // MERGED into the row, never the copy read above: a write kept
-            // (or an item the reviewer dropped) since then must survive.
-            ...(validatedEvent
-              ? {
-                  data: drizzleSql`coalesce(${proposals.data}, '{}'::jsonb) || jsonb_build_object('validatedEventId', ${validatedEvent.id}::text)`,
-                }
-              : {}),
-            reviewedBy: userId,
-            reviewedAt: new Date(),
-            updatedAt: new Date(),
-          },
-          where: eq(proposals.id, input.proposalId),
-        }).returning({ data: proposals.data });
-        return { rows, approved };
-      });
-
-      // Report to IS telemetry (fire-and-forget — never blocks)
-      reportApproved(deps, proposal, input.proposalId);
-
-      deps.emitProposalReviewed(
-        input.proposalId,
-        proposal.workspaceId,
-        "approved",
-        userId
-      );
-
-      // Replay the writes the agent made while it waited, AS THE AGENT, each
-      // through its own door — the ladder decides each one again (access was
-      // approved here, content was not). Outcomes land on the join row.
-      // Read from the row as approved: a write kept after this executor read
-      // the proposal is in it too.
-      if (readDeferredWrites(approved?.data).writes.length > 0) {
-        const { replayDeferredWrites } =
-          await import("../../../services/governance/deferred-writes.js");
-        await replayDeferredWrites({
-          proposalId: input.proposalId,
-          workspaceId: targetWorkspaceId,
-        });
-      }
-
-      return {
-        success: true,
-        // The storage engine's own answer: 1 = the agent became a member now,
-        // 0 = it already was (the conflict was the row).
-        effect: {
-          applied: "verified",
-          rows: inserted.length,
-          ids: inserted.map((r) => r.id),
-          subject: "workspace_members",
-        },
-      };
-    },
   });
 
   // ── workspace / declare_source ───────────────────────────────────────────────
@@ -763,6 +657,24 @@ export function registerWorkspaceExecutors(): void {
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
       }
+      const approve = async () => {
+        await transitionProposal(db, {
+          to: ProposalStatus.APPROVED,
+          set: {
+            reviewedBy: userId,
+            reviewedAt: new Date(),
+            updatedAt: new Date(),
+          },
+          where: eq(proposals.id, input.proposalId),
+        });
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+      };
 
       // `workspacesRouter.update` shape — `{ id, name, description, settings }`,
       // no `definition`, no `operation`. This is the RENAME / settings door
@@ -821,26 +733,15 @@ export function registerWorkspaceExecutors(): void {
             ...(inner.settings && typeof inner.settings === "object"
               ? { settings: inner.settings as Record<string, unknown> }
               : {}),
+            // The base it was proposed on: only the keys it changed are
+            // written, onto the current settings (lost update, P8).
+            ...(isEditBase(inner.__editBase)
+              ? { __editBase: inner.__editBase }
+              : {}),
           })
         );
 
-        await transitionProposal(db, {
-          to: ProposalStatus.APPROVED,
-          set: {
-            reviewedBy: userId,
-            reviewedAt: new Date(),
-            updatedAt: new Date(),
-          },
-          where: eq(proposals.id, input.proposalId),
-        });
-
-        reportApproved(deps, proposal, input.proposalId);
-        deps.emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "approved",
-          userId
-        );
+        await approve();
         return { success: true, primaryId: inner.id };
       }
 
@@ -871,23 +772,7 @@ export function registerWorkspaceExecutors(): void {
         }
         await applySpaceBriefPatchNow(targetWorkspaceId, patch.data, userId);
 
-        await transitionProposal(db, {
-          to: ProposalStatus.APPROVED,
-          set: {
-            reviewedBy: userId,
-            reviewedAt: new Date(),
-            updatedAt: new Date(),
-          },
-          where: eq(proposals.id, input.proposalId),
-        });
-
-        reportApproved(deps, proposal, input.proposalId);
-        deps.emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "approved",
-          userId
-        );
+        await approve();
         return { success: true, primaryId: targetWorkspaceId };
       }
 
@@ -905,23 +790,7 @@ export function registerWorkspaceExecutors(): void {
           userId,
         });
 
-        await transitionProposal(db, {
-          to: ProposalStatus.APPROVED,
-          set: {
-            reviewedBy: userId,
-            reviewedAt: new Date(),
-            updatedAt: new Date(),
-          },
-          where: eq(proposals.id, input.proposalId),
-        });
-
-        reportApproved(deps, proposal, input.proposalId);
-        deps.emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "approved",
-          userId
-        );
+        await approve();
         // The source is kept when anything is left in it (by contract), and
         // a per-entity move can fail: both are told to the reviewer.
         const refusals = [
@@ -937,6 +806,45 @@ export function registerWorkspaceExecutors(): void {
           primaryId: result.targetWorkspaceId,
           ...(refusals.length > 0 ? { refusals } : {}),
         };
+      }
+
+      // A move into this space, or a share with it (`services/move-to-space.ts`):
+      // replayed as the APPROVER through the same floor, never the gate.
+      if (inner.operation === "move_in" || inner.operation === "share") {
+        const {
+          applyMoveToSpace,
+          applyShareWithSpace,
+          MOVABLE_TYPES,
+          SHAREABLE_TYPES,
+        } = await import("../../../services/move-to-space.js");
+        const objectId = inner.objectId;
+        const objectType = inner.objectType;
+        const types: readonly unknown[] =
+          inner.operation === "move_in" ? MOVABLE_TYPES : SHAREABLE_TYPES;
+        if (typeof objectId !== "string" || !types.includes(objectType)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `This request does not name an object that can be ${inner.operation === "move_in" ? "moved" : "shared"} (${types.join(", ")}).`,
+          });
+        }
+        if (inner.operation === "move_in") {
+          await applyMoveToSpace({
+            userId,
+            objectType: objectType as (typeof MOVABLE_TYPES)[number],
+            objectId,
+            workspaceId: targetWorkspaceId,
+          });
+        } else {
+          await applyShareWithSpace({
+            userId,
+            objectType: objectType as (typeof SHAREABLE_TYPES)[number],
+            objectId,
+            workspaceId: targetWorkspaceId,
+            revoke: inner.revoke === true,
+          });
+        }
+        await approve();
+        return { success: true, primaryId: objectId };
       }
 
       // `workspaces.setIntelligenceService` — pin a space to a service, or
@@ -985,23 +893,7 @@ export function registerWorkspaceExecutors(): void {
           })
         );
 
-        await transitionProposal(db, {
-          to: ProposalStatus.APPROVED,
-          set: {
-            reviewedBy: userId,
-            reviewedAt: new Date(),
-            updatedAt: new Date(),
-          },
-          where: eq(proposals.id, input.proposalId),
-        });
-
-        reportApproved(deps, proposal, input.proposalId);
-        deps.emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "approved",
-          userId
-        );
+        await approve();
         return { success: true, primaryId: targetWorkspaceId };
       }
 
@@ -1016,33 +908,126 @@ export function registerWorkspaceExecutors(): void {
           });
         }
 
+        // The workspace's Home (the one Home store; a website or an app is a
+        // link document), the same write as the direct door
+        // (`workspace-start-page.ts`). No `primarySurface` mirror is written.
+        const { applyWorkspaceStartPage } =
+          await import("../../../services/workspace-start-page.js");
+        await applyWorkspaceStartPage({
+          workspaceId: targetWorkspaceId,
+          primarySurface: parsedSurface.data,
+          userId,
+          agentUserId: proposal.agentUserId ?? null,
+          sourceProposalId: input.proposalId,
+        });
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
+      // `workspaces.setIdentityIcon` — set or clear the space's icon. The icon
+      // is re-read through the SAME schema as the procedure, then the ONE
+      // writer that touches only `settings.identity.icon`.
+      if (inner.operation === "set_identity_icon") {
+        const { identityIconSchema } =
+          await import("../../../schemas/visual-identity.js");
+        const parsedIcon = identityIconSchema.nullable().safeParse(inner.icon);
+        if (!parsedIcon.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Icon proposal has an invalid icon",
+          });
+        }
         const { getDb, eventRepository, WorkspaceRepository } =
           await import("@synap/database");
         const dbConn = await getDb();
         const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-        await workspaceRepo.setPrimarySurface(
+        await workspaceRepo.setIdentityIcon(
           targetWorkspaceId,
-          parsedSurface.data,
+          parsedIcon.data,
           userId
         );
 
-        await transitionProposal(db, {
-          to: ProposalStatus.APPROVED,
-          set: {
-            reviewedBy: userId,
-            reviewedAt: new Date(),
-            updatedAt: new Date(),
-          },
-          where: eq(proposals.id, input.proposalId),
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
+      // `workspaces.setHealthIgnore` — record or remove one space health
+      // ignore. Re-read through the SAME normalizer as the procedure (the key
+      // grammar, the required trimmed reason), then the ONE atomic writer.
+      if (inner.operation === "set_health_ignore") {
+        const { normalizeHealthIgnore } =
+          await import("../../../services/space-contract/space-health.js");
+        const ignore = normalizeHealthIgnore({
+          key: typeof inner.key === "string" ? inner.key : "",
+          // `reason: null` is a removal (the procedure files it that way).
+          ...(typeof inner.reason === "string"
+            ? { reason: inner.reason }
+            : inner.reason === null
+              ? { clear: true }
+              : {}),
         });
-
-        reportApproved(deps, proposal, input.proposalId);
-        deps.emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "approved",
+        if ("refusal" in ignore) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Health ignore proposal is invalid: ${ignore.refusal}`,
+          });
+        }
+        const { getDb, eventRepository, WorkspaceRepository } =
+          await import("@synap/database");
+        const dbConn = await getDb();
+        const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
+        await workspaceRepo.setHealthIgnore(
+          targetWorkspaceId,
+          ignore.key,
+          ignore.reason,
           userId
         );
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
+      // `workspaces.setExtension`: REPLAY the procedure as the APPROVER. It
+      // plans again from the space as it is now (the preview on the proposal
+      // is what the reviewer saw, never what is applied) and its gate holds
+      // the approver to the same floor.
+      if (inner.operation === "set_extension") {
+        if (typeof inner.slug !== "string" || typeof inner.on !== "boolean") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "This request does not name an extension and whether to switch it on or off",
+          });
+        }
+        const membership = await getWorkspaceMembership(
+          db,
+          targetWorkspaceId,
+          userId
+        );
+        if (!membership) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "No workspace access",
+          });
+        }
+        const { workspacesRouter } = await import("../../workspaces.js");
+        const caller = workspacesRouter.createCaller({
+          db,
+          authenticated: true as const,
+          userId,
+          workspaceId: targetWorkspaceId,
+          workspaceRole: membership.role,
+        } as unknown as Context);
+        assertApplied(
+          await caller.setExtension({
+            workspaceId: targetWorkspaceId,
+            slug: inner.slug,
+            on: inner.on,
+          })
+        );
+
+        await approve();
         return { success: true, primaryId: targetWorkspaceId };
       }
 
@@ -1050,6 +1035,26 @@ export function registerWorkspaceExecutors(): void {
       // APPROVER — the additive reconcile, the same layer 2, then the
       // `--onto` identity's stamp / the pack's version, only on convergence.
       const definition = (inner.definition ?? {}) as Record<string, unknown>;
+      // A package composed onto a space reaches the pod: a pod admin's. The
+      // apply runs as the approver and writes into the space (layer 1, then
+      // layer 2), so the approver also needs write access to it: a pod admin
+      // outside a member's private space is told so before anything is
+      // written (finding e5d12f7d; a decision is asked on its session).
+      if (workspaceWriteAppliesTemplate("update", proposal.data)) {
+        await assertMayInstallTemplate(userId, "approve");
+        const membership = await getWorkspaceMembership(
+          db,
+          targetWorkspaceId,
+          userId
+        );
+        if (!membership || !isSpaceWriteRole(membership.role)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "To approve an install onto this space you need to be one of its members with write access: ask its owner to add you, then approve it.",
+          });
+        }
+      }
       const { applyTemplate } =
         await import("../../../services/template-apply/index.js");
       const applied = await approveTemplateApply(() =>
@@ -1079,8 +1084,18 @@ export function registerWorkspaceExecutors(): void {
         })
       );
       const workspaceId = applied.workspaceId;
-      await markApproved(proposal, input.proposalId, userId, applied);
       const refusals = layerTwoRefusals(applied, input.proposalId);
+      await markApproved(
+        proposal,
+        input.proposalId,
+        userId,
+        applied,
+        applyRunResult(
+          applied,
+          refusals,
+          inner.packageSlug as string | undefined
+        )
+      );
 
       // Report to IS telemetry (fire-and-forget — never blocks)
       reportApproved(deps, proposal, input.proposalId);
@@ -1137,6 +1152,9 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      // Adopting a template reaches the whole pod: a pod admin's.
+      await assertMayInstallTemplate(userId, "approve");
+
       const { resolveWorkspaceTemplate } =
         await import("../../../services/capabilities/resolve-workspace-template.js");
       const resolved = await resolveWorkspaceTemplate(templateSlug);
@@ -1179,6 +1197,7 @@ export function registerWorkspaceExecutors(): void {
         ...((proposal.data as Record<string, unknown> | null | undefined) ??
           {}),
         materializedWorkspaceId: workspaceId,
+        runResult: applyRunResult(applied, refusals, templateSlug),
         ...(report
           ? {
               reconcile: {

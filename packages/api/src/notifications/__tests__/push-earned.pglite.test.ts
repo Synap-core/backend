@@ -24,6 +24,7 @@
  * transport; captured), governance (granted), side-effect emitters.
  */
 
+import { pgliteWaitsDdl } from "../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -44,6 +45,9 @@ const h = vi.hoisted(() => ({
   pushes: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -64,7 +68,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("../expo-push.js", () => ({
@@ -114,6 +119,7 @@ import {
   proposals,
   messages,
   apiKeys,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { askFingerprint, type Ask } from "@synap-core/types/ask";
@@ -211,6 +217,7 @@ const rowsFor = (sourceId: string) =>
 describe("W8 — a push is earned", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,
@@ -222,6 +229,8 @@ describe("W8 — a push is earned", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await h.client!.exec(
       `alter table notifications alter column status set default 'unread'`
     );

@@ -1,12 +1,26 @@
+import { goalStatusMark } from "@synap-core/types/goal";
 import { describe, expect, it } from "vitest";
 import type { GoalMarkView } from "@synap-core/types/goal";
-import { goalPill, goalSessionRows, goalWriteNotice } from "./goal-page-model";
+import {
+  goalPill,
+  goalSessionRows,
+  goalStatusPill,
+  goalWriteNotice,
+} from "./goal-page-model";
 
 const mark = (tone: GoalMarkView["tone"]): GoalMarkView => ({
   state: "x",
   tone,
   glyph: "check",
   label: "Label",
+});
+
+describe("goalStatusPill", () => {
+  it("an active goal and an active session wear one colour", () => {
+    const goal = goalStatusPill(goalStatusMark({ status: "active" }));
+    const [session] = goalSessionRows([{ id: "s", status: "active" }]);
+    expect(goal).toEqual(session!.status);
+  });
 });
 
 describe("goalPill — a goal mark as a console pill", () => {
@@ -37,6 +51,17 @@ describe("goalSessionRows", () => {
     ]);
     expect(rows.map((r) => r.title)).toEqual(["Named", "First line"]);
     expect(rows[1]!.status?.label).toBeTruthy();
+  });
+
+  it("a session closed with required work open reads Not done, never healthy", () => {
+    const [row] = goalSessionRows([
+      {
+        id: "c",
+        status: "closed",
+        verificationReport: { closedNotDone: { reason: "out of time" } },
+      },
+    ]);
+    expect(row!.status).toEqual({ kind: "stale", label: "Not done" });
   });
 });
 

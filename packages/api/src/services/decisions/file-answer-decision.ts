@@ -11,6 +11,17 @@
  *   - otherwise ⇒ CREATE a `decision`, link it to what the agent looked at,
  *     and stamp `decisionId` on the slot.
  *
+ * AN ANSWER NEVER ASKS TWICE (plan aad5dabc S10, 21 Dec 2026; replaces the
+ * 4 Dec 2026 line that a relayed answer files a proposal): the person's own
+ * answer decides, whether they tapped it or an agent relayed their words
+ * verbatim (`via: 'relayed'`, `quote`). A relay reaches this door only at
+ * ROUTINE stakes: a commitment waits for the person's own tap
+ * (`relaySessionAnswer`). So a relayed answer files the decision as the
+ * person, like a tap, and keeps the relay on the record (`answeredVia`,
+ * `relayedBy`, `relayQuote`); "Not what I said" re-opens it
+ * (`correctRelayedAnswer`). Seven relayed answers on 21 Dec filed seven
+ * proposals for the person to approve again (finding 9281f15f).
+ *
  * NOT IN THE ANSWER'S TRANSACTION, deliberately: the decision goes through the
  * canonical entity door (`decision-entity-door.ts`), which owns its own writes
  * and side effects. So a failure here can never lose the answer — and it is
@@ -19,7 +30,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, eq, entities } from "@synap/database";
+import { db, eq, entities, focusSessions } from "@synap/database";
 import type { ExpectedOutput, SlotAnswer, LinkInput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
@@ -38,6 +49,11 @@ const logger = createLogger({ module: "file-answer-decision" });
 export type DecisionFilingOutcome =
   | { status: "filed"; decisionId: string; slotStamped: boolean }
   | { status: "updated"; decisionId: string }
+  /**
+   * No longer produced (S10: a relayed answer files as the person). Kept on
+   * the wire type the apps typecheck against until they stop reading it.
+   */
+  | { status: "proposed"; proposalId: string; decisionId?: string }
   | { status: "failed"; reason: string };
 
 /** `lookedAt` kinds that are link endpoints (`view` is not one). */
@@ -93,7 +109,6 @@ export async function fileAnswerDecision(p: {
     workspaceId: p.session.workspaceId,
     sessionId: p.session.id,
   };
-
   if (p.slot.decisionId) {
     try {
       // The decision is somebody's record: the answer writes what it decided
@@ -115,17 +130,26 @@ export async function fileAnswerDecision(p: {
           })
         : null;
       const existing = (row.properties ?? {}) as Record<string, unknown>;
+      const properties = decisionUpdateFromAnswer({
+        draft,
+        previous,
+        existing,
+        answer: p.answer,
+      });
+      const deleteProperties = staleRelayFields(existing, p.answer);
       await updateDecisionEntity(
         scope,
         p.slot.decisionId,
-        decisionUpdateFromAnswer({
-          draft,
-          previous,
-          existing,
-          answer: p.answer,
-        }),
-        staleRelayFields(existing, p.answer)
+        properties,
+        deleteProperties
       );
+      // "Not what I said" on a decision recorded from their answer
+      // (`cited-answer.ts`): said in the room the agent reads.
+      if (
+        existing.answerQuote &&
+        draft.properties.decisionStatus === "rejected"
+      )
+        await sayRejected(p, draft.title);
       return { status: "updated", decisionId: p.slot.decisionId };
     } catch (err) {
       return failed(err, p, "update");
@@ -178,6 +202,34 @@ export async function fileAnswerDecision(p: {
     );
   }
   return { status: "filed", decisionId, slotStamped };
+}
+
+/** Best-effort: the answer and the rejection are already recorded. */
+async function sayRejected(
+  p: { userId: string; session: { id: string } },
+  title: string
+): Promise<void> {
+  try {
+    const [row] = await db
+      .select({ channelId: focusSessions.channelId })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.session.id))
+      .limit(1);
+    if (!row?.channelId) return;
+    const { postChannelMessage } = await import("../messaging/post-message.js");
+    await postChannelMessage({
+      channelId: row.channelId,
+      content: `Not what I said. The decision “${title}” is rejected.`,
+      role: "user",
+      triggerAI: false,
+      userId: p.userId,
+    });
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: p.session.id },
+      "decision rejected, but the room line failed"
+    );
+  }
 }
 
 function failed(

@@ -61,7 +61,7 @@ const CountsSchema = z.object({
 const ComparedBySchema = z
   .enum(PACKAGE_UPDATE_COMPARED_BY)
   .describe(
-    "`field`: compared and applied field by field (view, skill, automation). `package`: applied as a whole through the kind's own template door (workspace, capability); no field rows."
+    "`field`: compared and applied field by field (view, skill, automation, agent template). `package`: applied as a whole through the kind's own door (workspace, capability, renderer bundle); no field rows."
   );
 
 const SummarySchema = z.object({
@@ -100,6 +100,12 @@ const ListResponseSchema = z.object({
           .nullable()
           .describe(
             "true/false = compared by the one rule (the catalog's content-hash version against the one the pod converged to). null = not compared: `reason` says why. Never a defaulted false."
+          ),
+        off: z
+          .literal(true)
+          .optional()
+          .describe(
+            "An extension switched off wherever it is installed: never an update."
           ),
         reason: z.string().optional(),
       })

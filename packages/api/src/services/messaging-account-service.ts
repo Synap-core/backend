@@ -1,8 +1,5 @@
 import { db, eq, and, messagingAccounts } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
-import { createLogger } from "@synap-core/core";
-
-const logger = createLogger({ module: "messaging-account-service" });
+import { dispatchOwed, oweEvent } from "@synap/events";
 
 export type MessagingAccountStatus =
   "connected" | "reconnection_required" | "disconnected";
@@ -19,54 +16,58 @@ export interface UpsertMessagingAccountInput {
 
 export const MessagingAccountService = {
   async upsert(input: UpsertMessagingAccountInput): Promise<void> {
-    const [row] = await db
-      .insert(messagingAccounts)
-      .values({
-        userId: input.userId,
-        provider: input.provider,
-        externalId: input.externalId,
-        displayName: input.displayName,
-        status: input.status,
-        // Persist the workspace pin when the caller supplies one (backfill does).
-        // Callers without workspace context (the account.created webhook) leave
-        // it null, matching the pre-existing behavior.
-        workspaceId: input.workspaceId ?? null,
-        metadata: input.metadata ?? {},
-      })
-      .onConflictDoUpdate({
-        target: [
-          messagingAccounts.userId,
-          messagingAccounts.provider,
-          messagingAccounts.externalId,
-        ],
-        set: {
+    // The row and its fact commit together (durable events W-b); the fact
+    // is delivered after commit, retried by the outbox if that fails.
+    const owed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(messagingAccounts)
+        .values({
+          userId: input.userId,
+          provider: input.provider,
+          externalId: input.externalId,
           displayName: input.displayName,
           status: input.status,
-          // Only overwrite the pin when a workspace is explicitly provided, so a
-          // later contextless re-sync (account.created) can't wipe a pin that a
-          // backfill established.
-          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-          metadata: input.metadata ?? undefined,
-          updatedAt: new Date(),
-        },
-      })
-      .returning({ id: messagingAccounts.id });
+          // Persist the workspace pin when the caller supplies one (backfill does).
+          // Callers without workspace context (the account.created webhook) leave
+          // it null, matching the pre-existing behavior.
+          workspaceId: input.workspaceId ?? null,
+          metadata: input.metadata ?? {},
+        })
+        .onConflictDoUpdate({
+          target: [
+            messagingAccounts.userId,
+            messagingAccounts.provider,
+            messagingAccounts.externalId,
+          ],
+          set: {
+            displayName: input.displayName,
+            status: input.status,
+            // Only overwrite the pin when a workspace is explicitly provided, so a
+            // later contextless re-sync (account.created) can't wipe a pin that a
+            // backfill established.
+            ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+            metadata: input.metadata ?? undefined,
+            updatedAt: new Date(),
+          },
+        })
+        .returning({ id: messagingAccounts.id });
 
-    await emitSideEffects({
-      subjectType: "messaging_account",
-      action: "created",
-      subjectId: row.id,
-      userId: input.userId,
-      workspaceId: input.workspaceId ?? null,
-      data: {
-        provider: input.provider,
-        externalId: input.externalId,
-        displayName: input.displayName,
-        status: input.status,
-      },
-    }).catch((err) =>
-      logger.warn({ err }, "emitSideEffects failed (non-fatal)")
-    );
+      return oweEvent(tx, {
+        subjectType: "messaging_account",
+        action: "created",
+        subjectId: row.id,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        data: {
+          provider: input.provider,
+          externalId: input.externalId,
+          displayName: input.displayName,
+          status: input.status,
+        },
+        delivery: "full",
+      });
+    });
+    await dispatchOwed(owed);
   },
 
   async updateStatus(
@@ -76,36 +77,34 @@ export const MessagingAccountService = {
     userId: string,
     workspaceId?: string | null
   ): Promise<void> {
-    const [row] = await db
-      .update(messagingAccounts)
-      .set({ status, updatedAt: new Date() })
-      .where(
-        and(
-          eq(messagingAccounts.externalId, externalId),
-          eq(messagingAccounts.provider, provider)
+    const owed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(messagingAccounts)
+        .set({ status, updatedAt: new Date() })
+        .where(
+          and(
+            eq(messagingAccounts.externalId, externalId),
+            eq(messagingAccounts.provider, provider)
+          )
         )
-      )
-      .returning({ id: messagingAccounts.id });
-
-    if (!row) return;
-
-    const action =
-      status === "disconnected"
-        ? "disconnected"
-        : status === "reconnection_required"
-          ? "reconnection_required"
-          : "updated";
-
-    await emitSideEffects({
-      subjectType: "messaging_account",
-      action,
-      subjectId: row.id,
-      userId,
-      workspaceId: workspaceId ?? null,
-      data: { externalId, provider, status },
-    }).catch((err) =>
-      logger.warn({ err }, "emitSideEffects failed (non-fatal)")
-    );
+        .returning({ id: messagingAccounts.id });
+      if (!row) return null;
+      return oweEvent(tx, {
+        subjectType: "messaging_account",
+        action:
+          status === "disconnected"
+            ? "disconnected"
+            : status === "reconnection_required"
+              ? "reconnection_required"
+              : "updated",
+        subjectId: row.id,
+        userId,
+        workspaceId: workspaceId ?? null,
+        data: { externalId, provider, status },
+        delivery: "full",
+      });
+    });
+    if (owed) await dispatchOwed(owed);
   },
 
   /**
@@ -127,40 +126,42 @@ export const MessagingAccountService = {
     status: MessagingAccountStatus;
     workspaceId?: string | null;
   }): Promise<boolean> {
-    const [row] = await db
-      .update(messagingAccounts)
-      .set({ status: input.status, updatedAt: new Date() })
-      .where(
-        and(
-          eq(messagingAccounts.userId, input.userId),
-          eq(messagingAccounts.provider, input.provider),
-          eq(messagingAccounts.externalId, input.externalId)
+    const owed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(messagingAccounts)
+        .set({ status: input.status, updatedAt: new Date() })
+        .where(
+          and(
+            eq(messagingAccounts.userId, input.userId),
+            eq(messagingAccounts.provider, input.provider),
+            eq(messagingAccounts.externalId, input.externalId)
+          )
         )
-      )
-      .returning({ id: messagingAccounts.id });
+        .returning({ id: messagingAccounts.id });
 
-    if (!row) return false;
+      if (!row) return null;
 
-    await emitSideEffects({
-      subjectType: "messaging_account",
-      action:
-        input.status === "disconnected"
-          ? "disconnected"
-          : input.status === "reconnection_required"
-            ? "reconnection_required"
-            : "updated",
-      subjectId: row.id,
-      userId: input.userId,
-      workspaceId: input.workspaceId ?? null,
-      data: {
-        externalId: input.externalId,
-        provider: input.provider,
-        status: input.status,
-      },
-    }).catch((err) =>
-      logger.warn({ err }, "emitSideEffects failed (non-fatal)")
-    );
-
+      return oweEvent(tx, {
+        subjectType: "messaging_account",
+        action:
+          input.status === "disconnected"
+            ? "disconnected"
+            : input.status === "reconnection_required"
+              ? "reconnection_required"
+              : "updated",
+        subjectId: row.id,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        data: {
+          externalId: input.externalId,
+          provider: input.provider,
+          status: input.status,
+        },
+        delivery: "full",
+      });
+    });
+    if (!owed) return false;
+    await dispatchOwed(owed);
     return true;
   },
 };

@@ -20,7 +20,6 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { integrationKindSchema } from "@synap-core/types";
 import { isAllowedConnectRedirectUri } from "@synap-core/types/external-connect";
-import { isAppPublicId } from "@synap-core/types/membrane";
 import { API_KEY_SCOPES, isPrivilegedMintScope } from "@synap/database/schema";
 import {
   db,
@@ -32,14 +31,17 @@ import {
   EventRepository,
   ApiKeyRepository,
   GrantRepository,
-  GrantRoleRepository,
-  isNull,
   type KeyReach,
   sql,
+  holdEchoes,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
-import { generateApiKey, mintPersonKey } from "../services/person-key-mint.js";
+import {
+  createKeyOwingFact,
+  generateApiKey,
+  mintPersonKey,
+} from "../services/person-key-mint.js";
 import {
   ExpiresInDaysSchema,
   GrantInputSchema,
@@ -49,12 +51,10 @@ import {
   pinGrantToWorkspace,
   FULL_ACCESS_GRANT_LABEL,
   attachGrantOrRevoke,
-  clipHostedAgentGrants,
   type GrantInput,
 } from "../services/key-grant.js";
 import {
   apiKeys,
-  grants,
   workspaceMembers,
   mcpConnectCodes,
   users,
@@ -71,7 +71,8 @@ import {
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
   INTEGRATION_HUB_SCOPES,
@@ -93,6 +94,7 @@ import {
 import { OAuthError } from "./oauth/protocol.js";
 import { CIMD_MAX_BYTES } from "./oauth/client-metadata.js";
 import { readKeyDetail } from "../services/key-detail.js";
+import { replaceKeyGrants } from "../services/key-grant-change.js";
 import { logOAuthRefusal } from "./oauth/refusal-log.js";
 import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
@@ -462,13 +464,21 @@ export const apiKeysRouter = router({
         where: workspaceId ? eq(apiKeys.workspaceId, workspaceId) : undefined,
         orderBy: (apiKeys, { desc }) => [desc(apiKeys.createdAt)],
       });
-      const holderOf = await loadKeyHolders(keys.map((k) => k.userId));
+      // What each key may touch: the Keys page marks an active key with no
+      // live grant "No access" (deny by default, P5), so it must read it here
+      // too, from the same one read as `list`.
+      const [holderOf, reachOf] = await Promise.all([
+        loadKeyHolders(keys.map((k) => k.userId)),
+        loadKeyReach(keys.map((k) => k.id)),
+      ]);
 
       return keys.map((key) => ({
         id: key.id,
         userId: key.userId,
         /** What holds it — an app, a computer, an agent or a person (`KeyHolder`). */
         holder: holderOf(key.userId),
+        /** What this key may touch: `access` + every live grant (as `list`). */
+        ...reachOf(key.id),
         keyName: key.keyName,
         keyPrefix: key.keyPrefix,
         keyType: key.keyType,
@@ -667,12 +677,32 @@ export const apiKeysRouter = router({
       // 2. Direct DB operation via repository
       const database = await getDb();
       const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
 
-      await apiKeyRepo.revoke(input.keyId, ctx.userId, input.reason);
+      // The revoke and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const owed = await database.transaction(async (tx) => {
+        await new ApiKeyRepository(tx, echoes.repo).revoke(
+          input.keyId,
+          ctx.userId,
+          input.reason
+        );
+        return oweEvent(tx, {
+          subjectType: "apiKey",
+          action: "revoke",
+          subjectId: input.keyId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
+      // The revoke door dropped the verification cache BEFORE the commit (a
+      // request in between can re-cache the still-active row): drop it again.
+      apiKeyService.invalidateVerificationCache();
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "revoke",
         phase: "completed",
@@ -680,16 +710,12 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         data: { reason: input.reason },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "revoke",
-        subjectId: input.keyId,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "revoked" as const,
@@ -751,16 +777,38 @@ export const apiKeysRouter = router({
       // 2. Direct DB operation via repository (handles bcrypt + revoke old)
       const database = await getDb();
       const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
 
-      const newApiKey = await apiKeyRepo.rotate(
-        input.keyId,
-        newKey,
-        ctx.userId
-      );
+      // The new key, the old key's revoke and the fact commit together
+      // (durable events W-d2): the repository's own transaction runs as a
+      // savepoint of this one.
+      // Hashed before the transaction: bcrypt never runs while it holds locks.
+      const newKeyHash = await ApiKeyRepository.hashKey(newKey);
+      const echoes = holdEchoes(eventRepo);
+      const { newApiKey, owed } = await database.transaction(async (tx) => {
+        const rotated = await new ApiKeyRepository(tx, echoes.repo).rotate(
+          input.keyId,
+          newKey,
+          ctx.userId,
+          newKeyHash
+        );
+        const owedFact = await oweEvent(tx, {
+          subjectType: "apiKey",
+          action: "rotate",
+          subjectId: rotated.id,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+        return { newApiKey: rotated, owed: owedFact };
+      });
+      await echoes.flush();
+      // The old key's revoke dropped the verification cache BEFORE the commit
+      // (a request in between can re-cache it as valid): drop it again.
+      apiKeyService.invalidateVerificationCache();
 
-      // 3. Audit log
-      auditLog({
+      // 3. Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "rotate",
         phase: "completed",
@@ -768,16 +816,12 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         data: { rotatedFromId: input.keyId },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "rotate",
-        subjectId: newApiKey.id,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         id: newApiKey.id,
@@ -795,9 +839,13 @@ export const apiKeysRouter = router({
    * request (`resolveKeyIdentity`), so a narrowing refuses the next call.
    *
    * Signed-in session only: a key cannot reshape its own access, and a
-   * proposal replay (no session) cannot reach it. Owner = the key's holder or
-   * the person an agent-held key acts for (the keys `list` shows). An app's
-   * key is changed on the app's page, where its approved requests live.
+   * proposal replay (no session) cannot reach it. Who: the key's holder, the
+   * person an agent-held key acts for (the keys `list` shows), or a pod admin
+   * (owner or admin of the pod, `isPodAdmin`) for any key on the pod — the
+   * founder's decision 2 of 29 Nov 2026 ("owner & all admins can do all for
+   * now"), so a computer's or another member's agent key is widened from pod
+   * admin. An app's key is changed on the app's page, where its approved
+   * requests live.
    */
   setGrants: credentialProcedure
     .input(presenceInput)
@@ -814,97 +862,15 @@ export const apiKeysRouter = router({
           message: "Change a key's access while signed in.",
         });
       }
-      const key = await db.query.apiKeys.findFirst({
-        where: eq(apiKeys.id, input.keyId),
+      // The one writer (`services/key-grant-change.ts`), shared with
+      // `access.change`: who may change it, what it may hold, the clip.
+      const { keyId } = await replaceKeyGrants({
+        keyId: input.keyId,
+        grants: input.grants,
+        actorId: ctx.userId,
       });
-      if (
-        !key ||
-        (key.userId !== ctx.userId && key.linkedUserId !== ctx.userId)
-      ) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "API key not found",
-        });
-      }
-      if (
-        !key.isActive ||
-        key.revokedAt ||
-        (key.expiresAt && key.expiresAt.getTime() <= Date.now())
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This key no longer works — there is nothing to change.",
-        });
-      }
-      const [appGrant] = await db
-        .select({ clientId: grants.clientId })
-        .from(grants)
-        .where(and(eq(grants.apiKeyId, key.id), isNull(grants.revokedAt)))
-        .limit(1);
-      if (isAppPublicId(appGrant?.clientId)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This key belongs to an app — change its access on the app's page.",
-        });
-      }
-      for (const grant of input.grants) {
-        assertGrantInput(grant);
-        if (
-          grant.roleId &&
-          !(await new GrantRoleRepository(db).findOwned(
-            ctx.userId,
-            grant.roleId
-          ))
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "That role is not one of yours.",
-          });
-        }
-      }
-
-      await new GrantRepository(db).attachMany(
-        input.grants.map((grant) => ({
-          apiKeyId: key.id,
-          principalUserId: key.userId,
-          onBehalfOf: key.linkedUserId ?? key.userId,
-          permissions: grant.permissions,
-          workspaceIds: grant.workspaceIds ?? null,
-          projectIds: grant.projectIds ?? null,
-          entityIds: grant.entityIds ?? null,
-          expiresAt: key.expiresAt ?? null,
-          label: grant.label ?? null,
-          roleId: grant.roleId ?? null,
-          createdBy: ctx.userId,
-        }))
-      );
-      // A hosted agent's key stays within its computer; a computer's change
-      // re-clips the agents it hosts (MACHINE-IDENTITY-PLAN §2c).
-      await clipHostedAgentGrants(key.userId, ctx.userId);
-
-      auditLog({
-        subjectType: "apiKey",
-        action: "update",
-        phase: "completed",
-        subjectId: key.id,
-        userId: ctx.userId,
-        data: {
-          grants: input.grants.map((g) => ({
-            permissions: g.permissions,
-            workspaceIds: g.workspaceIds ?? null,
-          })),
-        },
-      });
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "update",
-        subjectId: key.id,
-        userId: ctx.userId,
-      });
-
-      const reach = await loadKeyReach([key.id]);
-      return { status: "updated" as const, ...reach(key.id) };
+      const reach = await loadKeyReach([keyId]);
+      return { status: "updated" as const, ...reach(keyId) };
     }),
 
   /**
@@ -944,8 +910,9 @@ export const apiKeysRouter = router({
         /** How the ADDED agents' writes land (0394); omitted = ask-first. A reconnect keeps its own (D6). */
         agentWriteMode: z.enum(AGENT_WRITE_MODES).nullish(),
         /**
-         * Per row (0395): add, reconnect ONE agent of the reused computer, or
-         * skip. Omitted (an older surface): the pod's recommendation by evidence.
+         * Per row (0395): add, reconnect ONE agent of the reused computer,
+         * move the person's agent that runs on no computer here, or skip.
+         * Omitted (an older surface): the pod's recommendation by evidence.
          */
         agentActions: z
           .array(
@@ -956,7 +923,7 @@ export const apiKeysRouter = router({
                 .refine(isAgentRoleSlug, "a job slug: a-z, 0-9 and dashes")
                 .nullish(),
               roleLabel: z.string().trim().min(1).max(80).nullish(),
-              action: z.enum(["add", "reconnect", "skip"]),
+              action: z.enum(["add", "reconnect", "move", "skip"]),
               agentId: z.string().min(1).max(64).nullish(),
               writeMode: z.enum(AGENT_WRITE_MODES).nullish(),
             })
@@ -1017,7 +984,11 @@ export const apiKeysRouter = router({
             note: z.string().trim().max(400).optional(),
             templateId: z.string().max(120).nullish(),
             uses: KeyUsesSchema,
-            grant: GrantInputSchema.omit({ label: true, roleId: true }).extend({
+            grant: GrantInputSchema.omit({
+              label: true,
+              roleId: true,
+              presetId: true,
+            }).extend({
               expiresInDays: ExpiresInDaysSchema,
             }),
           })
@@ -1266,12 +1237,9 @@ export const apiKeysRouter = router({
       const key = generateApiKey(keyPrefix);
       const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its fact commit together (durable events W-d, E-β2).
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.keyName,
           keyPrefix,
           key,
@@ -1282,8 +1250,9 @@ export const apiKeysRouter = router({
           workspaceId: input.workspaceId,
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
         principalUserId: ctx.userId,
@@ -1293,7 +1262,8 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
@@ -1301,15 +1271,10 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         data: { keyName: input.keyName, keyPrefix, keyType: "hub_inbound" },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
@@ -1651,6 +1616,10 @@ export const apiKeysRouter = router({
         // Proof of presence (W3): connecting an app or an AI client is setup.
         // The challenge names this authorization (`oauthConsent`).
         presence: presenceProofSchema.optional(),
+        // An app a pod admin approved for the whole pod: connect it as the
+        // approval gives (re-derived server-side; refused when it no longer
+        // holds), with no ticks and no proof (`podConsentDecision`).
+        podApproved: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1681,6 +1650,7 @@ export const apiKeysRouter = router({
             kind: "pod_oauth_authorization",
             approve: input.approve,
             scopes: input.scope ?? null,
+            ...(input.podApproved ? { podApproved: true } : {}),
           },
         });
         return result;
@@ -1883,12 +1853,9 @@ export const apiKeysRouter = router({
         input.expiresAt ?? resolveKeyExpiry(input.expiresInDays);
       const key = generateApiKey(keyPrefix);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its fact commit together (durable events W-d, E-β2).
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.name,
           keyPrefix,
           key,
@@ -1899,8 +1866,9 @@ export const apiKeysRouter = router({
           workspaceId: ctx.workspaceId,
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+        workspaceId: ctx.workspaceId,
+      });
 
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
@@ -1912,7 +1880,8 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
@@ -1925,15 +1894,10 @@ export const apiKeysRouter = router({
           scope: "workspace",
           ...(input.templateId ? { templateId: input.templateId } : {}),
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: ctx.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
@@ -2000,15 +1964,32 @@ export const apiKeysRouter = router({
 
       const database = await getDb();
       const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
 
-      await apiKeyRepo.revoke(
-        input.keyId,
-        ctx.userId,
-        "Revoked via workspace admin"
-      );
+      // The revoke and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const owed = await database.transaction(async (tx) => {
+        await new ApiKeyRepository(tx, echoes.repo).revoke(
+          input.keyId,
+          ctx.userId,
+          "Revoked via workspace admin"
+        );
+        return oweEvent(tx, {
+          subjectType: "apiKey",
+          action: "revoke",
+          subjectId: input.keyId,
+          userId: ctx.userId,
+          workspaceId: ctx.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
+      // The revoke door dropped the verification cache BEFORE the commit (a
+      // request in between can re-cache the still-active row): drop it again.
+      apiKeyService.invalidateVerificationCache();
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "revoke",
         phase: "completed",
@@ -2016,15 +1997,10 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: ctx.workspaceId,
         data: { scope: "workspace" },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "revoke",
-        subjectId: input.keyId,
-        userId: ctx.userId,
-        workspaceId: ctx.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return { status: "revoked" as const };
     }),

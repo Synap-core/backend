@@ -38,8 +38,11 @@ x-backend-env: &backend-env
   KRATOS_WEBHOOK_SECRET: ${KRATOS_WEBHOOK_SECRET}
   STORAGE_PROVIDER: minio
   MINIO_ENDPOINT: http://minio:9000
-  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+  # The bucket-scoped APP user, never root (deploy/storage-keys.sh, finding
+  # e9bd271a): it is the key id every signed file URL carries. `synap install`
+  # / `synap update` mint it; until then the root key keeps the pod working.
+  MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
+  MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
   MINIO_BUCKET: synap-storage
   MINIO_USE_SSL: false
   # Presigned upload/download URLs are signed for THIS origin (SigV4 signs host
@@ -82,6 +85,11 @@ x-backend-env: &backend-env
   PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL must be set to this Pod's public HTTPS URL in deploy/.env}
   POD_ADMIN_DOMAIN: ${POD_ADMIN_DOMAIN:?POD_ADMIN_DOMAIN must be set to this Pod Admin hostname in deploy/.env}
   POD_ADMIN_URL: ${POD_ADMIN_URL:?POD_ADMIN_URL must be set to this Pod Admin's public HTTPS URL in deploy/.env}
+  # Where the backend asks the console how it is (GET /api/health, read-only,
+  # no credentials, 2 s): the pod's health analysis reads its render errors
+  # (services/pod-health/console-reading.ts). In-cluster by name; set it only to
+  # point the read elsewhere.
+  POD_ADMIN_INTERNAL_URL: ${POD_ADMIN_INTERNAL_URL:-http://pod-admin:3000}
   # Parent domain for the derived first-party CORS allowlist (see install.sh .env)
   SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
   # Optional legacy integration endpoint. It is never an authentication or
@@ -138,6 +146,9 @@ x-backend-env: &backend-env
   # here at it; empty = the engine is off and the pdf.* verbs say so.
   # STIRLING_URL set by hand points at an engine elsewhere (operator config).
   STIRLING_URL: ${STIRLING_URL:-${SYNAP_PDF_ENGINE:+http://stirling-pdf:8080}}
+  # UI lab pod marker (`isLabPod()`): written only by the control plane's lab
+  # provisioning (see env.schema). Empty = a normal pod.
+  SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
   # Library reads & media copies. Empty = the code's default (shared-utils
   # envInt): video copy 1 GiB, 4 light reads at once, 60-min job expiry,
   # 200 AI / billed reads per person per 24h.
@@ -217,8 +228,8 @@ x-backend-env: &backend-env
   SYNAP_SHARED_CLIENT_IP: ${SYNAP_SHARED_CLIENT_IP:-${CLOUDFLARED_TUNNEL_TOKEN:+true}}
   # Where a published share is read as a page: a Website Factory showcase site
   # (its /d/<token> route). Set = "Publish" hands out <url>/d/<token> as the
-  # link to send; empty = only the developer address
-  # (packages/api/src/utils/deep-links.ts sharePageUrl).
+  # link to send; empty = the pod's own console serves the page at
+  # <pod admin>/d/<token> (packages/api/src/utils/deep-links.ts sharePageUrl).
   SYNAP_SHARE_PAGE_URL: ${SYNAP_SHARE_PAGE_URL:-}
   # Code skills (packages/api/src/services/skills/runner/index.ts). Empty = the
   # pod runs them in its own runner processes. SKILL_RUNTIME=is is the rollback
@@ -281,6 +292,17 @@ services:
       # dir, never state/requests/ (update, compose and archive requests stay
       # pod-agent's and the host's). Heal keeps it owned by uid 10001.
       - ./state/clean:/opt/synap/deploy/state/clean:rw
+      # The backup plan (W2a): the backend writes state/backup-plan/plan.json
+      # when a pod admin saves Backups › Settings and reads base.json, which the
+      # backup loop writes (pgdata-safety.sh `_bk_plan_base_write`). Owned by
+      # the backend's uid (the loop and heal keep it so).
+      - ./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw
+      # The pod's auto-update setting (founder, 11 Dec 2026): the backend writes
+      # state/update-setting/updates.json when a pod admin saves it (and every
+      # 10 min if it drifted); the host's update policy reads it (`synap`
+      # _ue_policy_effective). Never state/update-policy.json, the operator's
+      # own file. Heal keeps the dir owned by uid 10001. API service only.
+      - ./state/update-setting:/opt/synap/deploy/state/update-setting:rw
     depends_on:
       postgres:
         condition: service_healthy
@@ -440,6 +462,9 @@ services:
       SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Pod admin's origin: its pages open /presence (the needs-you stream,
+      # decision 9e1e17fb) and /yjs (a frame's live room) from it.
+      POD_ADMIN_URL: ${POD_ADMIN_URL:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       # Must match the backend's BRIDGE_SECRET so /bridge/emit is authenticated
       # in production. When unset, the bridge keeps its existing local-dev
@@ -454,8 +479,9 @@ services:
       KRATOS_PUBLIC_URL: http://kratos:4433
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      # The scoped app user, like the backend (deploy/storage-keys.sh).
+      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
+      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
       MINIO_BUCKET: synap-storage
       MINIO_USE_SSL: false
     depends_on:
@@ -513,16 +539,40 @@ services:
       # Server-side calls (whoami, sync status). In-cluster, talk to the
       # backend container directly to avoid a round-trip through the edge.
       POD_URL: http://backend:4000
+      # The console's own heap cap. Measured 6 Dec 2026 on the founder's pod:
+      # 141-162 MiB RSS at rest, 21 CPU-seconds in 4 h 15 min. Without a cap,
+      # Node sizes its heap from the HOST's memory (24 GB there), so a leak in
+      # the console would grow into the RAM the backend and Postgres need.
+      NODE_OPTIONS: --max-old-space-size=256
+      # The console's frame policy, read per request (apps/pod-admin/lib/frame-csp.ts):
+      # enforce (default) | report-only | off. Rollback: set it to off and
+      # restart this container.
+      POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
+      # Origins that may frame the console besides itself, space-separated.
+      # Empty = the Hub (https://hub.synap.live).
+      POD_ADMIN_FRAME_ANCESTORS: ${POD_ADMIN_FRAME_ANCESTORS:-}
+    # The console never takes more than this from the pod's host; above it the
+    # kernel stops the console alone (restart: always brings it back) and the
+    # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.
+    mem_limit: ${POD_ADMIN_MEM_LIMIT:-512m}
     depends_on:
       backend:
         condition: service_healthy
     healthcheck:
+      # /api/health answers from the process alone (outside the proxy's
+      # matcher). `?probe=liveness` is always 200: the plain URL turns 503
+      # while the console fails renders (a signal for people and monitors),
+      # and an unhealthy container is restarted by `synap heal`, which does
+      # not fix a render bug. `/` went through the proxy, which asked the backend
+      # twice (Kratos whoami + sync.getStatus) on every probe: 240 backend
+      # calls an hour on the founder's pod (measured 6 Dec 2026), for a
+      # liveness check that must not depend on the backend at all.
       test:
         [
           "CMD",
           "node",
           "-e",
-          "require('http').get('http://localhost:3000/', (r) => process.exit(r.statusCode < 500 ? 0 : 1))",
+          "require('http').get('http://localhost:3000/api/health?probe=liveness', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))",
         ]
       interval: 30s
       timeout: 10s
@@ -556,10 +606,11 @@ services:
       # a default MinIO credential. Migrations never touch storage, but the eager
       # validation does, so the migrate runner needs the SAME MinIO creds as the
       # backend service or `node migrate.js` throws at loadConfig before running.
+      # The scoped app user, never root (deploy/storage-keys.sh).
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_ACCESS_KEY: ${MINIO_APP_ACCESS_KEY:-${MINIO_ACCESS_KEY}}
+      MINIO_SECRET_KEY: ${MINIO_APP_SECRET_KEY:-${MINIO_SECRET_KEY}}
     # Run migrations then seed hub protocol API keys in one shot
     # (Merged from former backend-init service to avoid orphaned container issues)
     #
@@ -671,8 +722,39 @@ services:
     # is exactly this list. A `-c` flag outranks postgresql.conf and
     # postgresql.auto.conf. 200 leaves headroom over the per-service pool caps
     # (client-pg.ts lists them); the default 100 ran out at login 2026-11-02.
+    # shared_preload_libraries: the image's postgresql.conf preloads only
+    # `timescaledb` (its postgresql.conf.sample, line 740; measured on a pod
+    # 2026-11-26), so `pg_stat_statements` existed as an extension (migrate.ts
+    # creates it) but every read of it failed "must be loaded via
+    # shared_preload_libraries": no pod could say which query costs. This list
+    # REPLACES the file's, so it must keep `timescaledb`
+    # (pg-connection-budget.test.sh I). Takes effect when postgres restarts:
+    # the next `synap update` recreates it, its definition having changed.
+    # pg_stat_statements.track_planning: count planning time per statement too
+    # (plan D6, time lane 14 Dec 2026). Off, planning appears in no total: on
+    # the founder's pod an unbounded events read planned in 134-530 ms on a
+    # fresh connection and no statistic showed it. A statistic, not sizing:
+    # it changes no memory and no plan.
+    # pg_stat_statements.max: how many statements it keeps (default 5000).
+    # On the founder's pod the 5000 were full and 763 deallocations evicted
+    # ~5% each in 10 days (measured 17 Dec 2026), so an hourly or daily
+    # statement was gone before a window closed and could not be measured.
+    # About 0.4 KB of shared memory per entry (PG 15 pgssEntry, inferred):
+    # 20000 costs ~8 MB, beside shared_buffers in GB. Its query texts live
+    # in a file in pg_stat_tmp (12 MB at 5000 there), not in memory. A
+    # postmaster setting: it applies when the update recreates Postgres.
     command:
-      ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
+      [
+        "postgres",
+        "-c",
+        "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}",
+        "-c",
+        "shared_preload_libraries=timescaledb,pg_stat_statements",
+        "-c",
+        "pg_stat_statements.track_planning=on",
+        "-c",
+        "pg_stat_statements.max=20000",
+      ]
     volumes:
       - postgres_data:/home/postgres/pgdata
       - ./state:/synap-state:ro
@@ -696,7 +778,7 @@ services:
   # POSTGRES BACKUP — the pod's ONE backup door, run on a schedule. The loop is
   # deploy/pgdata-safety.sh `backup_loop` (mounted read-only from this dir) —
   # the SAME functions `synap backup push|drill` run, never a second copy.
-  # Every BACKUP_INTERVAL_SECONDS (hourly) it dumps EVERY database (synap,
+  # Every BACKUP_INTERVAL_SECONDS (6 h by default, decision D7) it dumps EVERY database (synap,
   # kratos, …) to deploy/backups/postgres on the HOST (a bind mount:
   # `prune --volumes` / `down -v` cannot touch it), reads each dump back,
   # fingerprints it (users|entities|api_keys) and keeps the newest
@@ -735,7 +817,9 @@ services:
       SYNAP_BACKUPS_DIR: /backups
       SYNAP_STATE_DIR: /synap-state
       SYNAP_ENV_FILE: /synap-deploy/.env
-      BACKUP_INTERVAL_SECONDS: ${PG_BACKUP_INTERVAL_SECONDS:-3600}
+      # Every 6 h by default (decision D7): the backup plan (Backups › Settings)
+      # or PG_BACKUP_INTERVAL_SECONDS in .env sets another cadence.
+      BACKUP_INTERVAL_SECONDS: ${PG_BACKUP_INTERVAL_SECONDS:-21600}
       BACKUP_KEEP: ${PG_BACKUP_KEEP:-6}
       BACKUP_KEEP_DAILY: ${PG_BACKUP_KEEP_DAILY:-7}
       BACKUP_DRILL_INTERVAL_SECONDS: ${BACKUP_DRILL_INTERVAL_SECONDS:-604800}
@@ -744,11 +828,16 @@ services:
       - -c
       - |
         exec sh /synap-deploy/pgdata-safety.sh loop
+    # Healthy = no alarm marker, and a good dump OR an "unchanged" run (a
+    # scheduled hour with nothing written: pgdata-safety.sh _bk_unchanged) OR a
+    # run the backup plan paused (.paused: the person turned copies off,
+    # decision D2) within two intervals. The interval is the one the loop
+    # follows (.interval: the backup plan's, else BACKUP_INTERVAL_SECONDS).
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "test ! -e /backups/.alarm && test ! -e /backups/.push-failed && test ! -e /backups/.drill-failed && test ! -e /backups/.retention-failed && find /backups -maxdepth 1 \\( -name '*-auto' -o -name '*-daily' \\) -mmin -$$(( BACKUP_INTERVAL_SECONDS / 30 )) | grep -q .",
+          "i=$$(cat /backups/.interval 2>/dev/null); i=$${i:-$$BACKUP_INTERVAL_SECONDS}; test ! -e /backups/.alarm && test ! -e /backups/.push-failed && test ! -e /backups/.drill-failed && test ! -e /backups/.retention-failed && find /backups -maxdepth 1 \\( -name '*-auto' -o -name '*-daily' -o -name .unchanged -o -name .paused \\) -mmin -$$(( i / 30 )) | grep -q .",
         ]
       interval: 10m
       timeout: 10s
@@ -801,6 +890,9 @@ services:
     restart: always
     command: server /data --console-address ":9001"
     environment:
+      # ROOT: only this container, `synap storage-keys` (which reads it here,
+      # inside the container) and the operator's restore/reset hold it. The
+      # services use scoped IAM users (deploy/storage-keys.sh).
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
     volumes:
@@ -838,15 +930,31 @@ services:
       - synap-net
     ports:
       - "127.0.0.1:8108:8108"
+    # READINESS, not an open port: GET /health must answer {"ok":true}.
+    # On 1 Dec 2026 a full disk failed a raft snapshot and the node went to
+    # braft STATE_ERROR, which it never leaves without a restart: the port kept
+    # accepting, /health said {"ok":false} (503), every search failed for two
+    # days, and a TCP check kept the container "healthy". Unhealthy is what
+    # `synap heal` (synap-heal.timer) restarts, within its budget, and tells
+    # the owner about. 6 failures x 30 s = 3 min unready before Docker says
+    # unhealthy; start_period covers loading a large index after a (re)start.
+    # The image has bash and coreutils, no curl. Daemon-free test:
+    # deploy/__tests__/typesense-readiness.test.sh.
     healthcheck:
       test:
-        [
-          "CMD-SHELL",
-          "timeout 1 bash -c 'cat < /dev/null > /dev/tcp/localhost/8108' || exit 1",
-        ]
-      interval: 10s
+        - CMD
+        - timeout
+        - "4"
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8108 &&
+          printf 'GET /health HTTP/1.0\r\n\r\n' >&3 &&
+          grep -q '"ok":true' <&3
+      interval: 30s
       timeout: 5s
-      retries: 3
+      retries: 6
+      start_period: 10m
 
   # ============================================================================
   # ORY KRATOS (Authentication)

@@ -39,6 +39,10 @@ vi.mock("./notify-room-post.js", () => ({
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   db: {
+    // The insert and its owed fact run in ONE transaction (W-b).
+    async transaction(fn: (tx: unknown) => Promise<unknown>) {
+      return fn(this);
+    },
     // Two selects reach here: the channel floor (`from().where().limit()`,
     // default = visible) and the ack-integrity dedup lookup (which also calls
     // `orderBy()`; default no prior → proceed).
@@ -73,12 +77,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
     timestamp: "timestamp",
   },
   MessageRole: { USER: "user", ASSISTANT: "assistant", SYSTEM: "system" },
-  // PRE-EXISTING GAP (not introduced by the attribution change): the module has
-  // imported `emitMessageEvent` since the keystone fact-write landed, but this
-  // mock never exported it — so all 4 tests in this file were already failing at
-  // HEAD with "No export is defined on the mock". Added so the role gate is
-  // actually exercised again.
-  emitMessageEvent: async () => undefined,
+  // The message fact door (W-b) is not under test here: stubbed so the
+  // INSERT path runs.
+  oweMessageEvent: async () => null,
+  dispatchMessageEvent: async () => undefined,
   // A comment post stamps `message_category` (Documents v2).
   MessageCategory: { CHAT: "chat", COMMENT: "comment" },
   MessageAuthorType: {
@@ -104,6 +106,7 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 vi.mock("../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async (args: Record<string, unknown>) => {
     h.autoRespondCalls.push(args);
+    return true;
   },
 }));
 
@@ -120,8 +123,8 @@ describe("postChannelMessage — triggerAI role gate", () => {
     h.chatEvents.length = 0;
   });
 
-  it("triggers an agent turn for a user message", async () => {
-    await postChannelMessage({
+  it("triggers an agent turn for a user message, and says so", async () => {
+    const posted = await postChannelMessage({
       channelId: CHAN,
       content: "hello",
       role: "user",
@@ -136,10 +139,11 @@ describe("postChannelMessage — triggerAI role gate", () => {
       content: "hello",
       sourceUserId: "user-1",
     });
+    expect(posted.aiTurn).toEqual({ status: "started" });
   });
 
-  it("does NOT trigger a turn for an assistant message, even with triggerAI", async () => {
-    await postChannelMessage({
+  it("does NOT trigger a turn for an assistant message, even with triggerAI, and says why", async () => {
+    const posted = await postChannelMessage({
       channelId: CHAN,
       content: "agent output",
       role: "assistant",
@@ -152,6 +156,10 @@ describe("postChannelMessage — triggerAI role gate", () => {
     expect(h.inserted).toHaveLength(1);
     expect(h.chatEvents).toHaveLength(1);
     expect(h.autoRespondCalls).toHaveLength(0);
+    expect(posted.aiTurn).toEqual({
+      status: "skipped",
+      reason: "not_a_user_message",
+    });
   });
 
   it("does NOT trigger a turn for a system message, or when role is omitted (defaults to assistant)", async () => {
@@ -172,8 +180,8 @@ describe("postChannelMessage — triggerAI role gate", () => {
     expect(h.autoRespondCalls).toHaveLength(0);
   });
 
-  it("never triggers a turn when triggerAI is absent", async () => {
-    await postChannelMessage({
+  it("never triggers a turn when triggerAI is absent, and reports no turn", async () => {
+    const posted = await postChannelMessage({
       channelId: CHAN,
       content: "hello",
       role: "user",
@@ -182,5 +190,6 @@ describe("postChannelMessage — triggerAI role gate", () => {
 
     expect(h.inserted).toHaveLength(1);
     expect(h.autoRespondCalls).toHaveLength(0);
+    expect(posted.aiTurn).toBeUndefined();
   });
 });

@@ -17,16 +17,24 @@
  *     MCP, so its WRITE is refused; left alone it falls to the human governance
  *     path and DEFAULT_AUTO_APPROVE verbs execute with no proposal. Reads pass.
  *  2. W1 grant fence (`access/grant-door-fence.ts`): a scoped key may only call
- *     READ tools whose reads its grant bounds. A classified write passes to the
- *     gate; one that returns rows passes its read door; an unclassified tool is
- *     refused (`MCP_WRITE_TOOL_DOORS`, R1).
+ *     READ tools whose reads its grant bounds. Each tool declares its door as
+ *     `access` on its definition: a write passes to the gate; one that returns
+ *     rows passes its read door (R1). The name is the CANONICAL one: the door
+ *     resolves an old name before the fence (`canonicalToolName`).
  *
- * An unknown tool name is refused by neither: the SDK's own error names it.
+ *  3. The run fence (0510, `services/focus-sessions/run-fence.ts`): a worker's
+ *     run that was REPLACED (a newer run, a hand-off, the session closed) is
+ *     refused every WRITE tool, with words that tell it to stop
+ *     ({@link runFenceRefusal}); `synap_wait_for_answer` answers
+ *     `{superseded: true}` at once. Reads pass. Only a request that names its
+ *     run (`X-Synap-Session` + `X-Synap-Process`) is read at all.
+ *
+ * An unknown tool name is refused by none: the SDK's own error names it.
  * `resources/read` gets the same fence (`resourceReadRefusal`): it was never
  * fenced at all.
  */
 
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { KeyGrant } from "@synap/database";
 import {
   GRANT_DOOR_UNSUPPORTED,
@@ -34,6 +42,13 @@ import {
   mcpToolAllowed,
   mcpToolRefusal,
 } from "../../access/grant-door-fence.js";
+import { toolDefinition } from "./define-tool.js";
+import {
+  readRequestRunFence,
+  runSupersededBody,
+  type RunFence,
+} from "../../services/focus-sessions/run-fence.js";
+import { toolError } from "./tool-errors.js";
 
 /** Who is calling, as the HTTP door resolved the key (`resolveKeyIdentity`). */
 export interface McpCallPrincipal {
@@ -91,17 +106,13 @@ export function toolCallRefusal(
   if (shouldRejectUnattributedWrite(toolName, toolDefs, principal)) {
     return UNATTRIBUTED_WRITE_MESSAGE;
   }
-  const tool = toolDefs.find((t) => t.name === toolName);
+  const def = toolDefinition(toolName);
   if (
-    tool &&
+    def &&
     isFencedGrant(principal.grant) &&
-    !mcpToolAllowed(tool.name, tool.annotations?.readOnlyHint, principal.grant!)
+    !mcpToolAllowed(def.access, principal.grant!)
   ) {
-    return mcpToolRefusal(
-      tool.name,
-      tool.annotations?.readOnlyHint,
-      principal.grant!
-    );
+    return mcpToolRefusal(toolName, def.access, principal.grant!);
   }
   return null;
 }
@@ -118,4 +129,33 @@ export function resourceReadRefusal(
 ): string | null {
   if (!principal || !isFencedGrant(principal.grant)) return null;
   return uri.startsWith("ui://") ? null : GRANT_DOOR_UNSUPPORTED;
+}
+
+/** The wait that answers a replaced run `{superseded: true}` instead of an error. */
+const RUN_FENCE_WAIT_TOOL = "synap_wait_for_answer";
+
+/**
+ * Refusal 3: THIS request's run was replaced, and the tool writes. The reply
+ * the call gets instead of running, or `null` when it may run (a read, an
+ * unknown tool, a request that names no run, a run that still holds its
+ * session). A failed fence read THROWS: a write is never let through on it.
+ */
+export async function runFenceRefusal(
+  toolName: string,
+  toolDefs: ReadonlyArray<Pick<Tool, "name" | "annotations">>,
+  readFence: () => Promise<RunFence | null> = () => readRequestRunFence()
+): Promise<CallToolResult | null> {
+  const tool = toolDefs.find((t) => t.name === toolName);
+  if (!tool || tool.annotations?.readOnlyHint === true) return null;
+  const fence = await readFence();
+  if (!fence) return null;
+  const body = runSupersededBody(fence);
+  if (toolName === RUN_FENCE_WAIT_TOOL) {
+    return {
+      content: [
+        { type: "text", text: JSON.stringify({ superseded: true, ...body }) },
+      ],
+    };
+  }
+  return toolError(body.message);
 }

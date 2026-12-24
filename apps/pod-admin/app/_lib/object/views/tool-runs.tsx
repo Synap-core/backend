@@ -2,9 +2,8 @@
 
 /**
  * A tool page's runs: "Running now" (only while something runs) and
- * "History" (its last runs, each opening its own page; a full list ends with
- * "Show all" on the tool in the desktop app, since Runs left the console,
- * `WORK_MOVED_TO_APP`). Drawn
+ * "History" (its last runs, each opening its own page; a full list says it
+ * is the latest ones only). Drawn
  * by the capability page and a code skill's page; an instruction skill does
  * not run, and its page says so instead (`skill-object.tsx`).
  *
@@ -17,9 +16,8 @@
 import { useRouter } from "next/navigation";
 import { Play } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
-import { formatRelative } from "../../../../lib/format";
-import { ExitLink } from "../../../../lib/exit-link";
 import { openIn } from "../../../../lib/open-in";
+import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { kindIcon } from "../kind-icon";
 import {
@@ -28,7 +26,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../(admin)/components/resource-row";
-import { statusPillFor } from "../../../(admin)/components/status-tone";
+import { machinePill } from "../../../(admin)/components/status-tone";
 import {
   flowNoun,
   runRowSecondary,
@@ -41,17 +39,6 @@ const HISTORY = 10;
 const READ = { retry: false, staleTime: 15_000 } as const;
 
 export type ToolLens = { capabilityId: string } | { skillId: string };
-
-/** The tool's own page in the desktop app, where all of its runs are. */
-export function toolInApp(tool: ToolLens) {
-  return "capabilityId" in tool
-    ? openIn({
-        kind: "objectInApp",
-        objectKind: "capability",
-        id: tool.capabilityId,
-      })
-    : openIn({ kind: "objectInApp", objectKind: "skill", id: tool.skillId });
-}
 
 export function ToolRuns({
   tool,
@@ -138,7 +125,7 @@ export function ToolRuns({
                   flowNoun(r.flowType),
                   t("running.started", { when: formatRelative(r.startedAt) }),
                 ].join(" · ")}
-                status={statusPillFor("running") ?? undefined}
+                status={machinePill("run", "running") ?? undefined}
                 onSelect={() => openRun(r.flowType, r.id)}
                 wrap
               />
@@ -168,17 +155,22 @@ export function ToolRuns({
                 Icon={Play}
                 primary={actionLabel(run.flowName)}
                 secondary={runRowSecondary(run)}
-                status={statusPillFor(run.status) ?? undefined}
+                status={
+                  machinePill("run", run.status, {
+                    stopReason: run.stopReason,
+                  }) ?? undefined
+                }
                 onSelect={() => openRun(run.flowType, run.id)}
                 wrap
               />
             ))}
           </div>
         )}
-        {/* Capped: a full page may not be all of it (ui-composition: a
-            capped list gets "Show all"), and the full list is the app's. */}
+        {/* Capped: a full page may not be all of it, so it says so. */}
         {runs.length >= HISTORY && (
-          <ExitLink exit={toolInApp(tool)} label={t("history.showAll")} />
+          <p className="text-[12.5px] text-foreground/65">
+            {t("history.latest", { n: HISTORY })}
+          </p>
         )}
       </section>
     </>

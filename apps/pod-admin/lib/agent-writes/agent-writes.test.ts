@@ -7,6 +7,7 @@ import {
   currentWriteMode,
   decidingComputer,
   mayChangeWrites,
+  postureExceptions,
   writeModeLabel,
   writeModeLines,
   writesSummary,
@@ -170,5 +171,40 @@ describe("who may change it (the server's gate)", () => {
         viewerIsPodAdmin: false,
       })
     ).toBe(false);
+  });
+});
+
+// UX review r2 (14 Dec 2026): May do reads its posture as exception rows.
+describe("its posture as exceptions on its page", () => {
+  it("Everywhere always comes first: following the pod, it goes ahead", () => {
+    expect(postureExceptions(read())).toEqual([
+      { key: "pod", workspaceId: null, spaceName: null, mode: "auto" },
+    ]);
+  });
+
+  it("a posture of its own is Everywhere, then each space's own, as the shared verdict", () => {
+    expect(
+      postureExceptions(
+        read({
+          postures: {
+            pod: "ask-first",
+            spaces: [
+              { workspaceId: "w1", name: "Brand", posture: "create-with-undo" },
+              { workspaceId: "w2", name: "Builder", posture: "pod-default" },
+              { workspaceId: "w3", name: "Odd", posture: "something-else" },
+            ],
+          },
+        })
+      )
+    ).toEqual([
+      { key: "pod", workspaceId: null, spaceName: null, mode: "ask" },
+      { key: "space:w1", workspaceId: "w1", spaceName: "Brand", mode: "ask" },
+      {
+        key: "space:w2",
+        workspaceId: "w2",
+        spaceName: "Builder",
+        mode: "auto",
+      },
+    ]);
   });
 });

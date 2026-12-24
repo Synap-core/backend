@@ -14,29 +14,41 @@
  *  - a ceiling that exists is the whole authority: a read that fails THROWS, it never reads as "none".
  */
 import { randomBytes } from "node:crypto";
+import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import {
   and,
   ApiKeyRepository,
   asc,
   db,
+  drizzleSql,
   EventRepository,
   eq,
   gt,
   isNull,
   or,
+  podMembers,
+  podSettings,
+  readPodManagedMark,
   sql,
   type KeyGrant,
 } from "@synap/database";
-import { apiKeys, grants as grantRows, users } from "@synap/database/schema";
+import {
+  apiKeys,
+  grants as grantRows,
+  KEY_PREFIXES,
+  users,
+} from "@synap/database/schema";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
-import { meetScope } from "@synap-core/types/grants";
 import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
+import { replaceKeyGrants } from "./key-grant-change.js";
+import { resolvePodOwnerUserId } from "./capabilities/pod-owner.js";
+import { SYNAP_AI_KEY_INSTANCE } from "./agent-dispatch/agent-binding.js";
 
 /** The `client` a Synap AI turn acts as (attribution only; the grants themselves carry no client). */
 export const SYNAP_AI_CLIENT_ID = "synap-ai";
-/** What marks the agent's pod-held key (`api_keys.instance_id`); its `key_type` is the existing `service`. */
-export const SYNAP_AI_KEY_INSTANCE = "synap-ai";
+/** What marks the agent's pod-held key (`api_keys.instance_id`); its `key_type` is the existing `service`. Defined with the reach rule. */
+export { SYNAP_AI_KEY_INSTANCE };
 
 export type SynapAiCeiling =
   | { status: "none" }
@@ -64,6 +76,19 @@ export async function resolveSynapAiCeiling(
     return { status: "not-applicable" };
   if (agent.pausedAt) return { status: "refused", reason: "paused" };
 
+  const scopes = await liveSynapAiScopes(agentUserId);
+  if (scopes.length === 0) return { status: "none" };
+  return { status: "ok", grant: { scopes, clientId: SYNAP_AI_CLIENT_ID } };
+}
+
+/**
+ * The live grants on the agent's pod-held key (service / instance `synap-ai`, active, not revoked, not expired), each
+ * with at least one permission: what the person set on the Keys page. The ONE read of them, for the ceiling and the
+ * status alike. A failed read throws.
+ */
+async function liveSynapAiScopes(
+  agentUserId: string
+): Promise<KeyGrant["scopes"]> {
   const now = new Date();
   const rows = await db
     .select({
@@ -87,59 +112,14 @@ export async function resolveSynapAiCeiling(
         or(isNull(grantRows.expiresAt), gt(grantRows.expiresAt, now))
       )
     );
-  const scopes = rows.filter((r) => r.permissions.length > 0);
-  if (scopes.length === 0) return { status: "none" };
-  return {
-    status: "ok",
-    grant: {
-      scopes: scopes.map((r) => ({
-        permissions: [...r.permissions],
-        workspaceIds: r.workspaceIds,
-        projectIds: r.projectIds,
-        entityIds: r.entityIds,
-      })),
-      clientId: SYNAP_AI_CLIENT_ID,
-    },
-  };
-}
-
-/** What the agent AND the app both permit: one scope per overlap, never wider than either. No overlap = may touch nothing. */
-export function narrowedByApp(
-  ceiling: KeyGrant,
-  app: KeyGrant | null
-): KeyGrant {
-  if (!app) return ceiling;
-  const scopes = ceiling.scopes.flatMap((a) =>
-    app.scopes.flatMap((b) => {
-      const m = meetScope(a, b);
-      return m
-        ? [
-            {
-              permissions: m.permissions,
-              workspaceIds: m.workspaceIds,
-              projectIds: m.projectIds,
-              entityIds: m.entityIds,
-            },
-          ]
-        : [];
-    })
-  );
-  // The app that asked is the client the turn acts as (an app's outward verbs always propose).
-  const clientId = app.clientId ?? ceiling.clientId;
-  return {
-    scopes:
-      scopes.length > 0
-        ? scopes
-        : [
-            {
-              permissions: [],
-              workspaceIds: null,
-              projectIds: null,
-              entityIds: null,
-            },
-          ],
-    clientId,
-  };
+  return rows
+    .filter((r) => r.permissions.length > 0)
+    .map((r) => ({
+      permissions: [...r.permissions],
+      workspaceIds: r.workspaceIds,
+      projectIds: r.projectIds,
+      entityIds: r.entityIds,
+    }));
 }
 
 /**
@@ -170,11 +150,16 @@ export async function ensureSynapAiKey(
     )[0];
   const held = await oldestHeld();
   if (held) return { agentUserId, keyId: held.id };
-  const secret = `synap_ai_${randomBytes(32).toString("hex")}`;
+  // `key_prefix` holds one of the DECLARED prefixes (`KEY_PREFIXES`; the
+  // `api_keys_key_prefix_check` rule refuses any other on a non-hub_inbound
+  // key): `synap_ai_…`.slice(0, 12) was refused, so every app chat turn (the
+  // gate ensures this key first) answered 500 (2026-11-27). Same shape as an
+  // app connection's key (`app-connect.ts`).
+  const secret = `${KEY_PREFIXES.USER}${randomBytes(32).toString("hex")}`;
   const key = await new ApiKeyRepository(db, new EventRepository(sql)).create(
     {
       keyName: "Synap AI",
-      keyPrefix: secret.slice(0, 12),
+      keyPrefix: KEY_PREFIXES.USER,
       key: secret,
       scope: [],
       userId: agentUserId,
@@ -202,6 +187,53 @@ export async function ensureSynapAiKey(
   return { agentUserId, keyId: key.id };
 }
 
+/** Where a person's Synap AI stands, as their console shows it (`synapAi.status`). */
+export interface SynapAiStatus {
+  /** It has at least one live grant: the person set what it may read and do. */
+  connected: boolean;
+  /** The person paused it: it does nothing for anyone, whatever its grants. */
+  paused: boolean;
+  /** The pod-held key its grants are set on (the Keys page row). */
+  keyId: string;
+  /** The person's personal agent, which IS Synap AI. */
+  agentUserId: string;
+  /** Its live grants, one scope each (empty when not connected). */
+  grants: KeyGrant["scopes"];
+}
+
+/**
+ * The person's Synap AI as it stands: connected (a live grant), paused, and the grants themselves. Built on the same two
+ * doors the chat gate uses (`ensureSynapAiKey`, then `resolveSynapAiCeiling`), so the console and the gate cannot disagree.
+ * Makes the key on first need, like the gate. Every failed read throws: never a "not connected" that was not measured.
+ */
+export async function synapAiStatus(
+  operatorUserId: string
+): Promise<SynapAiStatus> {
+  const { agentUserId, keyId } = await ensureSynapAiKey(operatorUserId);
+  const ceiling = await resolveSynapAiCeiling(operatorUserId, agentUserId);
+  if (ceiling.status === "not-applicable")
+    // `ensureSynapAiKey` just named this agent as the person's own: not finding it so is a broken pod, not "no AI".
+    throw new Error(
+      `Synap AI status: agent ${agentUserId} is not ${operatorUserId}'s personal agent`
+    );
+  const paused = ceiling.status === "refused";
+  // A paused agent keeps its grants (the ceiling stops at the pause); read them so the page still says what it may do.
+  const grants =
+    ceiling.status === "ok"
+      ? ceiling.grant.scopes
+      : paused
+        ? await liveSynapAiScopes(agentUserId)
+        : [];
+  return { connected: grants.length > 0, paused, keyId, agentUserId, grants };
+}
+
+/**
+ * Where a person sets what their Synap AI may read: pod admin's Intelligence page, Your AI tab (`section=your-ai`,
+ * `apps/pod-admin/app/(admin)/intelligence/page.tsx`). It used to be the Keys page, where the Synap AI key was one row
+ * among many (founder, 28 Nov 2026: the refusal links to the Your AI tab).
+ */
+export const SYNAP_AI_CONSOLE_PATH = "/intelligence?section=your-ai";
+
 export type SynapAiGate =
   | { open: true }
   | {
@@ -217,7 +249,7 @@ export type SynapAiGate =
 /**
  * May an app's chat turn run for this person? Only through their connected Synap AI: it must have a grant (they set what it
  * may read, once). Not connected: the turn is refused BEFORE it starts, with the page where they connect it. Paused: refused.
- * `podOrigin` is the pod's own origin (the link is its console's Keys page).
+ * `podOrigin` is the pod's own origin (the link is its console's Your AI tab, {@link SYNAP_AI_CONSOLE_PATH}).
  */
 export async function synapAiGate(
   operatorUserId: string,
@@ -228,7 +260,7 @@ export async function synapAiGate(
   if (ceiling.status === "ok") return { open: true };
   let connectUrl: string | null = null;
   try {
-    connectUrl = `${toPodAdminOrigin(podOrigin)}/keys`;
+    connectUrl = `${toPodAdminOrigin(podOrigin)}${SYNAP_AI_CONSOLE_PATH}`;
   } catch {
     connectUrl = null;
   }
@@ -251,4 +283,164 @@ export async function synapAiGate(
       connectUrl,
     },
   };
+}
+
+/**
+ * What a person's Synap AI may do from the day they join: THE "Normal" preset every new AI starts on (founder, 19 Dec
+ * 2026: "the default preset is Normal, pre-selected for every AI"): `aiDefaultCapabilities()`, the AI preset of
+ * `@synap-core/types/grants` (`GRANT_PRESETS` `agent-read-propose`). Derived, never a second hand-written list, so a
+ * widening of the preset reaches the default too. It holds the market verbs (`market.search`, `market.install`: an
+ * install is always a proposal) and the acts that always ask (connect, share, members: governance floors each into a
+ * proposal for an agent principal), and no purge, no approve, no key or secret.
+ */
+export const SYNAP_AI_DEFAULT_PERMISSIONS: readonly string[] =
+  aiDefaultCapabilities();
+
+/**
+ * Give a person's Synap AI its default reach (`SYNAP_AI_DEFAULT_PERMISSIONS`), so chat from a pod app works without a
+ * trip to "Your AI" first. Idempotent and never a widening of a choice: when the person's AI already holds a live grant
+ * (they set one, or this ran before), nothing changes (`kept`). Written through the ONE grant writer (`replaceKeyGrants`,
+ * behind `apiKeys.setGrants`), as the person: the key is their AI's.
+ */
+export async function grantSynapAiDefaultReach(
+  personUserId: string
+): Promise<"granted" | "kept"> {
+  const { agentUserId, keyId } = await ensureSynapAiKey(personUserId);
+  if ((await liveSynapAiScopes(agentUserId)).length > 0) return "kept";
+  await replaceKeyGrants({
+    keyId,
+    grants: [{ permissions: [...SYNAP_AI_DEFAULT_PERMISSIONS] }],
+    actorId: personUserId,
+  });
+  return "granted";
+}
+
+/**
+ * Has this Synap AI EVER held a grant row, live or revoked? The one decision behind "a person who took their AI's access
+ * away is never given it back", shared by the claim doors and the boot pass.
+ */
+async function synapAiEverHeldGrant(agentUserId: string): Promise<boolean> {
+  const [any] = await db
+    .select({ id: grantRows.id })
+    .from(grantRows)
+    .where(eq(grantRows.principalUserId, agentUserId))
+    .limit(1);
+  return Boolean(any);
+}
+
+/**
+ * The pod owner's Synap AI gets its default reach when the owner is seeded (a fresh self-serve pod), so app chat is not
+ * refused with SYNAP_AI_NOT_CONNECTED on day one. Called by the claim doors right after `seedAdminUser`, the moments an
+ * owner appears (the grant lives in api: `@synap/database` cannot import it). Same rule as the boot pass: only an AI that
+ * has NEVER held a grant row (revoked ones count) is given the reach, because `seedAdminUser` is idempotent and a CP
+ * bootstrap retry reaches this door again for an owner who may have taken their AI's access away. It is not the backfill:
+ * {@link grantPodOwnerSynapAiReachIfNeverSet} is, for owners seeded before this shipped. A grant someone set is kept.
+ * Never throws: the owner row is written, so a failure is returned for the caller to log and the owner connects on "Your AI".
+ */
+export async function grantOwnerSynapAiDefaultReach(
+  ownerUserId: string
+): Promise<
+  | { result: "granted" | "kept" }
+  | { skipped: "had-a-grant" }
+  | { error: string }
+> {
+  try {
+    const { agentUserId } = await ensureSynapAiKey(ownerUserId);
+    if (await synapAiEverHeldGrant(agentUserId))
+      return { skipped: "had-a-grant" };
+    return { result: await grantSynapAiDefaultReach(ownerUserId) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * The boot half of {@link grantOwnerSynapAiDefaultReach}: a claim whose grant failed, or an owner seeded before this
+ * shipped, gets it at the next boot. Only an owner whose Synap AI has NEVER held a grant row (revoked ones count): a
+ * person who took their AI's access away is never given it back. Not a widening of any choice. Never throws.
+ */
+export async function grantPodOwnerSynapAiReachIfNeverSet(): Promise<
+  | { skipped: "no-owner" | "had-a-grant" }
+  | { result: "granted" | "kept" }
+  | { error: string }
+> {
+  try {
+    const ownerId = await resolvePodOwnerUserId();
+    if (!ownerId) return { skipped: "no-owner" };
+    const { agentUserId } = await ensureSynapAiKey(ownerId);
+    if (await synapAiEverHeldGrant(agentUserId))
+      return { skipped: "had-a-grant" };
+    return { result: await grantSynapAiDefaultReach(ownerId) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** `pod_settings.settings` key stamped once the managed-pod backfill ran. */
+export const SYNAP_AI_DEFAULT_REACH_SETTING = "synapAiDefaultReach" as const;
+
+/**
+ * A MANAGED pod (`managedBy`, "Change the owner") gives every member's Synap AI the default reach ONCE: the people who
+ * were members before the pod was handed over (or before this shipped). Stamped in `pod_settings` after the run, so a
+ * person who later takes their AI's access away is never given it back; a self-serve pod is left as it is. A member
+ * whose AI already holds a grant keeps it (`grantSynapAiDefaultReach`). Run at boot and right after a hand-over.
+ * One member's failure is returned (the caller logs it) and does not stop the others; a failed read throws.
+ */
+export async function backfillManagedPodSynapAiReach(): Promise<
+  | { skipped: "not-managed" | "already-ran" }
+  | {
+      granted: number;
+      kept: number;
+      failed: Array<{ userId: string; error: string }>;
+    }
+> {
+  if (!(await readPodManagedMark(db))) return { skipped: "not-managed" };
+  const [pod] = await db
+    .select({ id: podSettings.id, settings: podSettings.settings })
+    .from(podSettings)
+    .orderBy(asc(podSettings.createdAt))
+    .limit(1);
+  const stamp = (pod?.settings as Record<string, unknown> | undefined)?.[
+    SYNAP_AI_DEFAULT_REACH_SETTING
+  ];
+  if (stamp) return { skipped: "already-ran" };
+  const members = await db
+    .select({ userId: podMembers.userId })
+    .from(podMembers)
+    .innerJoin(users, eq(users.id, podMembers.userId))
+    .where(and(isNull(podMembers.removedAt), eq(users.userType, "human")));
+  let granted = 0;
+  let kept = 0;
+  const failed: Array<{ userId: string; error: string }> = [];
+  for (const { userId } of members) {
+    try {
+      if ((await grantSynapAiDefaultReach(userId)) === "granted") granted++;
+      else kept++;
+    } catch (err) {
+      // Reported to the caller (the boot hook logs it); the stamp waits for a run with none.
+      failed.push({
+        userId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  // Stamped only when every member was handled: a failure is retried at the next boot (the grant is idempotent).
+  if (failed.length === 0 && pod) {
+    await db
+      .update(podSettings)
+      .set({
+        settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            [SYNAP_AI_DEFAULT_REACH_SETTING]: {
+              backfilledAt: new Date().toISOString(),
+              granted,
+              kept,
+            },
+          }
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(podSettings.id, pod.id));
+  }
+  return { granted, kept, failed };
 }

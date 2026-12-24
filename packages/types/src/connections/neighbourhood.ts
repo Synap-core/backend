@@ -254,6 +254,10 @@ export const LINK_EDGE_ROLES = {
   // capability(add-on) --extends--> capability(base): which tool an add-on
   // runs through — configuration, like `dispatched_via`, not work or lineage.
   extends: RELATED,
+  // <anchor> --attaches--> view|document|cell_instance: a screen put on the
+  // object — what it shows, not work or lineage. Read as a
+  // surface by `surfaces.forObject`; a plain tie in the neighbourhood.
+  attaches: RELATED,
 } as const satisfies Readonly<Record<string, EdgeRole>>;
 
 /**
@@ -280,7 +284,13 @@ export const RELATION_EDGE_ROLES = {
   references: RELATED,
   works_at: RELATED,
   deal_for: RELATED,
+  deal_with_company: RELATED,
   advances: { outgoing: "servesAndBlocks", incoming: "work" },
+  // finding|decision|issue --affects--> app|component|goal: the source is ABOUT
+  // the target (or changes it). Read like `concerns`/`references`: a plain tie
+  // both ways, never work or a wait. A finding that affects a goal does not
+  // serve it (`advances`/`serves`) and does not block it (`blocks`).
+  affects: RELATED,
   met_at: RELATED,
   // person --works_on--> X: a PERSON is not a worker kind, but this edge says
   // outright that they work on it.
@@ -289,9 +299,16 @@ export const RELATION_EDGE_ROLES = {
   affiliated_with: RELATED,
   knows: RELATED,
   discussed_with: RELATED,
+  // item --part_of--> whole (a sound of a library, a scene of a film): from
+  // the item, the whole is what it belongs to (read like belongs_to_project);
+  // from the whole, its parts are related, never work or a wait.
+  part_of: { outgoing: "servesAndBlocks", incoming: "related" },
   // new file --derived_from--> source (PDF tools W1): from the new file, the
   // source is where it came from; from the source, the copy is what it became.
   derived_from: { outgoing: "cameFrom", incoming: "became" },
+  // file --media_for--> subject (the one door for outside media): the file is
+  // a picture, video or attachment OF the subject, a plain tie both ways.
+  media_for: RELATED,
   embedded_in: RELATED,
   visualized_in: RELATED,
 } as const satisfies Readonly<Record<string, EdgeRole>>;
@@ -446,7 +463,7 @@ export interface NodeNeighbourItem {
    * {@link hiddenNeighbourTitle}, and status / state are withheld (a hidden
    * blocker never reveals whether it is done). It still counts where it sits —
    * a hidden blocker still blocks — and the owner of the waiting end may
-   * remove the edge (the pod floors that delete on the waiting end only).
+   * release the edge (the pod floors that release on the waiting end only).
    */
   hidden?: true;
 }

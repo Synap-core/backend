@@ -12,6 +12,7 @@ import {
   workspaceProcedure,
   protectedProcedure,
   podProcedure,
+  podAdminProcedure,
   assertPodAdmin,
 } from "../trpc.js";
 import {
@@ -26,7 +27,6 @@ import {
   readUserRendererChoice,
   ProfileScope,
   ViewRepository,
-  WorkspaceRepository,
   eventRepository,
   reservedProfileSlugReason,
   workspaces,
@@ -35,7 +35,18 @@ import {
   resolveProfileForApply,
   RENDERER_SURFACES,
   withCatalogPresentationStamp,
+  getEffectiveCapabilityRenderer,
 } from "@synap/database";
+import { ANCHOR_KINDS, type AnchorKind } from "@synap-core/types/surfaces";
+import {
+  ATTACHED_LOOK_TARGET_KINDS,
+  bindingProjectFor,
+  perObjectTargetOfSubjectKind,
+} from "../services/renderers/renderer-targets.js";
+import {
+  assertBindingProjectVisible,
+  readableBindingProject,
+} from "../services/profiles/renderer-binding-authz.js";
 import { ProposedKindFieldSchema } from "../services/profiles/proposed-kind-field.js";
 import type { RendererRef, ProfileRendererSource } from "@synap/database";
 import { TRPCError } from "@trpc/server";
@@ -44,8 +55,12 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
+import { withKindRelevance } from "../services/profiles/space-relevance.js";
 import { setProfileRenderer } from "../services/profiles/set-profile-renderer.js";
-import { assertRendererBindingTarget } from "../services/renderers/renderer-target-checks.js";
+import {
+  assertRendererBindingTarget,
+  assertRendererTargetVisible,
+} from "../services/renderers/renderer-target-checks.js";
 import { mergeApplicableKinds } from "../utils/merge-applicable-kinds.js";
 import { parseProfilePresentation } from "@synap-core/types/presentation";
 import { diffDescriptiveProfileFields } from "../services/profiles/profile-descriptive-update.js";
@@ -54,16 +69,24 @@ import {
   type RendererSlot,
 } from "../services/profiles/renderer-slots.js";
 import { RendererRefSchema } from "../services/profiles/renderer-ref-schema.js";
-import { rendererRefScopeViolation } from "../services/profiles/renderer-ref-scope.js";
+import { AccessContext } from "../access/context.js";
+import {
+  bindingProjectOf,
+  rendererRefScopeViolation,
+} from "../services/profiles/renderer-ref-scope.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
 import { proposeProfileRetire } from "../services/pod-hygiene/retire-profile.js";
+import { readAdminKindsOverview } from "../services/profiles/admin-kinds-overview.js";
 import { randomUUID } from "crypto";
 import type { DuplicateCheck } from "@synap-core/types/proposals";
 import { findDuplicateCandidates } from "../services/duplicates/find-duplicate-candidates.js";
 
 const logger = createLogger({ module: "profiles-router" });
+
+/** The most kinds one `kindLooks` call resolves (one page of the list). */
+const KIND_LOOKS_PAGE_MAX = 50;
 
 /**
  * A profile's `uiHints` as create AND update accept it: `presentation` (how
@@ -117,6 +140,97 @@ const PROFILE_CONTENT_KIND_TO_SLOT: Record<ProfileContentKind, RendererSlot> = {
   "entity-profile": "dashboard",
 };
 
+/** Which `renderer_bindings` row answered one content kind, or null. */
+type BindingAnswer = { scope: string; subjectId: string | null } | null;
+
+const EMPTY_BINDINGS: Record<ProfileContentKind, BindingAnswer> = {
+  "entity-detail": null,
+  "entity-card": null,
+  "entity-profile": null,
+  collection: null,
+};
+
+/** The row behind a resolution: the object's own (`subjectId`) or the kind's (null). */
+function bindingOf(hit: {
+  binding?: { scope: string; subjectId: string | null };
+}): BindingAnswer {
+  return hit.binding
+    ? { scope: hit.binding.scope, subjectId: hit.binding.subjectId }
+    : null;
+}
+
+/** A surface can be attached to this subject kind (`ANCHOR_KINDS`). */
+function isAnchorKind(kind: string): kind is AnchorKind {
+  return (ANCHOR_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * ONE capability's look in the shape of `getEffectiveRenderers`: its
+ * page-set (`getEffectiveCapabilityRenderer`, the reader the desktop's
+ * capability page and `RENDERER_STORE_READERS.capability_pages` use), its
+ * `detail` page under `entity-detail` and its `dashboard` page under
+ * `entity-profile`. The page-set's own default (`capability`) reads as `pod`:
+ * it is seen in every space. A capability the caller cannot see (the one
+ * prober, `assertRendererTargetVisible`) answers nothing bound.
+ */
+async function readCapabilityLooks(input: {
+  db: Awaited<ReturnType<typeof getDb>>;
+  capabilityId: string;
+  userId: string | null | undefined;
+  workspaceId: string | null;
+  contentKind: ProfileContentKind | undefined;
+}) {
+  const visible = input.userId
+    ? await assertRendererTargetVisible(
+        { kind: "capability", id: input.capabilityId },
+        input.userId
+      ).then(
+        () => true,
+        (err: unknown) => {
+          if (err instanceof TRPCError && err.code === "NOT_FOUND")
+            return false;
+          throw err;
+        }
+      )
+    : false;
+  const { pages, source } = visible
+    ? await getEffectiveCapabilityRenderer(
+        input.db,
+        input.capabilityId,
+        input.workspaceId
+      )
+    : { pages: [], source: "default" as const };
+  const wanted = (kind: ProfileContentKind) =>
+    !input.contentKind || input.contentKind === kind;
+  const page = (slot: "detail" | "dashboard", kind: ProfileContentKind) =>
+    wanted(kind) ? (pages.find((p) => p.slot === slot)?.ref ?? null) : null;
+  const detail = page("detail", "entity-detail");
+  const dashboard = page("dashboard", "entity-profile");
+  const layer: ProfileRendererSource =
+    source === "capability"
+      ? "pod"
+      : source === "workspace"
+        ? "workspace"
+        : "default";
+  const sourceOf = (ref: RendererRef | null, kind: ProfileContentKind) =>
+    !wanted(kind) ? null : ref ? layer : ("default" as const);
+  return {
+    "entity-detail": detail,
+    "entity-card": null,
+    "entity-profile": dashboard,
+    collection: null,
+    sources: {
+      "entity-detail": sourceOf(detail, "entity-detail"),
+      "entity-card": null,
+      "entity-profile": sourceOf(dashboard, "entity-profile"),
+      collection: null,
+    },
+    bindings: EMPTY_BINDINGS,
+    userChoice: null,
+    attached: null,
+  };
+}
+
 export const profilesRouter = router({
   /**
    * List accessible profiles (system + workspace + user)
@@ -129,6 +243,12 @@ export const profilesRouter = router({
           creatableOnly: z.boolean().optional(),
           /** Narrow an already-oriented read to these profile slugs. */
           profileSlugs: z.array(z.string().min(1).max(100)).optional(),
+          /**
+           * Label each row with its `relevance` in the current space (own |
+           * used | other), in the same order. Opt-in: it costs one read of the
+           * space's facts. Absent on a row = not told, never "other".
+           */
+          relevance: z.boolean().optional(),
         })
         .optional()
     )
@@ -171,7 +291,12 @@ export const profilesRouter = router({
         );
       }
 
-      return { profiles };
+      const labelled = await withKindRelevance(
+        ctx,
+        input?.relevance ? (ctx.workspaceId ?? null) : null,
+        profiles
+      );
+      return { profiles: labelled.profiles };
     }),
 
   /**
@@ -376,7 +501,11 @@ export const profilesRouter = router({
             workspaceId: ctx.workspaceId,
             data: { id: existing.id },
           });
-          await profileRepo.grantAccess(existing.id, ctx.workspaceId);
+          await profileRepo.grantAccess(
+            existing.id,
+            ctx.workspaceId,
+            ctx.userId
+          );
         }
         // Slug-idempotent WIDEN: define_role on an existing role merges
         // applicableKinds (hats on any kind). Never shrinks. NULL stored
@@ -913,141 +1042,19 @@ export const profilesRouter = router({
 
       // For shared profiles, grant access to the creating workspace + any extra workspaces
       if (input.scope === "shared") {
-        await profileRepo.grantAccess(profile.id, ctx.workspaceId);
+        await profileRepo.grantAccess(profile.id, ctx.workspaceId, ctx.userId);
         for (const wsId of input.allowedWorkspaceIds ?? []) {
           if (wsId !== ctx.workspaceId) {
-            await profileRepo.grantAccess(profile.id, wsId);
+            await profileRepo.grantAccess(profile.id, wsId, ctx.userId);
           }
         }
       }
 
-      // Side effects for workspace-scoped profiles: auto-create bento view + register in settings
-      if (input.scope === "workspace") {
-        try {
-          // Shared singleton — a fresh EventRepository has no registered
-          // hooks, so its emitCompleted() append would silently never reach
-          // the realtime/materialization/sync hooks.
-          const eventRepo = eventRepository;
-          const viewRepo = new ViewRepository(db, eventRepo);
-          const workspaceRepo = new WorkspaceRepository(db, eventRepo);
-
-          // Build default bento layout for this profile
-          const icon = input.uiHints?.icon as string | undefined;
-          const color =
-            (input.uiHints?.color as string | undefined) ?? "#6366F1";
-          const iconPascal = icon
-            ? icon
-                .split("-")
-                .map((s: string) => s.charAt(0).toUpperCase() + s.slice(1))
-                .join("")
-            : "Database";
-          const slug = input.slug;
-          const blocks = [
-            {
-              id: `${slug}-header`,
-              kind: "widget",
-              widgetType: "section-header",
-              pos: { x: 0, y: 0, w: 12, h: 2 },
-              config: {
-                title: input.displayName,
-                icon: iconPascal,
-                profileSlug: slug,
-                color,
-              },
-            },
-            {
-              id: `${slug}-count`,
-              kind: "widget",
-              widgetType: "stat-card",
-              pos: { x: 0, y: 2, w: 3, h: 3 },
-              config: {
-                label: `Total ${input.displayName}s`,
-                aggregation: "count",
-                profileSlug: slug,
-                icon: iconPascal,
-                color,
-              },
-            },
-            {
-              id: `${slug}-table`,
-              kind: "widget",
-              widgetType: "view-table",
-              pos: { x: 0, y: 5, w: 12, h: 9 },
-              config: { profileSlug: slug },
-            },
-          ];
-
-          const bentoView = await viewRepo.create(
-            {
-              name: input.displayName,
-              type: "bento",
-              workspaceId: ctx.workspaceId,
-              userId: ctx.userId,
-              scopeProfileIds: [profile.id],
-              config: { layout: "bento", blocks },
-              metadata: { isProfileBento: true, profileSlug: slug },
-            },
-            ctx.userId
-          );
-
-          // Store bentoViewId in workspace.settings.profileBentoViewIds (atomic patch)
-          await workspaceRepo.mergeSettings(
-            ctx.workspaceId,
-            { profileBentoViewIds: { [slug]: bentoView.id } },
-            ctx.userId
-          );
-
-          // Append sidebar item (kind:'profile') — needs a read to check idempotency and append to array
-          const workspace = await db.query.workspaces.findFirst({
-            where: eq(workspaces.id, ctx.workspaceId),
-          });
-          if (workspace) {
-            const settingsRecord = (workspace.settings ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const currentLayout = (settingsRecord.layout ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const existingItems = (currentLayout.sidebarItems ?? []) as Array<
-              Record<string, unknown>
-            >;
-            const alreadyPresent = existingItems.some(
-              (item) => item.kind === "profile" && item.profileSlug === slug
-            );
-            if (!alreadyPresent) {
-              const newItem = {
-                kind: "profile",
-                profileSlug: slug,
-                label: input.displayName,
-                icon,
-              };
-              await workspaceRepo.mergeSettings(
-                ctx.workspaceId,
-                {
-                  layout: {
-                    ...currentLayout,
-                    sidebarItems: [...existingItems, newItem],
-                  },
-                } as Record<string, unknown>,
-                ctx.userId
-              );
-            }
-          }
-
-          logger.info(
-            { profileId: profile.id, slug, bentoViewId: bentoView.id },
-            "Auto-created bento view and sidebar item for profile"
-          );
-        } catch (sideEffectErr) {
-          // Non-fatal — profile was created successfully; log and continue
-          logger.warn(
-            { err: sideEffectErr, profileId: profile.id },
-            "Failed to auto-create bento view or sidebar item (non-fatal)"
-          );
-        }
-      }
+      // No look is made for the kind here (founder, 7 Dec 2026): a new kind
+      // gets no saved bento view, no `profileBentoViewIds` entry and no
+      // sidebar item. Its look is created on purpose, as a surface
+      // (synap_find_surfaces / synap_create_surface), and `resolveDashboard`
+      // answers `{ viewId: null }` until then.
 
       // 4. Emit .completed event + side-effects
       auditLog({
@@ -1128,6 +1135,26 @@ export const profilesRouter = router({
             openAfterCreate: z.boolean().optional(),
             attachOutputs: z.boolean().optional(),
             directives: z.array(z.string()).optional(),
+            // An AI's near-twin of a record of this kind (decision a74280cf):
+            // read by the duplicate door through `readNearTwinPosture`.
+            nearTwin: z
+              .object({
+                refuseAt: z.number().gt(0).lte(1),
+                adviseAt: z.number().gt(0).lte(1),
+                logFrom: z.number().gt(0).lte(1).optional(),
+                refuseOntoCategories: z.array(z.string()).optional(),
+                bodyChars: z.number().int().min(0).max(5000).optional(),
+                appendTo: z
+                  .object({
+                    property: z.string().min(1),
+                    maxChars: z.number().int().positive(),
+                  })
+                  .optional(),
+              })
+              .refine((n) => n.adviseAt <= n.refuseAt, {
+                message: "adviseAt must not be above refuseAt",
+              })
+              .optional(),
           })
           .nullable()
           .optional(),
@@ -1301,10 +1328,10 @@ export const profilesRouter = router({
       // profile has none, so it falls back to where the caller acts).
       if (input.scope === "shared") {
         const owningWorkspaceId = existing.workspaceId ?? ctx.workspaceId;
-        await profileRepo.grantAccess(input.id, owningWorkspaceId);
+        await profileRepo.grantAccess(input.id, owningWorkspaceId, ctx.userId);
         for (const wsId of input.allowedWorkspaceIds ?? []) {
           if (wsId !== owningWorkspaceId) {
-            await profileRepo.grantAccess(input.id, wsId);
+            await profileRepo.grantAccess(input.id, wsId, ctx.userId);
           }
         }
       }
@@ -1558,7 +1585,11 @@ export const profilesRouter = router({
         };
       }
 
-      await profileRepo.grantAccess(input.profileId, input.targetWorkspaceId);
+      await profileRepo.grantAccess(
+        input.profileId,
+        input.targetWorkspaceId,
+        ctx.userId
+      );
       // The grant changes which row the target workspace resolves for this
       // slug — the key both resolution caches are stored under.
       ProfileResolutionService.invalidateEntityScopeCache(profile.slug);
@@ -1797,32 +1828,106 @@ export const profilesRouter = router({
    * binding apart from the hardcoded system fallback — layer 3 always returns a
    * ref, so the ref alone can't answer "is anything actually configured?".
    * Additive key: existing consumers that read `result[contentKind]` are
-   * unaffected.
+   * unaffected. With `subjectId` naming an entity the caller sees, `attached`
+   * carries that entity's own look per slot (its attached surfaces), else
+   * null.
+   *
+   * ONE READ FOR ANY RENDERER TARGET (wave eb60e1fd): `profileSlug` is the
+   * stored subject kind and `subjectId` the object — `playbook`,
+   * `automation`, `run`, `view`, a home's `workspace` or `project`
+   * (`RENDERER_TARGETS`), or `capability` (answered from its page-set). For
+   * an anchor kind (a playbook, a workspace, a project) `attached` carries
+   * its `detail` look. `bindings` says, per content kind, which
+   * `renderer_bindings` row answered (`scope`, and `subjectId`: the object's
+   * own row, or null for the kind-wide row), null when no binding row did.
+   * The existing door was extended rather than a twin added: the desktop
+   * already reads per-object looks through it (`BoundObjectDetailCell`), and
+   * every host already feeds its answer to the one resolution.
+   *
+   * A DOCUMENT's look (`RENDERER_TARGETS.document`, store `attaches`, Look
+   * picker slice 3) is read by `target: {kind: 'document', id}` instead of
+   * `profileSlug`: `document` is also an entity kind's slug, whose
+   * bindings and records keep answering under `profileSlug: 'document'`. A
+   * document has no binding, so the answer carries only `attached`. A
+   * GOAL's Home is read the same way (`target: {kind: 'track', id}`): `track`
+   * is an entity kind's slug too.
    *
    * Spec: synap-app/docs/architecture/profile-renderer.md
    */
   getEffectiveRenderers: podProcedure
     .input(
-      z.object({
-        profileSlug: z.string(),
-        contentKind: ProfileContentKindSchema.optional(),
-        // Explicit lens: undefined = use header (unchanged behavior); null =
-        // pod-wide (no workspace overlay); string = that workspace's overlay.
-        workspaceId: z.string().nullable().optional(),
-        /**
-         * ONE object's id, enabling the three `·object` rungs of
-         * `renderer_bindings`. Omitted = per-KIND resolution only, byte-identical
-         * to the behaviour before the table existed.
-         *
-         * The field name is the browser's: `BoundObjectDetailCell` sends
-         * `{ profileSlug: objectKind, subjectId: objectId }`, and `subject_kind`
-         * for a non-entity IS the object-nav kind string — which is why
-         * `profileSlug` above passes an unresolved string straight through.
-         */
-        subjectId: z.string().optional(),
-      })
+      z
+        .object({
+          /** A kind (or a per-object target's subject kind); omitted only with `target`. */
+          profileSlug: z.string().optional(),
+          /**
+           * ONE object whose look is an attached surface and no subject kind
+           * (a document, a goal): its `detail` look, answered as `attached`. Instead
+           * of `profileSlug`.
+           */
+          target: z
+            .object({
+              kind: z.enum(ATTACHED_LOOK_TARGET_KINDS),
+              id: z.string().uuid(),
+            })
+            .optional(),
+          contentKind: ProfileContentKindSchema.optional(),
+          // Explicit lens: undefined = use header (unchanged behavior); null =
+          // pod-wide (no workspace overlay); string = that workspace's overlay.
+          workspaceId: z.string().nullable().optional(),
+          /**
+           * ONE object's id, enabling the three `·object` rungs of
+           * `renderer_bindings`. Omitted = per-KIND resolution only, byte-identical
+           * to the behaviour before the table existed.
+           *
+           * The field name is the browser's: `BoundObjectDetailCell` sends
+           * `{ profileSlug: objectKind, subjectId: objectId }`, and `subject_kind`
+           * for a non-entity IS the object-nav kind string — which is why
+           * `profileSlug` above passes an unresolved string straight through.
+           */
+          subjectId: z.string().optional(),
+          /**
+           * The project the host renders inside (0487), enabling the two
+           * `project` rungs: inside a project its choice beats the space's.
+           * Omitted = no project rungs, byte-identical to before. Honoured only
+           * when the caller can read the project (the `projects` VisibilityRule);
+           * a project they cannot see reads as no project context. A project's
+           * Home (`profileSlug` `project`) always resolves in that project.
+           */
+          projectId: z.string().uuid().optional(),
+        })
+        .refine(
+          (i) => (i.profileSlug === undefined) !== (i.target === undefined),
+          {
+            message: "Pass profileSlug or target, not both.",
+          }
+        )
     )
     .query(async ({ input, ctx }) => {
+      // A document's look, a goal's Home: its attached `detail` surface, read on the
+      // caller's floor. No binding, no "Open in" choice: nothing else is read.
+      if (input.target) {
+        const { readAnchorLooks } =
+          await import("../services/surfaces/attach.js");
+        return {
+          "entity-detail": null,
+          "entity-card": null,
+          "entity-profile": null,
+          collection: null,
+          sources: {
+            "entity-detail": null,
+            "entity-card": null,
+            "entity-profile": null,
+            collection: null,
+          },
+          bindings: EMPTY_BINDINGS,
+          userChoice: null,
+          attached: await readAnchorLooks(AccessContext.from(ctx), {
+            kind: input.target.kind,
+            id: input.target.id,
+          }),
+        };
+      }
       const db = await getDb();
       const resolutionService = new ProfileResolutionService(db);
 
@@ -1832,12 +1937,18 @@ export const profilesRouter = router({
         input.workspaceId !== undefined ? input.workspaceId : ctx.workspaceId;
 
       // Accept UUID or human-readable slug — resolve to canonical slug first.
+      // The refine above: with no target, profileSlug is set.
+      const inputSlug = input.profileSlug as string;
       const resolved = await resolutionService.resolveProfile(
-        input.profileSlug,
+        inputSlug,
         ctx.userId,
         lensWorkspaceId
       );
-      const profileSlug = resolved?.slug ?? input.profileSlug;
+      const profileSlug = resolved?.slug ?? inputSlug;
+      // The lens the bindings resolve in: the host's. A Home is no binding
+      // (`RENDERER_TARGETS.home`, store `scope_home`): it is answered below
+      // as the scope's `attached` look.
+      const bindingLens = lensWorkspaceId ?? null;
 
       /**
        * The resolution lens. Both fields only ever ADD rungs, so a caller that
@@ -1852,7 +1963,28 @@ export const profilesRouter = router({
       const scope = {
         userId: ctx.userId ?? null,
         subjectId: input.subjectId ?? null,
+        projectId: await readableBindingProject(
+          AccessContext.from(ctx),
+          bindingProjectFor(profileSlug, input.subjectId, input.projectId)
+        ),
       };
+
+      // ONE capability's page-set (`RENDERER_TARGETS.capability`): its own
+      // store, read here so a host reads the effective look of ANY renderer
+      // target through this one door (`profileSlug` = the target's subject
+      // kind, `subjectId` = the object). `detail` → `entity-detail`,
+      // `dashboard` → `entity-profile` (`SLOT_TO_CONTENT_KIND`); the page-set's
+      // own default (`capability`) is seen in every space, so it reads as
+      // `pod`. A capability the caller cannot see answers nothing bound.
+      if (profileSlug === "capability" && input.subjectId) {
+        return readCapabilityLooks({
+          db,
+          capabilityId: input.subjectId,
+          userId: ctx.userId,
+          workspaceId: lensWorkspaceId ?? null,
+          contentKind: input.contentKind,
+        });
+      }
 
       // Always return the full ContentKind-keyed map; when `contentKind` is
       // given, only that one is resolved (the rest stay null).
@@ -1883,10 +2015,39 @@ export const profilesRouter = router({
           })
         : null;
 
+      // The object's OWN look (decision D2): the surfaces attached to the
+      // named entity in its `detail` and `card` slots, read on the caller's
+      // floors. The one resolution reads it ahead of the kind's binding
+      // (`readAttachedLooks`); null = not answered (no entity named, or not
+      // one the caller sees), and only then is the legacy mirror read.
+      // Imported lazily, as `setEntityRenderer` imports it: the surfaces
+      // service loads only when an object is named.
+      //
+      // A per-object renderer target (`perObjectTargetOfSubjectKind`: a
+      // playbook, an automation, a run, a view, a home's `workspace` or
+      // `project`) is no entity: its own look is the surface attached to it
+      // when it is an anchor kind (a playbook, a workspace, a project:
+      // `readAnchorLooks`), and none otherwise.
+      const objectTarget = perObjectTargetOfSubjectKind(profileSlug);
+      const attached = !input.subjectId
+        ? null
+        : objectTarget === null
+          ? await (
+              await import("../services/surfaces/attach.js")
+            ).readEntityLooks(AccessContext.from(ctx), input.subjectId)
+          : isAnchorKind(profileSlug)
+            ? await (
+                await import("../services/surfaces/attach.js")
+              ).readAnchorLooks(AccessContext.from(ctx), {
+                kind: profileSlug,
+                id: input.subjectId,
+              })
+            : null;
+
       if (input.contentKind) {
         const target = await resolutionService.getEffectiveRendererWithSource(
           profileSlug,
-          lensWorkspaceId,
+          bindingLens,
           input.contentKind,
           scope
         );
@@ -1894,7 +2055,12 @@ export const profilesRouter = router({
           ...base,
           [input.contentKind]: target.ref,
           sources: { ...baseSources, [input.contentKind]: target.source },
+          bindings: {
+            ...EMPTY_BINDINGS,
+            [input.contentKind]: bindingOf(target),
+          },
           userChoice,
+          attached,
         };
       }
 
@@ -1902,25 +2068,25 @@ export const profilesRouter = router({
         await Promise.all([
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "entity-detail",
             scope
           ),
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "entity-card",
             scope
           ),
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "entity-profile",
             scope
           ),
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "collection",
             scope
           ),
@@ -1936,7 +2102,84 @@ export const profilesRouter = router({
           "entity-profile": entityProfile.source,
           collection: collection.source,
         },
+        bindings: {
+          "entity-detail": bindingOf(entityDetail),
+          "entity-card": bindingOf(entityCard),
+          "entity-profile": bindingOf(entityProfile),
+          collection: bindingOf(collection),
+        },
         userChoice,
+        attached,
+      };
+    }),
+
+  /**
+   * Admin: every kind as pod admin's Kinds grid and a kind's page read it
+   * (decision 8ec6b558): its declared lifecycle, its links to other kinds,
+   * the spaces holding its records and the processes that work it. A
+   * constant number of queries (`services/profiles/admin-kinds-overview.ts`).
+   * tRPC only: the Hub has no admin twin.
+   */
+  adminKindsOverview: podAdminProcedure.query(() => readAdminKindsOverview()),
+
+  /**
+   * How a PAGE of kinds looks, for pod admin's Building blocks › In use (pod
+   * admins only): each kind's card and detail renderer and where the choice
+   * comes from (`user` › `workspace` › `pod` › `profile` › `default`), through
+   * the ONE resolution `getEffectiveRenderers` uses
+   * (`getEffectiveRendererWithSource`), so the page and every app agree.
+   *
+   * One call per page of kinds (at most `KIND_LOOKS_PAGE_MAX`), never one
+   * per kind. A kind whose resolution fails is `failed` on its own row: one
+   * failure never blanks the page. `workspaceId`: null = pod-wide (no space
+   * rung), a uuid = that space's lens.
+   */
+  kindLooks: podAdminProcedure
+    .input(
+      z.object({
+        profileSlugs: z
+          .array(z.string().min(1).max(200))
+          .min(1)
+          .max(KIND_LOOKS_PAGE_MAX),
+        workspaceId: z.string().uuid().nullable().default(null),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      const resolution = new ProfileResolutionService(await getDb());
+      const scope = { userId: ctx.userId ?? null };
+      const slugs = [...new Set(input.profileSlugs)];
+      const settled = await Promise.allSettled(
+        slugs.map((slug) =>
+          Promise.all(
+            (["entity-card", "entity-detail"] as const).map((contentKind) =>
+              resolution.getEffectiveRendererWithSource(
+                slug,
+                input.workspaceId,
+                contentKind,
+                scope
+              )
+            )
+          )
+        )
+      );
+      return {
+        looks: settled.map((s, i) => {
+          const profileSlug = slugs[i]!;
+          if (s.status === "rejected") {
+            logger.warn(
+              { profileSlug, err: String(s.reason) },
+              "kindLooks: a kind's look could not be resolved"
+            );
+            return { profileSlug, status: "failed" as const };
+          }
+          const [card, detail] = s.value;
+          return {
+            profileSlug,
+            status: "ok" as const,
+            card: { ref: card.ref, source: card.source },
+            detail: { ref: detail.ref, source: detail.source },
+          };
+        }),
       };
     }),
 
@@ -1964,9 +2207,12 @@ export const profilesRouter = router({
           ref: RendererRefSchema.nullable(),
           // WHERE the binding is written: 'workspace' overlays this kind for this
           // workspace; 'pod' sets the profile-wide default across every workspace;
-          // 'user' is MY personal override, invisible to everyone else.
+          // 'user' is MY personal override, invisible to everyone else;
+          // 'project' is the project's choice (with `projectId`), read inside it.
           // Derived from RENDERER_SCOPES — never a hand-written copy.
           scope: z.enum(RENDERER_SCOPES).default("workspace"),
+          /** The project of a `scope: 'project'` binding (0487). */
+          projectId: z.string().uuid().optional(),
           /**
            * Bind for ONE object instead of the whole kind. A GOVERNED EXCEPTION:
            * the default is kind-level, and this reaches `renderer_bindings`
@@ -2007,6 +2253,18 @@ export const profilesRouter = router({
         subjectId: input.subjectId,
         userId: ctx.userId,
       });
+      // A project binding names a project the caller can SEE, before the gate
+      // (the Hub door runs the same check); who may edit it is asked at the
+      // write, as for the workspace scope.
+      const bindingProjectId = bindingProjectOf({
+        scope: input.scope,
+        profileSlug: input.profileSlug,
+        subjectId: input.subjectId,
+        projectId: input.projectId,
+      });
+      if (bindingProjectId) {
+        await assertBindingProjectVisible(ctx.userId, bindingProjectId);
+      }
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         agentUserId: ctx.agentUserId ?? undefined,
@@ -2027,6 +2285,8 @@ export const profilesRouter = router({
           // Only present when non-default, so an in-app proposal payload is
           // byte-identical to what it was before 0299.
           ...(input.surface ? { surface: input.surface } : {}),
+          // Only present for a project binding (0487), same reasoning.
+          ...(bindingProjectId ? { projectId: bindingProjectId } : {}),
           ref: input.ref,
         },
       });
@@ -2044,6 +2304,7 @@ export const profilesRouter = router({
 
       await setProfileRenderer({
         userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
         workspaceId: ctx.workspaceId,
         profileSlug: input.profileSlug,
         slot,
@@ -2051,6 +2312,7 @@ export const profilesRouter = router({
         scope: input.scope,
         ...(input.subjectId ? { subjectId: input.subjectId } : {}),
         ...(input.surface ? { surface: input.surface } : {}),
+        ...(bindingProjectId ? { projectId: bindingProjectId } : {}),
       });
 
       logger.info(
@@ -2073,21 +2335,24 @@ export const profilesRouter = router({
   /**
    * Resolve a profile's dashboard — the ONE canonical READ path.
    *
-   * Defaults are GENERATED by the host (never persisted). A backend view is
-   * born lazily on the FIRST user edit (see `saveDashboard`), and only then
-   * does it win. So this resolve is get-if-exists, NEVER get-or-create:
+   * Nothing is created here: a backend view is born on the FIRST user edit
+   * (see `saveDashboard`). So this resolve is get-if-exists, NEVER
+   * get-or-create:
    *
    *   1. The resolved `entity-profile` renderer, when it's a view ref → return it.
-   *   2. A legacy `workspace.settings.profileBentoViewIds[id]` view → adopt +
-   *      promote it (one-time migration of pre-existing user layouts).
-   *   3. No view exists → return `{ viewId: null, config: null }`. The host
-   *      then GENERATES a default via `resolveDefaultBento` and renders it
-   *      WITHOUT saving — the empty/generator branch of override→generator→empty.
+   *   2. A `workspace.settings.profileBentoViewIds[slug]` view → adopt +
+   *      promote it. That map holds a bento the space's template declared for
+   *      the kind, or, on pods made before 7 Dec 2026, the bento that
+   *      `profiles.create` and `views.ensureProfileBento` made automatically
+   *      (both removed).
+   *   3. No view exists → return `{ viewId: null, config: null }`. No default
+   *      look is created (founder, 7 Dec 2026): the kind starts with an
+   *      invitation to create its look.
    *
    * `userAuthored` reflects `metadata.userAuthored` on the resolved view: true
-   * once the user has edited it (so the host renders it as the OVERRIDE rather
-   * than re-generating). A view adopted from the legacy path is treated as
-   * user-authored (it only existed because the user built it).
+   * once the user has edited it. A view adopted from the settings map is
+   * returned as user-authored, including one made automatically on an older
+   * pod: this door cannot tell them apart (their cleanup is an open decision).
    */
   resolveDashboard: workspaceProcedure
     .input(z.object({ profileSlug: z.string() }))
@@ -2155,9 +2420,10 @@ export const profilesRouter = router({
         where: eq(workspaces.id, ctx.workspaceId),
         columns: { settings: true },
       });
-      // The `create` mutation writes this map keyed by SLUG
-      // (`{ [slug]: bentoView.id }`), so read by slug first; fall back to the
-      // profile id for any older data that may have used the id as the key.
+      // `create` wrote this map keyed by SLUG (`{ [slug]: bentoView.id }`)
+      // until 7 Dec 2026 and writes nothing now; existing entries are still
+      // adopted. Read by slug first; fall back to the profile id for any
+      // older data that may have used the id as the key.
       const legacyMap = (
         ws?.settings as
           { profileBentoViewIds?: Record<string, string> } | null | undefined
@@ -2167,13 +2433,14 @@ export const profilesRouter = router({
         const view = await loadView(legacyId);
         if (view) {
           await promote(legacyId);
-          // A legacy view only existed because the user built it → it wins.
+          // Adopted as user-authored: a template's bento, a user's, or one
+          // made automatically on a pod older than 7 Dec 2026 (not told apart).
           return { viewId: legacyId, config: view.config, userAuthored: true };
         }
       }
 
-      // 3. No persisted view → the host generates the default and renders it
-      //    without saving. The view is born lazily on the first `saveDashboard`.
+      // 3. No persisted view → nothing is created here. The view is born on
+      //    the first `saveDashboard`.
       return { viewId: null, config: null, userAuthored: false };
     }),
 

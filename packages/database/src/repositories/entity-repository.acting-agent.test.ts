@@ -20,9 +20,6 @@ vi.mock("../services/index.js", () => ({
     }
   },
   PropertyValidationService: class {},
-  PropertyIndexService: class {
-    async indexEntityProperties() {}
-  },
 }));
 vi.mock("../services/identity-resolution-service.js", () => ({
   extractIdentitySignals: () => [],

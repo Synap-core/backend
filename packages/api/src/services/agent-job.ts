@@ -1,37 +1,44 @@
 /**
- * The Job door (plan "Computer once, agents inside" rev 3 §6-§7, D1/D9): a
- * person sets what an agent on a computer is FOR — its role (job slug), its
- * name, and, for an agent made before seats, the OS user it runs as. This is
- * how 7455fd94 becomes "CRM worker" in place: same id, history, rules,
- * bindings and key, no re-key and no downtime.
+ * The Duty door (plan "Computer once, agents inside" rev 3 §6-§7, D1/D9;
+ * duties: founder decisions of 30 Nov 2026 on proposal 76e083c6): a person
+ * sets what an agent is FOR — its duty (`role` on the wire, a slug of the
+ * pod's duty catalog, `agent_duties`) — and, for an agent made before seats,
+ * the OS user it runs as. Same id, history, rules, bindings and key: no
+ * re-key and no downtime.
  *
- * Person-only (the router refuses every key) and owner-only. Refuses a
- * combination another agent already holds (the identity is one per person,
- * engine, computer, seat and role: 0395's unique index), and a seat change on
- * an agent that already has one (moving a job to another OS user is a new
- * agent: it is a new place). Audited.
+ * Only a duty the pod lists is accepted (`resolveAgentDutyForTrpc`): never
+ * free text. Since 0506 a duty IS a personality, and this is the door that
+ * sets an agent's DEFAULT personality (`personalities.setAgentDefault` calls
+ * it): a pod-wide one, or one of its person's own. Setting a duty NEVER renames the agent (founder: "name and duty
+ * are separate"); renaming is its own action (`agentUsers.update`). The
+ * duty's skills ride with it as the agent's `duty` preset.
+ *
+ * Person-only (the router refuses every key) and owner-only. The duty is
+ * never part of the identity (0530: one agent per person, engine, computer
+ * and seat), so a duty change never collides; a seat given to an agent made
+ * before seats is refused when another agent already holds that place, and a
+ * seat change on an agent that already has one is refused (another OS user
+ * is a new agent: it is a new place). Audited.
  */
 import { TRPCError } from "@trpc/server";
 import { and, db, eq, ne, isNull } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
   MACHINE_AGENT_TYPE,
-  agentRoleLabel,
-  isAgentRoleSlug,
   isUnclaimedSeat,
   isValidSeat,
-  AGENT_ROLE_LABEL_MAX,
 } from "@synap-core/types/agents";
-import { resolveServiceName } from "@synap-core/types/service-marks";
 import { auditLog } from "../utils/audit-log.js";
+import {
+  resolveAgentDutyForTrpc,
+  syncAgentDutyPractices,
+} from "./agent-duties.js";
 
 export interface SetAgentJobInput {
   callerId: string;
   agentUserId: string;
-  /** The job slug, or null for the engine's plain agent. */
+  /** The duty's slug, or null for General (the engine's own agent). */
   role: string | null;
-  /** Its name ("CRM worker"); omitted = the job's label, or the engine's name. */
-  label?: string | null;
   /** The OS user it runs as — only for an agent that has none yet. */
   seat?: string | null;
 }
@@ -39,21 +46,23 @@ export interface SetAgentJobInput {
 export interface SetAgentJobResult {
   agentUserId: string;
   role: string | null;
-  name: string;
+  /** The duty set, named; null for General. */
+  duty: { slug: string; label: string } | null;
+  /** Its name, unchanged by the duty. */
+  name: string | null;
   seat: string | null;
 }
 
 export async function setAgentJob(
   input: SetAgentJobInput
 ): Promise<SetAgentJobResult> {
-  const role = input.role?.trim() || null;
-  if (role !== null && !isAgentRoleSlug(role))
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message:
-        "A job is lowercase letters, digits and dashes (e.g. crm-worker).",
-    });
-  const label = input.label?.trim().slice(0, AGENT_ROLE_LABEL_MAX) || null;
+  // Owner-only door: the caller is the agent's person, so their own
+  // personalities are theirs to give it (0506).
+  const duty = await resolveAgentDutyForTrpc({
+    role: input.role,
+    ownerUserId: input.callerId,
+  });
+  const role = duty?.slug ?? null;
 
   const [agent] = await db
     .select({
@@ -99,12 +108,8 @@ export async function setAgentJob(
     seat = askedSeat;
   }
 
-  const name = role
-    ? agentRoleLabel(role, label)
-    : label || resolveServiceName(agent.agentType);
-
-  // The identity it would take must be free (0395's unique index, checked
-  // first so the refusal names the holder).
+  // The place it would take must be free (0530's unique index, checked
+  // first so the refusal names the holder). The duty is not in it.
   const [holder] = await db
     .select({ id: users.id, name: users.name })
     .from(users)
@@ -115,21 +120,28 @@ export async function setAgentJob(
         eq(users.createdByUserId, input.callerId),
         eq(users.agentType, agent.agentType),
         eq(users.isPersonalAgent, false),
+        // The index's own predicates: a template's row and a computer never
+        // hold a place.
+        isNull(users.agentTemplate),
+        ne(users.agentType, MACHINE_AGENT_TYPE),
         agent.hostUserId
           ? eq(users.hostUserId, agent.hostUserId)
           : isNull(users.hostUserId),
-        seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat),
-        role ? eq(users.agentRole, role) : isNull(users.agentRole)
+        seat ? eq(users.hostSeat, seat) : isNull(users.hostSeat)
       )
     )
     .limit(1);
   if (holder) taken(holder.name);
 
   try {
-    await db
-      .update(users)
-      .set({ agentRole: role, name, hostSeat: seat, updatedAt: new Date() })
-      .where(eq(users.id, agent.id));
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ agentRole: role, hostSeat: seat, updatedAt: new Date() })
+        .where(eq(users.id, agent.id));
+      if (role !== agent.agentRole)
+        await syncAgentDutyPractices(tx, agent.id, duty);
+    });
   } catch (err) {
     // A concurrent change took it between the check and the write.
     if (/unique|duplicate/i.test(String((err as Error)?.message))) taken(null);
@@ -145,22 +157,24 @@ export async function setAgentJob(
     workspaceId: null,
     data: {
       kind: "agent_job",
-      before: {
-        role: agent.agentRole,
-        name: agent.name,
-        seat: agent.hostSeat,
-      },
-      after: { role, name, seat },
+      before: { role: agent.agentRole, seat: agent.hostSeat },
+      after: { role, seat },
     },
   });
-  return { agentUserId: agent.id, role, name, seat };
+  return {
+    agentUserId: agent.id,
+    role,
+    duty: duty ? { slug: duty.slug, label: duty.label } : null,
+    name: agent.name,
+    seat,
+  };
 }
 
 function taken(holderName: string | null): never {
   throw new TRPCError({
     code: "CONFLICT",
     message: holderName
-      ? `${holderName} already has this job on this computer for this OS user.`
-      : "Another agent already has this job on this computer for this OS user.",
+      ? `${holderName} already runs on this computer for this OS user.`
+      : "Another agent already runs on this computer for this OS user.",
   });
 }

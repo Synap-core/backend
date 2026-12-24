@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  owners: new Set<string>(),
+  operationsOn: new Set<string>(),
   link: null as null | { podId: string; url: string | null },
   fetch: vi.fn(),
   waysIn: 0 as number | Error,
@@ -31,9 +33,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  h.db = drizzle(client, {
-    schema: { onboardingJourneys: actual.onboardingJourneys as never },
-  });
+  const schema = await import("@synap/database/schema");
+  h.db = drizzle(client, { schema });
   return {
     ...actual,
     getDb: async () => h.db,
@@ -54,6 +55,27 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),
 }));
+// The console a person is shown: the real rule (`consoleViewFor`) over the
+// fake roles above; its own read is tested in
+// `preferences.console-view.pglite.test.ts`.
+vi.mock("../services/preferences/console-view.js", async () => {
+  const { consoleViewFor } = await import("@synap-core/types/console");
+  return {
+    readConsoleView: async (userId: string) => {
+      const podRole = h.owners.has(userId)
+        ? ("owner" as const)
+        : h.admins.has(userId)
+          ? ("admin" as const)
+          : null;
+      const showOperations = h.operationsOn.has(userId);
+      return {
+        podRole,
+        showOperations,
+        view: consoleViewFor(podRole, showOperations),
+      };
+    },
+  };
+});
 vi.mock("../services/presence/proof.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // `presenceWaysIn` counts a passkey as one way: N ways = N device keys.
@@ -87,41 +109,12 @@ vi.mock("@synap-core/workspace-templates", async (importOriginal) => ({
   ],
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { onboardingJourneys } from "@synap/database";
 import { onboardingRouter } from "./onboarding.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const ADMIN = "admin-1";
 const MEMBER = "member-1";
 const OWNER_EMAIL = "ada@ex.com";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|timestamp|date|varchar)/;
-
-/** A column default derived from the Drizzle definition (the procedure's
- *  inserts rely on them: `id`, `offered_at`, `created_at`). */
-function defaultFor(
-  c: { hasDefault: boolean; default?: unknown },
-  type: string
-): string {
-  if (!c.hasDefault) return "";
-  if (type === "uuid") return " default gen_random_uuid()";
-  if (type.startsWith("timestamp")) return " default now()";
-  if (c.default === undefined) return "";
-  const literal =
-    typeof c.default === "string" ? c.default : JSON.stringify(c.default);
-  return ` default '${literal.replace(/'/g, "''")}'`;
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -148,10 +141,40 @@ async function progressOf(userId: string) {
   return rows[0];
 }
 
+const addTool = (over: { status?: string; methodOf?: string | null } = {}) =>
+  q(
+    `insert into tools (id, created_by, name, kind, status, method_of) values ($1, $2, 'Notion', 'api', $3, $4)`,
+    [randomUUID(), ADMIN, over.status ?? "active", over.methodOf ?? null]
+  );
+
+const addProject = (userId: string, name = "Launch") =>
+  q(`insert into projects (id, user_id, name) values ($1, $2, $3)`, [
+    randomUUID(),
+    userId,
+    name,
+  ]);
+
+/** Make ONE table's read fail for real (the table is gone), run, put it back. */
+async function withBrokenTable(table: string, run: () => Promise<void>) {
+  await h.client!.exec(`alter table ${table} rename to ${table}_gone`);
+  try {
+    await run();
+  } finally {
+    await h.client!.exec(`alter table ${table}_gone rename to ${table}`);
+  }
+}
+
 const addSpace = (settings: object = {}, systemSlug: string | null = null) =>
   q(
     `insert into workspaces (id, archived_at, system_slug, settings) values ($1, null, $2, $3::jsonb)`,
     [randomUUID(), systemSlug, JSON.stringify(settings)]
+  );
+
+/** The plain General space a fresh pod is born with: what `ensureGeneralSpace` inserts (no systemSlug). */
+const addGeneral = (name = "General") =>
+  q(
+    `insert into workspaces (id, archived_at, system_slug, settings, name, workspace_type) values ($1, null, null, $2::jsonb, $3, 'personal')`,
+    [randomUUID(), JSON.stringify({ workspaceVisibility: "pod_visible" }), name]
   );
 
 const cpAnswers = (over: Record<string, unknown> = {}) => ({
@@ -167,26 +190,24 @@ const cpOk = (body: unknown) =>
 
 describe("onboarding start reads (real procedures, PGlite)", () => {
   beforeAll(async () => {
-    await h.client!.exec(ddlFor(onboardingJourneys as unknown as PgTable));
-    await h.client!.exec(`
-      create unique index onboarding_journeys_user_lens_version_unique on onboarding_journeys (user_id, lens_key, template_version);
-      create table users (id text primary key, email text);
-      create table workspaces (id uuid primary key, archived_at timestamptz, system_slug text, settings jsonb);
-      create table proposals (id uuid primary key, status text, reviewed_at timestamptz, data jsonb, agent_user_id text);
-      create table api_keys (user_id text, key_type text, linked_user_id text, revoked_at timestamptz);
-    `);
+    await h.client!.exec(pgliteAllTablesDdl());
+    await h.client!.exec(
+      `create unique index onboarding_journeys_user_lens_version_unique on onboarding_journeys (user_id, lens_key, template_version);`
+    );
     vi.stubGlobal("fetch", h.fetch);
   });
 
   beforeEach(async () => {
     await h.client!.exec(
-      `delete from onboarding_journeys; delete from users; delete from workspaces;`
+      `delete from onboarding_journeys; delete from tools; delete from projects; delete from users; delete from workspaces;`
     );
     await q(
       `insert into users (id, email) values ($1, $2), ($3, 'other@ex.com')`,
       [ADMIN, OWNER_EMAIL, MEMBER]
     );
     h.admins = new Set([ADMIN]);
+    h.owners = new Set();
+    h.operationsOn = new Set();
     h.link = { podId: "pod-1", url: "https://cp.example" };
     h.fetch.mockReset();
     h.waysIn = 0;
@@ -197,6 +218,28 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
     it("an admin on an empty pod with no journey: due", async () => {
       await addSpace({}, "pod-admin"); // a system space is not a space
       expect((await caller(ADMIN).startState()).due).toBe(true);
+    });
+
+    it("a fresh pod holds only its plain General space (and the console): due; Général too", async () => {
+      await addSpace({}, "pod-admin");
+      await addGeneral();
+      expect((await caller(ADMIN).startState()).due).toBe(true);
+      await h.client!.exec(`delete from workspaces`);
+      await addGeneral("Général");
+      expect((await caller(ADMIN).startState()).due).toBe(true);
+    });
+
+    it("General does not hide a space the person made: not due once there is another", async () => {
+      await addGeneral();
+      await addSpace();
+      expect((await caller(ADMIN).startState()).due).toBe(false);
+      // A personal space merely NAMED like General but not pod-visible is the person's own.
+      await h.client!.exec(`delete from workspaces`);
+      await q(
+        `insert into workspaces (id, archived_at, system_slug, settings, name, workspace_type) values ($1, null, null, '{}'::jsonb, 'General', 'personal')`,
+        [randomUUID()]
+      );
+      expect((await caller(ADMIN).startState()).due).toBe(false);
     });
 
     it("an existing pod with spaces: not due, even with an `offered` row from an unrelated values write", async () => {
@@ -214,6 +257,19 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(s.due).toBe(false);
       expect(s.cloud).toBeNull();
       expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it("an owner who keeps operations off is never due: they see the member console (M4)", async () => {
+      h.admins = new Set();
+      h.owners = new Set([ADMIN]);
+      await addSpace({}, "pod-admin"); // an empty pod: due for whoever runs it
+      const s = await caller(ADMIN).startState();
+      expect(s.due).toBe(false);
+      expect(s.steps).toEqual([]);
+      expect(h.fetch).not.toHaveBeenCalled();
+      // Operations on: they run the pod, so setup is theirs again.
+      h.operationsOn.add(ADMIN);
+      expect((await caller(ADMIN).startState()).due).toBe(true);
     });
 
     it.each([
@@ -263,85 +319,111 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       const intent = row!.progress.values.start.intent;
       expect(intent).toMatchObject({ slug: "crm", source: "here", keep: "me" });
       expect(intent.at).not.toBe("t0");
-      // `relay:` ids survive; start ids are the model's prefix. With no way
-      // in yet, the secure-access step comes next.
+      // `relay:` ids survive; start ids are the model's prefix. Nothing is
+      // installed yet, so the tools step comes next.
       expect(row!.progress.completedActionIds).toEqual([
         "relay:tools",
         "start:intent",
       ]);
-      expect(row!.progress.currentActionId).toBe("start:access");
-      await caller(ADMIN).recordStartStep({ step: "access", patch: {} });
+      expect(row!.progress.currentActionId).toBe("start:tools");
+      await caller(ADMIN).recordStartStep({ step: "tools", patch: {} });
       const after = await progressOf(ADMIN);
-      expect(after!.progress.values.start.access.at).toEqual(
-        expect.any(String)
-      );
-      expect(after!.progress.currentActionId).toBe("start:defaults");
+      expect(after!.progress.values.start.tools.at).toEqual(expect.any(String));
+      expect(after!.progress.currentActionId).toBe("start:projects");
     });
 
-    it("an owner who already holds two ways in goes straight to the defaults", async () => {
-      h.waysIn = 2;
+    it("walks the admin trail in order: intent, tools, projects, apps, access, then done", async () => {
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "crm", source: "here" },
       });
+      for (const [step, nextId] of [
+        ["tools", "start:projects"],
+        ["projects", "start:apps"],
+        ["apps", "start:access"],
+      ] as const) {
+        await caller(ADMIN).recordStartStep({ step, patch: {} });
+        expect((await progressOf(ADMIN))!.progress.currentActionId).toBe(
+          nextId
+        );
+      }
+      expect((await caller(ADMIN).startState()).next).toBe("start:access");
+    });
+
+    it("an owner who already holds two ways in finishes on the apps step: access is never recorded", async () => {
+      h.waysIn = 2;
+      for (const [step, patch] of [
+        ["intent", { slug: "crm", source: "here" }],
+        ["tools", {}],
+        ["projects", {}],
+        ["apps", {}],
+      ] as const) {
+        await caller(ADMIN).recordStartStep({ step, patch });
+      }
       const row = await progressOf(ADMIN);
+      expect(row!.status).toBe("completed");
       expect(row!.progress.completedActionIds).toEqual([
         "start:intent",
+        "start:tools",
+        "start:projects",
+        "start:apps",
         "start:access",
       ]);
-      expect(row!.progress.currentActionId).toBe("start:defaults");
       expect(row!.progress.values.start.access).toBeUndefined();
     });
 
     it("a failed count keeps the secure-access step open, never skipped", async () => {
       h.waysIn = new Error("kratos: 503");
-      await caller(ADMIN).recordStartStep({
-        step: "intent",
-        patch: { slug: "crm", source: "here" },
-      });
-      expect((await progressOf(ADMIN))!.progress.currentActionId).toBe(
-        "start:access"
-      );
+      for (const [step, patch] of [
+        ["intent", { slug: "crm", source: "here" }],
+        ["tools", {}],
+        ["projects", {}],
+        ["apps", {}],
+      ] as const) {
+        await caller(ADMIN).recordStartStep({ step, patch });
+      }
+      const row = await progressOf(ADMIN);
+      expect(row!.status).toBe("active");
+      expect(row!.progress.currentActionId).toBe("start:access");
       const state = await caller(ADMIN).startState();
       expect(state.next).toBe("start:access");
+      expect(state.facts!.waysIn).toBeNull();
     });
 
-    it("the access and defaults steps record nothing but going past them", async () => {
+    it("tools, projects, apps and access record nothing but going past them; defaults is no step any more", async () => {
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "crm", source: "here" },
       });
       await expect(
-        caller(ADMIN).recordStartStep({
-          step: "access",
-          patch: { passkeys: 2 },
-        })
+        caller(ADMIN).recordStartStep({ step: "tools", patch: { n: 2 } })
       ).rejects.toBeTruthy();
-      await caller(ADMIN).recordStartStep({ step: "access", patch: {} });
       await expect(
-        caller(ADMIN).recordStartStep({
-          step: "defaults",
-          patch: { presence: "report" },
-        })
+        caller(ADMIN).recordStartStep({ step: "defaults", patch: {} })
       ).rejects.toBeTruthy();
-      expect(
-        (await progressOf(ADMIN))!.progress.values.start.defaults
-      ).toBeUndefined();
+      const values = (await progressOf(ADMIN))!.progress.values.start;
+      expect(values.tools).toBeUndefined();
+      expect(values.defaults).toBeUndefined();
     });
 
-    it("going past the defaults finishes the journey: completed, and no longer due", async () => {
-      await caller(ADMIN).recordStartStep({
-        step: "intent",
-        patch: { slug: "crm", source: "here" },
-      });
-      await caller(ADMIN).recordStartStep({ step: "access", patch: {} });
-      await caller(ADMIN).recordStartStep({ step: "defaults", patch: {} });
+    it("going past the access step (last) finishes the journey: completed, and no longer due", async () => {
+      for (const [step, patch] of [
+        ["intent", { slug: "crm", source: "here" }],
+        ["tools", {}],
+        ["projects", {}],
+        ["apps", {}],
+        ["access", {}],
+      ] as const) {
+        await caller(ADMIN).recordStartStep({ step, patch });
+      }
       const row = await progressOf(ADMIN);
       expect(row!.status).toBe("completed");
       expect(row!.progress.completedActionIds).toEqual([
         "start:intent",
+        "start:tools",
+        "start:projects",
+        "start:apps",
         "start:access",
-        "start:defaults",
       ]);
       const state = await caller(ADMIN).startState();
       expect(state.next).toBeNull();
@@ -350,15 +432,18 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
 
     it("enforces transitions: no step past the next one", async () => {
       await expect(
-        caller(ADMIN).recordStartStep({ step: "access", patch: {} })
+        caller(ADMIN).recordStartStep({ step: "tools", patch: {} })
       ).rejects.toMatchObject({ code: "CONFLICT" }); // intent is next
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "crm", source: "here" },
       });
       await expect(
-        caller(ADMIN).recordStartStep({ step: "defaults", patch: {} })
-      ).rejects.toMatchObject({ code: "CONFLICT" }); // access is next
+        caller(ADMIN).recordStartStep({ step: "access", patch: {} })
+      ).rejects.toMatchObject({ code: "CONFLICT" }); // security is LAST
+      await expect(
+        caller(ADMIN).recordStartStep({ step: "apps", patch: {} })
+      ).rejects.toMatchObject({ code: "CONFLICT" }); // tools is next
       // A step that is no longer pod admin's is unknown, not recordable.
       await expect(
         caller(ADMIN).recordStartStep({
@@ -367,7 +452,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         })
       ).rejects.toBeTruthy();
       // A choice already made can be changed.
-      await caller(ADMIN).recordStartStep({ step: "access", patch: {} });
+      await caller(ADMIN).recordStartStep({ step: "tools", patch: {} });
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "content-os", source: "here" },
@@ -422,6 +507,107 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
           patch: { slug: "crm", source: "cloud" },
         })
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+  });
+
+  describe("startState.facts: tools and projects are read from the pod", () => {
+    it("an empty pod: 0 and 0, nothing done; the wire carries the facts", async () => {
+      const s = await caller(ADMIN).startState();
+      expect(s.facts).toEqual({
+        toolsInstalled: 0,
+        projectsCount: 0,
+        waysIn: 0,
+      });
+      expect(s.steps.map((x) => x.id)).toEqual([
+        "start:intent",
+        "start:tools",
+        "start:projects",
+        "start:apps",
+        "start:access",
+        "start:done",
+      ]);
+      expect(s.steps.filter((x) => x.done)).toEqual([]);
+    });
+
+    it("an installed tool marks the tools step done with nothing recorded; a retired tool and a method row do not count", async () => {
+      await addTool({ status: "inactive" });
+      const anchor = randomUUID();
+      await addTool({ methodOf: anchor });
+      let s = await caller(ADMIN).startState();
+      expect(s.facts!.toolsInstalled).toBe(0);
+      expect(s.steps.find((x) => x.id === "start:tools")!.done).toBe(false);
+      await addTool();
+      s = await caller(ADMIN).startState();
+      expect(s.facts!.toolsInstalled).toBe(1);
+      expect(s.steps.find((x) => x.id === "start:tools")!.done).toBe(true);
+    });
+
+    it("a project the person owns marks the projects step done; another person's does not", async () => {
+      await addProject(MEMBER);
+      let s = await caller(ADMIN).startState();
+      expect(s.facts!.projectsCount).toBe(0);
+      expect(s.steps.find((x) => x.id === "start:projects")!.done).toBe(false);
+      await addProject(ADMIN);
+      s = await caller(ADMIN).startState();
+      expect(s.facts!.projectsCount).toBe(1);
+      expect(s.steps.find((x) => x.id === "start:projects")!.done).toBe(true);
+    });
+
+    it("a FAILED read is null and never marks the step done; an empty read is 0", async () => {
+      await withBrokenTable("tools", async () => {
+        await withBrokenTable("projects", async () => {
+          const s = await caller(ADMIN).startState();
+          expect(s.facts!.toolsInstalled).toBeNull();
+          expect(s.facts!.projectsCount).toBeNull();
+          expect(s.steps.find((x) => x.id === "start:tools")!.done).toBe(false);
+          expect(s.steps.find((x) => x.id === "start:projects")!.done).toBe(
+            false
+          );
+        });
+      });
+    });
+
+    it("a member gets no steps and no facts", async () => {
+      const s = await caller(MEMBER).startState();
+      expect(s.steps).toEqual([]);
+      expect(s.facts).toBeNull();
+    });
+
+    it("a journey stored by the old model (defaults, a start:defaults pointer) resolves from facts: next is tools, and the next record rewrites the trail without start:defaults", async () => {
+      await seedJourney(ADMIN, "active", {
+        currentActionId: "start:defaults",
+        completedActionIds: [
+          "relay:x",
+          "start:intent",
+          "start:access",
+          "start:defaults",
+          "start:zzz-unknown",
+        ],
+        values: {
+          start: {
+            v: 1,
+            intent: { slug: "crm", source: "here", at: "t0" },
+            access: { at: "t0" },
+            defaults: { at: "t0" },
+          },
+        },
+      });
+      const s = await caller(ADMIN).startState();
+      expect(s.next).toBe("start:tools");
+      expect(s.steps.filter((x) => x.done).map((x) => x.id)).toEqual([
+        "start:intent",
+        "start:access",
+      ]);
+      await caller(ADMIN).recordStartStep({ step: "tools", patch: {} });
+      const row = await progressOf(ADMIN);
+      expect(row!.progress.completedActionIds).toEqual([
+        "relay:x",
+        "start:intent",
+        "start:tools",
+      ]);
+      expect(row!.progress.currentActionId).toBe("start:projects");
+      // The legacy pointer stays readable in the stored values.
+      expect(row!.progress.values.start.defaults.at).toBe("t0");
     });
   });
 

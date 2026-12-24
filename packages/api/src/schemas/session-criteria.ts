@@ -16,12 +16,20 @@ import {
   CRITERION_CHECK_KINDS,
   CRITERION_CHECK_MEANINGS,
   MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
   type CriterionAbout,
   type CriterionCheckKind,
   type CriterionCheckMeaning,
 } from "@synap/playbooks";
 import { checkCriterionMeaning } from "@synap-core/types/units";
 import { DECLARED_SLOT_KEY_RE } from "../services/focus-sessions/slot-keys.js";
+import {
+  MEASURE_CHECK_VERB,
+  measureSpecSchema,
+} from "../services/capabilities/measure-check.js";
+
+/** The longest a criterion's `check.params` may be, as JSON. */
+const CHECK_PARAMS_MAX_CHARS = 2000;
 
 export const sessionCriterionSchema = z
   .strictObject({
@@ -44,6 +52,19 @@ export const sessionCriterionSchema = z
       capability: z.string().min(1).max(200).optional(),
       evidenceKey: z.string().min(1).max(80).optional(),
       hint: z.string().max(1000).optional(),
+      /**
+       * kind=capability: the verb's arguments (P8). For `measure.check`:
+       * `{ op, params, threshold, comparator }`, checked below.
+       */
+      params: z
+        .record(z.string().max(80), z.unknown())
+        .refine((p) => Object.keys(p).length <= 20, {
+          message: "check.params holds at most 20 keys",
+        })
+        .refine((p) => JSON.stringify(p).length <= CHECK_PARAMS_MAX_CHARS, {
+          message: `check.params is at most ${CHECK_PARAMS_MAX_CHARS} characters of JSON`,
+        })
+        .optional(),
     }),
     stageKey: z.string().min(1).max(120).optional(),
     /** R5 — what kind of check this is, in people's words. */
@@ -71,6 +92,11 @@ export const sessionCriterionSchema = z
           "outputKey must be an output key (a lowercase slug: a-z, 0-9, -)",
       })
       .optional(),
+    /**
+     * The goal it was copied from (`goal-run-criteria.ts`). Accepted so a
+     * client that sends the whole stored list back keeps the mark.
+     */
+    fromGoal: z.string().uuid().optional(),
   })
   .superRefine((c, ctx) => {
     // R5: the declared meaning must fit the check that carries it.
@@ -98,6 +124,28 @@ export const sessionCriterionSchema = z
         path: ["check", "capability"],
       });
     }
+    // Arguments belong to a verb: only a capability check runs one.
+    if (c.check.params && c.check.kind !== "capability") {
+      ctx.addIssue({
+        code: "custom",
+        message: "check.params goes with a capability check only",
+        path: ["check", "params"],
+      });
+    }
+    // A measure is checked here, at the write: a misspelled op or param would
+    // be a criterion that measures something else, or nothing.
+    if (c.check.capability === MEASURE_CHECK_VERB) {
+      const measure = measureSpecSchema.safeParse(c.check.params ?? {});
+      if (!measure.success) {
+        for (const issue of measure.error.issues) {
+          ctx.addIssue({
+            code: "custom",
+            message: `measure.check: ${issue.message}`,
+            path: ["check", "params", ...issue.path.map(String)],
+          });
+        }
+      }
+    }
     // A need ref (0426) instead of a verb: it must name a need of the
     // vocabulary (and, with a suffix, one of its intents).
     if (c.check.capability && looksLikeNeedRef(c.check.capability)) {
@@ -110,33 +158,56 @@ export const sessionCriterionSchema = z
         });
       }
     }
-    if (c.check.kind === "evidence" && !c.check.evidenceKey) {
-      ctx.addIssue({
-        code: "custom",
-        message:
-          "An evidence check names the evidenceKey the agent posts under",
-        path: ["check", "evidenceKey"],
-      });
-    }
-  });
+  })
+  // An evidence check with no evidenceKey is posted under the criterion's own
+  // key: stored filled, so every reader reads one key.
+  .transform((c) =>
+    c.check.kind === "evidence" && !c.check.evidenceKey
+      ? { ...c, check: { ...c.check, evidenceKey: c.key } }
+      : c
+  );
 
-/** A criteria list: at most `MAX_SESSION_CRITERIA`, keys unique. */
-export const sessionCriteriaSchema = z
-  .array(sessionCriterionSchema)
-  .max(MAX_SESSION_CRITERIA)
-  .superRefine((list, ctx) => {
-    const seen = new Set<string>();
-    list.forEach((c, index) => {
-      if (seen.has(c.key)) {
-        ctx.addIssue({
-          code: "custom",
-          message: `Duplicate criterion key "${c.key}" — keys are unique within a session`,
-          path: [index, "key"],
-        });
-      }
-      seen.add(c.key);
+/** A criteria list of at most `max`, keys unique. */
+const criteriaListSchema = (max: number) =>
+  z
+    .array(sessionCriterionSchema)
+    .max(max)
+    .superRefine((list, ctx) => {
+      const seen = new Set<string>();
+      list.forEach((c, index) => {
+        if (seen.has(c.key)) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Duplicate criterion key "${c.key}" — keys are unique within a session`,
+            path: [index, "key"],
+          });
+        }
+        seen.add(c.key);
+      });
     });
-  });
+
+/**
+ * ONE declared list: a playbook's, a stage's, or a session's own at its start
+ * — at most `MAX_SESSION_CRITERIA`.
+ */
+export const sessionCriteriaSchema = criteriaListSchema(MAX_SESSION_CRITERIA);
+
+/**
+ * `goalCriterionKeys` on every start and update door: which of the goal's
+ * criteria the work is on (`goal-run-criteria.ts` checks them against it).
+ */
+export const goalCriterionKeysSchema = z
+  .array(z.string().trim().min(1).max(80))
+  .max(MAX_SESSION_CRITERIA);
+
+/**
+ * A session's WHOLE stored list (its playbook's criteria plus its own), as an
+ * update writes it — at most `MAX_STORED_SESSION_CRITERIA`, so a playbook's
+ * built-in criteria never use up the session's own room.
+ */
+export const storedSessionCriteriaSchema = criteriaListSchema(
+  MAX_STORED_SESSION_CRITERIA
+);
 
 /**
  * Evidence an agent posts for `evidence`-checked criteria: one entry per

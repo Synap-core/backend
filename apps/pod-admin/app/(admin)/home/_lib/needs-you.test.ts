@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { openIn, WORK_EXIT } from "../../../../lib/open-in";
 import {
   buildNeedsYou,
   formatAgeHours,
@@ -94,9 +93,10 @@ describe("buildNeedsYou ok-collapse", () => {
       ],
     });
     expect(result.rows.map((r) => r.key)).toEqual(["review_backlog"]);
+    // Our line for a check that passes, never the server's sentence.
     expect(result.passing).toEqual([
-      { key: "stuck_runs", headline: "No stuck runs" },
-      { key: "failed_flows", headline: "No flow failed in the last 7 days" },
+      { key: "stuck_runs", headline: "No run is stuck" },
+      { key: "failed_flows", headline: "Nothing failed recently" },
     ]);
   });
 
@@ -123,7 +123,7 @@ describe("buildNeedsYou ok-collapse", () => {
 });
 
 describe("buildNeedsYou unknown and malformed sections", () => {
-  it("renders an unknown key with the server headline and no link", () => {
+  it("says an unknown key in one plain line, the server's words behind Details", () => {
     const { rows } = buildNeedsYou({
       sections: [section("brand_new_check", "degraded", {}, "Something new")],
     });
@@ -131,7 +131,8 @@ describe("buildNeedsYou unknown and malformed sections", () => {
       {
         key: "brand_new_check",
         tone: "degraded",
-        headline: "Something new",
+        headline: "A check needs a look",
+        details: "Something new",
         action: { kind: "none" },
         items: [],
       },
@@ -151,18 +152,19 @@ describe("buildNeedsYou unknown and malformed sections", () => {
     ]);
   });
 
-  it("falls back to the server headline, linked to the section's page, when its detail drifted", () => {
+  it("falls back to the plain line, linked to the section's page, when its detail drifted", () => {
     const { rows } = buildNeedsYou({
       sections: [
         section("review_backlog", "attention", { pending: "15" }, "15 pending"),
       ],
     });
     expect(rows[0]).toMatchObject({
-      headline: "15 pending",
+      headline: "A check needs a look",
+      details: "15 pending",
       action: {
         kind: "link",
         label: "Open requests",
-        exit: { href: "/review", isDesktopLink: false },
+        exit: { href: "/review" },
       },
     });
   });
@@ -173,11 +175,13 @@ describe("buildNeedsYou unknown and malformed sections", () => {
         section("quality_by_prompt_version", "attention", {}, "Quality dipped"),
       ],
     }).rows;
-    expect(row.headline).toBe("Quality dipped");
+    expect(row.headline).toBe("A check needs a look");
+    expect(row.details).toBe("Quality dipped");
     expect(row.action).toEqual({
       kind: "link",
-      label: "Open intelligence",
-      exit: { href: "/intelligence", isDesktopLink: false },
+      // The page's name mid-sentence, its acronym kept.
+      label: "Open AI providers",
+      exit: { href: "/intelligence" },
     });
   });
 });
@@ -202,7 +206,7 @@ describe("the pod's resources (plan P3, G10)", () => {
     expect(rows[0].action).toEqual({
       kind: "link",
       label: "Open pod health",
-      exit: { href: "/health", isDesktopLink: false },
+      exit: { href: "/health" },
     });
   });
 
@@ -215,6 +219,34 @@ describe("the pod's resources (plan P3, G10)", () => {
   });
 });
 
+describe("no operator sentence on the face", () => {
+  const raw = "3 slug(s) held by more than one active profile row";
+
+  it("says a record-type finding plainly, the server's words behind Details", () => {
+    const [row] = buildNeedsYou({
+      sections: [section("schema_contract", "attention", {}, raw)],
+    }).rows;
+    expect(row.headline).toBe("Some built-in record types need a look");
+    expect(row.secondary).toBeUndefined();
+    expect(row.details).toBe(raw);
+  });
+
+  it("keeps a console error digest off the face", () => {
+    const [row] = buildNeedsYou({
+      sections: [
+        section(
+          "resources",
+          "attention",
+          { available: true, alerts: [], consoleRenderErrors: {} },
+          "The console is failing page renders, last error digest 3f9a1c2e"
+        ),
+      ],
+    }).rows;
+    expect(row.headline).toBe("Some pages of this console are failing to show");
+    expect(row.details).toContain("3f9a1c2e");
+  });
+});
+
 describe("buildNeedsYou link building", () => {
   it("sends the review backlog to Review with a plain headline", () => {
     const [row] = buildNeedsYou({ sections: [backlog] }).rows;
@@ -222,11 +254,11 @@ describe("buildNeedsYou link building", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Review",
-      exit: { href: "/review", isDesktopLink: false },
+      exit: { href: "/review" },
     });
   });
 
-  it("counts verbs not turned on and sends them to Marketplace → Tools (D5)", () => {
+  it("counts tools not turned on and sends them to Marketplace → Tools (D5)", () => {
     const [row] = buildNeedsYou({
       sections: [
         section("capabilities", "attention", {
@@ -235,18 +267,16 @@ describe("buildNeedsYou link building", () => {
         }),
       ],
     }).rows;
-    expect(row.headline).toBe("4 installed verbs not turned on");
-    expect(row.secondary).toBe(
-      "In 1 capability. Anything that calls them is refused until you turn them on."
-    );
+    expect(row.headline).toBe("4 installed tools are off");
+    expect(row.secondary).toBe("Nothing can use them until you turn them on.");
     expect(row.action).toEqual({
       kind: "link",
       label: "Turn on in Tools",
-      exit: { href: "/tools?type=capabilities", isDesktopLink: false },
+      exit: { href: "/tools?type=capabilities" },
     });
   });
 
-  it("falls back to the server headline for an older pod's container count", () => {
+  it("keeps an older pod's container count behind Details", () => {
     const [row] = buildNeedsYou({
       sections: [
         section(
@@ -257,12 +287,13 @@ describe("buildNeedsYou link building", () => {
         ),
       ],
     }).rows;
-    expect(row.headline).toBe(
+    expect(row.headline).toBe("A check needs a look");
+    expect(row.details).toBe(
       "3 capability(ies) approved, 13 awaiting approval"
     );
   });
 
-  it("names the worst failing flow and opens Runs", () => {
+  it("names the worst failing flow, and lists each with its own page here", () => {
     const [row] = buildNeedsYou({
       sections: [
         section("failed_flows", "degraded", {
@@ -283,29 +314,29 @@ describe("buildNeedsYou link building", () => {
       ],
     }).rows;
     expect(row.headline).toBe("2 flows failing in the last 7 days");
-    expect(row.secondary).toBe("“AI Dev Session” failed 10 times");
-    // Runs left the console (`WORK_MOVED_TO_APP`): Work › Activity's
-    // Failed list, in the desktop app — not Work's default reading.
-    expect(row.action).toEqual({
-      kind: "link",
-      label: "Open in the desktop app",
-      exit: WORK_EXIT.failed,
-    });
-    expect(row.action.kind === "link" && row.action.exit.href).toBe(
-      "synap://open/app/sessions?view=activity&filter=failed"
+    // Pod admin handles what needs you (founder, 7 Dec 2026): the row opens
+    // in place, each failing flow a door to its own page here.
+    expect(row.action).toEqual({ kind: "expand", label: "Show flows" });
+    expect(
+      row.items.map((i) => [i.label, i.meta, i.exit?.href ?? null])
+    ).toEqual([
+      ["CRM Hygiene", "failed 1 time", null],
+      ["AI Dev Session", "failed 10 times", "/open/playbook/pb-1"],
+    ]);
+    expect(row.items.every((i) => !i.exit || i.exit.href.startsWith("/"))).toBe(
+      true
     );
   });
 
-  it("keeps the desktop link when a moved section's detail drifted", () => {
-    // `failed_flows` with no `failingFlows` falls back to the server headline,
-    // still linked to its reading in the desktop app.
+  it("sends nobody to another app when a moved section's detail drifted", () => {
+    // `failed_flows` with no `failingFlows` falls back to the plain line,
+    // and no page here names its flows: no link, rather than another app.
     const [row] = buildNeedsYou({
       sections: [section("failed_flows", "degraded", {}, "Flows are failing")],
     }).rows;
-    expect(row.headline).toBe("Flows are failing");
-    expect(row.action.kind === "link" && row.action.exit).toEqual(
-      WORK_EXIT.failed
-    );
+    expect(row.headline).toBe("A check needs a look");
+    expect(row.details).toBe("Flows are failing");
+    expect(row.action).toEqual({ kind: "none" });
   });
 
   it("falls back to the failed-run total when no flow is named", () => {
@@ -321,7 +352,7 @@ describe("buildNeedsYou link building", () => {
     expect(row.secondary).toBe("3 failed runs");
   });
 
-  it("sends stuck runs to Work in the app, naming the oldest", () => {
+  it("lists stuck runs, each opening its own run page here, naming the oldest", () => {
     const [row] = buildNeedsYou({
       sections: [
         section("stuck_runs", "degraded", {
@@ -339,14 +370,15 @@ describe("buildNeedsYou link building", () => {
     }).rows;
     expect(row.headline).toBe("1 run still going after 24h, 1 more idle");
     expect(row.secondary).toBe("Oldest: “Sync”, 30h");
-    expect(row.action).toEqual({
-      kind: "link",
-      label: "Open in the desktop app",
-      exit: WORK_EXIT.moving,
-    });
-    expect(row.action.kind === "link" && row.action.exit.href).toBe(
-      "synap://open/app/sessions?view=moving"
-    );
+    expect(row.action).toEqual({ kind: "expand", label: "Show runs" });
+    // A run is addressed by id AND flow type; one with no valid flow type is
+    // named, not linked.
+    expect(
+      row.items.map((i) => [i.label, i.meta, i.exit?.href ?? null])
+    ).toEqual([
+      ["Sync", "running 30h", "/open/run/r1?flowType=playbook"],
+      ["Import", "idle 42 min", null],
+    ]);
   });
 
   it("sends agents at their proposal cap to Agents", () => {
@@ -381,24 +413,82 @@ describe("buildNeedsYou link building", () => {
     expect(row.action.kind === "link" && row.action.exit.href).toBe("/kinds");
   });
 
-  it("keeps the approve-rate finding's tuning in the app", () => {
+  it("tunes the approve-rate finding's rules here, in Settings › Review", () => {
     const [row] = buildNeedsYou({
       sections: [section("review_queue", "attention")],
     }).rows;
     expect(row.action).toEqual({
       kind: "link",
       label: "Tune rules",
-      exit: openIn({ kind: "settings", section: "ai-governance" }),
+      exit: { href: "/settings/review" },
     });
+  });
+
+  it("no row or item of Needs you opens another app (founder, 7 Dec 2026)", () => {
+    const keys = [
+      "resources",
+      "review_backlog",
+      "capabilities",
+      "failed_flows",
+      "stuck_runs",
+      "agent_activity",
+      "duplicate_proposals",
+      "review_queue",
+      "quality_by_prompt_version",
+      "schema_hygiene",
+      "schema_contract",
+      "some_future_section",
+    ];
+    const { rows, hiddenRows } = buildNeedsYou({
+      sections: keys.map((k) =>
+        section(k, "degraded", {
+          pending: 1,
+          verbsAwaitingEnable: 1,
+          failingFlows: 1,
+          flows: [
+            {
+              flowName: "F",
+              failedCount: 1,
+              flowType: "automation",
+              flowId: "a1",
+            },
+          ],
+          count: 1,
+          oldest: [
+            { id: "r1", flowType: "automation", flowName: "R", ageHours: 30 },
+          ],
+          overCap: [{}],
+          clusters: [{}],
+          zeroEntityKinds: [{ profileId: "p1", displayName: "K" }],
+        })
+      ),
+      syncErrors: [{ id: "peer", label: "Laptop", error: "x" }],
+      updateIssue: null,
+    });
+    const exits = [...rows, ...hiddenRows].flatMap((r) => [
+      ...(r.action.kind === "link" ? [r.action.exit] : []),
+      ...r.items.flatMap((i) => (i.exit ? [i.exit] : [])),
+    ]);
+    expect(exits.length).toBeGreaterThan(5);
+    expect(exits.filter((e) => !e.href.startsWith("/"))).toEqual([]);
+    for (const r of [...rows, ...hiddenRows]) {
+      if (r.action.kind === "link") {
+        expect(r.action.label).not.toMatch(/desktop app|Relay|Synap app/);
+      }
+    }
   });
 
   it("lets failing peers expand in place", () => {
     const [sync] = buildNeedsYou({
       sections: [],
-      syncErrors: [{ id: "peer/1", label: "Laptop", error: "x" }],
+      syncErrors: [
+        { id: "peer/1", label: "Laptop", error: "The peer did not answer." },
+      ],
     }).rows;
-    expect(sync.action).toEqual({ kind: "expand", label: "Show peers" });
-    expect(sync.items).toEqual([{ id: "peer/1", label: "Laptop", meta: "x" }]);
+    expect(sync.action).toEqual({ kind: "expand", label: "Show pods" });
+    expect(sync.items).toEqual([
+      { id: "peer/1", label: "Laptop", meta: "The peer did not answer." },
+    ]);
   });
 });
 
@@ -413,11 +503,14 @@ describe("buildNeedsYou for a member (D8)", () => {
     section("duplicate_proposals", "ok", {}, "No duplicates"),
   ];
 
-  it("keeps only rows whose page a member can open, plus unplaced keys", () => {
+  it("keeps only rows a member can open and act on, plus unplaced keys", () => {
     const result = buildNeedsYou({ sections, audience: "member" });
+    // `failed_flows` leads to an admin page. `capabilities` ("Turn on in
+    // Tools") and `review_queue` ("Tune rules") lead to pages a member may
+    // open but asks for acts only an admin makes: dead ends, dropped
+    // (founder, 15 Dec 2026, managed pods U5).
     expect(result.rows.map((r) => r.key)).toEqual([
       "review_backlog",
-      "review_queue",
       "brand_new_check",
     ]);
     expect(result.passing.map((p) => p.key)).toEqual(["duplicate_proposals"]);
@@ -449,7 +542,7 @@ describe("a last update that did not land", () => {
     expect(row.action).toEqual({
       kind: "link",
       label: "Open pod updates",
-      exit: { href: "/updates", isDesktopLink: false },
+      exit: { href: "/updates" },
     });
   });
 

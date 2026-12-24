@@ -31,6 +31,8 @@ export interface ObjectPageProps {
   children?: ReactNode;
   /** First tab is the default (no param). Omit for a single-body page. */
   tabs?: UrlTab[];
+  /** The tab shown with no `?tab=` when it is not the first (`UrlTabs`). */
+  defaultTab?: string;
   /**
    * The standing sections read BESIDE the body (page grammar: column + rail):
    * at desktop width a column on the right, the facts at its foot; on a phone
@@ -40,6 +42,12 @@ export interface ObjectPageProps {
   rail?: ReactNode;
   /** The rail's accessible name. */
   railLabel?: string;
+  /**
+   * Draw wide with no rail (`consoleWidth`, `openWidth`): a tab of a page
+   * whose other tab has one (a goal's Home beside its Progress), so the page
+   * keeps its width when the tab changes.
+   */
+  wide?: boolean;
   advanced?: {
     ids: AdvancedId[];
     raw?: unknown;
@@ -54,6 +62,7 @@ export function ObjectPage({
   factColumns,
   children,
   tabs,
+  defaultTab,
   rail,
   railLabel = "Details",
   advanced,
@@ -66,11 +75,16 @@ export function ObjectPage({
       {tabs && tabs.length > 0 && (
         // `UrlTabs` reads `useSearchParams`, which must sit under Suspense;
         // the default tab is what the reader would see first anyway.
-        <Suspense fallback={tabs[0]!.content}>
+        <Suspense
+          fallback={
+            (tabs.find((t) => t.key === defaultTab) ?? tabs[0]!).content
+          }
+        >
           <UrlTabs
             param={OBJECT_TAB_PARAM}
             ariaLabel={`${header.title} sections`}
             tabs={tabs}
+            defaultKey={defaultTab}
           />
         </Suspense>
       )}

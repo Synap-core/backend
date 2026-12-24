@@ -30,14 +30,6 @@ const WIDENERS: Array<[string, Parameters<typeof decideAgentPolicy>[0]]> = [
     { subjectType: "", action: "", governanceRuleVerdict: "auto" },
   ],
   [
-    "autoApproveFor names it (rung 4)",
-    {
-      subjectType: "",
-      action: "",
-      autoApproveFor: ["*.*", "trusted_issuer.*", KEY, "entity.*"],
-    },
-  ],
-  [
     "the agent owns the workspace (rung 3)",
     { subjectType: "", action: "", isAgentOwnedWorkspace: true },
   ],

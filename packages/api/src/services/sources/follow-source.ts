@@ -1,0 +1,99 @@
+/**
+ * Following a source: the ONE door that makes a `source_subscription`.
+ *
+ * A source (`source_configs`) only fetches through a subscription: the cursor
+ * is per subscription, and the items go from its fetch to the entity-extract
+ * worker. `sourceSubscriptions.create` (a person subscribing a source they can
+ * read) and `sourceConfigs.createAndFollow` (Add a source, from scratch) both
+ * insert through {@link followSource}, never a second insert path.
+ *
+ * {@link startFirstSync} then queues the same job a scheduled fetch runs
+ * (`feed-source-execute`, `feed-source-executor.ts`). The executor records the
+ * outcome on the subscription (`last_fetched_at`, or `status = 'error'` and
+ * `error_message`): the pod's one record of a source's checks. It fires no
+ * automation of its own.
+ */
+import { randomUUID } from "node:crypto";
+import { db, eq, and, or, isNull } from "@synap/database";
+import { sourceConfigs, sourceSubscriptions } from "@synap/database/schema";
+import { getBoss } from "@synap/events";
+import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
+
+const logger = createLogger({ module: "follow-source" });
+
+/** The queue a scheduled fetch is sent to (`FEED_SOURCE_EXECUTE_QUEUE`). */
+export const FIRST_SYNC_QUEUE = "feed-source-execute";
+
+export interface FollowSourceInput {
+  userId: string;
+  sourceConfigId: string;
+  /** Opaque; a fresh one when the caller has no feed of its own. */
+  feedId?: string;
+  params?: Record<string, unknown>;
+  workspaceId?: string | null;
+}
+
+/**
+ * Subscribe `userId` to a source they own (or a pod-wide one). Refuses a
+ * source that is missing or disabled.
+ */
+export async function followSource(input: FollowSourceInput) {
+  const sourceConfig = await db.query.sourceConfigs.findFirst({
+    where: and(
+      eq(sourceConfigs.id, input.sourceConfigId),
+      or(
+        eq(sourceConfigs.userId, input.userId),
+        isNull(sourceConfigs.workspaceId) // pod-wide, but still needs an owner
+      )
+    ),
+  });
+  if (!sourceConfig) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Source config not found or not accessible",
+    });
+  }
+  if (!sourceConfig.enabled) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Source config is disabled — enable it first",
+    });
+  }
+  const [row] = await db
+    .insert(sourceSubscriptions)
+    .values({
+      userId: input.userId,
+      workspaceId: input.workspaceId ?? null,
+      feedId: input.feedId ?? randomUUID(),
+      sourceConfigId: input.sourceConfigId,
+      params: input.params ?? {},
+    })
+    .returning();
+  logger.info(
+    { subscriptionId: row.id, feedId: row.feedId },
+    "Subscription created"
+  );
+  return row;
+}
+
+/**
+ * Queue the first fetch of a subscription, the job a scheduled fetch runs.
+ * `not_started` when the queue refused it: the subscription is kept and the
+ * scheduler picks it up on its next minute (no `last_fetched_at` yet).
+ */
+export async function startFirstSync(
+  subscriptionId: string
+): Promise<"queued" | "not_started"> {
+  try {
+    await getBoss().send(
+      FIRST_SYNC_QUEUE,
+      { subscriptionId, runId: randomUUID() },
+      { priority: 5 }
+    );
+    return "queued";
+  } catch (err) {
+    logger.warn({ err, subscriptionId }, "First sync could not be queued");
+    return "not_started";
+  }
+}

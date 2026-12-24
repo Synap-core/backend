@@ -15,6 +15,10 @@
  *   capability — `reconcileCapabilitiesToTemplates` narrowed to the package's
  *                containers, with the person's consent to a `notify` policy:
  *                the engine of `capabilities.applyUpdates`.
+ *   renderer-bundle — the official bundle at the catalog version the person
+ *                saw, fetched, admitted and installed by its own door
+ *                (`applyRendererBundleUpdate`); the version it replaces is
+ *                kept on the pod, so this one HAS a receipt and an Undo.
  *
  * ONE rule for every caller (founder, 2026-11-02: "the CLI should be able to
  * do everything"): a person applies; an agent's apply is FILED for the
@@ -26,6 +30,8 @@
  *   capability — a `capability/capability.update` proposal; approved by its
  *                executor (`routers/proposals/executors/package-update.ts`), which
  *                runs `applyWholeUpdateAsPerson` as the approver.
+ *   renderer-bundle — the `market.install` proposal of that version (the one
+ *                door an agent's bundle install is filed through).
  *
  * An agent never agrees to changes to existing records (Contract C): a space
  * update that has some is a `NEEDS_PERSON` refusal naming the review page,
@@ -45,16 +51,23 @@ import {
   type PackageUpdateApplyResult,
 } from "@synap-core/types/package-updates";
 
+import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 import type { InstalledPackage } from "./standing.js";
+import {
+  applyItemChoices,
+  assertItemChoices,
+  readSpaceTemplateItems,
+} from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges } from "./plan.js";
-import { packageUpdateRefusal } from "./refusals.js";
+import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
+import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
 type WholeInput = Pick<
   ApplyPackageUpdateInput,
-  "expectedVersion" | "acceptDataChanges"
+  "expectedVersion" | "acceptDataChanges" | "acceptItems"
 >;
 
 /** The door name an agent's space update is filed under (`data.via`). */
@@ -109,6 +122,40 @@ export function assertUpdateStillWaits(
   }
 }
 
+/**
+ * Approving a space update filed by an agent applies the version it was filed
+ * for, or nothing: approval re-syncs from the catalog as it is THEN, so a
+ * catalog that moved since filing would apply a version nobody reviewed.
+ * Refused (PRECONDITION_FAILED, the proposal stays pending to reject) when
+ * the catalog's version is not the one recorded on the card, or cannot be
+ * read. A proposal filed before versions were recorded passes, as before.
+ */
+export async function assertFiledSpaceUpdateCurrent(filed: {
+  slug: string;
+  workspaceId: string;
+  updatePreview: unknown;
+}): Promise<void> {
+  const target =
+    filed.updatePreview && typeof filed.updatePreview === "object"
+      ? (filed.updatePreview as { targetVersion?: unknown }).targetVersion
+      : undefined;
+  if (typeof target !== "string") return;
+  const { listInstalledPackages } = await import("./standing.js");
+  const now = (await listInstalledPackages()).find(
+    (p) =>
+      p.kind === "workspace" &&
+      p.slug === filed.slug &&
+      p.workspaceIds.includes(filed.workspaceId)
+  );
+  if (now && now.latestVersion === target) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: now?.latestVersion
+      ? `The catalog moved to ${now.latestVersion} since this update was filed for ${target}: approving now would apply a version nobody reviewed. Nothing was applied. Reject it; the update can be filed again at ${now.latestVersion}.`
+      : `This update was filed for ${target}, and the catalog's current version of "${filed.slug}" for this space cannot be read now, so it cannot be checked. Nothing was applied. Try again later, or reject it.`,
+  });
+}
+
 function refuseFieldKind(pkg: InstalledPackage): never {
   throw new TRPCError({
     code: "BAD_REQUEST",
@@ -144,8 +191,38 @@ export async function applyWholeUpdateAsPerson(
 ): Promise<PackageUpdateApplyResult> {
   const warnings: string[] = [];
 
+  if (pkg.kind === RENDERER_BUNDLE_KIND) {
+    const { applyRendererBundleUpdate } =
+      await import("../renderers/renderer-bundle-updates.js");
+    const { receipt } = await applyRendererBundleUpdate({
+      slug: pkg.slug,
+      version: input.expectedVersion,
+      userId,
+      appliedBy: "person",
+    });
+    return { status: "applied", receipt };
+  }
+
   if (pkg.kind === "workspace") {
+    // Read before the first write: what the person ticked must still be
+    // offered, or nothing runs.
+    const ids = input.acceptItems ?? [];
+    const readItems = () =>
+      Promise.all(
+        pkg.workspaceIds.map((id) => readSpaceTemplateItems(pkg.slug, id))
+      );
+    const waiting = await readItems();
+    assertItemChoices(ids, waiting);
+    for (const unread of new Set(waiting.map((s) => s.items.unread)))
+      if (unread)
+        warnings.push(
+          `Not renamed: ${unread}. The template lists too many items, or former names that are too many or too long, so these renames were not read.`
+        );
     await runAgreedDataChanges(pkg.slug, input.acceptDataChanges);
+    // Before the template: its automations then find what they name.
+    // A list, even an empty one, is the person's answer; no list is none.
+    if (input.acceptItems)
+      await applyItemChoices({ userId, ids, spaces: await readItems() });
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
@@ -153,7 +230,11 @@ export async function applyWholeUpdateAsPerson(
     for (const workspaceId of pkg.workspaceIds) {
       const reply = await installTemplateFromCatalog(
         { userId, agentUserId: null },
-        { slug: pkg.slug, workspaceId }
+        {
+          slug: pkg.slug,
+          workspaceId,
+          itemChoicesMade: input.acceptItems !== undefined,
+        }
       );
       if (reply.warning) warnings.push(reply.warning);
     }
@@ -189,7 +270,30 @@ async function fileWholePackageUpdate(
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
   if (pkg.kind === "workspace") {
-    return fileSpaceUpdate(userId, agentUserId, pkg);
+    if (input.acceptItems?.length) {
+      throw packageUpdateRefusal(
+        "FORBIDDEN",
+        "NEEDS_PERSON",
+        `Only a person chooses what "${pkg.slug}" renames, on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        { reviewUrl: packageUpdateReviewPath(pkg.slug) }
+      );
+    }
+    return fileSpaceUpdate(userId, agentUserId, pkg, input.expectedVersion);
+  }
+  if (pkg.kind === RENDERER_BUNDLE_KIND) {
+    const { runMarketInstall } =
+      await import("../capabilities/marketplace-install.js");
+    const outcome = await runMarketInstall({
+      slug: pkg.slug,
+      kind: RENDERER_BUNDLE_KIND,
+      version: input.expectedVersion,
+      userId,
+      workspaceId: null,
+      agentUserId,
+    });
+    return outcome.status === "proposed"
+      ? { status: "proposed", proposalIds: [outcome.proposalId] }
+      : { status: "applied", receipt: null };
   }
   if (pkg.kind === "capability") {
     const from = pkg.installedVersion ?? "an unstamped version";
@@ -227,7 +331,8 @@ async function fileWholePackageUpdate(
 async function fileSpaceUpdate(
   userId: string,
   agentUserId: string,
-  pkg: InstalledPackage
+  pkg: InstalledPackage,
+  expectedVersion: string
 ): Promise<PackageUpdateApplyResult> {
   const pending = await pendingSpaceDataChanges(pkg.slug);
   if (pending.length > 0) {
@@ -238,7 +343,7 @@ async function fileSpaceUpdate(
         .map((c) => c.opKey)
         .join(
           ", "
-        )}), which only a person agrees to. A person applies it on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed.`,
+        )}), which only a person agrees to. A person applies it on pod admin: ${packageUpdateReviewPath(pkg.slug)}. Nothing was filed. ${askThatClosesOnUpdate(pkg.workspaceIds)}`,
       { reviewUrl: packageUpdateReviewPath(pkg.slug) }
     );
   }
@@ -250,11 +355,22 @@ async function fileSpaceUpdate(
   const { admitTemplateApply, proposeTemplateApply } =
     await import("../template-apply/propose.js");
   const { body } = await resolveCatalogTemplateBody(userId, pkg.slug);
+  // One update of a space waits on the person at a time: a second one would
+  // ask them the same thing twice (`synap_template_health` `updateProposal`).
+  const { updateProposalByWorkspace } = await import("../template-health.js");
+  const waiting = await updateProposalByWorkspace(pkg.workspaceIds);
 
   const proposalIds: string[] = [];
   const warnings: string[] = [];
   for (const workspaceId of pkg.workspaceIds) {
     const targetWorkspaceId = await door.installTarget(workspaceId, pkg.slug);
+    const already = targetWorkspaceId ? undefined : waiting.get(workspaceId);
+    if (already) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `An update of "${pkg.slug}" already waits on the person's approval (proposal ${already.id}). Nothing was filed: point them to it.`,
+      });
+    }
     const spaceBody = {
       ...body,
       ...(targetWorkspaceId ? { targetWorkspaceId } : {}),
@@ -272,6 +388,18 @@ async function fileSpaceUpdate(
             : admission.reply.guidance,
       });
     }
+    // What approving changes on THIS space, for the card. An overlay pack
+    // (filed onto its base space) is not previewed: it composes additively.
+    const updatePreview = targetWorkspaceId
+      ? undefined
+      : await previewSpaceTemplateUpdate({
+          userId,
+          workspaceId,
+          slug: pkg.slug,
+          installedVersion: pkg.installedVersion,
+          targetVersion: expectedVersion,
+          body: body as unknown as Record<string, unknown>,
+        });
     const filed = await proposeTemplateApply({
       userId,
       agentUserId,
@@ -279,6 +407,7 @@ async function fileSpaceUpdate(
       via: PACKAGE_UPDATES_VIA,
       // The catalog's own definition of the update (`installTemplateFromCatalog`).
       catalogFixed: true,
+      ...(updatePreview ? { updatePreview } : {}),
     });
     if (filed.kind === "denied") {
       throw new TRPCError({ code: "FORBIDDEN", message: filed.reason });

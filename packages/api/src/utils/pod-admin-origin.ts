@@ -1,3 +1,4 @@
+import { REVIEW_SET_MAX_IDS } from "@synap-core/types/proposals";
 import { consoleHostForPod } from "@synap-core/types/tenancy";
 import { configuredPodAdminBase } from "./pod-admin-url.js";
 
@@ -46,6 +47,101 @@ export function agentApprovalPageUrl(
 ): string {
   const origin = process.env.PUBLIC_URL || new URL(requestUrl).origin;
   return `${toPodAdminOrigin(origin)}/approve-agent/${keyId}?agentType=${encodeURIComponent(agentType)}`;
+}
+
+/**
+ * An access request's review page in pod admin (`/access/requests/<id>`), or
+ * null when the pod has no public URL. ONE builder (Access P3):
+ * `synap_request_access`'s `reviewUrl` and the refusal that files the request
+ * (`refusalWithRequest`) both call it, so an agent always has a link to hand
+ * the person.
+ */
+export function accessRequestReviewUrl(id: string): string | null {
+  const origin = process.env.PUBLIC_URL;
+  if (!origin) return null;
+  try {
+    return `${toPodAdminOrigin(origin)}/access/requests/${encodeURIComponent(id)}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ONE link to a set of pending proposals in pod admin (`/review?ids=<a>,<b>`):
+ * the page lists exactly that set and approves what is safe to sweep in one
+ * press. The link only narrows a view: every proposal is still read and
+ * approved through the person's own floors. Null when the pod has no public
+ * URL, the set is empty, or it names more than `REVIEW_SET_MAX_IDS` ids (the
+ * page would leave the rest out, so no link is offered).
+ */
+export function reviewSetUrl(ids: readonly string[]): string | null {
+  const origin = process.env.PUBLIC_URL;
+  const set = [...new Set(ids)];
+  if (!origin || set.length === 0 || set.length > REVIEW_SET_MAX_IDS)
+    return null;
+  try {
+    return `${toPodAdminOrigin(origin)}/review?ids=${set.map(encodeURIComponent).join(",")}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An address inside pod admin (`/open/<page>/<id>?change=<id>`, as
+ * `proposalOpenPath` builds it) on this pod's pod-admin origin. Null when the
+ * pod has no public URL or the path is not a root-relative path.
+ */
+export function podAdminUrl(path: string): string | null {
+  const origin = process.env.PUBLIC_URL;
+  if (!origin || !path.startsWith("/") || path.startsWith("//")) return null;
+  try {
+    return `${toPodAdminOrigin(origin)}${path}`;
+  } catch {
+    return null;
+  }
+}
+
+/** An owed provide-a-connection ask the landing answers when it connects. */
+export interface AccountsConnectAsk {
+  readonly sessionId: string;
+  readonly expectedLabel: string;
+  readonly askFingerprint: string;
+}
+
+/**
+ * ONE link to the pod-admin Accounts landing for one service
+ * (`/accounts/connect?service=<id>`): where the person connects an account
+ * themselves, the page every "connect your <service>" ends on. NOT `/connect`
+ * (that page mints integration keys) and not `/sources`. The query names are
+ * the landing's own (`accountsConnectPath`, pod-admin
+ * `app/accounts/connect/_lib/landing-model.ts`): `service`; `session`,
+ * `label`, `fp` for an owed ask; `proposal` for an install still to approve;
+ * `return` for Back, a same-site path only (anything else is dropped, as the
+ * landing would drop it). Null when the pod has no public URL.
+ */
+export function accountsConnectUrl(p: {
+  service: string;
+  ask?: AccountsConnectAsk | null;
+  proposalId?: string | null;
+  returnTo?: string | null;
+}): string | null {
+  const q = new URLSearchParams({ service: p.service });
+  if (p.ask) {
+    q.set("session", p.ask.sessionId);
+    q.set("label", p.ask.expectedLabel);
+    q.set("fp", p.ask.askFingerprint);
+  }
+  if (p.proposalId) q.set("proposal", p.proposalId);
+  const back = p.returnTo;
+  if (
+    back &&
+    back.startsWith("/") &&
+    !back.startsWith("//") &&
+    !back.startsWith("/\\") &&
+    ![...back].some((ch) => ch.charCodeAt(0) < 0x20)
+  )
+    q.set("return", back);
+  return podAdminUrl(`/accounts/connect?${q.toString()}`);
 }
 
 /**

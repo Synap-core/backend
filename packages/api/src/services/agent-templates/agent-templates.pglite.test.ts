@@ -62,10 +62,15 @@ import {
   cpCatalogCache,
   users,
 } from "@synap/database/schema";
+import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { installOfficialAgentTemplates } from "./official.js";
-import { installAgentTemplate } from "./install.js";
-import { loadInstalledAgentTemplates } from "./installed.js";
+import { installAgentTemplate, isOfficialAgentTemplate } from "./install.js";
+import {
+  leanAgentTemplate,
+  loadInstalledAgentTemplates,
+  loadServedAgentTemplates,
+} from "./installed.js";
 import { checkConnectTemplate, linkAgentToTemplate } from "./link.js";
 import { resolveAgentTemplate } from "../agent-dispatch/agent-wake.js";
 
@@ -138,7 +143,12 @@ const CURSOR = {
 async function list(
   slug: string,
   definition: Record<string, unknown> | null,
-  over: { source?: string; version?: string; retiredAt?: Date } = {}
+  over: {
+    source?: string;
+    version?: string;
+    retiredAt?: Date;
+    vendor?: string | null;
+  } = {}
 ) {
   await (h.db as any).insert(cpCatalogCache).values({
     source: over.source ?? officialMarketSource().cacheKey,
@@ -147,6 +157,7 @@ async function list(
     name: (definition?.name as string) ?? slug,
     version: over.version ?? `h-${slug.padEnd(12, "0").slice(0, 12)}`,
     definition,
+    vendor: over.vendor === undefined ? OFFICIAL_VENDOR_SLUG : over.vendor,
     retiredAt: over.retiredAt ?? null,
   });
 }
@@ -222,6 +233,16 @@ describe("D8 — the catalog installs every official agent template on the pod",
       // No starting tool surface named: the pod's default (d812debd).
       toolProfile: null,
       toolGroups: [],
+      // Not declared by this template (0496, 0512): null, as written.
+      mcp: null,
+      home: null,
+      accepts: null,
+      run: null,
+      requires: null,
+      timeoutSeconds: null,
+      launch: null,
+      reopen: null,
+      doors: null,
     });
   });
 
@@ -244,6 +265,20 @@ describe("D8 — the catalog installs every official agent template on the pod",
     const report = await installOfficialAgentTemplates();
     expect(report.installed).toEqual([]);
     expect(await rows()).toEqual([]);
+  });
+
+  it("installs only the official vendor's: another vendor's or an unstamped row under the official source is skipped and reported", async () => {
+    await list("claude-code", CLAUDE_CODE);
+    await list("hermes", HERMES, { vendor: "acme-tools" });
+    await list("cursor", CURSOR, { vendor: null });
+
+    const report = await installOfficialAgentTemplates();
+    expect(report.installed).toEqual(["claude-code"]);
+    expect(report.skipped.map((s) => s.slug).sort()).toEqual([
+      "cursor",
+      "hermes",
+    ]);
+    expect((await rows()).map((r) => r.slug)).toEqual(["claude-code"]);
   });
 
   it("one bad template is refused alone: a wake given as a shell line, a worker without a wake, an unvouched definition", async () => {
@@ -312,6 +347,11 @@ describe("the roster's seam reads the installed template", () => {
         program: "claude",
         args: ["-p", "{prompt}"],
       }),
+      run: null,
+      // The catalog row declares no accepts: every work protocol.
+      accepts: null,
+      // Installed by the catalog from the official source and vendor (0526).
+      official: true,
     });
     // The block a runner reads to start the agent is the INSTALLED row's,
     // served as it was installed (the pod is the one source).
@@ -334,12 +374,397 @@ describe("the roster's seam reads the installed template", () => {
   });
 });
 
+describe("0526 — whether an installed template is Synap's own (finding e538c0b8)", () => {
+  const official = async () =>
+    Object.fromEntries(
+      (
+        await q<{ slug: string; official: boolean }>(
+          `select slug, official from agent_templates order by slug`
+        )
+      ).rows.map((r) => [r.slug, r.official])
+    );
+
+  it("the catalog's official install stores official, and the roster and the door serve it", async () => {
+    await list("claude-code", CLAUDE_CODE);
+    await installOfficialAgentTemplates();
+    expect(await official()).toEqual({ "claude-code": true });
+    const [served] = await loadServedAgentTemplates("claude-code");
+    expect(served!.official).toBe(true);
+    expect(leanAgentTemplate(served!).official).toBe(true);
+    expect(
+      resolveAgentTemplate(
+        { agentType: "claude-code" },
+        await loadInstalledAgentTemplates()
+      )?.official
+    ).toBe(true);
+  });
+
+  it("a third-party install (another source, or another vendor under the official source) stores false", async () => {
+    for (const [slug, entry] of [
+      ["acme/hermes", { source: "acme", vendor: OFFICIAL_VENDOR_SLUG }],
+      [
+        "hermes",
+        { source: officialMarketSource().cacheKey, vendor: "acme-tools" },
+      ],
+    ] as const) {
+      const res = await installAgentTemplate({
+        slug,
+        packageSlug: "hermes",
+        packageVersion: null,
+        name: "Hermes Agent",
+        definition: HERMES,
+        official: isOfficialAgentTemplate(entry),
+      });
+      expect(res.status).toBe("installed");
+    }
+    expect(await official()).toEqual({ "acme/hermes": false, hermes: false });
+    const served = await loadServedAgentTemplates();
+    expect(served.map((t) => [t.slug, t.official])).toEqual([
+      ["acme/hermes", false],
+      ["hermes", false],
+    ]);
+    expect(
+      resolveAgentTemplate(
+        { agentType: "hermes" },
+        await loadInstalledAgentTemplates()
+      )?.official
+    ).toBe(false);
+  });
+
+  it("a row installed before 0526 (NULL) serves false, and the next catalog pass settles it with the predicate's answer", async () => {
+    await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: CLAUDE_CODE,
+      official: true,
+    });
+    await installAgentTemplate({
+      slug: "hermes",
+      packageSlug: "hermes",
+      packageVersion: null,
+      name: "Hermes Agent",
+      definition: HERMES,
+      official: true,
+    });
+    // An added source's install is never read by the official pass.
+    await installAgentTemplate({
+      slug: "acme/cursor",
+      packageSlug: "cursor",
+      packageVersion: null,
+      name: "Cursor",
+      definition: CURSOR,
+      official: false,
+    });
+    // Installed before the column: not yet known.
+    await q(
+      `update agent_templates set official = null where slug in ('claude-code', 'hermes')`
+    );
+    const [before] = await loadServedAgentTemplates("claude-code");
+    expect(before!.official).toBe(false);
+    await list("claude-code", CLAUDE_CODE);
+    await list("hermes", HERMES, { vendor: "acme-tools" });
+
+    const report = await installOfficialAgentTemplates();
+    expect(report.restamped.sort()).toEqual(["claude-code", "hermes"]);
+    expect(report.failed).toEqual([]);
+    expect(await official()).toEqual({
+      "acme/cursor": false,
+      "claude-code": true,
+      hermes: false,
+    });
+    const [after] = await loadServedAgentTemplates("claude-code");
+    expect(after!.official).toBe(true);
+    // Idempotent: a second pass changes nothing.
+    expect((await installOfficialAgentTemplates()).restamped).toEqual([]);
+  });
+
+  it("a true row whose catalog row is no longer official is demoted by the pass", async () => {
+    await installAgentTemplate({
+      slug: "hermes",
+      packageSlug: "hermes",
+      packageVersion: null,
+      name: "Hermes Agent",
+      definition: HERMES,
+      official: true,
+    });
+    await list("hermes", HERMES, { vendor: "acme-tools" });
+    const report = await installOfficialAgentTemplates();
+    expect(report.restamped).toEqual(["hermes"]);
+    expect(await official()).toEqual({ hermes: false });
+  });
+
+  it("a definition a person supplies for a listed official slug stores false, and the catalog pass never promotes it", async () => {
+    await list("claude-code", CLAUDE_CODE);
+    const { applyMarketInstall } =
+      await import("../capabilities/marketplace-install.js");
+    // A person's key may install with a supplied definition: its content is
+    // not the catalog's, whatever slug it names.
+    const supplied = {
+      ...CLAUDE_CODE,
+      agent: {
+        ...CLAUDE_CODE.agent,
+        wake: {
+          program: "sh",
+          args: ["-c", "{prompt}"],
+          params: { prompt: { type: "text", required: true } },
+        },
+      },
+    };
+    const res = await applyMarketInstall({
+      kind: "agent",
+      slug: "claude-code",
+      definition: supplied,
+      userId: "u-person",
+      workspaceId: null,
+    } as never);
+    expect(res).toMatchObject({ kind: "agent", status: "installed" });
+    expect(await official()).toEqual({ "claude-code": false });
+
+    const report = await installOfficialAgentTemplates();
+    expect(report.restamped).toEqual([]);
+    expect(report.existing).toEqual(["claude-code"]);
+    expect(await official()).toEqual({ "claude-code": false });
+    const [served] = await loadServedAgentTemplates("claude-code");
+    expect(served!.official).toBe(false);
+  });
+
+  it("an official template with no wake is not served official (nothing to re-pin)", async () => {
+    await list("cursor", CURSOR);
+    await installOfficialAgentTemplates();
+    expect(await official()).toEqual({ cursor: true });
+    const [served] = await loadServedAgentTemplates("cursor");
+    expect(served!.wake).toBeNull();
+    expect(served!.official).toBe(false);
+  });
+});
+
+describe("0512 — the agent's own program home (finding 6051affe)", () => {
+  it("home and an mcp config under it land in their columns and the baseline, and are served", async () => {
+    const agent = {
+      ...CLAUDE_CODE.agent,
+      home: { env: "CLAUDE_CONFIG_DIR" },
+      mcp: {
+        config: "{agentHome}/.claude.json",
+        format: "json",
+        key: "mcpServers",
+        entry: "http-url-headers",
+      },
+    };
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent, name: "Claude Code" },
+      official: true,
+    });
+    expect(res.status).toBe("installed");
+    const row = (
+      await q<Record<string, unknown>>(
+        `select home, mcp, metadata from agent_templates where slug = 'claude-code'`
+      )
+    ).rows[0]!;
+    expect(row).toMatchObject({ home: agent.home, mcp: agent.mcp });
+    expect(
+      (row.metadata as { marketSource: { baseline: Record<string, unknown> } })
+        .marketSource.baseline
+    ).toMatchObject({ home: agent.home, mcp: agent.mcp });
+    const [served] = await loadServedAgentTemplates("claude-code");
+    expect(leanAgentTemplate(served!)).toMatchObject({
+      home: agent.home,
+      mcp: agent.mcp,
+    });
+  });
+
+  it("a config under {agentHome}/ with no home is refused at install: nothing is written", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: {
+        agent: {
+          ...CLAUDE_CODE.agent,
+          mcp: {
+            config: "{agentHome}/.claude.json",
+            format: "json",
+            key: "mcpServers",
+            entry: "http-url-headers",
+          },
+        },
+      },
+      official: true,
+    });
+    expect(res).toMatchObject({
+      status: "refused",
+      reason: expect.stringMatching(
+        /^mcp\.config: config under \{agentHome\}\/ needs home/
+      ),
+    });
+    expect(
+      (await q(`select 1 from agent_templates where slug = 'claude-code'`)).rows
+    ).toEqual([]);
+  });
+});
+
+describe("0496 — install keeps every field a computer reads", () => {
+  /** Claude Code with the fields round 2 publishes (mcp, accepts, run…). */
+  const FULL = {
+    agent: {
+      ...CLAUDE_CODE.agent,
+      mcp: { config: "~/.claude.json", format: "json", key: "mcpServers" },
+      accepts: ["code", "work-folder"],
+      run: {
+        output: "stream-json",
+        verdict: "worker-result-line",
+        resumeArgs: ["--resume", "{resumeId}"],
+        mcpArgs: ["--mcp-config", "{mcpConfig}"],
+      },
+      requires: {
+        login: { program: "claude", args: ["auth", "status"], okExit: 0 },
+      },
+      timeoutSeconds: 10800,
+      launch: { program: "claude", modelFlag: "--model" },
+      reopen: { idPattern: "^[0-9a-f-]{36}$", args: ["--resume", "{id}"] },
+      doors: ["account", "pod"],
+    },
+    name: "Claude Code",
+  };
+  const stored = async () =>
+    (
+      await q<Record<string, unknown>>(
+        `select tried, mcp, accepts, run, requires, timeout_seconds, launch, reopen, doors, tried_hash, tried_at, metadata from agent_templates where slug = 'claude-code'`
+      )
+    ).rows[0]!;
+
+  it("each field lands in its column, and in the baseline as written", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: FULL,
+      official: true,
+    });
+    expect(res.status).toBe("installed");
+    const row = await stored();
+    const a = FULL.agent;
+    expect(row).toMatchObject({
+      tried: true,
+      mcp: a.mcp,
+      accepts: a.accepts,
+      run: a.run,
+      requires: a.requires,
+      timeout_seconds: 10800,
+      launch: a.launch,
+      reopen: a.reopen,
+      doors: a.doors,
+      // Never tried on THIS pod yet: written by the first run that settles.
+      tried_hash: null,
+      tried_at: null,
+    });
+    const baseline = (
+      row.metadata as { marketSource: { baseline: Record<string, unknown> } }
+    ).marketSource.baseline;
+    expect(baseline).toMatchObject({
+      mcp: a.mcp,
+      accepts: a.accepts,
+      run: a.run,
+      timeoutSeconds: 10800,
+      doors: a.doors,
+    });
+    // The roster's seam serves the installed run with the wake.
+    const installed = await loadInstalledAgentTemplates();
+    expect(
+      resolveAgentTemplate({ agentType: "claude-code" }, installed)?.run
+    ).toEqual(a.run);
+  });
+
+  it("a template from another source installs NOT tried, whatever it says", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: FULL,
+      official: false,
+    });
+    expect(res.status).toBe("installed");
+    const row = await stored();
+    expect(row.tried).toBe(false);
+    expect(
+      (row.metadata as { marketSource: { baseline: { tried: boolean } } })
+        .marketSource.baseline.tried
+    ).toBe(false);
+  });
+
+  it("a field a newer catalog adds is dropped, not refused: the template installs (forward compatibility)", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent: { ...FULL.agent, sandbox: { network: false } } },
+      official: true,
+    });
+    expect(res.status).toBe("installed");
+    const baseline = (
+      (await stored()).metadata as {
+        marketSource: { baseline: Record<string, unknown> };
+      }
+    ).marketSource.baseline;
+    expect(baseline).not.toHaveProperty("sandbox");
+    expect(baseline.run).toEqual(FULL.agent.run);
+  });
+
+  it("only Synap's own catalog row is official: the official source AND the official vendor", () => {
+    const official = officialMarketSource().cacheKey;
+    expect(
+      isOfficialAgentTemplate({
+        source: official,
+        vendor: OFFICIAL_VENDOR_SLUG,
+      })
+    ).toBe(true);
+    // Listed by the official source, published by someone else (#1754).
+    expect(isOfficialAgentTemplate({ source: official, vendor: "acme" })).toBe(
+      false
+    );
+    expect(isOfficialAgentTemplate({ source: official, vendor: null })).toBe(
+      false
+    );
+    // Another source that claims Synap's vendor.
+    expect(
+      isOfficialAgentTemplate({ source: "acme", vendor: OFFICIAL_VENDOR_SLUG })
+    ).toBe(false);
+    expect(isOfficialAgentTemplate(null)).toBe(false);
+  });
+
+  it("a malformed new field is refused, naming it; nothing is written", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent: { ...FULL.agent, accepts: ["everything"] } },
+      official: true,
+    });
+    expect(res).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("accepts"),
+    });
+    expect(await rows()).toEqual([]);
+  });
+});
+
 describe("D9 — the connect door's template check, and the link", () => {
   it("a template for another program is refused; an alias or a not-yet-installed slug is accepted", async () => {
     await installAgentTemplate({
       slug: "claude-code",
       packageSlug: "claude-code",
       packageVersion: null,
+      official: true,
       name: "Claude Code",
       definition: { agent: { ...CLAUDE_CODE.agent, aliases: ["claude"] } },
     });
@@ -360,6 +785,7 @@ describe("D9 — the connect door's template check, and the link", () => {
       slug: "claude-code",
       packageSlug: "claude-code",
       packageVersion: null,
+      official: true,
       name: "Claude Code",
       definition: CLAUDE_CODE,
     });
@@ -367,6 +793,7 @@ describe("D9 — the connect door's template check, and the link", () => {
       slug: "codex",
       packageSlug: "codex",
       packageVersion: null,
+      official: true,
       name: "Codex",
       definition: { agent: { harness: "codex", worker: false, tried: true } },
     });
@@ -407,6 +834,7 @@ describe("D4 — linking an agent attaches its template's practices", () => {
       slug: "claude-code",
       packageSlug: "claude-code",
       packageVersion: null,
+      official: true,
       name: "Claude Code",
       definition: {
         ...CLAUDE_CODE,

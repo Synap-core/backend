@@ -18,6 +18,7 @@
  * `decision-slot-never-bare.pglite.test.ts`).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -69,9 +70,19 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
+// A completed turn here DID its work: this suite is about what the turn end
+// does next, not about judging the turn (`run-turn-end-failed` owns
+// no_effect). Until A6 the judgement's read failed in this fixture (no
+// `events` table) and a failed read answers "applied"; with `events` stood up
+// for the questions' Waits it is pinned instead of relied on by accident.
+vi.mock("../turn-effect.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  judgeTurnEffect: async () => "applied" as const,
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
@@ -161,7 +172,9 @@ import {
   links,
   tools,
   playbookRuns,
+  proposals,
   sessionStageRuns,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
@@ -342,6 +355,7 @@ const questions = async (channelId: string) =>
 describe("the pod raises a stage's ask at the stage's end; runs never ask", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,
@@ -358,9 +372,14 @@ describe("the pod raises a stage's ask at the stage's end; runs never ask", () =
       relations,
       // Who works each step (0422): a completed turn reads it first.
       sessionStageRuns,
+      // Whether the session waits on the person (a pending gate): read at
+      // a completed turn with stages left.
+      proposals,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),

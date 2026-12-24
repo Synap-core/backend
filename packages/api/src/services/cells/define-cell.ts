@@ -6,6 +6,18 @@
  * verb. Idempotent upsert on (typeKey, workspaceId); when workspaceId is omitted
  * the cell is pod-global (visible in all workspaces). Emits the
  * widget_definition change so connected browsers refresh live.
+ *
+ * Every write is one transaction (or the caller's) that also KEEPS the
+ * definition as written as the cell's next version and points the row at it
+ * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
+ * ever added. Who makes a version live (founder, 6 and 7 Dec 2026): an owner
+ * or admin of the cell's space, a pod admin for a pod-wide cell; an agent
+ * always proposes (the floor at the top of `defineCell`). This writer does not
+ * check the person: its callers do (`cell-live-rule.ts` names them). The
+ * direct doors ask the governance gate, which asks `manage` of a person for
+ * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
+ * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
+ * (`__tripwires__/widget-definitions-one-writer.test.ts`) classifies every caller.
  */
 
 import {
@@ -13,6 +25,7 @@ import {
   and,
   eq,
   isNull,
+  or,
   getActingAgentUserId,
   drizzleSql,
 } from "@synap/database";
@@ -24,6 +37,16 @@ import {
   type CellSourceFinding,
   type CellSourceRefusalCode,
 } from "@synap-core/types/renderables";
+import {
+  parseDeclaredReads,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
+  parseDeclaredWrites,
+  readsNamedInSource,
+  withReadsNamedInSource,
+  type CellBridgeDeclaredReads,
+  type CellBridgeDeclaredWrites,
+} from "@synap-core/types/cell-bridge";
+import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
 import {
   cellContentFingerprint,
@@ -33,6 +56,7 @@ import {
 import { widgetDefinitions } from "@synap/database/schema";
 import type { ContentKind } from "@synap/database/schema";
 import { emitHubRealtimeEvent } from "../../utils/domain-event-bridge.js";
+import { recordCellVersion } from "./cell-versions.js";
 import {
   appendCellTile,
   checkCellPlacement,
@@ -103,11 +127,51 @@ export type CellSourceAdvice = CellSourceFinding<CellSourceAdviceCode>[];
 
 /** The typeKey `defineCell` writes for this name, when none is given. */
 export function cellTypeKeyFor(name: string, typeKey?: string): string {
-  const slug = name
+  // Accents folded (`Page cédant` -> `page-cedant`), by the one slug helper.
+  return typeKey ?? `generated:${slugify(name) ?? ""}`;
+}
+
+/**
+ * Every key a cell of this name may be stored under: today's, then the one
+ * minted before accents were folded (`generated:page-c-dant`). Cells written
+ * under the old key keep resolving, binding and updating in place.
+ */
+export function cellTypeKeysFor(name: string, typeKey?: string): string[] {
+  const current = cellTypeKeyFor(name, typeKey);
+  if (typeKey) return [current];
+  const legacy = `generated:${name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-  return typeKey ?? `generated:${slug}`;
+    .replace(/^-|-$/g, "")}`;
+  return legacy === current ? [current] : [current, legacy];
+}
+
+/**
+ * The typeKey a write of this cell lands on: the stored row's when the cell
+ * already exists under the pre-accent-folding key (updated in place, never
+ * duplicated under the new one), else {@link cellTypeKeyFor}.
+ */
+export async function resolveCellTypeKey(
+  cell: { name: string; typeKey?: string },
+  workspaceId: string | null,
+  reader: CellRowReader
+): Promise<string> {
+  const keys = cellTypeKeysFor(cell.name, cell.typeKey);
+  if (keys.length === 1) return keys[0];
+  const rows = await reader
+    .select({ typeKey: widgetDefinitions.typeKey })
+    .from(widgetDefinitions)
+    .where(
+      and(
+        or(...keys.map((k) => eq(widgetDefinitions.typeKey, k))),
+        workspaceId
+          ? eq(widgetDefinitions.workspaceId, workspaceId)
+          : isNull(widgetDefinitions.workspaceId)
+      )
+    );
+  return rows.some((r) => r.typeKey === keys[0])
+    ? keys[0]
+    : (rows[0]?.typeKey ?? keys[0]);
 }
 
 /**
@@ -197,7 +261,11 @@ export async function readStoredCellContent(
     .from(widgetDefinitions)
     .where(
       and(
-        eq(widgetDefinitions.typeKey, cellTypeKeyFor(cell.name, cell.typeKey)),
+        or(
+          ...cellTypeKeysFor(cell.name, cell.typeKey).map((k) =>
+            eq(widgetDefinitions.typeKey, k)
+          )
+        ),
         workspaceId
           ? eq(widgetDefinitions.workspaceId, workspaceId)
           : isNull(widgetDefinitions.workspaceId)
@@ -297,7 +365,8 @@ export interface DefineCellInput {
    * Explicit for the same reason as `rendererType`: a Cell Studio cell is
    * AUTHORED, not installed, and says so with its own category. Free text in the
    * schema; purely a picker grouping, never a trust signal (that is
-   * `trustLevel`, which stays `generated` on insert for every caller).
+   * `trustLevel`, which is `generated` on insert unless an install door
+   * passes `trustLevel: "installed"`).
    *
    * Omit-is-silence on update.
    */
@@ -350,15 +419,10 @@ export interface DefineCellInput {
    * `[]` or `null` to clear it.
    *
    * CHANGING it on an existing row demotes `trustLevel` to `generated` (see
-   * `defineCell`). ⚠️ That demotion is currently a NO-OP in practice, and the
-   * code is kept as a forward guard rather than a live control: nothing writes
-   * `widget_definitions.trust_level = "trusted"` today — every `"trusted"`
-   * write targets `cell_instances` (`routers/cell-instances.ts`,
-   * `hub-protocol/rest/cell-instances.ts`), and `sync.ts:1181` floors an
-   * incoming row to `"generated"` deliberately. So a row cannot be trusted, and
-   * demoting it changes nothing. It becomes load-bearing the moment a
-   * human-approval path grants definition-level trust — do not delete it, and
-   * do not cite it as an existing mitigation.
+   * `defineCell`). Load-bearing since the install doors stamp `installed`
+   * (`trustLevel`): a re-push that re-points an installed
+   * cell's egress, by any door but an install, loses the installed trust.
+   * (`sync.ts` still floors an incoming row to `"generated"`.)
    *
    * Origins are NOT validated here: `buildFrameCsp` is the single parser of the
    * string before it reaches a CSP directive, and adding a second one is
@@ -394,8 +458,128 @@ export interface DefineCellInput {
    * `placeOn` (that act opens its own transaction).
    */
   tx?: DbOrTx;
-  /** Acting user — stamped on the realtime event; with `placeOn`, the view's writer. */
+  /**
+   * The reads this cell's frame DECLARES (`CellBridgeDeclaredReads`): a
+   * subset of `CELL_BRIDGE_READ_OPS`, checked here (a `CellDefinitionError`
+   * when it is not) and enforced by the server's frame read door. Same
+   * A row never stays undeclared (the read door refuses every read of a
+   * cell that declares nothing, finding e8258461): `null` restates it from
+   * the source (`readsNamedInSource`: the read ops the source names); omitted
+   * keeps the stored declaration whole and adds the ops the new source names
+   * that it lacks (`withReadsNamedInSource`), the source's ops on a new row.
+   */
+  reads?: CellBridgeDeclaredReads | null;
+  /**
+   * The writes it declares (`CellBridgeDeclaredWrites`), checked the same
+   * way. Omit-is-silence: undefined on an upsert of an existing row leaves
+   * the stored declaration untouched; `null` clears it.
+   */
+  writes?: CellBridgeDeclaredWrites | null;
+  /**
+   * `true`: `writes` may hold a LIVE op (`document.room`, the frame joins its
+   * anchor's live room: a direct edit, not a proposal). Only
+   * `installRendererBundle` sets it, for a bundle from source `synap`
+   * (`FRAME_ROOM_SOURCE`, design 03ceae14 §2); every other door refuses a
+   * live op. Never taken from a request body.
+   */
+  liveRoomAllowed?: true;
+  /**
+   * `true`: `reads` is a renderer bundle's declaration (the read ops its
+   * cells and kit call, `bundleDeclaredReads`), held to the read ceiling's
+   * size (`RENDERER_BUNDLE_DECLARED_READS_MAX`), not to the 50 of a
+   * hand-written one (`CELL_BRIDGE_DECLARED_MAX`; finding cc552a04). Only
+   * `installRendererBundle` sets it. Never taken from a request body.
+   */
+  bundleReads?: true;
+  /**
+   * `"installed"`: a PERSON approved installing this content (the install
+   * doors: `installMarketplaceCell` for Hub `POST /cells/install` and its
+   * `cell/install` approval, `installCellFromDefinition` for tRPC
+   * `cells.install`, `market.install`, `/packages/apply` and renderer
+   * bundles). Its frame then writes directly (`resolveViewTrust`, founder
+   * decision on backend#1290: trusted or installed write, generated
+   * proposes).
+   *
+   * Omitted (every other writer, an agent's approved define included): a new
+   * row is `generated`, and a write over an `installed` row DEMOTES it to
+   * `generated`, because the content is no longer the bytes a person
+   * installed. A `trusted` row keeps its level unless its egress changes
+   * (below). Never taken from a request body: only the install functions set it.
+   */
+  trustLevel?: "installed";
+  /**
+   * The `cell/define` proposal whose approval this write is, kept on the
+   * version it records (`widget_definition_versions.proposal_id`). Only the
+   * approve executor passes it. Never taken from a request body.
+   */
+  proposalId?: string;
+  /**
+   * The DRAFT version this write approves (`cell-version-lifecycle.ts`), kept
+   * on the live version it records (`widget_definition_versions.approved_from`).
+   * Only the draft approve path passes it. Never taken from a request body.
+   */
+  approvedFromVersion?: number;
+  /**
+   * Acting user — stamped on the realtime event and on the version this write
+   * keeps (`created_by`); with `placeOn`, the view's writer.
+   */
   userId: string;
+}
+
+/** A declaration as stored: undefined = silence, null = clear, else parsed. */
+function declaredOrRefuse<T>(
+  raw: T[] | null | undefined,
+  parse: (
+    raw: unknown
+  ) => { ok: true; value: T[] } | { ok: false; error: string }
+): T[] | null | undefined {
+  if (raw === undefined || raw === null) return raw;
+  const parsed = parse(raw);
+  if (!parsed.ok) throw new CellDefinitionError(parsed.error);
+  return parsed.value;
+}
+
+/**
+ * The reads a cell row holds once written: always a declaration, never NULL
+ * (the frame read door refuses every read of a cell that declares nothing,
+ * finding e8258461). Stated by the writer: checked against the ceiling.
+ * `null`: restated from the source. Omitted: the stored declaration kept
+ * whole plus the read ops the new source names that it lacks (the source's
+ * ops for a new row). What is derived is checked like a stated list (at most
+ * `CELL_BRIDGE_DECLARED_MAX` entries).
+ */
+async function readsAsWritten(
+  input: DefineCellInput,
+  typeKey: string,
+  workspaceId: string | null,
+  db: DbOrTx
+): Promise<CellBridgeDeclaredReads> {
+  const parseReads = (raw: unknown) =>
+    parseDeclaredReads(
+      raw,
+      input.bundleReads ? { max: RENDERER_BUNDLE_DECLARED_READS_MAX } : {}
+    );
+  const stated = declaredOrRefuse(input.reads, parseReads);
+  if (stated) return stated;
+  if (stated === null) return readsNamedInSource(input.rendererSource);
+  const [row] = await db
+    .select({ reads: widgetDefinitions.reads })
+    .from(widgetDefinitions)
+    .where(
+      and(
+        eq(widgetDefinitions.typeKey, typeKey),
+        workspaceId
+          ? eq(widgetDefinitions.workspaceId, workspaceId)
+          : isNull(widgetDefinitions.workspaceId)
+      )
+    )
+    .limit(1);
+  return (
+    declaredOrRefuse(
+      withReadsNamedInSource(row?.reads ?? null, input.rendererSource),
+      parseReads
+    ) ?? []
+  );
 }
 
 /** Normalize a declared string list: trimmed non-empty entries, deduped; `[]` → null. */
@@ -465,9 +649,16 @@ export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
         "defineCell: a cell written in the caller's transaction cannot also be placed"
       );
     }
-    return writeCell(input, input.tx, { deferEvent: true });
+    return writeCell(input, input.tx);
   }
-  if (!placeOn) return writeCell(input, await getDb());
+  if (!placeOn) {
+    // One act: the row and the version it keeps commit together. Emitted
+    // after the commit, as below.
+    const db = await getDb();
+    const cell = await db.transaction((tx) => writeCell(input, tx));
+    emitCellWritten(cell, input);
+    return cell;
+  }
 
   // Define AND place, one act: refused before any write when the view cannot
   // take the tile, and rolled back whole when the view write fails inside.
@@ -478,7 +669,7 @@ export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
   });
   const db = await getDb();
   const { cell, tile } = await db.transaction(async (tx) => {
-    const cell = await writeCell(input, tx, { deferEvent: true });
+    const cell = await writeCell(input, tx);
     const tile = await appendCellTile(tx, {
       viewId: placeOn.viewId,
       cellId: cell.id,
@@ -529,11 +720,10 @@ export function emitCellWritten(
   });
 }
 
-/** The cell write itself, on `db` (the pool, or the placing transaction). */
+/** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */
 async function writeCell(
   input: DefineCellInput,
-  db: DbOrTx,
-  opts: { deferEvent?: boolean } = {}
+  db: DbOrTx
 ): Promise<DefinedCell> {
   const depsError = validateDeps(input.deps);
   if (depsError) {
@@ -556,10 +746,21 @@ async function writeCell(
   );
   const workspaceId = input.workspaceId ?? null;
 
-  const typeKey = cellTypeKeyFor(input.name, input.typeKey);
+  const typeKey = await resolveCellTypeKey(input, workspaceId, db);
 
   const viewTypes = normalizeStringList(input.viewTypes);
   const externalHosts = normalizeStringList(input.externalHosts);
+  // Declared reads / writes: refused here when outside the ceiling, whichever
+  // door came in. Reads are always written (`readsAsWritten`); writes are
+  // omit-is-silence on update, like `viewTypes`.
+  const reads = await readsAsWritten(input, typeKey, workspaceId, db);
+  const writes = declaredOrRefuse(input.writes, (raw) =>
+    parseDeclaredWrites(raw, { liveOps: input.liveRoomAllowed === true })
+  );
+  const declaredUpdate = {
+    reads,
+    ...(writes === undefined ? {} : { writes }),
+  };
 
   // `contentKind` (the renderer SLOT) and `viewTypes` (view-renderer AFFINITY)
   // are DIFFERENT axes, but declaring an affinity IS declaring the cell renders
@@ -708,6 +909,7 @@ async function writeCell(
   let externalHostsUpdate:
     { externalHosts: string[] | null } | Record<string, never> = {};
   let trustDemotion: { trustLevel: "generated" } | Record<string, never> = {};
+  // (`trustUpdate` below folds this demotion with the install stamp.)
   if (externalHosts !== undefined) {
     externalHostsUpdate = { externalHosts };
     const [existing] = await db
@@ -733,6 +935,22 @@ async function writeCell(
       trustDemotion = { trustLevel: "generated" as const };
     }
   }
+
+  // TRUST of the row as written. An install a person approved stamps
+  // `installed` (it re-approves the egress too, so it wins over the demotion).
+  // Any other write demotes: a changed egress to `generated` (above), and an
+  // `installed` row to `generated` (its content is no longer what the person
+  // installed). A `trusted` or `generated` row otherwise keeps its level.
+  const trustUpdate =
+    input.trustLevel === "installed"
+      ? { trustLevel: "installed" as const }
+      : "trustLevel" in trustDemotion
+        ? trustDemotion
+        : {
+            trustLevel: drizzleSql<
+              "trusted" | "installed" | "generated"
+            >`CASE WHEN ${widgetDefinitions.trustLevel} = 'installed' THEN 'generated' ELSE ${widgetDefinitions.trustLevel} END`,
+          };
 
   // ONE instant for the insert's timestamps, set here rather than left to the
   // column default: `now()` has microsecond precision, the `Date` the write
@@ -760,7 +978,10 @@ async function writeCell(
     defaultSize: input.defaultSize ?? { w: 6, h: 4 },
     ...(input.minSize === undefined ? {} : { minSize: input.minSize }),
     isActive: true,
-    trustLevel: "generated" as const,
+    status: "active" as const,
+    trustLevel: input.trustLevel ?? ("generated" as const),
+    reads,
+    writes: writes ?? null,
     viewRendererViewTypes: viewTypes ?? null,
     // INSERT branch: omitted ⇒ NULL ⇒ the frame reaches no external origin.
     externalHosts: externalHosts ?? null,
@@ -830,12 +1051,14 @@ async function writeCell(
           rendererSource: input.rendererSource,
           deps: (input.deps ?? {}) as Record<string, string>,
           isActive: true,
+          status: "active",
           ...presentationUpdate,
           ...viewTypesUpdate,
           ...contentKindUpdate,
           ...versionUpdate,
           ...externalHostsUpdate,
-          ...trustDemotion,
+          ...trustUpdate,
+          ...declaredUpdate,
           // The content changes in this statement: the old fingerprint no
           // longer describes it. Stamped again right after.
           contentSha256: null,
@@ -869,12 +1092,14 @@ async function writeCell(
         rendererSource: input.rendererSource,
         deps: (input.deps ?? {}) as Record<string, string>,
         isActive: true,
+        status: "active",
         ...presentationUpdate,
         ...viewTypesUpdate,
         ...contentKindUpdate,
         ...versionUpdate,
         ...externalHostsUpdate,
-        ...trustDemotion,
+        ...trustUpdate,
+        ...declaredUpdate,
         // Same as the space branch: cleared here, stamped right after.
         contentSha256: null,
         updatedAt: new Date(),
@@ -933,7 +1158,13 @@ async function writeCell(
     if (stamped.length > 0) contentSha256 = fingerprint;
   }
 
-  if (!opts.deferEvent) emitCellWritten({ typeKey, changeType }, input);
+  // Keep the definition as written as the cell's next version (or nothing new
+  // when it is the live one), in this write's transaction.
+  await recordCellVersion(db, id, {
+    createdBy: input.userId,
+    proposalId: input.proposalId,
+    approvedFrom: input.approvedFromVersion,
+  });
 
   return { id, typeKey, changeType, advice, contentSha256 };
 }

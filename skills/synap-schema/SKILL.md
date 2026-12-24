@@ -33,7 +33,7 @@ You extend a user's Synap pod schema: new entity profiles, new properties on exi
 
 ## Apps are views of pod state
 
-Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from the declared lifecycle of the kind and from the playbook bound to the entity, and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it. Load `rules/apps-are-views-of-pod-state` (founder, 6 Nov 2026).
+Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from the declared lifecycle of the kind and from the playbook bound to the entity, and moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it.
 
 ## Before you touch anything
 
@@ -118,7 +118,7 @@ GET /api/hub/profiles?workspaceId={workspaceId}
 Read the response:
 
 - `entityScope: "pod"` — visible across all workspaces
-- `entityScope: "workspace"` — scoped to this workspace only (custom types, CRM profiles, template-seeded types)
+- `entityScope: "workspace"` — scoped to this workspace only (process kinds such as CRM deals; a custom kind defaults to pod)
 - `parentSlug` — inheritance chain (e.g. `contact` extends `person`)
 
 ### Commonly seeded profiles (verify before using)
@@ -180,7 +180,7 @@ A **role (facet) is a hat on any entity kind**, not only person/company. `applic
 | 4   | A true **subtype** with its own fields and life                                              | Child kind: `define_kind` with `parentProfileSlug` of the closest parent                                                                                      | A disconnected top-level kind                                            |
 | 5   | A **relationship-with-a-life** (buyer × seller × price × stage, independent of either party) | Own kind (the **deal precedent**). New slug if CRM `deal` is a _sales pipeline_ and this is not that. Overlay if it **is** the same kind in another workspace | Twin slug `deal`; JSON arrays of prices on the thing; Finding-per-scrape |
 | 6   | A **stage** inside a domain                                                                  | Status field + view                                                                                                                                           | A workspace per stage                                                    |
-| 7   | A **domain** (owns kinds + own team + automations + stable)                                  | Four-test → `agent-os` / template                                                                                                                             | A workspace for a project, a hat, or a shopping list                     |
+| 7   | A **main thing** with its own states and no home yet                                         | The space test → `agent-os` / template                                                                                                                        | A workspace for a project, a hat, or a shopping list                     |
 | 8   | None of the above                                                                            | `define_kind` (pod-wide default)                                                                                                                              | Silent invent                                                            |
 
 Same **kind** across workspaces: **one profile**, overlays for extra fields, optional `entityScope: pod` (pod-admin) so instances are not trapped. Never a second profile with the same name.
@@ -246,7 +246,16 @@ For linking properties, always use `entity_id` with `targetProfileSlug` in const
 }
 ```
 
-This enables auto-sync (see `../synap/linking.md`) — the property becomes a typed link that shows up in graph traversals automatically.
+This stores the id and enables the link UX, but it creates NO edge by itself: the edge exists only when the property is mapped to a relation def. In a space `definition` or a template, declare it with `relation: <relation-def slug>` beside `targetProfileSlug` (`system/synap/workspace-design`, "declares the relation it creates"). On a field added with `synap_define_kind`, create the edge with `synap_link_entities`.
+
+### When a kind's records happen (temporal role)
+
+A `date` field counts in the time window (`synap_get_entities` with `window`) only once the kind says it is when its records happen: its **temporal role**. `at` = one moment (a call, a publish date), `start` / `end` = a span, `due` = a deadline. A history date (when a decision was made, when something was recorded) gets none.
+
+- **Declare it** on an EXISTING date field: re-call `synap_define_kind` with the kind's slug and just that field (`slug`, `valueType: "date"`, `temporalRole`), or `PATCH /api/hub/property-defs/:id` with `temporalRole: { profileId, role }`. `null` clears it. Governed: an agent gets a proposal. A NEW field gets its role once it exists (the reply says `deferred`).
+- **One field per role per kind**; a child kind never adds a second one through inheritance. Refused for a field the kind does not link or a field that is not a `date`.
+- On approval every record of the kind is re-indexed at once, so the window sees them as soon as the call returns.
+- An all-day date (no time) is read in the reader's own time zone.
 
 ---
 
@@ -373,12 +382,12 @@ app-bases main publishes them).
 
 Search for this chapter by the field you are holding, not by the word "intent":
 
-| Field             | Lives on                                                           | Means                                                                           |
-| ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `intent`          | a **skill** in a capability definition; a `ToolVerb` catalog entry | what ONE verb does                                                              |
-| `provides`        | a **capability template**                                          | every intent the whole PACK serves — must equal the `intent` its skills declare |
-| `taskIntents`     | a **workspace template**                                           | what the SPACE needs the pod to be able to do                                   |
-| `tools`         | a **playbook**                                                     | what a RUN may use, "only these" (intents, run tools, capabilities; `requiredIntents` is folded into it)|
+| Field         | Lives on                                                           | Means                                                                                                    |
+| ------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `intent`      | a **skill** in a capability definition; a `ToolVerb` catalog entry | what ONE verb does                                                                                       |
+| `provides`    | a **capability template**                                          | every intent the whole PACK serves — must equal the `intent` its skills declare                          |
+| `taskIntents` | a **workspace template**                                           | what the SPACE needs the pod to be able to do                                                            |
+| `tools`       | a **playbook**                                                     | what a RUN may use, "only these" (intents, run tools, capabilities; `requiredIntents` is folded into it) |
 
 All four are validated against this ONE vocabulary, so a workspace and a playbook
 cannot be spelled from two different lists.
@@ -409,9 +418,13 @@ a package that consumes nothing would go stale in the one direction that is invi
    Post-seed rows today: `publish_post` (0284, write), `delegate_agent_task`
    (0314, act — every verb of an external-agent binding, `tools.config.agentBinding`:
    start / send / status / cancel), `read_webpage` (0329, read), `search_web`
-   (0360, read) and `edit_video` (0370, act — sends the person's video to an
+   (0360, read), `edit_video` (0370, act — sends the person's video to an
    outside service; its one input, `{ video }`, is seeded on `input_schema` in
-   the same file).
+   the same file), `transcribe_media` and `download_media` (0413, act — media
+   work on the person's computer; no app input yet), `provision_compute` and
+   `release_compute` (0429, act — a cloud machine started for a required time
+   to live and spend maximum, and stopped or destroyed; the contract is
+   `services/compute/compute-contract.ts`).
 3. **Add it to mirror 2** — the same two lists in the control plane's
    `capability-intent-vocabulary.ts`.
 4. **Update the arity floors** — `SEED_SLUG_ARITY` / `EXTRA_SLUG_ARITY` in
@@ -473,7 +486,7 @@ from the migration SQL, so it is a red build — never a divergence nobody notic
 
 1. **Creating a profile that already exists (e.g., `meeting` when `event` fits).** Always inventory first.
 2. **Declaring properties inline on the profile object.** Properties are separate rows; use `POST /property-defs`.
-3. **Using `string` for what should be `entity_id`.** If the field refers to another entity (host of a podcast), use `entity_id` + `targetProfileSlug` — enables auto-sync and link UX.
+3. **Using `string` for what should be `entity_id`.** If the field refers to another entity (host of a podcast), use `entity_id` + `targetProfileSlug`, and in a space `definition` or template add `relation: <slug>` so the link is created (without it no edge exists).
 4. **Using `array` of strings for tags.** Tags are a built-in concept; reuse the `tags` property on `note`/`project` instead of creating a parallel field.
 5. **Wrong `entityScope`.** Defaults to **`pod`**. Only set `entityScope: "workspace"` for process kinds (deals, pipelines). Do not pin people/knowledge to a workspace "to be safe."
 6. **Creating an overlay when a base property is wanted.** Overlays only appear in one workspace. If the user wants the field everywhere, don't set `overlay: true`.

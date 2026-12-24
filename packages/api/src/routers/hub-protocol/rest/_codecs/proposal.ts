@@ -6,12 +6,17 @@
  * effect via the event chain.
  */
 
+import { materializedIdsOf } from "../../../../services/proposals/stamp-materialized.js";
 import { z } from "@hono/zod-openapi";
 import {
   PROPOSAL_CLASSES,
   capabilityRunVerbId,
   proposalClassFields,
 } from "../../../../services/proposals/proposal-class.js";
+import {
+  REVIEW_PACKAGES,
+  reviewPackageOfRow,
+} from "../../../../services/proposals/review-package-of-row.js";
 import { projectProposalRowForViewer } from "../../../proposals/failure-projection.js";
 import { proposalFateFields } from "../../../../services/proposals/proposal-fate.js";
 import { PROPOSAL_WAIT_REASONS } from "@synap-core/types/proposals/fate";
@@ -102,14 +107,17 @@ const proposalClassShape = {
     .nullable()
     .describe(
       "Hours this proposal stays answerable once its context is gone. " +
-        "`null` for every class that never expires; only `ephemeral` has one."
+        "`null` for every class with no class lifetime; only `ephemeral` has one. " +
+        "A pending `objectWork` request still ends unanswered 14 days after its last touch (its `fate.endsAt`)."
     ),
 } as const;
 
 /**
  * FATE on silence + who WAITS on it — the context card's
- * "If you ignore it" and "Waiting on it" lines. `fate` is DERIVED here, on
- * every pending row (`proposalFateFields`); `waits` needs two reads, so it is
+ * "If you ignore it" and "Waiting on it" lines. `fate` is stamped on every
+ * pending row by the list door, which reads what its end clock needs beyond
+ * the row (what waits on it, the newest Later), and derived here when no door
+ * stamped it (`proposalFateFields`); `waits` needs two reads, so it is
  * FORWARDED from the list door that resolves it (`resolveProposalWaits`), the
  * way `setup` is. Both optional: absent `fate` = not pending; absent `waits` =
  * this door did not resolve it, never "nothing waits".
@@ -122,8 +130,15 @@ export const ProposalFateSchema = z
       orSessionEnd: z.boolean(),
     }),
     z.object({ kind: z.literal("dies_with_session") }),
-    z.object({ kind: z.literal("until_decided") }),
-    z.object({ kind: z.literal("review_later"), since: z.string() }),
+    z.object({
+      kind: z.literal("until_decided"),
+      endsAt: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("review_later"),
+      since: z.string(),
+      endsAt: z.string().optional(),
+    }),
   ])
   .openapi("ProposalFate");
 
@@ -288,8 +303,24 @@ export function withProposalClass<T extends Record<string, unknown>>(
   };
 }
 
-/** `fate` off a raw row — pending only, and only when the row says when it was born. */
+/** The `waits` a list door forwarded (`proposalWaitsFields`); null = not resolved. */
+function forwardedWaits(waits: unknown): boolean | null {
+  const value = (waits as { waits?: unknown } | null | undefined)?.waits;
+  return typeof value === "boolean" ? value : null;
+}
+
+/**
+ * `fate` off a row — pending only, and only when the row says when it was
+ * born. FORWARDED when the list door that fed this row stamped it: that door
+ * read what the end clock needs beyond the row (what waits on it, and the
+ * newest Later through `newestSetAsideUntil`). Otherwise derived here from
+ * the row and the `waits` the door forwarded, so a request something waits
+ * on never gets an end date.
+ */
 function fateOf(row: Record<string, unknown>) {
+  if (row.status !== "pending") return {};
+  const stamped = ProposalFateSchema.safeParse(row.fate);
+  if (stamped.success) return { fate: stamped.data };
   const createdAt = row.createdAt;
   if (!(createdAt instanceof Date) && typeof createdAt !== "string") return {};
   return proposalFateFields({
@@ -298,7 +329,9 @@ function fateOf(row: Record<string, unknown>) {
     data: row.data,
     createdAt,
     sessionId: (row.sessionId ?? null) as string | null,
-    status: (row.status ?? null) as string | null,
+    status: "pending",
+    revisionHistory: row.revisionHistory,
+    waits: forwardedWaits(row.waits),
   });
 }
 
@@ -403,6 +436,13 @@ export const ProposalBasicSchema = z
           "Omitted entirely when the proposal carries none — never generated."
       ),
     ...proposalClassShape,
+    package: z
+      .enum(REVIEW_PACKAGES)
+      .optional()
+      .describe(
+        "Review package this row files under: the one derivation the " +
+          "`package` list filter reads (`reviewPackageOfRow`)."
+      ),
     // On the BASIC row too, and for the same reason `class` is: "this one needs
     // an API key before it can be approved" is a TRIAGE fact. A caller that can
     // only learn it after fetching the full payload cannot triage a queue — and
@@ -423,51 +463,12 @@ export type ProposalBasic = z.infer<typeof ProposalBasicSchema>;
  * (`data.summary`, else `data.quality.summary`). Absent ⇒ the field is omitted; we
  * never emit an empty string and never fabricate a sentence.
  */
-/** Upper bound on `materializedIds` entries on a BASIC row — a list stays bounded. */
-export const PROPOSAL_MATERIALIZED_IDS_MAX = 200;
-
-const BY_OP_ID_KEYS = [
-  "entityId",
-  "sessionId",
-  "projectId",
-  "documentId",
-  "relationId",
-  "linkId",
-  "skillId",
-  "automationId",
-  "ruleId",
-] as const;
-
-/**
- * ref → the REAL id each op of an applied composite produced, lifted from the
- * record the materializer stamps (`data.materialized.byOp`). This is how an
- * agent that filed a plan by REF reads the ids once it applies: before
- * approval there is no record, so the key is absent — never a guessed id.
- * Bounded by {@link PROPOSAL_MATERIALIZED_IDS_MAX}.
- */
-export function materializedIdsOf(
-  data: Record<string, unknown>
-): ProposalBasic["materializedIds"] | undefined {
-  const byOp = (data.materialized as { byOp?: unknown } | undefined)?.byOp;
-  if (!byOp || typeof byOp !== "object") return undefined;
-  const out: NonNullable<ProposalBasic["materializedIds"]> = {};
-  let count = 0;
-  for (const [ref, entry] of Object.entries(byOp as Record<string, unknown>)) {
-    if (count >= PROPOSAL_MATERIALIZED_IDS_MAX) break;
-    if (!entry || typeof entry !== "object") continue;
-    const e = entry as Record<string, unknown>;
-    const idKey = BY_OP_ID_KEYS.find((k) => typeof e[k] === "string");
-    if (!idKey || typeof e.op !== "string") continue;
-    out[ref] = {
-      op: e.op,
-      id: e[idKey] as string,
-      ...(e.linked === true || e.preExisting === true ? { linked: true } : {}),
-      ...(typeof e.revertedAt === "string" ? { revertedAt: e.revertedAt } : {}),
-    };
-    count++;
-  }
-  return count > 0 ? out : undefined;
-}
+// The ref → id map of an applied composite: ONE derivation, shared with the
+// capture receipt (`services/proposals/stamp-materialized.ts`).
+export {
+  materializedIdsOf,
+  PROPOSAL_MATERIALIZED_IDS_MAX,
+} from "../../../../services/proposals/stamp-materialized.js";
 
 /**
  * What a revise door answers after the revision committed: the proposal's
@@ -553,6 +554,13 @@ export function toProposalBasic(row: Record<string, unknown>): ProposalBasic {
       row.targetType as string,
       capabilityRunVerbId(row.data)
     ),
+    // The SAME derivation the `package` filter and `proposals.list` read.
+    package: reviewPackageOfRow({
+      proposalType: row.proposalType as string,
+      targetType: row.targetType as string,
+      data: row.data,
+      agentUserId: (row.agentUserId ?? null) as string | null,
+    }),
     // FORWARDED, not derived. `setup` needs the template cache, the vault and
     // Nango — this projection is pure and cannot reach any of them. Its
     // PRODUCER is `resolveProposalSetups`, stamped by the list procedure that

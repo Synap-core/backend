@@ -30,12 +30,12 @@ import {
   inArray,
   focusSessions,
   playbookRuns,
-  OPEN_SESSION_STATUSES,
 } from "@synap/database";
 import { AWAITED_GATE_PROPOSAL_TYPES } from "@synap/playbooks";
 import type { ProposalWaits } from "@synap-core/types/proposals/fate";
 import { needsYouContextFromProposal } from "@synap-core/types/needs-you";
 import { projectSessionOutcomes } from "@synap-core/types/units";
+import { UNDERWAY_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import {
   sessionReadableWhere,
   type SessionReader,
@@ -52,9 +52,15 @@ export interface ProposalWaitsRow {
 
 const NOTHING_WAITS: ProposalWaits = { waits: false };
 
+/**
+ * `reader`: the viewer whose session read rule applies, or `"pod"` for the
+ * pod's own sweep (the unanswered-request expiry), which judges every
+ * session: a request a job waits on is never ended unanswered, whoever reads.
+ */
 export async function resolveProposalWaits(
   rows: readonly ProposalWaitsRow[],
-  reader: SessionReader
+  reader: SessionReader | "pod",
+  executor: typeof db = db
 ): Promise<Map<string, ProposalWaits>> {
   const pending = rows.filter((r) => r.status === "pending");
   const sessionIds = [
@@ -66,7 +72,7 @@ export async function resolveProposalWaits(
   ];
   const [sessions, parked] = await Promise.all([
     sessionIds.length > 0
-      ? db
+      ? executor
           .select({
             id: focusSessions.id,
             status: focusSessions.status,
@@ -76,12 +82,12 @@ export async function resolveProposalWaits(
           .where(
             and(
               inArray(focusSessions.id, sessionIds),
-              sessionReadableWhere(reader)
+              reader === "pod" ? undefined : sessionReadableWhere(reader)
             )
           )
       : Promise.resolve([]),
     sessionIds.length > 0
-      ? db
+      ? executor
           .select({ sessionId: playbookRuns.sessionId })
           .from(playbookRuns)
           .where(
@@ -95,7 +101,7 @@ export async function resolveProposalWaits(
   const openOutcomes = new Map(
     sessions
       .filter((s) =>
-        (OPEN_SESSION_STATUSES as readonly string[]).includes(s.status)
+        (UNDERWAY_SESSION_STATUSES as readonly string[]).includes(s.status)
       )
       .map((s) => [
         s.id,

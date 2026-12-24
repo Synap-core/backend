@@ -28,8 +28,14 @@
  *     a thing (subject, worker target) beside one on another thing; a goal
  *     with a staged method; a live runner on an agent's session.
  *
- * Stubbed: nothing on the read path except one switch that makes
- * `attachSessionEdges` throw, to prove a failed edge read is `unavailable`.
+ *   - PATH: a pathway (B4) — a root whose steps wait on decisions (one open
+ *     and asked, one answered, one the reader cannot see), on a goal, and
+ *     serve a goal; a step closed 60 days ago; a goal waiting on a goal; a
+ *     step about a thing.
+ *
+ * Stubbed: nothing on the read path except two switches that make
+ * `attachSessionEdges` / `readGraphThings` throw, to prove a failed read is
+ * `unavailable`.
  * `@synap/database`'s own client module is routed onto the same PGlite, so
  * the lineage read inside that package runs for real too.
  */
@@ -45,14 +51,32 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     prReaders: [] as { lens?: unknown }[],
+    /** Every PR-state read asked, with when it started and settled. */
+    prReads: [] as { by: string; start: number; end: number }[],
+    /** Every statement drizzle sends to the PGlite client. */
+    seen: [] as string[],
+    tick: 0,
     failEdges: false,
+    failThings: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
         const { drizzle } = await import("drizzle-orm/pglite");
+        // The schema too: the goal reads behind `serves` (`readServes`) go
+        // through the access layer's relational `findMany`.
+        const schema = await import("@synap/database/schema");
         const client = new PGlite();
+        const query = client.query.bind(client);
+        (client as unknown as { query: unknown }).query = (
+          sql: string,
+          params?: unknown[],
+          opts?: unknown
+        ) => {
+          state.seen.push(sql);
+          return query(sql, params, opts as never);
+        };
         state.client = client as unknown as typeof state.client;
-        state.db = drizzle(client);
+        state.db = drizzle(client, { schema });
       }
       return state.db;
     },
@@ -91,7 +115,25 @@ vi.mock("../dev-loop/pr-state.js", async (importOriginal) => {
       ...args: Parameters<typeof actual.readPullRequestStates>
     ) => {
       h.prReaders.push(args[1] as { lens?: unknown });
-      return actual.readPullRequestStates(...args);
+      // Who asks, from the synchronous call chain: the PR nodes
+      // (`readGraphPullRequests`) or the next move (`attachPathSections`).
+      const stack = new Error().stack ?? "";
+      // The open-PR and holder reads (`readOpenWorkUnits`) are told apart
+      // first: an async stack trace may also name their awaiting callers.
+      const by = /readOpenWorkUnits/.test(stack)
+        ? "open-units"
+        : /readGraphPullRequests/.test(stack)
+          ? "nodes"
+          : /withPullRequestStatesFor[\s\S]*attachPathSections/.test(stack)
+            ? "move"
+            : "other";
+      const read = { by, start: h.tick++, end: -1 };
+      h.prReads.push(read);
+      try {
+        return await actual.readPullRequestStates(...args);
+      } finally {
+        read.end = h.tick++;
+      }
     },
   };
 });
@@ -110,10 +152,28 @@ vi.mock("./session-blocked-by.js", async (importOriginal) => {
   };
 });
 
+vi.mock("./work-graph-nodes.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./work-graph-nodes.js")>();
+  return {
+    ...actual,
+    readGraphThings: async (
+      ...args: Parameters<typeof actual.readGraphThings>
+    ) => {
+      if (h.failThings) throw new Error("entities read failed (test)");
+      return actual.readGraphThings(...args);
+    },
+  };
+});
+
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { buildWorkGraph, WORK_GRAPH_CEILING } from "./work-graph.js";
+import {
+  buildWorkGraph,
+  toWorkGraphAppNode,
+  toWorkGraphHubNode,
+  WORK_GRAPH_CEILING,
+} from "./work-graph.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -125,7 +185,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
@@ -626,6 +691,31 @@ describe("buildWorkGraph — PR facts under a workspace-bound key", () => {
   });
 });
 
+describe("buildWorkGraph — its reads run together (finding cf5143ee)", () => {
+  it("the next move's PR read runs WHILE the PR nodes' read does, and joins it", async () => {
+    h.prReads.length = 0;
+    h.seen.length = 0;
+    const g = await graph(WAVE);
+    // Non-vacuity: the wave records a PR, so both sections ask for it, and
+    // the call chain names each asker.
+    expect(g.pullRequests).toHaveLength(1);
+    const nodes = h.prReads.filter((r) => r.by === "nodes");
+    const move = h.prReads.filter((r) => r.by === "move");
+    expect(nodes).toHaveLength(1);
+    expect(move).toHaveLength(1);
+    // They run together: each started before the other settled. Awaited in
+    // turn (before cf5143ee), the next move's read settled first.
+    expect(move[0]!.start).toBeLessThan(nodes[0]!.end);
+    expect(nodes[0]!.start).toBeLessThan(move[0]!.end);
+    // And they share ONE query of the PR facts: fewer queries than asks.
+    const factQueries = h.seen.filter(
+      (q) => /from "events"/.test(q) && /\|\| '#' \|\|/.test(q)
+    );
+    expect(factQueries.length).toBeGreaterThan(0);
+    expect(factQueries.length).toBeLessThan(h.prReads.length);
+  });
+});
+
 describe("buildWorkGraph — a failed sub-read", () => {
   it("reads `unavailable`, draws no edge of that kind, and keeps the nodes", async () => {
     h.failEdges = true;
@@ -712,6 +802,8 @@ describe("buildWorkGraph — PRs, holds and goals", () => {
         playbookId: null,
         currentStage: null,
         stages: [],
+        // It serves no goal: a root.
+        parentGoalId: null,
       },
     ]);
     expect(mine.sections.goals).toEqual({ status: "ok" });
@@ -794,6 +886,7 @@ describe("buildWorkGraph — a goal carries its method", () => {
           position: "not_started",
         },
       ],
+      parentGoalId: null,
     });
     // A method with no pinned stages: the method, no stages.
     expect(g.goals.find((x) => x.id === OTHER_TRACK)).toMatchObject({
@@ -830,5 +923,600 @@ describe("buildWorkGraph — where the holder runs", () => {
       status: "ok",
       holder: { kind: "nobody", runner: null },
     });
+  });
+});
+
+// ── PATH: a pathway (B4) ────────────────────────────────────────────────────
+const PATH = "user-path";
+const PATH_PROJECT = randomUUID();
+const G = {
+  filed: randomUUID(), // stepA is filed in it; it waits on `blocker`
+  blocker: randomUUID(), // stepA and `filed` wait on it
+  served: randomUUID(), // stepA serves it (criterion `seed-closed`)
+};
+const R = {
+  root: randomUUID(), // the pathway's root; asks the open decision
+  old: randomUUID(), // a step closed 60 days ago
+  stepA: randomUUID(), // waits on D.open, D.hidden and G.blocker; serves G.served
+  stepB: randomUUID(), // waits on D.done; about THING_PATH
+};
+const D = {
+  open: randomUUID(), // proposed, asked in R.root
+  done: randomUUID(), // accepted, "Yes go" chosen
+  hidden: randomUUID(), // OTHER's: the reader cannot see it
+};
+const THING_PATH = randomUUID();
+
+const linkAny = (
+  fromType: string,
+  from: string,
+  toType: string,
+  to: string,
+  linkType: string,
+  metadata: Record<string, unknown> = {}
+) =>
+  q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7::jsonb, now())`,
+    [
+      randomUUID(),
+      fromType,
+      from,
+      toType,
+      to,
+      linkType,
+      JSON.stringify(metadata),
+    ]
+  );
+
+const entity = (
+  id: string,
+  user: string,
+  type: string,
+  title: string,
+  status: string,
+  category: string,
+  properties: Record<string, unknown>
+) =>
+  q(
+    `insert into entities (id, user_id, type, title, status, status_category, properties, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6, $7::jsonb, now(), now())`,
+    [id, user, type, title, status, category, JSON.stringify(properties)]
+  );
+
+describe("buildWorkGraph — a pathway (B4)", () => {
+  beforeAll(async () => {
+    await q(`insert into projects (id, name, user_id) values ($1, 'p', $2)`, [
+      PATH_PROJECT,
+      PATH,
+    ]);
+    for (const [id, name] of [
+      [G.filed, "Close the seed"],
+      [G.blocker, "Build the deck"],
+      [G.served, "Fund Synap"],
+    ] as const) {
+      await q(
+        `insert into project_tracks (id, project_id, user_id, name, status) values ($1, $2, $3, $4, 'active')`,
+        [id, PATH_PROJECT, PATH, name]
+      );
+    }
+    await session(R.root, PATH, "active", {
+      hoursAgo: 24 * 90,
+      outputs: [
+        {
+          key: "seed-or-not",
+          kind: "decision",
+          label: "Seed or not",
+          owner: "human",
+          blockedReason: "decision",
+          status: "pending",
+          decisionId: D.open,
+        },
+      ],
+    });
+    await session(R.old, PATH, "closed", {
+      hoursAgo: 24 * 61,
+      closedHoursAgo: 24 * 60,
+    });
+    await session(R.stepA, PATH, "active", { hoursAgo: 1, trackId: G.filed });
+    await session(R.stepB, PATH, "active", { hoursAgo: 1 });
+    await q(`update focus_sessions set subject_entity_id = $1 where id = $2`, [
+      THING_PATH,
+      R.stepB,
+    ]);
+    for (const step of [R.old, R.stepA, R.stepB])
+      await link(step, R.root, "spawned_from");
+
+    await entity(
+      D.open,
+      PATH,
+      "decision",
+      "Raise a seed?",
+      "proposed",
+      "open",
+      {
+        decisionStatus: "proposed",
+        decisionOptions: [
+          { label: "Raise a seed" },
+          { label: "Bootstrap", recommended: true },
+        ],
+        sourceSessionId: R.root,
+      }
+    );
+    await entity(D.done, PATH, "decision", "Go?", "accepted", "done", {
+      decisionStatus: "accepted",
+      decisionOptions: [{ label: "Yes go" }, { label: "Not now" }],
+      recommendedOption: "Yes go",
+      chosenOption: "Yes go",
+    });
+    await entity(D.hidden, OTHER, "decision", "Theirs", "proposed", "open", {
+      decisionStatus: "proposed",
+    });
+    await entity(THING_PATH, PATH, "task", "Term sheet", "todo", "open", {});
+
+    await linkAny("session", R.stepA, "entity", D.open, "blocked_by");
+    await linkAny("session", R.stepA, "entity", D.hidden, "blocked_by");
+    await linkAny("session", R.stepA, "track", G.blocker, "blocked_by");
+    await linkAny("session", R.stepA, "track", G.served, "serves", {
+      criterionKey: "seed-closed",
+    });
+    await linkAny("session", R.stepB, "entity", D.done, "blocked_by");
+    await linkAny("track", G.filed, "track", G.blocker, "blocked_by");
+  });
+
+  it("keeps every step of a wave whatever its age, and says the window is lifted", async () => {
+    const wave = await graph(PATH, { focus: { rootSessionId: R.root } });
+    expect(
+      wave.nodes
+        .filter((n) => n.inWindow)
+        .map((n) => n.id)
+        .sort()
+    ).toEqual([R.root, R.old, R.stepA, R.stepB].sort());
+    expect(wave.window.allSettled).toBe(true);
+    expect(wave.window.truncated).toBe(false);
+    // Without a focus the settle window still holds: the old step is out.
+    const fleet = await graph(PATH);
+    expect(fleet.nodes.map((n) => n.id)).not.toContain(R.old);
+    expect(fleet.window.allSettled).toBe(false);
+  });
+
+  it("draws a step's waits on a decision and a goal, a goal's wait on a goal, and what a step serves", async () => {
+    const g = await graph(PATH, { focus: { rootSessionId: R.root } });
+    expect(g.edges).toEqual(
+      expect.arrayContaining([
+        { kind: "blocked_by", from: R.stepA, to: D.open, toKind: "entity" },
+        { kind: "blocked_by", from: R.stepA, to: G.blocker, toKind: "track" },
+        { kind: "blocked_by", from: R.stepB, to: D.done, toKind: "entity" },
+        {
+          kind: "blocked_by",
+          from: G.filed,
+          fromKind: "track",
+          to: G.blocker,
+          toKind: "track",
+        },
+        {
+          kind: "serves",
+          from: R.stepA,
+          to: G.served,
+          toKind: "track",
+          criterionKey: "seed-closed",
+        },
+        // Session to session edges are unchanged: no kind named.
+        { kind: "spawned_from", from: R.stepA, to: R.root },
+      ])
+    );
+    // A decision the reader cannot see: no node, no edge, never its title.
+    expect(g.edges.some((e) => e.to === D.hidden)).toBe(false);
+    expect(g.decisions.map((d) => d.id)).not.toContain(D.hidden);
+    // Every edge end is a node the read holds.
+    const held = new Set([
+      ...g.nodes.map((n) => `session:${n.id}`),
+      ...g.goals.map((x) => `track:${x.id}`),
+      ...g.decisions.map((x) => `entity:${x.id}`),
+      ...g.entities.map((x) => `entity:${x.id}`),
+    ]);
+    for (const e of g.edges) {
+      expect(held.has(`${e.fromKind ?? "session"}:${e.from}`)).toBe(true);
+      expect(held.has(`${e.toKind ?? "session"}:${e.to}`)).toBe(true);
+    }
+    // The goals at the far end of a goal edge come back, one hop.
+    expect(g.goals.map((x) => x.id).sort()).toEqual(
+      [G.filed, G.blocker, G.served].sort()
+    );
+    for (const k of ["crossKind", "serves", "decisions", "entities"] as const)
+      expect(g.sections[k]).toEqual({ status: "ok" });
+  });
+
+  it("carries each decision's options, marks and the person's answer", async () => {
+    const g = await graph(PATH, { focus: { rootSessionId: R.root } });
+    const open = g.decisions.find((d) => d.id === D.open);
+    expect(open).toEqual({
+      id: D.open,
+      title: "Raise a seed?",
+      status: "proposed",
+      category: "open",
+      options: [
+        {
+          key: "Raise a seed",
+          label: "Raise a seed",
+          description: null,
+          recommended: false,
+          chosen: false,
+        },
+        {
+          key: "Bootstrap",
+          label: "Bootstrap",
+          description: null,
+          recommended: true,
+          chosen: false,
+        },
+      ],
+      recommendedOption: "Bootstrap",
+      chosenOption: null,
+      answer: "asked",
+      askSessionId: R.root,
+      sourceSessionId: R.root,
+    });
+    expect(g.decisions.find((d) => d.id === D.done)).toMatchObject({
+      status: "accepted",
+      category: "done",
+      chosenOption: "Yes go",
+      answer: "answered",
+      askSessionId: null,
+    });
+    // A step's subject is a node too.
+    expect(g.entities).toEqual([
+      {
+        id: THING_PATH,
+        title: "Term sheet",
+        kind: "task",
+        status: "todo",
+        category: "open",
+      },
+    ]);
+  });
+
+  it("round 2: a decision's answerBy says when it falls due — the END of its owner's day in their zone", async () => {
+    await q(
+      `insert into users (id, email, user_type, timezone) values ($1, $2, 'human', 'Europe/Paris')`,
+      [PATH, `${PATH}@test`]
+    );
+    await q(
+      `update entities set properties = properties || '{"answerBy":"2026-12-17"}'::jsonb where id = $1`,
+      [D.open]
+    );
+    try {
+      const g = await graph(PATH, { focus: { rootSessionId: R.root } });
+      expect(g.decisions.find((d) => d.id === D.open)).toMatchObject({
+        answerBy: "2026-12-17",
+        // The 17th ends at 24:00 in Paris (CET): 23:00 UTC, not the 18th's
+        // UTC midnight and never the 17th's start.
+        dueAt: "2026-12-17T23:00:00.000Z",
+      });
+      // No answerBy: neither field.
+      const done = g.decisions.find((d) => d.id === D.done)!;
+      expect(done).not.toHaveProperty("answerBy");
+      expect(done).not.toHaveProperty("dueAt");
+    } finally {
+      await q(
+        `update entities set properties = properties - 'answerBy' where id = $1`,
+        [D.open]
+      );
+      await q(`delete from users where id = $1`, [PATH]);
+    }
+  });
+
+  it("a failed decision read is `unavailable`, never an empty pathway", async () => {
+    h.failThings = true;
+    try {
+      const g = await graph(PATH, { focus: { rootSessionId: R.root } });
+      const unavailable = { status: "unavailable", reason: expect.any(String) };
+      expect(g.sections.decisions).toEqual(unavailable);
+      expect(g.sections.entities).toEqual(unavailable);
+      expect(g.decisions).toEqual([]);
+      // No line to a decision it could not read; the rest still draws.
+      expect(g.edges.some((e) => e.toKind === "entity")).toBe(false);
+      expect(g.edges).toContainEqual(
+        expect.objectContaining({ from: R.stepA, to: G.blocker })
+      );
+      expect(g.sections.crossKind).toEqual({ status: "ok" });
+    } finally {
+      h.failThings = false;
+    }
+  });
+});
+
+describe("buildWorkGraph — a step's readiness facts", () => {
+  const RDY = "user-readiness";
+  const T = {
+    planned: randomUUID(), // forming, plannedFor 2099-01
+    notDone: randomUUID(), // closed with required work open (closedNotDone)
+    done: randomUUID(), // closed with nothing recorded open
+    plain: randomUUID(), // active, no facts to say
+    old: randomUUID(), // cancelled; a blocker that was REPLACED
+    next: randomUUID(), // closed; replaces `old` (off-window: a far end)
+    waiter: randomUUID(), // forming, blocked by `old`
+  };
+
+  beforeAll(async () => {
+    await session(T.planned, RDY, "forming", { hoursAgo: 1 });
+    await q(`update focus_sessions set metadata = $1::jsonb where id = $2`, [
+      JSON.stringify({ plannedFor: "2099-01", dueBy: "not a date" }),
+      T.planned,
+    ]);
+    await session(T.notDone, RDY, "closed", { hoursAgo: 3, closedHoursAgo: 1 });
+    await q(
+      `update focus_sessions set verification_report = $1::jsonb where id = $2`,
+      [JSON.stringify({ closedNotDone: { reason: "x" } }), T.notDone]
+    );
+    await session(T.done, RDY, "closed", { hoursAgo: 3, closedHoursAgo: 1 });
+    await session(T.plain, RDY, "active", { hoursAgo: 1 });
+    await session(T.old, RDY, "cancelled", {
+      hoursAgo: 24 * 20,
+      closedHoursAgo: 24 * 19,
+    });
+    await session(T.next, RDY, "closed", {
+      hoursAgo: 24 * 18,
+      closedHoursAgo: 24 * 17,
+    });
+    await session(T.waiter, RDY, "forming", { hoursAgo: 1 });
+    await link(T.waiter, T.old, "blocked_by");
+    await link(T.next, T.old, "replaces");
+  });
+
+  it("carries plannedFor, dueBy and closedAs only when they say something", async () => {
+    const g = await graph(RDY);
+    const byId = new Map(g.nodes.map((n) => [n.id, n]));
+    // A valid plannedFor rides; an invalid dueBy is left out.
+    expect(byId.get(T.planned)?.plannedFor).toBe("2099-01");
+    expect(byId.get(T.planned)).not.toHaveProperty("dueBy");
+    expect(byId.get(T.planned)).not.toHaveProperty("closedAs");
+    // The close-anyway record is `not_done`; a plain close is `done`.
+    expect(byId.get(T.notDone)?.closedAs).toBe("not_done");
+    expect(byId.get(T.done)?.closedAs).toBe("done");
+    // A cancelled step ended not done.
+    expect(byId.get(T.old)?.closedAs).toBe("not_done");
+    expect(byId.get(T.plain)).not.toHaveProperty("closedAs");
+    expect(byId.get(T.plain)).not.toHaveProperty("plannedFor");
+  });
+
+  it("round 2: a dueBy says when it falls due — the END of the owner's day in their zone, on the node and on the app wire", async () => {
+    const due = randomUUID();
+    await session(due, RDY, "active", { hoursAgo: 1 });
+    await q(`update focus_sessions set metadata = $1::jsonb where id = $2`, [
+      JSON.stringify({ dueBy: "2026-12-17" }),
+      due,
+    ]);
+    await q(
+      `insert into users (id, email, user_type, timezone) values ($1, $2, 'human', 'Europe/Paris')`,
+      [RDY, `${RDY}@test`]
+    );
+    try {
+      const g = await graph(RDY);
+      const node = g.nodes.find((n) => n.id === due)!;
+      expect(node).toMatchObject({
+        dueBy: "2026-12-17",
+        dueAt: "2026-12-17T23:00:00.000Z",
+      });
+      expect(toWorkGraphAppNode(node).dueAt).toBe("2026-12-17T23:00:00.000Z");
+      // An invalid dueBy has no dueAt either.
+      expect(g.nodes.find((n) => n.id === T.planned)).not.toHaveProperty(
+        "dueAt"
+      );
+    } finally {
+      await q(`delete from users where id = $1`, [RDY]);
+      await q(`delete from focus_sessions where id = $1`, [due]);
+    }
+  });
+
+  it("draws the replacement into a declared blocker, and brings the replacement as a far end", async () => {
+    const g = await graph(RDY);
+    expect(g.edges).toContainEqual({
+      kind: "replaces",
+      from: T.next,
+      to: T.old,
+    });
+    const next = g.nodes.find((n) => n.id === T.next);
+    expect(next).toBeDefined();
+    expect(next?.closedAs).toBe("done");
+    expect(g.sections.blockedBy).toEqual({ status: "ok" });
+  });
+
+  it("the tRPC wire keeps the three facts", async () => {
+    const g = await graph(RDY);
+    const wire = toWorkGraphAppNode(g.nodes.find((n) => n.id === T.planned)!);
+    expect(wire.plannedFor).toBe("2099-01");
+    const closed = toWorkGraphAppNode(g.nodes.find((n) => n.id === T.notDone)!);
+    expect(closed.closedAs).toBe("not_done");
+  });
+});
+
+/**
+ * THE HUB NODE (`toWorkGraphHubNode`, Hub `GET /focus-sessions/graph`'s
+ * default `detail=lean`) on a node the REAL read built: it keeps every field
+ * a pod app reads from a graph node (the SDK's `PodWorkGraphNode`, and a pod
+ * app's Runs and Operations views: the session's stages, slots, criteria and
+ * run cost) and leaves off the heavy parts no reader takes from one: the
+ * slot answers and their evidence, a criterion's check, the metadata other
+ * than `runTurns`, the verification report and the stage history. On a
+ * session shaped like a real run, the lean node is under half the full one.
+ */
+describe("the Hub node: lean by default, what a pod app reads", () => {
+  const HUB = "user-hub";
+  const RUN = randomUUID();
+  const long = (what: string) => `${what} `.repeat(120).trim();
+  const stages = [
+    {
+      key: "shape",
+      name: "Shape it",
+      goal: long("State the end state."),
+      category: "plan",
+      criteria: [
+        {
+          key: "c1",
+          statement: "The end state is written.",
+          check: { kind: "judge" },
+        },
+      ],
+      expectedOutputs: [{ key: "plan", label: "Plan", kind: "document" }],
+    },
+    { key: "build", name: "Build it", goal: long("Build the change.") },
+  ];
+  const slots = [
+    {
+      key: "plan",
+      label: "Plan",
+      kind: "document",
+      owner: "agent",
+      status: "done",
+      stageKey: "shape",
+      ref: { url: "https://example.test/plan" },
+      satisfiedByEvidence: { summary: long("Evidence of the plan.") },
+    },
+    {
+      key: "pick",
+      label: "Pick a plan",
+      kind: "decision",
+      owner: "human",
+      status: "done",
+      stageKey: "shape",
+      why: "Two ways to ship.",
+      ask: {
+        mode: "choose",
+        prompt: "Which plan?",
+        options: [{ label: "A", recommended: true }, { label: "B" }],
+      },
+      answer: {
+        text: long("The person's long answer."),
+        messageId: null,
+        answeredBy: HUB,
+        answeredAt: "2026-11-01T00:00:00.000Z",
+      },
+      answerHistory: [{ text: long("An earlier answer.") }],
+    },
+  ];
+  const criteria = [
+    {
+      key: "c1",
+      stageKey: "shape",
+      label: "Written",
+      statement: "The end state is written.",
+      check: { kind: "judge", rubric: long("Grade it.") },
+    },
+  ];
+  const metadata = {
+    runTurns: { cost: { turns: 4, models: ["claude"], rawInputTokens: 1200 } },
+    recalled: [{ id: randomUUID(), text: long("A recalled fact.") }],
+    run: { prompt: long("The run's prompt.") },
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, current_stage, expected_outputs, criteria, stages, stage_history, verification_report, agent_ids, metadata, started_at, created_at, updated_at)
+       values ($1, $2, 'A run', 'Ship it', 'active', 'build', $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, '{}', $8::jsonb, now(), now(), now())`,
+      [
+        RUN,
+        HUB,
+        JSON.stringify(slots),
+        JSON.stringify(criteria),
+        JSON.stringify(stages),
+        JSON.stringify([
+          {
+            stage: "shape",
+            enteredAt: "2026-11-01T00:00:00.000Z",
+            note: long("Moved."),
+          },
+        ]),
+        JSON.stringify({ summary: long("Verified."), closedNotDone: [] }),
+        JSON.stringify(metadata),
+      ]
+    );
+  });
+
+  it("keeps what a pod app reads and leaves off the heavy rest", async () => {
+    const g = await graph(HUB);
+    const full = g.nodes.find((n) => n.id === RUN)!;
+    expect(full).toBeDefined();
+    const lean = toWorkGraphHubNode(full) as Record<string, unknown>;
+
+    // The app node's fields, and the identity `PodFocusSession` types.
+    for (const key of [
+      "id",
+      "title",
+      "goal",
+      "status",
+      "kind",
+      "currentStage",
+      "playbookId",
+      "parentSessionId",
+      "nextMove",
+      "unitFacts",
+      "holder",
+      "viewerRole",
+      "inWindow",
+      "userId",
+      "templateId",
+      "channelId",
+      "agentIds",
+      "startedAt",
+      "createdAt",
+      "updatedAt",
+      "closedAt",
+      "triage",
+    ]) {
+      expect(lean, key).toHaveProperty(key);
+    }
+    // A run's steps, whole: name, goal, criteria (check kind), outputs.
+    expect(lean.stages).toEqual(full.stages);
+    // Its slots: every key a reader places a run with, no answer, no evidence.
+    const without = (list: unknown, keys: string[]) =>
+      (list as Array<Record<string, unknown>>).map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(([k]) => !keys.includes(k))
+        )
+      );
+    const leanSlots = lean.expectedOutputs as Array<Record<string, unknown>>;
+    expect(leanSlots).toEqual(
+      without(full.expectedOutputs, [
+        "answer",
+        "answerHistory",
+        "satisfiedByEvidence",
+      ])
+    );
+    const pick = leanSlots.find((slot) => slot.key === "pick")!;
+    for (const key of [
+      "label",
+      "kind",
+      "owner",
+      "status",
+      "stageKey",
+      "why",
+      "ask",
+    ]) {
+      expect(pick, key).toHaveProperty(key);
+    }
+    for (const key of ["answer", "answerHistory"]) {
+      expect(pick, key).not.toHaveProperty(key);
+    }
+    const plan = leanSlots.find((slot) => slot.key === "plan")!;
+    expect(plan.ref).toEqual({ url: "https://example.test/plan" });
+    expect(plan).not.toHaveProperty("satisfiedByEvidence");
+    // Its criteria, without the check; its run cost, nothing else of metadata.
+    expect(lean.criteria).toEqual(without(full.criteria, ["check"]));
+    expect((lean.criteria as unknown[]).length).toBe(1);
+    expect(lean.metadata).toEqual({ runTurns: metadata.runTurns });
+    // Left off: the row fields no reader takes from a graph node.
+    for (const key of [
+      "stageHistory",
+      "verificationReport",
+      "verdict",
+      "participants",
+      "origin",
+    ]) {
+      expect(lean, key).not.toHaveProperty(key);
+    }
+    // The bound: the lean node is under half the full one.
+    const bytes = (v: unknown) => JSON.stringify(v).length;
+    expect(bytes(lean)).toBeLessThan(bytes(full) / 2);
   });
 });

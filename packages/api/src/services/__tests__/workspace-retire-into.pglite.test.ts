@@ -15,9 +15,10 @@
  * Real: `planRetireInto` / `applyRetireInto` / `retireIntoGoverned`, template
  * health, the pglite tables. Mocked at their module seams: the template
  * resolver (a catalog fetch), one-space-per-domain, the governance gate, and —
- * in the apply cases — the three router doors (`RetireIntoSteps`), whose fakes
+ * in the apply cases — the router doors (`RetireIntoSteps`), whose fakes
  * perform the same row writes (move = set workspace_id) so the archive-if-empty
- * decision reads real data.
+ * decision reads real data. The configuration move is the REAL one (the move
+ * door, `applyMoveToSpace`).
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -69,17 +70,27 @@ vi.mock("../../utils/permission-check.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  automations,
   cpCatalogCache,
   entities,
+  links,
+  playbookAutomations,
+  playbooks,
   podSettings,
   profiles,
+  skills,
+  spaceAccess,
+  views,
   workspaceMembers,
   workspaces,
+  users,
+  apiKeys,
 } from "@synap/database/schema";
 import {
   applyRetireInto,
   planRetireInto,
   retireIntoGoverned,
+  retireIntoStepsFor,
   type RetireIntoSteps,
 } from "../workspace-retire-into.js";
 
@@ -229,6 +240,7 @@ function fakeSteps(): RetireIntoSteps & {
         ]);
       return { moved: ids, proposed: [], errors: [] };
     },
+    moveConfig: retireIntoStepsFor(USER).moveConfig,
     async archive(workspaceId) {
       calls.archive.push(workspaceId);
       await q(`update workspaces set archived_at = now() where id = $1`, [
@@ -251,21 +263,40 @@ beforeEach(async () => {
   for (const t of [
     "workspaces",
     "workspace_members",
+    "users",
+    "api_keys",
     "entities",
     "profiles",
     "cp_catalog_cache",
     "pod_settings",
+    "playbooks",
+    "automations",
+    "playbook_automations",
+    "views",
+    "space_access",
+    "links",
+    "skills",
   ])
     await h.client!.exec(`drop table if exists "${t}"`);
   for (const t of [
     workspaces,
     workspaceMembers,
+    users,
+    apiKeys,
     entities,
     profiles,
     cpCatalogCache,
     podSettings,
+    playbooks,
+    automations,
+    playbookAutomations,
+    views,
+    spaceAccess,
+    links,
+    skills,
   ] as PgTable[])
     await h.client!.exec(ddlFor(t));
+  await q(`insert into users (id, email) values ($1, 'u@x.test')`, [USER]);
 
   h.resolveTemplate.mockReset().mockResolvedValue({
     packageDefinition: { profiles: [{ slug: "company" }, { slug: "contact" }] },
@@ -488,6 +519,365 @@ describe("applyRetireInto — install, move, archive only when empty", () => {
     expect(steps.calls.archive).toEqual([]);
     expect(result.failed).toHaveLength(1);
     expect(result.keptBecause).toMatch(/could not be moved/);
+  });
+});
+
+describe("applyRetireInto — configuration moves through the move door", () => {
+  async function seedConfig(workspaceId: string) {
+    const pb = randomUUID();
+    const auto = randomUUID();
+    const view = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status) values ($1,$2,$3,'Weekly review','g','active')`,
+      [pb, workspaceId, USER]
+    );
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, status) values ($1,$2,$3,'Weekly review schedule','cron','active')`,
+      [auto, workspaceId, USER]
+    );
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'schedule')`,
+      [pb, auto]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, type, category, name) values ($1,$2,$3,'table','structured','Companies')`,
+      [view, workspaceId, USER]
+    );
+    return { pb, auto, view };
+  }
+  const homeOf = async (table: string, id: string) =>
+    (
+      await q<{ workspace_id: string }>(
+        `select workspace_id from ${table} where id = $1`,
+        [id]
+      )
+    ).rows[0]!.workspace_id;
+
+  it("the plan names it; the apply moves the playbook with its automation, and the view", async () => {
+    const target = await seedWorkspace("Ecosystem", {
+      packageSlug: "ecosystem",
+    });
+    await seedProfile("signal", target);
+    const { pb, auto, view } = await seedConfig(SOURCE);
+    const planned = await planRetireInto({ workspaceId: SOURCE, userId: USER });
+    if ("status" in planned) throw new Error(planned.message);
+    expect(planned.plan.configMoves).toEqual([
+      { kind: "playbook", count: 1 },
+      { kind: "automation", count: 1 },
+      { kind: "view", count: 1 },
+    ]);
+
+    const { result } = await applyRetireInto(
+      { workspaceId: SOURCE, userId: USER },
+      fakeSteps()
+    );
+    expect(await homeOf("playbooks", pb)).toBe(target);
+    expect(await homeOf("automations", auto)).toBe(target);
+    expect(await homeOf("views", view)).toBe(target);
+    expect(result.configMoved).toBe(3);
+    expect(result.configFailed).toEqual([]);
+    expect(result.archived).toBe(true);
+  });
+
+  it("a playbook the target already has by name stays, and so does the source", async () => {
+    const target = await seedWorkspace("Ecosystem", {
+      packageSlug: "ecosystem",
+    });
+    await seedProfile("signal", target);
+    const { pb, auto } = await seedConfig(SOURCE);
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status) values ($1,$2,$3,'weekly REVIEW','g','active')`,
+      [randomUUID(), target, USER]
+    );
+    const steps = fakeSteps();
+    const { result } = await applyRetireInto(
+      { workspaceId: SOURCE, userId: USER },
+      steps
+    );
+    expect(await homeOf("playbooks", pb)).toBe(SOURCE);
+    expect(await homeOf("automations", auto)).toBe(SOURCE);
+    expect(result.configFailed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ objectType: "playbook", objectId: pb }),
+      ])
+    );
+    expect(steps.calls.archive).toEqual([]);
+    expect(result.archived).toBe(false);
+    expect(result.keptBecause).toMatch(/already has "weekly REVIEW"/);
+  });
+});
+
+describe("applyRetireInto — never archives a source that still holds configuration", () => {
+  async function ecosystem() {
+    const target = await seedWorkspace("Ecosystem", {
+      packageSlug: "ecosystem",
+    });
+    await seedProfile("signal", target);
+    return target;
+  }
+
+  it("an automation that runs a playbook of a third space stays, named, and the source is kept", async () => {
+    await ecosystem();
+    const third = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status) values ($1,$2,$3,'Elsewhere','g','active')`,
+      [third, OTHER, USER]
+    );
+    const auto = randomUUID();
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, status) values ($1,$2,$3,'Runs elsewhere','cron','active')`,
+      [auto, SOURCE, USER]
+    );
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'activator')`,
+      [third, auto]
+    );
+    const steps = fakeSteps();
+    const { result } = await applyRetireInto(
+      { workspaceId: SOURCE, userId: USER },
+      steps
+    );
+    expect(steps.calls.archive).toEqual([]);
+    expect(result.archived).toBe(false);
+    expect(result.keptBecause).toMatch(/1 × automation still here/);
+    expect(result.keptBecause).toMatch(/Elsewhere/);
+  });
+
+  it("archive reads what is LEFT, not what the move reported", async () => {
+    await ecosystem();
+    await q(
+      `insert into views (id, workspace_id, user_id, type, category, name) values ($1,$2,$3,'table','structured','Left behind')`,
+      [randomUUID(), SOURCE, USER]
+    );
+    const steps = fakeSteps();
+    steps.moveConfig = async () => ({ moved: 0, failed: [] });
+    const { result } = await applyRetireInto(
+      { workspaceId: SOURCE, userId: USER },
+      steps
+    );
+    expect(steps.calls.archive).toEqual([]);
+    expect(result.keptBecause).toMatch(/1 × view still here/);
+  });
+});
+
+describe("retire into an EXTENSION — no second copy of what it brings", () => {
+  // The catalog's shape: `_meta` is the slug only, and an extension's
+  // `workspaceName` is its BASE space's.
+  const extension = {
+    dependencies: [{ kind: "workspace", relation: "compose", slug: "music" }],
+    packageDefinition: {
+      _meta: { slug: "ecosystem" },
+      workspaceName: "Music",
+      profiles: [{ slug: "company" }],
+      playbooks: [{ name: "Release plan" }],
+      automations: [{ name: "Release reminder", key: "release-reminder" }],
+    },
+    workspaceDefinition: {
+      workspaceName: "Music",
+      views: [{ slug: "releases", name: "Releases", type: "table" }],
+    },
+  };
+  const off = {
+    at: "2026-01-01",
+    by: USER,
+    hidden: { kinds: [], views: [] },
+    paused: { playbooks: [], automations: [] },
+    removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+  };
+  const musicSettings = (packs: unknown[]) => ({
+    packageSlug: "music",
+    workspaceSubtype: "music",
+    template: { slug: "music", version: "1", state: "active", at: "", packs },
+  });
+  const pack = (extra: object = {}) => ({
+    slug: "ecosystem",
+    version: "1",
+    installedAt: "",
+    ...extra,
+  });
+
+  async function playbook(ws: string, name: string): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status) values ($1,$2,$3,$4,'g','active')`,
+      [id, ws, USER, name]
+    );
+    return id;
+  }
+  async function automation(
+    ws: string,
+    name: string,
+    templateKey?: string
+  ): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, status, metadata) values ($1,$2,$3,$4,'cron','active',$5::jsonb)`,
+      [id, ws, USER, name, JSON.stringify(templateKey ? { templateKey } : {})]
+    );
+    return id;
+  }
+  async function view(ws: string, name: string): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into views (id, workspace_id, user_id, type, category, name) values ($1,$2,$3,'table','structured',$4)`,
+      [id, ws, USER, name]
+    );
+    return id;
+  }
+  const namesIn = async (table: string, ws: string) =>
+    (
+      await q<{ name: string }>(
+        `select name from ${table} where workspace_id = $1 order by name`,
+        [ws]
+      )
+    ).rows.map((r) => r.name);
+
+  /** What the extension puts on a space when it is added there. */
+  async function brought(ws: string) {
+    await playbook(ws, "Release plan");
+    await automation(ws, "Release reminder", "release-reminder");
+    await view(ws, "Releases");
+  }
+  /** The retired space: its own doubles of those, and one thing of its own each. */
+  async function oldConfig() {
+    const doubled = await playbook(SOURCE, "release plan");
+    const trigger = await automation(SOURCE, "Plan clock");
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'schedule')`,
+      [doubled, trigger]
+    );
+    // Renamed by the person: still the same template key.
+    await automation(SOURCE, "My reminder", "release-reminder");
+    await view(SOURCE, "Releases");
+    await playbook(SOURCE, "Mixing notes");
+    await view(SOURCE, "Gear");
+  }
+  async function music(packs: unknown[]) {
+    const id = await seedWorkspace("Music", musicSettings(packs));
+    await seedProfile("signal", id);
+    return id;
+  }
+
+  beforeEach(() => {
+    h.resolveTemplate.mockResolvedValue(extension);
+  });
+
+  async function planAndRun(steps = fakeSteps()) {
+    const planned = await planRetireInto({ workspaceId: SOURCE, userId: USER });
+    if ("status" in planned) throw new Error(planned.message);
+    const { result } = await applyRetireInto(
+      { workspaceId: SOURCE, userId: USER },
+      steps
+    );
+    return { plan: planned.plan, result, steps };
+  }
+
+  async function expectNoDoubles(target: string) {
+    expect(await namesIn("playbooks", target)).toEqual([
+      "Mixing notes",
+      "Release plan",
+    ]);
+    expect(await namesIn("automations", target)).toEqual(["Release reminder"]);
+    expect(await namesIn("views", target)).toEqual(["Gear", "Releases"]);
+    expect(await namesIn("playbooks", SOURCE)).toEqual(["release plan"]);
+    expect(await namesIn("automations", SOURCE)).toEqual([
+      "My reminder",
+      "Plan clock",
+    ]);
+    expect(await namesIn("views", SOURCE)).toEqual(["Releases"]);
+  }
+
+  it("already on a space: that space is the target, nothing installed, plan equals run", async () => {
+    const target = await music([pack()]);
+    await brought(target);
+    await oldConfig();
+    const { plan, result, steps } = await planAndRun();
+
+    expect(plan.target).toMatchObject({
+      workspaceId: target,
+      action: "use_installed",
+      willInstall: false,
+    });
+    expect(plan.configMoves).toEqual([
+      { kind: "playbook", count: 1 },
+      { kind: "view", count: 1 },
+    ]);
+    expect(plan.configKept).toEqual([
+      { kind: "playbook", count: 1 },
+      { kind: "automation", count: 2 },
+      { kind: "view", count: 1 },
+    ]);
+    expect(plan.summary).toMatch(/Not moved, because "Music" gets its own/);
+    expect(plan.summary).not.toMatch(/switched off/);
+
+    expect(steps.calls.install).toEqual([]);
+    expect(result.configMoved).toBe(2);
+    expect(result.configFailed).toEqual([]);
+    expect(result.moved).toBe(plan.moveCount);
+    await expectNoDoubles(target);
+    expect(result.archived).toBe(true);
+    expect(result.keptBecause).toBeNull();
+  });
+
+  it("switched off there: said, and left off", async () => {
+    const target = await music([pack({ off })]);
+    await brought(target);
+    await oldConfig();
+    const { plan, result, steps } = await planAndRun();
+
+    expect(plan.summary).toMatch(/is switched off on "Music" and stays off/);
+    expect(steps.calls.install).toEqual([]);
+    expect(result.configMoved).toBe(2);
+    await expectNoDoubles(target);
+    const [row] = (
+      await q<{ settings: { template: { packs: unknown[] } } }>(
+        `select settings from workspaces where id = $1`,
+        [target]
+      )
+    ).rows;
+    expect(row!.settings.template.packs).toEqual([pack({ off })]);
+  });
+
+  it("not installed yet: added to its base space, and what it will bring is not moved", async () => {
+    const target = await music([]);
+    await oldConfig();
+    const steps = fakeSteps();
+    steps.install = async (slug) => {
+      steps.calls.install.push(slug);
+      await brought(target);
+      return target;
+    };
+    const { plan, result } = await planAndRun(steps);
+
+    expect(plan.target).toMatchObject({
+      workspaceId: target,
+      action: "install",
+      willInstall: true,
+    });
+    expect(plan.summary).toMatch(/^Add "ecosystem" to "Music"/);
+    expect(steps.calls.install).toEqual(["ecosystem"]);
+    expect(result.installed).toBe(true);
+    expect(result.configMoved).toBe(2);
+    await expectNoDoubles(target);
+    expect(result.archived).toBe(true);
+    // It is never its own domain, so the one-space rule is not asked.
+    expect(h.checkDomain).not.toHaveBeenCalled();
+  });
+
+  it("a normal replacement keeps nothing back", async () => {
+    h.resolveTemplate.mockResolvedValue({
+      packageDefinition: { profiles: [{ slug: "company" }] },
+    });
+    await seedWorkspace("Ecosystem", { packageSlug: "ecosystem" });
+    await oldConfig();
+    const planned = await planRetireInto({ workspaceId: SOURCE, userId: USER });
+    if ("status" in planned) throw new Error(planned.message);
+    expect(planned.plan.configKept).toEqual([]);
+    expect(planned.plan.configMoves).toEqual([
+      { kind: "playbook", count: 2 },
+      { kind: "automation", count: 2 },
+      { kind: "view", count: 2 },
+    ]);
   });
 });
 

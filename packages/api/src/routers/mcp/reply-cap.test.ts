@@ -64,7 +64,8 @@ vi.mock("./handlers/read.js", async (importOriginal) => {
   };
 });
 
-import { capReply, REPLY_CAP_CHARS, REPLY_CAP_EXEMPT } from "./reply-cap.js";
+import { capReply, REPLY_CAP_CHARS } from "./reply-cap.js";
+import { definedToolNames, toolDefinition } from "./define-tool.js";
 import { executeMCPToolViaHubProtocol } from "./adapter.js";
 
 const text = (r: CallToolResult) => {
@@ -156,6 +157,26 @@ describe("capReply", () => {
     expect(out.paging.total).toBe(150);
   });
 
+  it("a `pagination` reply (list_projects) that lost rows says hasMore and where to read on", () => {
+    // Seen live: 17 projects, 15 shown, `hasMore: false`: the handler saw its
+    // whole page, the cap dropped the tail.
+    const out = JSON.parse(
+      text(
+        capReply(
+          "synap_list_projects",
+          reply(
+            rowsReply(100, {
+              pagination: { hasMore: false, limit: 50, offset: 0 },
+            })
+          )
+        )
+      )
+    );
+    expect(out.fit.omitted.items).toBeGreaterThan(0);
+    expect(out.pagination.hasMore).toBe(true);
+    expect(out.pagination.nextOffset).toBe(out.items.length);
+  });
+
   it("a cut side list is never taken for the page", () => {
     const out = JSON.parse(
       text(
@@ -212,8 +233,22 @@ describe("capReply", () => {
     expect(capReply("synap_get_session", err)).toBe(err);
   });
 
+  it("a cut reply loses its whole-read marks; one within budget keeps them (ticket 8493079e)", () => {
+    const big = rowsReply(60, { stagesRevision: "abc123" });
+    const cut = JSON.parse(text(capReply("synap_list_playbooks", reply(big))));
+    expect(cut.fit.omitted).toHaveProperty("items");
+    expect(cut).not.toHaveProperty("stagesRevision");
+    const small = rowsReply(2, { stagesRevision: "abc123" });
+    expect(
+      JSON.parse(text(capReply("synap_list_playbooks", reply(small))))
+        .stagesRevision
+    ).toBe("abc123");
+  });
+
   it("opts out ONLY the documented body-returning tools", () => {
-    expect([...REPLY_CAP_EXEMPT]).toEqual(["synap_load_skill"]);
+    expect(
+      definedToolNames().filter((n) => toolDefinition(n)?.uncapped)
+    ).toEqual(["synap_load_skill"]);
     const big = reply("s".repeat(REPLY_CAP_CHARS * 2));
     expect(capReply("synap_load_skill", big)).toBe(big);
   });

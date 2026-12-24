@@ -15,6 +15,8 @@
  * FAIL-CLOSED: unfilled, it THROWS — a step that could not reach the writer
  * fails visibly instead of reporting a fact it never recorded.
  */
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import { observationTrustClass } from "@synap/database";
 
 export interface AutomationObservation {
   /** `<namespace>.<rest>` (`dev.pr_merged`), refused like the door refuses it. */
@@ -28,14 +30,51 @@ export interface AutomationObservation {
   ownerId: string;
   /** The automation's own workspace — never a value read from the config. */
   workspaceId: string;
+  /**
+   * The run's trigger came from a source that proved only a shared secret
+   * (`triggerIsUnverifiedSource`): the fact is recorded `asserted`, whoever
+   * owns the automation.
+   */
+  unverifiedSource?: true;
   /** The recording run's chain, so the trigger hop's cycle guard sees it. */
-  automationContext: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
+  automationContext: AutomationChainCause & {
+    /** The authoring agent, null for a person's own. */
+    actorAgentUserId?: string | null;
   };
+}
+
+/**
+ * Did this run's trigger come from a source that holds only a shared secret?
+ * Read off the trigger payload's TOP LEVEL, where the pod stamps it, never off
+ * the sender's body (`payload.body`, `payload.data`):
+ *   - an inbound webhook delivery: `type: "webhook"` with the delivering
+ *     subscription (`webhookSubscriptionId`), or an event run on an
+ *     `external_webhook.*` event (the HMAC-verified ingress's own event);
+ *   - a fact the pod itself holds as `asserted` (`trust`), so a chain of
+ *     automations cannot launder it into a stronger one.
+ */
+export function triggerIsUnverifiedSource(
+  payload: Record<string, unknown> | null | undefined
+): boolean {
+  if (!payload) return false;
+  if (
+    payload.type === "webhook" &&
+    typeof payload.webhookSubscriptionId === "string"
+  ) {
+    return true;
+  }
+  if (
+    typeof payload.eventType === "string" &&
+    payload.eventType.startsWith("external_webhook.")
+  ) {
+    return true;
+  }
+  // The allow-list, not `=== "asserted"`: a level the pod does not know is
+  // unverified too (it fails closed).
+  return (
+    typeof payload.trust === "string" &&
+    observationTrustClass(payload.trust) === "asserted"
+  );
 }
 
 export type ObservationDoor = (

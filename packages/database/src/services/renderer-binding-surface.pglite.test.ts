@@ -95,6 +95,7 @@ beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(`
     CREATE TABLE workspaces (id uuid PRIMARY KEY);
+    CREATE TABLE projects (id uuid PRIMARY KEY);
     INSERT INTO workspaces (id) VALUES ('${WS}');
     CREATE TABLE widget_definitions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -109,6 +110,7 @@ beforeAll(async () => {
   `);
   await pg.exec(migration("0243_renderer_bindings.sql"));
   await pg.exec(migration("0299_renderer_bindings_surface.sql"));
+  await pg.exec(migration("0487_renderer_bindings_project_scope.sql"));
   db = drizzle(pg);
 }, 120_000);
 

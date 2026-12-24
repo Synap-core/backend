@@ -14,6 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 const insertValues = vi.fn();
@@ -51,7 +52,8 @@ const selectSpy = vi.fn(() => {
 });
 
 vi.mock("@synap/events", () => ({ getBoss: () => ({ send: bossSend }) }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -59,41 +61,43 @@ vi.mock("@synap-core/core", () => ({
     debug: vi.fn(),
   }),
 }));
-vi.mock("@synap/database", () => ({
-  // The pod-wide branch answers to the event's PERSON (decision 782c862e):
-  // the event actor alone here, no person lookup consuming select results.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [id],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: () => ({}),
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(null) },
-      links: { findMany: () => Promise.resolve([]) },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The pod-wide branch answers to the event's PERSON (decision 782c862e):
+    // the event actor alone here, no person lookup consuming select results.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [id],
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: () => ({}),
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(null) },
+        links: { findMany: () => Promise.resolve([]) },
+      },
+      select: () => selectSpy(),
+      // The run insert returns a row, then the CLAIM insert must also return one
+      // (a falsy claim marks the run skipped and never enqueues).
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: () => makeThenable(undefined),
     },
-    select: () => selectSpy(),
-    // The run insert returns a row, then the CLAIM insert must also return one
-    // (a falsy claim marks the run skipped and never enqueues).
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: () => makeThenable(undefined),
-  },
-  eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-  and: (...args: unknown[]) => ({ op: "and", args }),
-  or: (...args: unknown[]) => ({ op: "or", args }),
-  isNull: (col: unknown) => ({ op: "isNull", col }),
-  inArray: (col: unknown, vals: unknown) => ({ op: "inArray", col, vals }),
-  drizzleSql: () => ({}),
-  automations: {
-    id: "id",
-    workspaceId: "workspace_id",
-    createdBy: "created_by",
-    runCount: 0,
-  },
-  automationRuns: {},
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  workspaceMembers: { workspaceId: "ws_member_workspace_id", userId: "uid" },
-  workspaces: { id: "ws_id", settings: "settings" },
-}));
+    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+    and: (...args: unknown[]) => ({ op: "and", args }),
+    or: (...args: unknown[]) => ({ op: "or", args }),
+    isNull: (col: unknown) => ({ op: "isNull", col }),
+    inArray: (col: unknown, vals: unknown) => ({ op: "inArray", col, vals }),
+    drizzleSql: () => ({}),
+    automations: {
+      id: "id",
+      workspaceId: "workspace_id",
+      createdBy: "created_by",
+      runCount: 0,
+    },
+    automationRuns: {},
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    workspaceMembers: { workspaceId: "ws_member_workspace_id", userId: "uid" },
+    workspaces: { id: "ws_id", settings: "settings" },
+  })
+);
 
 const { handleAutomationTriggerMatch } =
   await import("./automation-trigger-matcher.js");

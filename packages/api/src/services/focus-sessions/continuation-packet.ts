@@ -52,6 +52,7 @@ import {
   focusSessions,
   projects,
   links,
+  liveLinkWhere,
   messages,
   users,
   and,
@@ -72,6 +73,7 @@ import {
   openRoomQuestionConditions,
   listHolds,
   sessionStageRuns,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   declinedReasonOf,
@@ -96,7 +98,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
-import type { OpenBlocker } from "@synap-core/types/connections";
+import {
+  releaseOnWords,
+  type OpenBlocker,
+} from "@synap-core/types/connections";
 import type { RecordedHold } from "@synap-core/types/lifecycle";
 import { readDependencyState } from "../links/dependency-links.js";
 import { holdNextMove } from "../status/next-move.js";
@@ -107,19 +112,29 @@ import {
   type StagesLeft,
 } from "../runs/stages-left.js";
 import {
+  readRunReplacedBy,
+  type RunReplacedBy,
+} from "../import/run-replaced.js";
+import {
   holdWaitingOnRef,
   readWaitingOn,
   sessionWaitingOnQuestion,
 } from "../status/status-facts.js";
 import {
-  isSessionWorkingNow,
   SESSION_WORKING_WINDOW_MS,
+  sessionLiveEnd,
+  sessionLiveState,
+  type RunEndLabelKey,
   type SessionActivityLive,
+  type SessionLiveEnd,
+  type SessionLiveState,
 } from "@synap-core/types/run-activity";
 import {
   resolveSessionTitle,
   readSuspendedNote,
+  sessionClosedAs,
   sessionStatusCategory,
+  type SessionClosedAs,
   type SessionVerdict,
 } from "@synap-core/types/focus-sessions";
 import type { SessionCriterion } from "@synap/playbooks";
@@ -139,8 +154,9 @@ import type {
   SlotAnswerValue,
   SlotAsk,
 } from "@synap/playbooks";
-import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
-import { deriveSlotKeys } from "./slot-keys.js";
+import { isOwedSlot, projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
+import { deriveSlotKeys, slotLabelForKey } from "./slot-keys.js";
 import {
   listSessionOutputs,
   listOutputsForSessions,
@@ -160,13 +176,18 @@ import {
 } from "@synap-core/types/units";
 import { getTrack, toTrackView } from "../tracks/tracks-service.js";
 import { loadTrackGoalFacts } from "../tracks/goal-content.js";
-import { pullRequestKey, readPullRequestStates } from "../dev-loop/pr-state.js";
+import {
+  prFactsSinceFor,
+  pullRequestKey,
+  readPullRequestStates,
+} from "../dev-loop/pr-state.js";
 import {
   assessRerunAvailability,
   type RerunAvailability,
 } from "./rerun-session.js";
 import { readSessionRunManifest } from "../intake/record-session-run-manifest.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   SECTION_UPDATE_ACTION,
   SESSION_NARRATIVE_ACTION,
@@ -176,6 +197,10 @@ import {
   OPEN_SESSION_STATUSES,
   TERMINAL_SESSION_STATUSES,
 } from "./session-statuses.js";
+import {
+  closedNotDoneRecordedSql,
+  notTakenRecordedSql,
+} from "./session-closed-as.js";
 import {
   projectSessionKind,
   sessionKindWhere,
@@ -196,7 +221,10 @@ import {
   readSessionExternalAgent,
   type SessionExternalAgent,
 } from "../agent-dispatch/session-external-agent.js";
-import { loadSessionLiveness } from "../runs/session-liveness.js";
+import {
+  endedWithLabelKey,
+  loadSessionLiveness,
+} from "../runs/session-liveness.js";
 import { readSessionRoom, type PacketRoomSection } from "./room-messages.js";
 import { readSessionGates, type PacketGatesSection } from "./session-gates.js";
 import {
@@ -207,6 +235,7 @@ import {
 } from "./session-runners.js";
 import {
   deriveSessionHolder,
+  withNobodyRunning,
   holderUnavailable,
   loadHolderAgents,
   nameHolder,
@@ -392,6 +421,31 @@ export interface PacketChildItem {
   title: string;
   status: string;
   statusLabel: string;
+  /**
+   * How it ENDED (`sessionClosedAs`): on a session-edge item (`blockedBy`,
+   * `unblocks`, parent, children), so a blocker that closed with required
+   * work open reads as not delivered (`openBlockerTitle`); `null` = not
+   * ended. Absent on items of other sections.
+   */
+  closedAs?: SessionClosedAs | null;
+  /**
+   * It ended as a decision's arm not taken (P5): it holds none of its
+   * dependents (`classifyDependencyBlocker`). Absent otherwise.
+   */
+  skipped?: true;
+  /**
+   * The key of the parent's output this child was spawned to deliver (W7:
+   * `forOutput` on the start, recorded on the `spawned_from` edge as
+   * `metadata.forOutput`; `lane-rollup.ts`). On `children` items only;
+   * absent when it was spawned for no output.
+   */
+  forOutput?: string;
+  /**
+   * That output's label on the parent (`slotLabelForKey`), so a reader draws
+   * "fills <label>" with no second read. Absent with `forOutput`, and when
+   * the parent no longer declares that key (a withdrawn or renamed slot).
+   */
+  forOutputLabel?: string;
 }
 
 /**
@@ -510,6 +564,17 @@ export interface PacketWorkUnitItem extends PacketKindIdentity {
   url: string | null;
   state: "met" | "claimed" | "open" | "retired";
   prState?: PacketPullRequestState;
+}
+
+/**
+ * A work unit's recorded change state, named generically for a reader that
+ * shows a unit's state without knowing what kind of change it is (the session
+ * room's result card, `changeState`). Absent when none was recorded. The one
+ * place a generic reader learns which field holds it: a new reader calls this,
+ * never the field (tripwire `agnostic-backend`).
+ */
+export function workUnitChangeState(unit: PacketWorkUnitItem) {
+  return unit.prState;
 }
 
 /** A capture clarification question still waiting for the user's answer. */
@@ -656,6 +721,12 @@ export interface ContinuationNextMove {
    * between it and (plan e7f753db §9), so a board keeps the next column.
    */
   to?: string;
+  /**
+   * On a `step` move: only a person may move the thing to `to` (its option
+   * is `humanOnly`), so the person reading takes it in place, through the
+   * governed status door (pod admin's next step offers the move).
+   */
+  personOnly?: boolean;
   /**
    * What kind of wait it is (`WAIT_KINDS`), on a move read off a waiting-on
    * ref (a thing's or a goal's): its ball says whose move it is.
@@ -841,6 +912,13 @@ export interface ContinuationPacket {
   userMustDecide: {
     owedSlots: PacketSection<PacketSlotItem>;
     pendingProposals: PacketSection<PacketProposalItem>;
+    /**
+     * How many of `owedSlots` have no card now: filed PARKED (A4 check 3,
+     * until their machine fact or their lapse) or FOLDED under an open head
+     * (A5, until it is the head). Absent when none, so such a question is
+     * never invisible to the agent.
+     */
+    parked?: number;
   };
   aiCanDo: PacketSection<PacketSlotItem>;
   blockers: PacketSection<PacketSlotItem>;
@@ -1043,11 +1121,21 @@ export interface ContinuationPacket {
    * activity (`null` = nothing happened yet). The answer flips to idle on its
    * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
    * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+   * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+   * finding 6a5973e9) — how, in `ended`.
    */
   live:
     | {
         status: "ok";
-        state: "working" | "idle";
+        state: SessionLiveState;
+        /**
+         * How the newest run ended, when `state` is `ended` (else null): what
+         * it left behind (`delivered` / `blocked` / `no_result`), the key
+         * of its words (`labelKey`, status `run_<result>`: the reader
+         * resolves it with `resolveStatusLabel`), its verdict and exit code
+         * as the run said them, and when.
+         */
+        ended: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
         turnInFlight: boolean;
         since: string | null;
         lastActivityAt: string | null;
@@ -1157,6 +1245,74 @@ export interface ProjectContinuationPacketCtx {
    * rest are read by commit through `readDeployGate`.
    */
   ownerDeploys?: "all" | "own";
+  /**
+   * The sections to read beside the next move's own reads. Absent = every
+   * section (the full read, unchanged). A section left out is not read and
+   * is `unavailable` with {@link PACKET_SECTION_NOT_READ} (`rerun`:
+   * `availability_unknown`): only a reader that projects it away
+   * passes this (the lean and brief reads), so nobody shows that placeholder.
+   */
+  sections?: ReadonlySet<PacketOptionalSection>;
+}
+
+/**
+ * The sections a reader may leave out of the packet. The next move's inputs
+ * (pending proposals, outputs, children, inbox, criteria, blockers, work units,
+ * hold) are not here: `nextMove` is on every packet, so they are always read.
+ *
+ * WHY: the lean read (`session-lean.ts`) built the WHOLE packet, about 30
+ * reads, and kept a dozen sections, so it saved no database time. On the
+ * founder's pod (22 Dec 2026) `synap_get_session` was the costliest agent tool
+ * (595 calls in 30 min, 2.06 s mean) while Postgres was saturated; the bridge
+ * reads it on every feed event.
+ */
+export const PACKET_OPTIONAL_SECTIONS = [
+  "project",
+  "rerun",
+  /** `parent` and `resume`: one lineage read. */
+  "parent",
+  "blockedBy",
+  "unblocks",
+  "orchestratedBy",
+  "orchestrates",
+  "openQuestions",
+  "openRoomQuestions",
+  "alreadyDone",
+  "lastDecision",
+  "externalAgent",
+  "priorStages",
+  "goal",
+  "siblings",
+  "room",
+  /** Reads the runners too: `live.runner` is their fold. */
+  "live",
+  "gates",
+  "runners",
+  "waitingOn",
+  "precedents",
+  "stageRuns",
+  /** The session's check jobs (the packet's `devboxJobs` field). */
+  "checkJobs",
+  "muted",
+  /** Reads what it is derived from: external agent, runners, live, waits. */
+  "holder",
+] as const;
+export type PacketOptionalSection = (typeof PACKET_OPTIONAL_SECTIONS)[number];
+
+/** What a section left out by `sections` carries. Never a failed read's sentence. */
+export const PACKET_SECTION_NOT_READ = "Not read for this detail.";
+const packetSectionNotRead: { status: "unavailable"; reason: string } = {
+  status: "unavailable",
+  reason: PACKET_SECTION_NOT_READ,
+};
+
+/** `read()` when the section is wanted; else `skipped`, and nothing is read. */
+function readIf<T>(
+  wanted: boolean,
+  read: () => Promise<T>,
+  skipped: NoInfer<T>
+): Promise<T> {
+  return wanted ? read() : Promise.resolve(skipped);
 }
 
 function toIso(value: Date | string | null | undefined): string | null {
@@ -1172,6 +1328,9 @@ function slots(row: SessionRow): ExpectedOutput[] {
       )
     : [];
 }
+
+/** The row's declared slots (`expected_outputs`), objects only: the bundle reads them too. */
+export { slots as sessionSlots };
 
 function section<T>(all: T[]): PacketSection<T> {
   return { status: "ok", total: all.length, items: all.slice(0, PACKET_TOP_N) };
@@ -1360,6 +1519,31 @@ async function readStageRuns(
   };
 }
 
+/**
+ * A pending proposal's title: the ONE title reader's (`proposalHeading`) when
+ * a reading names it (an import says "Import 239 files", a capture what it
+ * saves), else the verb + noun of its type and name. The next move quotes it
+ * ("Review: …"), so it reads as the run page and the request do.
+ */
+function pendingProposalTitle(r: {
+  proposalType: string;
+  targetType: string;
+  data: unknown;
+}): string {
+  const read = proposalHeading(
+    { proposalType: r.proposalType, targetType: r.targetType, data: r.data },
+    r.data
+  );
+  return read.generic
+    ? buildObjectActionTitle({
+        action: r.proposalType,
+        objectKind: r.targetType,
+        objectName: extractProposalName(r.data) ?? null,
+        mood: "imperative",
+      })
+    : read.heading;
+}
+
 async function readPendingProposals(
   database: typeof db,
   sessionId: string
@@ -1389,12 +1573,7 @@ async function readPendingProposals(
     total: Number(totalRow?.n ?? 0),
     items: rows.map((r) => ({
       id: r.id,
-      title: buildObjectActionTitle({
-        action: r.proposalType,
-        objectKind: r.targetType,
-        objectName: extractProposalName(r.data) ?? null,
-        mood: "imperative",
-      }),
+      title: pendingProposalTitle(r),
       proposalType: r.proposalType,
       createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
     })),
@@ -1448,12 +1627,19 @@ async function readInboundSessions(
   database: typeof db,
   reader: SessionReader,
   sessionId: string,
-  linkType: "spawned_from" | "blocked_by" | "orchestrated_by"
+  linkType: "spawned_from" | "blocked_by" | "orchestrated_by",
+  /** `spawned_from`: this session's declared slots, to name a lane's output. */
+  ownSlots: readonly unknown[] = []
 ): Promise<PacketSection<PacketChildItem>> {
-  const join = eq(drizzleSql`${focusSessions.id}::text`, links.fromId);
+  const join = eq(
+    focusSessions.id,
+    uuidFromTextSql(drizzleSql`${links.fromId}`)
+  );
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.toId, sessionId),
     sessionReadableWhere(reader)
@@ -1471,6 +1657,11 @@ async function readInboundSessions(
         title: focusSessions.title,
         goal: focusSessions.goal,
         status: focusSessions.status,
+        closedNotDone: closedNotDoneRecordedSql(),
+        skipped: notTakenRecordedSql(),
+        // One text field off the edge, never its whole jsonb: the parent
+        // output a lane delivers (`children` only, see below).
+        forOutput: drizzleSql<string | null>`${links.metadata}->>'forOutput'`,
       })
       .from(links)
       .innerJoin(focusSessions, join)
@@ -1490,8 +1681,27 @@ async function readInboundSessions(
       title: resolveSessionTitle(r),
       status: r.status,
       statusLabel: resolveStatusLabel(r.status),
+      closedAs: sessionClosedAs(r.status, r.closedNotDone),
+      ...(r.skipped ? { skipped: true as const } : {}),
+      ...(linkType === "spawned_from" && r.forOutput?.trim()
+        ? forOutputFields(r.forOutput.trim(), ownSlots)
+        : {}),
     })),
   };
+}
+
+/** A lane's output: its key, and its label on the parent when it still declares it. */
+function forOutputFields(
+  key: string,
+  ownSlots: readonly unknown[]
+): Pick<PacketChildItem, "forOutput" | "forOutputLabel"> {
+  const label = slotLabelForKey(ownSlots, key);
+  return { forOutput: key, ...(label ? { forOutputLabel: label } : {}) };
+}
+
+/** The row's declared slots as stored (`expected_outputs`), `[]` when not a list. */
+function declaredSlots(row: { expectedOutputs: unknown }): readonly unknown[] {
+  return Array.isArray(row.expectedOutputs) ? row.expectedOutputs : [];
 }
 
 /**
@@ -1510,10 +1720,12 @@ async function readOutboundSessions(
   sessionId: string,
   linkType: "spawned_from" | "blocked_by" | "orchestrated_by"
 ): Promise<PacketSection<PacketChildItem>> {
-  const join = eq(drizzleSql`${focusSessions.id}::text`, links.toId);
+  const join = eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.toId}`));
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.fromId, sessionId),
     sessionReadableWhere(reader)
@@ -1530,6 +1742,8 @@ async function readOutboundSessions(
         title: focusSessions.title,
         goal: focusSessions.goal,
         status: focusSessions.status,
+        closedNotDone: closedNotDoneRecordedSql(),
+        skipped: notTakenRecordedSql(),
       })
       .from(links)
       .innerJoin(focusSessions, join)
@@ -1548,6 +1762,8 @@ async function readOutboundSessions(
       title: resolveSessionTitle(r),
       status: r.status,
       statusLabel: resolveStatusLabel(r.status),
+      closedAs: sessionClosedAs(r.status, r.closedNotDone),
+      ...(r.skipped ? { skipped: true as const } : {}),
     })),
   };
 }
@@ -1906,6 +2122,30 @@ export function workUnitsSection(
     : section(items);
 }
 
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
+
+/**
+ * The session's check jobs (session-wide: a job names no output), as the
+ * packet and the review bundle read them. A failed read is `unavailable`,
+ * never "no jobs".
+ */
+export function readSessionCheckJobs(
+  database: typeof db,
+  reader: SessionReader,
+  row: SessionRow
+): Promise<PacketCheckJobsSection> {
+  return readSessionDevboxJobs(database, reader, row)
+    .then((r): PacketCheckJobsSection => ({ status: "ok", ...r }))
+    .catch(
+      unavailable(
+        row.id,
+        "devboxJobs",
+        "This session's devbox jobs could not be read."
+      )
+    );
+}
+
 /**
  * EVERY work unit the session recorded, each PR with its state: the session
  * page's "Show all" of its pull requests and branches. The packet carries the
@@ -1916,12 +2156,24 @@ export function workUnitsSection(
  */
 export async function readAllWorkUnits(
   row: SessionRow,
-  ctx: ProjectContinuationPacketCtx
+  ctx: ProjectContinuationPacketCtx,
+  /** Only the unit of this output key (the review bundle's one output). */
+  only?: { key: string }
 ): Promise<PacketSection<PacketWorkUnitItem>> {
+  const all = workUnitsSection(slots(row), { uncapped: true });
+  const onlyKey = only?.key;
+  const items =
+    onlyKey !== undefined && all.status === "ok"
+      ? all.items.filter((u) => u.key === onlyKey)
+      : null;
+  const units: PacketSection<PacketWorkUnitItem> = items
+    ? { status: "ok", total: items.length, items }
+    : all;
   return withPullRequestStates(
-    workUnitsSection(slots(row), { uncapped: true }),
+    units,
     { userId: ctx.userId, roster: ctx.roster },
-    ctx.database ?? db
+    ctx.database ?? db,
+    { sessionsCreatedAt: [row.createdAt] }
   );
 }
 
@@ -1933,11 +2185,35 @@ export async function readAllWorkUnits(
 export async function withPullRequestStates(
   units: PacketSection<PacketWorkUnitItem>,
   reader: SessionReader,
-  database: typeof db = db
+  database: typeof db = db,
+  opts: WorkUnitStatesReadOpts
 ): Promise<PacketSection<PacketWorkUnitItem>> {
-  const [one] = await withPullRequestStatesFor([units], reader, database);
+  const [one] = await withPullRequestStatesFor([units], reader, database, opts);
   return one!;
 }
+
+/**
+ * How a work-unit state read is bounded (`readPullRequestStates`' `since`,
+ * required: an unbounded read planned and scanned every `events` chunk,
+ * finding bd8582d0). Exactly one of the two.
+ */
+export type WorkUnitStatesReadOpts =
+  | {
+      /**
+       * The earliest moment a fact of these PRs can be recorded: the
+       * sessions' own `prFactsSinceFor(createdAt)`.
+       */
+      since: Date;
+      sessionsCreatedAt?: never;
+    }
+  | {
+      /**
+       * Or the starts of the sessions that recorded these units: the bound
+       * is then derived from them (`prFactsSinceFor`).
+       */
+      sessionsCreatedAt: ReadonlyArray<Date | string | null | undefined>;
+      since?: never;
+    };
 
 /**
  * {@link withPullRequestStates} for MANY sessions' units (a list page): ONE
@@ -1947,7 +2223,8 @@ export async function withPullRequestStates(
 export async function withPullRequestStatesFor(
   sections: ReadonlyArray<PacketSection<PacketWorkUnitItem>>,
   reader: SessionReader,
-  database: typeof db = db
+  database: typeof db = db,
+  opts: WorkUnitStatesReadOpts
 ): Promise<Array<PacketSection<PacketWorkUnitItem>>> {
   const refsOf = sections.map((units) => {
     const refs = new Map<number, PullRequestRef>();
@@ -1960,6 +2237,7 @@ export async function withPullRequestStatesFor(
   });
   const all = refsOf.flatMap((refs) => [...refs.values()]);
   if (all.length === 0) return [...sections];
+  const since = opts.since ?? prFactsSinceFor(opts.sessionsCreatedAt);
   let states: Map<string, PullRequestStateFacts>;
   try {
     // The session reader's own floor: roster only when it honours one
@@ -1971,24 +2249,29 @@ export async function withPullRequestStatesFor(
         roster: reader.roster ?? false,
         lens: reader.lens,
       },
-      database
+      database,
+      { since }
     );
   } catch (err) {
     logger.warn(
       { err },
       "continuation packet: the pull request states could not be read"
     );
-    const prState: PacketPullRequestState = {
-      status: "unavailable",
-      reason:
-        "What the pod recorded about this pull request could not be read.",
-    };
     return sections.map((units, s) =>
       units.status === "ok"
         ? {
             ...units,
             items: units.items.map((item, i) =>
-              refsOf[s]!.has(i) ? { ...item, prState } : item
+              refsOf[s]!.has(i)
+                ? {
+                    ...item,
+                    prState: {
+                      status: "unavailable" as const,
+                      reason:
+                        "What the pod recorded about this pull request could not be read.",
+                    },
+                  }
+                : item
             ),
           }
         : units
@@ -2051,7 +2334,7 @@ async function readParentRow(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.toId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.toId}`))
     )
     .where(
       and(
@@ -2517,7 +2800,7 @@ async function readLastDecision(
   };
 }
 
-function readLastCompletion(
+export function readLastCompletion(
   row: SessionRow
 ): ContinuationPacket["lastCompletion"] {
   const report =
@@ -2630,8 +2913,10 @@ function pullRequestMove(
  *  2. `blocker_dropped` while a blocker ENDED WITHOUT DELIVERING (a session
  *     cancelled or failed, a track archived, an entity lost) and nothing has
  *     replaced it — founder decision 2026-10-22: the work this session waited
- *     on never happened, so it must RE-PLAN (remove the dependency, or link the
- *     session that replaces it), never proceed as if it had been delivered.
+ *     on never happened, so it must RE-PLAN (let the dependency go: it is
+ *     released with its reason and kept as history, never deleted; or link
+ *     the session that replaces it), never proceed as if it had been
+ *     delivered.
  *     The AI's move: re-planning is the session's own work, and it has the
  *     doors (`synap_update_session` `removeBlockedBySessionIds` /
  *     `addBlockedBySessionIds`; a `replaces` link through the link doors).
@@ -2712,6 +2997,12 @@ export function deriveNextMove(input: {
    * reads it for a terminal session only.
    */
   stagesLeft?: StagesLeft | null;
+  /**
+   * Where an import run's work went (`metadata.run.replacedBy`, finding
+   * 9ac8772b): a CLOSED run that carries it points at that run, never
+   * "Stopped at …". Read for a terminal session only.
+   */
+  replacedBy?: RunReplacedBy | null;
 }): ContinuationNextMove {
   const { owedSlots, pendingProposals, aiCanDo, blockers } = input;
   const terminal = isTerminalSessionStatus(input.status);
@@ -2788,11 +3079,15 @@ export function deriveNextMove(input: {
         dropped.length > 1
           ? ` (and ${dropped.length - 1} more dropped blocker(s))`
           : "";
+      // Released by a PR's merge: the PR was closed without merging.
+      const ended = gone.releaseOn
+        ? `, and ${releaseOnWords(gone.releaseOn, true)}`
+        : `, which ended without delivering${how}`;
       return {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: remove that dependency if the work no longer needs it, or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}${ended}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
@@ -2805,11 +3100,15 @@ export function deriveNextMove(input: {
       const state = first.status
         ? `still ${resolveStatusLabel(first.status).toLowerCase()}`
         : "not finished";
+      // Released by a PR's merge, not by the session ending.
+      const why = first.releaseOn
+        ? `, and ${releaseOnWords(first.releaseOn)}`
+        : `, which is ${state}`;
       return {
         kind: "waiting_on_session",
         actor: "none",
         label: `Waiting on ${name}`,
-        reason: `This session is blocked by ${name}, which is ${state}${others}; its work waits until that settles.`,
+        reason: `This session is blocked by ${name}${why}${others}; its work waits until that settles.`,
         sessionId: first.id,
       };
     }
@@ -2915,6 +3214,23 @@ export function deriveNextMove(input: {
     ? undefined
     : prWith((pr) => pr.state === "open" && !pr.checks);
   if (pending) return pullRequestMove(pending, "checks_pending");
+  // An import run whose work waits in another run (a re-run superseded it,
+  // or deduplicated onto it): the move is THERE, not "run it again". Actor
+  // none: a closed run is nobody's move (it never surfaces as needs-you);
+  // `sessionId` is the door to the live run.
+  if (terminal && input.replacedBy) {
+    const { sessionId, reason } = input.replacedBy;
+    return {
+      kind: "waiting_on_session",
+      actor: "none",
+      label: "Continues in another run",
+      reason:
+        reason === "superseded"
+          ? "A re-run of these files filed a new proposal in another run; this run's proposal was replaced, so nothing waits for review here. Review the import in that run."
+          : "This same import already waits for review in another run, so nothing new was filed here. Review it in that run.",
+      sessionId,
+    };
+  }
   if (terminal && input.stagesLeft && input.status !== "cancelled") {
     const left = input.stagesLeft;
     const where = stoppedWhere(left);
@@ -3119,7 +3435,13 @@ export async function projectSessionShape(
       );
       return "unavailable" as const;
     }),
-    readInboundSessions(database, reader, row.id, "spawned_from").catch(
+    readInboundSessions(
+      database,
+      reader,
+      row.id,
+      "spawned_from",
+      declaredSlots(row)
+    ).catch(
       unavailable(
         row.id,
         "children",
@@ -3184,6 +3506,16 @@ export async function projectContinuationPacket(
   const database = ctx.database ?? db;
   const reader: SessionReader = { userId: ctx.userId, roster: ctx.roster };
   const all = slots(row);
+  // `ctx.sections` (absent = every section): a section left out is never read.
+  // A section another one is derived from is read when that one is wanted.
+  const wants = (s: PacketOptionalSection): boolean =>
+    !ctx.sections || ctx.sections.has(s);
+  const wantsHolder = wants("holder");
+  const wantsLive = wants("live") || wantsHolder;
+  const wantsRunners = wants("runners") || wantsLive;
+  const wantsExternalAgent = wants("externalAgent") || wantsHolder;
+  const wantsWaitingOn = wants("waitingOn") || wantsHolder;
+  const wantsTrack = wants("priorStages") || wants("goal") || wants("siblings");
 
   const owed = projectOwedSlots({
     id: row.id,
@@ -3196,6 +3528,11 @@ export async function projectContinuationPacket(
     a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
   );
   const owedSlots = section(owed.map(owedItem));
+  // Filed parked (A4 check 3): owed, counted, never a card.
+  const parkedCount = all.filter(
+    (o) =>
+      (isParked(o) || isFoldedHidden(o, all as never)) && isOwedSlot(o, all)
+  ).length;
   const blockers = section(
     owed.filter((s) => s.blockedReason !== undefined).map(owedItem)
   );
@@ -3207,47 +3544,59 @@ export async function projectContinuationPacket(
   allOutputs.catch(() => undefined);
   // ONE track read for the three track sections (`priorStages`, `goal`,
   // `siblings`); a failure makes each its own `unavailable`, as above.
-  const trackRead: TrackRead = row.trackId
-    ? getTrack(row.trackId, { userId: reader.userId })
-    : Promise.resolve(null);
+  const trackRead: TrackRead =
+    row.trackId && wantsTrack
+      ? getTrack(row.trackId, { userId: reader.userId })
+      : Promise.resolve(null);
   trackRead.catch(() => undefined);
   // The person's notification facts (`session-notify.ts`), read beside the
   // sections below; each failure is its own `unavailable`.
   // Who works each step (slice 3), read beside the sections below.
   // The precedents, read beside the sections below.
-  const precedentsRead = readPrecedents(database, row, ctx.userId).catch(
-    unavailable(
-      row.id,
-      "precedents",
-      "How earlier runs of this playbook went could not be read."
-    )
+  const precedentsRead = readIf(
+    wants("precedents"),
+    () =>
+      readPrecedents(database, row, ctx.userId).catch(
+        unavailable(
+          row.id,
+          "precedents",
+          "How earlier runs of this playbook went could not be read."
+        )
+      ),
+    packetSectionNotRead
   );
-  const stageRunsRead = readStageRuns(database, row.id).catch(
-    unavailable(
-      row.id,
-      "stageRuns",
-      "Who works each step of this session could not be read."
-    )
+  const stageRunsRead = readIf(
+    wants("stageRuns"),
+    () =>
+      readStageRuns(database, row.id).catch(
+        unavailable(
+          row.id,
+          "stageRuns",
+          "Who works each step of this session could not be read."
+        )
+      ),
+    packetSectionNotRead
   );
   const notifyReads = Promise.all([
-    readSessionDevboxJobs(database, reader, row)
-      .then((r): PacketDevboxJobsSection => ({ status: "ok", ...r }))
-      .catch(
-        unavailable(
-          row.id,
-          "devboxJobs",
-          "This session's devbox jobs could not be read."
-        )
-      ),
-    readSessionMuted(database, ctx.userId, row.id)
-      .then((muted): PacketMuted => ({ status: "ok", muted }))
-      .catch(
-        unavailable(
-          row.id,
-          "muted",
-          "Whether you muted this session could not be read."
-        )
-      ),
+    readIf(
+      wants("checkJobs"),
+      () => readSessionCheckJobs(database, reader, row),
+      packetSectionNotRead
+    ),
+    readIf(
+      wants("muted"),
+      () =>
+        readSessionMuted(database, ctx.userId, row.id)
+          .then((muted): PacketMuted => ({ status: "ok", muted }))
+          .catch(
+            unavailable(
+              row.id,
+              "muted",
+              "Whether you muted this session could not be read."
+            )
+          ),
+      packetSectionNotRead
+    ),
   ]);
 
   const [
@@ -3280,12 +3629,17 @@ export async function projectContinuationPacket(
     hold,
     waitingOn,
   ] = await Promise.all([
-    readProject(database, ctx.userId, row.projectId ?? null).catch(
-      unavailable(
-        row.id,
-        "project",
-        "This session's project could not be read."
-      )
+    readIf(
+      wants("project"),
+      () =>
+        readProject(database, ctx.userId, row.projectId ?? null).catch(
+          unavailable(
+            row.id,
+            "project",
+            "This session's project could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
     readPendingProposals(database, row.id).catch(
       unavailable(
@@ -3305,96 +3659,157 @@ export async function projectContinuationPacket(
       ),
     // A failed read is its OWN state — `availability_unknown`, never folded
     // into `no_manifest` — and it must not fail the whole session read.
-    assessRerunAvailability(database, row).catch((err): RerunAvailability => {
-      logger.warn(
-        { err, sessionId: row.id, section: "rerun" },
-        "continuation packet: section read failed"
-      );
-      return { available: false, reason: "availability_unknown" };
-    }),
-    readInboundSessions(database, reader, row.id, "spawned_from").catch(
+    readIf(
+      wants("rerun"),
+      () =>
+        assessRerunAvailability(database, row).catch(
+          (err): RerunAvailability => {
+            logger.warn(
+              { err, sessionId: row.id, section: "rerun" },
+              "continuation packet: section read failed"
+            );
+            return { available: false, reason: "availability_unknown" };
+          }
+        ),
+      // Not read: unknown, as a failed read is, never "no manifest".
+      { available: false, reason: "availability_unknown" }
+    ),
+    readInboundSessions(
+      database,
+      reader,
+      row.id,
+      "spawned_from",
+      declaredSlots(row)
+    ).catch(
       unavailable(
         row.id,
         "children",
         "This session's sub-sessions could not be read."
       )
     ),
-    readParentRow(database, reader, row.id).catch((err) => {
-      logger.warn(
-        { err, sessionId: row.id, section: "parent" },
-        "continuation packet: section read failed"
-      );
-      return "unavailable" as const;
-    }),
-    readOutboundSessions(database, reader, row.id, "blocked_by").catch(
-      unavailable(
-        row.id,
-        "blockedBy",
-        "The sessions this one waits on could not be read."
-      )
+    readIf<
+      Awaited<ReturnType<typeof readParentRow>> | "unavailable" | "not_read"
+    >(
+      wants("parent"),
+      () =>
+        readParentRow(database, reader, row.id).catch((err) => {
+          logger.warn(
+            { err, sessionId: row.id, section: "parent" },
+            "continuation packet: section read failed"
+          );
+          return "unavailable" as const;
+        }),
+      "not_read" as const
     ),
-    readInboundSessions(database, reader, row.id, "blocked_by").catch(
-      unavailable(
-        row.id,
-        "unblocks",
-        "The sessions waiting on this one could not be read."
-      )
+    readIf(
+      wants("blockedBy"),
+      () =>
+        readOutboundSessions(database, reader, row.id, "blocked_by").catch(
+          unavailable(
+            row.id,
+            "blockedBy",
+            "The sessions this one waits on could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
-    readOutboundSessions(database, reader, row.id, "orchestrated_by").catch(
-      unavailable(
-        row.id,
-        "orchestratedBy",
-        "The orchestrator coordinating this session could not be read."
-      )
+    readIf(
+      wants("unblocks"),
+      () =>
+        readInboundSessions(database, reader, row.id, "blocked_by").catch(
+          unavailable(
+            row.id,
+            "unblocks",
+            "The sessions waiting on this one could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
-    readInboundSessions(database, reader, row.id, "orchestrated_by").catch(
-      unavailable(
-        row.id,
-        "orchestrates",
-        "The sessions this orchestrator coordinates could not be read."
-      )
+    readIf(
+      wants("orchestratedBy"),
+      () =>
+        readOutboundSessions(database, reader, row.id, "orchestrated_by").catch(
+          unavailable(
+            row.id,
+            "orchestratedBy",
+            "The orchestrator coordinating this session could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
-    readOpenQuestions(database, row).catch(
-      unavailable(
-        row.id,
-        "openQuestions",
-        "This session's open questions could not be read."
-      )
+    readIf(
+      wants("orchestrates"),
+      () =>
+        readInboundSessions(database, reader, row.id, "orchestrated_by").catch(
+          unavailable(
+            row.id,
+            "orchestrates",
+            "The sessions this orchestrator coordinates could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
-    readOpenRoomQuestions(database, row).catch(
-      unavailable(
-        row.id,
-        "openRoomQuestions",
-        "This session's open room questions could not be read."
-      )
+    readIf(
+      wants("openQuestions"),
+      () =>
+        readOpenQuestions(database, row).catch(
+          unavailable(
+            row.id,
+            "openQuestions",
+            "This session's open questions could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
-    Promise.all([allOutputs, readAppliedProposals(database, row.id, all)])
-      .then(([outs, appliedProposals]) =>
-        deriveAlreadyDone({
-          outputs: outs,
-          expectedOutputs: all,
-          appliedProposals,
-        })
-      )
-      .catch(
-        unavailable(
-          row.id,
-          "alreadyDone",
-          "What this session already did could not be read."
-        )
-      ),
-    readLastDecision(database, row.id)
-      .then((decision): ContinuationPacket["lastDecision"] => ({
-        status: "ok",
-        decision,
-      }))
-      .catch(
-        unavailable(
-          row.id,
-          "lastDecision",
-          "This session's last decision could not be read."
-        )
-      ),
+    readIf(
+      wants("openRoomQuestions"),
+      () =>
+        readOpenRoomQuestions(database, row).catch(
+          unavailable(
+            row.id,
+            "openRoomQuestions",
+            "This session's open room questions could not be read."
+          )
+        ),
+      packetSectionNotRead
+    ),
+    readIf(
+      wants("alreadyDone"),
+      () =>
+        Promise.all([allOutputs, readAppliedProposals(database, row.id, all)])
+          .then(([outs, appliedProposals]) =>
+            deriveAlreadyDone({
+              outputs: outs,
+              expectedOutputs: all,
+              appliedProposals,
+            })
+          )
+          .catch(
+            unavailable(
+              row.id,
+              "alreadyDone",
+              "What this session already did could not be read."
+            )
+          ),
+      packetSectionNotRead
+    ),
+    readIf(
+      wants("lastDecision"),
+      () =>
+        readLastDecision(database, row.id)
+          .then((decision): ContinuationPacket["lastDecision"] => ({
+            status: "ok",
+            decision,
+          }))
+          .catch(
+            unavailable(
+              row.id,
+              "lastDecision",
+              "This session's last decision could not be read."
+            )
+          ),
+      packetSectionNotRead
+    ),
     loadSessionEvaluationSummary(row)
       .then((summary): ContinuationPacket["evaluation"] => ({
         status: "ok",
@@ -3417,24 +3832,34 @@ export async function projectContinuationPacket(
           "This session's criteria evaluations could not be read."
         )
       ),
-    readSessionExternalAgent(row.id, database)
-      .then((agent): ContinuationPacket["externalAgent"] => ({
-        status: "ok",
-        agent,
-      }))
-      .catch(
-        unavailable(
-          row.id,
-          "externalAgent",
-          "The agent this session was handed to could not be read."
-        )
-      ),
-    readPriorStages(database, reader, row, trackRead).catch(
-      unavailable(
-        row.id,
-        "priorStages",
-        "What the earlier steps of this goal produced could not be read."
-      )
+    readIf(
+      wantsExternalAgent,
+      () =>
+        readSessionExternalAgent(row.id, database)
+          .then((agent): ContinuationPacket["externalAgent"] => ({
+            status: "ok",
+            agent,
+          }))
+          .catch(
+            unavailable(
+              row.id,
+              "externalAgent",
+              "The agent this session was handed to could not be read."
+            )
+          ),
+      packetSectionNotRead
+    ),
+    readIf(
+      wants("priorStages"),
+      () =>
+        readPriorStages(database, reader, row, trackRead).catch(
+          unavailable(
+            row.id,
+            "priorStages",
+            "What the earlier steps of this goal produced could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
     // THE dependency rule for the next move — open AND dropped blockers,
     // `replaces` followed — under the same session floor as `blockedBy`.
@@ -3452,66 +3877,92 @@ export async function projectContinuationPacket(
           "Whether this session is blocked could not be read."
         )
       ),
-    readSessionRoom(database, {
-      channelId: row.channelId ?? null,
-      sessionUserId: row.userId,
-      viewerId: ctx.userId,
-    }).catch(
-      unavailable(
-        row.id,
-        "room",
-        "This session's room could not be read, or is not visible to you."
-      )
+    readIf(
+      wants("room"),
+      () =>
+        readSessionRoom(database, {
+          channelId: row.channelId ?? null,
+          sessionUserId: row.userId,
+          viewerId: ctx.userId,
+        }).catch(
+          unavailable(
+            row.id,
+            "room",
+            "This session's room could not be read, or is not visible to you."
+          )
+        ),
+      packetSectionNotRead
     ),
     // The batch read already answers `null` (never a quiet session) on a
     // failure; a throw past it is folded the same way.
-    loadSessionLiveness({ userId: ctx.userId, roster: !!ctx.roster }, [row])
-      .then((m) => m.get(row.id) ?? null)
-      .catch(() => null),
-    readSessionGates(
-      database,
-      {
-        id: row.id,
-        playbookId: row.playbookId ?? null,
-        userId: row.userId,
-      },
-      ctx.userId,
-      ctx.ownerDeploys
-    )
-      .then(({ items, deploy, ownerDeploys }): ContinuationPacket["gates"] => ({
-        status: "ok",
-        items,
-        deploy,
-        ownerDeploys,
-      }))
-      .catch(
-        unavailable(row.id, "gates", "This session's gates could not be read.")
-      ),
+    readIf(
+      wantsLive,
+      () =>
+        loadSessionLiveness({ userId: ctx.userId, roster: !!ctx.roster }, [row])
+          .then((m) => m.get(row.id) ?? null)
+          .catch(() => null),
+      null
+    ),
+    readIf(
+      wants("gates"),
+      () =>
+        readSessionGates(
+          database,
+          {
+            id: row.id,
+            playbookId: row.playbookId ?? null,
+            userId: row.userId,
+          },
+          ctx.userId,
+          ctx.ownerDeploys
+        )
+          .then(
+            ({ items, deploy, ownerDeploys }): ContinuationPacket["gates"] => ({
+              status: "ok",
+              items,
+              deploy,
+              ownerDeploys,
+            })
+          )
+          .catch(
+            unavailable(
+              row.id,
+              "gates",
+              "This session's gates could not be read."
+            )
+          ),
+      packetSectionNotRead
+    ),
     // The loader's max, so `total` counts every runner (a session has a handful).
     // The fold reads every runner, not the top N the section shows.
-    loadSessionRunners(row.id, { database, limit: 100 })
-      .then(
-        (
-          all
-        ): {
-          section: ContinuationPacket["runners"];
-          fold: RunnerStateFold | null;
-          all: SessionRunner[] | null;
-        } => ({
-          section: section(all.map(runnerItem)),
-          fold: foldRunnerState(all),
-          all,
-        })
-      )
-      .catch((err: unknown) => ({
-        section: unavailable(
-          row.id,
-          "runners",
-          "Who is attached to this session could not be read."
-        )(err),
-        fold: null,
-        all: null,
-      })),
+    readIf(
+      wantsRunners,
+      () =>
+        loadSessionRunners(row.id, { database, limit: 100 })
+          .then(
+            (
+              all
+            ): {
+              section: ContinuationPacket["runners"];
+              fold: RunnerStateFold | null;
+              all: SessionRunner[] | null;
+            } => ({
+              section: section(all.map(runnerItem)),
+              fold: foldRunnerState(all),
+              all,
+            })
+          )
+          .catch((err: unknown) => ({
+            section: unavailable(
+              row.id,
+              "runners",
+              "Who is attached to this session could not be read."
+            )(err),
+            fold: null,
+            all: null,
+          })),
+      { section: packetSectionNotRead, fold: null, all: null }
+    ),
     readSessionInbox(database, {
       sessionId: row.id,
       viewerId: ctx.userId,
@@ -3522,26 +3973,37 @@ export async function projectContinuationPacket(
         "The messages other sessions sent this one could not be read."
       )
     ),
-    readGoal(reader, row, trackRead).catch(
-      unavailable(
-        row.id,
-        "goal",
-        "The goal this session serves could not be read."
-      )
+    readIf(
+      wants("goal"),
+      () =>
+        readGoal(reader, row, trackRead).catch(
+          unavailable(
+            row.id,
+            "goal",
+            "The goal this session serves could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
-    readSiblings(database, reader, row, trackRead).catch(
-      unavailable(
-        row.id,
-        "siblings",
-        "The sessions beside this one could not be read."
-      )
+    readIf(
+      wants("siblings"),
+      () =>
+        readSiblings(database, reader, row, trackRead).catch(
+          unavailable(
+            row.id,
+            "siblings",
+            "The sessions beside this one could not be read."
+          )
+        ),
+      packetSectionNotRead
     ),
     // EVERY work unit with its state: the next move reads them all (a red PR
     // past the first PACKET_TOP_N still comes first); the packet shows the top.
     withPullRequestStates(
       workUnitsSection(all, { uncapped: true }),
       reader,
-      database
+      database,
+      { sessionsCreatedAt: [row.createdAt] }
     ),
     readNextMoveHold(database, row).catch(
       unavailable(
@@ -3550,18 +4012,23 @@ export async function projectContinuationPacket(
         "What this paused session waits on could not be read."
       )
     ),
-    readWaitingOn({
-      ...reader,
-      ...sessionWaitingOnQuestion(row.id),
-    })
-      .then((marks) => ({ status: "ok" as const, marks }))
-      .catch(
-        unavailable(
-          row.id,
-          "waitingOn",
-          "What this session waits on could not be read."
-        )
-      ),
+    readIf(
+      wantsWaitingOn,
+      () =>
+        readWaitingOn({
+          ...reader,
+          ...sessionWaitingOnQuestion(row.id),
+        })
+          .then((marks) => ({ status: "ok" as const, marks }))
+          .catch(
+            unavailable(
+              row.id,
+              "waitingOn",
+              "What this session waits on could not be read."
+            )
+          ),
+      packetSectionNotRead
+    ),
   ]);
 
   const workUnits: PacketSection<PacketWorkUnitItem> =
@@ -3571,66 +4038,77 @@ export async function projectContinuationPacket(
 
   const runners = runnersRead.section;
   const measuredAt = Date.now();
-  const holder = await packetHolder(row, {
-    externalAgent,
-    runners: runnersRead.all,
-    live: liveFacts,
-    waitingOn,
-    now: measuredAt,
-  });
-  const live: ContinuationPacket["live"] = liveFacts
-    ? {
-        status: "ok",
-        state: isSessionWorkingNow(liveFacts, measuredAt) ? "working" : "idle",
-        turnInFlight: liveFacts.turnInFlight,
-        since: toIso(
-          liveFacts.turnInFlight
-            ? (liveFacts.since ?? liveFacts.lastAt)
-            : liveFacts.lastAt
-        ),
-        lastActivityAt: toIso(liveFacts.lastAt),
-        measuredAt: new Date(measuredAt).toISOString(),
-        windowMs: SESSION_WORKING_WINDOW_MS,
-        runner: runnersRead.fold
-          ? { status: "ok", ...runnersRead.fold }
-          : {
-              status: "unavailable",
-              reason: "Who is attached to this session could not be read.",
-            },
-      }
-    : {
-        status: "unavailable",
-        reason:
-          "Whether an agent is working on this session could not be read.",
-      };
+  const holder: SessionHolderSection = wantsHolder
+    ? await packetHolder(row, {
+        externalAgent,
+        runners: runnersRead.all,
+        live: liveFacts,
+        waitingOn,
+        now: measuredAt,
+      })
+    : packetSectionNotRead;
+  const live: ContinuationPacket["live"] = !wants("live")
+    ? packetSectionNotRead
+    : liveFacts
+      ? {
+          status: "ok",
+          state: sessionLiveState(liveFacts, measuredAt),
+          ended: endedWithLabelKey(sessionLiveEnd(liveFacts, measuredAt)),
+          turnInFlight: liveFacts.turnInFlight,
+          since: toIso(
+            liveFacts.turnInFlight
+              ? (liveFacts.since ?? liveFacts.lastAt)
+              : liveFacts.lastAt
+          ),
+          lastActivityAt: toIso(liveFacts.lastAt),
+          measuredAt: new Date(measuredAt).toISOString(),
+          windowMs: SESSION_WORKING_WINDOW_MS,
+          runner: runnersRead.fold
+            ? { status: "ok", ...runnersRead.fold }
+            : {
+                status: "unavailable",
+                reason: "Who is attached to this session could not be read.",
+              },
+        }
+      : {
+          status: "unavailable",
+          reason:
+            "Whether an agent is working on this session could not be read.",
+        };
 
   // ONE lineage read, TWO projections: `parent` (identity) and `resume`
   // (identity + the suspend note). A failed parent read fails BOTH — the pop
   // is not "no parent", it is unknown.
   const parentFailed = parentRow === "unavailable";
-  const parent: ContinuationPacket["parent"] = parentFailed
-    ? {
-        status: "unavailable",
-        reason: "This session's parent session could not be read.",
-      }
-    : parentSection(parentRow);
-  const resume: ContinuationPacket["resume"] = parentFailed
-    ? {
-        status: "unavailable",
-        reason: "This session's parent session could not be read.",
-      }
-    : await readResume(database, reader, row, parentRow).catch(
-        (err): ContinuationPacket["resume"] => {
-          logger.warn(
-            { err, sessionId: row.id, section: "resume" },
-            "continuation packet: section read failed"
-          );
-          return {
+  const parent: ContinuationPacket["parent"] =
+    parentRow === "not_read"
+      ? packetSectionNotRead
+      : parentFailed
+        ? {
             status: "unavailable",
-            reason: "The detour this session belongs to could not be read.",
-          };
-        }
-      );
+            reason: "This session's parent session could not be read.",
+          }
+        : parentSection(parentRow);
+  const resume: ContinuationPacket["resume"] =
+    parentRow === "not_read"
+      ? packetSectionNotRead
+      : parentFailed
+        ? {
+            status: "unavailable",
+            reason: "This session's parent session could not be read.",
+          }
+        : await readResume(database, reader, row, parentRow).catch(
+            (err): ContinuationPacket["resume"] => {
+              logger.warn(
+                { err, sessionId: row.id, section: "resume" },
+                "continuation packet: section read failed"
+              );
+              return {
+                status: "unavailable",
+                reason: "The detour this session belongs to could not be read.",
+              };
+            }
+          );
 
   const manifest = readSessionRunManifest(row.metadata);
   const [devboxJobs, muted] = await notifyReads;
@@ -3650,7 +4128,11 @@ export async function projectContinuationPacket(
       progress: row.progress ?? null,
     },
     project,
-    userMustDecide: { owedSlots, pendingProposals },
+    userMustDecide: {
+      owedSlots,
+      pendingProposals,
+      ...(parkedCount > 0 ? { parked: parkedCount } : {}),
+    },
     aiCanDo,
     blockers,
     externalAgent,
@@ -3715,6 +4197,7 @@ export async function projectContinuationPacket(
       workUnits: allWorkUnits,
       hold,
       stagesLeft: stagesLeft(row.stages, row.currentStage),
+      replacedBy: readRunReplacedBy(row.metadata),
     }),
     evaluation,
   };
@@ -3761,13 +4244,22 @@ async function packetHolder(
     return holderUnavailable();
   }
   try {
-    const verdict = deriveSessionHolder({
+    const derived = deriveSessionHolder({
       ...facts,
       externalAgent: s.externalAgent.agent,
       runners: s.runners,
       live: s.live,
       waitingOn: s.waitingOn.marks,
     });
+    // A handed session nobody runs is the person's (0497), as on every row.
+    const verdict =
+      (
+        await withNobodyRunning(
+          new Map([[row.id, derived]]),
+          new Map([[row.id, row.userId]]),
+          { now: new Date(s.now), runners: new Map([[row.id, s.runners]]) }
+        )
+      ).get(row.id) ?? derived;
     const agents = verdict.agentUserId
       ? await loadHolderAgents([verdict.agentUserId], new Date(s.now))
       : new Map();

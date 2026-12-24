@@ -56,6 +56,8 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  isUsableInSpace,
+  notUsableInSpaceReason,
   focusSessions,
   playbooks,
   playbookRuns,
@@ -66,31 +68,54 @@ import {
   desc,
   drizzleSql,
   liveRunStatusWhere,
-  LIVE_RUN_STATUSES,
+  listHolds,
+  insertPlaybookRun,
+  starterHolder,
   setRunStatus,
+  oweSlotTransitions,
+  workUnitActorOf,
 } from "@synap/database";
 import type { FocusSession } from "@synap/database";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
+  isAbsentParamValue,
   mergeCriteria,
   readCriteria,
   readPlaybookParams,
   validatePlaybookParams,
   type ExpectedOutput,
+  type PlaybookParam,
   type PlaybookStage,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
-import { nameSharedKeyOutputs } from "@synap-core/types/units";
-import { paramOwedSlots, PARAM_SLOT_CIRCUMSTANCE } from "./param-slots.js";
+import {
+  CHECK_GATE_METADATA_KEY,
+  isTerminalSessionStatus,
+} from "@synap-core/types/focus-sessions";
+import {
+  nameSharedKeyOutputs,
+  LIVE_RUN_STATUSES,
+} from "@synap-core/types/units";
+import {
+  askedParamNames,
+  missingParamsRefusal,
+  paramOwedSlots,
+  PARAM_SLOT_CIRCUMSTANCE,
+  retireSuppliedParamSlots,
+  suppliedParamNames,
+} from "./param-slots.js";
+import { fileAskList } from "./file-ask-list.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
-import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { fillRunParams } from "../playbooks/fill-run-params.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import {
   createLinks,
   resolveGrantedCapabilities,
   getLinksFor,
 } from "../links/links-service.js";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
+import { carrySlotKeys } from "./slot-keys.js";
 import { playbookSlotsMissingFrom } from "./playbook-slots.js";
 import { stageSlotsThrough } from "./stage-slots.js";
 import {
@@ -98,7 +123,7 @@ import {
   newlyBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import {
   mergeExpectedOutputs,
   sanitizeDeclaredOutputs,
@@ -203,12 +228,25 @@ export interface FollowPlaybookParams {
    * carried, so following twice (or following after a `start` that supplied
    * some) accumulates rather than replaces.
    *
-   * An unanswered REQUIRED param becomes an owed slot, never a refusal, for the
-   * same reason it does on the start door: this session's instruction is its
-   * own `goal`, not the playbook's rendered template, so nothing is mutilated
-   * by the gap. A MISTYPED value IS refused — that is a malformed call.
+   * An unanswered REQUIRED param of a PERSON's follow becomes an owed slot, for
+   * the same reason it does on the start door: this session's instruction is
+   * its own `goal`, not the playbook's rendered template, so nothing is
+   * mutilated by the gap. An AGENT's follow is REFUSED instead (E3, held on
+   * this door by decision a93a7086 Q4): the agent was given the job of
+   * supplying it. A value the session already carries counts as answered. A
+   * MISTYPED value IS refused — that is a malformed call.
+   *
+   * A value given here retires the owed slot still asking for it
+   * (`retireSuppliedParamSlots`, finding 08c8dd19).
    */
   params?: Record<string, unknown>;
+  /**
+   * The agent that ASKED for this follow when it is not the caller: the
+   * approval executor replays an agent's proposed follow as the session's
+   * owner (no `agentUserId`, so no second membrane), and E3 still holds for
+   * it (decision a93a7086 Q4).
+   */
+  requestedByAgentUserId?: string | null;
 }
 
 function stageKeysOf(playbook: { stages: unknown }): string[] {
@@ -227,14 +265,19 @@ function stageKeysOf(playbook: { stages: unknown }): string[] {
  *   - a HUMAN gate is a PENDING proposal targeting the session
  *     (`openStageGate` → `STAGE_GATE_TARGET_TYPE` + `action: "stage_gate"`);
  *   - a CHECK gate is `metadata.checkGate` on the row (`applyCheckGate`),
- *     cleared by `resumeCheckGateIfMet`.
+ *     cleared by `resumeCheckGateIfMet` — and holding only while it is the
+ *     gate's OWN hold ({@link checkGateRecordHolds}).
  */
 export async function pendingStageGate(session: {
   id: string;
   metadata: unknown;
+  currentStage: string | null;
 }): Promise<"human" | "check" | null> {
   const bag = (session.metadata ?? {}) as Record<string, unknown>;
-  if (bag[CHECK_GATE_METADATA_KEY] != null) return "check";
+  const record = bag[CHECK_GATE_METADATA_KEY];
+  if (record != null && (await checkGateRecordHolds(session, record))) {
+    return "check";
+  }
   const [open] = await db
     .select({ id: proposals.id })
     .from(proposals)
@@ -254,6 +297,53 @@ export async function pendingStageGate(session: {
     )
     .limit(1);
   return open ? "human" : null;
+}
+
+/**
+ * Does a `metadata.checkGate` record still HOLD the session? The record
+ * outlives its hold: an `onFail` return leaves it (it says why the run went
+ * back) and nothing clears it but `resumeCheckGateIfMet`. Read as a hold
+ * forever, it froze a session its check had sent back (finding 881e0b61,
+ * session 6f5410fa): paused later for a reason of its own, no agent could
+ * resume or advance it. A record is STALE, and holds nothing, when
+ *   - the run no longer stands on the gated stage (sent back, or moved on), or
+ *   - the session's current hold is another one (paused for its own reason).
+ * Otherwise it holds, fail-closed: no hold recorded (a pause from before
+ * holds) is still the gate's.
+ */
+async function checkGateRecordHolds(
+  session: { id: string; currentStage: string | null },
+  record: unknown
+): Promise<boolean> {
+  const stageKey = (record as { stageKey?: unknown } | null)?.stageKey;
+  if (typeof stageKey !== "string") return true;
+  if (session.currentStage !== stageKey) return false;
+  const [current] = await listHolds(db, {
+    subjects: [{ subjectType: "focus_session", subjectId: session.id }],
+  });
+  return !current || current.hold.ref === `check:${stageKey}`;
+}
+
+/** Thrown inside the follow's transaction to roll it back as a refusal. */
+class CriteriaOverflowError extends Error {}
+
+/** The run params a session row already carries (`metadata.params`). Pure. */
+function storedRunParams(metadata: unknown): Record<string, unknown> {
+  const stored = (metadata as Record<string, unknown> | null | undefined)?.[
+    RUN_PARAMS_METADATA_KEY
+  ];
+  return stored && typeof stored === "object" && !Array.isArray(stored)
+    ? (stored as Record<string, unknown>)
+    : {};
+}
+
+/** The required params neither this call nor the row answers. Pure. */
+function missingAfterStored(
+  missing: readonly PlaybookParam[],
+  metadata: unknown
+): PlaybookParam[] {
+  const stored = storedRunParams(metadata);
+  return missing.filter((p) => isAbsentParamValue(stored[p.name]));
 }
 
 /**
@@ -299,7 +389,7 @@ export async function followPlaybook(
     .where(
       and(
         eq(playbooks.id, followPlaybookId),
-        userVisibleWhere(playbooks.workspaceId, userId)
+        scopedDb(AccessContext.from({ userId })).predicate(playbooks)
       )
     )
     .limit(1);
@@ -309,17 +399,15 @@ export async function followPlaybook(
       reason: `No playbook ${followPlaybookId} you can access.`,
     };
   }
-  // The write-side IDOR floor `resolveRunnablePlaybook` applies, stated here
-  // rather than borrowed: a workspace-scoped playbook may not be bound to a
-  // session living in a different workspace.
+  // The run door's rule: a session in a space follows only a playbook usable
+  // there. A session in no space is not checked (it runs nowhere yet).
   if (
-    playbook.workspaceId &&
     session.workspaceId &&
-    playbook.workspaceId !== session.workspaceId
+    !(await isUsableInSpace(db, "playbook", playbook, session.workspaceId))
   ) {
     return {
       status: "refused",
-      reason: `Playbook ${playbook.id} belongs to another workspace than this session.`,
+      reason: notUsableInSpaceReason("Playbook", playbook, session.workspaceId),
     };
   }
 
@@ -347,14 +435,36 @@ export async function followPlaybook(
     };
   }
 
+  // CRITERIA ROOM — the playbook's criteria merge onto the session's own
+  // below: a list past what a session stores is refused before anything is
+  // written, never stored long and cut by a reader.
+  const criteriaTooMany = criteriaOverflow(
+    readCriteria(session.criteria),
+    collectPlaybookCriteria(playbook)
+  );
+  if (criteriaTooMany) return { status: "refused", reason: criteriaTooMany };
+
   // PARAMS — validated before anything is written, with the one pure
   // validator. A mistyped value is a malformed call and refuses here; an
-  // unanswered required one becomes an owed slot below (see
-  // `FollowPlaybookParams.params`).
-  const paramResolution = validatePlaybookParams(
-    readPlaybookParams(playbook.params),
-    params.params
+  // unanswered required one is refused for an agent and owed by a person
+  // (see `FollowPlaybookParams.params`).
+  // The session's own stored answers win over what its subject answers.
+  const declaredParams = readPlaybookParams(playbook.params);
+  const fill = await fillRunParams({
+    declared: declaredParams,
+    supplied: { ...storedRunParams(session.metadata), ...params.params },
+    subjectId: session.subjectEntityId,
+    userId,
+    workspaceId: session.workspaceId ?? null,
+    database: db,
+  });
+  const inferredValues = Object.fromEntries(
+    fill.filledNames.map((name) => [name, fill.values[name]])
   );
+  const paramResolution = validatePlaybookParams(declaredParams, {
+    ...inferredValues,
+    ...params.params,
+  });
   if (paramResolution.typeErrors.length > 0) {
     const [first] = paramResolution.typeErrors;
     return {
@@ -362,6 +472,21 @@ export async function followPlaybook(
       reason: first!.options
         ? `"${first!.name}" must be one of ${first!.options.map((o) => `"${o}"`).join(", ")} — got "${first!.received}". Nothing was changed.`
         : `"${first!.name}" must be a ${first!.type} — got "${first!.received}". Nothing was changed.`,
+    };
+  }
+
+  // E3 (decision a93a7086 Q4): see `FollowPlaybookParams.params`.
+  const stillMissing = missingAfterStored(
+    paramResolution.missingRequired,
+    session.metadata
+  );
+  if (
+    (agentUserId || params.requestedByAgentUserId) &&
+    stillMissing.length > 0
+  ) {
+    return {
+      status: "refused",
+      reason: missingParamsRefusal(stillMissing, playbook.name, "follow"),
     };
   }
 
@@ -414,143 +539,204 @@ export async function followPlaybook(
   // Diffed against the LOCKED base inside the transaction, so only slots THIS
   // attach blocked count — a slot already owed stays the block that filed it.
   let blockedByThisAttach: ReturnType<typeof newlyBlockedSlots> = [];
-  // The same locked base + merge, for the needs-you notification below.
-  let outputsBefore: ExpectedOutput[] = [];
-  let outputsAfter: ExpectedOutput[] = [];
-  const { updated, addedCriteria, addedOutputs, runId } = await db.transaction(
-    async (tx) => {
-      const [locked] = await tx
-        .select({
-          criteria: focusSessions.criteria,
-          expectedOutputs: focusSessions.expectedOutputs,
-          metadata: focusSessions.metadata,
-          currentStage: focusSessions.currentStage,
-        })
-        .from(focusSessions)
-        .where(eq(focusSessions.id, sessionId))
-        .for("update");
+  const followTx = db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({
+        criteria: focusSessions.criteria,
+        expectedOutputs: focusSessions.expectedOutputs,
+        metadata: focusSessions.metadata,
+        currentStage: focusSessions.currentStage,
+        status: focusSessions.status,
+      })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .for("update");
 
-      const currentCriteria = readCriteria(locked?.criteria);
-      const nextCriteria: SessionCriterion[] = mergeCriteria(
-        currentCriteria,
-        collectPlaybookCriteria(playbook)
-      );
+    const currentCriteria = readCriteria(locked?.criteria);
+    // Again under the row lock: a criteria write that landed since the
+    // check above must not push the merged list past the cap.
+    const overflowLocked = criteriaOverflow(
+      currentCriteria,
+      collectPlaybookCriteria(playbook)
+    );
+    if (overflowLocked) throw new CriteriaOverflowError(overflowLocked);
+    const nextCriteria: SessionCriterion[] = mergeCriteria(
+      currentCriteria,
+      collectPlaybookCriteria(playbook)
+    );
 
-      const currentOutputs: ExpectedOutput[] = Array.isArray(
-        locked?.expectedOutputs
-      )
-        ? (locked.expectedOutputs as ExpectedOutput[])
-        : [];
-      const paramSlots: ExpectedOutput[] = paramOwedSlots(
-        paramResolution.missingRequired,
-        playbook.name,
-        followedAt,
-        PARAM_SLOT_CIRCUMSTANCE.followed
-      );
-      const playbookAdded = sanitizeDeclaredOutputs(
-        playbookSlotsMissingFrom(playbook, currentOutputs)
-      );
-      // STAGE SLOTS (db6a5e17): the work is IN a stage (named now, or one of
-      // this playbook's it already held), so it owes what every stage up to it
-      // declares, as a session that advanced there would (`stage-slots.ts`).
-      // `playbook.stages` IS the run's frozen definition: this call pins the
-      // same row as the new run's snapshot below, the newest live run that
-      // `loadSessionProcess` reads from now on.
-      const inStage =
-        stageKey ??
-        (locked?.currentStage && validKeys.includes(locked.currentStage)
-          ? locked.currentStage
-          : null);
-      const stageAdded = stageSlotsThrough(playbook.stages, inStage, [
+    const currentOutputs: ExpectedOutput[] = Array.isArray(
+      locked?.expectedOutputs
+    )
+      ? (locked.expectedOutputs as ExpectedOutput[])
+      : [];
+    // Read again from the LOCKED row: an answer that landed since the check
+    // above is an answer, never a second card.
+    // What an open question already asks is not asked twice, and an ended
+    // session asks nothing.
+    const alreadyAsked = new Set(currentOutputs.flatMap(askedParamNames));
+    const paramSlots: ExpectedOutput[] = isTerminalSessionStatus(locked?.status)
+      ? []
+      : paramOwedSlots(
+          missingAfterStored(
+            paramResolution.missingRequired,
+            locked?.metadata
+          ).filter((p) => !alreadyAsked.has(p.name)),
+          playbook.name,
+          followedAt,
+          PARAM_SLOT_CIRCUMSTANCE.followed,
+          fill.inferred
+        );
+    const playbookAdded = sanitizeDeclaredOutputs(
+      playbookSlotsMissingFrom(playbook, currentOutputs)
+    );
+    // STAGE SLOTS (db6a5e17): the work is IN a stage (named now, or one of
+    // this playbook's it already held), so it owes what every stage up to it
+    // declares, as a session that advanced there would (`stage-slots.ts`).
+    // `playbook.stages` IS the run's frozen definition: this call pins the
+    // same row as the new run's snapshot below, the newest live run that
+    // `loadSessionProcess` reads from now on.
+    const inStage =
+      stageKey ??
+      (locked?.currentStage && validKeys.includes(locked.currentStage)
+        ? locked.currentStage
+        : null);
+    const stageAdded = stageSlotsThrough(playbook.stages, inStage, [
+      ...currentOutputs,
+      ...playbookAdded,
+    ]);
+    // Deduped by label like the playbook's own slots, so following twice does
+    // not file the same question again.
+    const newParamSlots = paramSlots.filter(
+      (slot) =>
+        !currentOutputs.some(
+          (o) =>
+            normalizeExpectedLabel(o?.label) ===
+            normalizeExpectedLabel(slot.label)
+        )
+    );
+    const added = [...playbookAdded, ...stageAdded, ...newParamSlots];
+    // Through the ONE merge, with the stored array echoed verbatim: every
+    // receipt on a live slot (a delegation, an `owedSince` clock, an
+    // approval's lineage) is carried forward, and the playbook's slots land
+    // as the new, pending declarations they are.
+    //
+    // The PARAM slots are this door's own filing, so they are appended AFTER
+    // the merge, keyed by `carrySlotKeys`: the merge strips the server-stamped
+    // `paramName` from a slot it reads as new, and a param card without it
+    // could neither write its answer into the params nor be retired when the
+    // value arrives (finding 08c8dd19). The other filing doors
+    // (`createFocusSession`, the run funnel) stamp it at birth the same way.
+    const merged = carrySlotKeys(currentOutputs, [
+      ...mergeExpectedOutputs(currentOutputs, [
         ...currentOutputs,
-        ...playbookAdded,
-      ]);
-      // Merged by label like the playbook's own slots, so following twice does
-      // not file the same question again.
-      const added = [
         ...playbookAdded,
         ...stageAdded,
-        ...paramSlots.filter(
-          (slot) =>
-            !currentOutputs.some(
-              (o) =>
-                normalizeExpectedLabel(o?.label) ===
-                normalizeExpectedLabel(slot.label)
-            )
-        ),
-      ];
-      // Through the ONE merge, with the stored array echoed verbatim: every
-      // receipt on a live slot (a delegation, an `owedSince` clock, an
-      // approval's lineage) is carried forward, and the playbook's slots land
-      // as the new, pending declarations they are.
-      const nextOutputs = mergeExpectedOutputs(currentOutputs, [
-        ...currentOutputs,
-        ...added,
-      ]);
-      blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
-      outputsBefore = currentOutputs;
-      outputsAfter = nextOutputs;
+      ]),
+      ...newParamSlots,
+    ]);
+    // A value this follow gives (or the row already holds) retires the owed
+    // slot still asking for it: a re-follow with the answer leaves no card
+    // open (decision a93a7086 Q4, finding 08c8dd19).
+    const nextOutputs = fileAskList(
+      currentOutputs,
+      retireSuppliedParamSlots(
+        merged,
+        suppliedParamNames({
+          ...storedRunParams(locked?.metadata),
+          ...paramResolution.declaredValues,
+        }),
+        new Date(followedAt)
+      ) ?? merged,
+      { door: "follow_playbook" }
+    );
+    blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
+    // A slot whose derived status moved (a param slot retired above) owes its
+    // transition in this same transaction; slots that only appear owe none.
+    await oweSlotTransitions(tx, {
+      sessionId,
+      before: currentOutputs,
+      after: nextOutputs,
+      actor: workUnitActorOf(userId, agentUserId ?? null),
+      reason: "Its value was given.",
+    });
 
-      const [row] = await tx
-        .update(focusSessions)
-        .set({
-          playbookId: playbook.id,
-          // A criterion sharing a slot's key names it (`outputKey`, W4).
-          criteria: [...nameSharedKeyOutputs(nextCriteria, nextOutputs)],
-          expectedOutputs: nextOutputs,
-          // Only when NAMED. Absent leaves the column exactly as it was.
-          ...(stageKey !== null ? { currentStage: stageKey } : {}),
-          // MERGED in SQL, never assigned over the bag: this row's metadata
-          // carries the title provenance, the run prompt and the probe marker.
-          metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(
-            {
-              [FOLLOWED_AT_METADATA_KEY]: followedAt,
-              [FOLLOWED_VIA_METADATA_KEY]: FOLLOWED_VIA_ATTACH,
-              // MERGED over what the row already carried, never replacing it:
-              // a session that was started with some answers and later follows
-              // the playbook keeps them. Read out of the LOCKED row inside the
-              // transaction for the same reason the criteria merge is.
-              [RUN_PARAMS_METADATA_KEY]: {
-                ...((locked?.metadata as Record<string, unknown> | null)?.[
-                  RUN_PARAMS_METADATA_KEY
-                ] as Record<string, unknown> | undefined),
-                ...paramResolution.declaredValues,
-              },
-            }
-          )}::jsonb`,
-          updatedAt: new Date(),
-        })
-        .where(eq(focusSessions.id, sessionId))
-        .returning();
+    const [row] = await tx
+      .update(focusSessions)
+      .set({
+        playbookId: playbook.id,
+        // A criterion sharing a slot's key names it (`outputKey`, W4).
+        criteria: [...nameSharedKeyOutputs(nextCriteria, nextOutputs)],
+        expectedOutputs: nextOutputs,
+        // Only when NAMED. Absent leaves the column exactly as it was.
+        ...(stageKey !== null ? { currentStage: stageKey } : {}),
+        // MERGED in SQL, never assigned over the bag: this row's metadata
+        // carries the title provenance, the run prompt and the probe marker.
+        metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            [FOLLOWED_AT_METADATA_KEY]: followedAt,
+            [FOLLOWED_VIA_METADATA_KEY]: FOLLOWED_VIA_ATTACH,
+            // MERGED over what the row already carried, never replacing it:
+            // a session that was started with some answers and later follows
+            // the playbook keeps them. Read out of the LOCKED row inside the
+            // transaction for the same reason the criteria merge is.
+            [RUN_PARAMS_METADATA_KEY]: {
+              ...((locked?.metadata as Record<string, unknown> | null)?.[
+                RUN_PARAMS_METADATA_KEY
+              ] as Record<string, unknown> | undefined),
+              ...paramResolution.declaredValues,
+            },
+          }
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(focusSessions.id, sessionId))
+      .returning();
 
-      // The ledger row, WITH the definition pinned. Same five snapshot fields
-      // `create-session.ts` writes — a run executes what it started with.
-      const [run] = await tx
-        .insert(playbookRuns)
-        .values({
-          workspaceId: session.workspaceId,
-          playbookId: playbook.id,
-          sessionId,
-          executor: playbook.executor,
-          status: "running",
-          createdBy: agentUserId ?? userId,
-          // THE helper, not a seventh hand-written field list
-          // (`run-playbook.ts`). `create-session.ts` still inlines FIVE of its
-          // six fields — it omits `criteria` — which is exactly the drift a
-          // second copy produces; routing that call site through this helper
-          // belongs to whoever next touches it.
-          definitionSnapshot: buildDefinitionSnapshot(playbook),
-        })
-        .returning({ id: playbookRuns.id });
+    // The ledger row, WITH the definition pinned: a run executes what it
+    // started with. The live session's worker holds it, working already.
+    const run = await insertPlaybookRun(tx, {
+      workspaceId: session.workspaceId,
+      playbookId: playbook.id,
+      sessionId,
+      executor: playbook.executor,
+      holder: starterHolder(userId, agentUserId),
+      // A planned step's run waits with it and starts when it wakes (P4).
+      sessionStatus: locked?.status,
+      writerUserId: userId,
+      agentUserId,
+      // THE helper, not a hand-written field list (`run-playbook.ts`).
+      definitionSnapshot: buildDefinitionSnapshot(playbook),
+    });
 
-      return {
-        updated: row,
-        addedCriteria: nextCriteria.length - currentCriteria.length,
-        addedOutputs: added.length,
-        runId: run?.id ?? null,
-      };
+    // An AGENT's follow that landed person-owned slots (a playbook step
+    // declared `owner: "human"`, an unanswered required param) tells the
+    // person. The person following a playbook themselves is not news.
+    const needsYou = await oweSessionNeedsYou(tx, {
+      sessionId,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: currentOutputs, after: nextOutputs },
+    });
+
+    return {
+      needsYou,
+      updated: row,
+      addedCriteria: nextCriteria.length - currentCriteria.length,
+      addedOutputs: added.length,
+      runId: run?.id ?? null,
+    };
+  });
+  let txResult: Awaited<typeof followTx>;
+  try {
+    txResult = await followTx;
+  } catch (err) {
+    if (err instanceof CriteriaOverflowError) {
+      return { status: "refused", reason: err.message };
     }
-  );
+    throw err;
+  }
+  const { updated, addedCriteria, addedOutputs, runId } = txResult;
 
   // The safety net every slot-ownership door carries: a playbook slot declared
   // `owner: "human"` lands a blocker on a person, and the guideline that covers
@@ -561,15 +747,16 @@ export async function followPlaybook(
     slots: blockedByThisAttach,
   });
 
-  // An AGENT's follow that landed person-owned slots (a playbook step declared
-  // `owner: "human"`, an unanswered required param) tells the person — once
-  // per session window. The person following a playbook themselves is not news.
-  await notifySessionNeedsYou({
-    sessionId,
-    byAgent: !!agentUserId,
-    agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
-  });
+  await dispatchNeedsYou(txResult.needsYou);
+
+  // GRADES DECLARED UP FRONT (W5): the playbook's criteria merged above may
+  // declare grades the person gives on an output; their slots are filed now,
+  // owed once that output is delivered. After the commit, through the slot
+  // door's own lock; idempotent; never throws.
+  if (addedCriteria > 0) {
+    const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
+    await fileDeclaredGradeSlots(sessionId);
+  }
 
   // The stage the work is ALREADY in starts its run row's first step: the
   // stage runner records who works it (`enterStage`, spec 7111934d §3.1).

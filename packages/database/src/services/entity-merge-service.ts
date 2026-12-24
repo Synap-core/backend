@@ -851,6 +851,14 @@ export interface UnmergeEntityInput {
    * Same contract as mergeEntities — omit for silent data-plane-only unmerge.
    */
   eventRepo?: EventRepository;
+  /**
+   * Owe the caller's facts IN the unmerge's transaction (durable events
+   * W-d1): run last, inside it, so the restore and its facts commit together
+   * or not at all. @synap/database cannot import the event door, so the
+   * caller hands it in (as `insertChannelMessage`'s `alsoOwe`). Its result
+   * comes back as `alsoOwed`.
+   */
+  alsoOwe?: (tx: Db) => Promise<unknown>;
 }
 
 /**
@@ -920,7 +928,7 @@ export function assertUnmergeable(
 export async function unmergeEntities(
   db: Db,
   input: UnmergeEntityInput
-): Promise<{ winnerId: string; loserId: string }> {
+): Promise<{ winnerId: string; loserId: string; alsoOwed?: unknown }> {
   assertUnmergeable(input);
 
   const {
@@ -960,7 +968,7 @@ export async function unmergeEntities(
   const silentEventRepo = createSilentEventRepo();
   const eventRepo = input.eventRepo ?? silentEventRepo;
 
-  await db.transaction(async (tx) => {
+  const alsoOwed = await db.transaction(async (tx) => {
     // 1. Soft-detach facets created/attached on winner during merge.
     if (materialized.winnerFacetIds && materialized.winnerFacetIds.length > 0) {
       const facetRepo = new FacetRepository(tx as unknown as Db, eventRepo);
@@ -1162,9 +1170,11 @@ export async function unmergeEntities(
         updatedAt: new Date(),
       })
       .where(eq(entities.id, loserId));
+
+    return input.alsoOwe ? await input.alsoOwe(tx as unknown as Db) : undefined;
   });
 
-  return { winnerId, loserId };
+  return { winnerId, loserId, alsoOwed };
 }
 
 // ── Internals ────────────────────────────────────────────────────────────────

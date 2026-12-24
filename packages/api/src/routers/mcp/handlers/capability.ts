@@ -8,6 +8,7 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { TRPCError } from "@trpc/server";
 import { canRead, userPrincipal } from "../../../access/door.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -15,6 +16,7 @@ import { toAutomationDigest, AUTOMATIONS_DIGEST_NOTE } from "./read-lean.js";
 import {
   repeatedBaseSegmentWarning,
   validateCreateVerbInput,
+  createdVerbMetadata,
 } from "../validate-create-verb.js";
 import {
   wireCreatedVerb,
@@ -26,6 +28,7 @@ import {
   db,
   tools as toolsTable,
   ProfileResolutionService,
+  ownerAndActor,
 } from "@synap/database";
 import { defineProfile } from "../../hub-protocol/define-profile.js";
 import { proposePropertyDefRetire } from "../../../services/pod-hygiene/retire-property-def.js";
@@ -33,10 +36,10 @@ import { proposeKindLifecycle } from "../../../services/lifecycle/declare-kind-l
 import { proposeLifecycleOptionsChange } from "../../../services/lifecycle/change-lifecycle-options.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
   requireScope,
   readReasoning,
-  type McpToolContext,
-  type CallToolResult,
   type McpHandlerMap,
   pageLimit,
   pageOffset,
@@ -45,15 +48,16 @@ import {
 } from "./shared.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 
-export const capabilityHandlers: McpHandlerMap = {
+export const capabilityHandlers = {
   // Governed FIELD retirement — the same door as capability verb
   // `property_def.propose_retire` / tRPC `propertyDefs.proposeRetire`: always
   // a pending proposal, or a refusal while the field holds values.
-  synap_retire_field: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_retire_field: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const propertyDefId = args.propertyDefId;
-    if (typeof propertyDefId !== "string" || !propertyDefId) {
+    const { propertyDefId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!propertyDefId) {
       return ok({ error: "propertyDefId is required" });
     }
     return ok(
@@ -69,17 +73,13 @@ export const capabilityHandlers: McpHandlerMap = {
   // (`services/lifecycle/declare-kind-lifecycle.ts`): always a pending
   // proposal, or a refusal with every reason. Like synap_retire_field and
   // synap_change_kind_scope it has no Hub REST twin yet.
-  synap_declare_lifecycle: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_declare_lifecycle: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const profileId = args.profileId;
-    if (typeof profileId !== "string" || !profileId) {
+    const { profileId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!profileId) {
       return ok({ error: "profileId is required" });
-    }
-    if (!Array.isArray(args.options)) {
-      return ok({ error: "options is required (each { key, category })" });
     }
     return ok(
       await proposeKindLifecycle({
@@ -87,13 +87,9 @@ export const capabilityHandlers: McpHandlerMap = {
         agentUserId: agentUserId ?? null,
         input: {
           profileId,
-          ...(typeof args.property === "string"
-            ? { property: args.property }
-            : {}),
+          property: args.property,
           options: args.options,
-          ...(typeof args.initialStatus === "string"
-            ? { initialStatus: args.initialStatus }
-            : {}),
+          initialStatus: args.initialStatus,
         },
         reason: readReasoning(args),
       })
@@ -103,20 +99,13 @@ export const capabilityHandlers: McpHandlerMap = {
   // (`services/lifecycle/change-lifecycle-options.ts`, fd146324): the person's
   // lifecycle door (tRPC `propertyDefs.changeLifecycleOptions`) filed as an
   // always-pending proposal, or a refusal in that door's own words.
-  synap_change_lifecycle_options: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_change_lifecycle_options: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const profileId = args.profileId;
-    if (typeof profileId !== "string" || !profileId) {
+    const { profileId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!profileId) {
       return ok({ error: "profileId is required" });
-    }
-    if (!Array.isArray(args.options)) {
-      return ok({
-        error:
-          "options is required: the complete new list, each { key, category, label? }",
-      });
     }
     const lifecycle = await new ProfileResolutionService(
       db
@@ -129,14 +118,7 @@ export const capabilityHandlers: McpHandlerMap = {
         ],
       });
     }
-    const remap =
-      args.remap && typeof args.remap === "object" && !Array.isArray(args.remap)
-        ? Object.fromEntries(
-            Object.entries(args.remap as Record<string, unknown>).filter(
-              (e): e is [string, string] => typeof e[1] === "string"
-            )
-          )
-        : undefined;
+    const { remap } = args;
     return ok(
       await proposeLifecycleOptionsChange({
         userId,
@@ -146,12 +128,9 @@ export const capabilityHandlers: McpHandlerMap = {
           // A kept key starts from its stored option: a field the caller
           // leaves out (a category, a wait, a date binding) keeps its value
           // instead of being dropped by a relabel.
-          options: (args.options as unknown[]).map((o) => {
-            const key = (o as { key?: unknown } | null)?.key;
-            const stored = lifecycle.options.find((s) => s.key === key);
-            return stored && o && typeof o === "object"
-              ? { ...stored, ...(o as Record<string, unknown>) }
-              : o;
+          options: args.options.map((o) => {
+            const stored = lifecycle.options.find((s) => s.key === o.key);
+            return stored ? { ...stored, ...o } : o;
           }),
           ...(remap ? { remap } : {}),
         },
@@ -159,7 +138,7 @@ export const capabilityHandlers: McpHandlerMap = {
       })
     );
   },
-  synap_define_role: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_define_role: async (ctx) => {
     const {
       toolName,
       args,
@@ -179,22 +158,20 @@ export const capabilityHandlers: McpHandlerMap = {
         userId,
         // Confined workspace (service-key clamp) — not the raw model-supplied id.
         workspaceId: requestedWorkspaceId as string,
-        slug: args.slug as string,
-        displayName: args.displayName as string,
+        slug: args.slug,
+        displayName: args.displayName,
         profileKind: "role",
-        ...(Array.isArray(args.applicableKinds)
-          ? { applicableKinds: args.applicableKinds as string[] }
+        ...(args.applicableKinds
+          ? { applicableKinds: args.applicableKinds }
           : {}),
-        ...(typeof args.roleCategory === "string"
+        ...(args.roleCategory !== undefined
           ? { roleCategory: args.roleCategory }
           : {}),
-        ...(typeof args.icon === "string" ? { icon: args.icon } : {}),
-        ...(typeof args.description === "string"
+        ...(args.icon !== undefined ? { icon: args.icon } : {}),
+        ...(args.description !== undefined
           ? { description: args.description }
           : {}),
-        ...(args.properties
-          ? { defaultValues: args.properties as Record<string, unknown> }
-          : {}),
+        ...(args.properties ? { defaultValues: args.properties } : {}),
         // The AGENT's own words win over the machine string — the hard-coded
         // fallback stays only for a caller that supplied none.
         reasoning:
@@ -205,7 +182,62 @@ export const capabilityHandlers: McpHandlerMap = {
     );
     return ok(outcome.ok ? outcome.result : { error: outcome.error });
   },
-  synap_define_kind: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  /**
+   * A relation type in an EXISTING space. The same governed door as Hub REST
+   * `POST /relation-defs` (`relationDefs.create`: audit, then
+   * `checkPermissionOrPropose` on `relation_def/create`); nothing is written
+   * here. A plan that makes a NEW space declares its types on the step.
+   */
+  synap_define_relation: async (ctx) => {
+    const {
+      toolName,
+      args,
+      userId,
+      apiKeyScopes,
+      caller,
+      requestedWorkspaceId,
+    } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const workspaceId = requestedWorkspaceId ?? args.workspaceId;
+    if (!workspaceId || workspaceId.trim() === "") {
+      return ok({
+        error: "workspaceId (the space that owns the type) is required",
+      });
+    }
+    if (!/^[a-z][a-z0-9_]*$/.test(args.slug)) {
+      return ok({
+        status: "invalid",
+        error: `slug "${args.slug}" must be lowercase letters, digits and underscores, starting with a letter (e.g. supports, same_as).`,
+      });
+    }
+    if (args.displayName.trim() === "") {
+      return ok({ status: "invalid", error: "displayName cannot be blank." });
+    }
+    try {
+      const result = await caller.relationDefs.create({
+        userId,
+        workspaceId,
+        slug: args.slug,
+        displayName: args.displayName,
+        ...(args.description !== undefined
+          ? { description: args.description }
+          : {}),
+        ...(args.isDirectional !== undefined
+          ? { isDirectional: args.isDirectional }
+          : {}),
+        ...(args.inverseLabel
+          ? { uiHints: { inverseLabel: args.inverseLabel } }
+          : {}),
+      });
+      return ok(result);
+    } catch (err) {
+      if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+        return ok({ status: "invalid", error: err.message });
+      }
+      throw err;
+    }
+  },
+  synap_define_kind: async (ctx) => {
     const {
       toolName,
       args,
@@ -220,10 +252,8 @@ export const capabilityHandlers: McpHandlerMap = {
     // `create_profile` does (listProfiles → find slug) before the define door
     // sees an id.
     let parentProfileId: string | undefined;
-    const parentSlug =
-      typeof args.parentProfileSlug === "string"
-        ? args.parentProfileSlug.trim()
-        : "";
+    // The input takes blanks: a blank slug names no parent.
+    const parentSlug = args.parentProfileSlug?.trim() ?? "";
     if (parentSlug) {
       const listed = (await caller.profiles.listProfiles({
         userId,
@@ -247,19 +277,15 @@ export const capabilityHandlers: McpHandlerMap = {
         userId,
         // Confined workspace (service-key clamp) — not the raw model-supplied id.
         workspaceId: requestedWorkspaceId as string,
-        slug: args.slug as string,
-        displayName: args.displayName as string,
+        slug: args.slug,
+        displayName: args.displayName,
         profileKind: "kind",
-        ...(typeof args.icon === "string" ? { icon: args.icon } : {}),
-        ...(typeof args.description === "string"
+        ...(args.icon !== undefined ? { icon: args.icon } : {}),
+        ...(args.description !== undefined
           ? { description: args.description }
           : {}),
-        ...(args.defaultValues
-          ? { defaultValues: args.defaultValues as Record<string, unknown> }
-          : {}),
-        ...(args.entityScope === "pod" || args.entityScope === "workspace"
-          ? { entityScope: args.entityScope }
-          : {}),
+        ...(args.defaultValues ? { defaultValues: args.defaultValues } : {}),
+        ...(args.entityScope ? { entityScope: args.entityScope } : {}),
         ...(parentProfileId ? { parentProfileId } : {}),
         ...(args.properties !== undefined ? { fields: args.properties } : {}),
         reasoning:
@@ -269,12 +295,16 @@ export const capabilityHandlers: McpHandlerMap = {
       },
       { door: "synap_define_kind", fieldsParam: "properties" }
     );
-    return ok(outcome.ok ? outcome.result : { error: outcome.error });
+    return ok(
+      outcome.ok
+        ? withNextSurface(outcome.result, NEXT_SURFACE.defineKind)
+        : { error: outcome.error }
+    );
   },
-  synap_governance: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_governance: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const wsId = args.workspaceId as string;
+    const wsId = args.workspaceId;
     // Read floor: getEffectiveGovernance reads ANY workspace's policy by
     // id, so gate on the caller reading that space (the access door) (a bound service key
     // is already clamped upstream; this closes the read for ordinary keys too).
@@ -288,7 +318,9 @@ export const capabilityHandlers: McpHandlerMap = {
     } = await import("../../../utils/permission-check.js");
     const { countPendingProposals } =
       await import("../../../services/proposals/proposals-service.js");
-    const policy = await getEffectiveGovernance(wsId);
+    // An agent asking reads its OWN lens (its rules, flags, space, computer):
+    // the answer to "will MY write propose?".
+    const policy = await getEffectiveGovernance(wsId, { agentUserId, userId });
     const pendingCount = await countPendingProposals(wsId);
 
     // THE CALLER'S OWN BUDGET. The workspace policy above answers "will my
@@ -344,9 +376,7 @@ export const capabilityHandlers: McpHandlerMap = {
       ...(agentBudget ? { agentBudget } : {}),
     });
   },
-  synap_list_capabilities: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_list_capabilities: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     // OPTIONAL — absent means the POD lens, which is what "what can this pod
@@ -356,10 +386,8 @@ export const capabilityHandlers: McpHandlerMap = {
     // so nothing downstream assumes it is present.
     // `null`, not `undefined`: the registry's lens parameter spells "pod
     // altitude" as null, and every consumer below takes `string | null`.
-    const wsId =
-      typeof args.workspaceId === "string" && args.workspaceId.trim()
-        ? args.workspaceId
-        : null;
+    // The input takes blanks: a blank id is the pod lens.
+    const wsId = args.workspaceId?.trim() ? args.workspaceId : null;
     // READ FLOOR — a lens still has to be a space you read (the access door).
     // `listCapabilities`' own contract says a non-null workspaceId is "a LENS,
     // not an authorization" (`capability-registry.ts:78`), and its tools
@@ -371,17 +399,11 @@ export const capabilityHandlers: McpHandlerMap = {
     if (wsId && !(await canRead(userPrincipal(userId), { workspace: wsId }))) {
       return ok({ error: `Forbidden: no access to workspace ${wsId}` });
     }
-    const query =
-      typeof args.query === "string" && args.query.trim().length > 0
-        ? args.query
-        : undefined;
-    const kind = typeof args.kind === "string" ? args.kind : undefined;
-    const limit = typeof args.limit === "number" ? args.limit : undefined;
+    // The inputs take blanks: a blank query or container is not given.
+    const query = args.query?.trim() ? args.query : undefined;
+    const { kind, limit } = args;
     const offset = pageOffset(args.offset);
-    const containerId =
-      typeof args.containerId === "string" && args.containerId.trim()
-        ? args.containerId.trim()
-        : undefined;
+    const containerId = args.containerId?.trim() || undefined;
 
     // ── INTENT LOOKUP (the reverse index) ─────────────────────────────────
     // "Which installed capability can send a message?" answered WITHOUT the
@@ -390,8 +412,8 @@ export const capabilityHandlers: McpHandlerMap = {
     if (args.intent !== undefined) {
       const { intentError, isKnownIntent } =
         await import("../../../services/capabilities/intent-registry.js");
-      const intent = typeof args.intent === "string" ? args.intent : null;
-      if (intent === null || !(await isKnownIntent(intent))) {
+      const { intent } = args;
+      if (!(await isKnownIntent(intent))) {
         return ok({ error: intentError(args.intent) });
       }
       const { capabilitiesByIntent } =
@@ -559,9 +581,21 @@ export const capabilityHandlers: McpHandlerMap = {
           ? undefined
           : DEFAULT_QUERY_LIMIT
         : CAPABILITIES_PAGE_DEFAULT);
+    // LIVE REACH: a verb whose reach is pod state (`http.get_json` → the
+    // pod's allow-list) says it on its row, read only when such a row can be
+    // shown. Stamped by the fold after the dedupe, like `blocked`.
+    const { LIVE_REACH_VERBS, readLiveVerbReach } =
+      await import("../../../services/proposals/part-reach.js");
+    const liveNames = new Set<string>(LIVE_REACH_VERBS);
+    const liveReach = await readLiveVerbReach(
+      cappedInput.flatMap((c) =>
+        c.kind === "skill" && liveNames.has(c.name) ? [c.name] : []
+      )
+    );
     const sections = sectionCapabilities(cappedInput, {
       limit: pageLimitEff,
       offset,
+      liveReach,
     });
     const countRows = (x: {
       integrations: unknown[];
@@ -670,9 +704,7 @@ export const capabilityHandlers: McpHandlerMap = {
         : {}),
     });
   },
-  synap_run_capability: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_run_capability: async (ctx) => {
     const {
       toolName,
       args,
@@ -691,16 +723,15 @@ export const capabilityHandlers: McpHandlerMap = {
       // Idempotency: a retried capability run resolves to the prior run's
       // proposal/result rather than firing twice. (Direct external-send verbs
       // still carry the residual double-send gap — see the decision below.)
-      idempotencyKey: args.idempotencyKey as string | undefined,
-      verbId: args.verbId as string | undefined,
-      skillId: args.skillId as string | undefined,
-      parameters: args.parameters as Record<string, unknown> | undefined,
+      idempotencyKey: args.idempotencyKey,
+      verbId: args.verbId,
+      skillId: args.skillId,
+      parameters: args.parameters,
       // Which of the capability's connections runs. The tool advertised no such
       // field until the schema was derived from the shared contract, so an
       // agent whose capability had two connected accounts had no way to say
       // which one to send from.
-      connectionSelector: args.connectionSelector as
-        { connectionId?: string; contextObjectId?: string } | undefined,
+      connectionSelector: args.connectionSelector,
       workspaceId: wsId,
       userId,
       // Thread the acting agent (set on agent-key remap) so an agent WRITE verb
@@ -711,6 +742,7 @@ export const capabilityHandlers: McpHandlerMap = {
       // the SAME source synap_create_verb reads). Lands on the resulting
       // `capability.run` proposal's session_id column; null outside a session.
       sessionId: sessionId ?? null,
+      ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     // Surface the same discriminated outcome the hub door returns, in a shape
     // the agent reads naturally (proposed is NOT an error). A `kind:"error"`
@@ -725,6 +757,13 @@ export const capabilityHandlers: McpHandlerMap = {
         error: outcome.message,
         ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
         ...(outcome.providerRef ? { providerRef: outcome.providerRef } : {}),
+        // A rate limit's time to try again, a provider setup's own link:
+        // what the agent acts on (Sources wave 9783abbc, defect 5).
+        ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+        ...(outcome.setupUrl ? { setupUrl: outcome.setupUrl } : {}),
+        // The verb's own refusal code (`PDF_ENGINE_OFF`, …): a field to
+        // branch on, never parsed out of the sentence.
+        ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
         // REPAIR — the structured argument diagnosis ({missing, wrongType,
         // unknown}) when the call was refused for bad parameters. The whole
         // point of validating BEFORE filing a proposal is that the agent can
@@ -743,7 +782,7 @@ export const capabilityHandlers: McpHandlerMap = {
     }
     return ok(outcome);
   },
-  synap_create_verb: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_create_verb: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, sessionId } =
       ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
@@ -808,11 +847,13 @@ export const capabilityHandlers: McpHandlerMap = {
       description: input.description,
       providerSpec: providerSpec as unknown as Record<string, unknown>,
       parameters: input.parameters,
+      metadata: createdVerbMetadata(input),
       // Fixed alongside this tool: skills.create's own checkPermissionOrPropose
       // call was missing agentUserId entirely (no input field for it existed),
       // so an agent-initiated create was evaluated as if the human owner did
       // it directly. Now threaded through, mirroring entities.ts's pattern.
       agentUserId: agentUserId ?? undefined,
+      ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
 
     // WIRING — the MCP door used to write NONE of the edges the tRPC door
@@ -847,9 +888,7 @@ export const capabilityHandlers: McpHandlerMap = {
       wiring,
     });
   },
-  synap_list_automations: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_list_automations: async (ctx) => {
     const {
       toolName,
       args,
@@ -867,8 +906,7 @@ export const capabilityHandlers: McpHandlerMap = {
     const result = await caller.automations.listAutomations({
       userId,
       workspaceId: requestedWorkspaceId ?? null,
-      status: args.status as
-        "draft" | "active" | "paused" | "error" | undefined,
+      status: args.status,
       // One row past the page tells whether another page exists.
       limit: autoLimit + 1,
       offset: autoOffset,
@@ -893,9 +931,7 @@ export const capabilityHandlers: McpHandlerMap = {
       note: AUTOMATIONS_DIGEST_NOTE,
     });
   },
-  synap_trigger_automation: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_trigger_automation: async (ctx) => {
     const {
       toolName,
       args,
@@ -906,7 +942,8 @@ export const capabilityHandlers: McpHandlerMap = {
       requestedWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    if (typeof args.id !== "string" || args.id.trim() === "") {
+    // The input takes blanks: a blank id is refused here.
+    if (args.id.trim() === "") {
       return ok({ error: "id (automation UUID) is required" });
     }
     // Mirror the EXISTING trigger path exactly (hubAutomationsRouter.trigger
@@ -932,15 +969,13 @@ export const capabilityHandlers: McpHandlerMap = {
       userId,
       workspaceId: requestedWorkspaceId ?? null,
       id: args.id,
-      payload: args.payload as Record<string, unknown> | undefined,
+      payload: args.payload,
       agentUserId: agentUserId ?? undefined,
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
   },
-  synap_create_automation: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_create_automation: async (ctx) => {
     const {
       toolName,
       args,
@@ -951,22 +986,11 @@ export const capabilityHandlers: McpHandlerMap = {
       requestedWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    if (typeof args.name !== "string" || args.name.trim() === "") {
+    // The input takes blanks: a blank name is refused here.
+    if (args.name.trim() === "") {
       return ok({ error: "name is required" });
     }
-    if (typeof args.triggerType !== "string") {
-      return ok({
-        error: "triggerType is required (event | cron | webhook | manual)",
-      });
-    }
-    const flow = args.flowDefinition as
-      { nodes?: unknown; edges?: unknown } | undefined;
-    if (!flow || !Array.isArray(flow.nodes) || !Array.isArray(flow.edges)) {
-      return ok({
-        error:
-          "flowDefinition is required and must be { nodes: [...], edges: [...] }",
-      });
-    }
+    const flow = args.flowDefinition;
     // ── Capability-step validation (BEFORE the governance gate) ────────────
     // A `capability` node names a VERB; nothing used to check that the verb
     // exists, so an agent could create an automation whose step calls a verb
@@ -986,16 +1010,13 @@ export const capabilityHandlers: McpHandlerMap = {
         loadIndex: async () => {
           const { listCapabilities } =
             await import("../../../services/capabilities/capability-registry.js");
+          // Validate against what the RUN will resolve: the owner
+          // `automations.create` stamps (the person), whose lens also holds
+          // the skills its agent made (they are the person's).
+          const owner = await ownerAndActor(db, userId, agentUserId);
           const caps = await listCapabilities({
             workspaceId: requestedWorkspaceId ?? null,
-            // The EXECUTION identity, not the bearer. `automations.create` sets
-            // `createdBy = agentUserId ?? ctx.userId`, and at run time a
-            // capability node resolves under that owner — `visibleSkillsWhere`
-            // has a per-user tier, so validating as the human would both
-            // FALSE-REJECT an agent-owned user-scoped skill and FALSE-ACCEPT a
-            // human-owned one that then throws "not found" mid-run. Keep this
-            // expression identical to the `createdBy` one below.
-            userId: agentUserId ?? userId,
+            userId: owner.ownerId,
           });
           const verbIds = new Set<string>();
           const capabilityIds = new Set<string>();
@@ -1095,10 +1116,9 @@ export const capabilityHandlers: McpHandlerMap = {
     // resultRouting (optional) threads into metadata.resultRouting — the SET
     // path for the per-entity/per-type run routing. We build the FULL metadata
     // bag here (a create, not an update), so no wholesale-replace hazard.
-    const resultRouting = args.resultRouting as
-      "per_type" | "per_entity" | "trigger" | undefined;
+    const { resultRouting } = args;
     const metadata: Record<string, unknown> = {
-      ...((args.metadata as Record<string, unknown> | undefined) ?? {}),
+      ...args.metadata,
       ...(resultRouting ? { resultRouting } : {}),
     };
     // GOVERNED create (hubAutomationsRouter.createAutomation → automationsRouter
@@ -1115,20 +1135,106 @@ export const capabilityHandlers: McpHandlerMap = {
       // so the MCP caller passes agentUserId and needs no explicit source.
       workspaceId: requestedWorkspaceId ?? null,
       name: args.name,
-      description: args.description as string | undefined,
-      triggerType: args.triggerType as "event" | "cron" | "webhook" | "manual",
-      triggerConfig:
-        (args.triggerConfig as Record<string, unknown> | undefined) ?? {},
-      flowDefinition: flow as {
-        nodes: Record<string, unknown>[];
-        edges: Record<string, unknown>[];
-      },
-      status:
-        (args.status as "draft" | "active" | "paused" | "error" | undefined) ??
-        "active",
+      description: args.description,
+      triggerType: args.triggerType,
+      triggerConfig: args.triggerConfig ?? {},
+      flowDefinition: flow,
+      status: args.status ?? "active",
       metadata,
+      ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
+  },
+  /**
+   * The edit twin of `synap_create_automation`: no MCP tool could edit an
+   * automation's steps (knowledge 8685eecb / b4df2176), so an agent could
+   * create a flow and never propose a correction to it.
+   *
+   * ROUTING. Through `hubAutomationsRouter.updateAutomation` →
+   * `automationsRouter.update`, the SAME door the person's editor, Hub REST
+   * `PATCH /automations/{id}` and the CLI use. That door validates the new
+   * steps (node contract, verbs, playbooks, cycles) BEFORE governance (an
+   * activation proposal included), and an
+   * agent's edit goes through `gateAgentAutomationChange` (the structure
+   * floor proposes; "proposed" is success). Nothing here writes directly.
+   */
+  synap_update_automation: async (ctx) => {
+    const {
+      toolName,
+      args,
+      userId,
+      apiKeyScopes,
+      caller,
+      requestedWorkspaceId,
+    } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    // The input takes blanks: a blank id is refused here.
+    if (args.id.trim() === "") {
+      return ok({ error: "id (automation UUID) is required" });
+    }
+    if (args.name !== undefined && args.name.trim() === "") {
+      return ok({ error: "name cannot be blank: omit it to keep the name" });
+    }
+    const changes = [
+      "name",
+      "description",
+      "triggerType",
+      "triggerConfig",
+      "flowDefinition",
+      "status",
+      "metadata",
+    ] as const;
+    if (!changes.some((k) => args[k] !== undefined)) {
+      return ok({
+        error: `Nothing to change: send at least one of ${changes.join(", ")}.`,
+      });
+    }
+    try {
+      const result = await caller.automations.updateAutomation({
+        userId,
+        workspaceId: requestedWorkspaceId ?? null,
+        id: args.id,
+        name: args.name,
+        description: args.description,
+        triggerType: args.triggerType,
+        triggerConfig: args.triggerConfig,
+        flowDefinition: args.flowDefinition,
+        status: args.status,
+        metadata: args.metadata,
+        ...(args.expectedVersion !== undefined
+          ? { expectedVersion: args.expectedVersion }
+          : {}),
+        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+      });
+      return ok(result);
+    } catch (err) {
+      if (err instanceof TRPCError && err.code === "NOT_FOUND") {
+        return ok({
+          status: "not_found",
+          error: `No automation ${args.id}. Find ids with synap_list_automations.`,
+        });
+      }
+      // A refused definition names what to fix (BAD_REQUEST from the door's
+      // validator): hand it back, so the agent can correct and resend.
+      if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+        return ok({ status: "invalid", error: err.message });
+      }
+      // The definition moved since the agent read it: hand back the version
+      // to re-read against.
+      const currentVersion =
+        err instanceof TRPCError && err.code === "CONFLICT"
+          ? (err.cause as { currentVersion?: unknown } | undefined)
+              ?.currentVersion
+          : undefined;
+      if (typeof currentVersion === "number") {
+        return ok({
+          status: "stale",
+          currentVersion,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      throw err;
+    }
   },
   /**
    * ONE discovery door across four catalogs (capabilities, intents,
@@ -1136,23 +1242,31 @@ export const capabilityHandlers: McpHandlerMap = {
    * `services/capabilities/find-intent.ts` for every founder decision it
    * encodes; this adapter only reads args and hands the result back whole.
    */
-  synap_find: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_find: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const intent = typeof args.intent === "string" ? args.intent.trim() : "";
+    // The input takes blanks: a blank intent is refused here.
+    const intent = args.intent.trim();
     if (!intent) {
       return ok({
         error:
           'intent is required — say what you want to DO, in your own words (e.g. "send an email to a client"). To browse instead of search, call synap_list_capabilities with no query.',
       });
     }
+    // An EMPTY catalogs list is refused, like tRPC `knowledge.find` (`.min(1)`):
+    // it used to read as "all of them", an answer to a question nobody asked.
+    // Omitting `catalogs` is how to say "all".
+    if (Array.isArray(args.catalogs) && args.catalogs.length === 0) {
+      return ok({
+        error:
+          "catalogs is an empty list — name at least one catalog to search, or omit `catalogs` to search all of them.",
+      });
+    }
     // Same lens rule as synap_list_capabilities: absent = POD altitude, which
     // is what "what can this pod do?" almost always means. A LENS, never an
     // authorization — `listCapabilities` reads null as pod altitude.
-    const wsId =
-      typeof args.workspaceId === "string" && args.workspaceId.trim()
-        ? args.workspaceId
-        : null;
+    // The input takes blanks: a blank id is the pod lens.
+    const wsId = args.workspaceId?.trim() ? args.workspaceId : null;
     // READ FLOOR + the search itself: the ONE entry every find door uses
     // (`findForCaller`), so this door and tRPC `knowledge.find` cannot
     // disagree about whose lens is readable.
@@ -1163,10 +1277,9 @@ export const capabilityHandlers: McpHandlerMap = {
       workspaceId: wsId,
       userId,
       ...(agentUserId ? { agentUserId } : {}),
-      // Unknown names are dropped by the service, and a list that ends up
-      // empty falls back to all of them — never "searched nothing, no match".
-      ...(Array.isArray(args.catalogs) ? { catalogs: args.catalogs } : {}),
-      ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+      // Omitted = all of them; an empty list was refused above.
+      ...(args.catalogs ? { catalogs: args.catalogs } : {}),
+      ...(args.limit !== undefined ? { limit: args.limit } : {}),
       ...(args.explain === true ? { explain: true } : {}),
     });
     if (!found.ok) {
@@ -1176,4 +1289,4 @@ export const capabilityHandlers: McpHandlerMap = {
     }
     return ok(found.result);
   },
-};
+} satisfies McpHandlerMap;

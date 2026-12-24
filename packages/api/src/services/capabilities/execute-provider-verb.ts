@@ -27,7 +27,12 @@ import {
   type ConnectionSelector,
   type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
-import { interpolateString, interpolateTyped } from "../_shared/interpolate.js";
+import {
+  interpolateString,
+  interpolateTyped,
+  paramPlaceholderTokens,
+} from "../_shared/interpolate.js";
+import { halvedConcurrency } from "../event-sync/sync-pacing.js";
 import { encodeFormBody } from "../../connectors/form-encode.js";
 
 type DetailSpec = Omit<ProviderVerbSpec, "tool" | "expand">;
@@ -41,6 +46,8 @@ interface CallCtx {
   connectionSelector?: ConnectionSelector | null;
   /** The run's focus session — a stage worker's send ceiling counts by it. */
   sessionId?: string | null;
+  /** The verb (skill name): which ways to connect may serve it. */
+  verb?: string | null;
 }
 
 // ── dot-path getter ───────────────────────────────────────────────────────────
@@ -273,6 +280,18 @@ export function buildProviderRequest(
 ): ProviderRequestParts {
   const mapped = applyParamMapping(spec, parameters);
   const mappedForPath = encodeForPath(spec, mapped);
+  // A blank path segment calls another resource (`/users//posts` answered an
+  // empty list as if there were no posts): refused before the call, by name.
+  // Query and body keep dropping blank values on purpose.
+  const pathTokens = paramPlaceholderTokens(spec.pathTemplate);
+  for (const name of pathTokens) {
+    const v = mappedForPath[name];
+    if (v === undefined || v === null || String(v).trim() === "") {
+      throw new Error(
+        `provider verb: path parameter "${name}" is missing. Expected parameters: ${pathTokens.join(", ")}.`
+      );
+    }
+  }
   const path = interpolateString(spec.pathTemplate, mappedForPath);
 
   // GraphQL: one POST of a `{ query, variables }` body to the endpoint path (no
@@ -393,6 +412,7 @@ async function executeSingleCall(
     workspaceId: ctx.workspaceId,
     connectionSelector: ctx.connectionSelector,
     sessionId: ctx.sessionId ?? null,
+    verb: ctx.verb ?? null,
     alreadyApproved: isReadMethod,
   });
 
@@ -448,17 +468,85 @@ async function executeSingleCall(
 
 // ── expand: bounded per-id detail fan-out, merged into list items ─────────────
 
+/** Waits made on a rate limit or a temporary failure of one detail call. */
+const EXPAND_RETRY_WAITS_MS = [2_000, 8_000] as const;
+/** The longest a detail call waits for a provider's Retry-After; longer, the call fails. */
+const EXPAND_MAX_WAIT_MS = 20_000;
+
+/** The clock an expand detail waits on (a seam: tests replace it). */
+export const expandClock = {
+  wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  now: () => Date.now(),
+};
+
+/** A detail failure no other id would escape: it fails the whole verb call. */
+function isWaitable(
+  outcome: Extract<SingleOutcome, { kind: "error" }>
+): boolean {
+  return (
+    outcome.errorClass === "rate_limited" || outcome.errorClass === "transient"
+  );
+}
+
+/**
+ * ONE detail call. A rate limit or a temporary failure is waited out inside
+ * the call (the provider's Retry-After when it names one and it is short, else
+ * a short backoff), at most twice, the same policy as the sync's own
+ * full-content reads (`declared-sync-kind.ts`). `onRateLimit` fires on every
+ * rate limit met, so the caller can slow the expansion.
+ */
+async function detailWithRetry(
+  detail: DetailSpec,
+  id: unknown,
+  ctx: CallCtx,
+  onRateLimit: () => void
+): Promise<SingleOutcome> {
+  for (let attempt = 0; ; attempt += 1) {
+    const outcome = await executeSingleCall(detail, { id }, ctx);
+    if (outcome.kind === "error" && outcome.errorClass === "rate_limited") {
+      onRateLimit();
+    }
+    if (
+      outcome.kind !== "error" ||
+      !isWaitable(outcome) ||
+      attempt >= EXPAND_RETRY_WAITS_MS.length
+    ) {
+      return outcome;
+    }
+    const retryAt = (outcome.result as { retryAt?: string } | null)?.retryAt;
+    const until = retryAt
+      ? Date.parse(retryAt) - expandClock.now()
+      : Number.NaN;
+    const wait = Number.isNaN(until)
+      ? EXPAND_RETRY_WAITS_MS[attempt]!
+      : Math.max(0, until);
+    if (wait > EXPAND_MAX_WAIT_MS) return outcome;
+    await expandClock.wait(wait);
+  }
+}
+
+/**
+ * The per-id detail fan-out. A rate limit or a temporary failure that outlasts
+ * its waits fails the WHOLE verb call (the failed envelope is returned, no
+ * further chunk starts): a list handed on with `error` on the items the
+ * provider never answered would be read as complete, and its callers (the
+ * Gmail sync skips an item with an `error`) would drop those items for good.
+ * Any other failure (gone, refused for that id) stays that item's `error`.
+ */
 async function runExpand(
   shaped: unknown,
   expand: NonNullable<ProviderVerbSpec["expand"]>,
   ctx: CallCtx
-): Promise<unknown> {
+): Promise<{ failed: unknown } | { value: unknown }> {
   const arr = getPath(shaped, expand.forEachIdFrom);
-  if (!Array.isArray(arr)) return shaped;
+  if (!Array.isArray(arr)) return { value: shaped };
 
-  const concurrency = Math.max(1, expand.concurrency ?? 5);
-  for (let i = 0; i < arr.length; i += concurrency) {
-    const chunk = arr.slice(i, i + concurrency);
+  let width = Math.max(1, expand.concurrency ?? 5);
+  for (let i = 0; i < arr.length;) {
+    const chunk = arr.slice(i, i + width);
+    i += chunk.length;
+    const met = { rateLimit: false };
+    let failed: unknown = null;
     await Promise.all(
       chunk.map(async (item) => {
         const isObj = item != null && typeof item === "object";
@@ -466,8 +554,12 @@ async function runExpand(
           const id = isObj
             ? ((item as Record<string, unknown>).id ?? item)
             : item;
-          const outcome = await executeSingleCall(expand.detail, { id }, ctx);
-          if (
+          const outcome = await detailWithRetry(expand.detail, id, ctx, () => {
+            met.rateLimit = true;
+          });
+          if (outcome.kind === "error" && isWaitable(outcome)) {
+            failed ??= outcome.result;
+          } else if (
             outcome.kind === "shaped" &&
             isObj &&
             outcome.value &&
@@ -482,8 +574,10 @@ async function runExpand(
         }
       })
     );
+    if (failed !== null) return { failed };
+    if (met.rateLimit) width = halvedConcurrency(width);
   }
-  return shaped;
+  return { value: shaped };
 }
 
 // ── public entry ──────────────────────────────────────────────────────────────
@@ -496,6 +590,11 @@ export async function executeProviderVerb(
     workspaceId?: string;
     connectionSelector?: ConnectionSelector | null;
     sessionId?: string | null;
+    /**
+     * The verb's name (its skill's): a tool with several ways to connect runs
+     * it only with the ways it accepts (design 26e884d9).
+     */
+    verb?: string | null;
   }
 ): Promise<unknown> {
   const ctx: CallCtx = {
@@ -504,6 +603,7 @@ export async function executeProviderVerb(
     tool: spec.tool,
     connectionSelector: opts.connectionSelector ?? null,
     sessionId: opts.sessionId ?? null,
+    verb: opts.verb ?? null,
   };
 
   const outcome = await executeSingleCall(spec, parameters ?? {}, ctx);
@@ -513,7 +613,7 @@ export async function executeProviderVerb(
   if (outcome.kind === "proposed") return outcome.result;
   if (outcome.kind === "error") return outcome.result;
 
-  let shaped = outcome.value;
-  if (spec.expand) shaped = await runExpand(shaped, spec.expand, ctx);
-  return shaped;
+  if (!spec.expand) return outcome.value;
+  const expanded = await runExpand(outcome.value, spec.expand, ctx);
+  return "failed" in expanded ? expanded.failed : expanded.value;
 }

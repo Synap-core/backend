@@ -50,6 +50,7 @@ import {
   focusSessions,
   getRequestGrant,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   users,
   readWorkspacePlacementRung,
   setSessionStatus,
@@ -57,7 +58,10 @@ import {
   type SessionWorkspaceRung,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { SESSION_TITLE_MAX } from "@synap-core/types/focus-sessions";
+import {
+  SESSION_TITLE_MAX,
+  UNDERWAY_SESSION_STATUSES,
+} from "@synap-core/types/focus-sessions";
 import type { Hold } from "@synap-core/types/lifecycle";
 import type { ExpectedOutput, SlotAnswer } from "@synap/playbooks";
 import { isDeclinedValue } from "@synap-core/types/ask";
@@ -84,8 +88,12 @@ export { ORCHESTRATOR_APPROVAL_SLOT };
 /** The orchestrator's one deliverable before the yes. */
 export const ORCHESTRATOR_PLAN_SLOT = "merged-plan";
 
-/** Statuses a session can be orchestrated from: running, or already paused. */
-const ORCHESTRATABLE = ["active", "paused"] as const;
+/**
+ * Statuses a session can be orchestrated from: started and not ended (the
+ * `active` and `paused` categories), except the reaper's `stale` — a quiet
+ * session is resumed first, then orchestrated.
+ */
+const ORCHESTRATABLE = UNDERWAY_SESSION_STATUSES.filter((s) => s !== "stale");
 
 /** THE input, parsed by all three transports. */
 export const startOrchestratorInputSchema = z.object({
@@ -348,6 +356,10 @@ export async function startOrchestrator(p: {
       ownerId: p.userId,
       agentId: input.agentId,
       agentName,
+      // The orchestrator session it is handed runs no playbook
+      // (`applyOrchestration`, `templateId: null`) and names no code
+      // deliverable: general work, never code.
+      session: { playbookId: null, playbookWork: null, declaresCode: false },
     });
     if (refused) throw new TRPCError({ code: "BAD_REQUEST", message: refused });
   }
@@ -551,15 +563,7 @@ export async function applyOrchestration(p: {
         metadata: p.proposalId ? { proposalId: p.proposalId } : {},
       }))
     )
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    });
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT);
 
   // 3. The holds. A session already paused keeps the hold it has.
   const hold = orchestratorHold(orchestrator.id);
@@ -623,6 +627,7 @@ export async function applyOrchestration(p: {
           userId: p.ownerId,
           agentUserId: p.senderAgentId,
           sessionPost: resolved.meta,
+          settleSessionPost: resolved.settle,
           idempotencyKey,
         });
       } else {

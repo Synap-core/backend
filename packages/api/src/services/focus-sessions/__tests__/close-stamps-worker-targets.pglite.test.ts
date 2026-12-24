@@ -68,11 +68,13 @@ vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   links,
   playbookRuns,
   playbooks,
   proposals,
+  sessionRunners,
 } from "@synap/database";
 import { completeFocusSession } from "../complete-session.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
@@ -85,7 +87,10 @@ beforeAll(async () => {
   await h.init();
   for (const t of [
     focusSessions,
+    eventOutbox,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     links,
     playbookRuns,
     playbooks,

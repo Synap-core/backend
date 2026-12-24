@@ -7,6 +7,7 @@
  * runs for real.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   subscription: null as any,
@@ -18,51 +19,57 @@ const h = vi.hoisted(() => ({
   updates: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("@synap/database", () => {
-  class CpRelayVaultUnresolvedError extends Error {
-    readonly code = "vault-unresolved" as const;
-    constructor(readonly unresolvedRows: number) {
-      super("relay row present, vault reference unresolved");
-    }
-  }
-  return {
-    CpRelayVaultUnresolvedError,
-    eq: () => "eq",
-    // The pod's one pod→CP credential door on its legacy relay-key branch (the
-    // pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
-    podCpAuthHeaders: async () => {
-      if (h.credentialError) throw h.credentialError;
-      return h.credential
-        ? {
-            via: "relay-key",
-            headers: { Authorization: `Bearer ${h.credential.key}` },
-            bearer: h.credential.key,
-            expiresAt: h.credential.expiresAt,
-          }
-        : null;
-    },
-    db: {
-      query: {
-        sourceSubscriptions: { findFirst: async () => h.subscription },
-        sourceConfigs: { findFirst: async () => h.sourceConfig },
-      },
-      update: () => ({
-        set: (v: Record<string, unknown>) => ({
-          where: async () => {
-            h.updates.push(v);
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      class CpRelayVaultUnresolvedError extends Error {
+        readonly code = "vault-unresolved" as const;
+        constructor(readonly unresolvedRows: number) {
+          super("relay row present, vault reference unresolved");
+        }
+      }
+      return {
+        CpRelayVaultUnresolvedError,
+        eq: () => "eq",
+        // The pod's one pod→CP credential door on its legacy relay-key branch (the
+        // pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
+        podCpAuthHeaders: async () => {
+          if (h.credentialError) throw h.credentialError;
+          return h.credential
+            ? {
+                via: "relay-key",
+                headers: { Authorization: `Bearer ${h.credential.key}` },
+                bearer: h.credential.key,
+                expiresAt: h.credential.expiresAt,
+              }
+            : null;
+        },
+        db: {
+          query: {
+            sourceSubscriptions: { findFirst: async () => h.subscription },
+            sourceConfigs: { findFirst: async () => h.sourceConfig },
           },
-        }),
-      }),
-    },
-  };
-});
+          update: () => ({
+            set: (v: Record<string, unknown>) => ({
+              where: async () => {
+                h.updates.push(v);
+              },
+            }),
+          }),
+        },
+      };
+    })()
+  )
+);
 
 vi.mock("@synap/database/schema", () => ({
   sourceSubscriptions: { id: "id" },
   sourceConfigs: { id: "id" },
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
 }));
 

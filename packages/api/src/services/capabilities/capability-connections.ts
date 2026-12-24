@@ -24,6 +24,7 @@ import {
   and,
   eq,
   isNull,
+  isNotNull,
   asc,
   drizzleSql,
 } from "@synap/database";
@@ -36,6 +37,9 @@ import {
   vaultGrants,
 } from "@synap/database/schema";
 import { makeVaultReference, vaultSecretIdOf } from "@synap-core/types/vault";
+import { isSourceAccountHint } from "./source-account-hint.js";
+import { refuseKeyWithoutVault } from "../../utils/vault-refusal.js";
+import { credentialKind } from "./credential-kind.js";
 
 import { requirePodAdmin, isPodAdmin } from "../../utils/workspace-role.js";
 import { resolveBroker } from "../../connectors/index.js";
@@ -58,8 +62,12 @@ export interface CapabilityCredentialView {
   contextId: string | null;
   isDefault: boolean;
   accountHint: string | null;
-  /** 'nango' when the credential delegates to Nango, else 'vault' (direct key). */
-  kind: "nango" | "vault";
+  /**
+   * 'nango' when the credential delegates to Nango, 'source' for a SOURCE the
+   * pod reads that holds no secret at all (a Storybook: its account hint names
+   * it), else 'vault' (direct key).
+   */
+  kind: "nango" | "vault" | "source";
   /**
    * Pod-wide (0211): a shared vault key any member may USE for this capability
    * without a per-user grant. VAULT ONLY; write-gated to pod-admins.
@@ -85,20 +93,16 @@ export interface CapabilityCredentialView {
   persisted: boolean;
 }
 
-/**
- * kind heuristic — determined WITHOUT decrypting the value (a list must stay
- * cheap and must never touch plaintext). A Nango credential is the one that
- * delegates its secret to a provider connection: it carries a
- * `provider_integration_id` FK or an `account_hint` (the 1-of-N account
- * selector). Everything else is a direct vault key.
- */
-function credentialKind(row: {
-  providerIntegrationId: string | null;
-  accountHint: string | null;
-}): "nango" | "vault" {
-  return row.providerIntegrationId != null || row.accountHint != null
-    ? "nango"
-    : "vault";
+/** The registry row's kind, without decrypting it (a leaf module: `credential-kind.ts`). */
+export { credentialKind };
+
+/** The credential doors never write a source hint: only `addSourceConnection` does. */
+function refuseSourceHint(hint: string | null | undefined): void {
+  if (isSourceAccountHint(hint)) {
+    throw new Error(
+      "This account hint names a source the pod reads (it holds no secret); connect it with its own verb (storybook.sync), not as a credential."
+    );
+  }
 }
 
 /**
@@ -543,6 +547,29 @@ export async function updateCredential(
     credentialId,
     actorUserId
   );
+  // A source holds no secret, ever, and no credential becomes a source: its
+  // hint is written once, by addSourceConnection.
+  if (
+    input.accountHint !== undefined &&
+    input.accountHint !== existing.accountHint
+  ) {
+    refuseSourceHint(input.accountHint);
+  }
+  if (credentialKind(existing) === "source") {
+    if (input.value !== undefined) {
+      throw new Error(
+        "A source connection holds no secret: it cannot be given a key."
+      );
+    }
+    if (
+      input.accountHint !== undefined &&
+      input.accountHint !== existing.accountHint
+    ) {
+      throw new Error(
+        "A source connection's account hint names its source: it cannot be changed."
+      );
+    }
+  }
 
   // Promoting a per-user credential TO pod-wide is itself a pod-level privileged
   // action (loadOwnedCredential only gated the existing state). VAULT ONLY: a
@@ -970,8 +997,58 @@ async function disconnectConnectionWrite(input: {
 export async function addCredential(
   ...args: Parameters<typeof addCredentialWrite>
 ): ReturnType<typeof addCredentialWrite> {
+  refuseSourceHint(args[0].accountHint);
+  // A key to keep needs the vault's server key: refused, typed, before any
+  // write (encrypting would otherwise throw an untyped error mid-door).
+  refuseKeyWithoutVault(!!args[0].value);
   try {
     return await addCredentialWrite(...args);
+  } finally {
+    invalidateUrlReaderCache();
+  }
+}
+
+/**
+ * Record a SOURCE connection: a registry row with no secret (an empty blob, as
+ * a Nango pointer row stores) whose account hint names what the pod reads
+ * (`storybook:<repo|url>`). Its only job is to give connection sync a
+ * connection to run and govern: the first run is still ONE import proposal the
+ * person approves. Idempotent per (capability, owner, hint): an existing live
+ * row is returned as it is.
+ */
+export async function addSourceConnection(input: {
+  capabilityId: string;
+  actorUserId: string;
+  label: string;
+  accountHint: string;
+}): Promise<{ id: string; created: boolean }> {
+  if (!isSourceAccountHint(input.accountHint)) {
+    throw new Error(
+      `addSourceConnection: ${JSON.stringify(input.accountHint)} is not a source account hint.`
+    );
+  }
+  const [existing] = await db
+    .select({ id: secrets.id })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.capabilityId, input.capabilityId),
+        eq(secrets.userId, input.actorUserId),
+        eq(secrets.accountHint, input.accountHint),
+        isNull(secrets.deletedAt)
+      )
+    )
+    .limit(1);
+  if (existing) return { id: existing.id, created: false };
+  try {
+    // No `value`: the row stores the empty blob, never a secret.
+    const view = await addCredentialWrite({
+      capabilityId: input.capabilityId,
+      actorUserId: input.actorUserId,
+      label: input.label,
+      accountHint: input.accountHint,
+    });
+    return { id: view.id, created: true };
   } finally {
     invalidateUrlReaderCache();
   }
@@ -985,6 +1062,69 @@ export async function removeCredential(
   } finally {
     invalidateUrlReaderCache();
   }
+}
+
+/**
+ * Remove a key-only source (`connectors.sources` row with `keyOnly`): the
+ * source is the GROUP of one owner's hint-less keys for one capability, and its
+ * row id is the first key's `secrets` id (never a broker connection id, so
+ * `connectors.disconnect` cannot find it). Each key goes through
+ * `removeCredential`, the governed door (soft-delete + audit + default
+ * promotion); the owner / pod-wide / pod-admin floor is checked for the whole
+ * group BEFORE the first write, so a refusal leaves every key in place.
+ * `not_found` only when the id names no live hint-less key.
+ */
+export async function removeKeySource(input: {
+  sourceId: string;
+  actorUserId: string;
+}): Promise<
+  { ok: true; removed: number } | { ok: false; reason: "not_found" }
+> {
+  const { sourceId, actorUserId } = input;
+  const [head] = await db
+    .select({
+      userId: secrets.userId,
+      capabilityId: secrets.capabilityId,
+    })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.id, sourceId),
+        isNotNull(secrets.capabilityId),
+        isNull(secrets.accountHint),
+        isNull(secrets.providerIntegrationId),
+        isNull(secrets.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!head) return { ok: false, reason: "not_found" };
+  const group = await db
+    .select({
+      id: secrets.id,
+      userId: secrets.userId,
+      isPodWide: secrets.isPodWide,
+    })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.userId, head.userId),
+        eq(secrets.capabilityId, head.capabilityId!),
+        isNull(secrets.accountHint),
+        isNull(secrets.providerIntegrationId),
+        isNull(secrets.deletedAt)
+      )
+    );
+  if (group.some((r) => r.isPodWide || r.userId !== actorUserId)) {
+    await requirePodAdmin(actorUserId);
+  }
+  for (const r of group) {
+    await removeCredential({
+      capabilityId: head.capabilityId!,
+      credentialId: r.id,
+      actorUserId,
+    });
+  }
+  return { ok: true, removed: group.length };
 }
 
 export async function disconnectConnection(

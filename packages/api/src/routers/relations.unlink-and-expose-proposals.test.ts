@@ -27,11 +27,15 @@ const {
 } = vi.hoisted(() => {
   const selectQueue: unknown[][] = [];
   const mockRelationFindFirst = vi.fn();
+  const limit = () => Promise.resolve(selectQueue.shift() ?? []);
   const mockDatabase = {
     select: () => ({
       from: () => ({
         where: () => ({
-          limit: () => Promise.resolve(selectQueue.shift() ?? []),
+          limit,
+          // The share door's target read orders by the owner rule
+          // (share-service loadTarget → owningEntityOrder) before its limit.
+          orderBy: () => ({ limit }),
         }),
       }),
     }),

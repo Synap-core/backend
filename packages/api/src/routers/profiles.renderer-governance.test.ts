@@ -105,6 +105,8 @@ describe("profiles.setProfileRendererOverride governance", () => {
     });
     expect(h.setProfileRenderer).toHaveBeenCalledWith({
       userId: "user-1",
+      // The actor reaches the write (a Home write stamps an agent's act).
+      agentUserId: null,
       workspaceId: "workspace-1",
       profileSlug: "contact",
       slot: "detail",

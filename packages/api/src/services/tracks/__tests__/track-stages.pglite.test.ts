@@ -25,6 +25,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -117,6 +118,12 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
@@ -142,7 +149,8 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (orig) => ({
   guidanceForBlockedSlots: async () => undefined,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   channelMembers,
   channels,
@@ -156,6 +164,7 @@ import {
   proposals,
   workspaces,
   workspaceMembers,
+  apiKeys,
   users,
   links,
   sessionEvaluations,
@@ -219,24 +228,6 @@ const CHECK_STAGES = [
   },
 ];
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const def =
-      c.name === "id"
-        ? " default gen_random_uuid()"
-        : c.name === "started_at" || c.name === "created_at"
-          ? " default now()"
-          : "";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -299,36 +290,41 @@ async function sessionRow(id: string) {
 let trackId: string;
 /** A fresh track for M2/M5 (M1/M3 file sessions at every stage of `trackId`). */
 let stageTrack: string;
+let stageSession: string;
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    proposals,
-    users,
-    workspaces,
-    workspaceMembers,
-    links,
-    playbooks,
-    projects,
-    // A goal's status flip owes its transition here (status-flow W1).
-    lifecycleTransitionOutbox,
-    sessionEvaluations,
-    podMembers,
-    projectMembers,
-    // Who is on a goal (0348): `startTrack` seeds the owner row.
-    trackParticipants,
-    // The waiting-on collector reads owed slots through the needs-you lens
-    // (a session's agent activity).
-    chatTurns,
-    messages,
-    events,
-    // A member's run on a team goal is read through the room roster
-    // (`sessionReadableWhere` with `roster`).
-    channels,
-    channelMembers,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      focusSessions,
+      proposals,
+      users,
+      workspaces,
+      workspaceMembers,
+      apiKeys,
+      links,
+      playbooks,
+      projects,
+      // A goal's status flip owes its transition here (status-flow W1).
+      lifecycleTransitionOutbox,
+      sessionEvaluations,
+      podMembers,
+      projectMembers,
+      // Who is on a goal (0348): `startTrack` seeds the owner row.
+      trackParticipants,
+      // The waiting-on collector reads owed slots through the needs-you lens
+      // (a session's agent activity).
+      chatTurns,
+      messages,
+      events,
+      // A member's run on a team goal is read through the room roster
+      // (`sessionReadableWhere` with `roster`).
+      channels,
+      channelMembers,
+    ] as unknown as PgTable[])
+  );
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
   // workspaces) — `podReaderWhere`. This fixture models provisioned users.
@@ -644,6 +640,34 @@ describe("M2 startStageSession + offer", () => {
     expect(
       row.expected_outputs.find((o) => o.kind === PARAM_SLOT_KIND)
     ).toMatchObject({ label: "Answer: Audience", owner: "human" });
+    stageSession = data.id as string;
+  });
+
+  it("the value answered ON THE GOAL retires that owed slot (decision a93a7086 Q4, finding 08c8dd19)", async () => {
+    const done = await setTrackParams({
+      trackId: stageTrack,
+      params: { audience: "founders" },
+      actor: human,
+    });
+    if (done.status === "proposed") throw new Error("unexpected proposal");
+    const slot = (await sessionRow(stageSession)).expected_outputs.find(
+      (o) => o.kind === PARAM_SLOT_KIND
+    );
+    expect(slot).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    expect(typeof slot!.retiredAt).toBe("string");
+    // The session itself is still open work: only the question left.
+    expect((await sessionRow(stageSession)).status).not.toBe("closed");
+    // Cleared again: the later starts on this goal still owe `audience`.
+    const cleared = await setTrackParams({
+      trackId: stageTrack,
+      params: { audience: null },
+      actor: human,
+    });
+    if (cleared.status === "proposed") throw new Error("unexpected proposal");
+    expect(cleared.track.params).toEqual({ budget: 500 });
   });
 
   it("is IDEMPOTENT: the open session filed at the stage comes back as `existing`", async () => {
@@ -784,10 +808,10 @@ describe("M5 stage history", () => {
     const counts = Object.fromEntries(
       view.stages.map((s) => [s.key, s.sessionCount])
     );
-    // One human session at build. The agent-started session at discover is
-    // still an undecided agent DRAFT (origin agent, no triage receipt): the
-    // project path's default lens hides it, so its stage does not count it.
-    expect(counts).toEqual({ discover: 0, build: 1, ship: 0 });
+    // One human session at build, and one at discover: the agent-started one,
+    // born open (decision 6207d8da, `born-open.ts`), so the project path's
+    // default lens lists it and its stage counts it.
+    expect(counts).toEqual({ discover: 1, build: 1, ship: 0 });
   });
 
   it("counts the PROJECT PATH's set: my session counts; another member's session and an undecided agent draft are not listed there, so not counted", async () => {
@@ -809,7 +833,76 @@ describe("M5 stage history", () => {
       (await getTrack(stageTrack, human))!,
       human
     );
-    expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(1);
+    // Mine, plus the born-open agent session above; not theirs, and not the
+    // raw row with no triage receipt (an agent's draft).
+    expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(2);
+  });
+});
+
+describe("a goal param answers the same-named playbook param", () => {
+  it("retires the followed playbook's card and its run reads the goal's value", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'Launch', 'active')`,
+      [project, USER]
+    );
+    const started = await startTrack({
+      projectId: project,
+      playbookId: METHOD,
+      params: { budget: 500 },
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unexpected proposal");
+    // A session on the goal that follows a playbook declaring its own
+    // `audience`: the follow owed the person that card.
+    const sessionId = randomUUID();
+    const card = {
+      kind: PARAM_SLOT_KIND,
+      key: "answer-audience",
+      label: "Answer: Audience",
+      owner: "human",
+      blockedReason: "decision",
+      owedSince: "2026-12-01T00:00:00.000Z",
+      paramName: "audience",
+    };
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, project_id, track_id, criteria, expected_outputs, agent_ids, metadata)
+       values ($1, $2, 'Write the launch post', 'active', $3, $4, '[]'::jsonb, $5::jsonb, '{}', $6::jsonb)`,
+      [
+        sessionId,
+        USER,
+        project,
+        started.track.id,
+        JSON.stringify([card]),
+        JSON.stringify({ params: { tone: "plain" } }),
+      ]
+    );
+
+    const done = await setTrackParams({
+      trackId: started.track.id,
+      params: { audience: "founders" },
+      actor: human,
+    });
+    if (done.status === "proposed") throw new Error("unexpected proposal");
+
+    const [row] = (
+      await q<{
+        expected_outputs: Array<Record<string, unknown>>;
+        metadata: Record<string, unknown>;
+      }>(
+        `select expected_outputs, metadata from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    expect(row!.expected_outputs[0]).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    // What the run reads (`metadata.params`): the goal's value, its own kept.
+    expect(row!.metadata.params).toEqual({
+      tone: "plain",
+      audience: "founders",
+    });
   });
 });
 

@@ -57,6 +57,10 @@ setup() {
   cp -R "$HERE/deploy/systemd" "$DEPLOY/systemd"
   printf 'DOMAIN=pod.example.com\nCOMPOSE_PROJECT_NAME=synap-backend\nPOSTGRES_PASSWORD=x\nJWT_SECRET=x\nKRATOS_SECRETS_COOKIE=x\nPOD_ADMIN_DOMAIN=pod-admin.example.com\n' > "$DEPLOY/.env"
   echo '{"auto":false}' > "$DEPLOY/state/update-policy.json"
+  # The pod's own setting says auto on, chosen by its owner: the operator's
+  # auto:false above still wins, so a timer start (case C) runs nothing.
+  mkdir -p "$DEPLOY/state/update-setting"
+  echo '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
   ( cd "$S" && PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_SYSTEMD_RUN_DIR="$S/run" SYNAP_SYSTEMD_DIR="$UNITS" bash "$REPO/synap" units install ) >"$S/units.out" 2>&1 </dev/null \
     || bad "$1: synap units install failed: $(tail -2 "$S/units.out")"
   REQ="$(cd "$DEPLOY" && pwd -P)/state/requests"; CLEAN="$(cd "$DEPLOY" && pwd -P)/state/clean"
@@ -132,6 +136,11 @@ for p in $paths; do
   [ ! -e "$T" ] && ! grep -q '"stale"' "$DEPLOY/state/events.jsonl" 2>/dev/null \
     && ok "none[$name]: a start with no request drops the stale taken file and runs nothing from it" \
     || bad "none[$name]: taken left=$([ -e "$T" ] && echo yes || echo no) events=$(cat "$DEPLOY/state/events.jsonl" 2>/dev/null)"
+  if [ "$name" = update ]; then
+    grep -qF "automatic updates are off (state/update-policy.json: auto false)" "$S/runs.out" && [ ! -e "$DEPLOY/state/last-update.json" ] \
+      && ok "none[update]: the operator's auto:false wins over the pod setting's chosen auto on: nothing runs" \
+      || { bad "none[update]: the timer start did not stop at the operator's auto:false"; tail -5 "$S/runs.out"; }
+  fi
 done
 
 # B. the real engine reads the request the unit took

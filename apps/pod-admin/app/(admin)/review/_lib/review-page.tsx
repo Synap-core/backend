@@ -3,9 +3,13 @@
 /**
  * Review — everything waiting on the viewer's decision, in one place.
  *
- * ONE read: `signals.list({ lens: "needs-you" })`, the same population and
- * order the browser and relay trays read, so a count here can never disagree
- * with theirs. `proposals.list` adds, per pending proposal, the viewer's own
+ * ONE read: the lens page's Blocking class (`signals.list({ lens: "page" })`,
+ * `page.blocking`), the needs-you population and order the browser and relay
+ * trays read, so a count here can never disagree with theirs. The page names
+ * each half it could not read (`unreadable`) instead of failing whole: what
+ * did load is listed, with a note that the list may be missing some and a
+ * Retry (FAILED is not EMPTY; the single needs-you lens threw on the first
+ * failed half, so one broken read blanked every request, report 1eb818d9). `proposals.list` adds, per pending proposal, the viewer's own
  * verdict (`viewerCanReview`) and the names the pod resolved — what decides
  * whether a row may be approved inline or batched (`review-rows.ts`).
  *
@@ -22,33 +26,34 @@
  * `?group=work|agent|time` picks the grouping; `?focus=<id>`
  * opens that row's decision (a row, its target, or any proposal id);
  * `?session=<id>` narrows every view to one session — the door a proposal's
- * review offers to "what else from this session waits for you". From
+ * review offers to "what else from this session waits for you";
+ * `?ids=<a>,<b>` opens a review set an agent handed over (`review-set.tsx`), and
+ * `?decisions=<a>,<b>` a set of decisions to accept (`decision-set.tsx`). From
  * `lg` up the decision docks beside the list (the list at most 470 px, the
  * request's story the rest, D7); below, it opens in a drawer.
  * An agent's question is answered in the same place (`ask-answer.tsx`);
  * once it is, the detail closes and focus moves to the next row. What waited
- * more than 7 days sits in a "Review later" fold under the list, out of the
- * counts (`review-rows.ts`).
+ * more than 7 days stays in the one list, counted and selectable
+ * (`review-rows.ts`).
  */
 
+import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { TRPCClientError } from "@trpc/client";
 import { Alert, Button, Tab, Tabs, Textarea } from "@heroui/react";
-import { Check, ChevronRight, SlidersHorizontal, X } from "lucide-react";
+import { Check, SlidersHorizontal, X } from "lucide-react";
 import { navHref } from "../../../../lib/console-nav";
-import { FATE_COPY } from "@synap-core/types/proposals/fate";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
 import { needsPresence } from "../../../_lib/presence/presence-model";
+import { runSweep, sweepPlan } from "../../../_lib/object/views/proposed-sweep";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { isUuid } from "../../../../lib/format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
-import type { Exit } from "../../../../lib/open-in";
-import { ExitFallback } from "../../../../lib/exit-link";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FilterRow } from "../../components/filter-chip";
@@ -66,11 +71,12 @@ import {
 } from "@synap-core/types/proposals/review-package";
 import { resolveReviewGroupByLabel } from "@synap-core/types/vocabulary";
 import {
+  accessRequestPageOf,
   bookkeepingSuggestion,
   reviewRowMembers,
   type RowGroup,
   batchOf,
-  exitOf,
+  expectedRevisionsOf,
   focusedRow,
   liveAskSlot,
   reviewChipCounts,
@@ -102,9 +108,15 @@ import { showReviewOnboarding } from "./review-onboarding-model";
 import { HistoryList } from "../../history/_lib/history-list";
 import { useRequestContext } from "../../../_lib/request/use-request-context";
 import { reviewRowView, tileNoun } from "./review-row-view";
+import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
+import { ReviewSetPage } from "./review-set";
+import { DecisionSetPage } from "./decision-set";
 import { nextRowKey } from "./ask-detail";
+import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { en, fr } from "./copy";
 import {
   batchApproveReceipt,
@@ -138,8 +150,25 @@ function groupByOf(param: string | null, saved: ReviewGroupBy): ReviewGroupBy {
   return isReviewGroupBy(param) ? param : saved;
 }
 
+/**
+ * `?ids=` opens a review set an agent handed over, `?decisions=` a set of
+ * decisions; anything else, the queue.
+ */
 export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
+  const params = useSearchParams();
+  const set = params.get("ids");
+  const decisions = params.get("decisions");
+  if (decisions !== null) return <DecisionSetPage param={decisions} />;
+  return set !== null ? (
+    <ReviewSetPage param={set} />
+  ) : (
+    <ReviewQueuePage viewer={viewer} />
+  );
+}
+
+function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const t = useT(CATALOGS);
+  const role = useConsoleRole();
   const title = t("title");
   const searchParams = useSearchParams();
   const replaceParams = useReplaceParams();
@@ -149,17 +178,29 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
   const reviewPrefs = useReviewPreferences();
   const groupBy = groupByOf(searchParams.get("group"), reviewPrefs.groupBy);
   const utils = trpc.useUtils();
+  const router = useRouter();
 
   // The pod narrows by session itself (`signals.list`'s session lens, the
   // proposals' `session_id`) — never a client filter over the pod-wide page.
   const scope = sessionId ? { sessionId } : {};
   const signals = trpc.signals.list.useQuery(
-    { lens: "needs-you", limit: NEEDS_YOU_PAGE_LIMIT, ...scope },
-    { staleTime: 15_000, refetchInterval: 60_000 }
+    {
+      lens: "page",
+      // Only what waits on the person: no liveness, outputs or activity
+      // read on every poll (the page reads Blocking alone).
+      classes: ["blocking"],
+      caps: { blocking: NEEDS_YOU_PAGE_LIMIT },
+      ...scope,
+    },
+    // Live through `useAttentionLive`; the poll is the fallback.
+    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
   const count = useNeedsYouCount();
+  // `summary`: the rows draw a heading and a verdict, never a body; the
+  // drawer reads the whole request (`proposals.get`). One pending document
+  // edit carried 1.3 MB of body here (finding 9b2f9d5f).
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: 100, ...scope },
+    { status: "pending", limit: 100, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
 
@@ -174,6 +215,9 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
         id: p.id,
         proposalType: p.proposalType,
         targetType: p.targetType,
+        targetId: p.targetId,
+        targetProfileSlug: (p as { targetProfileSlug?: string | null })
+          .targetProfileSlug,
         viewerCanReview: p.viewerCanReview,
         appName: p.appName,
         agentName: p.agentName,
@@ -181,29 +225,56 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
         agentActorName: p.agentActorName,
         principal: p.principal,
         actorKind: p.actorKind,
+        subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
         requestData: p.request?.data,
+        ...(Array.isArray(p.revisionHistory)
+          ? { revision: p.revisionHistory.length }
+          : {}),
+        requestSummary: p.request?.summary ?? null,
+        // The title reader's inputs (`proposalHeading`): one title, as the
+        // session page says it.
+        targetName: p.targetName,
+        review: p.review,
+        // What the ONE sweep rule reads (`sweepEligibility`).
+        revisionHistory: p.revisionHistory,
+        class: p.class,
+        revertable: p.revertable,
+        createdAt: p.createdAt,
+        // When it ends if nobody decides ("Ends <date>"), told on the row.
+        fate: p.fate ?? null,
       });
     }
     return map;
   }, [pending.data]);
 
+  const viewerUserId = useViewerId();
   const rows = useMemo(
-    () => reviewRows(signals.data?.signals ?? [], facts),
-    [signals.data, facts]
+    () =>
+      reviewRows(
+        signals.data?.page?.blocking.rows ?? [],
+        facts,
+        Date.now(),
+        viewerUserId
+      ),
+    [signals.data, facts, viewerUserId]
   );
   // Narrowed to a session, the pod-wide count says nothing about its rows.
   const counts = reviewChipCounts(
     rows,
     sessionId ? null : (count.data ?? null)
   );
-  const view =
-    filter === "history"
-      ? { headline: [], reviewLater: [] }
-      : rowsInView(rows, filter);
-  const visible = view.headline;
-  const [laterOpen, setLaterOpen] = useState(false);
+  const visible = filter === "history" ? [] : rowsInView(rows, filter);
+  // FAILED is not EMPTY: a failed half leaves the rows that loaded, said once.
+  const readState = reviewReadState(
+    {
+      isLoading: signals.isLoading,
+      isError: signals.isError,
+      unreadable: signals.data?.page?.blocking.unreadable,
+    },
+    visible.length
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
 
   // ── The drawer, and the `?focus=` receiver ────────────────────────────────
@@ -220,7 +291,6 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
       return;
     handledFocus.current = focusId;
     const row = focusedRow(rows, focusId);
-    if (row?.reviewLater) setLaterOpen(true);
     const opened = row ? openOf(row) : null;
     if (opened) {
       setOpen(opened);
@@ -245,9 +315,8 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
     open?.detail.kind === "ask" ? liveAskSlot(rows, open.detail) : null;
   function askSettled() {
     const answered = open ? detailKey(open.detail) : null;
-    const shown = laterOpen ? [...visible, ...view.reviewLater] : visible;
-    const keys = shown.map((r) => r.key);
-    const at = shown.find(
+    const keys = visible.map((r) => r.key);
+    const at = visible.find(
       (r) =>
         r.detail && r.detail.kind !== "open" && detailKey(r.detail) === answered
     );
@@ -301,6 +370,10 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
     try {
       res = await batchApprove.mutateAsync({
         proposalIds,
+        // Bound to the revision the list read: an item that acts on its own
+        // passes the pod only so, one changed since is refused alone
+        // (decision d3bf0b7b).
+        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
         // The sensitive ones are proved up front (proof of presence, W3).
         upFrontIds: proposalIds.filter((id) => {
           const f = facts.get(id);
@@ -318,6 +391,35 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
         failed: outcome.failures.length,
       })
     );
+    setSelected(new Set());
+    refresh();
+  }
+
+  /**
+   * A group's "Approve all": THE plan the session page's Approve all sends
+   * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
+   * first, each id bound to the revision this page read.
+   */
+  async function sweepRows(picked: ReviewRow[]) {
+    const ids = new Set(picked.flatMap((r) => r.batchIds ?? []));
+    const plan = sweepPlan(
+      (pending.data?.items ?? []).filter((p) => ids.has(p.id)),
+      sensitivity
+    );
+    if (plan.sweep.length === 0) return;
+    const results = await runSweep(plan, (input) =>
+      batchApprove.mutateAsync(input)
+    );
+    const outcome = summarizeBatch(picked, results);
+    setFailures(outcome.failures);
+    if (outcome.approved > 0 || outcome.failures.length === 0) {
+      showReceipt(
+        batchApproveReceipt({
+          approved: outcome.approved,
+          failed: outcome.failures.length,
+        })
+      );
+    }
     setSelected(new Set());
     refresh();
   }
@@ -390,6 +492,28 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
     }
   }
 
+  // ── A request to widen a key (Access P3): its own page, or Allow inline ──
+  // Its page decides it (it says when a computer's limit must rise first);
+  // the row's Allow takes exactly what it asks, and a refusal that needs
+  // the page to say more (PRECONDITION_FAILED) opens the page instead.
+  const allowFromRow = useAllowRequestFromRow();
+  function openRow(row: ReviewRow) {
+    const page = accessRequestPageOf(row.detail);
+    if (page) {
+      router.push(page);
+      return;
+    }
+    const opened = openOf(row);
+    if (opened) setOpen(opened);
+  }
+  async function allowRow(row: ReviewRow) {
+    const id = accessRequestIdOf(row);
+    if (!id) return;
+    const out = await allowFromRow.allow(id);
+    if (out === "review") openRow(row);
+    else if (out === "done") refresh();
+  }
+
   const suggestion =
     groupBy === "package" && filter === "all"
       ? bookkeepingSuggestion(visible)
@@ -397,20 +521,17 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
 
   const selectable = visible.some((r) => r.batchIds);
   const busy = batchApprove.isPending || batchReject.isPending;
-  // An ask whose door is in the desktop app: the install hatch, once, below.
-  const desktopExit = visible
-    .map((r) => (r.detail?.kind === "open" ? exitOf(r.detail) : null))
-    .find((e): e is Exit => !!e?.isDesktopLink);
   // The pod-wide count says nothing about one session's rows: narrowed, the
   // page says only that its read hit the limit.
-  // The headline rows the read carried (Review later is folded out of the count).
-  const headlineShown = reviewCounts(rows).all;
+  // Every row the read carried, Review later included (the chip's All).
+  const shown = reviewCounts(rows).all;
+  const waiting = count.data ? count.data.needsYou + count.data.reviewLater : 0;
   const shownOfTotal = sessionId
     ? rows.length >= NEEDS_YOU_PAGE_LIMIT
       ? `Showing the newest ${rows.length} from this session.`
       : null
-    : count.data && count.data.needsYou > headlineShown
-      ? `Showing the newest ${headlineShown} of ${count.data.truncated ? "more than " : ""}${count.data.needsYou}.`
+    : count.data && waiting > shown
+      ? `Showing the newest ${shown} of ${count.data.truncated ? "more than " : ""}${waiting}.`
       : null;
 
   const activeKey = open ? detailKey(open.detail) : null;
@@ -419,6 +540,7 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
   // setup): the requests show at once in the default layout, and a person
   // who never chose sees one quiet line to choose another, or keep it.
   const offerLayout = showReviewOnboarding({
+    role,
     prefsLoaded: !reviewPrefs.isLoading,
     prefsFailed: reviewPrefs.isError,
     hasSavedChoice: reviewPrefs.saved !== null,
@@ -570,6 +692,28 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
             </div>
           )}
 
+          {/* With no row loaded, the list's own error row says it (once). */}
+          {filter !== "history" && readState === "partial" && (
+            <Alert
+              color="warning"
+              variant="flat"
+              className="mb-3"
+              title={t("partial.title")}
+              description={t("partial.description")}
+              endContent={
+                <Button
+                  size="sm"
+                  color="warning"
+                  variant="flat"
+                  isLoading={signals.isFetching}
+                  onPress={() => void signals.refetch()}
+                >
+                  {t("partial.retry")}
+                </Button>
+              }
+            />
+          )}
+
           {suggestion && (
             <Alert
               color="success"
@@ -583,7 +727,7 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
                   color="success"
                   variant="flat"
                   isDisabled={busy}
-                  onPress={() => void approveRows(suggestion.rows)}
+                  onPress={() => void sweepRows(suggestion.rows)}
                 >
                   Keep all {suggestion.count}
                 </Button>
@@ -681,19 +825,18 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
                     selectable={selectable}
                     selected={selected.has(row.key)}
                     onToggle={() => toggle(row.key)}
-                    onOpen={() => {
-                      const opened = openOf(row);
-                      if (opened) setOpen(opened);
-                    }}
+                    onOpen={() => openRow(row)}
                     onApprove={() => void approveRows([row])}
                     approving={busy}
+                    onAllow={() => void allowRow(row)}
+                    allowing={
+                      allowFromRow.busyId !== null &&
+                      allowFromRow.busyId === accessRequestIdOf(row)
+                    }
                   />
                 ),
-                open: (row) => {
-                  const opened = openOf(row);
-                  if (opened) setOpen(opened);
-                },
-                keep: (picked) => void approveRows(picked),
+                open: openRow,
+                keep: (picked) => void sweepRows(picked),
                 busy,
                 renderInline: (row) => {
                   const opened = openOf(row);
@@ -720,9 +863,9 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
                     setOpen({ detail: { kind: "proposal", proposalId }, title })
                   }
                 />
-              ) : signals.isLoading ? (
+              ) : readState === "loading" ? (
                 <ResourceRowSkeleton count={5} />
-              ) : signals.isError ? (
+              ) : readState === "failed" ? (
                 <ResourceRowError
                   message={t("failed")}
                   onRetry={() => void signals.refetch()}
@@ -730,86 +873,20 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
               ) : (
                 <ResourceRowEmpty
                   message={
-                    // "Nothing is waiting" would be false over a fold that
-                    // holds rows: nothing NEW is, the rest wait below.
-                    view.reviewLater.length > 0
-                      ? FATE_COPY.nothingNewWaiting
-                      : sessionId
-                        ? t("empty.session")
-                        : filter === "all"
-                          ? t("empty.all")
-                          : t("empty.filtered")
+                    sessionId
+                      ? t("empty.session")
+                      : filter === "all"
+                        ? t("empty.all")
+                        : t("empty.filtered")
                   }
                 />
               )}
             </section>
           )}
 
-          {view.reviewLater.length > 0 && (
-            <div className="mt-3">
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                className="-ml-2 text-foreground/75"
-                aria-expanded={laterOpen}
-                aria-controls="review-later"
-                startContent={
-                  <ChevronRight
-                    className={`h-3.5 w-3.5 transition-transform duration-150 ${laterOpen ? "rotate-90" : ""}`}
-                    aria-hidden
-                  />
-                }
-                onPress={() => setLaterOpen((o) => !o)}
-              >
-                <span className="tabular-nums">
-                  {FATE_COPY.reviewLaterFold(view.reviewLater.length)}
-                </span>
-              </Button>
-              {laterOpen && (
-                <p className="mt-1 text-[12px] text-foreground/70">
-                  {FATE_COPY.reviewLaterCaption}
-                </p>
-              )}
-              {laterOpen && (
-                <section
-                  id="review-later"
-                  aria-label={FATE_COPY.reviewLaterPile}
-                  className="mt-1 flex flex-col gap-2"
-                >
-                  {view.reviewLater.map((row) => (
-                    <ReviewListRow
-                      key={row.key}
-                      // Never batched: "Approve N" is the headline's.
-                      row={{ ...row, batchIds: null }}
-                      active={
-                        activeKey !== null &&
-                        row.detail !== null &&
-                        row.detail.kind !== "open" &&
-                        detailKey(row.detail) === activeKey
-                      }
-                      selectable={selectable}
-                      selected={false}
-                      onToggle={() => undefined}
-                      onOpen={() => {
-                        const opened = openOf(row);
-                        if (opened) setOpen(opened);
-                      }}
-                      onApprove={() => void approveRows([row])}
-                      approving={busy}
-                    />
-                  ))}
-                </section>
-              )}
-            </div>
-          )}
-
-          {filter !== "history" && (desktopExit || shownOfTotal) && (
+          {filter !== "history" && shownOfTotal && (
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-foreground/65">
               <span>{shownOfTotal}</span>
-              {desktopExit && (
-                <ExitFallback exit={desktopExit} showWeb={false} />
-              )}
             </div>
           )}
         </div>
@@ -876,10 +953,16 @@ function alwaysRuleOf(group: RowGroup) {
     : null;
 }
 
+/** The access request a row stands for (Access P3), or null. */
+function accessRequestIdOf(row: ReviewRow): string | null {
+  return row.detail?.kind === "access-request" ? row.detail.requestId : null;
+}
+
 /** What a row opens beside the list, or null when its door leads elsewhere. */
 function openOf(row: ReviewRow): OpenReview | null {
   const detail = row.detail;
-  if (!detail || detail.kind === "open") return null;
+  if (!detail || detail.kind === "open" || detail.kind === "access-request")
+    return null;
   const view = reviewRowView(row);
   return {
     detail,
@@ -906,5 +989,7 @@ function detailKey(detail: Exclude<ReviewDetail, { kind: "open" }>): string {
       return `issuer:${detail.issuerId}`;
     case "app-request":
       return `app-request:${detail.requestId}`;
+    case "access-request":
+      return `access-request:${detail.requestId}`;
   }
 }

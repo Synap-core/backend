@@ -12,20 +12,31 @@
  * own spaces; only a pod admin also asks the all-spaces door.
  *
  * Decision D4 (founder, 16 Nov 2026): pod admin shows the definition, its
- * needs, automations and who may run it, and the COUNTS of its runs, each a
- * door to the desktop app where runs are worked. No run list here
- * (CLAUDE.md: pod admin is not a work surface).
+ * needs, automations and who may run it, and the COUNTS of its runs.
  *
- * Acts: Pause / Turn on (`playbooks.update` status, governed: an agent-owned
- * space proposes) and Archive. Authoring stays in the app ("Open in app").
+ * The body is drawn through the one renderer resolution (wave eb60e1fd,
+ * subject `engine` / `playbook`, `RenderedObject`): a cell attached or bound
+ * to this playbook, else the bundle's `defaults.playbook` cell, else the
+ * hand-drawn blocks below. The cell is anchored to the playbook (its
+ * `synap:init` `anchor`). The header, its acts, the needs (a governed write)
+ * and who may run it stay the host's.
+ *
+ * Acts: Pause / Turn on (`useProcessStatus`: `playbooks.update` status,
+ * governed: an agent-owned space proposes, and the receipt opens that request)
+ * and Archive. Authoring a process is not on this page.
  */
 
 import { addToast, Button, Select, SelectItem } from "@heroui/react";
 import Link from "next/link";
-import { ListChecks, Zap } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
-import type { ProcessBlock, ProcessRead } from "@synap-core/types/processes";
+import { ChevronRight, ListChecks, Zap } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import type {
+  ProcessBlock,
+  ProcessNeed,
+  ProcessRead,
+} from "@synap-core/types/processes";
 import { consolePath } from "@synap-core/types/console";
+import { ruleWhenWords } from "@synap-core/types/automations";
 import type { TFunction } from "@synap-core/types/i18n";
 import {
   buildObjectActionTitle,
@@ -40,10 +51,13 @@ import { navHref } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { ResourceRow } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+} from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
-import { statusPillFor } from "../../../(admin)/components/status-tone";
+import { machinePill } from "../../../(admin)/components/status-tone";
 import { processSummary } from "../../../(admin)/processes/_lib/summary";
 import { CATALOGS } from "../../../(admin)/processes/_lib/copy";
 import {
@@ -52,6 +66,7 @@ import {
   checkLines,
   countDoors,
   countExitTarget,
+  healthReasonAddsToChip,
   installedFromWords,
   needCoverageFor,
   needRow,
@@ -64,15 +79,25 @@ import {
   stepGateLabel,
   stepUses,
 } from "../../../(admin)/processes/_lib/process-page";
+import { TurnOnButton, useProcessStatus } from "../use-process-status";
+import { RenderedObject } from "../content/rendered-object";
+import {
+  stepPanelFrame,
+  useProcessStepPanel,
+  useStepSelection,
+} from "../step-panel/step-panel";
+import { mayEditProcess } from "../step-panel/step-panel-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { personError } from "../../person-error";
 
 export function ProcessObject({
   id,
   frame,
   viewerIsPodAdmin,
   onArchived,
+  stepPanel = false,
 }: {
   id: string;
   frame: ObjectFrame;
@@ -80,6 +105,12 @@ export function ProcessObject({
   viewerIsPodAdmin: boolean;
   /** After an archive lands (not when it was proposed). */
   onArchived?: () => void;
+  /**
+   * The step selected on the flow shows in full in ONE panel on the right
+   * (`step-panel.tsx`). Only a page with the room for a side: the console's
+   * own page of the object, never the receiver card or the beside panel.
+   */
+  stepPanel?: boolean;
 }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
@@ -100,9 +131,26 @@ export function ProcessObject({
     staleTime: 60_000,
     retry: false,
   });
-  const update = trpc.playbooks.update.useMutation();
+  const status = useProcessStatus();
   const archive = trpc.playbooks.archive.useMutation();
   useReauthOnUnauthorized(query.error);
+  const steps = useStepSelection();
+  const panel = useProcessStepPanel(
+    id,
+    query.data,
+    stepPanel ? steps.selection : null,
+    steps.close,
+    // "Edit step" only for a reader the door would let write (a writing role
+    // in the process's space, read from the reader's own spaces).
+    mayEditProcess(
+      workspaceId,
+      (
+        mySpaces.data?.find((s) => s.id === workspaceId) as
+          { role?: string } | undefined
+      )?.role
+    )
+  );
+  const shown = stepPanel ? stepPanelFrame(frame, steps.door, panel) : frame;
 
   const spaceName = useMemo(() => {
     const names = new Map(
@@ -144,33 +192,7 @@ export function ProcessObject({
     action: "archive",
     objectKind: "playbook",
   });
-  const desktop = openIn({ kind: "objectInApp", objectKind: "playbook", id });
   const week = countDoors(read.runs.counts);
-
-  async function setStatus(next: "paused" | "active") {
-    try {
-      const out = await update.mutateAsync({ id, status: next });
-      addToast({
-        title:
-          out.status === "proposed"
-            ? t("action.proposed")
-            : resolveActionLabel(
-                next === "paused" ? "pause" : "turn_on",
-                "past"
-              ),
-        color: "default",
-      });
-      if (out.status !== "proposed") {
-        await utils.playbooks.process.invalidate({ playbookId: id });
-      }
-    } catch (err) {
-      addToast({
-        title: t("action.failed"),
-        description: err instanceof Error ? err.message : undefined,
-        color: "danger",
-      });
-    }
-  }
 
   const statusAct =
     def.status === "active" ? (
@@ -178,21 +200,13 @@ export function ProcessObject({
         size="sm"
         variant="flat"
         radius="md"
-        isLoading={update.isPending}
-        onPress={() => void setStatus("paused")}
+        isLoading={status.pending}
+        onPress={() => void status.set({ kind: "playbook", id, to: "paused" })}
       >
         {resolveActionLabel("pause", "imperative")}
       </Button>
     ) : def.status === "paused" || def.status === "draft" ? (
-      <Button
-        size="sm"
-        variant="flat"
-        radius="md"
-        isLoading={update.isPending}
-        onPress={() => void setStatus("active")}
-      >
-        {resolveActionLabel("turn_on", "imperative")}
-      </Button>
+      <TurnOnButton status={status} target={{ kind: "playbook", id }} />
     ) : null;
 
   const reviewUpdate =
@@ -218,13 +232,18 @@ export function ProcessObject({
     <span className="flex flex-col gap-1">
       {week.doors.length > 0 ? (
         <span className="flex flex-wrap gap-x-3 gap-y-1">
-          {week.doors.map((door) => (
-            <ExitLink
-              key={door.key}
-              exit={openIn(countExitTarget(door.key, id, read.health))}
-              label={say(door.words)}
-            />
-          ))}
+          {week.doors.map((door) => {
+            const target = countExitTarget(door.key, read.health);
+            return target ? (
+              <ExitLink
+                key={door.key}
+                exit={openIn(target)}
+                label={say(door.words)}
+              />
+            ) : (
+              <span key={door.key}>{say(door.words)}</span>
+            );
+          })}
         </span>
       ) : week.unmeasured ? null : (
         <span>{t("count.none")}</span>
@@ -235,10 +254,13 @@ export function ProcessObject({
     </span>
   );
   const summary = processSummary(def.description);
-  const reason = resolveProcessHealthReason(read.health, { locale });
+  // The chip says the state; its sentence only when it adds to it.
+  const reason = healthReasonAddsToChip(read.health)
+    ? resolveProcessHealthReason(read.health, { locale })
+    : null;
 
   const blocks = blocksToDraw(read);
-  return frame.object({
+  return shown.object({
     header: {
       kind: "playbook",
       title: def.name,
@@ -252,14 +274,8 @@ export function ProcessObject({
         ) : undefined,
       status: processHealthPill(read.health, locale),
       breadcrumb: frame.breadcrumb?.(def.name),
-      primaryAction: <ExitLink exit={desktop} label={t("action.openInApp")} />,
-      secondaryActions:
-        reviewUpdate || statusAct ? (
-          <>
-            {reviewUpdate}
-            {statusAct}
-          </>
-        ) : undefined,
+      primaryAction: statusAct ?? undefined,
+      secondaryActions: reviewUpdate ?? undefined,
     },
     facts: [
       {
@@ -279,21 +295,36 @@ export function ProcessObject({
     factColumns: 4,
     children: (
       <div className="flex flex-col gap-6">
-        {/* REASSURE: why the counts open elsewhere (D4), when there are some. */}
-        {week.doors.length > 0 && (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("count.reassure")}
-          </p>
+        <RenderedObject
+          subject={{
+            kind: "engine",
+            objectKind: "playbook",
+            slot: "detail",
+            objectId: id,
+          }}
+          workspaceId={workspaceId}
+          title={def.name}
+          hostSelects={stepPanel}
+          fallback={
+            <div className="flex flex-col gap-6">
+              {blocks
+                .filter((block) => block !== "needs")
+                .map((block) => (
+                  <Block key={block} block={block} read={read} id={id} t={t} />
+                ))}
+            </div>
+          }
+        />
+        {/* The needs are a governed write: the host's, whoever draws the rest. */}
+        {blocks.includes("needs") && (
+          <Block block="needs" read={read} id={id} t={t} />
         )}
-        {blocks.map((block) => (
-          <Block key={block} block={block} read={read} id={id} t={t} />
-        ))}
         <SectionCard
           title={t("access.title")}
           actions={
             <Button
               as={Link}
-              href={navHref("approvals", { view: "grid" })}
+              href={navHref("approvals", { view: "work" })}
               size="sm"
               variant="light"
               radius="md"
@@ -355,7 +386,7 @@ export function ProcessObject({
                 } catch (err) {
                   addToast({
                     title: t("archive.failed"),
-                    description: err instanceof Error ? err.message : undefined,
+                    description: personError(err),
                     color: "danger",
                   });
                   throw err;
@@ -377,7 +408,7 @@ function Block({
 }: {
   block: ProcessBlock;
   read: ProcessRead;
-  /** The process's id: the desktop door of the needs. */
+  /** The process's id. */
   id: string;
   t: T;
 }) {
@@ -431,8 +462,8 @@ function Block({
               const uses = stepUses(step);
               const gate = stepGateLabel(step);
               const secondary = [
-                // Who works it, as a label on its own (the desktop's legend
-                // word), never cased into a sentence.
+                // Who works it, as a label on its own, never cased into a
+                // sentence.
                 runnerLabel(step, locale),
                 uses ? `${t("steps.uses")}: ${uses}` : null,
               ]
@@ -554,10 +585,13 @@ function Block({
         </SectionCard>
       );
     case "runs":
-      // D4: runs are counts in the facts, doors to the desktop.
+      // D4: runs are counts in the facts.
       return null;
   }
 }
+
+/** Rows of the Needs list drawn before its "Show all". */
+export const NEEDS_PREVIEW = 5;
 
 /**
  * What the process needs, and who fills each need. A `need:` entry is filled
@@ -566,8 +600,13 @@ function Block({
  * ONE governed door (`needs.bind`, `checkPermissionOrPropose`: an answer of
  * "proposed" waits in Requests and is said so). Other entries, a process in
  * no space, or a space whose needs could not be read stay read-only, and a
- * failed read is said, never guessed. Nothing installed to fill it: the
- * desktop app finds one.
+ * failed read is said, never guessed.
+ *
+ * The rows a person can act on (a provider to choose, one filled, one that
+ * could not be checked) show, capped with "Show all". The needs nothing
+ * installed can fill fold into ONE line ("18 have no provider yet"), which
+ * opens their list (capped the same way), beside its door to the
+ * Marketplace, where a provider is found ("Find one").
  */
 function NeedsSection({
   read,
@@ -591,6 +630,7 @@ function NeedsSection({
     }
   );
   const bind = trpc.needs.bind.useMutation();
+  const [unfilledOpen, setUnfilledOpen] = useState(false);
   const rowsOf = coverage.data?.coverage.needs ?? null;
 
   async function choose(need: string, providerCapabilityId: string) {
@@ -617,98 +657,138 @@ function NeedsSection({
     } catch (err) {
       addToast({
         title: t("action.failed"),
-        description: err instanceof Error ? err.message : undefined,
+        description: personError(err),
         color: "danger",
       });
     }
   }
 
-  // Said once the space's answer is in (no door flashing while it loads).
+  // Folded once the space's answer is in (no row jumping while it loads).
   const settled = !(hasNeedEntry && workspaceId && coverage.isLoading);
-  const unfillable =
-    settled &&
-    read.needs.some((n) => {
-      if (n.state !== "empty") return false;
-      const row = needCoverageFor(n, rowsOf);
-      return !row || providerChoices(row).length === 0;
-    });
+  const { open, unfilled } = splitNeeds(read.needs, rowsOf, settled);
+
+  // `folded`: a row of the unfilled list, whose line already says it.
+  const row = (need: ProcessNeed, folded = false) => {
+    const words = needRow(need, locale);
+    const space = needCoverageFor(need, rowsOf);
+    const choices = space ? providerChoices(space) : [];
+    return (
+      <div
+        key={`${need.source}:${need.slug}`}
+        className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2"
+      >
+        <span className="flex min-w-0 flex-col">
+          <span
+            className={
+              words.command
+                ? "truncate font-mono text-[12px] text-foreground"
+                : "truncate text-[13px] font-medium text-foreground"
+            }
+            title={words.label}
+          >
+            {words.label}
+          </span>
+          {words.intentLabel && (
+            <span className="truncate text-[11.5px] text-foreground/65">
+              {words.intentLabel}
+            </span>
+          )}
+        </span>
+        {space && choices.length > 0 ? (
+          <Select
+            size="sm"
+            radius="md"
+            variant="bordered"
+            className="w-full max-w-[240px]"
+            aria-label={t("needs.provider", { need: words.label })}
+            placeholder={t("needs.empty")}
+            selectedKeys={space.provider ? [space.provider.capabilityId] : []}
+            isDisabled={bind.isPending}
+            onSelectionChange={(keys) => {
+              const k = Array.from(keys as Set<string>)[0];
+              if (k && k !== space.provider?.capabilityId) {
+                void choose(space.need, k);
+              }
+            }}
+          >
+            {choices.map((c) => (
+              <SelectItem key={c.capabilityId}>
+                {c.name ?? resolveObjectNoun("capability")}
+              </SelectItem>
+            ))}
+          </Select>
+        ) : words.state === "filled" ? (
+          <span className="text-[13px] text-foreground/85">
+            {words.provider}
+          </span>
+        ) : words.state === "empty" ? (
+          folded ? null : (
+            <StatusPill kind="unknown" label={t("needs.empty")} />
+          )
+        ) : (
+          <StatusPill kind="unknown" label={t("needs.unknown")} />
+        )}
+      </div>
+    );
+  };
 
   return (
     <SectionCard
       title={resolveObjectNounPlural("need")}
       count={read.needs.length}
-      actions={
-        unfillable ? (
-          <ExitLink
-            exit={openIn({ kind: "objectInApp", objectKind: "playbook", id })}
-            label={t("needs.findInApp")}
-          />
-        ) : undefined
-      }
     >
       <div className="flex flex-col gap-2">
-        <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {read.needs.map((need) => {
-            const row = needRow(need, locale);
-            const space = needCoverageFor(need, rowsOf);
-            const choices = space ? providerChoices(space) : [];
-            return (
-              <div
-                key={`${need.source}:${need.slug}`}
-                className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2"
+        {open.length > 0 && (
+          <CappedRows
+            rows={open}
+            row={(need) => row(need)}
+            t={t}
+            label="open"
+          />
+        )}
+        {unfilled.length > 0 && (
+          <div className="flex flex-col gap-1" data-needs-unfilled="">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                aria-expanded={unfilledOpen}
+                onPress={() => setUnfilledOpen((v) => !v)}
+                startContent={
+                  <ChevronRight
+                    aria-hidden
+                    size={14}
+                    className={unfilledOpen ? "rotate-90" : undefined}
+                  />
+                }
+                className="-ml-2 text-[13px] text-foreground/85"
               >
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-[13px] font-medium text-foreground">
-                    {row.label}
-                  </span>
-                  {row.intentLabel && (
-                    <span className="truncate text-[11.5px] text-foreground/65">
-                      {row.intentLabel}
-                    </span>
-                  )}
-                </span>
-                {space && choices.length > 0 ? (
-                  <Select
-                    size="sm"
-                    radius="md"
-                    variant="bordered"
-                    className="w-full max-w-[240px]"
-                    aria-label={t("needs.provider", { need: row.label })}
-                    placeholder={t("needs.empty")}
-                    selectedKeys={
-                      space.provider ? [space.provider.capabilityId] : []
-                    }
-                    isDisabled={bind.isPending}
-                    onSelectionChange={(keys) => {
-                      const k = Array.from(keys as Set<string>)[0];
-                      if (k && k !== space.provider?.capabilityId) {
-                        void choose(space.need, k);
-                      }
-                    }}
-                  >
-                    {choices.map((c) => (
-                      <SelectItem key={c.capabilityId}>
-                        {c.name ?? resolveObjectNoun("capability")}
-                      </SelectItem>
-                    ))}
-                  </Select>
-                ) : row.state === "filled" ? (
-                  <span className="text-[13px] text-foreground/85">
-                    {row.provider}
-                  </span>
-                ) : row.state === "empty" ? (
-                  <StatusPill kind="unknown" label={t("needs.empty")} />
-                ) : (
-                  <StatusPill kind="unknown" label={t("needs.unknown")} />
-                )}
-              </div>
-            );
-          })}
-        </div>
+                {t("needs.unfilled", { n: unfilled.length })}
+              </Button>
+              <Link
+                href={navHref("marketplace")}
+                className="text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+              >
+                {t("needs.findOne")}
+              </Link>
+            </div>
+            {unfilledOpen && (
+              <CappedRows
+                rows={unfilled}
+                row={(need) => row(need, true)}
+                t={t}
+                label="unfilled"
+              />
+            )}
+          </div>
+        )}
         {hasNeedEntry && workspaceId && coverage.isError && (
-          <p className="text-[12px] text-foreground/65">
-            {t("needs.coverageFailed")}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("needs.coverageFailed")}
+            onRetry={() => void coverage.refetch()}
+          />
         )}
         <p className="text-[12px] text-foreground/65">{t("needs.shared")}</p>
       </div>
@@ -716,13 +796,85 @@ function NeedsSection({
   );
 }
 
-/** One automation of the process: a door to its page, its on/off state. */
+/**
+ * The needs as the section draws them: `unfilled`, the ones nothing
+ * installed can fill (no provider, nothing to choose), folded into one line;
+ * `open`, every other (a choice to make, a provider named, a need that could
+ * not be checked). Before the space's answer is in, nothing folds.
+ */
+export function splitNeeds(
+  needs: readonly ProcessNeed[],
+  coverage: Parameters<typeof needCoverageFor>[1],
+  settled: boolean
+): { open: ProcessNeed[]; unfilled: ProcessNeed[] } {
+  const open: ProcessNeed[] = [];
+  const unfilled: ProcessNeed[] = [];
+  for (const need of needs) {
+    const row = needCoverageFor(need, coverage);
+    const noChoice = !row || providerChoices(row).length === 0;
+    if (settled && need.state === "empty" && noChoice) unfilled.push(need);
+    else open.push(need);
+  }
+  return { open, unfilled };
+}
+
+/** Rows capped at `NEEDS_PREVIEW`, with "Show all N" / "Show fewer". */
+function CappedRows({
+  rows,
+  row,
+  t,
+  label,
+}: {
+  rows: readonly ProcessNeed[];
+  row: (need: ProcessNeed) => ReactNode;
+  t: T;
+  label: string;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, NEEDS_PREVIEW);
+  return (
+    <div className="flex flex-col gap-1" data-needs-rows={label}>
+      <div className="-mx-2 divide-y divide-foreground/[0.05]">
+        {shown.map((need) => row(need))}
+      </div>
+      {rows.length > NEEDS_PREVIEW && (
+        <div>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="-ml-2"
+            onPress={() => setAll((v) => !v)}
+          >
+            {all
+              ? t("needs.showFewer")
+              : t("needs.showAll", { n: rows.length })}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The roles whose automation IS one of the process's starts (its "when"). */
+const START_ROLES = new Set(["activator", "link", "starter"]);
+
+/**
+ * One automation of the process: a door to its page, its on/off state. A
+ * start (an activator, a link, a hand-written starter) reads as its sentence
+ * ("Every Monday at 9:00"), said by the same words as the automation's own
+ * page (`ruleWhenWords`); any other automation keeps its name.
+ */
 function AutomationRow({
   automation,
 }: {
   automation: ProcessRead["when"]["automations"][number];
 }) {
-  const pill = statusPillFor(automation.status);
+  const pill = machinePill("automation", automation.status);
+  const label = START_ROLES.has(automation.role)
+    ? ruleWhenWords(automation.triggerType, automation.triggerConfig ?? null)
+        .text
+    : automation.name;
   return (
     <div className="flex min-h-12 items-center justify-between gap-3 px-3 py-2">
       <Link
@@ -730,7 +882,7 @@ function AutomationRow({
         className="flex min-w-0 items-center gap-2 text-[13px] text-foreground hover:underline"
       >
         <Zap className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden />
-        <span className="truncate">{automation.name}</span>
+        <span className="truncate">{label}</span>
       </Link>
       {pill && <StatusPill kind={pill.kind} label={pill.label} />}
     </div>

@@ -10,9 +10,11 @@
  * The doors still differ where they SHOULD, and those differences are the
  * caller's arguments, never a fork of this logic:
  *   - DEFAULTS. tRPC (a person's work surface) defaults to `lens: "default"`
- *     and `kind: "work"`. Hub REST (the agent door) passes `"all"` for both,
+ *     and `kind: "work"`. Hub REST and MCP (the agent doors) pass lens `"all"`,
  *     because an agent looking for the session it just opened wants exactly
- *     the rows a person's default lens hides.
+ *     the rows a person's default lens hides, and, with no kind named, every
+ *     kind except the sessions an automation opened (`withoutAutomationSessions`,
+ *     decision 90897bca).
  *   - The SUBJECT narrow ("sessions on these things", `session-subject.ts`)
  *     is resolved by the door (a slug lookup is async) and passed in here, so
  *     tRPC and Hub REST read the same predicate.
@@ -48,7 +50,11 @@ import {
   type StatusSinceWindows,
 } from "./session-status-filter.js";
 import { triagePendingWhere, notTriagePendingWhere } from "./triage.js";
-import { sessionKindWhere, sessionAutomationWhere } from "./session-kind.js";
+import {
+  notAutomationSessionWhere,
+  sessionKindWhere,
+  sessionAutomationWhere,
+} from "./session-kind.js";
 import type { SessionKindFilter } from "@synap-core/types/focus-sessions";
 import type { SessionStatus } from "./session-statuses.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
@@ -56,6 +62,11 @@ import {
   sessionSubjectWhere,
   type SessionSubject,
 } from "./session-subject-where.js";
+import {
+  sessionWorkedByConditions,
+  type SessionWorkedByFilter,
+} from "./session-worked-by.js";
+import { sessionTopicsWhere } from "./session-topics.js";
 
 /** Triage lens: `default` hides undecided agent drafts, `triage` shows only them. */
 export type SessionLens = "default" | "triage" | "all";
@@ -103,6 +114,13 @@ export interface SessionListQuery {
   ids?: readonly string[];
   /** Case-insensitive substring match on the session goal. */
   q?: string;
+  /**
+   * Only sessions whose title or goal holds every word of at least one topic
+   * (`session-topics.ts`, the resume read). A parsed query: never empty.
+   */
+  topics?: ReadonlyArray<{ words: readonly string[] }>;
+  /** With `topics`: sessions also admitted, the ones a topic means (`session-meaning.ts`). */
+  topicSessionIds?: readonly string[];
   /**
    * Only sessions filed in NO project (`projectId IS NULL`) — Home's "Unfiled".
    * A separate flag, not a project-lens value: in the shared scope filter a
@@ -153,6 +171,22 @@ export interface SessionListQuery {
    * `kind: "all"` to see them beside the person's work.
    */
   subject?: SessionSubject;
+  /**
+   * Leave out every session an AUTOMATION opened (`notAutomationSessionWhere`):
+   * the agent doors' default population when the caller names no `kind`
+   * (decision 90897bca, 27 Nov 2026) — the MCP and Hub list and work-graph
+   * doors. A kind named explicitly (`all` included) keeps them. Rendered as
+   * the predicate of the partial index 0462, so the read skips those rows.
+   */
+  withoutAutomationSessions?: boolean;
+  /**
+   * Only sessions worked by this agent / an agent of this type / on this
+   * computer / in this repository (`session-worked-by.ts`, which derives the
+   * row fields the same way). Resolved by the door
+   * (`resolveSessionWorkedByFilter`); the person doors pass it, the agent
+   * doors never do.
+   */
+  workedBy?: SessionWorkedByFilter;
 }
 
 /**
@@ -184,7 +218,8 @@ export function workAndTrackedRunsWhere(): SQL {
  *     `follow-playbook.ts`; matching it would list a session that no longer
  *     follows the playbook.)
  *   - `viaGoal: true`: that, OR filed in a goal whose method is the playbook
- *     (`track_id` IN the tracks with that `playbook_id`). The predicate only
+ *     (`track_id` IN the tracks with that `playbook_id`), or that was copied
+ *     from it as a goal template (`goal-template.ts`). The predicate only
  *     narrows sessions the floor already admits and returns no track data,
  *     so the track floor is not re-applied.
  */
@@ -196,7 +231,7 @@ export function sessionFollowsPlaybookWhere(
   if (!opts.viaGoal) return own;
   return or(
     own,
-    drizzleSql`${focusSessions.trackId} IN (SELECT pt.id FROM ${projectTracks} pt WHERE pt.playbook_id = ${playbookId}::uuid)`
+    drizzleSql`${focusSessions.trackId} IN (SELECT pt.id FROM ${projectTracks} pt WHERE pt.playbook_id = ${playbookId}::uuid OR pt.definition_snapshot ->> 'playbookId' = ${playbookId})`
   ) as SQL;
 }
 
@@ -213,6 +248,8 @@ export function sessionListConditions({
   openOrSettledSince,
   ids,
   q,
+  topics,
+  topicSessionIds,
   unfiled,
   includeTrackedRuns,
   trackId,
@@ -220,6 +257,8 @@ export function sessionListConditions({
   parentSessionId,
   roster,
   subject,
+  withoutAutomationSessions,
+  workedBy,
 }: SessionListQuery): SQL[] {
   const conditions: SQL[] = [
     sessionReadableWhere({ userId: requireUserId(userId), roster }),
@@ -292,6 +331,9 @@ export function sessionListConditions({
   } else if (kind !== "all") {
     conditions.push(sessionKindWhere(kind));
   }
+  if (withoutAutomationSessions) {
+    conditions.push(notAutomationSessionWhere());
+  }
 
   // FLOW-DEFINITION filters, so a playbook or automation detail page lists its
   // OWN run sessions in SQL instead of paging and filtering, which silently
@@ -311,6 +353,11 @@ export function sessionListConditions({
     conditions.push(sessionAutomationWhere(flow.automationId));
   }
 
+  // WHO / WHERE / WHICH REPO. Same derivation as the row fields, in SQL.
+  conditions.push(
+    ...sessionWorkedByConditions(workedBy, requireUserId(userId))
+  );
+
   // SEARCH. Searching the rows of an already-limited page would miss every
   // match past the limit.
   const term = q?.trim();
@@ -323,6 +370,9 @@ export function sessionListConditions({
         ilike(focusSessions.goal, pattern)
       )!
     );
+  }
+  if (topics && topics.length > 0) {
+    conditions.push(sessionTopicsWhere(topics, topicSessionIds));
   }
 
   return conditions;

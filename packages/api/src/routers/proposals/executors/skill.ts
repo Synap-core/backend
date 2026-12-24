@@ -3,6 +3,7 @@ import {
   db,
   proposals,
   eq,
+  ownerOfProposal,
   skills,
   tools,
   transitionProposal,
@@ -18,6 +19,7 @@ import {
   personIsApproving,
   skillBornApproved,
 } from "../../../services/capabilities/skill-born-approved.js";
+import { PERSON_APPROVED_SKILL_EDIT } from "../../../services/skills/skill-edit-approval.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import type { Context } from "../../../context.js";
 
@@ -28,10 +30,10 @@ export function registerSkillExecutors(): void {
   // ── skill / create ───────────────────────────────────────────────────────────
   // (object-proposal manifest W1) A gated skill create (agent-authored, or a
   // member whose role lacks `create`) lands here on approval. Materializes via
-  // the SAME insertSkillGoverned door the direct paths use — re-run as the
-  // APPROVER (no agentUserId ⇒ the re-entrant gate auto-grants for the operator
-  // authority), so audit / side-effects / born-approved rules match the direct
-  // create exactly. The propose gate widened `data` to the full insert shape, so
+  // the SAME insertSkillGoverned door the direct paths use — the gate re-run as
+  // the APPROVER (no agentUserId ⇒ the re-entrant gate auto-grants for the
+  // operator authority), so audit / side-effects / born-approved rules match
+  // the direct create exactly; the row is owned by the person it was filed for. The propose gate widened `data` to the full insert shape, so
   // kind/code/body/scope/providerSpec/… all flow through here.
   //
   // The skill lands under the id the proposal pre-minted (`data.id`, the id
@@ -70,12 +72,13 @@ export function registerSkillExecutors(): void {
       const { requiredToolIds, requiredToolNames, ...skillValues } = innerData;
       const result = await insertSkillGoverned({
         ...(skillValues as Record<string, unknown>),
-        // Own the skill as the APPROVER (mirrors project/view) — no agentUserId
-        // so the re-entrant gate auto-grants for the operator authority. `id` in
+        // Run the gate as the APPROVER — no agentUserId so the re-entrant gate
+        // auto-grants for the operator authority. `id` in
         // innerData is stripped by insertSkillGoverned; `adoptId` is the one
         // way it lands under the proposal's id.
         userId,
         agentUserId: undefined,
+        owner: await ownerOfProposal(db, proposal, userId),
         ...(typeof innerData.id === "string" ? { adoptId: innerData.id } : {}),
         auditSource: "proposal_approval",
       } as unknown as InsertSkillGovernedInput);
@@ -393,18 +396,20 @@ export function registerSkillExecutors(): void {
   /**
    * `skill/update` — REPLAY, never reconstruct.
    *
+   * A person's approval IS the approval of the new version: it is passed on
+   * the caller context (`PERSON_APPROVED_SKILL_EDIT`, a Symbol no request can
+   * carry), so an approved skill stays approved and serves the new version.
+   *
    * The gate stores the raw procedure patch (`{ id, ...updateData, metadata }`,
    * `routers/skills.ts:846`) rather than a resolved write, and that is
-   * deliberate: the procedure derives `execChanged` from the patch AFTER the
-   * gate and, when execution-relevant fields moved, resets `approved: false`
-   * (`skills.ts:870` and `:914`). Reimplementing the write here would apply the
-   * fields and silently skip that re-approval reset — an agent could edit a
-   * skill's code and keep its approved flag, which is the whole point of the
-   * reset. So the executor replays the procedure and lets it re-derive.
+   * deliberate: the procedure derives `execChanged` from the patch BEFORE the
+   * gate, checks the base the edit was filed on, and refuses an approver who
+   * could not turn the skill on. Reimplementing the write here would skip all
+   * three. So the executor replays the procedure and lets it re-derive.
    */
   registerProposalExecutor({
     key: "skill/update",
-    async execute({ proposal, userId, input, deps }) {
+    async execute({ proposal, userId, input, ctx, deps }) {
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? raw ?? {}) as Record<string, unknown>;
 
@@ -417,7 +422,7 @@ export function registerSkillExecutors(): void {
       }
 
       // Re-approve guard: `approve` is not status-guarded before dispatch, and
-      // a replayed update would re-run the exec-change reset a second time.
+      // a replayed update would write a second time.
       const [alreadyDone] = await db
         .select({ status: proposals.status })
         .from(proposals)
@@ -438,6 +443,7 @@ export function registerSkillExecutors(): void {
         authenticated: true as const,
         userId,
         workspaceId: wsLens ?? undefined,
+        [PERSON_APPROVED_SKILL_EDIT]: await personIsApproving(ctx, userId),
       } as unknown as Context);
 
       // The stored payload IS the procedure's input shape — pass it through

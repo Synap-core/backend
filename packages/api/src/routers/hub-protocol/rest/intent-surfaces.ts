@@ -27,11 +27,16 @@
  * owner (`createHubProtocolCallerContext`), so every floor is the tRPC door's.
  */
 
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { z } from "@hono/zod-openapi";
 import {
   NEEDS_YOU_INCLUDE,
   REQUEST_CONTEXT_TIMELINE_MAX,
 } from "@synap-core/types/needs-you";
+import {
+  NEEDS_YOU_DETAILS,
+  NEEDS_YOU_FOLD_KEYS,
+} from "../../../services/signals/needs-you-page.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -69,7 +74,12 @@ const declaredQuery = z.object({
 
 const boardQuery = z.object({
   ...lensQuery,
-  windowDays: z.coerce.number().int().min(1).max(366).optional(),
+  windowDays: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(TIME_READ_CAPS.dated.narrowedDays)
+    .optional(),
   firstN: z.coerce.number().int().min(0).max(50).optional(),
   column: z.string().min(1).optional(),
   cursor: z.string().optional(),
@@ -80,7 +90,12 @@ const boardQuery = z.object({
 
 const flowQuery = z.object({
   ...lensQuery,
-  windowDays: z.coerce.number().int().min(1).max(366).optional(),
+  windowDays: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(TIME_READ_CAPS.dated.narrowedDays)
+    .optional(),
   firstN: z.coerce.number().int().min(0).max(50).optional(),
   /** `true` carries each card's properties. */
   properties: z.enum(["true", "false"]).optional(),
@@ -137,6 +152,11 @@ const needsYouQuery = z.object({
     .min(1)
     .max(REQUEST_CONTEXT_TIMELINE_MAX)
     .optional(),
+  /** Opt-in paging of ONE fold (`signals.needsYou`'s `fold` / `offset`). */
+  fold: z.enum(NEEDS_YOU_FOLD_KEYS).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+  /** `lean`: the fields a triager reads (default `full`, unchanged). */
+  detail: z.enum(NEEDS_YOU_DETAILS).optional(),
 });
 
 type HubContext = HonoContext<{ Variables: HubVariables }>;
@@ -286,7 +306,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Lifecycle"],
     summary: "What each space produces, and how its things stand",
     description:
-      "Every space the caller sees with its intent (`settings.intent`, else inferred) and, per produced kind, the pipeline in one line, needs-you, being-worked and a headline thing (`lifecycle.home`). `projectId` lists only the project's spaces (the ones it uses + its home; 404 when the caller cannot see it) and narrows every count. A workspace-bound key is refused (403): Home is every space.",
+      "Every space the caller sees with its intent (`settings.intent`, else inferred) and, per produced kind, the pipeline in one line, needs-you, being-worked and a headline thing (`lifecycle.home`). `projectId` lists only the project's spaces (the ones it uses + its home; 404 when the caller cannot see it) and narrows every count. A workspace-bound key is refused (403): Home is every space. A key bounded by a grant needs `entity.<some kind>.read`: it gets only the spaces and kinds its grant reads, and `withheld` names what it does not read (`otherSpaces`, `needsYou`, `beingWorked`, `homeLastSeenAt`); absent = the whole home.",
     request: { query: homeQuery },
     responses: {
       200: { description: "Home", schema: z.object({}).passthrough() },
@@ -299,7 +319,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Lifecycle"],
     summary: "The things being worked, with their work",
     description:
-      "Things with open work on them (a session, an in-flight worker, a scheduled prep), most urgent first, plus `unattached`: open work sessions on no thing, and `leftBehind`: things whose session ended while they stayed open or active, with no work on them now (`total` + newest-ended first; null when that read failed) (`lifecycle.moving`).",
+      "Things with open work on them (a session, an in-flight worker, a scheduled prep), most urgent first, plus `unattached`: open work sessions on no thing, and `leftBehind`: things whose session ended while they stayed open or active, with no work on them now (`total` + newest-ended first; null when that read failed) (`lifecycle.moving`). A key bounded by a grant needs `entity.<some kind>.read` and `session.read` (403 otherwise) and reads only the things, sessions and role stages its grant reads.",
     request: { query: movingQuery },
     responses: {
       200: { description: "Moving now", schema: z.object({}).passthrough() },
@@ -353,7 +373,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Attention"],
     summary: "What really needs the person, and where everything else went",
     description:
-      "`signals.needsYou` — THE needs-you rule (decision E): `rows.needs_you` is the headline; `rows.working` (an agent is on it), `rows.stopped` (no agent for 7 days; one row per ask, `needsYouRows` draws one per session), `rows.review_later`, `rows.from_system` (no real asker) and `rows.changes_to_review` (pending proposals nothing waits on) are its folds. `count` is `signals.count` over the same read, with `count.folds`. Read this instead of re-deriving needs-you from session reads. A key bounded by a grant needs `session.read`: one that reads sessions, proposals, rooms and records everywhere gets the whole read; any other gets only the asks and sessions of the spaces, projects and objects its grant names, the proposals only with `proposal.read`, and `withheld` names the halves it did not read (`notifications`, the person's own `captures`, `invites` and access requests). `withheld` is absent for the whole read. `include=context` adds `context` (`NeedsYouContextRead`, `@synap-core/types/needs-you`): per session its newest `timelineItems` (default 4) timeline items, what the agent does meanwhile and the open sessions that wait on it; per row its session, its proposals' waits and its `subject` (the object it is about, under the caller's read floor; absent when it names none the caller can read), read once for the page; a part whose read failed is `{status: 'unreadable'}`.",
+      "`signals.needsYou` — THE needs-you rule (decision E): `rows.needs_you` is the headline; `rows.working` (an agent is on it), `rows.stopped` (no agent for 7 days; one row per ask, `needsYouRows` draws one per session), `rows.review_later`, `rows.from_system` (no real asker) and `rows.changes_to_review` (pending proposals nothing waits on) are its folds. `count` is `signals.count` over the same read, with `count.folds`. Read this instead of re-deriving needs-you from session reads. A key bounded by a grant needs `session.read`: one that reads sessions, proposals, rooms and records everywhere gets the whole read; any other gets only the asks and sessions of the spaces, projects and objects its grant names, the proposals only with `proposal.read`, and `withheld` names the halves it did not read (`notifications`, the person's own `captures`, `invites` and access requests). `withheld` is absent for the whole read. `fold=<needs_you|working|stopped|review_later|from_system|changes_to_review>` reads ONE fold as a page (`limit` rows from `offset`; `paging` = `{fold, total, offset, nextOffset?}`, `nextOffset` only while another page exists; the other folds come back `[]`, their numbers are in `count.folds`; each page re-reads the attention, so the queue can move between pages); `offset` needs `fold`; `detail=lean` keeps the fields a triager reads. None of the three: the answer is unchanged. `include=context` adds `context` (`NeedsYouContextRead`, `@synap-core/types/needs-you`): per session its newest `timelineItems` (default 4) timeline items, what the agent does meanwhile and the open sessions that wait on it; per row its session, its proposals' waits and its `subject` (the object it is about, under the caller's read floor; absent when it names none the caller can read), read once for the page; a part whose read failed is `{status: 'unreadable'}`.",
     request: { query: needsYouQuery },
     responses: {
       200: {
@@ -378,6 +398,9 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
           ...(q.limit ? { limit: q.limit } : {}),
           ...(q.include ? { include: [q.include] } : {}),
           ...(q.timelineItems ? { timelineItems: q.timelineItems } : {}),
+          ...(q.fold ? { fold: q.fold } : {}),
+          ...(q.offset ? { offset: q.offset } : {}),
+          ...(q.detail ? { detail: q.detail } : {}),
         }),
       { confineWorkspace: true }
     )

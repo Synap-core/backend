@@ -16,18 +16,33 @@
  * A run is addressed by `{flowType, id}`. A link that lost its flow type is
  * read through the resolver (`runFlowTypeOf`); when neither can tell, the page
  * says so instead of guessing the automation reader.
+ *
+ * The object page's body is drawn through the one renderer resolution (wave
+ * eb60e1fd, subject `engine` / `run`, `RenderedObject`): a cell bound to this
+ * run, else the bundle's `defaults.run` cell, else `RunDetailBody`. The cell
+ * is anchored to the run by the table it lives in (`runFrameAnchor`:
+ * `playbook_run` or `automation_run`). The header and its acts stay the
+ * host's, ordered as every engine page orders them (the act, then "Open in
+ * app"); the console's run drawer keeps `RunDetailBody`. Its facts open the
+ * rule or process it is a run of, and count its steps done, failed and
+ * skipped (a skipped step is said, never hidden).
  */
 
 import { addToast, Button } from "@heroui/react";
+import Link from "next/link";
 import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { ExitLink } from "../../../../lib/exit-link";
+import { PRIMARY_CLASS } from "../../../../lib/exit-link";
+import { BesideFirstLink } from "../../beside/beside-door";
 import { openIn } from "../../../../lib/open-in";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { FactsGrid } from "../facts-grid";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { StatusPill } from "../../../(admin)/components/status-pill";
-import { statusPillFor } from "../../../(admin)/components/status-tone";
+import {
+  machinePill,
+  statusPillFor,
+} from "../../../(admin)/components/status-tone";
 import { runResultMessage } from "../../../(admin)/automations/_lib/rule-rows";
 import {
   flowNoun,
@@ -36,12 +51,23 @@ import {
 } from "../../../(admin)/runs/_lib/run-board";
 import { runFlowTypeOf, type RunFlowType } from "../../../open/open-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
-import { OpenInAppLink } from "../open-in-app-link";
 import { ContentBody } from "../content/content-block";
-import { prepareContent } from "../content/markdown-model";
+import { objectPage, prepareContent } from "../content/markdown-model";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { BoxRunSection, boxRunFacts } from "./box-run-section";
+import { RenderedObject } from "../content/rendered-object";
+import type { FrameAnchor } from "../content/use-frame-context";
+import { objectViewsT } from "./copy";
+import { personError } from "../../person-error";
+
+/** The anchor a run's page cell reads: the run by the table it lives in. */
+export function runFrameAnchor(target: RunAddress): FrameAnchor {
+  return {
+    kind: target.flowType === "playbook" ? "playbook_run" : "automation_run",
+    id: target.id,
+  };
+}
 
 export interface RunAddress {
   flowType: RunFlowType;
@@ -113,7 +139,7 @@ export function useRunDetail(target: RunAddress | null) {
         utils.automations.listPage.invalidate(),
       ]);
     } catch (err) {
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(personError(err, "That didn’t work."));
     }
   }
 
@@ -124,10 +150,16 @@ export function useRunDetail(target: RunAddress | null) {
       ? { ...runActions(run), stop: canStopBox }
       : { cancel: false, runAgain: false, stop: false },
     boxRun,
-    pill: run ? statusPillFor(run.status) : null,
+    pill: run
+      ? machinePill("run", run.status, { stopReason: run.stopReason })
+      : null,
     who: run ? triggeredByLabel(run.triggeredBy, me.data?.id ?? null) : null,
     activity: (detail.data?.activity ?? []).slice(0, TIMELINE_MAX),
     activityTotal: detail.data?.activity.length ?? 0,
+    // Counted over the whole timeline, not the drawn part.
+    stepsSkipped: (detail.data?.activity ?? []).filter(
+      (item) => item.kind === "step" && item.status === "skipped"
+    ).length,
     confirming,
     ask: (act: "cancel" | "again" | "stop") => setConfirming(act),
     dismiss: () => {
@@ -263,17 +295,23 @@ export function RunDetailBody({
         </section>
       )}
       {/* A run's room is where its story was told (a chat turn's
-          conversation, a rule's run channel). It reads on its own console
-          page; replying stays in the app. */}
+          conversation, a rule's run channel). It opens beside the page
+          first, else on its own page (side panel first, 16 Dec 2026). */}
       {run.channelId && (
-        <ExitLink
-          exit={openIn({
-            kind: "object",
-            objectKind: "channel",
-            id: run.channelId,
-          })}
-          label="Read the conversation"
-        />
+        <BesideFirstLink
+          kind="channel"
+          id={run.channelId}
+          href={
+            openIn({
+              kind: "object",
+              objectKind: "channel",
+              id: run.channelId,
+            }).href
+          }
+          className={PRIMARY_CLASS}
+        >
+          Read the conversation
+        </BesideFirstLink>
       )}
       {/* A summary is markdown, often with object markers (an agent's
           "[[entity:…|Ana]]"): drawn by the one renderer, each marker a link
@@ -330,10 +368,54 @@ export function RunDetailBody({
   );
 }
 
-function runFacts(state: RunDetailState) {
+/**
+ * A run's steps in words: "1 done · 5 skipped", "3 done · 1 failed". A count
+ * of 0 is left out, except "done", which is always said.
+ */
+export function runStepsWords(steps: {
+  done: number;
+  failed: number | null;
+  skipped: number;
+}): string {
+  const t = objectViewsT();
+  return [
+    t("run.steps.done", { n: steps.done }),
+    ...(steps.failed ? [t("run.steps.failed", { n: steps.failed })] : []),
+    ...(steps.skipped > 0
+      ? [t("run.steps.skipped", { n: steps.skipped })]
+      : []),
+  ].join(" · ");
+}
+
+/** The page a run's rule or process opens on; null when it has none. */
+export function runFlowHref(
+  run: { flowId: string | null },
+  flowType: RunFlowType
+): string | null {
+  if (!run.flowId) return null;
+  if (flowType === "automation") return objectPage("automation", run.flowId);
+  if (flowType === "playbook") return objectPage("playbook", run.flowId);
+  return null;
+}
+
+function runFacts(state: RunDetailState, flowType?: RunFlowType) {
   const { run, who, boxRun } = state;
   if (!run) return [];
+  const flowHref = flowType ? runFlowHref(run, flowType) : null;
   return [
+    // The door back to what it is a run of.
+    ...(flowHref && flowType
+      ? [
+          {
+            label: flowNoun(flowType),
+            value: (
+              <Link href={flowHref} className="hover:underline">
+                {run.flowName || flowNoun(flowType)}
+              </Link>
+            ),
+          },
+        ]
+      : []),
     {
       label: boxRun ? "Queued" : "Started",
       value: formatTimestamp(run.startedAt),
@@ -352,9 +434,11 @@ function runFacts(state: RunDetailState) {
       ? [
           {
             label: "Steps",
-            value: run.stepsFailed
-              ? `${run.stepsCompleted} done · ${run.stepsFailed} failed`
-              : `${run.stepsCompleted} done`,
+            value: runStepsWords({
+              done: run.stepsCompleted,
+              failed: run.stepsFailed,
+              skipped: state.stepsSkipped,
+            }),
           },
         ]
       : []),
@@ -392,7 +476,7 @@ export function RunObject({
       failure: loadFailure(resolved.error, "Run") ?? {
         title: "This run can’t be told apart",
         message:
-          "The link doesn’t say what kind of run this is, and the pod couldn’t tell. Open it in the Synap app, or open it from Runs.",
+          "The link doesn’t say what kind of run this is, and the pod couldn’t tell. Open it from the page that lists it.",
         chip: "Unknown run",
       },
     });
@@ -433,12 +517,22 @@ function RunPage({ id, flowType, frame }: RunAddress & { frame: ObjectFrame }) {
           status: pill,
           breadcrumb: frame.breadcrumb?.(title),
           primaryAction: <RunActButtons state={state} />,
-          secondaryActions: (
-            <OpenInAppLink type="run" id={id} params={{ flowType }} />
-          ),
         },
-        facts: runFacts(state),
-        children: <RunDetailBody state={state} showFacts={false} />,
+        facts: runFacts(state, flowType),
+        children: (
+          <RenderedObject
+            subject={{
+              kind: "engine",
+              objectKind: "run",
+              slot: "detail",
+              objectId: id,
+            }}
+            anchor={runFrameAnchor({ flowType, id })}
+            workspaceId={run.workspaceId ?? null}
+            title={title}
+            fallback={<RunDetailBody state={state} showFacts={false} />}
+          />
+        ),
         advanced: {
           ids: [
             { label: "Run id", value: run.id },

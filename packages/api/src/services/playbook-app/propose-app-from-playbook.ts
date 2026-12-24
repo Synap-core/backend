@@ -21,7 +21,10 @@
  *     the cell door's mount and sandbox checks before anything is filed;
  *   - `bind_renderer`: that cell on the playbook's own page (`detail`), in its
  *     space. Never a kind's default renderer: the board is the PLAYBOOK's
- *     page, one deal's page stays the deal's.
+ *     page, one deal's page stays the deal's;
+ *   - `create_entity` app: the app RECORD (system kind `app`, design 490b7334),
+ *     so the app shows under "Made on your pod". It is born `live`: approving
+ *     the bundle is the person's go, and `live` is a person's call.
  *
  * Idempotent: a part that already exists is not proposed again (it is named
  * in `alreadyExists`), a page that already shows something is never replaced,
@@ -42,10 +45,13 @@ import {
   isNull,
   or,
   drizzleSql,
+  entities,
   views,
   widgetDefinitions,
+  APP_KIND,
   ProfileResolutionService,
   ProposalStatus,
+  type AppRead,
 } from "@synap/database";
 import {
   normalizeProposalSource,
@@ -240,6 +246,8 @@ export interface ExistingPlaybookApp {
   cellKey: string | null;
   /** What the playbook's page shows now, when something is bound. */
   bound: { source: string; cellKey: string | null } | null;
+  /** The app record made from this playbook in this space, when there is one. */
+  appRecordId: string | null;
 }
 
 /** The names the parts are created under — stable, so a re-run finds them. */
@@ -260,8 +268,8 @@ export async function readExistingPlaybookApp(
   userId: string
 ): Promise<ExistingPlaybookApp> {
   const names = playbookAppNames(facts);
-  const { cellTypeKeyFor } = await import("../cells/define-cell.js");
-  const cellKey = cellTypeKeyFor(names.cell);
+  const { cellTypeKeysFor } = await import("../cells/define-cell.js");
+  const cellKeys = cellTypeKeysFor(names.cell);
   const [pipeline] = await db
     .select({ id: views.id })
     .from(views)
@@ -285,16 +293,30 @@ export async function readExistingPlaybookApp(
     )
     .limit(1);
   const [cell] = await db
-    .select({ id: widgetDefinitions.id })
+    .select({ id: widgetDefinitions.id, typeKey: widgetDefinitions.typeKey })
     .from(widgetDefinitions)
     .where(
       and(
-        eq(widgetDefinitions.typeKey, cellKey),
+        or(...cellKeys.map((k) => eq(widgetDefinitions.typeKey, k))),
         eq(widgetDefinitions.isActive, true),
         or(
           eq(widgetDefinitions.workspaceId, facts.workspaceId),
           isNull(widgetDefinitions.workspaceId)
         )
+      )
+    )
+    .limit(1);
+  // The app record: its `sourcePlaybookId` is the idempotency key, in the
+  // space the parts live in.
+  const [record] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        eq(entities.type, APP_KIND),
+        eq(entities.workspaceId, facts.workspaceId),
+        isNull(entities.deletedAt),
+        drizzleSql`${entities.properties} ->> 'sourcePlaybookId' = ${facts.playbook.id}`
       )
     )
     .limit(1);
@@ -316,8 +338,9 @@ export async function readExistingPlaybookApp(
   return {
     pipelineViewId: pipeline?.id ?? null,
     bentoViewId: bento?.id ?? null,
-    cellKey: cell ? cellKey : null,
+    cellKey: cell?.typeKey ?? null,
     bound: bound ? { source: bound.source, cellKey: boundCellKey } : null,
+    appRecordId: record?.id ?? null,
   };
 }
 
@@ -329,6 +352,7 @@ export const PLAYBOOK_APP_REFS = {
   bento: "dashboard",
   cell: "board",
   binding: "board-on-playbook",
+  record: "app",
 } as const;
 
 export type PlaybookAppPart = keyof typeof PLAYBOOK_APP_REFS;
@@ -477,6 +501,27 @@ export function buildPlaybookAppOperations(
     parts.push("binding");
   }
 
+  if (existing.appRecordId) {
+    alreadyExists.push({ part: "record", id: existing.appRecordId });
+  } else {
+    const reads: AppRead[] = [{ kind: facts.kind.slug, scope: "space" }];
+    operations.push({
+      op: "create_entity",
+      ref: PLAYBOOK_APP_REFS.record,
+      profileSlug: APP_KIND,
+      targetWorkspaceId: ws,
+      title: facts.playbook.name,
+      properties: {
+        appType: "private-app",
+        appStatus: "live",
+        madeBy: "playbook",
+        sourcePlaybookId: facts.playbook.id,
+        reads,
+      },
+    });
+    parts.push("record");
+  }
+
   return { operations, parts, alreadyExists, leftOut };
 }
 
@@ -496,6 +541,7 @@ export function playbookAppSummary(
     bento: "a dashboard",
     cell: "a board drawn live from the flow",
     binding: "the board on the playbook's page",
+    record: "its app record",
   };
   return `UI for "${facts.playbook.name}": ${parts.map((p) => words[p]).join(", ")}`;
 }
@@ -583,6 +629,7 @@ const PLAYBOOK_APP_GATE_PAIRS = [
   { subjectType: "view", action: "create" },
   { subjectType: "cell", action: "define" },
   { subjectType: "profile", action: "renderer.set" },
+  { subjectType: "entity", action: "create" },
 ] as const;
 
 export type ProposePlaybookAppResult =

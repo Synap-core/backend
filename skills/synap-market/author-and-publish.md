@@ -17,7 +17,7 @@ end (human, or an AI driving the CLI on the user's behalf — always say what yo
   market publish — it installs the AI-authored template into the user's pod, governed.
   Use it when the user wants a whole workspace set up as a reviewable proposal.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ## The loop
 
@@ -65,7 +65,7 @@ synap market publish [file] [--public|--private] [--from-workspace <id>] [--json
 
 ### Standalone non-workspace kinds (`--kind`)
 
-A lone **cell** (a renderer — the code that draws an entity/widget) or **view** can
+A lone **cell** (a renderer — the code that draws an entity/cell) or **view** can
 be authored + published on its own, same door:
 
 ```bash
@@ -102,6 +102,13 @@ get it as `obtain` on the param, never as a path inside `description`:
 At most 7 steps of at most 200 characters, and an `https` url (an `act` ask's
 bounds); a definition breaking them is refused. The install proposal shows the
 steps beside the field that takes the key.
+
+**A capability that calls an outside service** (an API key, OAuth through Nango,
+an MCP server): load `system/synap-market/connect-a-capability` first. It has the
+connection kinds, a copyable example of each, what the person must do, every
+error you will meet and the checklist before `market_publish`. From an agent
+door, `run_capability market.scaffold {slug, category: "capability", auth: "api-key"}`
+saves the API-key skeleton on the pod as a draft (no disk needed).
 
 ### Compose — ship a whole stack in one install
 
@@ -207,7 +214,7 @@ proposal; the review is the catalog commit.
 | `stages[].criteria`             | stage                          | 2–5 binary statements; `check.kind` evidence (cheapest) · capability · judge · human.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `expectedOutputs[]`             | stage or playbook              | What the step must produce: `kind` + `label` + `relationToSubject` (an existing relation slug, or `none`). The UI shows what was produced from this.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Slot blocker fields             | session slot, not the playbook | An agent declares them on a session's outcome (`start_session` / `update_session`), not in an `expectedOutputs` entry: `blocks: {entityId?, to?}` (the thing held up, default the subject; the status it cannot reach yet, default its next), `blockerKey` (snake_case), `clearedBy` (exactly one of `{answer: true}` · `{intent}` · `{playbookId}` · `{capability}`). The thing stays in its status, marked blocked. Shapes: `asks`.                                                                                                                                                                               |
-| `activators[]` (workers)        | playbook                       | `on`: `created` · `enters_status` (+ `status`) · `count` (+ `status`, `min` ≥ 2) · `schedule` (+ `cron`, UTC) · `manual` · `run_ended` (+ `playbook`, by name; `outcome`: `done` · `not_done`): a LINK, the next playbook starts on the same subject when the owner's run of that one ends; a loop of links or steps is refused. `size`: `per_thing` (default) · `per_moment` (count and schedule always are). `mode`: `propose` (default) · `run` only when cheap and safe. `maxPendingApprovals` (default 20) throttles. Compiled to a governed rule the owner can pause; it fires once per thing per transition. |
+| `activators[]` (workers)        | playbook                       | `on`: `created` · `enters_status` (+ `status`) · `count` (+ `status`, `min` ≥ 2) · `schedule` (+ `cron`, `timezone`) · `manual` · `run_ended` (+ `playbook`, by name; `outcome`: `done` · `not_done`): a LINK, the next playbook starts on the same subject when the owner's run of that one ends; a loop of links or steps is refused. `size`: `per_thing` (default) · `per_moment` (count and schedule always are). `mode`: `propose` (default) · `run` when cheap and safe. `maxPendingApprovals` (default 20) throttles. Compiled to an automation the owner can pause; it fires once per thing per transition. |
 | `humanOnlyStatuses`             | playbook                       | Legacy: the options no stage owns. Mark a person-only option `humanOnly` on the lifecycle instead; while `statusProperty` is set, `synap catalog validate` still checks that stages and this list cover every option.                                                                                                                                                                                                                                                                                                                                                                                               |
 | `goalTemplate`                  | playbook                       | Placeholders are `{paramName}`. Never `@{arg:…}` (read-only legacy).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `params`                        | playbook                       | The subject is a `type: entity` param. A required param left unanswered becomes a question owed by the person, not an empty string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |

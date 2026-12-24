@@ -212,13 +212,17 @@ describe("a thing's next move", () => {
       actor: "user",
       label: "Your move: Signed",
       to: "signed",
+      personOnly: true,
     });
-    expect(deriveThingNextMove(thing({}))).toMatchObject({
+    const next = deriveThingNextMove(thing({}));
+    expect(next).toMatchObject({
       kind: "step",
       actor: "user",
       label: "Next: Proposal sent",
       to: "sent",
     });
+    // Only a person's step is taken in place; work's next step is not.
+    expect(next.personOnly).toBeUndefined();
   });
 
   it("a stuck thing's move says so", () => {

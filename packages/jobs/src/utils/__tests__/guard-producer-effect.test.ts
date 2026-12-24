@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * PRODUCER-EFFECT GUARD — guardProducerEffect
@@ -40,15 +41,17 @@ const { resolveDecisionMock } = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { select: vi.fn() },
-  eq: vi.fn(),
-  and: vi.fn(),
-  proposals: {},
-  verifyPermission: vi.fn(),
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { select: vi.fn() },
+    eq: vi.fn(),
+    and: vi.fn(),
+    proposals: {},
+    verifyPermission: vi.fn(),
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+  })
+);
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: resolveDecisionMock,
 }));
@@ -56,10 +59,12 @@ vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
 vi.mock("../realtime-broadcast.js", () => ({
   broadcastNotification: vi.fn(),
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 

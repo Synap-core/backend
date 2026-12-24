@@ -33,10 +33,32 @@ export interface ProposalRequesterFacts {
   principal?: ProposalPrincipalView | null;
   actorKind?: string | null;
   authorName?: string | null;
+  /** The automation that filed it, when the pod resolved its name. */
+  automationName?: string | null;
+  /** `proposals.governance_reason`: `AGENT_SET_OFF_AUTOMATION` names the
+   *  automation as the one asking, and the AI only as its cause. */
+  governanceReason?: string | null;
+  /**
+   * `proposals.subject_user_id`, read here only to leave out "for <you>"
+   * when the person an agent acts for is the reader (`opts.viewerUserId`).
+   * A label, never an authority check (`principal-is-a-label-not-a-filter`).
+   */
+  subjectUserId?: string | null;
+}
+
+/** How a requester is said: the reader's language, and who the reader is. */
+export interface ProposalRequesterOptions {
+  locale?: Locale;
+  /**
+   * The reader's user id: an agent acting for the reader is named alone,
+   * never "for <the reader's own name>" (review 0d30741a).
+   */
+  viewerUserId?: string | null;
 }
 
 /** Who filed it, by role. */
-export type ProposalActorRole = "agent" | "app" | "guest" | "person";
+export type ProposalActorRole =
+  "agent" | "app" | "guest" | "person" | "automation";
 
 /**
  * The same answer as {@link proposalRequester}, kept in its parts so a surface
@@ -45,6 +67,12 @@ export type ProposalActorRole = "agent" | "app" | "guest" | "person";
  */
 export interface ProposalRequesterParts {
   actor: { role: ProposalActorRole; name: string } | null;
+  /**
+   * The AI whose change set the actor off, when the actor is a person's
+   * automation (`AGENT_SET_OFF_AUTOMATION`): it caused the request, it did
+   * not ask for it (finding 1ea9774b). Null otherwise.
+   */
+  setOffBy?: string | null;
   /**
    * The person the actor acts for: `name` when the pod resolved one, and
    * `text` as the line reads it ("for Antoine", "owner unknown").
@@ -87,9 +115,18 @@ function principalFor(
 
 export function proposalRequesterParts(
   p: ProposalRequesterFacts,
-  opts: { locale?: Locale } = {}
+  opts: ProposalRequesterOptions = {}
 ): ProposalRequesterParts {
   const t = proposalsT(opts.locale);
+  // A person's automation an AI set off: the automation writes for its
+  // person, the AI is only the cause.
+  if (p.governanceReason === "AGENT_SET_OFF_AUTOMATION" && p.automationName) {
+    return {
+      actor: { role: "automation", name: p.automationName },
+      forWhom: null,
+      setOffBy: p.agentActorName ?? null,
+    };
+  }
   if (p.appName) {
     return {
       actor: { role: "app", name: p.appName },
@@ -109,9 +146,13 @@ export function proposalRequesterParts(
         forWhom: null,
       };
     }
+    const forReader =
+      p.principal?.kind === "delegated" &&
+      !!opts.viewerUserId &&
+      p.subjectUserId === opts.viewerUserId;
     return {
       actor: { role: "agent", name: p.agentActorName },
-      forWhom: principalFor(p.principal, opts.locale),
+      forWhom: forReader ? null : principalFor(p.principal, opts.locale),
     };
   }
   return {
@@ -127,11 +168,19 @@ export function proposalRequesterParts(
  */
 export function proposalRequester(
   p: ProposalRequesterFacts,
-  opts: { locale?: Locale } = {}
+  opts: ProposalRequesterOptions = {}
 ): string | null {
-  const { actor, forWhom } = proposalRequesterParts(p, opts);
+  const { actor, forWhom, setOffBy } = proposalRequesterParts(p, opts);
   if (!actor) return null;
   const t = proposalsT(opts.locale);
+  if (actor.role === "automation") {
+    return setOffBy
+      ? t("proposals.requester.setOffBy", {
+          automation: actor.name,
+          agent: setOffBy,
+        })
+      : actor.name;
+  }
   if (actor.role === "guest") {
     return t("proposals.requester.guestThrough", {
       guest: resolveProvenanceLabel("guest"),

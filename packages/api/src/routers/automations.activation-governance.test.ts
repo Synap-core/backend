@@ -12,6 +12,15 @@
  * (`automations.change-governance.test.ts`).
  */
 
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -33,8 +42,14 @@ vi.mock("@synap/database", async (importOriginal) => {
       query: { automations: { findFirst: async () => h.automation } },
       update: () => ({
         set: (v: Record<string, unknown>) => ({
-          where: async () => {
+          // Awaited directly, or with `.returning()` (the status door).
+          where: () => {
             h.updates.push(v);
+            const rows = Promise.resolve([{ id: "row" }]) as Promise<
+              unknown[]
+            > & { returning: () => Promise<unknown[]> };
+            rows.returning = async () => [{ id: "row" }];
+            return rows;
           },
         }),
       }),
@@ -147,5 +162,46 @@ describe("automations.update — acting agent", () => {
     expect(result).toMatchObject({ status: "proposed" });
     expect(h.gateCalls[0]).toMatchObject({ action: "update" });
     expect(h.updates).toEqual([]);
+  });
+});
+
+describe("automations.update — validate first, then govern", () => {
+  it("an activation whose definition is invalid is refused, nothing proposed", async () => {
+    await expect(
+      runWithActingAgent(AGENT, () =>
+        caller().update({
+          id: ID,
+          status: "active",
+          triggerType: "event",
+          triggerConfig: { eventPattern: "entities.create.validated" },
+        })
+      )
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.gateCalls).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+});
+
+describe("automations.update — expectedVersion", () => {
+  it("a stale version is refused with the current one, nothing proposed or written", async () => {
+    h.automation.version = 4;
+    const err = await runWithActingAgent(AGENT, () =>
+      caller().update({ id: ID, name: "Renamed", expectedVersion: 3 })
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "CONFLICT" });
+    expect((err as { message: string }).message).toContain("version 4");
+    expect((err as { cause: { currentVersion: number } }).cause).toMatchObject({
+      currentVersion: 4,
+    });
+    expect(h.gateCalls).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+
+  it("the current version goes on to governance as before", async () => {
+    h.automation.version = 4;
+    const result = await runWithActingAgent(AGENT, () =>
+      caller().update({ id: ID, name: "Renamed", expectedVersion: 4 })
+    );
+    expect(result).toMatchObject({ status: "proposed" });
   });
 });

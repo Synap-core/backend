@@ -12,19 +12,27 @@
  */
 
 import type { ReactNode } from "react";
-import { resolveServiceMark } from "@synap-core/types/service-marks";
-import type { Exit } from "../../../lib/open-in";
+import { Sparkles } from "lucide-react";
 import {
-  externalProps,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../lib/exit-link";
+  GENERIC_SERVICE_PATH,
+  resolveServiceMark,
+} from "@synap-core/types/service-marks";
+import type { Exit } from "../../../lib/open-in";
+import { externalProps } from "../../../lib/exit-link";
 
 const PILL =
   "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-foreground/[0.04] px-2.5 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
 const PILL_DOOR =
   "transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+/**
+ * The accented door: the one chip on a row that opens the WORK (a request's
+ * session), set apart from who and when (founder, 29 Nov 2026: "all the chips
+ * are similar … create priority on the chips").
+ */
+const PILL_ACCENT =
+  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-primary/[0.08] px-2.5 text-[12.5px] text-primary ring-1 ring-inset ring-primary/25";
+const PILL_ACCENT_DOOR =
+  "transition-colors hover:bg-primary/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /**
  * One provenance chip. With an exit it is a door to that object's own page
@@ -34,21 +42,26 @@ const PILL_DOOR =
 export function Pill({
   exit,
   title,
+  accent = false,
   children,
 }: {
   exit?: Exit;
   title?: string;
+  /** The row's one accented door (a request's session). */
+  accent?: boolean;
   children: ReactNode;
 }) {
+  const base = accent ? PILL_ACCENT : PILL;
+  const door = accent ? PILL_ACCENT_DOOR : PILL_DOOR;
   if (!exit) {
     return (
-      <span className={PILL} title={title}>
+      <span className={base} title={title}>
         {children}
       </span>
     );
   }
   return (
-    <DoorPill exit={exit} title={title}>
+    <DoorPill exit={exit} title={title} base={base} door={door}>
       {children}
     </DoorPill>
   );
@@ -57,58 +70,167 @@ export function Pill({
 function DoorPill({
   exit,
   title,
+  base,
+  door,
   children,
 }: {
   exit: Exit;
   title?: string;
+  base: string;
+  door: string;
   children: ReactNode;
 }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) {
-    return (
-      <span className={PILL} title={title}>
-        {children}
-      </span>
-    );
-  }
+  const href = exit.href;
   return (
-    <>
-      <a
-        href={href}
-        {...externalProps(href)}
-        onClick={open.onOpen}
-        title={title}
-        className={`${PILL} ${PILL_DOOR}`}
-      >
-        {children}
-      </a>
-      {open.offer}
-    </>
+    <a
+      href={href}
+      {...externalProps(href)}
+      title={title}
+      className={`${base} ${door}`}
+    >
+      {children}
+    </a>
   );
 }
 
-/** The agent's service mark (the registry's glyph; neutral when it has none). */
-export function AgentMark({ name }: { name: string }) {
+const SEGMENT =
+  "inline-flex h-full min-w-0 items-center gap-1.5 px-2.5 first:rounded-l-full last:rounded-r-full";
+
+/**
+ * One segment of a split pill: a door when it has an exit, else a mark.
+ */
+function PillSegment({ exit, children }: { exit?: Exit; children: ReactNode }) {
+  if (!exit) return <span className={SEGMENT}>{children}</span>;
+  return <DoorSegment exit={exit}>{children}</DoorSegment>;
+}
+
+function DoorSegment({ exit, children }: { exit: Exit; children: ReactNode }) {
+  const href = exit.href;
+  return (
+    <a
+      href={href}
+      {...externalProps(href)}
+      className={`${SEGMENT} ${PILL_DOOR}`}
+    >
+      {children}
+    </a>
+  );
+}
+
+/**
+ * Two facts that read as ONE: "Claude (Web) | for Antoine Servant" — who acts
+ * and for whom, in one pill with a hairline between, each segment its own
+ * door (founder, 29 Nov 2026: "the agent … along with the user it is for …
+ * merged into … a dual chip").
+ */
+export function SplitPill({
+  parts,
+  label,
+}: {
+  parts: ReadonlyArray<{ key: string; exit?: Exit; children: ReactNode }>;
+  /** The group's accessible name. */
+  label?: string;
+}) {
+  return (
+    <span
+      role="group"
+      aria-label={label}
+      data-split-pill=""
+      className="inline-flex h-7 max-w-full items-center divide-x divide-foreground/10 rounded-full bg-foreground/[0.04] text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10"
+    >
+      {parts.map((part) => (
+        <PillSegment key={part.key} exit={part.exit}>
+          {part.children}
+        </PillSegment>
+      ))}
+    </span>
+  );
+}
+
+/** The agent mark's sizes: a chip's (xs), a list row's (sm), a page header's (lg). */
+const AGENT_MARK_SIZE = {
+  xs: { box: "h-[18px] w-[18px] rounded-[5px] text-[8.5px]", glyph: "h-3 w-3" },
+  sm: { box: "h-7 w-7 rounded-md text-[10.5px]", glyph: "h-3.5 w-3.5" },
+  lg: { box: "h-11 w-11 rounded-lg text-[15px]", glyph: "h-5 w-5" },
+} as const;
+
+/**
+ * THE agent's mark, everywhere an agent is drawn (a provenance chip, a holder
+ * stack, a row on Agents, its page's header): one object, one look (polish
+ * rule 2). A service the registry draws a glyph for wears it; any other
+ * agent its fixed initials, read from its name (never a generic glyph). A person's
+ * Synap AI (`ai`) is the AI tile: the sparkles in the AI colour.
+ */
+export function AgentMark({
+  name,
+  size = "xs",
+  ai = false,
+}: {
+  name: string;
+  size?: keyof typeof AGENT_MARK_SIZE;
+  /** A person's Synap AI: the AI tile. */
+  ai?: boolean;
+}) {
+  const box = AGENT_MARK_SIZE[size];
+  const base = `flex shrink-0 items-center justify-center font-semibold ${box.box}`;
+  if (ai)
+    return (
+      <span
+        aria-hidden
+        data-agent-mark="ai"
+        className={base}
+        style={{
+          backgroundColor: "var(--synap-ai-light)",
+          color: "var(--synap-ai)",
+        }}
+      >
+        <Sparkles className={box.glyph} strokeWidth={2} />
+      </span>
+    );
   const mark = resolveServiceMark(name, "mono");
+  // No glyph of its own (an unknown service, or a known one the registry
+  // draws no mark for): its initials, never the neutral placeholder.
+  if (!mark.known || mark.path === GENERIC_SERVICE_PATH)
+    return (
+      <span
+        aria-hidden
+        data-agent-mark="initials"
+        className={`${base} bg-foreground/10 text-foreground/80`}
+      >
+        {initials(name)}
+      </span>
+    );
   return (
     <span
       aria-hidden
-      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-foreground/10 text-foreground/80"
+      data-agent-mark="service"
+      className={`${base} bg-foreground/10 text-foreground/80`}
     >
-      <svg viewBox="0 0 24 24" className="h-3 w-3" fill={mark.fill}>
+      <svg viewBox="0 0 24 24" className={box.glyph} fill={mark.fill}>
         <path d={mark.path} fillRule={mark.fillRule} />
       </svg>
     </span>
   );
 }
 
-export function PersonAvatar({ name }: { name: string }) {
+/** A person's sizes: a chip's (xs), a list row's (sm, the agent mark's). */
+const PERSON_SIZE = {
+  xs: "h-[18px] w-[18px] text-[9px]",
+  sm: "h-7 w-7 text-[10.5px]",
+} as const;
+
+export function PersonAvatar({
+  name,
+  size = "xs",
+}: {
+  name: string;
+  size?: keyof typeof PERSON_SIZE;
+}) {
   return (
     <span
       aria-hidden
-      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-primary/15 text-[9px] font-semibold text-primary"
+      data-person-avatar=""
+      className={`flex shrink-0 items-center justify-center rounded-full bg-primary/15 font-semibold text-primary ${PERSON_SIZE[size]}`}
     >
       {initials(name)}
     </span>

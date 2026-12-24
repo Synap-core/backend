@@ -9,7 +9,9 @@
  *  - a pause records a hold, and an AGENT's capture into one is never refused
  *    (it gets the default hold, as the session reaper's pause does);
  *  - a row already at `to` is written and owes nothing;
- *  - an outbox that cannot be written rolls the move back.
+ *  - an outbox that cannot be written rolls the move back;
+ *  - a run that ENDS ends its open step with it (finding fee32117: a failed
+ *    run's step stayed `running` forever), and only its own open steps.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -19,7 +21,15 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import { eq, inArray } from "drizzle-orm";
 import * as schema from "../../../schema/index.js";
 import { ddlFor } from "./lifecycle-pglite.js";
-import { setRunStatus, RUN_PAUSE_DEFAULT_HOLD } from "../run-status.js";
+import {
+  setRunStatus,
+  RUN_PAUSE_DEFAULT_HOLD,
+  STAGE_RUN_END_OF,
+} from "../run-status.js";
+import {
+  RUN_STATUS_DECLARATION,
+  OPEN_STAGE_RUN_STATUSES,
+} from "@synap-core/types/units";
 
 let pg: PGlite;
 let db: any;
@@ -38,6 +48,7 @@ beforeAll(async () => {
     schema.entityFacets,
     schema.projectTracks,
     schema.proposals,
+    schema.sessionStageRuns,
   ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
@@ -234,6 +245,103 @@ describe("setRunStatus", () => {
       );
     }
     expect(await statusOf(runId)).toBe("running");
+  });
+
+  describe("a run that ends ends its open step (finding fee32117)", () => {
+    async function step(
+      runId: string | null,
+      sessionId: string,
+      status: string,
+      stageKey = "draft"
+    ): Promise<string> {
+      const r = await pg.query<{ id: string }>(
+        `INSERT INTO session_stage_runs (session_id, playbook_run_id, stage_key, runner_via, status)
+         VALUES ($1, $2, $3, 'self', $4) RETURNING id`,
+        [sessionId, runId, stageKey, status]
+      );
+      return r.rows[0]!.id;
+    }
+    const stepOf = (id: string) =>
+      pg
+        .query<{ status: string; ended_at: string | null }>(
+          `SELECT status, ended_at FROM session_stage_runs WHERE id = $1`,
+          [id]
+        )
+        .then((r) => r.rows[0]!);
+
+    it("every terminal run status names how its step ends", () => {
+      const terminal = Object.entries(RUN_STATUS_DECLARATION)
+        .filter(([, d]) => d.category === "done" || d.category === "lost")
+        .map(([s]) => s)
+        .sort();
+      // Non-vacuity: the declaration has terminal statuses to check.
+      expect(terminal.length).toBeGreaterThanOrEqual(3);
+      expect(Object.keys(STAGE_RUN_END_OF).sort()).toEqual(terminal);
+    });
+
+    for (const [to, stepEnd] of [
+      ["failed", "failed"],
+      ["completed", "done"],
+      ["cancelled", "cancelled"],
+    ] as const) {
+      it(`a run moved to ${to}: its open steps end ${stepEnd}, a step already ended and another run's step are left`, async () => {
+        const { runId, sessionId } = await run("running");
+        const other = await run("running");
+        const open = await Promise.all(
+          OPEN_STAGE_RUN_STATUSES.map((s, i) =>
+            step(runId, sessionId!, s, `stage-${i}`)
+          )
+        );
+        const ended = await step(runId, sessionId!, "done", "earlier");
+        const othersStep = await step(other.runId, other.sessionId!, "running");
+
+        await setRunStatus(db, {
+          runId,
+          from: ["running"],
+          to,
+          actor: { kind: "system" },
+        });
+
+        for (const id of open) {
+          const s = await stepOf(id);
+          expect(s.status).toBe(stepEnd);
+          expect(s.ended_at).not.toBeNull();
+        }
+        expect((await stepOf(ended)).status).toBe("done");
+        expect(await stepOf(othersStep)).toMatchObject({
+          status: "running",
+          ended_at: null,
+        });
+      });
+    }
+
+    it("a run that only pauses keeps its step open", async () => {
+      const { runId, sessionId } = await run("running");
+      const id = await step(runId, sessionId!, "running");
+      await setRunStatus(db, {
+        runId,
+        from: ["running"],
+        to: "waiting_on_you",
+        actor: { kind: "system" },
+      });
+      expect(await stepOf(id)).toMatchObject({
+        status: "running",
+        ended_at: null,
+      });
+    });
+
+    it("a move that matched nothing (the run already ended) touches no step", async () => {
+      const { runId, sessionId } = await run("completed");
+      const id = await step(runId, sessionId!, "running");
+      const { rows } = await setRunStatus(db, {
+        runId,
+        from: ["running"],
+        to: "failed",
+        actor: { kind: "system" },
+      });
+      expect(rows).toHaveLength(0);
+      expect((await stepOf(id)).status).toBe("running");
+    });
   });
 
   it("needs a runId or a where", async () => {

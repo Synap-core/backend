@@ -51,8 +51,7 @@ import {
 } from "@synap/database";
 import { profiles, ProposalStatus } from "@synap/database/schema";
 import type { ConfigSetting } from "@synap/database/schema";
-import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { deliverOwedCreated } from "../../notifications/notify-proposal-created-ordered.js";
 import { isGuidelineSourceKind } from "./source-kind.js";
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
 import { mergeProposalRevision } from "../proposals/proposals-service.js";
@@ -227,8 +226,6 @@ export async function recordCorrectionAsGuideline(
 
 // ── Agent-stated: the same correction, PROPOSED ─────────────────────────────
 
-const logger = createLogger({ module: "guideline-versions" });
-
 /**
  * The dedup identity of a correction proposal. Its OWN namespace — never the
  * scanner's `structureClusterKey` — so a pending stated correction and the
@@ -299,8 +296,8 @@ export const correctionProposalDbDeps: CorrectionProposalDeps = {
     return row?.id ?? null;
   },
   async fileProposal({ data, workspaceId, userId, agentUserId }) {
-    // `db` passed explicitly: the one pending-proposal door, on this module's
-    // connection.
+    // The one pending-proposal door, on this module's connection: the proposal
+    // and its fact commit together (`proposal-fact-door`).
     const { proposal } = await insertPendingProposal(
       {
         workspaceId,
@@ -316,22 +313,8 @@ export const correctionProposalDbDeps: CorrectionProposalDeps = {
       },
       db
     );
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId,
-      data: {
-        proposalStatus: "created",
-        targetType: "governance",
-        changeType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id },
-        "correction guideline proposal: emitSideEffects failed (non-fatal)"
-      );
-    });
+    // Never throws: a failed delivery is left owed for the outbox.
+    await deliverOwedCreated(proposal.id);
     return proposal.id;
   },
 };

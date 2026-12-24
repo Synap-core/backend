@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
@@ -7,14 +8,17 @@ const mocks = vi.hoisted(() => ({
   lt: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { delete: mocks.delete },
-  federatedAssertionReceipts: { expiresAt: "assertion-expires-at" },
-  issuerIdentityLinkReceipts: { expiresAt: "identity-link-expires-at" },
-  lt: mocks.lt,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { delete: mocks.delete },
+    federatedAssertionReceipts: { expiresAt: "assertion-expires-at" },
+    issuerIdentityLinkReceipts: { expiresAt: "identity-link-expires-at" },
+    lt: mocks.lt,
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), info: vi.fn() }),
 }));
 

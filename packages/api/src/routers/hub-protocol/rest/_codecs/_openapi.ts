@@ -90,7 +90,7 @@ export const uuidParam = z
 
 /**
  * `supersedes` on the filing doors that take it (plan 8032a127 D3,
- * `SUPERSEDES_DOORS`): read and refused by the door's wrapper
+ * `supersedesDoors()`): read and refused by the door's wrapper
  * (`_middleware/supersedes.ts`) before the route runs, declared here so the
  * contract says it. A plain string: a malformed id is the door's 409, said
  * in the same words as MCP's.
@@ -112,6 +112,29 @@ export const ErrorSchema = z
      * projection as tRPC `error.data.fieldErrors` (`utils/zod-field-errors.ts`).
      */
     fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+    /**
+     * On a LIMIT (no capability, no kind of space by that name here): the
+     * marketplace offer, so the caller grows the pod instead of stopping
+     * (`services/access-requests/limit-enhance.ts`).
+     */
+    enhance: z
+      .object({
+        limit: z.enum(["capability", "domain"]),
+        search: z.object({
+          verbId: z.literal("market.search"),
+          query: z.string(),
+          kind: z.enum(["capability", "template"]),
+        }),
+        install: z.object({
+          verbId: z.literal("market.install"),
+          proposes: z.literal(true),
+        }),
+        suggestion: z.string(),
+      })
+      .optional()
+      .describe(
+        "A limit the pod can grow past: run market.search with search.query and search.kind, then offer market.install (a proposal) tied to the task."
+      ),
   })
   .openapi("HubError");
 

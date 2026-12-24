@@ -10,6 +10,11 @@
  * an entry key gets this shorter text instead: the same loop, entry tools only,
  * plus the one way to reach the rest (`load_skill('tools:<group>')`).
  *
+ * Since R5 P3 (founder 17 Dec 2026) both texts are the same four lines (this one
+ * worded shorter: its group list takes a third of the 900 bytes); the
+ * entry text adds the group list and `call_tool`, the one way an entry key
+ * reaches the rest.
+ *
  * Pinned by `instructions-entry.test.ts`: every tool stem named here is an
  * entry tool (derived from `tools.list()` and `ENTRY_TOOLS`), the group list is
  * the live one, and the text fits the same budget as the full reflexes.
@@ -19,18 +24,20 @@ import { BUILDER_REF } from "./tool-profiles.js";
 import { callToolNote, loadSkillCall, toolGroupList } from "./tool-guidance.js";
 
 export const ENTRY_REFLEX_PROSE = [
+  // The first sentence is replaced per pod by its purpose line
+  // (`composeInstructions`, `podScopeText`).
   "The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).",
   "",
+  // Four lines (R5 P3): purpose, recall, `proposed`, where the next move is.
   // A link to read is the `web.read` capability (1ad78b69).
-  "1. **Recall first.** `get_*` a known id, else `ask`; a link: capability `web.read`.",
-  "2. **Capture as you go.** A decision, learning, pain (`finding`), win (`proof-point`), fact or task: `capture` it when it happens.",
-  "3. **Orient once.** `orient`: pending review, open sessions, goals, actions.",
-  "4. **Work in a session.** `start_session` (+ goal `trackId`: `list_tracks`, else `start_track`) or resume (`get_session`; playbook `templateId`); 2-5 `criteria`; advance `currentStage` with `update_session`; person-only: `owner:'human'` slot + `blockedReason` + `ask` (confirm/choose with 1 `recommended`/form/act/provide), then `wait_for_answer`; post progress, questions and results in its room (`post_message` to `session.channelId`); your own chat may repeat them (`Q-<id8>`); chat answer: `relay_answer`, words verbatim; PR = outcome `pr-<repo>-<n>` (`ref.url`); close open asks, `complete_session`.",
-  "5. **`proposed` is success**: go on, never retry.",
+  "1. **Recall first.** `get_*` a known id, else `ask`, before you create; a link: capability `web.read`.",
+  "2. **`proposed` is success**: it waits; never retry; hand over `reviewSetUrl`.",
+  // The session loop rides in `start_session`'s reply (`session-work-loop.ts`).
+  "3. **Which thing, what state, what next?** One small thing: start it. A project, goal or several works: show the plan, wait for one yes (`from-intent`). A goal (TRACK): `list_tracks`, else `start_track`; work: `start_session` + `trackId`, follow its `workLoop`.",
+  "",
   // The same words `synap_load_skill`'s description and `synap_orient`'s
   // `yourTools` use (`tool-guidance.ts`): a client that drops `instructions`
-  // still reads them there.
-  `6. **More tools.** Unlock a group with \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")}`,
-  "",
-  "Depth: `load_skill` `system/synap/concepts`, `work-model`, `focus-sessions`, `hand-off`, `from-intent`, `writes`, `catalog`.",
+  // still reads them there. An entry key needs them here: it lists no other
+  // group's tools.
+  `More tools: \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")} Guides: \`load_skill\` \`catalog\`; words: \`concepts\`.`,
 ].join("\n");

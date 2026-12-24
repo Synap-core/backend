@@ -49,6 +49,7 @@ import {
   playbookRuns,
   setSessionStatus,
   drizzleSql,
+  SESSION_STARTED_BY_AGENT_KEY,
   users,
 } from "@synap/database";
 import {
@@ -58,7 +59,11 @@ import {
   type SessionStageRun,
   type StageRunnerVia,
 } from "@synap/database/schema";
-import type { RunOn, RunnerPassedOver } from "@synap-core/types/agents";
+import {
+  passedOverLine,
+  type RunOn,
+  type RunnerPassedOver,
+} from "@synap-core/types/agents";
 import {
   runnerChoices,
   type ExpectedOutput,
@@ -71,6 +76,7 @@ import {
 import { requiresOf } from "./requires-of.js";
 import { createLogger } from "@synap-core/core";
 import { requiresOnComputer, resolveRunner } from "../agent-dispatch/runner.js";
+import { readSessionWork } from "../agent-dispatch/work-fit.js";
 
 const logger = createLogger({ module: "playbooks/stage-runner" });
 
@@ -101,7 +107,10 @@ export interface EnterStageResult {
   runnerAgentUserId?: string | null;
   via?: StageRunnerVia;
   handOff?: StageHandOff;
-  /** The hand-off's proposal, or why it was refused. */
+  /**
+   * The hand-off's proposal, or why it was refused, or why the step stayed
+   * with the agent already working the session (no second worker, 44af412e).
+   */
   proposalId?: string;
   reason?: string;
   /** A step that `uses` a playbook: the child run's session that works it. */
@@ -273,8 +282,7 @@ async function askWhoWorksIt(p: {
     await import("../focus-sessions/delegate-output.js");
   const { normalizeExpectedLabel } =
     await import("../focus-sessions/expected-label.js");
-  const { blockExpectedOutput } =
-    await import("../focus-sessions/block-output.js");
+  const { fileAsk } = await import("../focus-sessions/file-ask.js");
   const wanted = normalizeExpectedLabel(label);
   const declared = await updateExpectedOutputsLocked(
     p.session.id,
@@ -290,10 +298,7 @@ async function askWhoWorksIt(p: {
   );
   if (!declared) return;
   const why = `None of the runners step ${p.stageName} names can take it now (${p.passedOver
-    .map(
-      (o) =>
-        `${o.name ?? "choice " + (o.choice + 1)}: ${o.why.replace(/_/g, " ")}`
-    )
+    .map(passedOverLine)
     .join("; ")}).`;
   const ask: SlotAsk = {
     mode: "confirm",
@@ -301,7 +306,7 @@ async function askWhoWorksIt(p: {
     yes: { description: "The run's agent does this step" },
     no: { description: "Name another agent for it in the session" },
   };
-  await blockExpectedOutput({
+  await fileAsk({
     sessionId: p.session.id,
     userId: p.session.userId,
     expectedLabel: label,
@@ -446,6 +451,54 @@ export async function enterStage(p: {
   }
 }
 
+/**
+ * The agent ALREADY WORKING this session, when the step would hand its child
+ * run to a second agent of the same kind (finding 44af412e).
+ *
+ * A session a coding agent started (`metadata.startedByAgentId`) is worked by
+ * that agent. A step that `uses` a playbook handed to a runner of the same
+ * kind (the same `agentType`, or that very agent) would start a second worker
+ * on the same work. On 20 Nov 2026 "Fix a finding" did this four times under
+ * sessions a Claude Code lane had started to fix the finding by hand: two
+ * duplicate PRs (backend#1216), and the lane's own session paused waiting on
+ * its double. A session a person started (no stamp) still gets the worker. So
+ * does a step handed to another kind of runner (Synap AI, another engine).
+ * Null when nothing is already working it. Never throws: a failed read is
+ * "not known", and the step goes to its runner as before.
+ */
+export async function agentAlreadyWorking(p: {
+  metadata: unknown;
+  handTo: string | null;
+}): Promise<{ agentUserId: string; name: string | null } | null> {
+  const starter = (p.metadata as Record<string, unknown> | null)?.[
+    SESSION_STARTED_BY_AGENT_KEY
+  ];
+  if (typeof starter !== "string" || !starter || !p.handTo) return null;
+  try {
+    const rows = await db
+      .select({ id: users.id, name: users.name, agentType: users.agentType })
+      .from(users)
+      .where(inArray(users.id, [...new Set([starter, p.handTo])]));
+    const started = rows.find((r) => r.id === starter);
+    const runner = rows.find((r) => r.id === p.handTo);
+    if (!started) return null;
+    const sameKind =
+      starter === p.handTo ||
+      (!!started.agentType &&
+        !!runner?.agentType &&
+        started.agentType === runner.agentType);
+    return sameKind
+      ? { agentUserId: starter, name: started.name?.trim() || null }
+      : null;
+  } catch (err) {
+    logger.warn(
+      { err, starter, handTo: p.handTo },
+      "stage runner: could not read who already works the session"
+    );
+    return null;
+  }
+}
+
 async function enterStageUnsafe(p: {
   sessionId: string;
   stageKey: string;
@@ -461,6 +514,7 @@ async function enterStageUnsafe(p: {
       title: true,
       status: true,
       playbookId: true,
+      metadata: true,
     },
     where: eq(focusSessions.id, p.sessionId),
   });
@@ -565,6 +619,9 @@ async function enterStageUnsafe(p: {
       runner,
       requires,
       synapAiAllowed: true,
+      // Only an agent that takes this session's kind of work (what its
+      // playbook declares) is picked.
+      work: await readSessionWork(session.id),
     });
     passedOver = resolved.passedOver;
     const chosen = resolved.chosen;
@@ -630,6 +687,26 @@ async function enterStageUnsafe(p: {
     }
   }
 
+  // A step that `uses` a playbook under a session its own coding agent is
+  // working: that agent keeps the step, and no second worker is started
+  // (finding 44af412e). Decided before the row, so the row names who works it.
+  const alreadyWorking =
+    stage.uses && !stage.forEach && !synapAiChosen && handOff === "attached"
+      ? await agentAlreadyWorking({
+          metadata: session.metadata,
+          handTo: holder,
+        })
+      : null;
+  if (alreadyWorking) {
+    holder = alreadyWorking.agentUserId;
+    computerUserId = runOn?.computerUserId ?? null;
+    presetKey = null;
+    holderReach = null;
+    handOff = "none";
+    report = {};
+    reason = `${alreadyWorking.name ?? "The agent"} that started this session is already working it, so no second worker was started for step ${stageName}.`;
+  }
+
   const missingTools = Object.entries(report)
     .filter(([, e]) => e.state === "missing")
     .map(([k]) => k);
@@ -675,7 +752,9 @@ async function enterStageUnsafe(p: {
   // (the re-check starts it) nor while nobody can take it (the person picks)
   // or a hand-off waits for the person. A step that runs once per batch of
   // items (`forEach`) is worked by child runs, on the same conditions.
-  if (stage.forEach && handOff !== "nobody" && handOff !== "proposed") {
+  if (alreadyWorking) {
+    await roomLine(session, reason!, `stage-runner:${stageRunId}`);
+  } else if (stage.forEach && handOff !== "nobody" && handOff !== "proposed") {
     if (!waitsOnTools) {
       const { startStageForEach } = await import("./stage-for-each.js");
       const out = await startStageForEach({ session, stage, stageRunId });
@@ -767,6 +846,20 @@ async function enterStageUnsafe(p: {
     });
   }
 
+  // A tool the pod could not ask for (it needs settings nobody gave, its
+  // definition is broken, the computer cannot take it): said in the room
+  // with the refusal's own words (what to fill), never only on the row.
+  const unasked = Object.entries(report).filter(
+    ([, e]) => e.state === "missing" && e.refused
+  );
+  if (unasked.length > 0) {
+    await roomLine(
+      session,
+      `Step ${stageName} needs ${unasked.map(([k]) => k).join(", ")}, which the pod could not ask you for. ${unasked.map(([, e]) => e.refused).join(" ")}`,
+      `stage-runner:${stageRunId}:unasked`
+    );
+  }
+
   if (waitsOnTools) {
     await roomLine(
       session,
@@ -777,13 +870,14 @@ async function enterStageUnsafe(p: {
     // answers it, and the step is checked again then.
     if (
       proposals[0] &&
-      (session.status === "active" || session.status === "forming")
+      // A planned step (`forming`) has not started: never paused here (P1).
+      session.status === "active"
     ) {
       // Best effort: a pause the hold rule refuses leaves the step waiting
       // (its row says so) and the session as it was.
       await setSessionStatus(db, {
         sessionId: session.id,
-        from: ["active", "forming"],
+        from: "active",
         to: "paused",
         actor: { kind: "system", userId: session.userId },
         reason: `Step ${stageName} waits for ${missingTools.join(", ")}.`,

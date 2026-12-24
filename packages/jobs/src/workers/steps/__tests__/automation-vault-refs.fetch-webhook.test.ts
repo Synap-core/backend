@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * The automation `fetch` and `webhook` nodes send the OWNER's vault secrets to
@@ -34,34 +35,36 @@ const h = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { select: vi.fn(), update: vi.fn(), insert: vi.fn() },
-  eq: vi.fn(),
-  and: vi.fn(),
-  or: vi.fn(),
-  isNull: vi.fn(),
-  desc: vi.fn(),
-  automations: {},
-  entities: {},
-  users: {},
-  channels: {},
-  notifications: {},
-  focusSessions: {},
-  playbookEnrollments: {},
-  relations: {},
-  drizzleSql: vi.fn(),
-  EntityRepository: class {},
-  EntityBodyService: class {},
-  materializeEntity: vi.fn(),
-  eventRepository: {},
-  insertChannelMessage: vi.fn(),
-  ChannelRepository: class {},
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-  automationStepRuns: {},
-  verifyPermission: vi.fn(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { select: vi.fn(), update: vi.fn(), insert: vi.fn() },
+    eq: vi.fn(),
+    and: vi.fn(),
+    or: vi.fn(),
+    isNull: vi.fn(),
+    desc: vi.fn(),
+    automations: {},
+    entities: {},
+    users: {},
+    channels: {},
+    notifications: {},
+    focusSessions: {},
+    playbookEnrollments: {},
+    relations: {},
+    drizzleSql: vi.fn(),
+    EntityRepository: class {},
+    EntityBodyService: class {},
+    materializeEntity: vi.fn(),
+    eventRepository: {},
+    insertChannelMessage: vi.fn(),
+    ChannelRepository: class {},
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+    automationStepRuns: {},
+    verifyPermission: vi.fn(),
+  })
+);
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: h.resolveDecision,
 }));
@@ -80,7 +83,8 @@ vi.mock("../../capability-dispatch.js", () => ({
 vi.mock("../../automation-executor-logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 
@@ -88,7 +92,7 @@ import { executeFetchStep } from "../fetch.js";
 import { executeOutputStep } from "../output.js";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../../automation-executor-types.js";
 
 const context = (payload: Record<string, unknown> = {}) =>
@@ -184,7 +188,7 @@ describe("webhook node: vault references only where the author wrote them", () =
   const autoCtx = {
     automationId: "auto-1",
     automationRunId: "run-1",
-  } as unknown as ExecutionPayload["automationContext"];
+  } as unknown as RunChainContext;
   const runWebhook = (
     headers: Record<string, string>,
     payload: Record<string, unknown> = {}
@@ -329,7 +333,7 @@ describe("vault secrets go only to the origin written in the node (f14cdea7)", (
         {
           automationId: "auto-1",
           automationRunId: "run-1",
-        } as unknown as ExecutionPayload["automationContext"],
+        } as unknown as RunChainContext,
         "human-owner",
         "human-owner",
         { nodeId: "n-1", stepRunId: "sr-1" },

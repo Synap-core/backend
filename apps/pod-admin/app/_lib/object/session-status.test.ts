@@ -9,8 +9,12 @@ import {
   railGradedKeys,
   deliverableRows,
   draftSummary,
+  fillsOutputLabel,
+  madeSection,
+  outputLanes,
   moveNotice,
   sessionMoves,
+  primaryMoveFilled,
   sessionChildren,
   sessionParent,
   sessionRoom,
@@ -64,6 +68,20 @@ describe("sessionStatusMark — a draft is its own mark", () => {
     }
   });
 
+  it("does not draw a session closed with required work open as done", () => {
+    const report = { closedNotDone: { reason: "out of time" } };
+    const notDone = sessionStatusMark({
+      status: "closed",
+      verificationReport: report,
+    })!;
+    expect(notDone).toMatchObject({ label: "Not done", glyph: "stopped" });
+    expect(notDone.kind).not.toBe("healthy");
+    expect(sessionStatusMark({ status: "closed" })).toMatchObject({
+      kind: "healthy",
+      glyph: "check",
+    });
+  });
+
   it("keeps the dot for a status this build does not know", () => {
     expect(sessionStatusMark({ status: "teleported" })!.glyph).toBeNull();
     expect(sessionStatusMark({ status: "" })).toBeNull();
@@ -82,7 +100,8 @@ describe("sessionMoves — the next move first, the rest in the menu", () => {
 
   it("moves each open status forward", () => {
     expect(owner("active")).toBe("close · pause,cancel");
-    expect(owner("forming")).toBe("close · pause,cancel");
+    // A planned step has not started: it is started, never paused (P1).
+    expect(owner("forming")).toBe("start · cancel");
     expect(owner("paused")).toBe("resume · close,cancel");
     expect(owner("stale")).toBe("resume · close,cancel");
     expect(owner("scheduled")).toBe("start · cancel");
@@ -171,7 +190,25 @@ describe("sessionStarter", () => {
     });
   });
 
-  it("says what accepting a draft does", () => {
+  it("an agent's session is born open (founder 6207d8da): no Drafted mark, no Accept, only the agent named as its starter", () => {
+    // The pod stamps its acceptance at birth, so its projection is not pending.
+    const bornOpen = { pending: false };
+    const mark = sessionStatusMark({ status: "active", triage: bornOpen })!;
+    expect(mark.draft).toBe(false);
+    expect(mark.glyph).not.toBe("draft");
+    const moves = shape(
+      sessionMoves({ status: "active", triage: bornOpen, viewerRole: "owner" })
+    );
+    expect(moves).not.toContain("accept");
+    expect(moves).not.toContain("discard");
+    expect(sessionStarter({ origin: "agent", agentIds: ["a1"] })).toEqual({
+      by: "agent",
+      id: "a1",
+      name: null,
+    });
+  });
+
+  it("says what accepting a draft does (a draft now exists only when the agent asked for one, or its run is held)", () => {
     const agent = { by: "agent" as const, id: "a1", name: "Claude Code" };
     expect(draftSummary(agent, true)).toBe(
       "Claude Code started this as a draft. Its run waits until you accept it."
@@ -192,8 +229,9 @@ describe("deliverables and criteria", () => {
         "junk",
       ])
     ).toEqual([
-      { key: "brief", label: "Brief", done: true },
-      { key: "1", label: "Draft", done: false },
+      { key: "brief", label: "Brief", done: true, door: null },
+      // No stored key: THE slot key the pod would stamp, never an index.
+      { key: "draft", label: "Draft", done: false, door: null },
     ]);
     expect(deliverableRows(null)).toEqual([]);
   });
@@ -404,6 +442,21 @@ describe("sessionParent — no parent and a failed read are two facts", () => {
     });
   });
 
+  it("a child closed not done reads Not done in its lineage row", () => {
+    expect(
+      sessionChildren({
+        status: "ok",
+        total: 1,
+        items: [
+          { id: "k", title: "Kid", status: "closed", closedAs: "not_done" },
+        ],
+      })
+    ).toMatchObject({
+      state: "ok",
+      rows: [{ mark: { kind: "stale", label: "Not done" } }],
+    });
+  });
+
   it("names the parent with its status mark", () => {
     expect(
       sessionParent({
@@ -417,6 +470,8 @@ describe("sessionParent — no parent and a failed read are two facts", () => {
         id: "p1",
         title: "Ship the wave",
         mark: { kind: expect.any(String), label: "Active" },
+        forOutput: null,
+        forOutputLabel: null,
       },
     });
   });
@@ -469,8 +524,148 @@ describe("sessionChildren — the first rows and the exact total", () => {
           id: "a",
           title: "Untitled session",
           mark: { kind: expect.any(String), label: expect.any(String) },
+          forOutput: null,
+          forOutputLabel: null,
         },
       ],
     });
+  });
+});
+
+describe("a deliverable is a door to where it lives", () => {
+  it("carries its ref: a page outside the pod, or an object in it", () => {
+    const rows = deliverableRows([
+      {
+        key: "pull-request",
+        label: "Pull request",
+        status: "done",
+        ref: { url: "https://github.com/Synap-core/backend/pull/1" },
+      },
+      { key: "brief", label: "Brief", ref: { kind: "document", id: "d1" } },
+      { key: "none", label: "None", ref: { url: "  " } },
+      { key: "bare", label: "Bare" },
+    ]);
+    expect(rows.map((r) => r.door)).toEqual([
+      { url: "https://github.com/Synap-core/backend/pull/1" },
+      { kind: "document", id: "d1" },
+      null,
+      null,
+    ]);
+  });
+});
+
+describe("which lane fills which output (W7 forOutput)", () => {
+  const children = sessionChildren({
+    status: "ok",
+    total: 3,
+    items: [
+      { id: "a", title: "Lane A", status: "active", forOutput: "pull-request" },
+      { id: "b", title: "Lane B", status: "closed", forOutput: "pull-request" },
+      { id: "c", title: "Look around", status: "active" },
+    ],
+  });
+  const deliverables = deliverableRows([
+    { key: "pull-request", label: "Pull request" },
+  ]);
+
+  it("each child row keeps the output it was spawned for", () => {
+    expect(
+      children.state === "ok" && children.rows.map((r) => r.forOutput)
+    ).toEqual(["pull-request", "pull-request", null]);
+  });
+
+  it("an output names every lane that delivers it, and no other", () => {
+    const lanes = outputLanes(children);
+    expect(lanes.get("pull-request")?.map((r) => r.id)).toEqual(["a", "b"]);
+    expect([...lanes.keys()]).toEqual(["pull-request"]);
+    expect(outputLanes({ state: "failed" }).size).toBe(0);
+  });
+
+  it("a lane names the output it fills by its label, never the raw key", () => {
+    const lane = (forOutput: string | null, forOutputLabel: string | null) => ({
+      forOutput,
+      forOutputLabel,
+    });
+    // The label the pod named on the packet wins.
+    expect(fillsOutputLabel(lane("pull-request", "The PR"), deliverables)).toBe(
+      "The PR"
+    );
+    // A row read without it (Show all): the deliverable's own label.
+    expect(fillsOutputLabel(lane("pull-request", null), deliverables)).toBe(
+      "Pull request"
+    );
+    // An output since withdrawn: its key in words.
+    expect(fillsOutputLabel(lane("release-notes", null), deliverables)).toBe(
+      "Release notes"
+    );
+    expect(fillsOutputLabel(lane(null, null), deliverables)).toBeNull();
+  });
+
+  it("a child row keeps the label the pod named", () => {
+    const view = sessionChildren({
+      status: "ok",
+      total: 1,
+      items: [
+        {
+          id: "a",
+          title: "Lane A",
+          status: "active",
+          forOutput: "pull-request",
+          forOutputLabel: "Pull request",
+        },
+      ],
+    });
+    expect(view).toMatchObject({
+      rows: [{ forOutput: "pull-request", forOutputLabel: "Pull request" }],
+    });
+  });
+});
+
+describe("madeSection — what it made: nothing and a failed read are two facts", () => {
+  it("a failed read is a section that says so, never an omitted one", () => {
+    expect(madeSection({ error: new Error("x"), data: undefined })).toEqual({
+      state: "failed",
+    });
+  });
+
+  it("nothing made, or still loading, draws nothing", () => {
+    expect(madeSection({ error: null, data: { outputs: [] } })).toEqual({
+      state: "none",
+    });
+    expect(madeSection({ error: null, data: undefined })).toEqual({
+      state: "none",
+    });
+  });
+
+  it("lists what it made", () => {
+    expect(madeSection({ error: null, data: { outputs: [1, 2] } })).toEqual({
+      state: "ok",
+      items: [1, 2],
+    });
+  });
+});
+
+describe("primaryMoveFilled: one filled button on the session page", () => {
+  const rest = {
+    runIsTheNextMove: false,
+    changeOpen: false,
+    reviewIsTheNextMove: false,
+    askWaits: false,
+  };
+  it("the status move is filled only when nothing else is the next move", () => {
+    expect(primaryMoveFilled(rest)).toBe(true);
+    // Review 0d30741a: with a change open, Close and Approve were both filled.
+    expect(primaryMoveFilled({ ...rest, changeOpen: true })).toBe(false);
+    expect(primaryMoveFilled({ ...rest, runIsTheNextMove: true })).toBe(false);
+    expect(primaryMoveFilled({ ...rest, reviewIsTheNextMove: true })).toBe(
+      false
+    );
+    // Decision 79eb0b7b: an agent's hand-back leads; its answer is the move.
+    expect(primaryMoveFilled({ ...rest, handBackOpen: true })).toBe(false);
+  });
+
+  it("steps back while a question waits on the person (review 8a3cf0d7)", () => {
+    // Close and three "Send answer" were filled at rest: the answer leads.
+    expect(primaryMoveFilled({ ...rest, askWaits: true })).toBe(false);
   });
 });

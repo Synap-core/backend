@@ -3,12 +3,15 @@
  * agent is Synap AI; its ceiling is the live grants on its pod-held key (service / instance "synap-ai"), as the Keys page
  * writes them (no client id); revoked or expired grants, other keys, revoked or expired keys, another principal are not in
  * it; a paused agent is refused; nothing configured is `none`. `ensureSynapAiKey` makes the key once; `synapAiGate` is the
- * door's question. `narrowedByApp` is the exact meet, never wider.
+ * door's question.
  *
  * ENGINE: PGlite; the tables are created from their drizzle definitions (enums as text, constraints dropped).
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const holder = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -42,6 +45,16 @@ vi.mock("@synap/database", async (importOriginal) => {
   return mocked;
 });
 
+// `synapAi.status` is called through its router below: the tRPC middlewares that write audit rows are not this file's.
+vi.mock("../middleware/read-only-guard.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../middleware/audit-log.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { auditLogMiddleware: t.middleware(({ next }) => next()) };
+});
+
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
@@ -49,12 +62,14 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { apiKeys, grants, users } from "@synap/database/schema";
 import {
   ensureSynapAiKey,
-  narrowedByApp,
   resolveSynapAiCeiling,
   SYNAP_AI_CLIENT_ID,
   SYNAP_AI_KEY_INSTANCE,
   synapAiGate,
+  synapAiStatus,
 } from "./synap-ai-ceiling.js";
+import { synapAiRouter } from "../routers/synap-ai.js";
+import type { Context } from "../types/context.js";
 
 function ddlFor(table: PgTable): string {
   const cfg = getTableConfig(table);
@@ -83,7 +98,6 @@ const SYNAP_AI = randomUUID(); // OPERATOR's personal agent
 const PERSONA = randomUUID(); // an agent of OPERATOR that is not the personal one
 const STRANGERS_AI = randomUUID(); // a personal agent of someone else
 const WS_A = randomUUID();
-const WS_B = randomUUID();
 
 const q = (sql: string, params: unknown[] = []) =>
   holder.client!.query(sql, params);
@@ -156,6 +170,32 @@ async function addGrant(
     ]
   );
 }
+/**
+ * The pod's `api_keys_key_prefix_check` as the migrations last declare it (the newest migration that adds it), so the
+ * key this file mints meets the rule the real table enforces. `ddlFor` reads the Drizzle schema, which does not carry
+ * that CHECK: without this, a refused prefix (`synap_ai_…`, 2026-11-27: every app chat turn answered 500) stayed green.
+ */
+function prefixRule(): string {
+  const dir = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../database/migrations"
+  );
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  const rule =
+    /ALTER TABLE "?api_keys"? ADD CONSTRAINT "?api_keys_key_prefix_check"? CHECK \([\s\S]*?\);/i;
+  const found = files
+    .map((f) => rule.exec(readFileSync(join(dir, f), "utf8"))?.[0])
+    .filter((m): m is string => Boolean(m));
+  // Non-vacuity: the scan must find the rule (it lives in 0028 today); a rename or a move makes this throw, not pass.
+  if (found.length === 0)
+    throw new Error(
+      "api_keys_key_prefix_check not found in packages/database/migrations"
+    );
+  return found[found.length - 1]!;
+}
+
 async function reset() {
   await q(`delete from grants`);
   await q(`delete from api_keys`);
@@ -167,6 +207,7 @@ beforeAll(async () => {
   holder.client = client as never;
   for (const t of [users, apiKeys, grants])
     await client.exec(ddlFor(t as unknown as PgTable));
+  await client.exec(prefixRule());
   holder.db = drizzle(client);
   const agent = (id: string, by: string, personal: boolean) =>
     q(
@@ -317,6 +358,11 @@ describe("ensureSynapAiKey", () => {
       key_name: "Synap AI",
     });
     expect(rows.rows[0]!.scope).toEqual([]);
+    // The table here enforces the pod's prefix rule (prefixRule): the key was accepted, with a declared prefix.
+    const prefix = (await q(`select key_prefix from api_keys where id = $1`, [
+      first.keyId,
+    ])) as { rows: { key_prefix: string }[] };
+    expect(prefix.rows[0]!.key_prefix).toBe("synap_user_");
     expect((await ensureSynapAiKey(OPERATOR)).keyId).toBe(first.keyId);
     const count = (await q(
       `select count(*)::int as n from api_keys where user_id = $1`,
@@ -375,7 +421,7 @@ describe("synapAiGate: may an app's chat turn run for this person", () => {
     process.env.POD_ADMIN_URL = "https://pod-admin.test.synap.live";
   });
 
-  it("not connected: refused with the Keys page, and the key the person will edit now exists", async () => {
+  it("not connected: refused with the Your AI tab, and the key the person will edit now exists", async () => {
     await reset();
     const r = await synapAiGate(OPERATOR, POD);
     expect(r).toEqual({
@@ -383,7 +429,8 @@ describe("synapAiGate: may an app's chat turn run for this person", () => {
       status: 409,
       body: expect.objectContaining({
         code: "SYNAP_AI_NOT_CONNECTED",
-        connectUrl: "https://pod-admin.test.synap.live/keys",
+        connectUrl:
+          "https://pod-admin.test.synap.live/intelligence?section=your-ai",
       }),
     });
     const keys = (await q(
@@ -418,79 +465,107 @@ describe("synapAiGate: may an app's chat turn run for this person", () => {
   });
 });
 
-describe("narrowedByApp", () => {
-  const ceiling = {
-    scopes: [
-      {
-        permissions: ["entity.read", "document.read"],
-        workspaceIds: [WS_A, WS_B],
-        projectIds: null,
-        entityIds: null,
-      },
-    ],
-    clientId: SYNAP_AI_CLIENT_ID,
-  };
-
-  it("no app: the ceiling itself", () => {
-    expect(narrowedByApp(ceiling, null)).toBe(ceiling);
+describe("synapAiStatus: where the person's Synap AI stands (synapAi.status)", () => {
+  it("no grant: not connected, not paused, no grants; the key the person will set it on exists", async () => {
+    await reset();
+    const s = await synapAiStatus(OPERATOR);
+    expect(s).toMatchObject({
+      connected: false,
+      paused: false,
+      agentUserId: SYNAP_AI,
+      grants: [],
+    });
+    const held = (await q(
+      `select id from api_keys where user_id = $1 and instance_id = $2 and is_active`,
+      [SYNAP_AI, SYNAP_AI_KEY_INSTANCE]
+    )) as { rows: { id: string }[] };
+    expect(held.rows.map((r) => r.id)).toEqual([s.keyId]);
   });
 
-  it("an app narrows: the meet, never wider than either, and the app is the client", () => {
-    const app = {
-      scopes: [
+  it("one live grant: connected, and the grant arrives as it was set", async () => {
+    await reset();
+    const key = await addKey(SYNAP_AI);
+    await addGrant(key, {
+      permissions: ["entity.read", "document.read"],
+      workspaceIds: [WS_A],
+    });
+    expect(await synapAiStatus(OPERATOR)).toEqual({
+      connected: true,
+      paused: false,
+      keyId: key,
+      agentUserId: SYNAP_AI,
+      grants: [
         {
-          permissions: ["entity.read", "playbook.run"],
+          permissions: ["entity.read", "document.read"],
           workspaceIds: [WS_A],
           projectIds: null,
           entityIds: null,
         },
       ],
-      clientId: "app_chat",
-    };
-    const g = narrowedByApp(ceiling, app);
-    expect(g.clientId).toBe("app_chat");
-    expect(g.scopes).toEqual([
-      {
-        permissions: ["entity.read"],
-        workspaceIds: [WS_A],
-        projectIds: null,
-        entityIds: null,
-      },
+    });
+  });
+
+  it("paused: says paused, and still says what it may do (the grant is kept, only the pause stops it)", async () => {
+    await reset();
+    const key = await addKey(SYNAP_AI);
+    await addGrant(key);
+    await q(`update users set agent_paused_at = now() where id = $1`, [
+      SYNAP_AI,
     ]);
+    const s = await synapAiStatus(OPERATOR);
+    expect(s).toMatchObject({ connected: true, paused: true, keyId: key });
+    expect(s.grants).toHaveLength(1);
   });
 
-  it("no overlap: may touch nothing (a scope with no permission), never the ceiling", () => {
-    const app = {
-      scopes: [
-        {
-          permissions: ["playbook.run"],
-          workspaceIds: [WS_A],
-          projectIds: null,
-          entityIds: null,
-        },
-      ],
-      clientId: "app_chat",
-    };
-    const g = narrowedByApp(ceiling, app);
-    expect(g.scopes.every((s) => s.permissions.length === 0)).toBe(true);
+  it("paused with no grant: paused, not connected", async () => {
+    await reset();
+    await q(`update users set agent_paused_at = now() where id = $1`, [
+      SYNAP_AI,
+    ]);
+    expect(await synapAiStatus(OPERATOR)).toMatchObject({
+      connected: false,
+      paused: true,
+      grants: [],
+    });
   });
 
-  it("an app pinned to a space the ceiling does not reach: nothing", () => {
-    const app = {
-      scopes: [
-        {
-          permissions: ["entity.read"],
-          workspaceIds: [randomUUID()],
-          projectIds: null,
-          entityIds: null,
+  it("a failed read throws: never a 'not connected' nobody measured", async () => {
+    await reset();
+    const real = holder.db;
+    holder.db = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("database unavailable");
         },
-      ],
-      clientId: "app_chat",
-    };
-    expect(
-      narrowedByApp(ceiling, app).scopes.every(
-        (s) => s.permissions.length === 0
-      )
-    ).toBe(true);
+      }
+    );
+    try {
+      await expect(synapAiStatus(OPERATOR)).rejects.toThrow(
+        "database unavailable"
+      );
+    } finally {
+      holder.db = real;
+    }
+  });
+
+  it("synapAi.status answers for the signed-in person only (person-scoped)", async () => {
+    await reset();
+    const key = await addKey(SYNAP_AI);
+    await addGrant(key);
+    const status = (userId: string) =>
+      synapAiRouter
+        .createCaller({ authenticated: true, userId } as unknown as Context)
+        .status();
+    expect(await status(OPERATOR)).toMatchObject({
+      connected: true,
+      agentUserId: SYNAP_AI,
+    });
+    // Another person reads THEIR Synap AI (not connected), never the operator's grants.
+    expect(await status(STRANGER)).toMatchObject({
+      connected: false,
+      agentUserId: STRANGERS_AI,
+      grants: [],
+    });
   });
 });

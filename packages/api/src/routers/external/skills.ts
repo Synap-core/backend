@@ -15,7 +15,7 @@
 
 import { Hono } from "hono";
 import { z } from "zod";
-import { db, eq, and, or } from "@synap/database";
+import { db, eq, and, or, inArray, membershipHolderIds } from "@synap/database";
 import { skills, workspaceMembers } from "@synap/database/schema";
 import { executeCapability } from "../../services/capabilities/execute-capability.js";
 import { createLogger } from "@synap-core/core";
@@ -83,7 +83,7 @@ externalSkillsApp.get("/", externalApiKeyAuth("skills.invoke"), async (c) => {
       workspaceMembers,
       and(
         eq(workspaceMembers.workspaceId, skills.workspaceId!),
-        eq(workspaceMembers.userId, userId)
+        inArray(workspaceMembers.userId, membershipHolderIds(userId))
       )
     )
     .where(and(eq(skills.status, "active"), eq(skills.scope, "workspace")));
@@ -163,7 +163,7 @@ externalSkillsApp.post(
       const membership = await db.query.workspaceMembers.findFirst({
         where: and(
           eq(workspaceMembers.workspaceId, skill.workspaceId),
-          eq(workspaceMembers.userId, userId)
+          inArray(workspaceMembers.userId, membershipHolderIds(userId))
         ),
         columns: { userId: true },
       });
@@ -201,6 +201,8 @@ externalSkillsApp.post(
         return c.json(
           {
             error: `Skill refused by gate: ${outcome.reason}`,
+            // A typed refusal (a person's "Never": `DENIED_BY_RULE`).
+            ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
             ...(outcome.enable ? { enable: outcome.enable } : {}),
             ...(outcome.enableProposal
               ? { enableProposal: outcome.enableProposal }
@@ -226,8 +228,14 @@ externalSkillsApp.post(
           result: { dryRun: true, skillId: outcome.skillId },
         });
       case "error":
-        // The skill ran and failed — the IS envelope this door always returned.
-        return c.json({ success: false as const, error: outcome.message });
+        // The skill ran and failed — the IS envelope this door always returned,
+        // with the verb's own refusal code as a field (`PDF_ENGINE_OFF`, …):
+        // the sentence never carries it.
+        return c.json({
+          success: false as const,
+          error: outcome.message,
+          ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
+        });
       case "run":
         break;
     }

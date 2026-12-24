@@ -6,7 +6,8 @@
  * (ViewFrame's runtime): one copy, here, for every host (the desktop's
  * ViewFrame, pod admin's module frame).
  *
- * Order in the frame: `FRAME_BLOB_URLS_SCRIPT` (host-inlined module sources →
+ * Order in the frame: `CELL_FRAME_CHANNEL_SCRIPT` (`frame-channel.ts`: the
+ * reply port, handed over first) → `FRAME_BLOB_URLS_SCRIPT` (host-inlined module sources →
  * same-origin `blob:null/…` URLs) → `FRAME_IMPORT_MAP_SCRIPT` (the import map
  * from those URLs) → the SDKs → `FRAME_INIT_QUEUE_SCRIPT` (says ready, queues
  * init). Nothing remote: the frame's policy names no origin.
@@ -43,7 +44,8 @@ export const FRAME_BLOB_URLS_SCRIPT = `(function () {
 
 /**
  * Classic script: register the iframe import map from the host modules' blob URLs
- * (React, its JSX runtimes, react-dom, the view SDK, the kit). Nothing remote.
+ * (React, its JSX runtimes, react-dom, the view SDK, the kit and its layers).
+ * Nothing remote.
  *
  * Must run after FRAME_BLOB_URLS_SCRIPT and before the first <script type="module">.
  */
@@ -60,6 +62,12 @@ export const FRAME_IMPORT_MAP_SCRIPT = `(function () {
   if (blobs.viewSdk) imports['@synap/view-sdk'] = blobs.viewSdk;
   // The shared kit a space package imports (space-packages/kit.ts).
   if (blobs.kit) imports['@synap/kit'] = blobs.kit;
+  // Its layers (frame contract v6): blob "kit:<layer>" is "@synap/kit/<layer>".
+  for (var name in blobs) {
+    if (Object.prototype.hasOwnProperty.call(blobs, name) && name.indexOf('kit:') === 0) {
+      imports['@synap/kit/' + name.slice(4)] = blobs[name];
+    }
+  }
   var tag = document.createElement('script');
   tag.type = 'importmap';
   tag.textContent = JSON.stringify({ imports: imports });

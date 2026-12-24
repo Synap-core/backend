@@ -70,8 +70,10 @@ import {
   type WorkUnitActor,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { OweExecutor } from "@synap/events";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
@@ -334,27 +336,80 @@ export async function updateExpectedOutputsLocked(
    * whose derived status moved: asked, handed back, answered, done, retired).
    * Absent: the system's.
    */
-  mover: { actor?: WorkUnitActor; reason?: string | null } = {}
+  mover: {
+    actor?: WorkUnitActor;
+    reason?: string | null;
+    /** Read under the same lock as the slots: false aborts the write. */
+    guard?: (row: {
+      status: (typeof focusSessions.$inferSelect)["status"];
+    }) => boolean;
+    /** The session's metadata to write with the slots, from the locked row's;
+     *  `undefined` leaves it as it is. */
+    metadata?: (
+      current: unknown,
+      slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    ) => Record<string, unknown> | undefined;
+    /** The move that caused this write (a Wait's fire), on its slot transitions. */
+    cause?: TransitionCause | null;
+    /** The proposal whose approval makes this write, on its slot transitions. */
+    proposalId?: string | null;
+    /**
+     * An open transaction to write in (a Wait's fire, whose end must commit
+     * with this write): the lock and the write run in it, as a savepoint.
+     * Absent: this door opens its own.
+     */
+    executor?: unknown;
+    /**
+     * The facts this write owes (durable events E2: `oweEvent`), in ITS
+     * transaction, after the write: they commit iff the write does, so a
+     * door never owes a fact after its commit. Runs only when the slots were
+     * written (never on an abort or an unchanged array); what it throws rolls
+     * the write back. The caller delivers what it owed (`dispatchOwed`) once
+     * this returns.
+     */
+    owe?: (
+      tx: OweExecutor,
+      slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    ) => Promise<unknown>;
+  } = {}
 ): Promise<boolean> {
-  return await db.transaction(async (tx) => {
+  // A caller's transaction nests (a savepoint); the pod's database opens one.
+  const runner = (mover.executor ?? db) as typeof db;
+  return await runner.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ expectedOutputs: focusSessions.expectedOutputs })
+      .select({
+        expectedOutputs: focusSessions.expectedOutputs,
+        status: focusSessions.status,
+        metadata: focusSessions.metadata,
+      })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
       .for("update");
     if (!locked) return false;
+    if (mover.guard && !mover.guard({ status: locked.status })) return false;
     const current: ExpectedOutput[] = Array.isArray(locked.expectedOutputs)
       ? (locked.expectedOutputs as ExpectedOutput[])
       : [];
     const mutated = mutate(current);
     if (!mutated) return false;
+    // The mutator kept the row as it is (a deduped hand-over): nothing to
+    // write, no `updatedAt` bump, no transition.
+    if (mutated === current) return true;
     // Every slot keyed — carried from `current`, minted for a new one
     // (`slot-keys.ts`), so each door that writes through this lock (a criterion
     // escalation, a block, a delegation, a return) keeps slot identity.
     const next = carrySlotKeys(current, mutated);
+    const metadata = mover.metadata?.(locked.metadata, {
+      before: current,
+      after: next,
+    });
     await tx
       .update(focusSessions)
-      .set({ expectedOutputs: next, updatedAt: new Date() })
+      .set({
+        expectedOutputs: next,
+        ...(metadata ? { metadata } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(focusSessions.id, sessionId));
     // Each slot whose derived status moved owes its transition, in this
     // same transaction (`oweSlotTransitions`).
@@ -364,7 +419,10 @@ export async function updateExpectedOutputsLocked(
       after: next,
       actor: mover.actor ?? { kind: "system" },
       reason: mover.reason,
+      cause: mover.cause ?? null,
+      proposalId: mover.proposalId ?? null,
     });
+    if (mover.owe) await mover.owe(tx, { before: current, after: next });
     return true;
   });
 }

@@ -10,6 +10,7 @@ import { suggestionsRouter } from "./routers/suggestions.js";
 import { systemRouter } from "./routers/system.js";
 import { hubRouter } from "./routers/hub.js";
 import { apiKeysRouter } from "./routers/api-keys.js";
+import { accessRouter } from "./routers/access.js";
 import { grantRolesRouter } from "./routers/grant-roles.js";
 import { appsRouter } from "./routers/apps.js";
 import { healthRouter } from "./routers/health.js";
@@ -41,6 +42,9 @@ import { messageLinksRouter } from "./routers/message-links.js";
 import { commentsRouter } from "./routers/comments.js";
 import { profilesRouter } from "./routers/profiles.js";
 import { surfacesRouter } from "./routers/surfaces.js";
+import { surfaceContextRouter } from "./routers/surface-context.js";
+import { surfaceFrameReadRouter } from "./routers/surface-frame-read.js";
+import { realtimeRouter } from "./routers/realtime.js";
 import { propertyDefsRouter } from "./routers/property-defs.js";
 import { profilePropertiesRouter } from "./routers/profile-properties.js";
 import { relationDefsRouter } from "./routers/relation-defs.js";
@@ -48,7 +52,11 @@ import { profileRelationsRouter } from "./routers/profile-relations.js";
 import { intelligenceRouter } from "./routers/intelligence.js";
 import { agentUsersRouter } from "./routers/agent-users.js";
 import { machinesRouter } from "./routers/machines.js";
+import { installationsRouter } from "./routers/installations.js";
 import { devicesRouter } from "./routers/devices.js";
+import { fleetRouter } from "./routers/fleet.js";
+import { personalitiesRouter } from "./routers/personalities.js";
+import { knowhowRouter } from "./routers/knowhow.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
@@ -67,7 +75,10 @@ import { connectorsRouter } from "./routers/connectors-trpc.js";
 import { notifCenterRouter } from "./routers/notif-center.js";
 import { connectionPrefsRouter } from "./routers/connection-prefs.js";
 import { proactiveRouter } from "./routers/proactive.js";
+import { consoleThemeRouter } from "./routers/console-theme.js";
 import { podHealthRouter } from "./routers/pod-health.js";
+import { podPurposeRouter } from "./routers/pod-purpose.js";
+import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
 import { trustedIssuersRouter } from "./routers/trusted-issuers.js";
 import { applicationConnectionsRouter } from "./routers/application-connections.js";
@@ -82,6 +93,7 @@ import { secretsVaultRouter } from "./routers/secrets-vault.js";
 import { subscriptionsRouter } from "./routers/subscriptions.js";
 import { aiProvidersRouter } from "./routers/ai-providers.js";
 import { aiProviderCredentialsRouter } from "./routers/ai-provider-credentials.js";
+import { synapAiRouter } from "./routers/synap-ai.js";
 import { focusSessionsRouter } from "./routers/focus-sessions.js";
 import { playbooksRouter } from "./routers/playbooks.js";
 import { playbookRunsRouter } from "./routers/playbook-runs.js";
@@ -100,6 +112,8 @@ import { automationsRouter } from "./routers/automations.js";
 import { knowledgeRouter } from "./routers/knowledge.js";
 import { onboardingRouter } from "./routers/onboarding.js";
 import { onboardingMilestonesRouter } from "./routers/onboarding-milestones.js";
+import { transcriptionRouter } from "./routers/transcription.js";
+import { aiAvailabilityRouter } from "./routers/ai-availability.js";
 // Previously mounted ONLY via the dynamic `registerRouter` registry (so they
 // were served but invisible to codegen). Folded into coreRouter so root.ts is
 // the SINGLE source of truth for the served + typed API surface.
@@ -130,6 +144,8 @@ export const coreRouter = router({
   system: systemRouter,
   hub: hubRouter,
   apiKeys: apiKeysRouter,
+  // What one holder can do, read and changed in one place (Access P1).
+  access: accessRouter,
   grantRoles: grantRolesRouter,
   apps: appsRouter,
   health: healthRouter,
@@ -167,8 +183,16 @@ export const coreRouter = router({
   comments: commentsRouter,
   // Dynamic Schema System
   profiles: profilesRouter,
-  // Surfaces plane — renderer usage-health (how each record type is displayed)
-  surfaces: surfacesRouter,
+  // Surfaces plane — renderer usage-health (how each record type is displayed),
+  // `surfaces.context`: what a frame is about and its brand (contract v3), and
+  // `surfaces.frameRead`: the one frame read door (declared reads).
+  surfaces: mergeRouters(
+    surfacesRouter,
+    surfaceContextRouter,
+    surfaceFrameReadRouter
+  ),
+  // A signed-in session's ticket to one document's live room (0470).
+  realtime: realtimeRouter,
   propertyDefs: propertyDefsRouter,
   profileProperties: profilePropertiesRouter,
   relationDefs: relationDefsRouter,
@@ -176,8 +200,20 @@ export const coreRouter = router({
   agentUsers: agentUsersRouter,
   // Computers (MACHINE-IDENTITY-PLAN W5): Connected › Computers.
   machines: machinesRouter,
+  // What is installed on the person's computers, and the one install flow
+  // of a tool onto one of them (decision 8023c577): pod admin's door.
+  installations: installationsRouter,
   // Signed-in devices of the Synap apps.
   devices: devicesRouter,
+  // The devices registry: the Devices page. `fleet`, because `devices`
+  // above is the signed-in apps.
+  fleet: fleetRouter,
+  // Stored ways Synap AI works, picked on a chat turn (design 880e6ec7,
+  // decision 5c657b30).
+  personalities: personalitiesRouter,
+  // What reaches an agent, and which agents a skill or rule reaches now
+  // (Know-how, founder 11 Dec 2026). Read-only.
+  knowhow: knowhowRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
   governanceCeilings: governanceCeilingsRouter,
@@ -199,8 +235,12 @@ export const coreRouter = router({
   notifCenter: notifCenterRouter,
   connectionPrefs: connectionPrefsRouter,
   proactive: proactiveRouter,
+  // Pod admin › Settings › Appearance: the one stylesheet that re-skins the console.
+  consoleTheme: consoleThemeRouter,
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
+  podPurpose: podPurposeRouter,
+  backups: backupsRouter,
   sync: syncManagementRouter,
   trustedIssuers: trustedIssuersRouter,
   applicationConnections: applicationConnectionsRouter,
@@ -215,6 +255,7 @@ export const coreRouter = router({
   subscriptions: subscriptionsRouter,
   aiProviders: aiProvidersRouter,
   aiProviderCredentials: aiProviderCredentialsRouter,
+  synapAi: synapAiRouter,
   focusSessions: focusSessionsRouter,
   playbooks: playbooksRouter,
   playbookRuns: playbookRunsRouter,
@@ -232,6 +273,12 @@ export const coreRouter = router({
   onboarding: onboardingRouter,
   // Settings › Privacy: share setup milestones with the CP (plan §5, OQ3).
   onboardingMilestones: onboardingMilestonesRouter,
+  // Dictation engines: their order and the cloud switch (WP6 S1); the
+  // engines are read at GET /api/media/transcribe.
+  transcription: transcriptionRouter,
+  // This pod's AI availability for the caller, and the re-check an app
+  // calls after a top-up (W3 C4).
+  aiAvailability: aiAvailabilityRouter,
   diagnose: diagnoseRouter,
   signal: signalRouter,
   signals: signalsRouter,

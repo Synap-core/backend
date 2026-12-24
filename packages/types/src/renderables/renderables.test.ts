@@ -242,9 +242,40 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   // define-time check reads instead of its own regexes (cell-source-checks).
   "../cell-bridge/network-loads.js": "../cell-bridge/network-loads.ts",
   "../cell-bridge/external-origins.js": "../cell-bridge/external-origins.ts",
+  // The token names a frame receives, which the cell define-time check reads
+  // to warn on a name no host declares (cell-source-checks, unknown_token).
+  "../cell-bridge/frame-token-names.js": "../cell-bridge/frame-token-names.ts",
   // The frame's size cap, which the renderer-bundle check applies to cells.
   "../cell-bridge/frame-size.js": "../cell-bridge/frame-size.ts",
+  // The live room's op name, which a bundle cell declaring it must pair with
+  // its editor schema (renderer-bundle check).
+  "../cell-bridge/live-room.js": "../cell-bridge/live-room.ts",
+  // The inputs a cell may declare and their one parser (frame contract v9),
+  // which the renderer-bundle check applies to a cell's `inputs`.
+  "../cell-bridge/proposed-input.js": "../cell-bridge/proposed-input.ts",
+  // The presentations a cell may declare and their one parser, which the
+  // renderer-bundle check applies to a cell's `presentation`.
+  "../cell-bridge/cell-presentation.js": "../cell-bridge/cell-presentation.ts",
+  // The subject and installed-cell shapes the content types and the local
+  // pack contract read (content-types.ts, local-pack.ts) and the cell refs
+  // the pack walk answers (renderer-packs.ts); all type-only. The resolution
+  // imports only RESOLUTION_MAY_IMPORT below.
+  "../renderer-resolution/index.js": "../renderer-resolution/index.ts",
 };
+
+/**
+ * The ONE exception to "an outside file imports only other outside files":
+ * the resolution re-exports the pack walk and the content types (decision
+ * d69849d3, rules `renderer-work`: one door for every host), so it may import
+ * exactly these two renderables modules, which the leaf rule above already
+ * holds (each imports only this folder and LEAF_OUTSIDE_FILES). Pinned as a
+ * set: a third import, or one of these dropped, fails.
+ */
+const RESOLUTION_FILE = "../renderer-resolution/index.ts";
+const RESOLUTION_MAY_IMPORT = [
+  "../renderables/content-types.js",
+  "../renderables/renderer-packs.js",
+] as const;
 const IMPORT_FROM = /^\s*(?:import|export)[^;]*?from\s+"([^"]+)"/gm;
 
 describe("leaf subpath", () => {
@@ -269,6 +300,7 @@ describe("leaf subpath", () => {
   it("the files it reads outside its folder import only each other", () => {
     const dir = import.meta.dirname;
     for (const file of Object.values(LEAF_OUTSIDE_FILES)) {
+      if (file === RESOLUTION_FILE) continue; // pinned in its own test below
       const src = readFileSync(join(dir, file), "utf8");
       for (const m of src.matchAll(IMPORT_FROM)) {
         const target = posix.relative(
@@ -281,6 +313,21 @@ describe("leaf subpath", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("the resolution imports exactly the two pure renderables modules", () => {
+    const src = readFileSync(
+      join(import.meta.dirname, RESOLUTION_FILE),
+      "utf8"
+    );
+    const imported = [
+      ...new Set([...src.matchAll(IMPORT_FROM)].map((m) => m[1]!)),
+    ].sort();
+    expect(imported).toEqual([...RESOLUTION_MAY_IMPORT]);
+    // The regex sees both an `import` and an `export … from` line.
+    expect(
+      new RegExp(IMPORT_FROM.source, "m").test('export { a } from "x";')
+    ).toBe(true);
   });
 
   it("keeps the content-kind taxonomy", () => {
@@ -298,6 +345,16 @@ describe("composite create_view types", () => {
         continue;
       }
       expect(STRUCTURED_VIEW_TYPES, t).toContain(t);
+    }
+  });
+
+  it("a plan may file a graph and a timeline, as synap_create_view can", async () => {
+    const { COMPOSITE_VIEW_TYPES, AGENT_CREATABLE_VIEW_DEFINITIONS } =
+      await import("./views.js");
+    const creatable = AGENT_CREATABLE_VIEW_DEFINITIONS.map((d) => d.key);
+    for (const t of ["graph", "timeline"] as const) {
+      expect(creatable, t).toContain(t);
+      expect(COMPOSITE_VIEW_TYPES, t).toContain(t);
     }
   });
 

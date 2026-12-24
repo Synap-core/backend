@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  LIVE_RUN_STATUSES,
   PLAYBOOK_RUN_STATUSES,
   RUN_STATUS_DECLARATION,
   runStatusCategory,
@@ -29,12 +30,22 @@ describe("run lifecycle (D9)", () => {
     expect(runStatusCategory("proposed")).toBe("paused");
     expect(runStatusCategory("waiting_on_you")).toBe("paused");
     expect(runStatusCategory("stale")).toBe("paused");
+    expect(runStatusCategory("blocked")).toBe("paused");
+    expect(runStatusCategory("queued")).toBe("open");
     expect(runStatusCategory("running")).toBe("active");
     expect(runStatusCategory("completed")).toBe("done");
     expect(runStatusCategory("failed")).toBe("lost");
     expect(runStatusCategory("cancelled")).toBe("lost");
     expect(runStatusCategory("nope")).toBeNull();
     expect(runStatusCategory(null)).toBeNull();
+  });
+});
+
+describe("a run is live from birth until its verdict", () => {
+  it("queued and blocked are live; proposed is not", () => {
+    expect([...LIVE_RUN_STATUSES].sort()).toEqual(
+      ["blocked", "queued", "running", "stale", "waiting_on_you"].sort()
+    );
   });
 });
 
@@ -117,6 +128,9 @@ describe("a hold may wait on a run or a slot moving", () => {
     });
     expect(parseHoldMovesRef("proposal:p1")).toBeNull();
     const id = "6f1c2c1e-6c4b-4a47-9a7e-1b2c3d4e5f60";
+    // A link is a transition subject (links plan L3), never a hold's: a hold
+    // waits on what the link joins, not on the link itself.
+    expect(parseHoldMovesRef(`link:${id}`)).toBeNull();
     expect(parseHoldWaitRef(`proposal:${id}`)).toEqual({
       kind: "proposal",
       proposalId: id,

@@ -8,6 +8,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { isLabPod, LAB_POD_LINE } from "@synap/shared-utils";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -30,9 +31,10 @@ import { loadKeyToolAccess } from "./tool-access.js";
 import { CALL_TOOL_NAME } from "./call-tool-name.js";
 import { resolveDispatch, withInputSchemaOnError } from "./call-tool.js";
 import { doorToolName } from "./tool-guidance.js";
+import { canonicalToolName } from "./define-tool.js";
 import { ENTRY_REFLEX_PROSE } from "./entry-instructions.js";
-import { shadowUndeclaredArgs } from "./undeclared-args.js";
 import { runWithCallNotices, withCallNotices } from "./call-notices.js";
+import { withToolCallLog } from "./tool-call-log.js";
 import {
   RUNNER_HEADER,
   recordWorkerServed,
@@ -40,9 +42,11 @@ import {
 import {
   MCP_CALL_REFUSED_CODE,
   resourceReadRefusal,
+  runFenceRefusal,
   toolCallRefusal,
   type McpCallPrincipal,
 } from "./call-fence.js";
+import { refusalWithRequest } from "./refusal-request.js";
 import {
   NO_UI_RENDERER,
   listUiResources,
@@ -52,6 +56,7 @@ import {
 } from "./ui-tools.js";
 import { SYNAP_MCP_ICONS, SYNAP_WEBSITE_URL } from "../../brand-icons.js";
 import { parseTenantPodHost } from "@synap-core/types/tenancy";
+import { POD_SCOPE_UNSET_LINE } from "@synap-core/types/pod-purpose";
 
 const logger: any = createLogger({ module: "mcp-server" });
 
@@ -141,29 +146,59 @@ function reflexProseFor(profile: InstructionsProfile): string {
 }
 
 /**
- * Bytes left for grounding once the reflexes are placed. Defaults to the FULL
- * reflexes — the longer text — so a grounding fitted to it fits either one.
+ * The reflexes with this pod's purpose line first (R4, `podScopeText`): the
+ * line replaces the reflexes' first sentence (`POD_SCOPE_UNSET_LINE`, today's
+ * words), so what the pod is for is the first thing every client keeps. No
+ * line (unset purpose, a static copy) = the reflexes as written.
+ */
+export function reflexProseWithScope(
+  profile: InstructionsProfile,
+  scopeLine?: string
+): string {
+  const prose = reflexProseFor(profile);
+  // A lab pod says so once, last (UI loop D1); no other pod's text changes.
+  const lab = isLabPod() ? `\n\n${LAB_POD_LINE}` : "";
+  if (!scopeLine || scopeLine === POD_SCOPE_UNSET_LINE) return `${prose}${lab}`;
+  return `${
+    prose.startsWith(POD_SCOPE_UNSET_LINE)
+      ? `${scopeLine}${prose.slice(POD_SCOPE_UNSET_LINE.length)}`
+      : `${scopeLine} ${prose}`
+  }${lab}`;
+}
+
+/**
+ * Bytes left for grounding once the reflexes (and the pod's purpose line)
+ * are placed. With no profile, against the LONGER of the two texts, so a
+ * grounding fitted to it fits either one (the HTTP door fits grounding
+ * before it reads the key's profile).
  */
 export function groundingBudgetBytes(
-  profile: InstructionsProfile = "full"
+  profile?: InstructionsProfile,
+  scopeLine?: string
 ): number {
+  const prose = (["full", "entry"] as const)
+    .filter((p) => profile === undefined || p === profile)
+    .map((p) => Buffer.byteLength(reflexProseWithScope(p, scopeLine)))
+    .reduce((a, b) => Math.max(a, b), 0);
   return Math.max(
     0,
-    INSTRUCTIONS_BUDGET_BYTES -
-      Buffer.byteLength(reflexProseFor(profile)) -
-      Buffer.byteLength(SEPARATOR)
+    INSTRUCTIONS_BUDGET_BYTES - prose - Buffer.byteLength(SEPARATOR)
   );
 }
 
-/** Reflexes first (most important), then the live grounding when it fits. */
+/**
+ * The pod's purpose line first, then the reflexes (most important first),
+ * then the live grounding when it fits.
+ */
 export function composeInstructions(
   grounding?: string,
-  profile: InstructionsProfile = "full"
+  profile: InstructionsProfile = "full",
+  scopeLine?: string
 ): string {
-  const prose = reflexProseFor(profile);
+  const prose = reflexProseWithScope(profile, scopeLine);
   if (
     grounding &&
-    Buffer.byteLength(grounding) <= groundingBudgetBytes(profile)
+    Buffer.byteLength(grounding) <= groundingBudgetBytes(profile, scopeLine)
   ) {
     return `${prose}${SEPARATOR}${grounding}`;
   }
@@ -229,7 +264,13 @@ export function createMCPServer(
    * below, whatever shape the HTTP body had. Undefined only where no key
    * exists (stdio/dev, the unauthenticated GET/SSE branch).
    */
-  callPrincipal?: McpCallPrincipal
+  callPrincipal?: McpCallPrincipal,
+  /**
+   * This pod's purpose line (`podScopeText(...).line`), read by the HTTP door
+   * at `initialize`. It leads the `instructions`. Undefined = the reflexes'
+   * own first sentence (an unset purpose reads the same).
+   */
+  scopeLine?: string
 ) {
   // Who is asking, for the renderer ladder (user → workspace → pod). The
   // workspace is the URL lens — the same one `tools/list` is built for.
@@ -257,7 +298,11 @@ export function createMCPServer(
       // Auto-grounding: the static reflexes + (when the HTTP handler resolved the
       // authed user) a live one-line snapshot of their pod, so the model is
       // grounded without having to call anything first.
-      instructions: composeInstructions(grounding, instructionsProfile),
+      instructions: composeInstructions(
+        grounding,
+        instructionsProfile,
+        scopeLine
+      ),
     }
   );
 
@@ -319,137 +364,169 @@ export function createMCPServer(
       agentUserId,
       door: "chat",
     });
-    const visible = toolAccessKeyId
-      ? filterToolsForAccess(all, await loadKeyToolAccess(toolAccessKeyId))
-      : all;
+    // No key (stdio / dev) lists every tool; an old name or a hidden door is
+    // never listed, whatever the key.
+    const visible = filterToolsForAccess(
+      all,
+      toolAccessKeyId
+        ? await loadKeyToolAccess(toolAccessKeyId)
+        : { profile: null, groups: [] }
+    );
     return {
       tools: await withToolUiMeta(visible, uiRenderer, uiCtx),
     };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    // HTTP transport: sessionUserId is injected by http-handler.ts (already auth-checked).
-    // Stdio transport in production: requires MCP_USER_ID env var.
-    if (
-      process.env.NODE_ENV === "production" &&
-      !sessionUserId &&
-      !process.env.MCP_USER_ID
-    ) {
-      throw new Error(
-        "MCP stdio server requires MCP_USER_ID in production. " +
-          "Use the HTTP MCP endpoint (POST /mcp) with Authorization: Bearer <api-key> instead."
-      );
-    }
-    // `synap_call_tool` (call-tool.ts) is unwrapped HERE, once, before
-    // anything judges the call: the fence, the shadow and `execute` below see
-    // only the INNER tool, exactly as its direct call. The dispatcher has no
-    // authority of its own, so its name is never what is judged.
-    const toolDefs = await tools.list();
-    let name = request.params.name;
-    let callArgs: Record<string, unknown> = request.params.arguments ?? {};
-    let dispatchedDef: Pick<Tool, "name" | "inputSchema"> | undefined;
-    if (name === CALL_TOOL_NAME) {
-      const dispatch = await resolveDispatch(
-        callArgs,
-        toolDefs,
-        toolAccessKeyId
-          ? visibleToolNames(await loadKeyToolAccess(toolAccessKeyId))
-          : null,
-        async () => {
-          const door = await resolveSkillDoor(agentUserId, toolAccessKeyId);
-          return (podName) => doorToolName(podName, door);
+  // One log line per call: the tool it runs, its time, its outcome, never its
+  // arguments (`tool-call-log.ts`).
+  server.setRequestHandler(
+    CallToolRequestSchema,
+    withToolCallLog(
+      async (request, extra, line) => {
+        // HTTP transport: sessionUserId is injected by http-handler.ts (already auth-checked).
+        // Stdio transport in production: requires MCP_USER_ID env var.
+        if (
+          process.env.NODE_ENV === "production" &&
+          !sessionUserId &&
+          !process.env.MCP_USER_ID
+        ) {
+          throw new Error(
+            "MCP stdio server requires MCP_USER_ID in production. " +
+              "Use the HTTP MCP endpoint (POST /mcp) with Authorization: Bearer <api-key> instead."
+          );
         }
-      );
-      if (dispatch.kind === "answer") return dispatch.result;
-      name = dispatch.name;
-      callArgs = dispatch.args;
-      dispatchedDef = dispatch.def;
-    }
-
-    // The key's refusals (attribution, W1 grant fence), before anything runs.
-    // A JSON-RPC error, as the HTTP door's 403 body used to carry.
-    if (callPrincipal) {
-      const refusal = toolCallRefusal(name, toolDefs, callPrincipal);
-      if (refusal) throw new McpError(MCP_CALL_REFUSED_CODE, refusal);
-    }
-    const userId =
-      sessionUserId ?? process.env.MCP_USER_ID ?? "dev-placeholder";
-    // HTTP: the key's own scopes (deriveMcpScopes). stdio/dev only: env
-    // fallback. This is the fix for the door granting every key read+write.
-    const scopes = apiKeyScopes ??
-      process.env.MCP_SCOPES?.split(",") ?? ["mcp.read", "mcp.write"];
-
-    // A process that RUNS an agent says so on its calls (`X-Synap-Runner`):
-    // stamped on the authenticating key only, off the request path.
-    if (toolAccessKeyId) {
-      const runner = extra.requestInfo?.headers[RUNNER_HEADER];
-      void recordWorkerServed(
-        toolAccessKeyId,
-        typeof runner === "string" ? runner : undefined
-      );
-    }
-
-    const args = callArgs;
-    // Auto-inject the URL's scope (?workspaceId= / ?projectId=) into every tool
-    // call when the model didn't pass one. This is how the agent's MCP URL pins
-    // its focus: workspace lens + project lens, both orthogonal, both opt-in.
-    const scopedArgs = {
-      ...(defaultWorkspaceId && !args.workspaceId
-        ? { workspaceId: defaultWorkspaceId }
-        : {}),
-      ...(defaultProjectId && !args.projectId
-        ? { projectId: defaultProjectId }
-        : {}),
-      ...args,
-    };
-
-    // What the door does to the caller's arguments is SAID on the reply
-    // (`call-notices.ts`): an argument the tool does not take (`ignoredArgs`)
-    // and a `limit` the page cap clamped (`limitClamped`). One scope around
-    // the shadow check and the tool run, for every tool.
-    const { result, notices } = await runWithCallNotices(async () => {
-      // W-C1 SHADOW: undeclared argument keys are logged and noted, never
-      // refused yet (W-C3 refuses after seven days of these numbers). The
-      // caller's own arguments — the door-injected lens is never "unknown".
-      await shadowUndeclaredArgs(name, args);
-
-      // Session attribution is resolved SERVER-SIDE in the adapter (derived
-      // from the caller's open sessions), so nothing session-shaped is spread
-      // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
-      // (derived in `tools.list()`, W-C1) — the handle a run that named no
-      // conversation keeps itself together with — and an explicit one always
-      // wins.
-      return tools.execute(
-        name,
-        scopedArgs,
-        userId,
-        scopes,
-        sessionUserId,
-        agentUserId,
-        // Service-key confinement — pinned per-request through to the executor.
-        keyType,
-        keyWorkspaceId,
-        toolAccessKeyId
-          ? {
-              keyId: toolAccessKeyId,
-              // Related to THIS request, so a streaming transport carries it
-              // on the call's own response stream. The HTTP door answers
-              // JSON, which drops it: `synap_load_skill` returns the unlocked
-              // tools' schemas, and `synap_call_tool` runs them in the same
-              // turn.
-              notifyToolsChanged: () =>
-                extra.sendNotification({
-                  method: "notifications/tools/list_changed",
-                }),
+        // `synap_call_tool` (call-tool.ts) is unwrapped HERE, once, before
+        // anything judges the call: the fence and `execute` below see only the
+        // INNER tool, exactly as its direct call. The dispatcher has no
+        // authority of its own, so its name is never what is judged.
+        const toolDefs = await tools.list();
+        let name = request.params.name;
+        let callArgs: Record<string, unknown> = request.params.arguments ?? {};
+        let dispatchedDef: Pick<Tool, "name" | "inputSchema"> | undefined;
+        if (name === CALL_TOOL_NAME) {
+          const dispatch = await resolveDispatch(
+            callArgs,
+            toolDefs,
+            toolAccessKeyId
+              ? visibleToolNames(await loadKeyToolAccess(toolAccessKeyId))
+              : null,
+            async () => {
+              const door = await resolveSkillDoor(agentUserId, toolAccessKeyId);
+              return (podName) => doorToolName(podName, door);
             }
-          : undefined,
-        // Cancelled request / closed connection — long waits stop on it.
-        extra.signal
-      );
-    });
-    const noted = withCallNotices(result, notices);
-    return dispatchedDef ? withInputSchemaOnError(noted, dispatchedDef) : noted;
-  });
+          );
+          if (dispatch.kind === "answer") return dispatch.result;
+          name = dispatch.name;
+          callArgs = dispatch.args;
+          dispatchedDef = dispatch.def;
+          line.tool = name;
+          line.via = CALL_TOOL_NAME;
+        }
+
+        // The key's refusals (attribution, W1 grant fence), before anything runs,
+        // on the tool an old name answers as (resolved here, once: every check
+        // reads the definition). The caller's name stays for `execute`, which
+        // maps an old argument shape onto the tool's before it runs it.
+        // A JSON-RPC error, as the HTTP door's 403 body used to carry.
+        if (callPrincipal) {
+          const refusal = toolCallRefusal(
+            canonicalToolName(name),
+            toolDefs,
+            callPrincipal
+          );
+          // Access P3: a missing permission is recorded and files the key's
+          // one request; the refusal then names it.
+          if (refusal)
+            throw new McpError(
+              MCP_CALL_REFUSED_CODE,
+              await refusalWithRequest({
+                refusal,
+                toolName: canonicalToolName(name),
+                principal: callPrincipal,
+                keyId: toolAccessKeyId,
+              })
+            );
+        }
+        // The run fence (0510): a replaced run's write answers "replaced, stop".
+        const fenced = await runFenceRefusal(canonicalToolName(name), toolDefs);
+        if (fenced) return fenced;
+        const userId =
+          sessionUserId ?? process.env.MCP_USER_ID ?? "dev-placeholder";
+        // HTTP: the key's own scopes (deriveMcpScopes). stdio/dev only: env
+        // fallback. This is the fix for the door granting every key read+write.
+        const scopes = apiKeyScopes ??
+          process.env.MCP_SCOPES?.split(",") ?? ["mcp.read", "mcp.write"];
+
+        // A process that RUNS an agent says so on its calls (`X-Synap-Runner`):
+        // stamped on the authenticating key only, off the request path.
+        if (toolAccessKeyId) {
+          const runner = extra.requestInfo?.headers[RUNNER_HEADER];
+          void recordWorkerServed(
+            toolAccessKeyId,
+            typeof runner === "string" ? runner : undefined
+          );
+        }
+
+        const args = callArgs;
+        // Auto-inject the URL's scope (?workspaceId= / ?projectId=) into every tool
+        // call when the model didn't pass one. This is how the agent's MCP URL pins
+        // its focus: workspace lens + project lens, both orthogonal, both opt-in.
+        const scopedArgs = {
+          ...(defaultWorkspaceId && !args.workspaceId
+            ? { workspaceId: defaultWorkspaceId }
+            : {}),
+          ...(defaultProjectId && !args.projectId
+            ? { projectId: defaultProjectId }
+            : {}),
+          ...args,
+        };
+
+        // What the door does to the caller's arguments is SAID on the reply
+        // (`call-notices.ts`): a `limit` the page cap clamped (`limitClamped`).
+        // An argument the tool does not take is refused by `tools.execute`.
+        const { result, notices } = await runWithCallNotices(async () => {
+          // Session attribution is resolved SERVER-SIDE in the adapter (derived
+          // from the caller's open sessions), so nothing session-shaped is spread
+          // into `scopedArgs`. Every write tool declares an OPTIONAL `sessionId`
+          // (derived in `tools.list()`, W-C1) — the handle a run that named no
+          // conversation keeps itself together with — and an explicit one always
+          // wins.
+          return tools.execute(
+            name,
+            scopedArgs,
+            userId,
+            scopes,
+            sessionUserId,
+            agentUserId,
+            // Service-key confinement — pinned per-request through to the executor.
+            keyType,
+            keyWorkspaceId,
+            toolAccessKeyId
+              ? {
+                  keyId: toolAccessKeyId,
+                  // Related to THIS request, so a streaming transport carries it
+                  // on the call's own response stream. The HTTP door answers
+                  // JSON, which drops it: `synap_load_skill` returns the unlocked
+                  // tools' schemas, and `synap_call_tool` runs them in the same
+                  // turn.
+                  notifyToolsChanged: () =>
+                    extra.sendNotification({
+                      method: "notifications/tools/list_changed",
+                    }),
+                }
+              : undefined,
+            // Cancelled request / closed connection — long waits stop on it.
+            extra.signal
+          );
+        });
+        const noted = withCallNotices(result, notices);
+        return dispatchedDef
+          ? withInputSchemaOnError(noted, dispatchedDef)
+          : noted;
+      },
+      { key: toolAccessKeyId }
+    )
+  );
 
   // Register prompt handlers
   server.setRequestHandler(ListPromptsRequestSchema, async () => {

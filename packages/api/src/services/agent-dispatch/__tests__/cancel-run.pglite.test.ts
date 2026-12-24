@@ -65,6 +65,7 @@ import {
   tools,
   focusSessions,
   playbookRuns,
+  sessionStageRuns,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { cancelRun } from "../cancel-run.js";
@@ -144,10 +145,16 @@ describe("cancelRun", () => {
       tools,
       focusSessions,
       playbookRuns,
+      sessionStageRuns,
       lifecycleTransitionOutbox,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'o@x', 'O', 'UTC', 'human', null),
@@ -236,6 +243,20 @@ describe("cancelRun", () => {
       status: "not_found",
     });
     expect((await runRow(runId)).status).toBe("running");
+  });
+
+  it("a run nobody claimed yet, or nobody picked up, is cancelled", async () => {
+    for (const status of ["queued", "blocked"]) {
+      const runId = await dispatchedRun(NO_CANCEL, "plain");
+      await q(
+        `update playbook_runs set status = $2, external_agent = null where id = $1`,
+        [runId, status]
+      );
+      expect((await cancelRun({ runId, userId: OWNER })).status).toBe(
+        "cancelled"
+      );
+      expect((await runRow(runId)).status).toBe("cancelled");
+    }
   });
 
   it("a run that is not live is refused", async () => {

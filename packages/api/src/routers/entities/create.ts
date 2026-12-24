@@ -20,7 +20,6 @@ import { podProcedure } from "../../trpc.js";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import {
   eq,
-  desc,
   and,
   or,
   isNull,
@@ -28,16 +27,19 @@ import {
   getDb,
   ProfileResolutionService,
   PropertyValidationService,
+  PropertyValidationError,
+  misnamedLifecycleKeys,
   validateEntityCreateProperties,
   eventRepository,
   EntityRepository,
   EntityBodyService,
   FacetRepository,
-  drizzleSql,
   type LinkEndpointType,
   type LinkType,
   linkEntityToProject,
   stampProvenance,
+  assertNoUnfiledAskDefinition,
+  inlineBodyText,
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
@@ -58,7 +60,8 @@ import {
   pickUnderlyingKind,
   promoteMultiKindRoleCreate,
   isProfileKindTwinError,
-  expirePendingCreatesOfLandedRecord,
+  retireProposalsSatisfiedBy,
+  entityFactWorkspaceId,
 } from "@synap/database";
 import { reconcileKindWithPlacement } from "./kind-placement.js";
 import {
@@ -67,26 +70,37 @@ import {
 } from "../../services/duplicates/find-duplicate-candidates.js";
 import { checkRequiredLinksForCreate } from "../../services/links/required-links.js";
 import { entities, workspaces, links } from "@synap/database/schema";
-import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 import { TRPCError } from "@trpc/server";
 import {
   checkPermissionOrPropose,
-  isJoinGate,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { resolveViewTrust } from "../../services/view-trust-service.js";
 import { getAgentFocusProjectId } from "../../services/agent-identity-service.js";
-import { initialCreateStatusFloor } from "../../services/lifecycle/initial-status-floor.js";
+import {
+  agentBornProperties,
+  initialCreateStatusFloor,
+} from "../../services/lifecycle/initial-status-floor.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
+import {
+  commitEntityWrite,
+  entityFactReceipt,
+  owedOfReceipt,
+} from "../../services/entities/entity-fact.js";
 import { randomUUID } from "crypto";
 import { syncPropertyToRelations } from "../../utils/property-relation-sync.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
-import { idempotencyWindowSeconds } from "../../utils/write-door-idempotency.js";
 import { createLogger } from "@synap-core/core";
 import { entityWriteVisibleWhere, toApiEntity } from "./helpers.js";
 import { assertDocumentAttachable } from "./mutate.js";
@@ -96,8 +110,8 @@ import { entityBodyDocumentIdFrom } from "../../utils/store-entity-source-blob.j
 import { computeEntityPropertyDiff } from "../../utils/entity-property-diff.js";
 import { recordSessionArtifact } from "../../services/focus-sessions/record-session-artifact.js";
 import { stampAutoApprovedCreate } from "../../services/proposals/stamp-materialized.js";
-import { describeMissingKind } from "../../services/profiles/kind-elsewhere.js";
-import { kindMissingError } from "../../utils/kind-missing.js";
+import { kindForCreate } from "../../services/profiles/kind-for-create.js";
+import { heldMediaLinksSchema } from "../../services/media-copy/held-media-links.js";
 
 const logger = createLogger({ module: "entities-router" });
 
@@ -112,6 +126,8 @@ export const createProcs = {
         properties: z.record(z.string(), z.unknown()).optional(),
         documentId: z.string().uuid().optional(),
         content: z.string().optional(),
+        /** `content` becomes the body document whatever its length (imported file notes). */
+        bodyAsDocument: z.boolean().optional(),
         /** When true, entity has no workspace — visible everywhere */
         global: z.boolean().optional().default(false),
         /** Override the target workspace for this entity (defaults to current workspace). */
@@ -241,6 +257,15 @@ export const createProcs = {
          * link below. Never guessed when absent.
          */
         expectedLabel: z.string().optional(),
+        /**
+         * The links the one media door asked for a held FILE
+         * (`hold-external-media.ts`). Stored on the proposal when this create
+         * is proposed, and made by the `entity/create` executor on approval,
+         * as the approver, through the governed relations door
+         * (`applyHeldMediaLinksOnApproval`). Ignored on a create that lands
+         * now: the door makes its links itself.
+         */
+        heldMediaLinks: heldMediaLinksSchema.optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -325,10 +350,9 @@ export const createProcs = {
        *
        * Used for ATTRIBUTION ONLY. Deliberately NOT substituted into
        * `checkPermissionOrPropose` (a re-gate would re-propose an already-
-       * approved write), nor into the retry-safe agent dedup below (whose
-       * idempotency window is a property of the inline door), nor into the
-       * declared-focus project lookup (an approved proposal already resolved
-       * its project). Those three keep reading `input.agentUserId`.
+       * approved write), nor into the declared-focus project lookup (an
+       * approved proposal already resolved its project). Those keep reading
+       * `input.agentUserId`.
        */
       const actingAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
@@ -341,6 +365,17 @@ export const createProcs = {
         sourceProposalId: ctx.governanceProposalId,
         correlationId,
       });
+      // An entity body files no question: an agent's `content` holding a
+      // question DEFINITION is refused here, before dedup and the gate, so no
+      // proposal carries it raw (at approval, a proposal filed before this
+      // is refused the same way). `ask-definition-guard.ts`.
+      // `properties.content` is the inline body: guarded the same way.
+      assertNoUnfiledAskDefinition(
+        [input.content ?? "", inlineBodyText(input.properties)],
+        actingAgentUserId ?? null,
+        ctx.governanceProposalId ? "approval" : "write",
+        "body"
+      );
       const governanceWorkspaceId =
         input.targetWorkspaceId ?? ctx.workspaceId ?? null;
 
@@ -646,6 +681,8 @@ export const createProcs = {
           signals: dedupSignals,
           // An event's start is part of its identity (title + start).
           properties: input.properties ?? null,
+          // The body the near-twin leg compares (`similar_claim`, a kind's aiPosture.nearTwin).
+          description: input.description ?? null,
           alsoKinds: roleApplicableKinds ?? undefined,
           recordScope: ownerPrivateVisibleWhere(
             entities.workspaceId,
@@ -1018,8 +1055,12 @@ export const createProcs = {
         // ── A possible twin (B2): same kind, same name or identity ──────────
         // Strong visible matches returned above; what is left is `possible`.
         if (duplicateCheck.status === "possible") {
+          // A `similar_claim` twin (a record saying the same thing in other
+          // words) never blocks an APPROVAL: the agent's filing was already
+          // floored to review on it, or the agent declared it distinct
+          // (`distinctFrom`, capture graph); the person approving decides.
           const twinRecords = duplicateCheck.candidates
-            .filter((c) => c.ref === "record")
+            .filter((c) => c.ref === "record" && c.why !== "similar_claim")
             .map((c) => ({ id: c.id, title: c.title, type: c.kind }));
           // Twins the reviewer saw on the card and approved past = keep both.
           const reviewed = new Set(
@@ -1073,32 +1114,17 @@ export const createProcs = {
       // lookup). Fail-fast on an invalid profile — a proposal for a non-existent
       // profile can never materialize, so surfacing it here beats deferring to
       // the worker.
-      if (!earlyResolvedProfile && profileSlug) {
-        const database = await getDb();
-        const resolutionService = new ProfileResolutionService(database);
-        earlyResolvedProfile = await resolutionService.resolveProfile(
-          profileSlug,
-          ctx.userId,
-          governanceWorkspaceId
-        );
-      }
+      // TYPED refusal (`utils/kind-missing.ts`): NOT_FOUND, plus where the
+      // kind DOES exist, so a failed graph reads `kind_missing` ("isn't
+      // available in Foundation. It exists in Ecosystem.") instead of
+      // `target_missing`. The filing check asks the same function
+      // (`can-apply.ts`), so a record it would refuse is never filed.
       if (!earlyResolvedProfile) {
-        // TYPED refusal (`utils/kind-missing.ts`): same NOT_FOUND and message,
-        // plus where the kind DOES exist, so a failed graph reads
-        // `kind_missing` ("isn't available in Foundation. It exists in
-        // Ecosystem.") instead of `target_missing`.
-        if (profileSlug) {
-          throw kindMissingError(
-            await describeMissingKind({
-              profileSlug,
-              userId: ctx.userId,
-              workspaceId: governanceWorkspaceId,
-            })
-          );
-        }
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: `Profile not found: ${profileSlug}`,
+        earlyResolvedProfile = await kindForCreate({
+          profileSlug,
+          userId: ctx.userId,
+          workspaceId: governanceWorkspaceId,
+          database: await getDb(),
         });
       }
 
@@ -1236,6 +1262,16 @@ export const createProcs = {
         }
       }
 
+      // An agent naming no status is never born in a person-only one (a
+      // decision: `proposed`, not the kind's `accepted`; founder D1).
+      if (input.agentUserId || actingAgentUserId || input.source === "agent") {
+        input.properties = await agentBornProperties({
+          profile: earlyResolvedProfile,
+          workspaceId: resolvedEntityWorkspaceId ?? governanceWorkspaceId,
+          properties: input.properties,
+        });
+      }
+
       // Merge profile.defaultValues into caller-supplied properties.
       const profileDefaults =
         (earlyResolvedProfile?.defaultValues as Record<string, unknown>) ?? {};
@@ -1244,112 +1280,9 @@ export const createProcs = {
         ...(input.properties ?? {}),
       };
 
-      // RETRY-SAFE DEDUP (W3) — answered FIRST among the dedup rules, before
-      // the duplicate floor (B2: a possible twin turns an agent's filing into
-      // a proposal) and before the permission gate: an EXACT retry (same
-      // caller and agent, kind, home, title, properties and short body, inside
-      // the idempotency window) is the same write, and its answer is the
-      // original entity (founder decision 2026-10-22). Anything less than
-      // exact still meets the duplicate floor.
-      //
-      // (W3, direct/auto-approved writes — the "No approval
-      // received" damage): the client's confirmation window can give up on a
-      // write that already landed, the model retries, and — unlike an
-      // agent-authored PROPOSAL (hash-deduped by `insertPendingProposal`) — a
-      // granted/auto-approved create had NOTHING catching an identical retry,
-      // so it duplicated. Scoped to agent-driven writes ONLY (`agentUserId`
-      // set) — mirrors `insertPendingProposal`'s human-exemption: a person may
-      // deliberately file the same note/task twice, so a human direct write is
-      // NEVER deduped here. Runs BEFORE `entityBodyService.setBody` below
-      // (which would otherwise mint a fresh document on every retry).
-      // `shouldMaterializeAsDocument` predicts the SAME inline/document branch
-      // `setBody` will take from `input.content` — long-form content that
-      // routes to a document is OUT OF SCOPE here (its text lives in object
-      // storage via `documents.storageKey`, not a column this lookup can
-      // compare); this covers the common case (short/no content), which is
-      // the bulk of agent-driven note/task creates.
-      if (input.agentUserId) {
-        const contentGoesToDocument =
-          !!input.content && shouldMaterializeAsDocument(input.content);
-        if (!contentGoesToDocument) {
-          try {
-            const candidates = await placementDb
-              .select({
-                id: entities.id,
-                properties: entities.properties,
-              })
-              .from(entities)
-              .where(
-                and(
-                  eq(entities.agentUserId, input.agentUserId),
-                  // Owner floor: this answers BEFORE the permission gate, so
-                  // only the caller's own row may come back (a supplied
-                  // agentUserId never reaches someone else's).
-                  eq(entities.userId, ctx.userId),
-                  eq(entities.profileId, earlyResolvedProfile.id),
-                  resolvedEntityWorkspaceId
-                    ? eq(entities.workspaceId, resolvedEntityWorkspaceId)
-                    : isNull(entities.workspaceId),
-                  input.title
-                    ? eq(entities.title, input.title)
-                    : isNull(entities.title),
-                  isNull(entities.deletedAt),
-                  drizzleSql`${entities.createdAt} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')`
-                )
-              )
-              .orderBy(desc(entities.createdAt))
-              .limit(5);
-
-            const dup = candidates.find((c) => {
-              const props = (c.properties ?? {}) as Record<string, unknown>;
-              // The body as this write stores it: `input.content`, or one passed
-              // inside `properties` (then the property comparison below checks
-              // it). Requiring a null body there missed every retry whose body
-              // rode in properties.
-              const sameContent = input.content
-                ? props.content === input.content
-                : "content" in effectiveProperties || props.content == null;
-              if (!sameContent) return false;
-              return Object.entries(effectiveProperties).every(
-                ([k, v]) => JSON.stringify(props[k]) === JSON.stringify(v)
-              );
-            });
-
-            if (dup) {
-              const matched = await placementDb.query.entities.findFirst({
-                where: eq(entities.id, dup.id),
-              });
-              // Facets ride their own governed door (attachFacet). No receipt
-              // to stamp: this answer comes before the permission gate, which
-              // therefore minted none.
-              const dedupFacets = await attachRequestedFacets(dup.id);
-              logger.info(
-                {
-                  event: "entity_create_dedup",
-                  entityId: dup.id,
-                  profileSlug,
-                  agentUserId: input.agentUserId,
-                },
-                "[entities.create] retry-safe dedup: returning previously created entity, no second row written"
-              );
-              return {
-                status: "created",
-                message:
-                  "Duplicate retry ignored — returning the previously created entity",
-                id: dup.id,
-                entity: matched ? toApiEntity(matched) : null,
-                ackState: "duplicate-ignored" as const,
-                facets: dedupFacets,
-              };
-            }
-          } catch (err) {
-            logger.warn(
-              { err },
-              "[entities.create] retry-dedup lookup failed — creating normally"
-            );
-          }
-        }
-      }
+      // A client retry of this write is held by the write wrapper every MCP tool
+      // and Hub route passes (write_receipts); no per-door lookup here. A
+      // person or agent filing the same note twice on purpose stays two rows.
 
       // Refuse domain dumps into admin/settings/agent/operational homes.
       // global:true → null (allowed). Pod-wide placement is fine; pinning or
@@ -1403,6 +1336,9 @@ export const createProcs = {
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
         focusProjectId: declaredFocusProjectId,
+        // An import graph's records file only into the projects their ops name
+        // (server-only ctx flag, set by the import doors).
+        explicitOnly: ctx.projectPlacementExplicitOnly === true,
       });
       const resolvedProjectId = projectPlacement.projectId;
 
@@ -1495,6 +1431,10 @@ export const createProcs = {
               })),
             }
           : {}),
+        // A held file's asked links, made on approval (see the input).
+        ...(input.heldMediaLinks
+          ? { heldMediaLinks: input.heldMediaLinks }
+          : {}),
       };
 
       // The links this kind's template marks REQUIRED (D3.2: warn, never
@@ -1518,11 +1458,8 @@ export const createProcs = {
       const requiredLinksToReport =
         requiredLinks.status !== "clear" ? { requiredLinks } : {};
 
-      // A possible twin turns an agent's filing into a proposal (B2c). The
-      // RETRY class is not a duplicate question and never reaches here: the
-      // retry-safe dedup above answered an exact retry with the original write
-      // (write-door idempotency stays the retry layer; a proposal would only
-      // add a card). A near retry is floored like any twin.
+      // A possible twin turns an agent's filing into a proposal (B2c). A client
+      // retry never reaches here: the write wrapper answers it first.
       const proposeAsDuplicate =
         isAgentFiling && duplicateCheck?.status === "possible";
 
@@ -1536,7 +1473,7 @@ export const createProcs = {
       if (isAgentFiling) {
         const validationDb = await getDb();
         const profileResolution = new ProfileResolutionService(validationDb);
-        await validateEntityCreateProperties(
+        const validated = await validateEntityCreateProperties(
           {
             profileResolution,
             propertyValidation: new PropertyValidationService(
@@ -1551,6 +1488,21 @@ export const createProcs = {
           },
           ctx.userId
         );
+        // The kind's status under another key would be stored where nothing
+        // reads it: the agent is told the field's name instead.
+        const misnamed = misnamedLifecycleKeys(
+          validated.unmodeled,
+          validated.modeled
+        );
+        if (misnamed.length > 0) {
+          throw new PropertyValidationError(
+            misnamed.map((m) => ({
+              field: m.key,
+              message: `not a field of this kind: its status field is '${m.field}'. Send the value as '${m.field}'.`,
+            })),
+            validated.profile.id
+          );
+        }
       }
 
       // 2. Permission check (may create proposal with correlationId)
@@ -1594,41 +1546,23 @@ export const createProcs = {
       // stays null to signal "no materialized row". However, we DO expose the
       // stable `proposedEntityId` (pre-generated at the top of this handler) so
       // AI agents can reference this entity in cross-write proposal graphs.
-      // A "proposed" outcome is NOT always the entity. When the author lacks
-      // membership on the governing workspace, `checkPermissionOrPropose`
-      // deliberately files a WORKSPACE-JOIN gate instead of the content write
-      // (permission-check.ts, join-gate branch). `perm.proposalType` is the
-      // discriminator that says which happened — so derive the prose and the
-      // pre-allocated id FROM it rather than asserting the entity case.
-      //
-      // This is the same defect the PHANTOM ENVELOPE ID comment above fixed
-      // for `id`, one field over: a receipt that narrates a write that never
-      // happened, plus an id that can never resolve. An external agent read
-      // `proposedEntityId` off a join gate, found it unresolvable, and
-      // published a wrong root cause built on it. Hub REST already branches
-      // on this (`hub-protocol/entities.ts`, "JOIN gate" comment); this is
-      // the same rule applied at the shared source instead of one door.
       if ("proposalId" in perm) {
-        const joinGate = isJoinGate(perm.proposalType);
         return {
           status: "proposed",
           message: proposedMessageFor(
             perm.proposalType,
-            "Entity creation proposed for review",
-            perm.deferred
+            "Entity creation proposed for review"
           ),
           entity: null as Record<string, unknown> | null,
           proposalId: perm.proposalId,
           proposalType: perm.proposalType,
           reviewUrl: perm.reviewUrl,
-          // Join gate that KEPT the write: it is replayed once the join is
-          // approved — the caller must not resend it.
+          // KEPT on today's held-writes pack: replayed once it is approved —
+          // the caller must not resend it.
           ...(perm.deferred
             ? { deferred: true as const, ref: perm.deferredRef }
             : {}),
-          // Only real on the entity path: on a join gate no entity id was ever
-          // allocated, and an unresolvable id is worse than an absent field.
-          ...(joinGate ? {} : { proposedEntityId: entityId }),
+          proposedEntityId: entityId,
           // Homed proposal: same as materialize target (may be null = pod-wide).
           workspaceId: resolvedEntityWorkspaceId,
           effectiveWorkspaceId: resolvedEntityWorkspaceId,
@@ -1648,11 +1582,7 @@ export const createProcs = {
             // `status` deprecated (operation-outcome overload) — read `outcome`.
             status: "pending",
             outcome: "pending",
-            message: !joinGate
-              ? "Role will attach when this create proposal is approved"
-              : perm.deferred
-                ? "Kept with the write — attaches when the write is replayed after the join is approved."
-                : "Not attached — no entity was proposed; approve the workspace-join request first.",
+            message: "Role will attach when this create proposal is approved",
           })),
         };
       }
@@ -1663,7 +1593,6 @@ export const createProcs = {
       // instance has no registered hooks, so emitCompleted()'s append silently
       // never reaches the realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const entityRepo = new EntityRepository(database, eventRepo);
 
       // Profile + placement were already resolved up-front (before the perm
       // check) so the proposal-gated and auto-approved paths land identically
@@ -1693,6 +1622,7 @@ export const createProcs = {
           // the entity (an agent's body read as `human` before).
           provenance: writeProvenance,
           text: input.content,
+          ...(input.bodyAsDocument ? { forceDocument: true } : {}),
         });
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;
@@ -1720,50 +1650,114 @@ export const createProcs = {
           ? { ...effectiveProperties, content: inlineContent }
           : effectiveProperties;
 
+      // THE FACT (durable events E-gamma): owed in the create's own
+      // transaction, its echo the one `events` row (`entityFactReceipt`).
+      // The proposal names the write as GOVERNED (0231): the auto-approve
+      // receipt, or the composite caller's already-decided proposal
+      // (capture auto-apply, proposal approval run this door through
+      // `createCaller`; `governanceProposalId` is an INTERNAL channel, never
+      // set from HTTP). Without it every entity a capture graph created
+      // landed with `events.proposal_id = NULL`.
+      const factProposalId =
+        ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
+        ctx.governanceProposalId;
+      // A caller materializing a connection sync sets the origin; a write
+      // that names a sync proposal takes it from there.
+      const factOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: factProposalId,
+        subjectType: "entity",
+      });
+      // The space the fact names: the row's, else its home, else none (THE
+      // rule, `entityFactWorkspaceId`): its update, delete, restore and moves
+      // name the same one. An owner-only record's trigger hop still routes
+      // on the lens (`routeWorkspaceId`), never shown to that space.
+      const factWorkspaceId = entityFactWorkspaceId({
+        workspaceId: entityWorkspaceId,
+        homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+      });
+      const fact = entityFactReceipt({
+        workspaceId: factWorkspaceId,
+        sessionId: ctx.sessionId ?? null,
+        agentUserId: actingAgentUserId,
+        proposalId: factProposalId,
+        correlationId,
+        // What the audit row carried beside the record (`global` included).
+        data: { profileSlug, title: input.title, global: input.global },
+      });
+      let owedCreate: OwedEvent | undefined;
+      let createdEcho: (() => Promise<void>) | undefined;
+
       try {
-        createdEntity = await entityRepo.create(
-          {
-            // The minted id (above): what the proposal stored, what the body,
-            // the events and the receipt already name.
-            id: entityId,
-            workspaceId: entityWorkspaceId ?? undefined,
-            homeWorkspaceId: resolvedEntityHomeWorkspaceId,
-            userId: ctx.userId,
-            title: input.title || undefined,
-            preview: input.description || undefined,
-            documentId,
-            properties: propertiesWithContent,
-            profileSlug,
-            // Provenance (Wave B3). `createdByUserId` = ctx.userId is the human
-            // who authorized this write (the caller inline; the APPROVER on the
-            // proposal-approve path); `agentUserId` is the actor.
-            //
-            // source_proposal_id stays null on the genuinely INLINE path per the
-            // original decision, but is stamped when the write is materializing
-            // an approved proposal (`ctx.governanceProposalId`) — that is the
-            // same "materialized-from-proposal" case the async materializer
-            // stamps (jobs/workers/materializer.ts:435, the C2 decision), and it
-            // is the JOIN that recovers the APPROVER (`proposals.reviewedBy`)
-            // from the applied row. Before this, an entity created by approving
-            // an agent's proposal was stamped `createdByKind: 'human'` with a
-            // NULL agent and a NULL proposal — the agent's work recorded under
-            // the human's name.
-            ...writeProvenance,
-            // A ROLE profile is attached as a facet by the repository's role
-            // adapter, which announces the attach (`notifyFacetAttached`) —
-            // this is what that announcement cannot know on its own.
-            facetEmitContext: {
-              sessionId: ctx.sessionId ?? null,
-              origin: ctx.origin,
-              proposalId:
-                ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
-                ctx.governanceProposalId,
-              entityTitle: input.title ?? null,
-              fallbackWorkspaceId: governanceWorkspaceId,
-            },
-          },
-          ctx.userId
+        const committed = await commitEntityWrite(
+          database,
+          async (tx, events) => {
+            const row = await new EntityRepository(
+              tx as unknown as typeof database,
+              events
+            ).create(
+              {
+                // The minted id (above): what the proposal stored, what the body,
+                // the events and the receipt already name.
+                id: entityId,
+                workspaceId: entityWorkspaceId ?? undefined,
+                homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+                userId: ctx.userId,
+                title: input.title || undefined,
+                preview: input.description || undefined,
+                documentId,
+                properties: propertiesWithContent,
+                profileSlug,
+                // Provenance (Wave B3). `createdByUserId` = ctx.userId is the human
+                // who authorized this write (the caller inline; the APPROVER on the
+                // proposal-approve path); `agentUserId` is the actor.
+                //
+                // source_proposal_id stays null on the genuinely INLINE path per the
+                // original decision, but is stamped when the write is materializing
+                // an approved proposal (`ctx.governanceProposalId`) — that is the
+                // same "materialized-from-proposal" case the async materializer
+                // stamps (jobs/workers/materializer.ts:435, the C2 decision), and it
+                // is the JOIN that recovers the APPROVER (`proposals.reviewedBy`)
+                // from the applied row. Before this, an entity created by approving
+                // an agent's proposal was stamped `createdByKind: 'human'` with a
+                // NULL agent and a NULL proposal — the agent's work recorded under
+                // the human's name.
+                ...writeProvenance,
+                // A ROLE profile is attached as a facet by the repository's role
+                // adapter, which announces the attach (`notifyFacetAttached`) —
+                // this is what that announcement cannot know on its own.
+                facetEmitContext: {
+                  sessionId: ctx.sessionId ?? null,
+                  origin: ctx.origin,
+                  proposalId:
+                    ("granted" in perm
+                      ? perm.autoApprovedProposalId
+                      : undefined) ?? ctx.governanceProposalId,
+                  entityTitle: input.title ?? null,
+                  fallbackWorkspaceId: governanceWorkspaceId,
+                },
+              },
+              ctx.userId,
+              fact
+            );
+            const owed = await oweEvent(tx, {
+              ...owedOfReceipt(fact),
+              subjectType: "entity",
+              action: "create",
+              subjectId: row.id,
+              userId: ctx.userId,
+              workspaceId: factWorkspaceId,
+              routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
+              ...(factOrigin ? { origin: factOrigin } : {}),
+              data: { profileSlug, title: input.title },
+              delivery: "full",
+            });
+            return { row, owed };
+          }
         );
+        createdEntity = committed.result.row;
+        owedCreate = committed.result.owed;
+        createdEcho = committed.afterCommit;
       } catch (createErr) {
         // Compensate: if we materialized a document for this entity but the
         // entity create then failed, delete the now-orphaned document (nothing
@@ -1802,6 +1796,10 @@ export const createProcs = {
           cause: createErr,
         });
       }
+
+      // Committed: the held echo (the fact's one `events` row, and the
+      // Socket.IO / SSE / peer-sync push the open pages live on) goes out now.
+      await createdEcho?.();
 
       // A short body inlined as `properties.content` is the entity's BODY, not
       // a key the caller invented — so on a profile that does not model
@@ -1937,43 +1935,13 @@ export const createProcs = {
       // resolveIdentity's strong path, not just this router. See
       // entity-repository.ts create() step 6.
 
-      // 4. Emit .completed event + side-effects — ONE door (recordDomainMutation)
-      // so the timeline append and the automation fan-out can never drift apart.
-      // Session-stamped so the matcher resolves it → playbook → `member_of`
-      // automations for entities produced in this session (e.g. import under a
-      // contact-leads playbook). Null on non-session paths → workspace-wide only.
-      // `logData` keeps `global` on the audit row (the fan-out never carried it).
-      await recordDomainMutation({
-        subjectType: "entity",
-        action: "create",
-        subjectId: createdEntity.id,
-        userId: ctx.userId,
-        agentUserId: actingAgentUserId,
-        // Governance linkage (0231): stamp the auto-approve receipt so this agent
-        // write reads as GOVERNED, not an "ungoverned AI write". `perm` is the
-        // granted result here (denied + proposed already returned above).
-        // Composite/graph callers (capture auto-apply, proposal approval) run
-        // this door through `createCaller` with an already-decided governance
-        // receipt in hand: the write is authorized by THAT proposal, and the
-        // per-call `perm` here is a first-party grant carrying no receipt of its
-        // own. Without this, every entity a capture graph creates landed with
-        // `events.proposal_id = NULL` and the object graph's `via: "governed"`
-        // fold found no proposal neighbour — the capture door's created entities
-        // were the only ones with no visible authorizer. Narrow typed read: the
-        // field is an INTERNAL composite-caller channel, never set from HTTP
-        // (createContext builds no such field), so it is not on the public ctx.
-        proposalId:
-          ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
-          ctx.governanceProposalId,
-        workspaceId: governanceWorkspaceId,
-        correlationId,
-        sessionId: ctx.sessionId ?? null,
-        // Sync-origin fan-out — a caller materializing a
-        // connection sync sets it; absent = an ordinary write.
-        origin: ctx.origin,
-        data: { profileSlug, title: input.title },
-        logData: { profileSlug, title: input.title, global: input.global },
-      });
+      // 4. Deliver the fact owed with the create (its one `events` row is the
+      // echo flushed above). Delivered HERE, after the session's `produced`
+      // edge and the project filing, as the older emit was: the matcher
+      // resolves the session's playbook `member_of` automations and the
+      // project lens from them. A throw before this line leaves the fact
+      // owed: the outbox sweeper delivers it.
+      if (owedCreate) await dispatchOwed(owedCreate);
 
       // Dispatch entity embedding job (non-blocking — failure never blocks creation)
       try {
@@ -2059,8 +2027,9 @@ export const createProcs = {
       // this record's minted id (the proposal being approved right now) is never
       // matched. Best-effort: the entity already landed.
       try {
-        const expired = await expirePendingCreatesOfLandedRecord(
+        const expired = await retireProposalsSatisfiedBy(
           {
+            kind: "record_landed",
             record: gateRecord,
             entityId: createdEntity.id,
             ownerUserId: ctx.userId,
@@ -2231,7 +2200,11 @@ export const createProcs = {
           // granted (a system row would have resolved above). Reuse it, exactly
           // as the template door does (`resolveProfileForApply`), never a twin.
           if (!isProfileKindTwinError(err)) throw err;
-          await profileRepo.grantAccess(err.holder.id, ctx.workspaceId);
+          await profileRepo.grantAccess(
+            err.holder.id,
+            ctx.workspaceId,
+            ctx.userId
+          );
           newProfile = await profileRepo.getById(err.holder.id);
           if (!newProfile) throw err;
         }

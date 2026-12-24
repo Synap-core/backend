@@ -4,6 +4,8 @@ import {
   SPACE_BRIEF_PRECEDENCE,
   SPACE_BRIEF_PRECEDENCE_NOTE,
   SPACE_BRIEF_TEMPLATE_FIELDS,
+  SPACE_INTENT_COUNT_CAP,
+  SPACE_INTENT_PHRASE_CAP,
   SPACE_SKILL_MODES,
   applySpaceBriefPatch,
   briefPurpose,
@@ -118,6 +120,7 @@ describe("field classification (non-vacuity)", () => {
         rules: [{ key: "r" }],
         skills: [{ slug: "system/synap/creative-director", mode: "always" }],
         fetch: [{ query: "q" }],
+        intents: [{ phrase: "log a deal" }],
       },
     })!;
     expect(Object.keys(full).sort()).toEqual([...all].sort());
@@ -317,5 +320,72 @@ describe("the brief KEEPS the space's declared skills (stored JSONB is data)", (
 
   it("a brief with no skills key exposes none", () => {
     expect(read(undefined)?.skills).toBeUndefined();
+  });
+});
+
+describe("intents: the requests a space declares it takes", () => {
+  const read = (intents: unknown) =>
+    readSpaceBrief({ onboarding: { intents } });
+
+  it("is a template-seeded field (the template can declare it, the owner edits it)", () => {
+    expect(SPACE_BRIEF_TEMPLATE_FIELDS).toContain("intents");
+    expect(SPACE_BRIEF_APPLIER_OWNED_FIELDS).not.toContain("intents");
+  });
+
+  it("reads phrases with an optional locale; a bare string is a phrase", () => {
+    expect(
+      read([
+        { phrase: "write a LinkedIn post", locale: "en" },
+        { phrase: "  rédiger un post  ", locale: "fr" },
+        "plan the week",
+      ])?.intents
+    ).toEqual([
+      { phrase: "write a LinkedIn post", locale: "en" },
+      { phrase: "rédiger un post", locale: "fr" },
+      { phrase: "plan the week" },
+    ]);
+  });
+
+  it("drops an unreadable locale but keeps the phrase; drops rows with no phrase", () => {
+    expect(
+      read([
+        { phrase: "ship a fix", locale: "English please" },
+        { locale: "fr" },
+        { phrase: "   " },
+        42,
+      ])?.intents
+    ).toEqual([{ phrase: "ship a fix" }]);
+  });
+
+  it("is bounded: at most 8 phrases of at most 80 characters, repeats dropped", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      phrase: `request ${i}`,
+    }));
+    expect(read(many)?.intents).toHaveLength(SPACE_INTENT_COUNT_CAP);
+    const long = read([{ phrase: "é".repeat(200) }])?.intents?.[0]?.phrase;
+    expect(Array.from(long ?? "")).toHaveLength(SPACE_INTENT_PHRASE_CAP);
+    expect(
+      read([{ phrase: "Log a deal" }, { phrase: "log a DEAL" }])?.intents
+    ).toHaveLength(1);
+  });
+
+  it("a list with nothing readable is ABSENT, not []", () => {
+    const brief = read([{ locale: "fr" }]);
+    expect(brief).not.toBeNull();
+    expect("intents" in brief!).toBe(false);
+  });
+
+  it("a patch replaces the list, null removes it, and the diff names the field", () => {
+    const before: SpaceBrief = { purpose: "p" };
+    const after = applySpaceBriefPatch(before, {
+      intents: [{ phrase: "log a deal" }],
+    });
+    expect(after.intents).toEqual([{ phrase: "log a deal" }]);
+    expect(diffSpaceBrief(before, after).map((c) => c.field)).toEqual([
+      "intents",
+    ]);
+    expect("intents" in applySpaceBriefPatch(after, { intents: null })).toBe(
+      false
+    );
   });
 });

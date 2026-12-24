@@ -56,8 +56,8 @@ import {
   oweSlotTransitions,
   workUnitActorOf,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
-import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type {
   ExpectedOutput,
   SlotAnswer,
@@ -75,27 +75,33 @@ import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
 } from "../decisions/file-answer-decision.js";
-import { logEvent } from "../../lib/event-helpers.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
 import { sendWaitHoldCheck } from "../lifecycle/wait-hold-check.js";
 import { ORCHESTRATOR_APPROVAL_SLOT } from "@synap/jobs/utils/orchestrator-hold.js";
-import { paramValueFromAnswer } from "./param-slots.js";
+import {
+  paramValueFromAnswer,
+  retireSuppliedParamSlots,
+} from "./param-slots.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ANSWER_ACTION,
-  FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
 } from "./lifecycle-events.js";
-
-const logger = createLogger({ module: "answer-slot" });
 
 /** Bound on an answer's text — a reply, not a document. */
 export const SLOT_ANSWER_TEXT_MAX = 4000;
 
 export interface AnswerExpectedOutputParams {
   sessionId: string;
+  /**
+   * The move that caused this answer (a reaction, a Wait): recorded on its
+   * slot transitions AND on its owed `slot_answered` fact, so a rule that
+   * hears the fact counts one link deeper. Absent: a person's answer starts
+   * a chain.
+   */
+  cause?: TransitionCause | null;
   /** Owner floor AND the answering identity — they are the same person. */
   userId: string;
   expectedLabel: string;
@@ -258,6 +264,8 @@ export async function answerExpectedOutput(
   const text = params.text.trim().slice(0, SLOT_ANSWER_TEXT_MAX);
   if (!text) return { status: "empty_answer" };
   const now = params.now ?? new Date();
+  // The answer's owed event (plan E2), set only when the answer commits.
+  let owed: OwedEvent | undefined;
 
   const result = await db.transaction(
     async (tx): Promise<AnswerExpectedOutputResult> => {
@@ -347,7 +355,7 @@ export async function answerExpectedOutput(
           : {}),
       };
       const handBack = params.handBack !== false;
-      const next = stampAnswered(current, chosen.index, answer, handBack);
+      const answered = stampAnswered(current, chosen.index, answer, handBack);
       // A PARAM slot's answer IS the param's value: it lands in the run's
       // params (`RUN_PARAMS_METADATA_KEY`) in the same write, under the same
       // lock, so the answer and the value can never disagree. A value that
@@ -356,9 +364,23 @@ export async function answerExpectedOutput(
       // recorded as the answer and writes no param.
       // (`paramValueFromAnswer` reads a refusal as no value at all.)
       const param = paramValueFromAnswer(before, params.value, text);
+      // Another slot still asking for the SAME param (a goal's and a
+      // playbook's question on one value) is moot now: retired, in this write
+      // (decision a93a7086 Q4). The answered slot carries its answer and is
+      // never touched.
+      const next =
+        (param.status === "value"
+          ? retireSuppliedParamSlots(answered, Object.keys(param.values), now)
+          : null) ?? answered;
       const metadata =
         param.status === "value"
-          ? withRunParam(locked.metadata, param.name, param.value)
+          ? Object.entries(param.values).reduce<
+              Record<string, unknown> | undefined
+            >(
+              (bag, [name, value]) =>
+                withRunParam(bag ?? locked.metadata, name, value),
+              undefined
+            )
           : undefined;
       await tx
         .update(focusSessions)
@@ -378,25 +400,31 @@ export async function answerExpectedOutput(
         actor: workUnitActorOf(params.userId, null),
         reason: "The person answered.",
         occurredAt: now,
+        cause: params.cause ?? null,
       });
 
-      // The history row commits iff the answer does.
-      await logEvent(
-        params.userId,
-        FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
-        slotAnsweredEventData(
+      // The answer's event is OWED in its transaction (durable-events plan
+      // E2, FULL delivery): it commits iff the answer does. Its delivery
+      // after commit appends the ONE `events` history row, then reaches
+      // every reactor once; the sweeper delivers it if that is lost.
+      owed = await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_SLOT_ANSWER_ACTION,
+        subjectId: locked.id,
+        userId: params.userId,
+        workspaceId: locked.workspaceId ?? null,
+        sessionId: locked.id,
+        source: "api",
+        data: slotAnsweredEventData(
           locked.id,
           before,
           answer,
           before.owner === "human" && handBack
         ),
-        {
-          subjectId: locked.id,
-          subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-          source: "api",
-        },
-        tx
-      );
+        at: now,
+        cause: params.cause ?? null,
+        delivery: "full",
+      });
 
       return {
         status: "answered",
@@ -419,28 +447,9 @@ export async function answerExpectedOutput(
   if (result.status === "answered") {
     const declined = isDeclinedValue(result.answer.value);
     // The reactor hop — after commit, so a rule never fires on a rolled-back
-    // answer. Best-effort: the answer and its history row already landed.
-    try {
-      await emitSideEffects({
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        action: FOCUS_SESSION_SLOT_ANSWER_ACTION,
-        subjectId: result.session.id,
-        userId: params.userId,
-        workspaceId: result.session.workspaceId ?? undefined,
-        sessionId: result.session.id,
-        data: slotAnsweredEventData(
-          result.session.id,
-          result.before,
-          result.answer,
-          result.handedBack
-        ),
-      });
-    } catch (err) {
-      logger.warn(
-        { err, sessionId: result.session.id },
-        "slot_answered side-effect emit failed — the answer is recorded"
-      );
-    }
+    // answer: the owed fact's delivery (history row, then every reactor).
+    // Never throws; what fails stays owed and the sweeper retries it.
+    if (owed) await dispatchOwed(owed);
     // Answering an ask on an undecided agent draft takes the draft on — the
     // ONE acceptance door, after commit, idempotent (accept-on-engagement.ts).
     // Never on a refusal: saying no to its ask is not taking the draft on.
@@ -471,7 +480,8 @@ export async function answerExpectedOutput(
       if (planDeclined) result.planDeclined = planDeclined;
     }
     // Every answered confirm/choose IS a decision — filed (or, for a slot
-    // opened for one, updated) as the person's own act. After commit, never
+    // opened for one, updated) as the person's own act; a relayed one is
+    // proposed for them to confirm (founder, 4 Dec 2026). After commit, never
     // inside it: a failed filing must not lose the answer, and it is
     // returned as `failed`, never swallowed (`file-answer-decision.ts`).
     // A refusal decides nothing: no decision is filed or updated (a decision
@@ -536,5 +546,8 @@ function slotAnsweredEventData(
     ...(answer.relayedBy ? { relayedBy: answer.relayedBy } : {}),
     ...(answer.confirmedAt ? { confirmedAt: answer.confirmedAt } : {}),
     ...(slot.decisionId ? { decisionId: slot.decisionId } : {}),
+    // What the answer moves, as data (`SlotUnblocksTarget`), read from the
+    // slot as it was asked: the hand-back clears it from the stored slot.
+    ...(slot.unblocksTarget ? { unblocksTarget: slot.unblocksTarget } : {}),
   };
 }

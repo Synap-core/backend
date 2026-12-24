@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DocumentChanges, TextDiff } from "./document-changes";
@@ -67,5 +68,57 @@ describe("DocumentChanges — a document edit, one diff per section it touches",
     expect(out).toContain("Plan");
     expect(out).toContain("data-text-diff");
     expect(out).toMatch(/<ins[^>]*>.*Friday\.<\/ins>/);
+  });
+});
+
+/* Wave 7 (design fe9803a4 §2.5): a mark is never colour alone. An added word
+   is underlined (it was `no-underline`), and a changed block carries a gutter
+   glyph: "+" added, "−" removed, "✎" rewritten. */
+describe("TextDiff — marks that do not rest on colour", () => {
+  it("an added word is underlined; a rewritten paragraph has the ✎ glyph", () => {
+    const out = html(
+      <TextDiff change={change("Ship on Monday.", "Ship on Friday.")} />
+    );
+    const ins = out.match(/<ins\b[^>]*>/)?.[0] ?? "";
+    expect(ins).toContain("underline");
+    expect(ins).not.toContain("no-underline");
+    expect(out).toMatch(/data-change-gutter="change"[^>]*>✎</);
+  });
+
+  it("an added block has '+', a removed block '−', each beside its words", () => {
+    const out = html(
+      <TextDiff
+        change={change(
+          "Kept.\n\n## Old section\n\nGone text.",
+          "Kept.\n\n## Old section\n\nGone text.\n\n```js\nnew();\n```"
+        )}
+      />
+    );
+    expect(out).toMatch(/data-change-gutter="add"[^>]*>\+</);
+    const removed = html(
+      <TextDiff change={change("Kept.\n\n```js\nold();\n```", "Kept.")} />
+    );
+    expect(removed).toMatch(/data-change-gutter="del"[^>]*>−</);
+  });
+});
+
+describe("TextDiff — in the reader's language (dogfood, 17 Dec 2026)", () => {
+  afterEach(() => setAmbientCatalogLocale("en"));
+  const paragraphs = ["Un.", "Deux.", "Trois.", "Quatre.", "Cinq.", "Six."];
+  const before = [...paragraphs, "Lundi."].join("\n\n");
+  const after = [...paragraphs, "Vendredi."].join("\n\n");
+
+  it("French: the readings, the counts, the marks a screen reader hears and the fold", () => {
+    setAmbientCatalogLocale("fr");
+    const out = html(<TextDiff change={change(before, after)} />);
+    expect(out).toContain('aria-label="Lire ce changement comme"');
+    expect(out).toContain("Changements");
+    expect(out).toContain("Côte à côte");
+    expect(out).toContain("lignes : 1 ajoutée, 1 retirée");
+    expect(out).toContain("Retiré :");
+    expect(out).toContain("Ajouté :");
+    expect(out).toContain("Afficher 5 paragraphes inchangés");
+    for (const english of ["Side by side", "Removed:", "Added:", "unchanged"])
+      expect(out).not.toContain(english);
   });
 });

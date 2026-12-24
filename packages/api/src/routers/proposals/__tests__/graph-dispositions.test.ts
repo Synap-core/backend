@@ -238,3 +238,119 @@ describe("survivingEntityDecisionSlices (composite property reconciliation)", ()
     expect(c1.defsToCreate).toHaveLength(0);
   });
 });
+
+// An import's proposed project and views (decision 99b638b1): unticking is a
+// `reject` disposition on the op's ref, and what only it holds goes with it.
+describe("applyGraphDispositions — an import's projects and views", () => {
+  const vault: CompositeProposalOperation[] = [
+    {
+      op: "create_entity",
+      ref: "src0",
+      profileSlug: "note",
+      title: "WineSafe",
+      projectRef: "vproject0",
+    },
+    {
+      op: "create_entity",
+      ref: "src1",
+      profileSlug: "note",
+      title: "Pitch",
+      projectRef: "vproject0",
+    },
+    {
+      op: "create_project",
+      ref: "vproject0",
+      name: "WineSafe",
+      subjectRef: "src0",
+      resilient: true,
+    },
+    {
+      op: "create_view",
+      ref: "vview0",
+      name: "WineSafe",
+      viewType: "list",
+      projectRef: "vproject0",
+      stableKey: "import-view:project:winesafe",
+    },
+    {
+      op: "create_view",
+      ref: "vview1",
+      name: "Notes",
+      viewType: "list",
+      scopeProfileSlugs: ["note"],
+      stableKey: "import-view:kind:note",
+    },
+  ];
+  const refsOf = (ops: CompositeProposalOperation[]) =>
+    ops.map((o) => ("ref" in o ? o.ref : o.op));
+
+  it("an unticked project is dropped: its members file into none and its view goes too", () => {
+    const out = applyGraphDispositions(vault, {
+      vproject0: { status: "reject", reasonCode: "not_confirmed" },
+    });
+    expect(refsOf(out)).toEqual(["src0", "src1", "vview1"]);
+    for (const op of out)
+      if (op.op === "create_entity") expect(op.projectRef).toBeUndefined();
+  });
+
+  it("an unticked view is dropped alone", () => {
+    const out = applyGraphDispositions(vault, {
+      vview1: { status: "reject" },
+    });
+    expect(refsOf(out)).toEqual(["src0", "src1", "vproject0", "vview0"]);
+    expect(
+      out.filter(
+        (o) => o.op === "create_entity" && o.projectRef === "vproject0"
+      )
+    ).toHaveLength(2);
+  });
+
+  it("a project whose subject note was rejected keeps no subject", () => {
+    const out = applyGraphDispositions(vault, {
+      src0: { status: "reject" },
+    });
+    const project = out.find((o) => o.op === "create_project");
+    expect(project).toBeDefined();
+    expect(
+      project && "subjectRef" in project ? project.subjectRef : undefined
+    ).toBeUndefined();
+  });
+
+  it("a ticked project (a restored disposition) applies whole", () => {
+    expect(applyGraphDispositions(vault, {})).toEqual(vault);
+  });
+});
+
+describe("applyGraphDispositions — an update of an existing record", () => {
+  // Finding 58fee15d: a note linked by name to an older record with other
+  // text files the file's text as an update of that record, unticked.
+  const ops: CompositeProposalOperation[] = [
+    {
+      op: "create_entity",
+      ref: "src0",
+      profileSlug: "note",
+      title: "Hashguard",
+      existingEntityId: "11111111-1111-4111-8111-111111111111",
+    },
+    {
+      op: "update_entity",
+      ref: "src0~text",
+      entityId: "11111111-1111-4111-8111-111111111111",
+      patch: { body: { content: "the file's text", baseRevision: 3 } },
+    },
+  ];
+
+  it("unticked (filed off, or left out) ⇒ the record is not written", () => {
+    expect(
+      applyGraphDispositions(ops, {
+        "src0~text": { status: "reject", reasonCode: "not_confirmed" },
+      })
+    ).toEqual([ops[0]]);
+  });
+
+  it("ticked (the disposition taken away) ⇒ the update applies", () => {
+    expect(
+      applyGraphDispositions(ops, { other: { status: "reject" } })
+    ).toEqual(ops);
+  });
+});

@@ -1,14 +1,16 @@
 /**
- * Changing what an existing key may do (pod admin, Keys drawer): the pure half.
- * The door is `apiKeys.setGrants` (signed-in owner only; it REPLACES the key's
- * grant set, never edits one). Every rule about a grant is the shared model in
+ * Changing what an existing key may do (pod admin, Keys drawer and a
+ * computer's page): the pure half. The door is `apiKeys.setGrants` (signed in;
+ * the key's owner or a pod admin; it REPLACES the key's grant set, never
+ * edits one). Every rule about a grant is the shared model in
  * `@synap-core/types/grants`; this file only decides who is offered the door,
  * what the editor starts from, what it sends and what changed, in words.
  *
- * The editor starts from `apiKeys.list`, the owner's own read of the key: its
- * grants there carry the narrowing and the role lineage (`roleId`) that
- * `setGrants` must send back, and a key that is not in that list is not the
- * viewer's to change.
+ * The editor starts from the viewer's own read of the key (`apiKeys.list`)
+ * or, for a pod admin, the pod's (`apiKeys.adminListAll`; founder decision 2
+ * of 29 Nov 2026: the owner and every pod admin may change any holder's
+ * access). Both carry the narrowing and the role lineage (`roleId`) that
+ * `setGrants` must send back; a key in neither is not the viewer's to change.
  */
 
 import {
@@ -22,18 +24,40 @@ import {
 import { permissionLabel } from "../../../oauth/consent/consent-model";
 import type { UnifiedKey } from "./key-model";
 
-/** A key as `apiKeys.list` returns it (the viewer's own, and their agents'). */
+/**
+ * A key as `apiKeys.list` (the viewer's own, and their agents') or
+ * `apiKeys.adminListAll` (every key on the pod, pod admin) returns it.
+ */
 export interface ListedKey extends Pick<
   UnifiedKey,
-  "isActive" | "keyType" | "holder" | "expiresAt" | "revokedAt"
+  | "isActive"
+  | "keyType"
+  | "holder"
+  | "expiresAt"
+  | "revokedAt"
+  | "access"
+  | "workspaceId"
 > {
   readonly id: string;
   readonly grants: readonly KeyAccessGrant[];
 }
 
 /**
+ * The key the editor starts from, for this viewer: their own read first, else
+ * the pod's read (passed only for a pod admin, who may change any key).
+ * undefined = not theirs to change.
+ */
+export function listedKeyFor(
+  keyId: string,
+  own: readonly ListedKey[],
+  pod: readonly ListedKey[] | null
+): ListedKey | undefined {
+  return own.find((k) => k.id === keyId) ?? pod?.find((k) => k.id === keyId);
+}
+
+/**
  * Who is offered the door, as the server decides it:
- *  - `not-yours`: not in the viewer's own list (the server answers NOT_FOUND);
+ *  - `not-yours`: in neither read (the server answers NOT_FOUND);
  *  - `ended`: revoked, switched off or expired (nothing to change);
  *  - `app`: an app's key is changed on the app's page;
  *  - `edit`: the grants to start from.

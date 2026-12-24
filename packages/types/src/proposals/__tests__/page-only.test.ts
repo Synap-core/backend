@@ -20,8 +20,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  PAGE_ONLY_SENTENCE,
   isExecutableSkillCreate,
   pageOnlyReasonActs,
+  proposalNeedsInput,
   proposalNeedsItsPage,
   proposalPageOnlyReason,
 } from "../page-only.js";
@@ -264,5 +266,50 @@ describe("acts_on_its_own", () => {
     expect(pageOnlyReasonActs("acts_on_its_own")).toBe(true);
     expect(pageOnlyReasonActs("identity_choice")).toBe(false);
     expect(pageOnlyReasonActs(null)).toBe(false);
+  });
+});
+
+describe("proposalNeedsInput — the one item Approve all leaves out", () => {
+  it("a create whose twin is a record needs the person's choice", () => {
+    expect(proposalNeedsInput(entityCreate([twin("record")]))).toBe(true);
+  });
+
+  it("an acting or plain item needs no input: approving applies it", () => {
+    expect(
+      proposalNeedsInput(skillCreate({ name: "s", kind: "code", code: "1" }))
+    ).toBe(false);
+    expect(proposalNeedsInput(entityCreate([twin("proposal")]))).toBe(false);
+    expect(proposalNeedsInput(entityCreate([]))).toBe(false);
+  });
+});
+
+describe("page-only: an import (finding c0f85980)", () => {
+  // The envelope the import door files: no graphSource, its own counts.
+  const importRow = {
+    proposalType: "capture.graph",
+    targetType: "entity",
+    data: {
+      source: "markdown",
+      sourceDocumentIds: ["d1"],
+      reimport: { files: 13 },
+      operations: [
+        { op: "create_entity", ref: "n0", profileSlug: "note", title: "A" },
+      ],
+    },
+  };
+
+  it("is reviewed on its page, step by step, never by Approve all", () => {
+    expect(proposalPageOnlyReason(importRow)).toBe("stepped_review");
+    expect(proposalNeedsInput(importRow)).toBe(true);
+    expect(PAGE_ONLY_SENTENCE.stepped_review).toContain("step by step");
+  });
+
+  it("an agent's capture of the same type is not an import", () => {
+    const capture = {
+      ...importRow,
+      data: { ...importRow.data, graphSource: "capture" },
+    };
+    expect(proposalPageOnlyReason(capture)).toBeNull();
+    expect(proposalNeedsInput(capture)).toBe(false);
   });
 });

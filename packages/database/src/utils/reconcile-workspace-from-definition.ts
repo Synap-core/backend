@@ -11,7 +11,8 @@
  *   5 home bento · 6 layout — all ADD-ONLY / additive-merge, except that an
  *   installed entity link's `required` mark is rewritten to the template's
  *   (`required-link-mark.ts`: compared and written key for key).
- *   7 automations — VERSION-AWARE: stamps `metadata.seedVersion = defHash`,
+ *   7 automations — ONLY with `seedAutomations` (the `base` defaults; a space
+ *     template's automations are layer 2). VERSION-AWARE: stamps `metadata.seedVersion = defHash`,
  *     hashing exactly the fields its update writes, and re-converges on drift.
  *     This is the correct marker pattern; copy it, not the ones below.
  *   8 commands · 9 relation-defs — CREATE-IF-MISSING, no version concept: seeded
@@ -40,14 +41,16 @@
  *     pod-wide profile are added as WORKSPACE OVERLAYS (workspace_id = this ws)
  *     so they never leak to sibling workspaces.
  *   • Views are find-or-create-by-name (the create path blind-inserts → would
- *     duplicate every run); bento/flow views are skipped here (bento dashboards
- *     have their own idempotent `ensureProfileBento` path).
- *   • Settings (capabilities/subtype/visibility) are merged additively.
+ *     duplicate every run); bento/flow views are skipped here (a bento comes
+ *     only from the create path, when the template declares one).
+ *   • Settings (capabilities/subtype) are merged additively. Who can see the
+ *     space (`workspaceVisibility`) is never written: only its creation sets it.
  *
  * `dryRun: true` computes the full diff without writing — use it to preview.
  */
 
 import { createHash } from "crypto";
+import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
 import { eq, and, sql as drizzleSql } from "drizzle-orm";
 import { automations, type FlowDefinition } from "../schema/automations.js";
@@ -64,6 +67,7 @@ import {
 } from "../repositories/profile-repository.js";
 import { type ProfileScope } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
+import { ownerAndActor } from "./owner-person.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
   buildStoredConstraints,
@@ -75,6 +79,12 @@ import {
   declareLifecycle,
   withLifecycleOptions,
 } from "../services/lifecycle/declare-lifecycle.js";
+import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
+import {
+  applyTemplatePropertyRoles,
+  emptyTemplatePropertyRolesReport,
+  type TemplatePropertyRolesReport,
+} from "./apply-template-property-roles.js";
 import type {
   PropertyDef,
   PropertyValueType,
@@ -105,10 +115,27 @@ import {
   resolvePropertyTargetProfiles,
   type PropertyTargetResolutionReport,
 } from "./resolve-property-target-profiles.js";
+import {
+  resolvePropertyRelationDefs,
+  type PropertyRelationResolutionReport,
+} from "./resolve-property-relation-defs.js";
 import { createLogger } from "@synap-core/core";
 import { writeTemplateState } from "./template-state.js";
+import {
+  VIEW_NAME_STAMP_KEY,
+  pickTemplateItemRow,
+  readFormerNames,
+  sureFormerNames,
+  type TemplateNameChange,
+} from "./template-item-name.js";
+import {
+  kindNameStamps,
+  readTemplateNames,
+  stampTemplateNames,
+} from "./template-names.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
-import { isUniqueViolation } from "./pg-errors.js";
+import { insertAutomation } from "./insert-automation.js";
+import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
   installTemplateDocuments,
   resolveDocumentSidebarItem,
@@ -119,12 +146,21 @@ import {
   readWebhookSourceDeclaration,
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
-import {
-  mergeWorkspacePrimarySurface,
-  resolveWorkspacePrimarySurface,
-} from "./workspace-primary-surface.js";
+import { readLegacyBlock } from "@synap-core/types/blocks";
 
 const logger = createLogger({ module: "reconcile-workspace-from-definition" });
+
+/** The `metadata.seedVersion` of a seeded automation: its flow + description. */
+export function automationSeedHash(
+  flowDefinition: unknown,
+  description: string | null | undefined
+): string {
+  return createHash("sha256")
+    .update(
+      stableStringify({ flowDefinition, description: description ?? null })
+    )
+    .digest("hex");
+}
 
 export interface ReconcileOptions {
   workspaceId: string;
@@ -141,6 +177,21 @@ export interface ReconcileOptions {
    */
   mergeCapabilities?: boolean;
   /**
+   * Share with this space the kinds and roles the definition declares that
+   * already exist elsewhere on the pod. TRUE only when a person is installing
+   * the definition onto the space for the first time. Absent, the pass is a
+   * re-apply (a pod start, an accepted update): it never widens who can use
+   * something that exists. Such a kind is left out, with the views and the
+   * sidebar items on it, and reported in `profiles.leftOut`.
+   */
+  shareExisting?: boolean;
+  /**
+   * The profiles created so far by one pass over several spaces (a pod start).
+   * This call adds what it creates; what is in it is shared with every space
+   * of the pass that declares it.
+   */
+  createdInPass?: Set<string>;
+  /**
    * The template IDENTITY to bind to the reconciled space (an explicit
    * install-onto-existing, the boot pass). Never the version: the stamp says
    * "converged", which this layer-1 pass alone cannot earn — it is written
@@ -148,6 +199,20 @@ export interface ReconcileOptions {
    * @synap/api). Set only when provided.
    */
   packageSlug?: string;
+  /**
+   * The package whose definition this is, stamped as
+   * `metadata.installedByPackage` on each view and automation this pass
+   * CREATES (never on one that exists: the first installer keeps it). Says who
+   * installed the row, binds nothing. Defaults to `packageSlug`.
+   */
+  installedByPackage?: string;
+  /**
+   * Record the template's name on the space, kinds and views that hold it.
+   * TRUE only for an apply somebody accepted. A pod start never does: a person
+   * may have given that name, and the record would later read as proof that
+   * the template did, and tick a rename for them.
+   */
+  stampNames?: boolean;
   /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
@@ -157,6 +222,19 @@ export interface ReconcileOptions {
    * `automations.rejected`.
    */
   validateFlow?: (flow: unknown) => string | null;
+  /**
+   * Create and refresh the definition's `flowAutomations` (step 7). TRUE only
+   * for the pod's own `base` defaults (`template-apply/base-defaults.ts`). A
+   * space template's automations are LAYER 2: written by an apply a person
+   * accepted (`applyPackagePostWorkspace`), never here. This pass runs at
+   * every pod start, and used to create a template's new automations active,
+   * and to replace the flow of ones a person had edited, with nobody asked.
+   *
+   * `true` = the space is being BORN: create what is missing. `"untouched"` =
+   * a pod start: create nothing, and refresh a row only when its stamp proves
+   * nobody changed it since Synap wrote it.
+   */
+  seedAutomations?: true | "untouched";
 }
 
 /**
@@ -202,6 +280,11 @@ export interface ReconcileReport {
   dryRun: boolean;
   settings: { merged: string[] };
   /**
+   * Names the template changed, for the person to take (`template-names.ts`).
+   * This pass writes none of them, accepted or not.
+   */
+  names?: TemplateNameChange[];
+  /**
    * The space brief's three-way convergence (`settings.onboarding`). Absent
    * when this reconcile does not own the brief (no identity: a compose
    * overlay or the base-defaults pass). `conflicts` are fields the user edited
@@ -218,6 +301,15 @@ export interface ReconcileReport {
     reused: string[];
     /** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
     promoted: string[];
+    /**
+     * Declared kinds and roles that exist on the pod and this space cannot
+     * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+     */
+    leftOut?: Array<{
+      slug: string;
+      name: string;
+      reason: "not-in-this-space" | "limited-to-a-space";
+    }>;
     /**
      * Slugs where an existing same-slug profile was found but could NOT be
      * safely promoted (another user's private row, or the pod-wide slug seat is
@@ -281,7 +373,22 @@ export interface ReconcileReport {
     lifecycles?: {
       declared: Array<{ profile: string; property: string }>;
       refused: Array<{ profile: string; reason: string }>;
+      /** The template's `initialStatus`, filled on a lifecycle that had none. */
+      initial?: Array<{ profile: string; status: string }>;
+      /**
+       * A REUSED profile that already declares a DIFFERENT lifecycle keeps it
+       * (`declareLifecycle` `keepExisting`): `property` is the template's,
+       * `existing` the one the pod runs. Not a refusal (the stamp is not
+       * withheld for it); template health reports the mismatch.
+       */
+      kept?: Array<{ profile: string; property: string; existing: string }>;
     };
+    /**
+     * The fields' property roles (founder decision D1,
+     * `applyTemplatePropertyRoles`): declared, refused with why, or kept (a
+     * reused profile's own). Absent when the definition declares none.
+     */
+    roles?: TemplatePropertyRolesReport;
     /** Template type differs from the live type — NOT changed; needs a decision. */
     conflicts: Array<{
       profile: string;
@@ -298,6 +405,14 @@ export interface ReconcileReport {
      * `resolve-property-target-profiles.ts`.
      */
     targets: PropertyTargetResolutionReport;
+    /**
+     * `entity_id` properties whose declared `relation` (a relation_def slug)
+     * was written to `property_defs.relation_def_id`, so their values link
+     * through the property sync; `refused` says why a declaration was not
+     * applied. Optional so older report fixtures stay valid. See
+     * `resolve-property-relation-defs.ts`.
+     */
+    relations?: PropertyRelationResolutionReport;
   };
   views: { added: string[]; skipped: string[]; deferred: string[] };
   /**
@@ -339,8 +454,9 @@ export interface ReconcileReport {
    * kept, overlay items appended, deduped by a stable per-kind key. `added` =
    * the dedup keys of overlay items appended to the workspace's sidebar.
    *
-   * `primarySurfaceChanged` follows the replacement contract: absent preserves
-   * the live value, null clears to workspace home, and a descriptor replaces it.
+   * `primarySurfaceChanged` is always false: `settings.layout.primarySurface`
+   * is no longer written by a reconcile (a space's Home is its attached
+   * surface). The field stays so readers of the report keep compiling.
    */
   layout: { sidebarItemsAdded: string[]; primarySurfaceChanged: boolean };
   /**
@@ -350,7 +466,8 @@ export interface ReconcileReport {
    *               hash, or a legacy int) differed from the definition's hash →
    *               `flowDefinition`+`description` overwritten, hash re-stamped,
    *               `automations.version` bumped.
-   *   `skipped` = stored hash equals the definition hash → no-op.
+   *   `skipped` = stored hash equals the definition hash → no-op; and, at a
+   *               pod start, a row that is missing or that a person changed.
    * Values are automation names.
    */
   automations: {
@@ -396,6 +513,37 @@ export interface ViewRefCandidate {
 export type ViewRefResolution =
   | { viewId: string }
   | { skip: "unknown" | "ambiguous"; candidateIds: string[] };
+
+/**
+ * A home cell tile's identity in either spelling (legacy `widgetType` +
+ * `config`, the one Block's `cellKey` + `props`): the same tile matches. Read
+ * by the home merge below and by the extension switch, which takes out what
+ * this merge put in.
+ */
+export function homeTileKey(b: Record<string, unknown>): string {
+  const block = readLegacyBlock(b);
+  return block?.kind === "cell"
+    ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+}
+
+/** A sidebar item's identity: what the additive sidebar union dedupes on. */
+export function sidebarItemKey(
+  item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
+): string {
+  if (item.profileSlug) return `profile:${item.profileSlug}`;
+  if (item.viewId) return `view:${item.viewId}`;
+  if (item.viewName) return `viewName:${item.viewName}`;
+  // A template document by its SLUG first, its identity in the space:
+  // keyed by id, the item stored when the document was live no longer
+  // matched once the person deleted it, and every update appended it again.
+  if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
+  if (item.documentId) return `document:${item.documentId}`;
+  if (item.appId) return `app:${item.appId}`;
+  if (item.url) return `url:${item.url}`;
+  if (item.cellKey) return `cell:${item.cellKey}`;
+  return `raw:${JSON.stringify(item)}`;
+}
 
 /**
  * Resolve a definition's `{ viewSlug?, viewName }` reference to exactly ONE live
@@ -477,6 +625,28 @@ export function resolveDefinitionViewRef(
   return { skip: "unknown", candidateIds: [] };
 }
 
+/**
+ * The space's capability list after a reconcile (section 1), and the live
+ * capabilities it drops. `null` = the definition declares none: the live list
+ * is left as it is. Replaced by the template's list, except on an additive
+ * pass (`merge`: a compose overlay, an adopt), which unions it. Pure: the
+ * reconcile writes `next`, and an update's preview reads `removed` from the
+ * same rule (`services/package-updates/space-update-preview.ts`, @synap/api).
+ */
+export function nextWorkspaceCapabilities(
+  live: readonly string[] | null | undefined,
+  declared: readonly string[] | null | undefined,
+  merge: boolean
+): { next: string[]; removed: string[] } | null {
+  if (!declared) return null;
+  const current = live ?? [];
+  const next = merge
+    ? Array.from(new Set([...current, ...declared]))
+    : [...declared];
+  const kept = new Set(next);
+  return { next, removed: current.filter((c) => !kept.has(c)) };
+}
+
 export async function reconcileWorkspaceFromDefinition(
   opts: ReconcileOptions
 ): Promise<ReconcileReport> {
@@ -531,23 +701,21 @@ export async function reconcileWorkspaceFromDefinition(
     relationDefs: { created: [], skipped: [] },
   };
 
-  // ── 1. Settings merge (capabilities / subtype / visibility) ────────────────
+  // ── 1. Settings merge (capabilities / subtype) ─────────────────────────────
+  // `workspaceVisibility` is not here on purpose: a template chooses it for the
+  // space it CREATES (`createWorkspaceFromDefinition`). From then on it is the
+  // people's setting, and no pass over an existing space writes it, not even
+  // when none is stored (absent reads as "members").
   const settingsPatch: Partial<WorkspaceSettings> = {};
   if (definition.workspaceSubtype)
     settingsPatch.workspaceSubtype = definition.workspaceSubtype;
-  if (definition.workspaceVisibility)
-    settingsPatch.workspaceVisibility = definition.workspaceVisibility;
-  if (definition.workspaceCapabilities) {
-    if (opts.mergeCapabilities) {
-      const liveCapabilities =
-        (ws.settings as WorkspaceSettings | null)?.workspaceCapabilities ?? [];
-      settingsPatch.workspaceCapabilities = Array.from(
-        new Set([...liveCapabilities, ...definition.workspaceCapabilities])
-      );
-    } else {
-      settingsPatch.workspaceCapabilities = definition.workspaceCapabilities;
-    }
-  }
+  const nextCapabilities = nextWorkspaceCapabilities(
+    (ws.settings as WorkspaceSettings | null)?.workspaceCapabilities,
+    definition.workspaceCapabilities,
+    !!opts.mergeCapabilities
+  );
+  if (nextCapabilities)
+    settingsPatch.workspaceCapabilities = nextCapabilities.next;
   // What the space produces (`settings.intent`). Converges to the template on
   // every pass the definition CARRIES one — written, never gated on a marker.
   //
@@ -654,7 +822,13 @@ export async function reconcileWorkspaceFromDefinition(
   }
 
   // ── 2. Profiles + property-defs (mirrors the create-path additive pass) ─────
+  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
+  // Not `marketSource`: the updates list would read each view as a package.
+  const installer = opts.installedByPackage ?? opts.packageSlug;
   const profileMap: Record<string, string> = {};
+  const foreignProfileSlugs = new Set<string>();
+  const leftOutSlugs = new Set<string>();
+  const createdInPass = opts.createdInPass ?? new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -673,6 +847,7 @@ export async function reconcileWorkspaceFromDefinition(
         inputType: pd.uiHints?.inputType,
         placeholder: pd.uiHints?.placeholder,
         enumValues: pd.constraints?.enum,
+        role: pd.role,
         constraints: pd.constraints,
       }));
 
@@ -708,7 +883,18 @@ export async function reconcileWorkspaceFromDefinition(
       workspaceId,
       actorUserId: userId,
       dryRun,
+      existing: opts.shareExisting ? "share" : "leave",
+      createdInPass,
     });
+    if (resolution.leftOut) {
+      leftOutSlugs.add(profile.slug);
+      (report.profiles.leftOut ??= []).push({
+        slug: profile.slug,
+        name: profile.displayName ?? profile.slug,
+        reason: resolution.leftOut,
+      });
+      continue;
+    }
     if (resolution.conflict) {
       report.profiles.conflicts.push(resolution.conflict);
       // Never overlay onto (or mutate) a different-kind profile — skip entirely.
@@ -724,6 +910,9 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
       if (resolution.promoted) report.profiles.promoted.push(profile.slug);
+      // A profile another space (or the pod) owns: its base defs are shared.
+      if (resolution.profile && resolution.profile.workspaceId !== workspaceId)
+        foreignProfileSlugs.add(profile.slug);
     }
     if (!resolved) {
       // Create the profile. A DEFERRED promotion lands here too — a same-slug
@@ -733,7 +922,7 @@ export async function reconcileWorkspaceFromDefinition(
       if (resolution.promotionDeferred)
         report.profiles.deferred.push(profile.slug);
       if (!dryRun) {
-        resolved = await profileRepo.create({
+        const created: Parameters<ProfileRepository["create"]>[0] = {
           slug: profile.slug,
           // Installed by a workspace definition; the workspace is the owner
           // whose removal should retire it.
@@ -745,6 +934,7 @@ export async function reconcileWorkspaceFromDefinition(
             icon: resolvedIcon,
             color: resolvedColor,
             description: resolvedDescription,
+            ...kindNameStamps(profile.displayName, installer),
           },
           // NOT the raw declared `scope` — the resolver downgrades it to
           // `workspace` on a deferred promotion, where a `shared` create would
@@ -772,11 +962,18 @@ export async function reconcileWorkspaceFromDefinition(
           // above) — a category change on an existing profile is a definition
           // edit that reconcile does not retro-apply.
           roleCategory: profile.roleCategory,
+        };
+        // Created and shared with its space in ONE transaction: a kind stored
+        // without its share would read as "exists, not used here" to the next
+        // pass, and be left out of the very space that made it.
+        resolved = await dbConn.transaction(async (tx) => {
+          const repo = new ProfileRepository(tx as unknown as typeof dbConn);
+          const row = await repo.create(created);
+          if (resolution.createScope === "shared")
+            await repo.grantAccess(row.id, workspaceId, userId);
+          return row;
         });
-        if (resolution.createScope === "shared")
-          await profileRepo
-            .grantAccess(resolved.id, workspaceId)
-            .catch(() => {});
+        createdInPass.add(resolved.id);
       } else {
         // dry-run: we can't resolve an id; still report property diffs below as
         // "added" since the profile (and therefore all its props) would be new.
@@ -833,8 +1030,42 @@ export async function reconcileWorkspaceFromDefinition(
       }
       return linkedGlobalSlugs.has(slug);
     };
+    // The LIFECYCLE property of a reused profile. A kind holds ONE lifecycle
+    // designation pod-wide (`profile_properties` has no workspace; the
+    // partial unique index allows one `is_lifecycle` link per profile), and a
+    // template's lifecycle on a reused kind stays scoped to the space that
+    // makes it: its def is that space's OVERLAY, never a pod-wide base def.
+    // Per-space lifecycles are the deferred overlay-append lens (C9).
+    // Order: (a) the def of that slug ALREADY declared the lifecycle, from
+    // whichever space (so a second space reusing `campaign` never links a
+    // second overlay of it, which `declareLifecycle` used to refuse, leaving
+    // the kind with no lifecycle); (b) this space's own overlay; (c) the one
+    // base def; (d) else this space's overlay is created, as before.
+    const reusedLifecycleSlug =
+      lifecycleFolded && profileIsReused && profile.lifecycle
+        ? profile.lifecycle.property
+        : null;
+    const declaredLifecycleDef = async (
+      slug: string
+    ): Promise<PropertyDef | null> => {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      const declared = links.filter((l) => l.isLifecycle);
+      if (declared.length === 0) return null;
+      const defs = await propDefRepo.getManyByIds(
+        declared.map((l) => l.propertyDefId)
+      );
+      return (
+        [...defs.values()]
+          .map((d) => ownDef(d))
+          .find((d) => d !== null && d.slug === slug) ?? null
+      );
+    };
     for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
       const prop = resolvedProperties![i];
+      const declaredDef =
+        prop.slug === reusedLifecycleSlug
+          ? await declaredLifecycleDef(prop.slug)
+          : null;
       // Is this slug already present in THIS workspace's lens (base or overlay)?
       const liveBase = ownDef(
         await propDefRepo.getBySlug(prop.slug, resolved.id, null)
@@ -844,7 +1075,16 @@ export async function reconcileWorkspaceFromDefinition(
             await propDefRepo.getBySlug(prop.slug, resolved.id, workspaceId)
           )
         : null;
-      const live = liveOverlay ?? liveBase;
+      const live = declaredDef ?? liveOverlay ?? liveBase;
+      // The kind's one lifecycle is declared on ANOTHER space's overlay: that
+      // space owns its options. This space reuses it as is and never merges
+      // its own template options in (two spaces would flip them on every sync).
+      if (
+        declaredDef &&
+        declaredDef.workspaceId &&
+        declaredDef.workspaceId !== workspaceId
+      )
+        continue;
       if (!live && (await linksGlobal(prop.slug))) {
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.
@@ -996,11 +1236,20 @@ export async function reconcileWorkspaceFromDefinition(
     // (and a system kind like `deal` on a first one), so it is declared too —
     // but never replaces a lifecycle it already has (`keepExisting`: a reused
     // one keeps its own; appending to it is the overlay path, deferred C9).
+    if (lifecycleFolded && profile.lifecycle && dryRun) {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      if (!links.some((l) => l.isLifecycle))
+        report.properties.lifecycles!.declared.push({
+          profile: profile.slug,
+          property: profile.lifecycle.property,
+        });
+    }
     if (lifecycleFolded && profile.lifecycle && !dryRun) {
       const declared = await declareLifecycle(dbConn, {
         profileId: resolved.id,
         propertySlug: profile.lifecycle.property,
         keepExisting: profileIsReused,
+        workspaceId,
       });
       if (declared.status === "refused") {
         report.properties.lifecycles!.refused.push({
@@ -1012,7 +1261,60 @@ export async function reconcileWorkspaceFromDefinition(
           profile: profile.slug,
           property: profile.lifecycle.property,
         });
+      } else if (declared.status === "kept") {
+        // The reused profile already declares ANOTHER lifecycle, which wins:
+        // reported (the template's declaration is not what the pod runs),
+        // never silent.
+        (report.properties.lifecycles!.kept ??= []).push({
+          profile: profile.slug,
+          property: profile.lifecycle.property,
+          existing: declared.existing,
+        });
       }
+      // The status new things start in, through the lifecycle door (the link
+      // default every birth door reads). Fill-only: an initial a person set
+      // since, or another door, is kept.
+      const initialStatus = profile.lifecycle.initialStatus;
+      if (
+        initialStatus &&
+        (declared.status === "declared" || declared.status === "unchanged")
+      ) {
+        const initial = await setLifecycleInitialStatus(dbConn, {
+          propertyDefId: declared.propertyDefId,
+          initialStatus,
+          onlyWhenUnset: true,
+        });
+        if (initial.status === "refused") {
+          report.properties.lifecycles!.refused.push({
+            profile: profile.slug,
+            reason: `initialStatus: ${initial.reason}`,
+          });
+        } else if (initial.status === "changed") {
+          (report.properties.lifecycles!.initial ??= []).push({
+            profile: profile.slug,
+            status: initialStatus,
+          });
+        }
+      }
+    }
+
+    // The fields' ROLES (founder decision D1), after the lifecycle so a
+    // `status` field is already it. Fill-only on a reused profile: a role a
+    // person gave another field is kept and said. Reported, never fatal, and
+    // never a reason to withhold the template stamp (a refusal is an
+    // authoring error the next template version fixes).
+    if (!dryRun && (resolvedProperties ?? []).some((p) => p.role)) {
+      await applyTemplatePropertyRoles(
+        dbConn,
+        {
+          profileId: resolved.id,
+          profileSlug: profile.slug,
+          properties: resolvedProperties ?? [],
+          lifecycleProperty: profile.lifecycle?.property ?? null,
+          keepExisting: profileIsReused,
+        },
+        (report.properties.roles ??= emptyTemplatePropertyRolesReport())
+      );
     }
   }
 
@@ -1038,15 +1340,49 @@ export async function reconcileWorkspaceFromDefinition(
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
-  for (const view of normalizedViews) {
+  const installedBy = installer ? { installedByPackage: installer } : {};
+  const viewNameStamp = (metadata: unknown): string | null => {
+    const s = (metadata as Record<string, unknown> | null)?.[
+      VIEW_NAME_STAMP_KEY
+    ];
+    return typeof s === "string" ? s : null;
+  };
+  const spaceViews =
+    normalizedViews.length > 0
+      ? await dbConn.query.views.findMany({
+          where: eq(views.workspaceId, workspaceId),
+          columns: { id: true, name: true, metadata: true },
+          orderBy: (v, { asc }) => [asc(v.createdAt), asc(v.id)],
+        })
+      : [];
+  const formerViewNames = sureFormerNames(
+    normalizedViews.map((v) => ({
+      name: v.name,
+      formerNames: readFormerNames(v.formerNames),
+    }))
+  );
+  for (const [index, view] of normalizedViews.entries()) {
+    // A view on a kind left out has no kind to show here: creating it is
+    // refused (`ViewRepository.create`), and would stop the whole pass.
+    const viewKinds =
+      view.scopeProfileSlugs ??
+      (view.scopeProfileSlug ? [view.scopeProfileSlug] : []);
+    if (viewKinds.some((slug) => leftOutSlugs.has(slug))) {
+      report.views.deferred.push(view.name);
+      continue;
+    }
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
       report.views.deferred.push(view.name);
       continue;
     }
-    const existing = await dbConn.query.views.findFirst({
-      where: and(eq(views.workspaceId, workspaceId), eq(views.name, view.name)),
-    });
+    // By its stamp, its name, then a former name: a view the template
+    // renamed, or the person did, is never made a second time.
+    const existing = pickTemplateItemRow(
+      spaceViews,
+      { name: view.name, formerNames: formerViewNames[index]! },
+      (v) => ({ name: v.name, stamp: viewNameStamp(v.metadata) })
+    );
     if (existing) {
       report.views.skipped.push(view.name);
       continue;
@@ -1084,6 +1420,9 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
+          metadata: installer
+            ? { ...installedBy, [VIEW_NAME_STAMP_KEY]: view.name }
+            : {},
           workspaceId,
           userId,
         },
@@ -1292,8 +1631,6 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
-      const blockSig = (b: Record<string, unknown>): string =>
-        `${b.widgetType}:${JSON.stringify(b.config ?? {})}`;
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
         return (pos?.y ?? 0) + (pos?.h ?? 0);
@@ -1349,10 +1686,12 @@ export async function reconcileWorkspaceFromDefinition(
             .map((b) => b.viewId as string)
         );
         const baseWidgetSigs = new Set(
-          baseBlocks.filter((b) => b.kind === "widget").map(blockSig)
+          baseBlocks
+            .filter((b) => readLegacyBlock(b)?.kind === "cell")
+            .map(homeTileKey)
         );
         const dedupedWidgets = overlayWidgetBlocks.filter(
-          (b) => !baseWidgetSigs.has(blockSig(b))
+          (b) => !baseWidgetSigs.has(homeTileKey(b))
         );
         const dedupedViews = overlayViewBlocks.filter(
           (b) => !baseViewIds.has(b.viewId as string)
@@ -1386,101 +1725,24 @@ export async function reconcileWorkspaceFromDefinition(
     }
   }
 
-  // ── 6. Layout — primary replacement + additive sidebar union ───────────────
-  // `primarySurface` has intentional three-state semantics:
-  //   absent     → preserve the live value
-  //   null       → explicitly return to workspace home
-  //   descriptor → replace the live value
+  // ── 6. Layout — additive sidebar union ─────────────────────────────────────
+  // `primarySurface` is NOT written here any more (lane H3 follow-up, founder
+  // 9 Dec 2026): a space's Home is its attached surface (`setScopeHome`), and
+  // a template that DECLARES a start page is read from the package by the
+  // picker (`services/workspace-declared-home.ts`), never copied into
+  // `settings.layout`. `report.layout.primarySurfaceChanged` stays in the
+  // report shape (readers), always false.
   //
   // Sidebar items remain additive: base first, overlay appended and deduped by
-  // a stable per-kind key. Both changes are persisted in ONE merge so a sidebar
-  // reconcile cannot accidentally restore the pre-reconcile primary surface.
+  // a stable per-kind key.
   {
     const authoredLayout = definition.layoutConfig as
       WorkspaceLayoutDefinition | undefined;
     const overlaySidebar = authoredLayout?.sidebarItems ?? [];
     const liveSettings = (ws.settings as WorkspaceSettings | null) ?? {};
     const liveLayout = liveSettings.layout ?? {};
-    const authoredPrimary = authoredLayout?.primarySurface;
-    const primaryNeedsViewResolution =
-      authoredPrimary?.kind === "view" && !("viewId" in authoredPrimary);
-    let primaryCandidates: Array<{
-      id: string;
-      name: string;
-      slug?: string;
-    }> = [];
-    if (authoredPrimary && primaryNeedsViewResolution) {
-      const wsViews = await dbConn.query.views.findMany({
-        where: eq(views.workspaceId, workspaceId),
-      });
-      primaryCandidates = wsViews.map((view) => {
-        const config = (view.config as Record<string, unknown> | null) ?? {};
-        return {
-          id: view.id,
-          name: view.name,
-          ...(typeof config.slug === "string" ? { slug: config.slug } : {}),
-        };
-      });
-
-      // A dry run does not insert the newly reported views/home. Represent
-      // those would-be rows with deterministic preview IDs so resolution still
-      // validates the authored reference without writing.
-      if (dryRun) {
-        for (const view of normalizedViews) {
-          if (
-            report.views.added.includes(view.name) &&
-            !primaryCandidates.some(
-              (candidate) =>
-                candidate.name === view.name && candidate.slug === view.slug
-            )
-          ) {
-            primaryCandidates.push({
-              id: `dry-run:view:${view.slug ?? view.name}`,
-              name: view.name,
-              ...(view.slug ? { slug: view.slug } : {}),
-            });
-          }
-        }
-        if (
-          report.home.created &&
-          !primaryCandidates.some(
-            (candidate) =>
-              candidate.name === (definition.bentoViewName ?? "Home")
-          )
-        ) {
-          primaryCandidates.push({
-            id: `dry-run:view:${definition.bentoViewName ?? "Home"}`,
-            name: definition.bentoViewName ?? "Home",
-          });
-        }
-      }
-    }
-    const incomingLayout: WorkspaceLayoutConfig | undefined = (() => {
-      if (!authoredLayout) return undefined;
-      const { primarySurface: _primarySurface, ...layoutWithoutPrimary } =
-        authoredLayout;
-      return {
-        ...layoutWithoutPrimary,
-        ...(Object.prototype.hasOwnProperty.call(
-          authoredLayout,
-          "primarySurface"
-        )
-          ? {
-              primarySurface: resolveWorkspacePrimarySurface(
-                authoredPrimary ?? null,
-                primaryCandidates
-              ),
-            }
-          : {}),
-      };
-    })();
-    const primarySurfaceMerge = mergeWorkspacePrimarySurface(
-      liveLayout,
-      incomingLayout
-    );
-    let nextLayout = primarySurfaceMerge.layout;
-    let shouldPersistLayout = primarySurfaceMerge.changed;
-    report.layout.primarySurfaceChanged = primarySurfaceMerge.changed;
+    let nextLayout: WorkspaceLayoutConfig = liveLayout;
+    let shouldPersistLayout = false;
 
     if (overlaySidebar.length > 0) {
       const baseItems = liveLayout.sidebarItems ?? [];
@@ -1491,23 +1753,11 @@ export async function reconcileWorkspaceFromDefinition(
       type SidebarItem = NonNullable<
         WorkspaceLayoutConfig["sidebarItems"]
       >[number];
-      const keyOf = (item: SidebarItem): string => {
-        if (item.profileSlug) return `profile:${item.profileSlug}`;
-        if (item.viewId) return `view:${item.viewId}`;
-        if (item.viewName) return `viewName:${item.viewName}`;
-        // A template document by its SLUG first, its identity in the space:
-        // keyed by id, the item stored when the document was live no longer
-        // matched once the person deleted it, and every update appended it again.
-        if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
-        if (item.documentId) return `document:${item.documentId}`;
-        if (item.appId) return `app:${item.appId}`;
-        if (item.url) return `url:${item.url}`;
-        if (item.cellKey) return `cell:${item.cellKey}`;
-        return `raw:${JSON.stringify(item)}`;
-      };
-      const baseKeys = new Set(baseItems.map(keyOf));
+      const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
+        if (raw.kind === "profile" && leftOutSlugs.has(raw.profileSlug ?? ""))
+          continue;
         // Resolve viewName → viewId (create-path parity) before keying/appending.
         // Same resolver as the bento pass: a name shared by several views picks
         // the declared/non-bento one, or stays unresolved rather than guessing.
@@ -1545,7 +1795,7 @@ export async function reconcileWorkspaceFromDefinition(
           )
         )
           continue;
-        const k = keyOf(item);
+        const k = sidebarItemKey(item);
         if (baseKeys.has(k)) continue;
         baseKeys.add(k);
         appended.push(item);
@@ -1578,7 +1828,9 @@ export async function reconcileWorkspaceFromDefinition(
   // hardcoded flow anymore. The int→hash comparison self-heals the old seed-int
   // freeze structurally: a stored `metadata.seedVersion: 5` (number) is `!==`
   // any hex hash string, so the first reconcile detects drift and overwrites.
-  for (const auto of definition.flowAutomations ?? []) {
+  for (const auto of opts.seedAutomations
+    ? (definition.flowAutomations ?? [])
+    : []) {
     const flowDefinition = (auto.flowDefinition ?? {
       nodes: [],
       edges: [],
@@ -1615,18 +1867,10 @@ export async function reconcileWorkspaceFromDefinition(
       continue;
     }
 
-    // Stable content key of the definition's flow + description. The definition
-    // entry is constructed deterministically (same object shape every apply), so
-    // `JSON.stringify` is a stable hash input — the same drift model the skill /
-    // package substrate uses (`contentHash(body)`, ensure-system-skills.ts:43).
-    const defHash = createHash("sha256")
-      .update(
-        JSON.stringify({
-          flowDefinition,
-          description: auto.description ?? null,
-        })
-      )
-      .digest("hex");
+    // Content key of the flow + description, key order left out: jsonb does
+    // not keep it, and a pod start hashes the STORED row to tell whether a
+    // person changed it.
+    const defHash = automationSeedHash(flowDefinition, auto.description);
 
     // Match the 0230 unique index's CASE-FOLDING (`lower(name)`): an exact-case
     // lookup would miss a case-variant ("Generate Report" vs "generate report")
@@ -1637,8 +1881,24 @@ export async function reconcileWorkspaceFromDefinition(
         eq(automations.workspaceId, workspaceId),
         drizzleSql`lower(${automations.name}) = lower(${auto.name})`
       ),
-      columns: { id: true, metadata: true, version: true },
+      columns: {
+        id: true,
+        metadata: true,
+        version: true,
+        flowDefinition: true,
+        description: true,
+        status: true,
+        triggerType: true,
+        triggerConfig: true,
+      },
     });
+
+    // A pod start creates nothing: a row that is not there is new (nobody
+    // accepted it), renamed or deleted, and none of the three is Synap's call.
+    if (!existing && opts.seedAutomations === "untouched") {
+      report.automations.skipped.push(auto.name);
+      continue;
+    }
 
     if (!existing) {
       if (!dryRun) {
@@ -1652,30 +1912,39 @@ export async function reconcileWorkspaceFromDefinition(
           triggerType: auto.triggerType,
           triggerConfig: auto.triggerConfig ?? {},
         });
-        try {
-          await dbConn.insert(automations).values({
+        const inserted = await insertAutomation(dbConn, {
+          values: {
             workspaceId,
-            createdBy: userId,
             name: auto.name,
             description: auto.description,
             triggerType: auto.triggerType,
             triggerConfig,
             flowDefinition,
-            // `active` so the trigger door will actually run it (matches
-            // ensureReportAutomation); a manual automation with no schedule costs
-            // nothing until a human runs it. Honor a declared status if present.
-            status: auto.status ?? "active",
-            metadata: { seedVersion: defHash },
-          });
-        } catch (e) {
-          // Case-insensitive 0230 index — a case-variant already exists (a lost
-          // race, or an active pre-0230 dup). Reconcile's job is "ensure it
-          // exists", so treat as present rather than aborting the reconcile.
-          if (isUniqueViolation(e)) {
-            report.automations.skipped.push(auto.name);
-            continue;
-          }
-          throw e;
+            metadata: {
+              createdVia: "template",
+              seedVersion: defHash,
+              ...installedBy,
+            },
+          },
+          requested: auto.status,
+          // A template is installed by a person's approval (or the pod's own
+          // boot convergence): its automations start as it declares, active
+          // when it declares nothing.
+          personApproved: true,
+          owner: await ownerAndActor(dbConn, userId),
+        });
+        // A case-variant already exists (0230's index, a lost race): present.
+        if (inserted && !inserted.created) {
+          report.automations.skipped.push(auto.name);
+          continue;
+        }
+        if (inserted) {
+          await syncPlaybookRunStarters(
+            dbConn,
+            inserted.id,
+            flowDefinition,
+            "new"
+          );
         }
       }
       report.automations.created.push(auto.name);
@@ -1689,10 +1958,42 @@ export async function reconcileWorkspaceFromDefinition(
       continue;
     }
 
+    if (opts.seedAutomations === "untouched") {
+      const liveHash = automationSeedHash(
+        existing.flowDefinition,
+        existing.description
+      );
+      const asSeeded =
+        existing.status === (auto.status ?? "active") &&
+        existing.triggerType === auto.triggerType &&
+        stableStringify(existing.triggerConfig ?? {}) ===
+          stableStringify(auto.triggerConfig ?? {});
+      if (!asSeeded || storedSeed !== liveHash) {
+        // Changed by a person, or a stamp that proves nothing: left alone. A
+        // row that already holds the definition only gets the current stamp
+        // (rows stamped before the hash ignored key order), so that a later
+        // definition can still reach it.
+        if (asSeeded && liveHash === defHash && !dryRun) {
+          await dbConn
+            .update(automations)
+            .set({
+              metadata: {
+                ...((existing.metadata as Record<string, unknown> | null) ??
+                  {}),
+                seedVersion: defHash,
+              },
+            })
+            .where(eq(automations.id, existing.id));
+        }
+        report.automations.skipped.push(auto.name);
+        continue;
+      }
+    }
+
     // Drift (or a legacy int `seedVersion`) → overwrite flow + description,
     // MERGE-stamp the new hash (NEVER clobber the rest of the metadata bag —
     // `tags`/`createdVia`/`averageExecutionTime` live there; see
-    // ensure-report-automation.ts:1738), and bump the monotonic `version` so a
+    // the retired ensure-report-automation), and bump the monotonic `version` so a
     // run's `definitionSnapshot` reports the right number.
     report.automations.updated.push(auto.name);
     if (!dryRun) {
@@ -1709,6 +2010,13 @@ export async function reconcileWorkspaceFromDefinition(
           updatedAt: new Date(),
         })
         .where(eq(automations.id, existing.id));
+      // The `starter` rows follow the overwritten flow (the one writer).
+      await syncPlaybookRunStarters(
+        dbConn,
+        existing.id,
+        flowDefinition,
+        existing.flowDefinition
+      );
     }
   }
 
@@ -1782,6 +2090,52 @@ export async function reconcileWorkspaceFromDefinition(
     }
   }
 
+  // ── 10. Property relations — after every relation-def step above ────────────
+  // A property's declared `relation` becomes its `relation_def_id`, so the
+  // property sync links each new value. A slug nothing resolves is refused
+  // (reported, never set). Idempotent. See `resolve-property-relation-defs.ts`.
+  report.properties.relations = await resolvePropertyRelationDefs({
+    definition,
+    workspaceId,
+    profileMap,
+    foreignProfileSlugs,
+    propDefRepo,
+    relDefRepo,
+    dryRun,
+  });
+  if (report.properties.relations.set.length > 0) {
+    logger.info(
+      {
+        workspaceId,
+        set: report.properties.relations.set.length,
+        replaced: report.properties.relations.set.filter((e) => e.replaced)
+          .length,
+      },
+      "property relations set"
+    );
+  }
+  if (report.properties.relations.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: report.properties.relations.refused },
+      "property relations refused — those properties link nothing"
+    );
+  }
+  const names = await readTemplateNames(dbConn, {
+    workspaceId,
+    packageSlug: installer,
+    template: definition,
+  });
+  report.names = names.changes;
+  if (opts.stampNames && !dryRun) await stampTemplateNames(dbConn, names);
+
+  const lifecycles = report.properties.lifecycles;
+  if (lifecycles && lifecycles.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: lifecycles.refused },
+      "lifecycles refused — those kinds do not run the template's lifecycle"
+    );
+  }
+
   logger.info(
     {
       workspaceId,
@@ -1797,6 +2151,9 @@ export async function reconcileWorkspaceFromDefinition(
       profileScopeConflicts: report.profiles.scopeConflicts.length,
       propsAdded: report.properties.added.length,
       propConflicts: report.properties.conflicts.length,
+      lifecyclesDeclared: lifecycles?.declared.length ?? 0,
+      lifecyclesRefused: lifecycles?.refused.length ?? 0,
+      lifecyclesKept: lifecycles?.kept?.length ?? 0,
       viewsAdded: report.views.added.length,
       documentsAdded: report.documents.added.length,
       entityLinksAdded: report.entityLinks.added.length,

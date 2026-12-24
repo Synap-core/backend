@@ -22,12 +22,16 @@
  *     and its plan is the confirm's impact preview; `replace`
  *     (revert-then-rerun) stays in the app.
  *   • Revert — undo what this session applied. Secondary: in the danger zone.
- * The Intake Room (`?view=room`) is the app's; links to it keep bouncing.
+ * A door asking for the session's room (`?view=room`, `objectDoorExit`)
+ * opens its room beside the session on arrival (`RoomSection`'s
+ * `openOnArrival`, `useOpenBesideOnArrival`).
  *
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
  * down: who started it, the session it is part of, and where it lives
- * (chips, each a door); what it waits
+ * (chips, each a door); who runs it now — the agent, its computer, since
+ * when, or nobody and what to do about it (`session-run.tsx`, from the
+ * packet's `holder`); what it waits
  * on the owner for — the agents' questions and blockers, answered in place,
  * and the changes it proposed, each a door to its review
  * (`session-needs-you.tsx`), led by where its run stands — the stages, the
@@ -36,12 +40,19 @@
  * (`focusSessions.document`), its outputs (`focusSessions.outputs`, 5 then
  * "Show all") and the sessions it spawned (the packet's `children`, the rest
  * through `focusSessions.browse` by `parentSessionId`); its
- * room (the session channel, from the continuation packet's `room`), read in
- * a side panel (`RoomPanel`) or on `/open/channel/:id`. The rail: its
+ * room (the session channel, from the continuation packet's `room`), read
+ * beside the page (the beside panel, `?beside=channel:<id>`) or on
+ * `/open/channel/:id`. The rail: its
  * criteria, an escalated one graded right there (and so not again in Needs
  * you), what it owes (declared deliverables), then the facts.
  * Every section with nothing in it is OMITTED; a section whose read failed
  * says so. All doors read through the same session floor as `get`.
+ *
+ * The changes waiting ON the session (wave 7 slice 4; not the ones it
+ * proposed, which Needs you lists): "1 proposed change" under the header
+ * opens the oldest IN PLACE of the main column, the session with its step,
+ * outputs and criteria marked, decided there through the request's own body
+ * and bar (`proposed-changes.tsx`); once decided, the session is read again.
  */
 
 import { useState, type ReactNode } from "react";
@@ -77,9 +88,14 @@ import {
   resolveProvenanceLabel,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import {
+  OPEN_SESSION_STATUSES,
+  resolveSessionTitle,
+} from "@synap-core/types/focus-sessions";
+import { isImportRunSession } from "@synap-core/types/imports";
 import { trpc } from "../../../../lib/trpc";
-import { openIn } from "../../../../lib/open-in";
+import { openIn, publisherExit } from "../../../../lib/open-in";
+import { ExitLink } from "../../../../lib/exit-link";
 import {
   formatRelative,
   formatTimestamp,
@@ -97,12 +113,18 @@ import {
 import { kindIcon } from "../kind-icon";
 import { AgentMark, Pill } from "../provenance-chips";
 import {
+  ProposedChangesChip,
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../proposed/proposed-changes";
+import {
   criteriaVerdictMark,
   criterionRows,
   deliverableRows,
   draftSummary,
+  madeSection,
+  outputLanes,
   holdsRun,
-  lineageRow,
   sessionChildren,
   sessionParent,
   railGradedKeys,
@@ -120,19 +142,53 @@ import {
   type SessionParent,
   type SessionRoom,
   type SessionStarter,
+  primaryMoveFilled,
 } from "../session-status";
 import { objectViewsT } from "./copy";
+import { BranchLevel } from "./session-branches";
+import { branchInput } from "../session-branches";
+import {
+  RUN_LINE_REFETCH_MS,
+  SessionRunSection,
+  runLineRefetchMs,
+} from "./session-run";
+import { sessionRunView } from "../agent-runs";
 import { useSessionMoves } from "../use-session-moves";
 import {
   CriterionGrade,
   NeedsYouSection,
   ProposedChangesSection,
+  useSessionAsksWait,
 } from "./session-needs-you";
-import { RoomPanel } from "./room-panel";
+import {
+  BesideFirstLink,
+  ObjectPageLink,
+  useOpenBesideFirst,
+  useOpenBesideOnArrival,
+} from "../../beside/beside-door";
+import { HandBackCard, useSessionHandBack } from "./hand-back-card";
+import { SessionGoal } from "./session-goal";
+import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
+import { PlanStepsSection } from "./plan-steps-section";
+import {
+  ImportRunSection,
+  useImportRunRead,
+} from "../import-run/import-run-section";
+import { ImportRunLine } from "../import-run/import-run-line";
+import { ImportRunMadeSection } from "../import-run/import-run-made";
+import { importRunT } from "../import-run/copy";
+import {
+  importRunRefetchMs,
+  importRunStage,
+  reviewLeads,
+  runMadeOf,
+  runMadeShown,
+  runProgressOf,
+} from "../import-run/import-run-model";
+import { sessionReviewHref } from "../../../proposal/[id]/proposal-session-model";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
-import { OpenInAppLink } from "../open-in-app-link";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { SectionCard } from "../../../(admin)/components/section-card";
@@ -145,14 +201,15 @@ import { objectPage, prepareContent } from "../content/markdown-model";
 const LIST_CAP = 5;
 
 /** The mark's glyph, as an icon. */
-const GLYPH_ICON: Record<SessionGlyph, LucideIcon> = {
+const GLYPH_ICON: Partial<Record<SessionGlyph, LucideIcon>> = {
   draft: CircleDashed,
+  clock: Clock,
   moving: Activity,
-  paused: Pause,
-  scheduled: Clock,
-  done: Check,
+  pause: Pause,
+  check: Check,
   stopped: Ban,
-  failed: TriangleAlert,
+  alert: TriangleAlert,
+  "dashed-circle": CircleDashed,
 };
 
 /** Each move's icon in the overflow menu. */
@@ -166,10 +223,36 @@ const MOVE_ICON: Record<SessionMoveKey, LucideIcon> = {
   cancel: Ban,
 };
 
-export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
+export function SessionBody({
+  id,
+  frame,
+  openRoom = false,
+}: {
+  id: string;
+  frame: ObjectFrame;
+  /** The page was asked for its room (`?view=room`): open it beside on arrival. */
+  openRoom?: boolean;
+}) {
   const router = useRouter();
+  const t = objectViewsT();
   const utils = trpc.useUtils();
-  const query = trpc.focusSessions.get.useQuery({ id }, { retry: false });
+  const query = trpc.focusSessions.get.useQuery(
+    { id },
+    {
+      retry: false,
+      // The run line moves on its own while a run is live or starting, or
+      // while an import run's background read moves (its progress line).
+      refetchInterval: (q) =>
+        q.state.data
+          ? runLineRefetchMs(runViewOf(q.state.data)) ||
+            importProgressRefetchMs(q.state.data.metadata)
+          : false,
+    }
+  );
+  // The branches' first level starts WITH the packet, not after it: the
+  // Sub-sessions section reads the same key (`branchInput`), so it finds the
+  // answer (and each row's agent) already there.
+  trpc.focusSessions.browse.useQuery(branchInput(id, false), { retry: false });
   const report = trpc.focusSessions.document.useQuery(
     { sessionId: id },
     { enabled: Boolean(query.data), retry: false }
@@ -206,7 +289,22 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   // Where its work stands (the same read the section below draws): a run the
   // reader may continue keeps ONE restart at rest, and its gate cards are not
   // listed again under Proposed changes.
-  const work = useWorkRead(id);
+  // An import run (an import run IS its session) is moved by the pod itself:
+  // while it still brings items in or reads them, its stage and its items are
+  // read again (`importRunRefetchMs`), and stop once the stage moves on.
+  const importRun = isImportRunSession(query.data?.metadata);
+  const work = useWorkRead(id, {
+    refetchInterval: (read) =>
+      importRun ? importRunRefetchMs(importRunStage(read, id)?.key) : false,
+  });
+  const importStage = importRun ? importRunStage(work.read, id) : null;
+  const importRefetchMs = importRunRefetchMs(importStage?.key);
+  const runRead = useImportRunRead(id, {
+    enabled: importRun,
+    refetchMs: importRefetchMs,
+  });
+  const waitingForReview =
+    runRead.data?.status === "import" ? runRead.data.items.proposed.total : 0;
 
   // Two mutations, not one with a flag: the dry run's pending state must
   // never spin the real run's confirm button (`ConfirmModal.isPending`).
@@ -223,6 +321,18 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const revert = trpc.focusSessions.revert.useMutation({
     onSuccess: invalidate,
   });
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
+  // An agent's hand-back (decision 79eb0b7b): the owner's card leads the
+  // body, and its answer is the page's one filled button. Needs you's own
+  // read (one query key), only for the owner who answers it.
+  const handBackRead = useSessionHandBack(
+    id,
+    query.data?.viewerRole === "owner"
+  );
+  // Only the owner is asked (Needs you is the owner's): the same read.
+  const asksWait = useSessionAsksWait(id, query.data?.viewerRole === "owner");
 
   useReauthOnUnauthorized(
     query.error,
@@ -249,8 +359,40 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
 
   const title = resolveSessionTitle(session) || "Untitled session";
   const owner = session.viewerRole === "owner";
+  const run = runViewOf(session);
+  const runIsTheNextMove = owner && run.kind === "not_running";
+  const handBackOpen = owner && handBackRead.handBack !== null;
   const mark = sessionStatusMark(session);
   const { primary, more } = sessionMoves(session);
+  // An import run on Review with items waiting: the header's ONE filled
+  // button is "Review N items" (founder product question B, default), the
+  // status move steps back, and the Items section draws no second door.
+  const reviewButton =
+    owner && importRun && reviewLeads(importStage?.key, waitingForReview) ? (
+      <Button
+        as={Link}
+        href={sessionReviewHref(id)}
+        size="sm"
+        radius="md"
+        color="primary"
+        variant="solid"
+      >
+        {importRunT()("items.reviewButton", { n: waitingForReview })}
+      </Button>
+    ) : null;
+  // What the run made, once a proposal of it is approved (decision
+  // 99b638b1): drawn at the top of its body, never while the header leads
+  // with Review. Its "Create this vault's home" is then the page's ONE
+  // filled button (the owner's), so the status move steps back.
+  const runMade =
+    importRun && !reviewButton && runRead.data?.status === "import"
+      ? runMadeOf(runRead.data)
+      : null;
+  const madeShown = runMadeShown(runMade) ? runMade : null;
+  const homeLeads = owner && !!madeShown?.homeInvite;
+  const open = (OPEN_SESSION_STATUSES as readonly string[]).includes(
+    session.status
+  );
   const starter = sessionStarter(session);
   const room = sessionRoom(
     session.continuation.room,
@@ -275,6 +417,11 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   // page in this frame (`/open/session/:id`).
   const parent = sessionParent(session.continuation.parent);
   const children = sessionChildren(session.continuation.children);
+  // Which lane fills which output (W7): the output names its lanes, each
+  // child row names the output it fills.
+  const lanes = outputLanes(children);
+  const made = madeSection(outputs);
+  const madePage = made.state === "ok" ? firstMadePage(made.items) : null;
   const sessionHref = (sid: string) =>
     frame.pathFor?.("session", sid) ?? objectPage("session", sid);
   // Picking a move that ends work opens its confirm; the rest go straight
@@ -311,11 +458,18 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       breadcrumb: frame.breadcrumb?.(title),
       kind: "session",
       title,
+      provenance: <ProposedChangesChip changes={proposed} />,
       // Only the owner decides a draft, so only the owner is told how.
       summary:
         mark?.draft && owner
           ? draftSummary(starter, holdsRun(session.metadata))
-          : sessionSummary(session),
+          : sessionSummary({
+              ...session,
+              holder:
+                session.continuation.holder?.status === "ok"
+                  ? session.continuation.holder.holder
+                  : null,
+            }),
       status: mark
         ? {
             kind: mark.kind,
@@ -323,30 +477,47 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             icon: mark.glyph ? GLYPH_ICON[mark.glyph] : undefined,
           }
         : null,
-      primaryAction: primary ? (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          variant="solid"
-          isLoading={moves.pending === primary.key}
-          isDisabled={moves.pending !== null && moves.pending !== primary.key}
-          onPress={() => pick(primary)}
-        >
-          {primary.label}
-        </Button>
-      ) : restart === "header" ? (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          variant="flat"
-          isLoading={rerunPreview.isPending}
-          onPress={previewRerun}
-        >
-          Run again
-        </Button>
-      ) : undefined,
+      primaryAction: withReview(
+        reviewButton,
+        primary ? (
+          <Button
+            size="sm"
+            radius="md"
+            color="primary"
+            // One filled button: when nobody runs it, getting it run is the
+            // next move (Who runs it), reviewing an import run's items is,
+            // or an open change's Approve is, so the status move steps back.
+            variant={
+              !homeLeads &&
+              primaryMoveFilled({
+                runIsTheNextMove,
+                changeOpen: proposed.open,
+                handBackOpen,
+                reviewIsTheNextMove: !!reviewButton,
+                askWaits: owner && asksWait,
+              })
+                ? "solid"
+                : "flat"
+            }
+            isLoading={moves.pending === primary.key}
+            isDisabled={moves.pending !== null && moves.pending !== primary.key}
+            onPress={() => pick(primary)}
+          >
+            {primary.label}
+          </Button>
+        ) : restart === "header" ? (
+          <Button
+            size="sm"
+            radius="md"
+            color="primary"
+            variant="flat"
+            isLoading={rerunPreview.isPending}
+            onPress={previewRerun}
+          >
+            Run again
+          </Button>
+        ) : undefined
+      ),
       secondaryActions: (
         <>
           {(more.length > 0 || restart === "more") && (
@@ -370,7 +541,6 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
               }
             />
           )}
-          <OpenInAppLink type="session" id={id} />
         </>
       ),
     },
@@ -409,7 +579,11 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           gradeIn={owner ? id : null}
           graded={railGraded}
         />
-        <DeliverablesSection rows={deliverables} />
+        <DeliverablesSection
+          rows={deliverables}
+          lanes={lanes}
+          hrefFor={sessionHref}
+        />
       </>
     ),
     railLabel: "Criteria, deliverables and facts",
@@ -447,7 +621,12 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : undefined,
     children: (
-      <>
+      <ProposedChangesDoor changes={proposed} chip={false}>
+        {/* What the agent handed back leads everything: what it did, what
+          to look at, the question and what the answer moves. */}
+        {owner && (
+          <HandBackCard sessionId={id} channelId={session.channelId ?? null} />
+        )}
         <Provenance
           starter={starter}
           parent={parent}
@@ -501,8 +680,42 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           </p>
         )}
 
+        {/* What an import run made leads its body: the result, and the one
+          invitation to draw its home. */}
+        {madeShown && (
+          <ImportRunMadeSection made={madeShown} canMakeHome={owner} />
+        )}
+
+        {/* An open import run with no agent on it runs on the pod: never "Hand it to an agent". */}
+        {importRun &&
+        open &&
+        (run.kind === "unhanded" || run.kind === "none") ? (
+          <ImportRunLine
+            stage={importStage}
+            progress={runProgressOf(session.metadata)}
+          />
+        ) : (
+          <SessionRunSection
+            sessionId={id}
+            work={session.work}
+            view={run}
+            owner={owner}
+            onRetry={() => void query.refetch()}
+            quiet={handBackOpen}
+          />
+        )}
+        {owner && session.playbookId && (
+          <SessionGoal sessionId={id} onChanged={() => void query.refetch()} />
+        )}
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
-        {owner && <NeedsYouSection sessionId={id} gradedInRail={railGraded} />}
+        {owner && (
+          <NeedsYouSection
+            sessionId={id}
+            gradedInRail={railGraded}
+            channelId={session.channelId ?? null}
+            nextMove={{ move: primary, pending: moves.pending, onPick: pick }}
+          />
+        )}
         <ProposedChangesSection
           sessionId={id}
           drawnAbove={gatesDrawnAbove({
@@ -510,6 +723,14 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             read: work.read,
           })}
         />
+        {/* An import run's items, only on a session that is one. */}
+        {importRun && (
+          <ImportRunSection
+            sessionId={id}
+            refetchMs={importRefetchMs}
+            reviewInHeader={!!reviewButton}
+          />
+        )}
 
         {report.isLoading ? (
           <DocumentContentSection title="Report" content={null} />
@@ -522,53 +743,44 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           <ContentBlock
             title="Report"
             prepared={prepareContent(report.data.content, "markdown")}
-            openInApp={<OpenInAppLink type="session" id={id} />}
           />
         ) : null}
 
-        {(outputs.data?.outputs.length ?? 0) > 0 && (
+        {made.state === "failed" && (
+          <SectionCard variant="flat" title={t("session.made.title")}>
+            <ResourceRowError
+              message={t("session.made.failed")}
+              onRetry={() => void outputs.refetch()}
+            />
+          </SectionCard>
+        )}
+        {made.state === "ok" && (
           <SectionCard
             variant="flat"
-            title="What it made"
-            count={outputs.data!.outputs.length}
+            title={t("session.made.title")}
+            count={made.items.length}
           >
             <CappedList
-              items={outputs.data!.outputs.map((output) => ({
+              items={made.items.map((output) => ({
                 key: output.id,
                 output,
               }))}
               noun="outputs"
-              render={({ output }) => {
-                const href = objectPage(output.kind, output.refId);
-                const noun =
-                  output.entityProfile?.displayName ??
-                  resolveObjectNoun(output.kind);
-                return (
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <span className="text-[12px] text-foreground/65">
-                      {noun}
-                    </span>
-                    {href ? (
-                      <Link
-                        href={href}
-                        className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                      >
-                        {output.title || "Untitled"}
-                      </Link>
-                    ) : (
-                      <span className="break-words text-[13px] text-foreground/85">
-                        {output.title || "Untitled"}
-                      </span>
-                    )}
-                  </span>
-                );
-              }}
+              render={({ output }) => <MadeRow output={output} />}
             />
           </SectionCard>
         )}
+        {madePage && (
+          <MadePage
+            documentId={madePage.documentId}
+            title={madePage.output.title || "Untitled"}
+          />
+        )}
+        <PlanStepsSection sessionId={id} hrefFor={sessionHref} />
         <SubSessionsSection
           sessionId={id}
           view={children}
+          deliverables={deliverables}
           hrefFor={sessionHref}
           onRetry={() => void query.refetch()}
         />
@@ -576,6 +788,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           room={room}
           name={channel.data?.channel.title?.trim() || null}
           onRetry={() => void query.refetch()}
+          openOnArrival={openRoom}
         />
         {[...moves.errors, rerunPreview.error, rerun.error, revert.error].map(
           (err, i) =>
@@ -634,7 +847,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           }
           isPending={rerun.isPending}
         />
-      </>
+      </ProposedChangesDoor>
     ),
   });
 }
@@ -800,9 +1013,7 @@ function Provenance({
       {starter && <StarterChip starter={starter} />}
       {parent.state === "ok" && (
         <Pill
-          exit={
-            parentHref ? { href: parentHref, isDesktopLink: false } : undefined
-          }
+          exit={parentHref ? { href: parentHref } : undefined}
           title={parent.row.mark?.label}
         >
           <CornerLeftUp
@@ -909,56 +1120,50 @@ const DOOR =
 
 /**
  * The session's room: its name, when the newest message landed and what it
- * said, and two doors — its messages in a side panel beside the session
- * (`RoomPanel`, founder 2026-10-28), and the room's page. OMITTED when the
- * session has no room; a room that could not be read says so, with a retry,
- * and keeps its doors.
+ * said, and its door. "Open room" opens it BESIDE the session, in the
+ * page's one beside slot (founder, 5 Dec 2026): the page stays, the room
+ * reads next to it, and the panel's own "Open as a page" leads on. Where
+ * nothing opens beside (no beside host, the person switched it off, a
+ * window under 1024 px), it opens the room's page, as before. The room's
+ * name is a link to that page. OMITTED when the session has no room; a room
+ * that could not be read says so, with a retry, and keeps its doors.
  */
-function RoomSection({
+export function RoomSection({
   room,
   name,
   onRetry,
+  openOnArrival = false,
 }: {
   room: SessionRoom;
   name: string | null;
   onRetry: () => void;
+  /** The page was asked for its room (`?view=room`): open it on arrival. */
+  openOnArrival?: boolean;
 }) {
-  const [panel, setPanel] = useState(false);
+  const openBesideFirst = useOpenBesideFirst();
+  const channelId = room.state === "none" ? null : room.channelId;
+  const href = channelId ? objectPage("channel", channelId) : null;
+  // Asked for on arrival: beside first, as the "Open room" door below.
+  useOpenBesideOnArrival(openOnArrival, "channel", channelId, href);
   if (room.state === "none") return null;
-  const href = room.channelId ? objectPage("channel", room.channelId) : null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
+  // Side panel first: beside the session, else its page.
+  const openRoom = () => {
+    if (channelId && href) openBesideFirst("channel", channelId, href);
+  };
   return (
     <SectionCard
       variant="flat"
       title="Room"
       actions={
-        room.channelId ? (
-          <span className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setPanel(true)}
-              className={DOOR}
-            >
-              Read here
-            </button>
-            {href && (
-              <Link href={href} className={DOOR}>
-                Open room
-              </Link>
-            )}
-          </span>
+        channelId ? (
+          <button type="button" onClick={openRoom} className={DOOR}>
+            Open room
+          </button>
         ) : undefined
       }
     >
-      {room.channelId && (
-        <RoomPanel
-          channelId={room.channelId}
-          name={label}
-          isOpen={panel}
-          onClose={() => setPanel(false)}
-        />
-      )}
       {room.state === "failed" ? (
         <ResourceRowError
           message="Its room couldn’t be read."
@@ -972,13 +1177,15 @@ function RoomSection({
           />
           <div className="flex min-w-0 flex-col gap-0.5">
             <p className="flex flex-wrap items-baseline gap-x-2">
-              {href ? (
-                <Link
+              {href && channelId ? (
+                <BesideFirstLink
+                  kind="channel"
+                  id={channelId}
                   href={href}
                   className="break-words rounded-sm text-[13px] font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {label}
-                </Link>
+                </BesideFirstLink>
               ) : (
                 <span className="text-[13px] font-medium text-foreground">
                   {label}
@@ -1009,40 +1216,29 @@ function RoomSection({
   );
 }
 
-/** The most children "Show all" reads in one page (`browse`'s ceiling). */
-const CHILDREN_PAGE = 100;
-
 /**
- * The sessions this one spawned, each a door to its page with its status
- * mark. The packet carries the first few and the exact total; "Show all N"
- * reads the rest through `focusSessions.browse` (`parentSessionId`, every
- * kind, lens and status: the population the total counts). OMITTED when it
- * spawned nothing; a failed read says so, with a retry.
+ * The sessions this one spawned, as a tree: each row a door to its page with
+ * its status mark and the agent that opened it, and able to disclose its own
+ * sub-sessions (`BranchLevel`, `focusSessions.browse` per level). The first
+ * level is the packet's first few and the exact total; "Show all N" reads the
+ * rest. OMITTED when it spawned nothing; a failed read says so, with a retry.
+ * "Open all branches" leads to the Sessions page rooted here.
  */
 function SubSessionsSection({
   sessionId,
   view,
+  deliverables,
   hrefFor,
   onRetry,
 }: {
   sessionId: string;
   view: SessionChildren;
+  /** This session's outputs: a lane's row names the one it fills. */
+  deliverables: DeliverableRow[];
   hrefFor: (id: string) => string | null;
   onRetry: () => void;
 }) {
   const t = objectViewsT();
-  const [all, setAll] = useState(false);
-  const more = view.state === "ok" && view.total > view.rows.length;
-  const rest = trpc.focusSessions.browse.useQuery(
-    {
-      parentSessionId: sessionId,
-      kind: "all",
-      lens: "all",
-      status: "all",
-      limit: CHILDREN_PAGE,
-    },
-    { enabled: all && more, retry: false }
-  );
   if (view.state === "none") return null;
   const title = t("session.subSessions.title");
   if (view.state === "failed") {
@@ -1055,61 +1251,26 @@ function SubSessionsSection({
       </SectionCard>
     );
   }
-  const rows: LineageRow[] =
-    all && rest.data
-      ? rest.data.items.map((row) =>
-          lineageRow({
-            id: row.id,
-            title: resolveSessionTitle(row),
-            status: row.status,
-          })
-        )
-      : view.rows;
   return (
-    <SectionCard variant="flat" title={title} count={view.total}>
-      <ul className="flex flex-col">
-        {rows.map((row) => {
-          const href = hrefFor(row.id);
-          return (
-            <li
-              key={row.key}
-              className="flex items-center gap-2 border-b border-foreground/[0.05] py-2 last:border-b-0"
-            >
-              {row.mark && (
-                <StatusPill kind={row.mark.kind} label={row.mark.label} />
-              )}
-              {href ? (
-                <Link
-                  href={href}
-                  className="min-w-0 flex-1 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {row.title}
-                </Link>
-              ) : (
-                <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
-                  {row.title}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {all && rest.error && (
-        <ResourceRowError
-          message={t("session.subSessions.restFailed")}
-          onRetry={() => void rest.refetch()}
-        />
-      )}
-      {more && !(all && rest.data) && !(all && rest.error) && (
-        <button
-          type="button"
-          onClick={() => setAll(true)}
-          disabled={rest.isFetching}
+    <SectionCard
+      variant="flat"
+      title={title}
+      count={view.total}
+      actions={
+        <Link
+          href={`/sessions?root=${encodeURIComponent(sessionId)}`}
           className={DOOR}
         >
-          {t("session.subSessions.showAll", { n: view.total })}
-        </button>
-      )}
+          {t("session.branches.open")}
+        </Link>
+      }
+    >
+      <BranchLevel
+        parentId={sessionId}
+        hrefFor={hrefFor}
+        seed={{ rows: view.rows, total: view.total }}
+        deliverables={deliverables}
+      />
     </SectionCard>
   );
 }
@@ -1152,8 +1313,21 @@ function RowMark({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
   return <Icon aria-hidden className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`} />;
 }
 
-/** What the session declared it would deliver. OMITTED when it declared none. */
-function DeliverablesSection({ rows }: { rows: DeliverableRow[] }) {
+/**
+ * What the session declared it would deliver. OMITTED when it declared none.
+ * Each one is a door to where it lives (its `ref`: a pull request, an object),
+ * and names the lanes spawned to deliver it, each a door to its session.
+ */
+function DeliverablesSection({
+  rows,
+  lanes,
+  hrefFor,
+}: {
+  rows: DeliverableRow[];
+  lanes: ReadonlyMap<string, LineageRow[]>;
+  hrefFor: (id: string) => string | null;
+}) {
+  const t = objectViewsT();
   if (rows.length === 0) return null;
   const done = rows.filter((r) => r.done).length;
   return (
@@ -1171,9 +1345,30 @@ function DeliverablesSection({ rows }: { rows: DeliverableRow[] }) {
               icon={r.done ? CircleCheck : CircleDashed}
               tone={r.done ? "text-success" : "text-foreground/45"}
             />
-            <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
-              {r.label}
-            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <DeliverableLabel row={r} />
+              {(lanes.get(r.key)?.length ?? 0) > 0 && (
+                <p className="flex flex-wrap items-baseline gap-x-2 text-[12px] text-foreground/65">
+                  <span>{t("session.deliverables.lanes")}</span>
+                  {lanes.get(r.key)!.map((lane) => {
+                    const href = hrefFor(lane.id);
+                    return href ? (
+                      <Link
+                        key={lane.key}
+                        href={href}
+                        className="break-words rounded-sm text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        {lane.title}
+                      </Link>
+                    ) : (
+                      <span key={lane.key} className="break-words">
+                        {lane.title}
+                      </span>
+                    );
+                  })}
+                </p>
+              )}
+            </div>
             <span className="shrink-0 text-[12px] text-foreground/65">
               {resolveStatusLabel(r.done ? "done" : "pending")}
             </span>
@@ -1181,6 +1376,37 @@ function DeliverablesSection({ rows }: { rows: DeliverableRow[] }) {
         )}
       />
     </SectionCard>
+  );
+}
+
+/**
+ * A deliverable's name as a door to where it lives: a page outside the pod
+ * through `ExitLink` (only an https address, `publisherExit`), an object in
+ * it through its console page. With no door, or one that does not resolve,
+ * the name alone.
+ */
+function DeliverableLabel({ row }: { row: DeliverableRow }) {
+  const door = row.door;
+  if (door && "url" in door) {
+    const exit = publisherExit(door.url);
+    if (exit) return <ExitLink exit={exit} label={row.label} />;
+  } else if (door) {
+    const href = objectPage(door.kind, door.id);
+    if (href) {
+      return (
+        <ObjectPageLink
+          href={href}
+          className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          {row.label}
+        </ObjectPageLink>
+      );
+    }
+  }
+  return (
+    <span className="break-words text-[13px] text-foreground/85">
+      {row.label}
+    </span>
   );
 }
 
@@ -1272,5 +1498,40 @@ function CriteriaSection({
         }}
       />
     </SectionCard>
+  );
+}
+
+/**
+ * The header's actions when an import run leads with "Review N items": that
+ * button first, the status move (already flat) beside it.
+ */
+function withReview(review: ReactNode, rest: ReactNode): ReactNode {
+  if (!review) return rest;
+  return (
+    <>
+      {review}
+      {rest}
+    </>
+  );
+}
+
+/**
+ * The session read's refetch while an import run's background read moves
+ * (`metadata.run.progress` running): its progress line follows it.
+ */
+function importProgressRefetchMs(metadata: unknown): number | false {
+  if (!isImportRunSession(metadata)) return false;
+  const line = runProgressOf(metadata);
+  return line && line.kind !== "failed" ? RUN_LINE_REFETCH_MS : false;
+}
+
+/** Who runs it, read once from the session's holder (`sessionRunView`). */
+function runViewOf(session: {
+  status: string;
+  continuation: { holder: Parameters<typeof sessionRunView>[0] };
+}) {
+  return sessionRunView(
+    session.continuation.holder,
+    (OPEN_SESSION_STATUSES as readonly string[]).includes(session.status)
   );
 }

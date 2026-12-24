@@ -52,6 +52,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { db, inArray } from "@synap/database";
 import {
   views,
@@ -60,7 +61,6 @@ import {
   agentTemplates,
 } from "@synap/database/schema";
 import type { CatalogKind } from "@synap/jobs";
-import { parseAgentTemplateSpec } from "@synap-core/types/agents";
 
 import {
   readMarketSource,
@@ -71,11 +71,21 @@ import {
   type MarketSource,
   type ThreeWayMergeResult,
 } from "./market-source.js";
-import { lookupCatalogEntry } from "./marketplace-install.js";
+import {
+  lookupCatalogEntry,
+  type CatalogCacheRowFull,
+} from "./marketplace-install.js";
+import { sameAutomationField } from "../automations/pod-derived-values.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import { skillElementOf } from "./package-element.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
-import { agentTemplateElementOf } from "../agent-templates/install.js";
+import {
+  AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+  agentTemplateElementOf,
+  agentTemplateHeldFields,
+  isOfficialAgentTemplate,
+  readAgentTemplateSpec,
+} from "../agent-templates/install.js";
 import type { Context } from "../../types/context.js";
 import {
   recordPackageUpdateReceipt,
@@ -138,6 +148,7 @@ async function fetchPackageDefinition(
     : `${source}/api/packages/${encodeURIComponent(slug)}`;
   try {
     const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
@@ -185,10 +196,32 @@ export interface KindAdapter {
    * they stay waiting in the update plan until a person applies them.
    */
   manualFields?: readonly string[];
-  /** Find the row's element within a fetched package definition (by name). */
+  /**
+   * Instead of `manualFields`, when which fields are a person's depends on
+   * the row and the change (an agent template: a same-program update of an
+   * official template applies on its own).
+   */
+  heldFields?(
+    row: Record<string, unknown>,
+    live: Record<string, unknown>,
+    desired: Record<string, unknown>,
+    entry: CatalogCacheRowFull
+  ): readonly string[];
+  /**
+   * Fields the START-UP pass (`receipt.source: "automatic"`) leaves for a
+   * person on top of the ones above; an operator's own pass applies them.
+   */
+  heldAtStart?(
+    row: Record<string, unknown>,
+    live: Record<string, unknown>,
+    base: Record<string, unknown>
+  ): readonly string[];
+  /** Find the row's element within a fetched package definition (by name).
+   *  `entry` is the catalog row it was read from (its source and vendor). */
   findElement(
     def: Record<string, unknown>,
-    rowName: string
+    rowName: string,
+    entry: CatalogCacheRowFull
   ): Record<string, unknown> | null;
   /** Persist `merged` fields + advanced `metadata` through the GOVERNED router
    *  `.update` caller. Returns whether the write LANDED or was PROPOSED for
@@ -315,6 +348,17 @@ const ADAPTERS: KindAdapter[] = [
         : await q) as unknown as Record<string, unknown>[];
     },
     creatorOf: (row) => row.createdBy as string,
+    // One a person edited or switched off is left whole by a pod start: its
+    // other fields wait in the update plan instead of changing under them.
+    heldAtStart(row, live, base) {
+      const theirs =
+        row.status === "paused" ||
+        row.status === "archived" ||
+        Object.keys(base).some(
+          (k) => !sameAutomationField(k, live[k], base[k])
+        );
+      return theirs ? Object.keys(live) : [];
+    },
     findElement(def, rowName) {
       const list = Array.isArray(def.automations)
         ? (def.automations as Record<string, unknown>[])
@@ -337,8 +381,13 @@ const ADAPTERS: KindAdapter[] = [
   {
     kind: "agent",
     catalogKind: "agent",
-    // What a computer runs on handed work is a person's to change.
-    manualFields: ["wake"],
+    // What a computer runs, how, and where the pod's key is written are a
+    // person's to change: the ONE person-only list the update door also
+    // reads. The start-up pass holds them for a person's apply, except a
+    // same-program update of an official template (`agentTemplateHeldFields`,
+    // decision D3): it applies, with an Undo receipt like any other.
+    manualFields: AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+    heldFields: agentTemplateHeldFields,
     async loadRows(ids) {
       const q = db.select().from(agentTemplates);
       return (ids && ids.length > 0
@@ -355,17 +404,20 @@ const ADAPTERS: KindAdapter[] = [
       }
       return owner;
     },
-    findElement(def) {
+    findElement(def, _rowName, entry) {
       const el = agentTemplateElementOf(def);
       if (!el || typeof el !== "object") return null;
       // The parsed spec, as install wrote it, so the diff compares like with
       // like. An element the pod refuses is compared as published; the write
       // refuses it (`updateAgentTemplate`).
-      const parsed = parseAgentTemplateSpec(el);
+      const parsed = readAgentTemplateSpec(el, entry.slug);
       return {
         ...(parsed.ok ? parsed.spec : (el as Record<string, unknown>)),
         // The name is the definition's own, as install reads it.
         ...(typeof def.name === "string" && def.name ? { name: def.name } : {}),
+        // Only Synap's own templates bring `tried` from the catalog, as at
+        // install: any other one is never tried by the catalog's word.
+        ...(isOfficialAgentTemplate(entry) ? {} : { tried: false }),
       } as Record<string, unknown>;
     },
     async applyUpdate({ ctx, id, merged, metadata }) {
@@ -435,6 +487,8 @@ export interface InstalledStandaloneRow {
 export interface ResolvedStandaloneRow extends InstalledStandaloneRow {
   catalogVersion: string | null;
   catalogName: string;
+  /** The catalog row the definition was read from (its source and vendor). */
+  catalogEntry: CatalogCacheRowFull;
   live: Record<string, unknown>;
   desired: Record<string, unknown>;
 }
@@ -483,7 +537,7 @@ export async function resolveInstalledRow(
   });
   if (!admission.admitted) return { ok: false, reason: admission.reason };
 
-  const element = adapter.findElement(def, name);
+  const element = adapter.findElement(def, name, cacheRow);
   if (!element) {
     return {
       ok: false,
@@ -519,6 +573,7 @@ export async function resolveInstalledRow(
       ...installed,
       catalogVersion: cacheRow.version ?? null,
       catalogName: cacheRow.name ?? source.packageSlug,
+      catalogEntry: cacheRow,
       live,
       desired,
     },
@@ -661,12 +716,19 @@ export async function reconcileStandaloneConfigsToTemplates(
           report.skipped.push({ ...base, reason: resolution.reason });
           continue;
         }
-        const { live, desired, catalogVersion, catalogName } =
+        const { live, desired, catalogVersion, catalogName, catalogEntry } =
           resolution.resolved;
 
         const { r, held } = holdManualFields(
           threeWayMergeFields(live, source.baseline, desired),
-          adapter.manualFields,
+          [
+            ...(adapter.heldFields?.(row, live, desired, catalogEntry) ??
+              adapter.manualFields ??
+              []),
+            ...(opts.receipt?.source === "automatic"
+              ? (adapter.heldAtStart?.(row, live, source.baseline) ?? [])
+              : []),
+          ],
           live,
           source.baseline
         );

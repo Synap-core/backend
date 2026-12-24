@@ -90,30 +90,27 @@ export interface CreateAutomationInput {
   source?: "user" | "ai" | "intelligence" | "system" | "agent";
 }
 
-// ── Execution context (chain tracking) ──────────────────────────────────────
+// ── Chain depth ─────────────────────────────────────────────────────────────
 
 /**
- * Metadata injected into events emitted by automation execution.
- * Used to prevent circular triggers and track execution chains.
- */
-export interface AutomationExecutionContext {
-  /** The run that emitted this event */
-  automationRunId: string;
-  /** The automation definition ID */
-  automationId: string;
-  /** How deep in the automation→event→automation chain (starts at 1) */
-  chainDepth: number;
-  /** The run that triggered this chain (if cascading) */
-  rootRunId?: string;
-  /** All automation IDs in the current chain (for cycle detection) */
-  chainAutomationIds?: string[];
-}
-
-/**
- * Maximum chain depth before the trigger matcher refuses to create a new run.
- * Prevents infinite loops where automation A triggers automation B triggers A.
+ * THE chain-depth cap: how many caused links deep a chain may go, whatever
+ * carries it. The trigger matcher refuses a new run at this depth, the
+ * reactions engine (`MAX_REACTION_DEPTH`) a move deeper than it, and the agent
+ * wake stops one link before it. Prevents infinite loops where automation A
+ * triggers automation B triggers A. The only numeric depth cap in the jobs and
+ * events packages (tripwire `one-chain-depth-constant`).
  */
 export const MAX_AUTOMATION_CHAIN_DEPTH = 3;
+
+/**
+ * NESTING, not the chain (decision f1834397): how deep a `sub_automation`
+ * step may run another automation inside its own run. Its own limit, as in
+ * comparable products, and not derived from the chain cap. A nested run is
+ * still one link deeper in its chain, so its writes count toward
+ * {@link MAX_AUTOMATION_CHAIN_DEPTH}: nesting never bypasses loop protection.
+ * The executor refuses a step whose run already stands this deep.
+ */
+export const MAX_AUTOMATION_NESTING = 5;
 
 // ── Rule run policy: THEN mode, daily cap, skip reasons ─────────────────────
 export {
@@ -124,12 +121,25 @@ export {
   MAX_RUNS_PER_DAY_CEILING,
   readMaxRunsPerDay,
   DAILY_CAP_WINDOW_MS,
+  MAX_CAUSED_RUNS_PER_OBJECT,
+  CAUSED_RUN_RATE_WINDOW_MS,
   AUTOMATION_SKIP_REASONS,
   AUTOMATION_AUDIENCE_KEY,
   AUTOMATION_AUDIENCES,
   DEFAULT_AUTOMATION_AUDIENCE,
   readAutomationAudience,
 } from "./rule-run-policy.js";
+// ── Webhook event filter (pollers plan b14ac588, G1) ────────────────────────
+export {
+  WEBHOOK_EVENTS_KEY,
+  WEBHOOK_ACTIONS_KEY,
+  WEBHOOK_FILTER_MAX,
+  WEBHOOK_EVENT_HEADERS,
+  readWebhookFilter,
+  webhookActionOf,
+  webhookDeliveryMatches,
+} from "./webhook-filter.js";
+export type { WebhookFilter, WebhookFilterRead } from "./webhook-filter.js";
 export type {
   PlaybookRunMode,
   RuleActMode,
@@ -154,6 +164,27 @@ export {
   unfilteredAiFanoutError,
 } from "./ai-dispatch-guardrails.js";
 export type { MaxAiDispatchesPerDayRead } from "./ai-dispatch-guardrails.js";
+
+// ── Space relevance: THE rule of whether a reaction is used in a space ──────
+export {
+  reactionUsedIn,
+  reactionWatchedKinds,
+  reactionScopeIds,
+} from "./space-relevance.js";
+export type {
+  ReactionDecl,
+  ReactionUse,
+  SpaceFacts,
+} from "./space-relevance.js";
+
+// ── A parent run's error once a process it started failed: written by the
+// jobs' parent settle, read back by every surface that shows the failure ────
+export {
+  childFailureMessage,
+  childBudgetStopMessage,
+  readChildFailure,
+} from "./child-failure.js";
+export type { ChildFailure } from "./child-failure.js";
 
 // ── Rule health: "silent too long", derived from run history ───────────────
 export {
@@ -183,6 +214,12 @@ export {
   triggerToSentence,
   flowToSentenceAction,
   flowToSentenceActions,
+  // Option A: which stored steps the sentence can show (the rest are marked
+  // `beyond` by the reader and kept as stored by `toFlowDefinition(a, base)`).
+  sentenceFit,
+  SentenceFitError,
+  SENTENCE_STEP_TYPES,
+  SENTENCE_TRIGGER_TYPES,
   isActionConfigured,
   conditionToFilterValue,
   UNEVALUABLE_CONDITION_OPERATORS,
@@ -226,6 +263,10 @@ export type {
   RuleFlowDefinition,
   BackendTrigger,
   SentenceActionOption,
+  SentenceFit,
+  SentenceFitStep,
+  SentenceBeyond,
+  SentenceBeyondReason,
 } from "./sentence.js";
 
 // ── Typed text → rule pieces, and rule sentence → words (shared composers) ──
@@ -259,6 +300,7 @@ export {
   matchCronRecurrence,
   cronRecurrence,
   cronWords,
+  OFFERED_ZONE_WORDS,
 } from "./cron-recurrence.js";
 export type { CronRecurrence } from "./cron-recurrence.js";
 export {
@@ -285,6 +327,8 @@ export {
   actionPhrase,
   ruleWhenWords,
   ruleThenWords,
+  storedLabelWords,
+  storedTriggerLabel,
 } from "./stored-rule-words.js";
 export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
 
@@ -298,3 +342,21 @@ export type {
   TextMatchReading,
   SentenceFromTextMatch,
 } from "./rule-text-sentence.js";
+
+// ── The keyed-id line grammar (`<Key>: <id>[, <id>…]`), read by `move_named` ─
+export {
+  KEYED_ID_MIN_PREFIX,
+  idHasPrefix,
+  isKeyedLineKey,
+  parseKeyedIdLines,
+  uuidPrefixRange,
+} from "./keyed-id-lines.js";
+export {
+  MOVE_NAMED_DEFAULT_MAX,
+  MOVE_NAMED_MAX_LIMIT,
+  readMoveNamedConfig,
+} from "./move-named-config.js";
+export type {
+  MoveNamedConfig,
+  MoveNamedConfigReading,
+} from "./move-named-config.js";

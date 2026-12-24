@@ -69,16 +69,25 @@ import {
   type PackageDependencyRelation,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { qualifiedPackageId } from "@synap-core/types/marketplace-source";
+import { cpCatalogCache } from "@synap/database/schema";
 import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import { officialCatalogCondition } from "./capabilities/catalog-cache-query.js";
 import type { PackageDefinitionOutput } from "@synap-core/workspace-templates";
 import { applyLayerOne } from "./template-apply/layer-one.js";
-import { composeOntoBaseWorkspace } from "./compose-overlay.js";
+import {
+  composeOntoBaseWorkspace,
+  type ComposeReport,
+} from "./compose-overlay.js";
+import { extensionOffInCause } from "./extension-off.js";
 import { layerTwoFailedSentence } from "./template-health.js";
 import { isPackDefinition, primaryPackDomain } from "./pack-definition.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
 } from "./capabilities/create-from-definition.js";
+import { findContainerByAddress } from "./capabilities/container-address.js";
 import { createHubProtocolCallerContext } from "../routers/hub-protocol/utils.js";
 import { createLogger } from "@synap-core/core";
 
@@ -160,12 +169,28 @@ async function seedDependencyLayers(
   return { slug, status: "no-layers" };
 }
 
+/**
+ * A dependency on an extension that is switched OFF counts as present: it is
+ * installed, a person switched it off, and installing something else never
+ * switches it back on. Any other error is rethrown.
+ */
+function presentButOff(err: unknown): ResolveResult {
+  const off = extensionOffInCause(err);
+  if (!off) throw err;
+  return {
+    workspaceId: off.workspaceId,
+    action: "found",
+    message: `"${off.slug}" is already on this space but switched off: it was left off, not applied again.`,
+  };
+}
+
 /** Editor+ roles that may host a compose overlay (write-gate floor). */
 const WRITE_ROLES = new Set(["owner", "admin", "editor"]);
 
 /**
  * What happened to a single dependency during resolution.
- *   - `found`          — a matching artifact already existed on the pod.
+ *   - `found`          — a matching artifact already existed on the pod
+ *                        (`message` says so when it is a switched-off extension).
  *   - `installed`      — a built-in `workspace` template was materialized now.
  *   - `composed`       — the dependency is itself an OVERLAY (its template
  *                        declares `compose`), so it was layered ADDITIVELY onto
@@ -218,6 +243,24 @@ export interface ResolvePackageDependenciesInput {
    * tRPC: `input.packageSlug`).
    */
   selfSlug?: string;
+  /**
+   * The space the package installs into (null or omitted: the whole pod). A
+   * `capability` dependency counts as present when it is installed for the
+   * whole pod or in this space — the scope an add-on's base must cover
+   * (`resolveAddOnBase`). Only capability presence reads it.
+   */
+  workspaceId?: string | null;
+  /**
+   * The added catalog source (its id) the package is installed from; omitted
+   * for the official catalog. A bare dependency slug resolves from the
+   * official catalog FIRST, then from this source — a source never shadows
+   * an official slug. What comes from the source installs through
+   * `applyMarketInstall` with this source, so it is stamped
+   * `<sourceId>/<slug>` and keeps every trust check. A `require` found in
+   * neither is FATAL for such a package (official packages keep the
+   * non-fatal `required-absent`).
+   */
+  source?: string;
 }
 
 /** Outcome of resolving a single dependency (cached for diamond dedup). */
@@ -252,6 +295,8 @@ export interface ResolvePackageDependenciesResult {
  *   - `false` (require): ANY visible membership — presence is all that's needed
  *     (nothing is written), so an existing base is REUSED rather than a
  *     duplicate being installed for a user who can only view it.
+ * An ARCHIVED space never matches: it holds no identity (0308), so a dependency
+ * on it installs a live space beside it, as every other install lookup does.
  * Deterministic when several match: prefer a workspace the user owns, then the
  * most recently created. Ambiguity is logged.
  */
@@ -275,7 +320,8 @@ export async function findWorkspaceBySubtype(
     .where(
       and(
         eq(workspaceMembers.userId, userId),
-        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`
+        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`,
+        isNull(workspaces.archivedAt)
       )
     );
 
@@ -342,6 +388,204 @@ function assertSingleComposeDep(
   return composeDep;
 }
 
+// ── Dependencies from an added catalog source ───────────────────────────────
+
+/** `pslug`s of the source packages being installed right now, outermost first
+ *  — the ancestor chain across the nested `applyMarketInstall` calls (each
+ *  starts a fresh resolver, so its own `path` cannot see them). */
+const sourceInstallChain = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/** True inside a source dependency's nested install: the outermost install
+ *  already checked the whole plan (`pack-install-plan.ts`). */
+export const insideSourceInstall = (): boolean =>
+  sourceInstallChain.getStore() !== undefined;
+
+export type DepCatalogKind = "template" | "skill" | "cell" | "capability";
+
+export const catalogKindOf = (
+  kind: PackageDependencyKind
+): DepCatalogKind | undefined =>
+  kind === "workspace"
+    ? "template"
+    : kind === "skill" || kind === "cell" || kind === "capability"
+      ? kind
+      : undefined;
+
+export async function catalogRowExists(
+  where: ReturnType<typeof officialCatalogCondition>,
+  kind: DepCatalogKind,
+  slug: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: cpCatalogCache.id })
+    .from(cpCatalogCache)
+    .where(
+      and(
+        where,
+        eq(cpCatalogCache.kind, kind),
+        eq(cpCatalogCache.slug, slug),
+        isNull(cpCatalogCache.retiredAt)
+      )
+    )
+    .limit(1);
+  return !!row;
+}
+
+export async function sourceListsDependency(
+  kind: DepCatalogKind,
+  slug: string,
+  sourceId: string
+): Promise<boolean> {
+  const { resolveMarketSource } =
+    await import("./capabilities/market-sources.js");
+  const source = await resolveMarketSource(sourceId);
+  if (source.official) return false;
+  return catalogRowExists(
+    eq(cpCatalogCache.source, source.cacheKey),
+    kind,
+    slug
+  );
+}
+
+/**
+ * Where a NON-workspace dependency installs from: the added source only when
+ * the official catalog does not list the slug and the source does. Undefined
+ * = the official door, exactly as before.
+ */
+export async function sourceForSibling(
+  kind: DepCatalogKind,
+  slug: string,
+  sourceId: string | undefined
+): Promise<string | undefined> {
+  if (!sourceId) return undefined;
+  if (await catalogRowExists(officialCatalogCondition(), kind, slug))
+    return undefined;
+  return (await sourceListsDependency(kind, slug, sourceId))
+    ? sourceId
+    : undefined;
+}
+
+/**
+ * A package from an added source is refused BEFORE any write when a `require`
+ * it declares is in neither catalog nor already on the pod: naming the slug,
+ * so an operator sees what their source is missing. Top-level dependencies
+ * only (a source-installed dependency template runs this same check on its own
+ * `dependencies[]` when it installs).
+ */
+async function assertSourceRequiresResolvable(
+  deps: TemplateDependency[],
+  userId: string,
+  sourceId: string
+): Promise<void> {
+  for (const dep of deps) {
+    if ((dep.relation ?? "require") !== "require") continue;
+    const kind: PackageDependencyKind = dep.kind ?? "workspace";
+    const catalogKind = catalogKindOf(kind);
+    if (!catalogKind) continue; // no applier on the pod: surfaced, never fatal
+    let present = false;
+    if (kind === "workspace") {
+      present =
+        !!(await findWorkspaceBySubtype(dep.slug, userId, false)) ||
+        !!(await resolveWorkspaceTemplate(dep.slug));
+    } else if (kind === "skill") {
+      const qualified = qualifiedPackageId(sourceId, dep.slug);
+      const [row] = await db
+        .select({ id: skills.id })
+        .from(skills)
+        .where(
+          and(
+            isNull(skills.workspaceId),
+            drizzleSql`${skills.slug} in (${dep.slug}, ${qualified})`
+          )
+        )
+        .limit(1);
+      present = !!row;
+    } else if (kind === "capability") {
+      present =
+        !!(await findContainerByAddress(db, {
+          templateKey: dep.slug,
+          workspaceId: null,
+        })) ||
+        (await loadCapabilityTemplate(dep.slug).then(
+          () => true,
+          () => false
+        ));
+    } else {
+      const { resolveInstalledFlag } =
+        await import("./capabilities/marketplace-install.js");
+      present = (await resolveInstalledFlag("cell", dep.slug)) === true;
+    }
+    if (present) continue;
+    if (
+      await catalogRowExists(officialCatalogCondition(), catalogKind, dep.slug)
+    )
+      continue;
+    if (await sourceListsDependency(catalogKind, dep.slug, sourceId)) continue;
+    throw new Error(
+      `This package requires the ${kind} "${dep.slug}", which is in neither Synap's catalog nor the "${sourceId}" catalog, so nothing was installed.`
+    );
+  }
+}
+
+/**
+ * A `require` that stayed absent is fatal for a package from an added source
+ * (its operator declared it, and the source is the one place it could come
+ * from). An official package keeps the non-fatal `required-absent`.
+ */
+function assertRequiredPresent(
+  res: ResolveResult | undefined,
+  dep: TemplateDependency,
+  kind: PackageDependencyKind,
+  sourceId: string | undefined
+): void {
+  if (!sourceId || res?.action !== "required-absent") return;
+  if ((dep.relation ?? "require") !== "require") return;
+  throw new Error(
+    `This package requires the ${kind} "${dep.slug}", which could not be installed (${res.message ?? "absent"}).`
+  );
+}
+
+/** Install a source-listed dependency template through the ONE install door,
+ *  stamped `<sourceId>/<slug>`, under every trust check. */
+async function installWorkspaceFromSource(
+  slug: string,
+  userId: string,
+  sourceId: string,
+  path: Set<string>
+): Promise<ResolveResult> {
+  const qualified = qualifiedPackageId(sourceId, slug);
+  const ancestors = new Set<string>([
+    ...(sourceInstallChain.getStore() ?? []),
+    ...path,
+  ]);
+  if (ancestors.has(qualified)) {
+    throw new Error(
+      `Cyclic template dependency detected: "${qualified}" is its own ancestor (path: ${[
+        ...ancestors,
+        qualified,
+      ].join(" → ")})`
+    );
+  }
+  const { applyMarketInstall } =
+    await import("./capabilities/marketplace-install.js");
+  const r = (await sourceInstallChain.run(
+    new Set([...ancestors, qualified]),
+    () =>
+      applyMarketInstall({
+        kind: "template",
+        slug,
+        source: sourceId,
+        userId,
+        workspaceId: null,
+      })
+  )) as { workspaceId?: string; created?: boolean };
+  return {
+    workspaceId: r.workspaceId,
+    action: r.created ? "installed" : "found",
+    message: `"${slug}" installed from the "${sourceId}" catalog as ${qualified}.`,
+  };
+}
+
 /**
  * Ensure a `kind:'capability'` dependency is present on the pod for `userId`.
  *
@@ -371,7 +615,8 @@ async function ensureCapabilityDependencyPresent(
   userId: string,
   resolved: Map<string, ResolveResult>,
   installed: ResolvedPackageDependency[],
-  agentUserId: string | undefined
+  agentUserId: string | undefined,
+  workspaceId: string | null
 ): Promise<ResolveResult> {
   // Namespaced cache key so a capability slug never collides with a workspace
   // subtype slug in the SHARED `resolved` map (diamond dedup across members).
@@ -390,6 +635,26 @@ async function ensureCapabilityDependencyPresent(
     });
     return res;
   };
+
+  // `require` means PRESENT: a container already installed at this template's
+  // address for the whole pod, or in the space being installed into, is
+  // `found` and left alone. Re-applying it pod-wide would mint a second
+  // container beside a space's own (an add-on in that space would then bind
+  // to the new, unconnected one).
+  const present =
+    (await findContainerByAddress(db, {
+      templateKey: slug,
+      workspaceId: null,
+    })) ??
+    (workspaceId
+      ? await findContainerByAddress(db, { templateKey: slug, workspaceId })
+      : undefined);
+  if (present) {
+    return record({
+      action: "found",
+      message: `Capability "${slug}" is already installed.`,
+    });
+  }
 
   // Resolve the capability template from the CP-synced catalog cache. Missing
   // from cache THROWS in `loadCapabilityTemplate` — catch it and degrade so the
@@ -472,7 +737,8 @@ async function ensureCellDependencyPresent(
   slug: string,
   userId: string,
   resolved: Map<string, ResolveResult>,
-  installed: ResolvedPackageDependency[]
+  installed: ResolvedPackageDependency[],
+  sourceId?: string
 ): Promise<ResolveResult> {
   // Namespaced cache key so a cell slug never collides with a workspace subtype
   // or capability slug in the SHARED `resolved` map (diamond dedup across members).
@@ -498,6 +764,9 @@ async function ensureCellDependencyPresent(
     const r = await applyMarketInstall({
       kind: "cell",
       slug,
+      // The official catalog first; the package's own source only when the
+      // official one does not list the slug.
+      source: await sourceForSibling("cell", slug, sourceId),
       userId,
       // Pod-wide renderer — no host workspace for a bare dependency.
       workspaceId: null,
@@ -541,7 +810,8 @@ async function ensureSkillDependencyPresent(
   slug: string,
   userId: string,
   resolved: Map<string, ResolveResult>,
-  installed: ResolvedPackageDependency[]
+  installed: ResolvedPackageDependency[],
+  sourceId?: string
 ): Promise<ResolveResult> {
   // Namespaced cache key — a skill slug never collides with a workspace subtype,
   // a capability slug or a cell slug in the SHARED map (diamond dedup).
@@ -562,10 +832,22 @@ async function ensureSkillDependencyPresent(
   };
 
   try {
+    // Official catalog first; the package's own source only when the official
+    // one does not list the slug. A source's skill is stamped
+    // `<sourceId>/<slug>`, which is the slug to look for then.
+    const fromSource = await sourceForSibling("skill", slug, sourceId);
     const [existing] = await db
       .select({ id: skills.id })
       .from(skills)
-      .where(and(isNull(skills.workspaceId), eq(skills.slug, slug)))
+      .where(
+        and(
+          isNull(skills.workspaceId),
+          eq(
+            skills.slug,
+            fromSource ? qualifiedPackageId(fromSource, slug) : slug
+          )
+        )
+      )
       .limit(1);
     if (existing) {
       return record({
@@ -579,6 +861,7 @@ async function ensureSkillDependencyPresent(
     await applyMarketInstall({
       kind: "skill",
       slug,
+      source: fromSource,
       userId,
       // Pod-wide: a bare dependency has no host workspace.
       workspaceId: null,
@@ -630,7 +913,8 @@ async function ensureWorkspaceDependencyPresent(
   path: Set<string>,
   resolved: Map<string, ResolveResult>,
   installed: ResolvedPackageDependency[],
-  agentUserId: string | undefined
+  agentUserId: string | undefined,
+  sourceId?: string
 ): Promise<ResolveResult> {
   const { slug } = dep;
 
@@ -670,12 +954,38 @@ async function ensureWorkspaceDependencyPresent(
   // 1. Already present → reuse. A `compose` dep needs editor+ on the base (it
   //    writes onto it); a `require` dep only needs the base to exist + be
   //    visible (nothing is written), so it reuses rather than installing a dup.
+  //    A template of an ADDED source (the official catalog has no such slug)
+  //    installs through the ONE install door, from that source: stamped
+  //    `<sourceId>/<slug>`, trust-checked, idempotent by that stamp — never
+  //    matched by subtype (an overlay's subtype is its BASE's).
+  if (
+    sourceId &&
+    !(await resolveWorkspaceTemplate(slug)) &&
+    (await sourceListsDependency("template", slug, sourceId))
+  ) {
+    return record(
+      await installWorkspaceFromSource(slug, userId, sourceId, path).catch(
+        presentButOff
+      )
+    );
+  }
+
   const existing = await findWorkspaceBySubtype(
     slug,
     userId,
     dep.relation === "compose"
   );
-  if (existing) return record({ workspaceId: existing.id, action: "found" });
+  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
+  // own package slug, never by subtype: the workspace carrying that subtype is
+  // its BASE, which says nothing about whether the overlay is on it.
+  const isOverlay =
+    !!existing &&
+    dep.relation === "require" &&
+    ((await resolveWorkspaceTemplate(slug))?.dependencies ?? []).some(
+      (d) => (d.relation ?? "require") === "compose"
+    );
+  if (existing && !isOverlay)
+    return record({ workspaceId: existing.id, action: "found" });
 
   // 2. Resolve the template — CACHE-FIRST (the freshest CP catalog entry a
   //    synced pod knows about), frozen-bundle fallback on any cache miss.
@@ -717,7 +1027,8 @@ async function ensureWorkspaceDependencyPresent(
           userId,
           resolved,
           installed,
-          agentUserId
+          agentUserId,
+          null
         );
         continue;
       }
@@ -779,14 +1090,19 @@ async function ensureWorkspaceDependencyPresent(
       });
     }
     // The ONE compose door — same primitive `materializeWorkspaceCore` drives.
-    const composed = await composeOntoBaseWorkspace({
-      composeTargetWorkspaceId: ownComposeBase.workspaceId,
-      userId,
-      definition,
-      // Record the transitive overlay (e.g. grants on Operations) in the base's
-      // `installedPacks`, so boot re-syncs its layers + playbooks.
-      overlay: { slug, version: resolvedTemplate.version },
-    });
+    let composed: ComposeReport;
+    try {
+      composed = await composeOntoBaseWorkspace({
+        composeTargetWorkspaceId: ownComposeBase.workspaceId,
+        userId,
+        definition,
+        // Record the transitive overlay (e.g. grants on Operations) in the base's
+        // `installedPacks`, so boot re-syncs its layers + playbooks.
+        overlay: { slug, version: resolvedTemplate.version },
+      });
+    } catch (err) {
+      return record(presentButOff(err));
+    }
     // The overlay's own capabilities/automations/playbooks/loops attach to the
     // base workspace it composed onto (e.g. grants' 4 grant capabilities land on
     // Operations). composeOntoBaseWorkspace reconciles only the workspace shape,
@@ -822,12 +1138,17 @@ async function ensureWorkspaceDependencyPresent(
         message: `Pack "${slug}" could not resolve any of the workspace templates it requires — install one of them first.`,
       });
     }
-    const composed = await composeOntoBaseWorkspace({
-      composeTargetWorkspaceId: primary.workspaceId,
-      userId,
-      definition,
-      overlay: { slug, version: resolvedTemplate.version },
-    });
+    let composed: ComposeReport;
+    try {
+      composed = await composeOntoBaseWorkspace({
+        composeTargetWorkspaceId: primary.workspaceId,
+        userId,
+        definition,
+        overlay: { slug, version: resolvedTemplate.version },
+      });
+    } catch (err) {
+      return record(presentButOff(err));
+    }
     const seedOutcome = await seedDependencyLayers(
       primary.workspaceId,
       slug,
@@ -906,6 +1227,144 @@ async function ensureWorkspaceDependencyPresent(
 }
 
 /**
+ * A CAPABILITY package's dependencies (the capability apply step,
+ * `applyCapabilityDefinition`): the same capability branch the template graph
+ * runs (`ensureCapabilityDependencyPresent`: present pod-wide or in
+ * `workspaceId` is `found`, else installed through the governed applier,
+ * non-fatal). A capability installs only the capabilities it requires: any
+ * other kind is only CHECKED present (a skill or a cell pod-wide, a space the
+ * person can see), never installed from here, so a tool install never stands
+ * up a space, a cell or a skill (and never reaches what a template apply
+ * writes, such as members). One that is not present, or a kind that cannot
+ * be checked, is `required-absent`; the caller refuses the install on it.
+ */
+export async function resolveCapabilityDependencies(input: {
+  dependencies: TemplateDependency[];
+  userId: string;
+  agentUserId?: string;
+  workspaceId?: string | null;
+}): Promise<ResolvedPackageDependency[]> {
+  const installed: ResolvedPackageDependency[] = [];
+  const resolved = new Map<string, ResolveResult>();
+  for (const dep of input.dependencies) {
+    const kind: PackageDependencyKind = dep.kind ?? "workspace";
+    if (kind === "capability") {
+      await ensureCapabilityDependencyPresent(
+        dep.slug,
+        input.userId,
+        resolved,
+        installed,
+        input.agentUserId,
+        input.workspaceId ?? null
+      );
+      continue;
+    }
+    const present = await siblingPresent(kind, dep.slug, input.userId);
+    installed.push({
+      slug: dep.slug,
+      kind,
+      relation: dep.relation ?? "require",
+      action: present ? "found" : "required-absent",
+      message: present
+        ? `The ${kind} "${dep.slug}" is already installed.`
+        : present === false
+          ? `The ${kind} "${dep.slug}" is not installed, and a tool install does not install it.`
+          : `A tool cannot require a ${kind}: "${dep.slug}" cannot be checked.`,
+    });
+  }
+  return installed;
+}
+
+/**
+ * Is a non-capability dependency present? A READ only: a skill by its slug
+ * pod-wide (the key `ensureSkillDependencyPresent` checks), a cell by its
+ * installed type key (`resolveInstalledFlag`), a space by its subtype among
+ * the spaces the person can see (`findWorkspaceBySubtype`, the `require`
+ * floor). `undefined` for a kind with no presence check.
+ */
+async function siblingPresent(
+  kind: PackageDependencyKind,
+  slug: string,
+  userId: string
+): Promise<boolean | undefined> {
+  if (kind === "skill") {
+    const [row] = await db
+      .select({ id: skills.id })
+      .from(skills)
+      .where(and(isNull(skills.workspaceId), eq(skills.slug, slug)))
+      .limit(1);
+    return !!row;
+  }
+  if (kind === "cell") {
+    const { resolveInstalledFlag } =
+      await import("./capabilities/marketplace-install.js");
+    return (await resolveInstalledFlag("cell", slug)) ?? false;
+  }
+  if (kind === "workspace") {
+    return !!(await findWorkspaceBySubtype(slug, userId, false));
+  }
+  return undefined;
+}
+
+/**
+ * A `capability` dependency of a package from an added source, when the
+ * official catalog does not list it and the source does: installed through
+ * the ONE install door, from that source (stamped, trust-checked). Kept out
+ * of `ensureCapabilityDependencyPresent`, which a tool package's own apply
+ * shares — a tool install never reaches the template installer. Returns
+ * undefined when the dependency is not the source's (the official door runs).
+ * NON-FATAL here, like the official door; the caller refuses a `require`
+ * left absent.
+ */
+async function ensureCapabilityFromSource(
+  slug: string,
+  userId: string,
+  resolved: Map<string, ResolveResult>,
+  installed: ResolvedPackageDependency[],
+  workspaceId: string | null,
+  sourceId: string
+): Promise<ResolveResult | undefined> {
+  const cacheKey = `capability:${slug}`;
+  const cached = resolved.get(cacheKey);
+  if (cached) return cached;
+  const fromSource = await sourceForSibling("capability", slug, sourceId);
+  if (!fromSource) return undefined;
+  const record = (res: ResolveResult): ResolveResult => {
+    resolved.set(cacheKey, res);
+    installed.push({
+      slug,
+      kind: "capability",
+      relation: "require",
+      action: res.action,
+      message: res.message,
+    });
+    return res;
+  };
+  try {
+    const { applyMarketInstall } =
+      await import("./capabilities/marketplace-install.js");
+    await applyMarketInstall({
+      kind: "capability",
+      slug,
+      source: fromSource,
+      userId,
+      workspaceId,
+    });
+    return record({
+      action: "installed",
+      message: `Capability "${slug}" installed from the "${fromSource}" catalog.`,
+    });
+  } catch (err) {
+    return record({
+      action: "required-absent",
+      message: `Capability "${slug}" could not be installed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    });
+  }
+}
+
+/**
  * Resolve a package's declared `dependencies[]` into the pod's template graph.
  * See the module header for full semantics.
  */
@@ -928,9 +1387,14 @@ export async function resolvePackageDependencies(
   const path = new Set<string>();
   if (selfSlug) path.add(selfSlug);
   const resolved = new Map<string, ResolveResult>();
+  const sourceId = input.source;
 
   // ── Compose-cardinality + kind constraints (same rule at every level) ────
   const composeDep = assertSingleComposeDep(deps);
+
+  // A package from an added source: every `require` must be resolvable BEFORE
+  // the first dependency is installed, so a refusal leaves nothing written.
+  if (sourceId) await assertSourceRequiresResolvable(deps, userId, sourceId);
 
   const composeRequested = !!composeDep;
   let composeTargetWorkspaceId: string | undefined;
@@ -942,12 +1406,31 @@ export async function resolvePackageDependencies(
     if (kind === "capability") {
       // Capability deps are require-only siblings — resolve + install through
       // the canonical governed applier (idempotent by key, non-fatal on miss).
-      await ensureCapabilityDependencyPresent(
-        dep.slug,
-        userId,
-        resolved,
-        installed,
-        input.agentUserId
+      if (
+        !sourceId ||
+        !(await ensureCapabilityFromSource(
+          dep.slug,
+          userId,
+          resolved,
+          installed,
+          input.workspaceId ?? null,
+          sourceId
+        ))
+      ) {
+        await ensureCapabilityDependencyPresent(
+          dep.slug,
+          userId,
+          resolved,
+          installed,
+          input.agentUserId,
+          input.workspaceId ?? null
+        );
+      }
+      assertRequiredPresent(
+        resolved.get(`capability:${dep.slug}`),
+        dep,
+        kind,
+        sourceId
       );
       continue;
     }
@@ -956,7 +1439,19 @@ export async function resolvePackageDependencies(
       // Cell deps are require-only siblings — resolve the renderer source from
       // the CP catalog cache + upsert via `defineCell`, through the shared
       // marketplace door (idempotent, pod-wide, non-fatal on miss).
-      await ensureCellDependencyPresent(dep.slug, userId, resolved, installed);
+      await ensureCellDependencyPresent(
+        dep.slug,
+        userId,
+        resolved,
+        installed,
+        sourceId
+      );
+      assertRequiredPresent(
+        resolved.get(`cell:${dep.slug}`),
+        dep,
+        kind,
+        sourceId
+      );
       continue;
     }
 
@@ -968,7 +1463,19 @@ export async function resolvePackageDependencies(
       // install runs BEFORE the linker by construction: this resolver is Step 0
       // of `materializeWorkspaceCore`, and the linker runs later, inside
       // `applyPackagePostWorkspace`.
-      await ensureSkillDependencyPresent(dep.slug, userId, resolved, installed);
+      await ensureSkillDependencyPresent(
+        dep.slug,
+        userId,
+        resolved,
+        installed,
+        sourceId
+      );
+      assertRequiredPresent(
+        resolved.get(`skill:${dep.slug}`),
+        dep,
+        kind,
+        sourceId
+      );
       continue;
     }
 
@@ -991,8 +1498,10 @@ export async function resolvePackageDependencies(
       path,
       resolved,
       installed,
-      input.agentUserId
+      input.agentUserId,
+      sourceId
     );
+    assertRequiredPresent(res, dep, kind, sourceId);
 
     if (relation === "compose" && res.workspaceId) {
       composeTargetWorkspaceId = res.workspaceId;

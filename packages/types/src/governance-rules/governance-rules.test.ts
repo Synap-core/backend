@@ -5,13 +5,18 @@
  */
 import { describe, expect, it } from "vitest";
 import { resolveGovernanceRungLabel } from "../vocabulary/index.js";
+import { catalogProblems } from "../i18n/translator.js";
 import {
+  AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
+  AGENT_DEFINES_KINDS_CLASS_PATTERN,
   ALL_COMPUTERS_PRINCIPAL,
   GOVERNANCE_PRINCIPAL_KINDS,
   type GovernanceRuleRowLike,
   OWN_ORGANISE_CLASS_PATTERN,
-  POD_DEFAULT_WORDS,
+  INTERNAL_CLASS_PATTERN,
   REVERSIBLE_CLASS_PATTERN,
+  ROOT_SWITCH_PATTERNS,
+  describeWritePattern,
   governanceRuleTitle,
   humanizePrincipal,
   humanizeScope,
@@ -23,6 +28,10 @@ import {
   ruleTitle,
   verdictLabel,
   writePatternTitle,
+  POD_SWITCH_WORDS,
+  podChoiceWords,
+  podSettingWords,
+  podSwitchWords,
 } from "./index.js";
 
 function rule(
@@ -116,9 +125,12 @@ describe("where it holds, what it covers, where it came from", () => {
     for (const pattern of [
       REVERSIBLE_CLASS_PATTERN,
       OWN_ORGANISE_CLASS_PATTERN,
+      AGENT_DEFINES_KINDS_CLASS_PATTERN,
+      AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
+      INTERNAL_CLASS_PATTERN,
     ]) {
       const row = rule({ targetPattern: pattern });
-      expect(ruleTitle(row)).toBe(POD_DEFAULT_WORDS[pattern]!.label);
+      expect(ruleTitle(row)).toBe(podSwitchWords(pattern).label);
       expect(isRootSwitchRule(row)).toBe(true);
     }
     expect(isRootSwitchRule(rule({ targetPattern: "*" }))).toBe(false);
@@ -153,8 +165,19 @@ describe("an action's run mode", () => {
     expect(Object.keys(ACTION_RUN_MODE_LABELS).sort()).toEqual(
       [...ACTION_RUN_MODES].sort()
     );
-    expect(resolveActionRunModeLabel("auto")).toBe("Runs on its own");
+    // One vocabulary (founder, 10–11 Dec 2026): Asks first · Goes ahead · Never.
+    expect(resolveActionRunModeLabel("auto")).toBe("Goes ahead");
     expect(resolveActionRunModeLabel("ask")).toBe("Asks first");
+    expect(resolveActionRunModeLabel("never")).toBe("Never");
+    expect(resolveActionRunModeLabel("auto", "fr")).toBe("Agit sans demander");
+    expect(resolveActionRunModeLabel("ask", "fr")).toBe("Demande d’abord");
+    expect(resolveActionRunModeLabel("never", "fr")).toBe("Jamais");
+    // The English list and the catalog say the same words.
+    for (const mode of ACTION_RUN_MODES)
+      expect(resolveActionRunModeLabel(mode)).toBe(
+        ACTION_RUN_MODE_LABELS[mode]
+      );
+    expect(resolveActionRunModeLabel("some_new_mode")).toBe("Some new mode");
   });
 });
 
@@ -257,5 +280,96 @@ describe("letting agents run one playbook without asking (0420)", () => {
       expect(isPreApprovalHeldReason(r)).toBe(true);
     expect(isPreApprovalHeldReason("tool_missing")).toBe(false);
     expect(isPreApprovalHeldReason(3)).toBe(false);
+  });
+});
+
+describe("finding b0bb38d4: a write on every kind names its object", () => {
+  it("entity.create reads 'Create anything', never a bare 'Create'", () => {
+    expect(writePatternTitle("entity.create")).toBe("Create anything");
+    expect(ruleTitle(rule({ targetPattern: "entity.create" }))).toBe(
+      "Create anything"
+    );
+    expect(describeWritePattern("entity.delete")).toBe(
+      "Delete anything (entity.delete)"
+    );
+  });
+
+  it("a rule narrowed to one kind names the kind, not 'anything'", () => {
+    expect(
+      governanceRuleTitle(
+        rule({ targetPattern: "entity.update", targetProfile: "note" })
+      )
+    ).toBe("Update · Notes");
+  });
+
+  it("a write on one kind keeps that kind's noun", () => {
+    expect(writePatternTitle("note.create")).not.toContain("anything");
+    expect(writePatternTitle("note.create")).toMatch(/note/i);
+  });
+});
+
+describe("POD_SWITCH_WORDS — one catalog for every switch, en and fr", () => {
+  it("is a whole catalog: every key in French, every message well formed", () => {
+    expect(catalogProblems(POD_SWITCH_WORDS)).toEqual([]);
+  });
+
+  it("every switch has a label and a line in each locale", () => {
+    for (const pattern of ROOT_SWITCH_PATTERNS) {
+      for (const locale of ["en", "fr"] as const) {
+        const words = podSwitchWords(pattern, { locale, ownWorkHours: 24 });
+        expect(words.label.length, `${pattern} ${locale}`).toBeGreaterThan(0);
+        expect(words.line.length, `${pattern} ${locale}`).toBeGreaterThan(0);
+      }
+    }
+    expect(
+      podSwitchWords(REVERSIBLE_CLASS_PATTERN, { locale: "fr" }).label
+    ).not.toBe(podSwitchWords(REVERSIBLE_CLASS_PATTERN).label);
+  });
+
+  it("the tidy line names the pod's window; an unread one says recently, never a guessed day", () => {
+    const line = (h: number | null) =>
+      podSwitchWords(OWN_ORGANISE_CLASS_PATTERN, { ownWorkHours: h }).line;
+    expect(line(24)).toMatch(/in the last day/);
+    expect(line(48)).toMatch(/in the last 48 hours/);
+    expect(line(1)).toMatch(/in the last hour/);
+    expect(line(null)).toMatch(/recently/);
+    expect(line(null)).not.toMatch(/day|hour/);
+  });
+
+  it("the undo-able switch no longer claims kinds and structure always ask", () => {
+    expect(podSwitchWords(REVERSIBLE_CLASS_PATTERN).line).not.toMatch(
+      /kinds|structure/
+    );
+  });
+
+  it("a governance number has its words; one with none reads as its token, humanized", () => {
+    const hours = podSettingWords("governance.own_work_fresh_hours");
+    expect(hours.value(2)).toBe("2 hours");
+    expect(hours.unit).toBe("Hours");
+    const unknown = podSettingWords("governance.some_new_limit");
+    expect(unknown.label).toBe("Some new limit");
+    expect(unknown.line).toBeNull();
+    expect(unknown.value(3)).toBe("3");
+  });
+
+  it("a governance choice has its words in both languages; an unknown one humanizes", () => {
+    const en = podChoiceWords("governance.read_recipe_trust");
+    expect(en.label).toBe("Read-only recipes that run without asking");
+    expect(en.option("official").label).toBe("Official Synap recipes only");
+    expect(en.option("official_and_mine").label).toBe(
+      "Official, and recipes from my sources and my own"
+    );
+    expect(en.option("official_and_mine").line).toMatch(
+      /never approved still asks/
+    );
+    const fr = podChoiceWords("governance.read_recipe_trust", "fr");
+    expect(fr.option("official").label).toBe(
+      "Recettes officielles Synap uniquement"
+    );
+    // A value the pod adds later never leaks as a raw token.
+    expect(en.option("every_source").label).toBe("Every source");
+    const unknown = podChoiceWords("governance.some_new_choice");
+    expect(unknown.label).toBe("Some new choice");
+    expect(unknown.option("a_b").label).toBe("A b");
   });
 });

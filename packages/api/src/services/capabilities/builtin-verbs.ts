@@ -20,7 +20,15 @@
  */
 
 import { z } from "zod";
+import {
+  CLEANUP_PACK_ACTIONS,
+  MAX_ANALYSIS_CLAIM_CHARS,
+} from "@synap-core/types/pod-hygiene";
 import { vaultSecretIdOf } from "@synap-core/types/vault";
+import { CATALOG_DETAILS } from "@synap-core/types/design-board";
+import { STORYBOOK_CHANGED_MAX } from "@synap-core/types/storybook";
+import { timeZoneOr, todayInTimeZone } from "@synap-core/types/time";
+import { withMarketplaceKindAliases } from "@synap-core/types/marketplace-source";
 import {
   renderText,
   type TextTemplateMiss,
@@ -39,8 +47,7 @@ import { TRPCError } from "@trpc/server";
 import { captureStatusForReceiptState } from "../capture-agent/capture-receipt-state.js";
 import {
   buildDegradedNextStep,
-  describeDegradedForAgent,
-  isDegradedReasonRetryable,
+  describeDegradedCapture,
 } from "../capture-agent/capture-degraded-guidance.js";
 import {
   db,
@@ -50,7 +57,6 @@ import {
   desc,
   drizzleSql,
   channels,
-  views,
   entities,
   relations,
   type messages,
@@ -65,12 +71,16 @@ import {
   MessageAuthorType,
   MessageDirection,
   getActingAgentUserId,
+  assertNoUnfiledAskDefinition,
   messagingAccounts,
   profiles,
   users,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
+import { measureCheckParams } from "./measure-check.js";
+import { runMeasureCheck } from "./measure-check-read.js";
+import { perfReportParams } from "../perf/perf-report-params.js";
 // Type-only imports (erased at runtime). The heavy access layer + the channel
 // util are LAZY-imported inside the read/write handlers (mirroring how
 // channelCreateHandler lazy-imports channelsRouter), so this module's load graph
@@ -86,10 +96,16 @@ import {
 import { assertKnownProfileSlug } from "../../utils/assert-known-profile-slug.js";
 import {
   placeArtboardDeck,
-  ArtboardDeckSlideSchema,
+  ArtboardDeckSchema,
   BoardPlacementOptionsSchema,
 } from "./place-artboard-deck.js";
 import { VerbRefusal } from "./verb-refusal.js";
+import {
+  hostAdapter,
+  INBOUND_SOURCE_HOSTS,
+  VERCEL_TARGETS,
+  type HostConnectRequest,
+} from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
@@ -106,14 +122,18 @@ import { recommendRaiseCeilingForAllAgents } from "../proposals/recommend-raise-
 import { recommendRaiseProposalCapForAllAgents } from "../proposals/recommend-raise-proposal-cap.js";
 import { recommendTightenPostureForAllChannels } from "../proposals/recommend-tighten-posture.js";
 import { scanAutomationHealth } from "../proposals/automation-health.js";
+import { HEALTH_SECTIONS } from "../health/metrics/types.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
   buildPackageSkeleton,
+  CONNECT_A_CAPABILITY_SKILL,
+  SCAFFOLD_AUTH_KINDS,
   SCAFFOLDABLE_CATEGORIES,
 } from "./market-scaffold.js";
 import {
   pdfCompressParams,
+  pdfFromDocumentParams,
   pdfInfoParams,
   pdfMergeParams,
   pdfOcrParams,
@@ -122,6 +142,10 @@ import {
   pdfToMarkdownParams,
   pdfToPdfParams,
 } from "../pdf/params.js";
+import { createLogger } from "@synap-core/core";
+
+const logger = createLogger({ module: "builtin-verbs" });
+
 // marketplace-install.ts pulls in the full router graph (create-from-definition.ts
 // imports playbooksRouter/automationsRouter/toolsRouter/skillsRouter at top
 // level) — it and catalog-cache-query.ts are lazy-imported inside the two
@@ -166,7 +190,12 @@ export interface BuiltinVerbContext {
    * with the identity and run session decision D4 judges. Every other verb is
    * unchanged by it, and the capability gate never sees it.
    */
-  automationRun?: { sessionId: string; agentUserId: string | null } | null;
+  automationRun?: {
+    sessionId: string;
+    agentUserId: string | null;
+    /** The agent that wrote the automation: attribution only (0466). */
+    authorAgentUserId?: string | null;
+  } | null;
   /**
    * SELF-GATED verbs only (`SELF_GATED_BUILTIN_VERBS`, execute-capability.ts):
    * the outer capability gate decided this run needs the person's review and
@@ -178,6 +207,19 @@ export interface BuiltinVerbContext {
   governanceReason?: string | null;
   /** What a pod app asked (an intent action), for the approval screen. */
   intentRequest?: Record<string, unknown> | null;
+  /**
+   * The APPROVED proposal this run applies, when it is one (the executor's
+   * `provenance.proposalId`, `execute-capability.ts`). Read by a handler that
+   * keeps which approval made its write (`http.allow_host`); never a gate input.
+   */
+  proposalId?: string | null;
+  /**
+   * `computer.run_recipe` only: the run was let through WITHOUT the person's
+   * approval because it is a read (`readRecipeRunAtAsk`). The recipe queued
+   * must be the one that was checked (its fingerprint), or nothing is queued.
+   * Set by `executeCapability` alone, never from a request field.
+   */
+  readRecipe?: { fingerprint: string } | null;
 }
 
 export type BuiltinVerbHandler = (
@@ -312,26 +354,19 @@ const feedPostHandler: BuiltinVerbHandler = async (params, ctx) => {
 
 /**
  * output.generate — place a multi-slide artboard deck (carousel/deck) onto a
- * whiteboard, IN-PROCESS, through the SAME `placeArtboardDeck` emit the Hub REST
- * `POST /whiteboards/:viewId/place` route calls. This is the governed, discoverable
- * capability surface for "generate output": any client finds it via
- * list_capabilities and runs it via run_capability, while the existing IS-tool →
- * /whiteboards/place path keeps working unchanged (hybrid, not a migration).
+ * whiteboard, IN-PROCESS, through THE place door (`placeOnBoard`, via
+ * `placeArtboardDeck`): the same governed write as Hub
+ * `POST /whiteboards/:viewId/placements` and MCP `synap_place_on_board`. Any
+ * client finds it via list_capabilities and runs it via run_capability.
  *
- * The args mirror the existing place resource: a board id (viewId) + workspace
- * lens + the artboard-deck fields (preset, title, slides[{html,title?}]). The
- * emit itself is NOT reimplemented here — it delegates to the shared function so
- * the socket event shape has exactly one home.
+ * The args mirror the deck resource: a board id (viewId) + workspace lens +
+ * the artboard-deck fields (preset, title, slides[{html,title?}]).
  */
 const outputGenerateParams = z.object({
   /** The whiteboard view id (board) to place the deck onto. */
   boardId: z.string().uuid(),
-  /** Deck preset (e.g. a layout/style key the board client understands). */
-  preset: z.string().min(1),
-  /** Optional deck title. */
-  title: z.string().max(500).optional(),
-  /** One or more slides, each with HTML content + optional title. */
-  slides: z.array(ArtboardDeckSlideSchema).min(1),
+  /** The deck: preset, optional title, one or more slides (the door's own schema). */
+  ...ArtboardDeckSchema.shape,
   /** Optional layout hints forwarded to the board client verbatim. */
   options: BoardPlacementOptionsSchema.optional(),
 });
@@ -364,33 +399,23 @@ const outputGenerateHandler: BuiltinVerbHandler = async (params, ctx) => {
     });
   }
 
-  // Confirm the target board actually lives in the acting workspace. Without
-  // this a member of workspace A could emit a board:place onto a board in
-  // workspace B by passing its viewId. (The verb is emit-only, no read leak,
-  // but this closes the cross-workspace placement surface the review flagged.)
-  const [board] = await db
-    .select({ id: views.id })
-    .from(views)
-    .where(
-      and(eq(views.id, input.boardId), eq(views.workspaceId, ctx.workspaceId))
-    )
-    .limit(1);
-  if (!board) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: "Board not found in the acting workspace.",
-    });
-  }
-
-  // Delegate to the SHARED emit — the SAME function the /whiteboards/:id/place
-  // route uses. No duplicated event logic.
-  const result = placeArtboardDeck({
+  // The place door fences the board to the acting workspace itself
+  // (`workspaceId` below: another space's board is not found).
+  // THE place door: governed, written into the open board or its saved file.
+  const result = await placeArtboardDeck({
     viewId: input.boardId,
     deck: { preset: input.preset, title: input.title, slides: input.slides },
     options: input.options,
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    workspaceId: ctx.workspaceId,
   });
 
-  return { boardId: result.viewId, slideCount: result.slideCount };
+  return {
+    boardId: result.viewId,
+    slideCount: result.slideCount,
+    placement: result.placement,
+  };
 };
 
 /**
@@ -802,6 +827,7 @@ const messageInterpretHandler: BuiltinVerbHandler = async (params, ctx) => {
       reason === "degraded" && Array.isArray(structured?.entities)
         ? (structured.entities as Array<Record<string, unknown>>)
         : undefined;
+    const degradedWords = describeDegradedCapture(degradedReason);
 
     return {
       status: "no_proposal",
@@ -817,8 +843,8 @@ const messageInterpretHandler: BuiltinVerbHandler = async (params, ctx) => {
         ? {
             degraded: true as const,
             ...(degradedReason ? { degradedReason } : {}),
-            degradedMessage: describeDegradedForAgent(degradedReason),
-            degradedRetryable: isDegradedReasonRetryable(degradedReason),
+            degradedMessage: degradedWords.message,
+            degradedRetryable: degradedWords.retryable,
           }
         : {}),
       ...(salvagedEntities?.length
@@ -1681,6 +1707,15 @@ const documentCreateParams = z.object({
 
 const documentCreateHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = documentCreateParams.parse(params);
+  // `documents.create` is a person's write (it files no question and stamps
+  // the person as author): an agent running this verb with a question
+  // DEFINITION in its markdown is refused, never stored raw. Refused rather
+  // than re-routed through Hub `createDocument`, which would FILE it at write:
+  // a new at-write filing path decision D2 (filing at approval) would remove.
+  assertNoUnfiledAskDefinition(
+    [input.content ?? ""],
+    getActingAgentUserId() ?? ctx.agentUserId ?? null
+  );
 
   // documents.create is workspaceProcedure — requires an acting workspace lens,
   // mirroring channel.create / graph.link.
@@ -1930,6 +1965,19 @@ const lensPageHandler: BuiltinVerbHandler = async (params, ctx) => {
   } as unknown as Context);
   return caller.list(lensPageListInput(input));
 };
+
+/**
+ * measure.check — a criterion's KPI, MEASURED: one existing cell-bridge read
+ * op (`entities.list`, `lifecycle.board`, `lifecycle.throughput`,
+ * `attention.count`) read as the caller in the run's space, its one number
+ * compared with a bar. Returns `{ passed, detail: { value, threshold,
+ * comparator, op } }`, which the evaluator records as the grade and its
+ * evidence. The read and the procedures it reuses: `measure-check-read.ts`;
+ * the arguments, the number per op and the comparison: `measure-check.ts`.
+ * Read-only.
+ */
+const measureCheckHandler: BuiltinVerbHandler = (params, ctx) =>
+  runMeasureCheck(params, ctx);
 
 // ── Kind + Facets (roles) ─────────────────────────────────────────────────────
 //
@@ -2403,20 +2451,24 @@ const marketSearchHandler: BuiltinVerbHandler = async (params, ctx) => {
 
 const marketInstallParams = z.object({
   slug: z.string().min(1).max(200),
-  kind: z.enum([
-    "capability",
-    "automation",
-    "template",
-    "cell",
-    "skill",
-    "view",
-    // An agent template (`runMarketInstall` case "agent", one write:
-    // `installAgentTemplate`). The browser routes an `agent` package here.
-    "agent",
-    // Synap's renderer bundle (`applyMarketInstall` → `installOfficialRendererBundle`):
-    // fetched from this pod's control plane, managed pods only.
-    "renderer-bundle",
-  ]),
+  // The Control Plane's names are accepted too: `workflow` is an automation,
+  // as `synap market --type` lists it (237175b5).
+  kind: withMarketplaceKindAliases(
+    z.enum([
+      "capability",
+      "automation",
+      "template",
+      "cell",
+      "skill",
+      "view",
+      // An agent template (`runMarketInstall` case "agent", one write:
+      // `installAgentTemplate`). The browser routes an `agent` package here.
+      "agent",
+      // Synap's renderer bundle (`applyMarketInstall` → `installOfficialRendererBundle`):
+      // fetched from this pod's control plane, managed pods only.
+      "renderer-bundle",
+    ])
+  ),
   version: z.string().max(100).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
   /**
@@ -2518,7 +2570,10 @@ function recipeRunInput(
 const runRecipeHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = runRecipeParams.parse(params);
   const { queueRecipeRun } = await import("../host-jobs/hosted-verbs.js");
-  const out = await queueRecipeRun(recipeRunInput(input, ctx));
+  const out = await queueRecipeRun({
+    ...recipeRunInput(input, ctx),
+    expectRecipe: ctx.readRecipe?.fingerprint ?? null,
+  });
   // A refusal is a definite not-run with the next step (`verb-refusal.ts`):
   // an approval records its sentence and can be retried.
   if (!out.ok)
@@ -2527,8 +2582,74 @@ const runRecipeHandler: BuiltinVerbHandler = async (params, ctx) => {
       RECIPE_REFUSAL_CLASS[out.code] ?? "validation",
       out.code
     );
-  return out.result;
+  // A READ recipe answers in the same call when it can (Libraries P3,
+  // founder decision D4): up to 10 s for the computer to take it, run it and
+  // send back what it printed; past that, the queued answer is the handle.
+  if ((out.job.spec as { effect?: unknown }).effect !== "read")
+    return out.result;
+  const { awaitHostVerbRun, stillRunningResult, READ_RECIPE_WAIT_MS } =
+    await import("../host-jobs/hosted-verbs.js");
+  const startedAt = Date.now();
+  const answer = await awaitHostVerbRun(
+    ctx.userId,
+    out.job.id,
+    READ_RECIPE_WAIT_MS
+  );
+  if (answer?.state === "done") return answer.result;
+  if (answer?.state === "failed")
+    throw new VerbRefusal(
+      `“${out.result.recipe}” (${out.result.capabilityKey}) failed on ${out.result.computer.name}: ${answer.error}`,
+      "provider",
+      "RECIPE_FAILED"
+    );
+  return stillRunningResult(out.result, Date.now() - startedAt);
 };
+
+/**
+ * A builtin verb's parameter ALIASES, resolved at the capability door
+ * (`executeCapability`) before the gate, the parameter check and the
+ * handler: a call naming a value by another word is rewritten to the word
+ * the verb declares. The seeded declaration, a filed proposal and the
+ * handler then read one word, and a strict handler schema never meets the
+ * alias.
+ * - `computer.run_recipe` `device`: one of the person's computers named by
+ *   its device id (`computerFromDeviceArgs`), rewritten to `computer`.
+ */
+export async function resolveBuiltinParamAliases(
+  verb: string,
+  parameters: Record<string, unknown> | undefined,
+  ctx: { userId: string; agentUserId?: string | null }
+): Promise<
+  | { ok: true; parameters: Record<string, unknown> | undefined }
+  | { ok: false; error: string }
+> {
+  if (
+    verb !== "computer.run_recipe" ||
+    !parameters ||
+    !Object.hasOwn(parameters, "device")
+  )
+    return { ok: true, parameters };
+  const { device, ...rest } = parameters;
+  const [{ computerFromDeviceArgs }, { AccessContext }] = await Promise.all([
+    import("../fleet/devices.js"),
+    import("../../access/index.js"),
+  ]);
+  const named = await computerFromDeviceArgs(
+    AccessContext.agent({
+      userId: ctx.userId,
+      agentUserId: ctx.agentUserId ?? null,
+    }),
+    { computer: rest.computer, device }
+  );
+  if (!named.ok) return named;
+  return {
+    ok: true,
+    parameters:
+      named.computer === undefined
+        ? rest
+        : { ...rest, computer: named.computer },
+  };
+}
 
 /**
  * Each refusal's failure class (the approval's recovery affordance): what is
@@ -2544,6 +2665,7 @@ const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   COMPUTER_AMBIGUOUS: "validation",
   BAD_PARAMS: "validation",
   NO_SPACE: "validation",
+  RECIPE_CHANGED: "conflict",
 };
 
 /**
@@ -2586,6 +2708,53 @@ export async function recipeRunRefusalAtFiling(
   )
     return null;
   return { reasonCode: planned.code, message: planned.error };
+}
+
+/**
+ * Is this AGENT's `computer.run_recipe` call a read that runs at once, without
+ * the person's approval (founder, 30 Nov 2026: "all read only search should
+ * runs freely")? Asked by `executeCapability` BEFORE the gate: a yes marks the
+ * run `readOnly` there, which still meets the person's "Never", origin trust
+ * and the approval of the verb itself. The plan is the SAME one the queue
+ * makes (`planRecipeRun`); the rule is `recipeReadVerdict`.
+ *
+ * Null = not a read: the run goes through the gate as before (and is filed
+ * for review). A call that does not parse, a plan that refuses, and a read
+ * that fails are all null: never run without asking on a fact not read.
+ */
+export async function readRecipeRunAtAsk(
+  params: Record<string, unknown>,
+  ctx: { userId: string; workspaceId: string | null; agentUserId: string }
+): Promise<{ computerId: string; fingerprint: string } | null> {
+  const parsed = runRecipeParams.safeParse(params);
+  if (!parsed.success) return null;
+  try {
+    const { planRecipeRun, recipeRunRead } =
+      await import("../host-jobs/hosted-verbs.js");
+    const planned = await planRecipeRun(
+      recipeRunInput(parsed.data, {
+        userId: ctx.userId,
+        workspaceId: ctx.workspaceId,
+        agentUserId: ctx.agentUserId,
+      })
+    );
+    if (!planned.ok) return null;
+    const read = await recipeRunRead({
+      plan: planned.plan,
+      capabilityKey: parsed.data.capability,
+      userId: ctx.userId,
+      agentUserId: ctx.agentUserId,
+    });
+    return read.read
+      ? { computerId: read.computerId, fingerprint: read.fingerprint }
+      : null;
+  } catch (err) {
+    logger.warn(
+      { err, capability: parsed.data.capability, recipe: parsed.data.recipe },
+      "read recipe check failed: the run asks as before"
+    );
+    return null;
+  }
 }
 
 const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
@@ -2640,14 +2809,19 @@ const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
 
 /**
  * inbound_source.connect — wire a space's inbound webhook source into the
- * site that posts to it (decision abaaa696): the pod mints the source and
- * sets its URL and secret in the host's environment, so no person pastes the
- * secret and no agent ever holds it. The handler NEVER acts: whatever the
- * caller and the verdict, it files the direct proposal
- * `webhook/inbound_source.connect` after a preflight, and the person's
- * console approval does the work (`executors/webhook.ts`). Self-gated
+ * sender that posts to it (decision abaaa696): the pod mints the source and
+ * hands its URL and secret to the host (a site's environment, a code host's
+ * webhook), so no person pastes the secret and no agent ever holds it. The
+ * handler NEVER acts: whatever the caller and the verdict, it files the direct
+ * proposal `webhook/inbound_source.connect` after a preflight, and the
+ * person's console approval does the work (`executors/webhook.ts`). Self-gated
  * (`SELF_GATED_BUILTIN_VERBS`) so a propose verdict reaches it instead of a
  * generic capability run, whose approval would store the secret's value.
+ *
+ * TWO SCHEMAS: this one is the verb's advertised contract (every host's
+ * fields, the host-specific ones optional, no host default but `host`); the
+ * named host's adapter (`webhooks/hosts/`) then parses its own fields
+ * strictly, with its defaults, and refuses another host's fields.
  */
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/;
 const inboundSourceConnectParams = z
@@ -2656,16 +2830,18 @@ const inboundSourceConnectParams = z
     workspaceId: z.string().uuid().optional(),
     /** The source name the space's automations declare. */
     name: z.string().trim().min(1).max(200),
-    host: z.enum(["vercel"]).default("vercel"),
-    /** The host project, by id or name. */
-    project: z.string().trim().min(1).max(200),
+    host: z.enum(INBOUND_SOURCE_HOSTS).default(INBOUND_SOURCE_HOSTS[0]),
+    /** vercel: the host project, by id or name. */
+    project: z.string().trim().min(1).max(200).optional(),
     teamId: z.string().trim().min(1).max(200).optional(),
-    urlEnvKey: z.string().regex(ENV_KEY),
-    secretEnvKey: z.string().regex(ENV_KEY),
-    target: z
-      .enum(["production", "preview", "development"])
-      .default("production"),
-    redeploy: z.boolean().default(true),
+    urlEnvKey: z.string().regex(ENV_KEY).optional(),
+    secretEnvKey: z.string().regex(ENV_KEY).optional(),
+    target: z.enum(VERCEL_TARGETS).optional(),
+    redeploy: z.boolean().optional(),
+    /** github: the organization's login. */
+    org: z.string().trim().min(1).max(39).optional(),
+    /** github: the webhook's events (GitHub's names; "*" = every event). */
+    events: z.array(z.string().trim().min(1).max(64)).min(1).max(50).optional(),
     replaceExistingSecret: z.boolean().default(false),
     /** Why, in the agent's words, for the card. */
     reasoning: z.string().max(2000).optional(),
@@ -2673,7 +2849,7 @@ const inboundSourceConnectParams = z
   .strict();
 
 const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
-  const { reasoning, workspaceId, ...rest } =
+  const { reasoning, workspaceId, name, replaceExistingSecret, ...rest } =
     inboundSourceConnectParams.parse(params);
   const space = workspaceId ?? ctx.workspaceId;
   if (!space) {
@@ -2681,6 +2857,24 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
       code: "BAD_REQUEST",
       message:
         "inbound_source.connect needs the space the source belongs to (workspaceId).",
+    });
+  }
+  // The host's own fields, strictly: its required fields and defaults, and
+  // no field of another host.
+  const hostFields = Object.fromEntries(
+    Object.entries(rest).filter(([, v]) => v !== undefined)
+  );
+  const parsedHost = hostAdapter(rest.host).schema.safeParse(hostFields);
+  if (!parsedHost.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `inbound_source.connect with host ${rest.host}: ${parsedHost.error.issues
+        .map((i) =>
+          i.code === "unrecognized_keys"
+            ? `${i.keys.join(", ")} ${i.keys.length > 1 ? "are not fields" : "is not a field"} of this host`
+            : `${i.path.join(".") || "request"}: ${i.message}`
+        )
+        .join("; ")}`,
     });
   }
   // An automation step has no one to show the card to at run time, and this
@@ -2695,7 +2889,12 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { proposeInboundSourceConnect } =
     await import("../webhooks/connect-inbound-source.js");
   return proposeInboundSourceConnect({
-    request: { ...rest, workspaceId: space },
+    request: {
+      ...parsedHost.data,
+      workspaceId: space,
+      name,
+      replaceExistingSecret,
+    } as HostConnectRequest,
     userId: ctx.userId,
     agentUserId: ctx.agentUserId ?? null,
     sessionId: ctx.sessionId ?? null,
@@ -2739,9 +2938,13 @@ const inboundSourceConnectHandler: BuiltinVerbHandler = async (params, ctx) => {
  * carries the package name + category), the BODY (which carries `meta.slug`
  * verbatim), the PROJECT link, and the entity row itself.
  *
- * `category: "skill"` is NOT offered, matching the CLI: the Control Plane's
- * package schema has no standalone slot for a skill, so a skeleton for one
- * could never publish.
+ * `category: "skill"` scaffolds a standalone skill package (the CP's singular
+ * `skill:` slot, the CLI's skeleton). It was refused until 30 Nov 2026 on the
+ * stale claim that the CP had no slot for one.
+ *
+ * `auth` (capability only): `api-key` scaffolds a vault-backed key; the reply
+ * of every capability scaffold names the skill that teaches every connection
+ * kind (`CONNECT_A_CAPABILITY_SKILL`), the OAuth/Nango and MCP arms included.
  *
  * This is a WRITE verb: it is absent from READ_ONLY_BUILTIN_VERBS and flows
  * through the full capability gate as well.
@@ -2760,6 +2963,8 @@ const marketScaffoldParams = z
       ),
     /** Which package shape to scaffold. Defaults to a workspace template. */
     category: z.enum(SCAFFOLDABLE_CATEGORIES).default("workspace"),
+    /** Capability only: how it authenticates. Defaults to `none`. */
+    auth: z.enum(SCAFFOLD_AUTH_KINDS).optional(),
     /** Optional explicit workspace lens; defaults to the acting workspace (or pod-wide). */
     workspaceId: z.string().uuid().optional(),
     /**
@@ -2772,18 +2977,24 @@ const marketScaffoldParams = z
   .strict();
 
 const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
-  // Honour the CLI's known refusal WITH ITS REASON rather than letting the enum
-  // emit a generic "invalid value" — the caller is asking for something that
-  // cannot exist, not something misspelled.
-  if ((params as { category?: unknown }).category === "skill") {
+  const input = marketScaffoldParams.parse(params);
+  if (input.auth && input.category !== "capability") {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        "A skill is not scaffoldable: the Control Plane's package schema has no standalone slot for one (skills only exist nested inside a capability's skills[]). Scaffold a capability instead and edit its skills[].",
+      message: `auth applies to category "capability" only, not "${input.category}".`,
     });
   }
-  const input = marketScaffoldParams.parse(params);
-  const skeleton = buildPackageSkeleton(input.slug, input.category);
+  const skeleton = buildPackageSkeleton(
+    input.slug,
+    input.category,
+    input.auth ?? "none"
+  );
+  // Where an agent learns to connect what it just scaffolded (the OAuth arm has
+  // no skeleton: its example lives in the skill).
+  const connect =
+    input.category === "capability"
+      ? `Connections (API key, OAuth through Nango, MCP server), what the person must do, and the checks before market_publish: load_skill("${CONNECT_A_CAPABILITY_SKILL}").${input.auth === "api-key" ? "" : ' For an API key, scaffold with auth: "api-key".'}`
+      : undefined;
 
   // Mirrors entityCreateHandler exactly: entities.create is a podProcedure, so
   // membership is pre-checked only when a workspace lens IS in play (a
@@ -2848,7 +3059,7 @@ const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
     return {
       status: proposedView.status,
       // Allocated at propose-time so the caller can reference it before
-      // approval; absent on a join gate, where no id was ever allocated.
+      // approval.
       entityId: proposedView.proposedEntityId ?? null,
       proposalId: proposedView.proposalId,
       // The door already built the review link — never rebuild it here.
@@ -2859,6 +3070,7 @@ const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
       category: input.category,
       fileName: skeleton.fileName,
       summary: `Skeleton for ${input.category} package "${input.slug}" (${skeleton.body.length} chars) is awaiting your review. Open the url to approve it, then edit and publish with \`synap market publish\`.`,
+      ...(connect ? { connect } : {}),
     };
   }
 
@@ -2872,6 +3084,7 @@ const marketScaffoldHandler: BuiltinVerbHandler = async (params, ctx) => {
     fileName: skeleton.fileName,
     // ONE LINE. The body is deliberately not returned — open the url to edit it.
     summary: `Skeleton for ${input.category} package "${input.slug}" saved as a draft document entity (${skeleton.body.length} chars). Open the url to edit, then publish with \`synap market publish\`.`,
+    ...(connect ? { connect } : {}),
   };
 };
 
@@ -3472,8 +3685,13 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     });
   }
   // An automation's send is the automation's agent drafting: propose, never
-  // send as the owner (design §4).
-  const agentUserId = ctx.agentUserId ?? ctx.automationRun?.agentUserId ?? null;
+  // send as the owner (design §4). The drafting agent is the automation's
+  // author, also when its owner's approval judges the run (0466).
+  const agentUserId =
+    ctx.agentUserId ??
+    ctx.automationRun?.authorAgentUserId ??
+    ctx.automationRun?.agentUserId ??
+    null;
   const mustPropose = ctx.mustPropose === true || !!ctx.automationRun;
 
   let channelId = input.channelId ?? null;
@@ -3885,14 +4103,54 @@ const automationRecommendHealthHandler: BuiltinVerbHandler = async (
   return scanAutomationHealth();
 };
 
+/**
+ * pod_health.read_section — one pod health section (`work` or `reactions`),
+ * exactly as `synap_diagnose type:<section>` answers it: the marks, the KPIs
+ * and their 14-day trends, read by the SAME function
+ * (`readHealthSection` → `diagnoseHealthSection`). It exists because a
+ * playbook run on the pod's own AI names run tools, needs, intents and verbs,
+ * never `synap_diagnose` (finding 4cf42221; playbook "Analyze pod health").
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing, so the gate runs it
+ * with no proposal. Read-only is not an authorization claim: the read gates
+ * itself on the diagnose rule. The pod owner or an admin (or an agent or the
+ * pod's AI acting for one) with full access reads it; a narrowed access limit
+ * is answered `{status:'withheld', section, reason, allowed}`; a plain member
+ * is refused. A failed read throws, never an empty answer.
+ */
+export const podHealthReadSectionParams = z
+  .object({ section: z.enum(HEALTH_SECTIONS) })
+  .strict();
+
+const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { section } = podHealthReadSectionParams.parse(params);
+  const { readHealthSection } = await import("../diagnose/health-section.js");
+  return readHealthSection(ctx.userId, section);
+};
+
+/**
+ * perf.report — what the pod measured of its own load over a window (default
+ * the last hour): Postgres statement time and calls with the top statements
+ * and their normalized text, MCP tool timings, and the window before it for
+ * deltas (`services/perf/perf-report.ts`). It exists because on 22 Dec 2026
+ * that measurement took root SSH and the pod's own agents could not make it.
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing. Not an
+ * authorization claim: the read refuses anyone but the pod's owner or an
+ * admin (or an agent acting for one), and any key with limited access.
+ */
+const perfReportHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { readPerfReportForCaller } = await import("../perf/perf-report.js");
+  return readPerfReportForCaller(ctx.userId, params);
+};
+
 // ── Config REVISION half — playbook + automation ─────────────────────────────
 //
 // The substrate could BUILD config (playbook.create / automation.create) but
 // never REVISE it: a live playbook whose `subjectProfile` pointed at a kind
 // that no longer exists could not be repaired from any agent surface, and an
-// agent-authored automation — which ALWAYS lands `draft`
-// (`insertAutomationAfterGovernance`'s `forceDraft`) — could never be switched
-// on. These four verbs close that, each delegating to the EXISTING governed
+// agent-authored automation no person approved — born `draft`
+// (`automationStatusAtCreate`) — could never be switched on. These four verbs close that, each delegating to the EXISTING governed
 // tRPC procedure exactly like `entity.update` does. No logic is re-implemented
 // here, and every return is surfaced VERBATIM so a `{ status: "proposed" }`
 // outcome is reported as the success it is.
@@ -4585,6 +4843,72 @@ const propertyDefProposeRetireHandler: BuiltinVerbHandler = async (
   });
 };
 
+/**
+ * pod_hygiene.propose_pack — an agent files what its analysis found as ONE
+ * cleanup pack for the person (`services/pod-hygiene/propose-pack.ts`,
+ * `origin: "analysis"`). SELF-GATED (`SELF_GATED_BUILTIN_VERBS`): it files a
+ * PENDING `pod_hygiene/cleanup_pack` under every verdict and applies nothing,
+ * so a capability.run in front of it would be a second approval. Every item
+ * is measured again server-side by its action's `inspect`; suppressed refs
+ * are reported, never re-filed. Pod owner or admin, or an agent acting for
+ * one; a plain member is refused.
+ */
+export const podHygieneProposePackParams = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            action: z.enum(CLEANUP_PACK_ACTIONS),
+            subjectId: z.string().min(1).max(200),
+            qualifier: z.string().min(1).max(500).optional(),
+            params: z.record(z.string(), z.unknown()).optional(),
+            analysis: z
+              .object({
+                verdict: z.enum(["evidence", "inconclusive"]),
+                claim: z.string().trim().min(1).max(MAX_ANALYSIS_CLAIM_CHARS),
+              })
+              .strict(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(100),
+    sessionId: z.string().uuid().optional(),
+  })
+  .strict();
+
+const podHygieneProposePackHandler: BuiltinVerbHandler = async (
+  params,
+  ctx
+) => {
+  const input = podHygieneProposePackParams.parse(params);
+  const { proposeCleanupPack } = await import("../pod-hygiene/propose-pack.js");
+  const filed = await proposeCleanupPack({
+    callerUserId: ctx.userId,
+    agentUserId: getActingAgentUserId() ?? ctx.agentUserId ?? null,
+    // The caller's session is kept only when it is the person's own; the
+    // run's own session otherwise (`resolveFilingSession`).
+    sessionId: input.sessionId ?? null,
+    contextSessionId: ctx.sessionId ?? null,
+    items: input.items,
+  });
+  // A read that failed is not "nothing to tidy": a filing that could measure
+  // none of what it was asked to is a FAILED run on every path (direct or
+  // self-gated), never an applied one.
+  if (filed.status === "inspect_failed") {
+    const refs = filed.failed.map((f) => f.ref).join(", ");
+    // A refusal (`verb-refusal.ts`), so the run door answers it as a failed
+    // run with its sentence, classed `transient`: the reads may work again.
+    throw new VerbRefusal(
+      `Nothing was filed: ${filed.failed.length} candidate(s) could not be measured (${refs}); ${filed.refused.length} refused, ${filed.suppressed.length} suppressed. Try again.`,
+      "transient",
+      "INSPECT_FAILED"
+    );
+  }
+  return filed;
+};
+
 // ── Read one link ("Any link → data") ──────────────────────────────────────────
 //
 // `web.read` is the AGENT's door onto the ONE url-reader door (`readUrl`,
@@ -4627,6 +4951,124 @@ const webReadHandler: BuiltinVerbHandler = async (params, ctx) => {
   );
 };
 
+// ── Read a public JSON API ("http.get_json") ───────────────────────────────────
+//
+// Keyless public data (agent report 25a60263; founder answer 12, 21 Nov 2026):
+// a GET to a host on the pod's allow-list, through the guarded https fetch,
+// parsed JSON back (`http-get-json.ts`). Read-only (READ_ONLY_BUILTIN_VERBS):
+// it mutates nothing in the pod, and the host list bounds where it may reach.
+// `http.allow_host` is the ONE door onto that list: declared `proposeOnly`
+// (no rule runs it for an agent: an agent's ask is a proposal the person
+// approves) and, run directly, only by a pod admin.
+
+const httpGetJsonParams = z.object({
+  /** The https URL to GET. Its host must be on the pod's allow-list. */
+  url: z.string().trim().min(1).max(4096),
+  /** Query parameters, added to the URL. */
+  query: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
+  /** Accept and Accept-Language only. */
+  headers: z.record(z.string(), z.string().max(500)).optional(),
+});
+
+const httpGetJsonHandler: BuiltinVerbHandler = async (params) => {
+  const input = httpGetJsonParams.parse(params);
+  const { httpGetJson } = await import("./http-get-json.js");
+  return httpGetJson(input);
+};
+
+const httpAllowHostParams = z.object({
+  /** The host to allow, e.g. "recherche-entreprises.api.gouv.fr". */
+  host: z.string().trim().min(1).max(253),
+  /** Why it is needed: shown on the proposal the person reviews. */
+  reason: z.string().trim().max(1000).optional(),
+});
+
+const httpAllowHostHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = httpAllowHostParams.parse(params);
+  const { allowHost, normalizeHost } = await import("./http-get-json.js");
+  // The gate proposes every agent run of this verb (`proposeOnly`); an
+  // approved proposal re-runs it as the person who approved it. An agent
+  // reaching here directly is refused, whatever let it through.
+  if (ctx.agentUserId) {
+    throw new VerbRefusal(
+      "An agent cannot add a host itself: http.allow_host files a proposal the person approves.",
+      "permission"
+    );
+  }
+  const { isPodAdmin } = await import("../../utils/workspace-role.js");
+  if (!(await isPodAdmin(ctx.userId))) {
+    throw new VerbRefusal(
+      "Only a pod admin can add a host to the pod's allow-list.",
+      "permission"
+    );
+  }
+  const host = normalizeHost(input.host);
+  if (!host) {
+    throw new VerbRefusal(
+      `"${input.host}" is not a public host name (give the name only, e.g. "api.example.org": no scheme, port or path).`,
+      "validation"
+    );
+  }
+  // Kept with the host: why it was asked, and the approval that added it.
+  return {
+    status: "allowed",
+    ...(await allowHost(host, ctx.userId, {
+      reason: input.reason ?? null,
+      proposalId: ctx.proposalId ?? null,
+    })),
+  };
+};
+
+// ── Close an AI report by its merged PR ("agent_report.mark_fixed") ──────────
+//
+// The operator's pod tells its Control Plane that a merged backend PR fixed
+// the AI report behind a finding (design 71d8f3ce). Built like
+// `http.allow_host`: declared `proposeOnly` (an agent's run is a proposal the
+// person approves, re-run as that person) and, run directly, only by a pod
+// admin. The report id and the PR come from the pod's own records
+// (`agent-report-mark-fixed.ts`), never from the caller alone.
+
+const agentReportMarkFixedParams = z.object({
+  /** The finding whose AI report is closed. */
+  findingId: z.string().uuid(),
+  /** The merged Synap-core/backend PR number recorded on its session. */
+  pr: z.number().int().positive(),
+});
+
+const agentReportMarkFixedHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = agentReportMarkFixedParams.parse(params);
+  // A session criterion's check (`evaluate.ts`) runs its verb with
+  // suppressProposal and NO agentUserId, so an agent could reach this verb
+  // through its own session's criterion as the person. The ctx carries no
+  // flag for that run; its parameters always do (the evaluator adds
+  // `criterionKey` after the criterion's own). This verb is never a check:
+  // refused there, unless it is an approved proposal's replay.
+  if (params.criterionKey !== undefined && !ctx.proposalId) {
+    throw new VerbRefusal(
+      "agent_report.mark_fixed is not a check: it cannot run as a session criterion.",
+      "permission",
+      "NOT_A_CHECK"
+    );
+  }
+  if (ctx.agentUserId) {
+    throw new VerbRefusal(
+      "An agent cannot close a report itself: agent_report.mark_fixed files a proposal the person approves.",
+      "permission"
+    );
+  }
+  const { isPodAdmin } = await import("../../utils/workspace-role.js");
+  if (!(await isPodAdmin(ctx.userId))) {
+    throw new VerbRefusal(
+      "Only a pod admin can close an AI report on the Control Plane.",
+      "permission"
+    );
+  }
+  const { markAgentReportFixed } = await import("./agent-report-mark-fixed.js");
+  return markAgentReportFixed(input);
+};
+
 // ── Search the web ("web.search") ─────────────────────────────────────────────
 //
 // The agent's door onto `searchWeb` (web-search.ts): runs an installed search
@@ -4656,6 +5098,208 @@ const webSearchHandler: BuiltinVerbHandler = async (params, ctx) => {
     input.query,
     input.provider !== undefined ? { provider: input.provider } : {}
   );
+};
+
+// ── Search inside a library ("library.search") ────────────────────────────────
+//
+// The verb form of MCP `synap_search_library` (Libraries design b6ad886c, P3):
+// the same service (`services/libraries/search.ts`), so a playbook step or
+// run_capability searches a library exactly as the MCP door does. Read-only
+// (READ_ONLY_BUILTIN_VERBS): a pod library is read through the caller's entity
+// floor; a computer library runs its READ recipe through `computer.run_recipe`'s
+// own gate (never a proposal: the search asks with suppressProposal), like
+// web.search runs its provider through that verb's gate.
+
+const librarySearchParams = z.object({
+  library: z.string().trim().min(1).max(200).optional(),
+  kind: z.string().trim().min(1).max(200).optional(),
+  query: z.string().max(2000).optional(),
+  filters: z.array(z.record(z.string(), z.unknown())).max(10).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+  hostJobId: z.string().uuid().optional(),
+});
+
+const librarySearchHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = librarySearchParams.parse(params);
+  const { searchLibrary } = await import("../libraries/search.js");
+  const result = await searchLibrary({
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.automationRun?.sessionId ?? ctx.sessionId ?? null,
+    workspaceId: ctx.workspaceId,
+    ...input,
+  });
+  if (!result.ok)
+    throw new VerbRefusal(
+      result.validFields
+        ? `${result.error} Valid fields: ${result.validFields.join(", ")}.`
+        : result.error,
+      "validation"
+    );
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
+// ── Add to a library ("library.add", "library.add_status") ─────────────────────
+//
+// The write door of a library (`services/libraries/add.ts`). A WRITE: not in
+// READ_ONLY_BUILTIN_VERBS, so the capability gate decided this run before it
+// got here (a person's own key runs, an agent's call was the proposal the
+// person approved). The handler queues a computer library's WRITE recipe
+// itself (`queueRecipeRun`), never through `computer.run_recipe`'s gate,
+// which would gate the same add twice. An add that did not happen THROWS its
+// refusal with its retry class (as `computer.run_recipe` does), so an
+// approval is never spent on a silent "not added"; only "still running" (its
+// `hostJobId`), "already there" and "waits for review" are answers.
+// `library.add_status` reads an add still running: reads only (the count is
+// taken when the job closes), the caller's own job.
+
+const libraryAddParams = z
+  .object({
+    library: z.string().uuid(),
+    /** Computer storage: the file, relative to `_incoming/` under its location. */
+    path: z.string().min(1).max(1000).optional(),
+    /** Computer storage: what the engine records with the file. */
+    meta: z.record(z.string(), z.unknown()).optional(),
+    /** Pod storage: the entity that becomes an item of the library. */
+    itemId: z.string().uuid().optional(),
+    /**
+     * Computer storage, beside `path`: a file already on the computer
+     * (`{ path }`) or a POD file its runner downloads (`{ fileId }`;
+     * `temporary` = the pod deletes it once the engine confirmed the add).
+     */
+    source: z
+      .union([
+        z.object({ path: z.string().min(1).max(1000) }).strict(),
+        z
+          .object({
+            fileId: z.string().uuid(),
+            temporary: z.boolean().optional(),
+          })
+          .strict(),
+      ])
+      .optional(),
+  })
+  .strict();
+
+/** Each library add refusal's retry class; the plan's own codes read `RECIPE_REFUSAL_CLASS`. */
+const LIBRARY_ADD_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
+  INVALID: "validation",
+  NO_LIBRARY: "target_missing",
+  NO_ITEM: "target_missing",
+  NO_ADD: "target_missing",
+  NOT_EDITABLE: "permission",
+  PROVIDER_LIBRARY: "validation",
+  NO_ENGINE: "target_missing",
+  BAD_LOCATION: "validation",
+  NOT_A_WRITE: "validation",
+  NO_JSON_ANSWER: "target_missing",
+  NO_FILE_PARAM: "target_missing",
+  NOT_YOUR_FILE: "validation",
+  RELAY_FULL: "transient",
+  RECIPE_FAILED: "provider",
+  ENGINE_REFUSED: "provider",
+  NO_ANSWER: "provider",
+  LINK_REFUSED: "permission",
+};
+
+/** A library door's refusal: a definite not-done, its sentence and retry class. */
+function libraryRefusal(result: { code: string; error: string }): never {
+  throw new VerbRefusal(
+    result.error,
+    RECIPE_REFUSAL_CLASS[result.code] ??
+      LIBRARY_ADD_REFUSAL_CLASS[result.code] ??
+      "validation",
+    result.code
+  );
+}
+
+/** The add a `library.add` call asks for, read the same way when it is filed and when it runs. */
+function libraryAddInput(
+  input: z.infer<typeof libraryAddParams>,
+  ctx: BuiltinVerbContext
+) {
+  return {
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.automationRun?.sessionId ?? ctx.sessionId ?? null,
+    workspaceId: ctx.workspaceId,
+    proposalId: ctx.proposalId ?? null,
+    skillId: ctx.verbId ?? null,
+    ...input,
+  };
+}
+
+const libraryAddHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddParams.parse(params);
+  const { addToLibrary } = await import("../libraries/add.js");
+  const result = await addToLibrary(libraryAddInput(input, ctx));
+  if (!result.ok) libraryRefusal(result);
+  const { ok: _ok, ...reply } = result;
+  return reply;
+};
+
+/**
+ * The refusals an agent's `library.add` gets when it is FILED: CONFIGURATION
+ * facts no approval changes and the agent can act on (a call of the wrong
+ * shape, no such library or item, a provider library, no engine or location,
+ * an add recipe that is not a write or sends no answer, not installed or not
+ * on that computer, values that do not fill it). Each maps to a configuration
+ * class (`LIBRARY_ADD_REFUSAL_CLASS`, `RECIPE_REFUSAL_CLASS`), so the filing
+ * refusal carries no enable-link (`capability-refusal-carries-enable-link`).
+ * Every other refusal files as before, and the run decides it: a library the
+ * person may not edit (`NOT_EDITABLE`, a permission), a computer not ready.
+ */
+const LIBRARY_ADD_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
+  "INVALID",
+  "NO_LIBRARY",
+  "NO_ITEM",
+  "PROVIDER_LIBRARY",
+  "NO_ENGINE",
+  "BAD_LOCATION",
+  "NOT_A_WRITE",
+  "NO_JSON_ANSWER",
+  "NO_FILE_PARAM",
+  "NOT_YOUR_FILE",
+  "NOT_INSTALLED",
+  "UNKNOWN_RECIPE",
+  "BAD_PARAMS",
+]);
+
+/**
+ * The filing check of `library.add` (the one filing check's `capability.run`
+ * entry, `can-apply.ts`): the SAME checks its run makes (`libraryAddRefusal`
+ * → `prepareAdd`), read-only, refusing only with the configuration codes of
+ * `LIBRARY_ADD_REFUSED_AT_FILING`. `null` = file it. A read that fails
+ * THROWS: the filing door files as before.
+ */
+export async function libraryAddRefusalAtFiling(
+  params: Record<string, unknown>,
+  ctx: BuiltinVerbContext
+): Promise<{ reasonCode: string; message: string } | null> {
+  // A call the handler's schema refuses is the parameter check's to answer.
+  const parsed = libraryAddParams.safeParse(params);
+  if (!parsed.success) return null;
+  const { libraryAddRefusal } = await import("../libraries/add.js");
+  const refusal = await libraryAddRefusal(libraryAddInput(parsed.data, ctx));
+  if (!refusal || !LIBRARY_ADD_REFUSED_AT_FILING.has(refusal.code)) return null;
+  return { reasonCode: refusal.code, message: refusal.error };
+}
+
+const libraryAddStatusParams = z
+  .object({
+    library: z.string().uuid(),
+    hostJobId: z.string().uuid(),
+  })
+  .strict();
+
+const libraryAddStatusHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = libraryAddStatusParams.parse(params);
+  const { readLibraryAdd } = await import("../libraries/add.js");
+  const result = await readLibraryAdd({ userId: ctx.userId, ...input });
+  if (!result.ok) libraryRefusal(result);
+  const { ok: _ok, ...reply } = result;
+  return reply;
 };
 
 /**
@@ -4822,7 +5466,7 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
 
   const [me] = await db
-    .select({ name: users.name })
+    .select({ name: users.name, timezone: users.timezone })
     .from(users)
     .where(eq(users.id, ctx.userId))
     .limit(1);
@@ -4834,7 +5478,8 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
     })),
     values,
     builtins: {
-      today: now.toISOString().slice(0, 10),
+      // The caller's own day (`users.timezone`), never UTC's.
+      today: todayInTimeZone(timeZoneOr(me?.timezone), now),
       now: now.toISOString(),
       ...(me?.name ? { me: me.name } : {}),
     },
@@ -4849,6 +5494,40 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
     text: rendered.text,
     misses: [...rendered.misses, ...subjectMisses],
   };
+};
+
+/**
+ * document.generate: render a record's pinned document template into the
+ * record's body document, domain-blind (the template's own `template-config`
+ * binds its fields to the record). A WRITE: absent from
+ * READ_ONLY_BUILTIN_VERBS, and the body is written through THE document patch
+ * door (`applyDocumentPatch`, `checkPermissionOrPropose`), so an agent's run is
+ * a proposal. Reads, bindings, the freeze and the refusals:
+ * `services/document-generate/generate-document.ts`.
+ */
+const documentGenerateParams = z
+  .object({
+    entityId: z.string().uuid(),
+  })
+  .strict();
+
+const documentGenerateHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = documentGenerateParams.parse(params);
+  const { generateDocument } =
+    await import("../document-generate/generate-document.js");
+  return generateDocument({
+    userId: ctx.userId,
+    entityId: input.entityId,
+    // The writer, derived here only: the ambient acting agent, else the
+    // calling agent, else the agent an automation run writes as.
+    agentUserId:
+      getActingAgentUserId() ??
+      ctx.agentUserId ??
+      ctx.automationRun?.agentUserId ??
+      null,
+    sessionId: ctx.sessionId ?? ctx.automationRun?.sessionId ?? null,
+    ambientSessionId: ctx.automationRun?.sessionId ?? null,
+  });
 };
 
 // ── PDF tools (W1) — pod PDFs in, a NEW pod file out ──────────────────────────
@@ -4927,6 +5606,15 @@ const pdfToMarkdownHandler: BuiltinVerbHandler = async (params, ctx) => {
   return runPdfVerb("pdf.to_markdown", params, ctx, { caller });
 };
 
+// A DOCUMENT (not a file) in, a new PDF file out: its readable form on the
+// engine's Markdown route, under the document's own read floor.
+const pdfFromDocumentHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { relationsRouter } = await import("../../routers/relations.js");
+  const { runPdfFromDocument } = await import("../pdf/run-pdf-verb.js");
+  const caller = relationsRouter.createCaller(pdfLinkCallerContext(ctx));
+  return runPdfFromDocument(params, ctx, { caller });
+};
+
 const pdfInfoHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { runPdfInfo } = await import("../pdf/run-pdf-verb.js");
   return runPdfInfo(params, ctx);
@@ -4959,13 +5647,58 @@ const pdfInfoHandler: BuiltinVerbHandler = async (params, ctx) => {
 // design, a grant that does not allow it) is a `VerbRefusal`.
 
 const designReadParams = z.object({ designId: z.string().uuid() });
-const designCatalogParams = z.object({ appId: z.string().uuid().optional() });
+const designCatalogParams = z.object({
+  appId: z.string().uuid().optional(),
+  detail: z.enum(CATALOG_DETAILS).optional(),
+  components: z.array(z.string().min(1)).min(1).max(100).optional(),
+});
 const designApplyParams = z.object({
   designId: z.string().uuid().optional(),
   baseUpdatedAt: z.string().min(1).optional(),
   ops: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
   acceptDrops: z.boolean().optional(),
 });
+
+// ── The storybook door (plan 48854969 §9) ────────────────────────────────────
+//
+// Shipped by the market `storybook` capability, not Synap Core (same as the
+// design door): its param contract is `STORYBOOK_VERB_PARAMETERS`
+// (`@synap-core/types/storybook`; the package carries it verbatim and the
+// catalog-coherence tripwire reads it). Handlers in
+// `services/event-sync/storybook-door.ts`.
+//
+//   storybook.sync     WRITE, through the full outer gate: records the
+//                      Storybook as a source connection (no secret) and runs
+//                      connection sync on it, whose own first run is ONE
+//                      import proposal the person approves.
+//   storybook.changed  READ-ONLY: ui-components changed since their review.
+
+const storybookSyncParams = z.object({
+  bundleFileId: z.string().uuid().optional(),
+  url: z.string().trim().url().max(2048).optional(),
+  appId: z.string().uuid().optional(),
+  brandIdentityId: z.string().uuid().optional(),
+});
+const storybookChangedParams = z.object({
+  limit: z.number().int().min(1).max(STORYBOOK_CHANGED_MAX).optional(),
+  appId: z.string().uuid().optional(),
+});
+
+const storybookSyncHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = storybookSyncParams.parse(params);
+  const { syncStorybook } = await import("../event-sync/storybook-door.js");
+  return syncStorybook(
+    { userId: ctx.userId, workspaceId: ctx.workspaceId },
+    input
+  );
+};
+
+const storybookChangedHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = storybookChangedParams.parse(params);
+  const { changedStorybookComponents } =
+    await import("../event-sync/storybook-door.js");
+  return changedStorybookComponents(ctx.userId, input);
+};
 
 /** The design door's TRPC refusals, as a verb's refusal (a definite not-run, classed). */
 async function designDoorRefusals<T>(run: () => Promise<T>): Promise<T> {
@@ -5006,7 +5739,12 @@ const designCatalogHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = designCatalogParams.parse(params);
   const { designCatalog } = await import("../designs/design-door.js");
   return designDoorRefusals(() =>
-    designCatalog(ctx.userId, input.appId ?? null)
+    designCatalog(ctx.userId, input.appId ?? null, {
+      // An agent reads the summary first: the whole catalog in full is more
+      // than an MCP door returns in one reply.
+      detail: input.detail ?? "summary",
+      ...(input.components ? { components: input.components } : {}),
+    })
   );
 };
 
@@ -5066,6 +5804,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "document.stamp_diagnostics": documentStampDiagnosticsHandler,
   // D4 — a refresher's grounding read: the lens page, as the widgets read it.
   "lens.page": lensPageHandler,
+  "measure.check": measureCheckHandler,
   // Kind + Facets — role attach/update/detach/list over the one facet door.
   "entity_facet.attach": entityFacetAttachHandler,
   "entity_facet.update": entityFacetUpdateHandler,
@@ -5117,9 +5856,12 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
     governanceRecommendTightenPostureHandler,
   // Automation-health warden — the zero-run finding.
   "automation.recommend_health": automationRecommendHealthHandler,
+  // One pod health section, as synap_diagnose type:<section> reads it.
+  "pod_health.read_section": podHealthReadSectionHandler,
+  "perf.report": perfReportHandler,
   // Config REVISION (see the section above): the substrate could build a
   // playbook/automation but never revise one, and an agent-authored automation
-  // always lands `draft` with no door to switch it on.
+  // no person approved is born `draft` with no door to switch it on.
   "playbook.update": playbookUpdateHandler,
   "automation.update": automationUpdateHandler,
   "automation.activate": automationActivateHandler,
@@ -5135,13 +5877,25 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "playbook.archive": playbookArchiveHandler,
   "skill.update_rule": skillUpdateRuleHandler,
   "profile.propose_retire": profileProposeRetireHandler,
+  // An agent's analysis filed as one cleanup pack (self-gated: files, never applies).
+  "pod_hygiene.propose_pack": podHygieneProposePackHandler,
   "property_def.propose_retire": propertyDefProposeRetireHandler,
   // Read one link through the one url-reader door (built-in or installed reader).
   "web.read": webReadHandler,
+  // Read a public JSON API on a host the pod allows; add a host (proposed).
+  "http.get_json": httpGetJsonHandler,
+  "http.allow_host": httpAllowHostHandler,
+  // Close an AI report on the CP by its merged PR (proposed for an agent).
+  "agent_report.mark_fixed": agentReportMarkFixedHandler,
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
+  "library.search": librarySearchHandler,
+  "library.add": libraryAddHandler,
+  "library.add_status": libraryAddStatusHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
+  // Render a record's pinned template into its body (governed write).
+  "document.generate": documentGenerateHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
   "pdf.ocr": pdfOcrHandler,
   "pdf.compress": pdfCompressHandler,
@@ -5150,11 +5904,15 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "pdf.redact": pdfRedactHandler,
   "pdf.to_pdf": pdfToPdfHandler,
   "pdf.to_markdown": pdfToMarkdownHandler,
+  "pdf.from_document": pdfFromDocumentHandler,
   "pdf.info": pdfInfoHandler,
   // The design door: shipped by the market `design` capability (see above).
   "design.read": designReadHandler,
   "design.catalog": designCatalogHandler,
   "design.apply": designApplyHandler,
+  // The storybook door: shipped by the market `storybook` capability.
+  "storybook.sync": storybookSyncHandler,
+  "storybook.changed": storybookChangedHandler,
 };
 
 /**
@@ -5193,6 +5951,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "document.freeze_charts": documentFreezeChartsParams,
   "document.stamp_diagnostics": documentStampDiagnosticsParams,
   "lens.page": lensPageParams,
+  "measure.check": measureCheckParams,
   "entity_facet.attach": entityFacetAttachParams,
   "entity_facet.update": entityFacetUpdateParams,
   "entity_facet.detach": entityFacetDetachParams,
@@ -5216,6 +5975,8 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "governance.recommend_tighten_posture":
     governanceRecommendTightenPostureParams,
   "automation.recommend_health": automationRecommendHealthParams,
+  "pod_health.read_section": podHealthReadSectionParams,
+  "perf.report": perfReportParams,
   "playbook.update": playbookUpdateParams,
   "automation.update": automationUpdateParams,
   "automation.activate": automationActivateParams,
@@ -5227,10 +5988,18 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "playbook.archive": playbookArchiveParams,
   "skill.update_rule": skillUpdateRuleParams,
   "profile.propose_retire": profileProposeRetireParams,
+  "pod_hygiene.propose_pack": podHygieneProposePackParams,
   "property_def.propose_retire": propertyDefProposeRetireParams,
   "web.read": webReadParams,
+  "http.get_json": httpGetJsonParams,
+  "http.allow_host": httpAllowHostParams,
+  "agent_report.mark_fixed": agentReportMarkFixedParams,
   "web.search": webSearchParams,
+  "library.search": librarySearchParams,
+  "library.add": libraryAddParams,
+  "library.add_status": libraryAddStatusParams,
   "snippet.render": snippetRenderParams,
+  "document.generate": documentGenerateParams,
   "pdf.ocr": pdfOcrParams,
   "pdf.compress": pdfCompressParams,
   "pdf.merge": pdfMergeParams,
@@ -5238,10 +6007,13 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "pdf.redact": pdfRedactParams,
   "pdf.to_pdf": pdfToPdfParams,
   "pdf.to_markdown": pdfToMarkdownParams,
+  "pdf.from_document": pdfFromDocumentParams,
   "pdf.info": pdfInfoParams,
   "design.read": designReadParams,
   "design.catalog": designCatalogParams,
   "design.apply": designApplyParams,
+  "storybook.sync": storybookSyncParams,
+  "storybook.changed": storybookChangedParams,
 };
 
 /**
@@ -5299,6 +6071,12 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // nothing. Must auto-run inside a refresher flow (a propose verdict would
   // stall it before the document.update it grounds).
   "lens.page",
+  // measure.check — one cell-bridge read op (entities.list, lifecycle.board,
+  // lifecycle.throughput, attention.count) under the caller's floor, compared
+  // with a bar; writes nothing. Must auto-run: the evaluator runs it for a
+  // capability criterion with suppressProposal, and a propose verdict would
+  // leave the criterion unmeasured.
+  "measure.check",
   // entity_facet.list — floor-scoped facet read (see handler doc above).
   "entity_facet.list",
   // market.search — cache-only read (see handler doc above). market.install is
@@ -5337,6 +6115,29 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // web.search — runs a search provider through ITS own gate (the same
   // shape as web.read naming a reader). Mutates nothing in the pod.
   "web.search",
+  // library.search — reads a pod library through the caller's entity floor,
+  // or runs a computer library's READ recipe through computer.run_recipe's
+  // own gate with suppressProposal (a recipe that is not a trusted read is
+  // refused, never filed). Mutates nothing in the pod.
+  "library.search",
+  // pod_health.read_section — one pod health section through the diagnose
+  // read (`readHealthSection`); writes nothing. Gated on the diagnose rule
+  // itself (owner or admin, full access; a narrowed limit gets `withheld`),
+  // so read-only here is "no mutation → auto-run", never an authorization.
+  "pod_health.read_section",
+  // perf.report — pod-wide statement and tool timings (`readPerfReport`);
+  // writes nothing. Gated in its read (owner or admin, full access), so
+  // read-only here is "no mutation → auto-run", never an authorization.
+  "perf.report",
+  // library.add_status — reads the caller's own add job (still running when
+  // library.add answered) and the library through the caller's floor. The
+  // count was taken when the job closed: it writes nothing. library.add
+  // itself is a write and stays gated.
+  "library.add_status",
+  // http.get_json — a GET to a host on the pod's allow-list, parsed JSON
+  // back. Mutates nothing in the pod. Adding a host (http.allow_host) is a
+  // write and stays gated.
+  "http.get_json",
   // messaging.accounts — the person's connected accounts (labels and ids);
   // the intent actions door runs it to list send_message's accounts.
   "messaging.accounts",
@@ -5355,4 +6156,7 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // design.catalog — the installed package's catalog snapshot. Write nothing.
   "design.read",
   "design.catalog",
+  // storybook.changed — ui-components through the caller's entity read floor.
+  // Writes nothing.
+  "storybook.changed",
 ]);

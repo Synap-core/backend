@@ -19,6 +19,7 @@ import {
   resolveEventFamilyLabel,
   resolveObjectNounPlural,
 } from "../vocabulary/index.js";
+import type { Locale } from "../i18n/locale.js";
 import { OBSERVATION_NAMESPACES } from "../events/unified.js";
 import {
   GRANT_ACTIONS,
@@ -48,9 +49,9 @@ export interface GrantSubjectSpec {
 /**
  * The subjects a selector offers, in display order. The set is the read
  * subjects the access layer knows (`api/src/access/grant-read.ts`
- * GRANT_READ_SPECS) that a person would plausibly hand to an app or an AI;
- * the actions are the writes each one has a governed door for. Internal
- * subjects (vault, apiKey, preference, …) are deliberately absent — they are
+ * GRANT_READ_SPECS) that a person would plausibly hand to an app, an AI or a
+ * machine; the actions are the writes each one has a governed door for.
+ * Credential subjects (vault, apiKey, …) are deliberately absent — they are
  * granted only by an explicit pattern, never by a checkbox.
  */
 export const GRANT_SUBJECT_CATALOG: readonly GrantSubjectSpec[] = [
@@ -69,7 +70,65 @@ export const GRANT_SUBJECT_CATALOG: readonly GrantSubjectSpec[] = [
   // subject's canonical order (`normalizeGrantPermissions` sorts by catalog
   // index). Display order is the sections' (`sections.ts`, group Activity).
   { subject: "event", actions: ["read", "create"], noun: "activity" },
+  // What a person gives a machine or an agent (Access in pod admin P0, 29
+  // Nov 2026: a computer's worker needs `agent.read` and `tool.read`, and the
+  // key editor had no checkbox for them). Appended after `event`, so no
+  // subject above moved in the canonical order. Each read is a
+  // GRANT_READ_SPECS subject; each write is a door that checks it
+  // (`agent.update`: agent-users; `preference.update`: notif-center; tool,
+  // skill and facet: their governed doors). Display order is the sections'
+  // (group "Agents and tools"; a role on a record under Records).
+  { subject: "agent", actions: ["read", "update"] },
+  { subject: "skill", actions: GRANT_ACTIONS, noun: "agent_skill" },
+  { subject: "tool", actions: GRANT_ACTIONS },
+  // Installing runs through `installation.request`, a gate verb the grant
+  // never widens to (presets.ts): read only.
+  { subject: "installation", actions: ["read"] },
+  { subject: "preference", actions: ["read", "update"] },
+  // A role on a record: `facet.attach` / `facet.detach` are the door's
+  // spelling of create / delete (`grantPlainAction`).
+  { subject: "facet", actions: GRANT_ACTIONS, noun: "role" },
+  // Every other family the access layer reads (founder, 3 Dec 2026: "the UI
+  // don't show me all those permissions"): a person's Synap AI was refused
+  // `track.read` and no editor had a checkbox for it. Appended, so no subject
+  // above moved in the canonical order. The api tripwire
+  // `grant-catalog-coverage` derives the read subjects from GRANT_READ_SPECS:
+  // each one is offered here or named in GRANT_SUBJECTS_NOT_OFFERED with its
+  // reason. Read only by default: a write column joins only with a governed
+  // door that checks it. A goal's door is `track/create` | `track/update`.
+  { subject: "track", actions: ["read", "create", "update"] },
+  { subject: "artifact", actions: ["read"] },
+  { subject: "cell", actions: ["read"] },
+  { subject: "library", actions: ["read"], noun: "library_group" },
+  { subject: "feed", actions: ["read"] },
+  { subject: "link", actions: ["read"], noun: "config_link" },
+  { subject: "notification", actions: ["read"] },
+  { subject: "inbox", actions: ["read"], noun: "inbox_item" },
+  { subject: "command", actions: ["read"] },
+  { subject: "source", actions: ["read"] },
+  { subject: "messaging", actions: ["read"], noun: "messaging_account" },
+  { subject: "relation_def", actions: ["read"] },
+  { subject: "renderer", actions: ["read"] },
+  // `role` is a stored access role (a key template), never a role on a
+  // record (`facet`, "Roles"): its noun keeps the two rows apart.
+  { subject: "role", actions: ["read"], noun: "access_role" },
+  { subject: "share", actions: ["read"], noun: "resource_share" },
 ];
+
+/**
+ * The read subjects the access layer knows (`api/src/access/grant-read.ts`
+ * GRANT_READ_SPECS) that NO editor offers as a checkbox, each with why. The
+ * api tripwire `grant-catalog-coverage` fails when a read subject is neither
+ * here nor in GRANT_SUBJECT_CATALOG, so a new family is never silently
+ * missing from the grant editors. A pattern naming one is still a valid grant.
+ */
+export const GRANT_SUBJECTS_NOT_OFFERED: Readonly<Record<string, string>> = {
+  vault: "Secrets: granted only by an explicit pattern, never by a checkbox.",
+  api_key:
+    "Keys themselves: granted only by an explicit pattern, never by a checkbox.",
+  widget:
+    "Read through Cells: `cell.read` also reads the cell types (GRANT_READ_SUBJECT_ALIASES).",
+};
 
 /**
  * Is this subject's key qualified (`entity.<kind>.<action>`,
@@ -103,10 +162,11 @@ export function grantQualifierValues(subject: string): readonly string[] {
 export function grantQualifierLabel(
   subject: string,
   qualifier: string,
-  name?: string | null
+  name?: string | null,
+  locale?: Locale
 ): string {
   if (subject === "event") return resolveEventFamilyLabel(qualifier);
-  return grantKindLabel(qualifier, name);
+  return grantKindLabel(qualifier, name, locale);
 }
 
 /** The catalog entry for a subject, or undefined when it is not offered. */
@@ -117,22 +177,13 @@ export function grantSubjectSpec(
 }
 
 /**
- * The vocabulary key of a subject the catalog does not offer, when that is not
- * the subject itself. A facet is a ROLE to the person ("Users see Role, not
- * Facet"); granted by an explicit pattern (`facet.create`), it still reads as
- * one.
+ * The vocabulary key a subject is named by: `event` → `activity`, `facet` →
+ * `role` (a facet is a ROLE to the person, "Users see Role, not Facet"),
+ * `skill` → `agent_skill` ("Skills": the `skill` kind and the `tool` subject
+ * both read "Tools").
  */
-const UNOFFERED_SUBJECT_NOUNS: Readonly<Record<string, string>> = {
-  facet: "role",
-};
-
-/** The vocabulary key a subject is named by (`event` → `activity`). */
 export function grantSubjectNoun(subject: string): string {
-  return (
-    grantSubjectSpec(subject)?.noun ??
-    UNOFFERED_SUBJECT_NOUNS[subject] ??
-    subject
-  );
+  return grantSubjectSpec(subject)?.noun ?? subject;
 }
 
 /**
@@ -156,13 +207,22 @@ export function grantPlainAction(
 }
 
 /** "Documents", "Entities", "Activity" — the plural noun, from the vocabulary. */
-export function grantSubjectLabel(subject: string): string {
-  return resolveObjectNounPlural(grantSubjectNoun(subject));
+export function grantSubjectLabel(subject: string, locale?: Locale): string {
+  return locale
+    ? resolveObjectNounPlural(grantSubjectNoun(subject), locale)
+    : resolveObjectNounPlural(grantSubjectNoun(subject));
 }
 
 /** A kind row's label: the pod's own name for it, else the vocabulary noun. */
-export function grantKindLabel(kind: string, name?: string | null): string {
-  return name?.trim() ? name : resolveObjectNounPlural(kind);
+export function grantKindLabel(
+  kind: string,
+  name?: string | null,
+  locale?: Locale
+): string {
+  if (name?.trim()) return name;
+  return locale
+    ? resolveObjectNounPlural(kind, locale)
+    : resolveObjectNounPlural(kind);
 }
 
 /** "Read", "Create" — the imperative verb, from the vocabulary. */

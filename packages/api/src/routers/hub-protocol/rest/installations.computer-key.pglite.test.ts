@@ -99,6 +99,7 @@ import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerInstallationsRoutes } from "./installations.js";
 import type { HubHono, HubVariables } from "./_shared.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../../__tests__/host-runner-keys.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -177,6 +178,7 @@ beforeAll(async () => {
       ($4,'agent@example.test','Cloud agent','agent','claude-code',$5,NULL,'{}'::jsonb)`,
     [MAC, OTHER_BOX, HOSTED, AGENT, PERSON]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   // Installable on a computer: a capability carrying its computer block.
   const tool = {
     placement: {

@@ -581,7 +581,7 @@ function warnDeprecatedNangoSource(source: "env" | "legacy-settings"): void {
   connectorsLogger.warn(
     { source },
     source === "env"
-      ? "Nango is configured via the NANGO_* ENV tier (deprecated). Migrate the key into the vault (run migrateNangoEnvToVault or re-save it in Settings → Connectors) so it hot-reloads without a pod restart."
+      ? "Nango is configured via the NANGO_* ENV tier (deprecated). Migrate the key into the vault (run migrateNangoEnvToVault or re-save it in Security) so it hot-reloads without a pod restart."
       : "Nango is configured via the LEGACY plaintext workspaces.settings.nango tier (deprecated). Migrate it into the vault."
   );
 }
@@ -666,9 +666,8 @@ export async function migrateNangoEnvToVault(): Promise<{
 export async function getMessagingConnector(
   provider?: string
 ): Promise<MessagingConnector | null> {
-  const ws = await db.query.workspaces.findFirst({
-    columns: { settings: true, ownerId: true },
-  });
+  // The same workspace (and so the same vault owner) the connector writes use.
+  const ws = await resolvePodConnectorWorkspace();
 
   // Registry lookup: pick the descriptor for the
   // requested type, falling back to the default (Unipile) when the provider

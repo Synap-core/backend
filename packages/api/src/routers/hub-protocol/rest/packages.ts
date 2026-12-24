@@ -47,6 +47,7 @@ import {
 import { resolvePackageNoun } from "@synap-core/types/vocabulary";
 import type { DependencySeedOutcome } from "../../../services/package-dependency-resolver.js";
 import { resolvePreflightComposeTarget } from "../../../services/preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../../../services/dependency-profiles.js";
 import {
   ProjectResolveError,
   resolveProjectForPackInstall,
@@ -63,6 +64,7 @@ import {
   EventRepository,
   findWorkspaceIdentityConflict,
   getRequestGrant,
+  FORMER_NAMES_MAX,
   pendingTemplateDataChanges,
   dataChangeConsent,
   runConsentedDataChanges,
@@ -251,6 +253,7 @@ export const PackageApplySchema = z.object({
     .optional(),
   // Workspace fields — passthrough to WorkspaceDefinitionInput
   workspaceName: z.string().optional(),
+  formerWorkspaceNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
   description: z.string().optional(),
   workspaceType: z
     .enum(["personal", "agent", "project", "operational"])
@@ -709,6 +712,7 @@ export function registerPackagesRoutes(app: HubHono): void {
       definition: body as unknown as WorkspaceDefinitionInput,
       userId,
       composeTarget,
+      dependencyProfiles: await resolveDependencyProfiles(body),
     });
     // What an apply would DO — the same lookup and plan `/apply` runs
     // (`previewTemplateApply`), with no lock and no write.

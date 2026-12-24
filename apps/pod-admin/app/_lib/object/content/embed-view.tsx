@@ -28,7 +28,7 @@
  *                   (`cellInstances.get`): its name and type, then the same
  *                   as a keyed cell
  *   chart-live, cell-builtin, unknown
- *                   a quiet chip naming it + the object's "Open in app"
+ *                   a quiet chip naming it
  *   broken          says the embed names nothing
  *
  * Code runs in exactly two frames, both from `@synap-core/types/cell-bridge`,
@@ -66,6 +66,7 @@ import {
   type EmbedHost,
 } from "./embed-context";
 import { HtmlFrame } from "./html-frame";
+import { IdentityCard } from "./identity-card";
 import { ModuleCell, RenderedObject } from "./rendered-object";
 import {
   objectPage,
@@ -75,6 +76,7 @@ import {
 } from "./markdown-model";
 import { MediaView } from "../../media/media-view";
 import { humanizeBytes } from "../../../../lib/format";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CHIP =
   "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
@@ -230,22 +232,11 @@ function EntityCardBody({
   }
   if (read.state === "failed") {
     return (
-      <span className={`${CHIP} flex-wrap`}>
-        <AlertTriangle
-          aria-hidden="true"
-          className="h-3.5 w-3.5 shrink-0 text-danger"
-        />
-        This {nounInSentence(noun)} couldn’t be loaded.
-        {read.retry && (
-          <button
-            type="button"
-            onClick={read.retry}
-            className={`font-medium text-foreground ${DOOR}`}
-          >
-            Try again
-          </button>
-        )}
-      </span>
+      <ResourceRowError
+        compact
+        message={`This ${nounInSentence(noun)} couldn’t be loaded.`}
+        onRetry={read.retry}
+      />
     );
   }
   if (read.state === "loading") {
@@ -280,12 +271,7 @@ function EntityCardBody({
     );
   }
   const card = (
-    <Link
-      href={href}
-      className={`flex max-w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.03] ${DOOR}`}
-    >
-      {words}
-    </Link>
+    <IdentityCard href={href} Icon={Icon} title={title} noun={noun} />
   );
   // A record that IS an image (an uploaded file) shows it, as a thumbnail.
   const media = read.state === "ready" ? read.media : undefined;
@@ -359,47 +345,22 @@ function EntityCard(props: EntityCardProps) {
 
 // ─── Cell ────────────────────────────────────────────────────────────────────
 
-/** A chip with the object's own "Open in app" beside it, for a block. */
-function ChipWithExit({
-  model,
-  words,
-  inline,
-}: {
-  model: EmbedModel;
-  words: EmbedWords;
-  inline: boolean;
-}) {
-  const host = useContext(EmbedHostContext);
-  return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <Chip model={model} words={words} />
-      {!inline && host?.openInApp}
-    </span>
-  );
-}
-
 type CellFrameModel = Extract<EmbedModel, { kind: "cell-frame" }>;
 
 /**
  * A cell the console does not run, as a door: the chip opens the cell's
- * `/open/cell/<key>` card, which hands it to the app. With no key (an
- * instance only the pod knows) the object's own "Open in app" stands beside.
+ * `/open/cell/<key>` card. With no key (an instance only the pod knows) the
+ * chip names it and opens nothing.
  */
 function CellDoor({
   model,
   words,
-  inline,
 }: {
   model: CellFrameModel;
   words: EmbedWords;
-  inline: boolean;
 }) {
   const href = model.cellKey ? objectPage("cell", model.cellKey) : null;
-  return href ? (
-    <Chip model={model} words={words} href={href} />
-  ) : (
-    <ChipWithExit model={model} words={words} inline={inline} />
-  );
+  return <Chip model={model} words={words} href={href ?? undefined} />;
 }
 
 function CellBusy({ noun }: { noun: string }) {
@@ -429,22 +390,11 @@ function CellHidden({ inline }: { inline: boolean }) {
 
 function CellFailed({ noun, retry }: { noun: string; retry?: () => void }) {
   return (
-    <span className={`${CHIP} flex-wrap`}>
-      <AlertTriangle
-        aria-hidden="true"
-        className="h-3.5 w-3.5 shrink-0 text-danger"
-      />
-      This {noun} couldn’t be loaded.
-      {retry && (
-        <button
-          type="button"
-          onClick={retry}
-          className={`font-medium text-foreground ${DOOR}`}
-        >
-          Try again
-        </button>
-      )}
-    </span>
+    <ResourceRowError
+      compact
+      message={`This ${noun} couldn’t be loaded.`}
+      onRetry={retry}
+    />
   );
 }
 
@@ -472,7 +422,7 @@ function CellFrameBody({
       // Neither its source nor which (gone / not yours): the pod answers
       // `null` for both.
       return ofVisibleInstance ? (
-        <CellDoor model={model} words={words} inline={false} />
+        <CellDoor model={model} words={words} />
       ) : (
         <CellHidden inline={false} />
       );
@@ -486,7 +436,7 @@ function CellFrameBody({
               This {noun} is {humanizeBytes(read.bytes)}. The console runs pages
               up to {humanizeBytes(CELL_FRAME_MAX_BYTES)}.
             </span>
-            <CellDoor model={model} words={words} inline={false} />
+            <CellDoor model={model} words={words} />
           </span>
         );
       }
@@ -495,9 +445,10 @@ function CellFrameBody({
           html={read.html}
           workspaceId={read.workspaceId}
           title={words.label}
-          refusedAction={
-            <CellDoor model={model} words={words} inline={false} />
+          surface={
+            model.cellKey ? { kind: "cell", typeKey: model.cellKey } : null
           }
+          refusedAction={<CellDoor model={model} words={words} />}
         />
       );
     case "module":
@@ -506,12 +457,12 @@ function CellFrameBody({
           source={read.source}
           identity={model.cellKey ? { typeKey: model.cellKey } : {}}
           title={words.label}
-          door={<CellDoor model={model} words={words} inline={false} />}
+          door={<CellDoor model={model} words={words} />}
         />
       );
     case "app":
     case "unresolved":
-      return <CellDoor model={model} words={words} inline={false} />;
+      return <CellDoor model={model} words={words} />;
   }
 }
 
@@ -568,7 +519,7 @@ function CellInstanceFrame({
       };
       const named = resolveCellInstanceWords(model, read.instance);
       if (inline || !host?.useCell) {
-        return <CellDoor model={keyed} words={named} inline={inline} />;
+        return <CellDoor model={keyed} words={named} />;
       }
       return (
         <CellFrameRead
@@ -610,7 +561,7 @@ function CellFrame({
     );
   }
   if (inline || !model.cellKey || !host?.useCell) {
-    return <CellDoor model={model} words={words} inline={inline} />;
+    return <CellDoor model={model} words={words} />;
   }
   return (
     <CellFrameRead
@@ -689,7 +640,7 @@ function Head({
     case "cell-frame":
       return <CellFrame model={model} words={words} inline={inline} />;
     default:
-      return <ChipWithExit model={model} words={words} inline={inline} />;
+      return <Chip model={model} words={words} />;
   }
 }
 

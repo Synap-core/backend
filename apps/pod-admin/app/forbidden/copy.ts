@@ -13,6 +13,9 @@ export const en = {
   body: "You’re signed in, but only an admin of your company’s Synap can open this page. Ask them if you need something here.",
   home: "Back to home",
   signOut: "Sign out",
+  signOutFailed: "Couldn’t sign you out",
+  signOutFailedHint:
+    "The pod didn’t confirm. You’re still signed in. Try again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -20,6 +23,9 @@ export const fr: Catalog<typeof en> = {
   body: "Seul un administrateur du Synap de votre entreprise peut ouvrir cette page. Demandez-lui si vous en avez besoin.",
   home: "Retour à l’accueil",
   signOut: "Se déconnecter",
+  signOutFailed: "Impossible de vous déconnecter",
+  signOutFailedHint:
+    "Le pod n’a pas confirmé. Vous êtes toujours connecté. Réessayez.",
 };
 
 /** `/forbidden`'s translator, in the ambient catalog locale. */

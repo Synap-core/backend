@@ -48,6 +48,7 @@ beforeAll(async () => {
       scope_kind text NOT NULL,
       user_id text,
       workspace_id uuid,
+      project_id uuid,
       subject_kind text NOT NULL,
       subject_id text,
       content_kind text NOT NULL,

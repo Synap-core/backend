@@ -18,7 +18,10 @@ import {
   type RankedProfile,
 } from "./profile-ranking.js";
 import type { StatusOfInclude } from "@synap-core/types/units";
-import type { StartHere } from "./discover.js";
+import type { StartHere, StartHereUnavailable } from "./discover.js";
+import { isLabPod, LAB_POD_LINE } from "@synap/shared-utils";
+import { podScopeText, type PodScopeText } from "@synap-core/types/pod-purpose";
+import { readPodPurpose } from "../pod-purpose/pod-purpose.js";
 import { readLooseEnds } from "./loose-ends.js";
 import { readOpenGoals } from "./open-goals.js";
 import {
@@ -90,8 +93,18 @@ export const HANDED_STALE_RESUME_DAYS = workClockIn("stuck", "days");
  * Sessions owned by the person with THIS agent on the roster: the open ones,
  * then the ones that went `stale` in the last {@link HANDED_STALE_RESUME_DAYS}
  * days, each marked `resume` with `quietSince`. Never one the agent STARTED
- * itself (`sessionStartedByAgentSql`): the starter is always on the roster,
- * and that is not work handed to it (plan v2 S8). Owner-floored
+ * itself: the starter is always on the roster, and that is not work handed to
+ * it (plan v2 S8). One rule, `sessionHandedToAgentSql`, the one "nobody is
+ * running it" reads too. Each item says when the agent was last put on
+ * the session's roster (`handedAt`, `sessionHandedAtSql`): a worker compares
+ * it with its run's claim to tell a session handed back to it, when the
+ * newest input for the agent reached it (`signalAt`, `session-signal-at.ts`:
+ * an answer, the owner's words, a hand-off post, a decided proposal; a run
+ * that ended before it is restarted), and the role
+ * it was handed the work in (`role: {slug, label}`; each role's instructions
+ * and skills ONCE in the section's `roles`, keyed by slug: `hand-role.ts`,
+ * one read for the page). A failed role read marks each such item's role
+ * unavailable, never the section. Owner-floored
  * (`focus_sessions` is owner-private); `scheduled` is excluded for the same
  * reason `listOpenFocusSessions` excludes it (future work, not now).
  */
@@ -105,16 +118,17 @@ export async function readHandedToYou(
       and,
       eq,
       or,
-      not,
       inArray,
       asc,
       desc,
       drizzleSql,
       focusSessions,
       users,
-      sessionStartedByAgentSql,
+      sessionHandedAtSql,
+      sessionHandedRoleSql,
+      sessionHandedToAgentSql,
     } = await import("@synap/database");
-    const { OPEN_SESSION_STATUSES } =
+    const { IN_FLIGHT_SESSION_STATUSES } =
       await import("@synap-core/types/focus-sessions");
     const { movedWithinDaysSql } = await import("../status/status-facts.js");
     // Reach is exclusive (THE route): a bound agent is handed work through its
@@ -147,37 +161,62 @@ export async function readHandedToYou(
         status: focusSessions.status,
         channelId: focusSessions.channelId,
         expectedOutputs: focusSessions.expectedOutputs,
+        handedAt: sessionHandedAtSql(agentUserId),
+        handedRole: sessionHandedRoleSql(agentUserId),
       })
       .from(focusSessions)
       .where(
         and(
           eq(focusSessions.userId, userId),
           or(
-            inArray(
-              focusSessions.status,
-              OPEN_SESSION_STATUSES.filter((s) => s !== "scheduled")
-            ),
+            inArray(focusSessions.status, [...IN_FLIGHT_SESSION_STATUSES]),
             and(stale, staleInWindow)
           ),
-          drizzleSql`${agentUserId} = ANY(${focusSessions.agentIds})`,
-          not(sessionStartedByAgentSql(agentUserId))
+          // THE "handed to" rule, nobody-running's too.
+          sessionHandedToAgentSql(agentUserId)
         )
       )
       // SESSION-KIND-LENS-EXEMPT: a roster read for ONE agent — every kind the
       // person put it on is work it was given. Open work first.
       .orderBy(asc(drizzleSql`(${stale})`), desc(focusSessions.startedAt))
       .limit(HANDED_TO_YOU_READ_CAP);
-    const quietSince = await readQuietSince(
-      userId,
-      rows.filter((r) => r.status === "stale")
-    );
+    // The roles the agent was handed these sessions in, ONE read for all
+    // (`readHandedRoles`, never throws), beside the quiet times and the
+    // newest input for the agent on each (`readSessionSignalAt`, throws: the
+    // section is then unavailable, never "nothing new").
+    const { readHandedRoles } = await import("../focus-sessions/hand-role.js");
+    const { readSessionSignalAt } =
+      await import("../focus-sessions/session-signal-at.js");
+    const [quietSince, { refs, roles }, signalAt] = await Promise.all([
+      readQuietSince(
+        userId,
+        rows.filter((r) => r.status === "stale")
+      ),
+      readHandedRoles(
+        userId,
+        rows.map((r) => r.handedRole)
+      ),
+      readSessionSignalAt({ ownerId: userId, agentUserId, sessions: rows }),
+    ]);
     return {
       count: rows.length,
       countIsLowerBound: rows.length >= HANDED_TO_YOU_READ_CAP,
+      ...(Object.keys(roles).length > 0 ? { roles } : {}),
       items: rows.map((r) => ({
         id: r.id,
         goal: r.goal,
         startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
+        // When THIS agent was last put on the roster (`sessionHandedAtSql`).
+        handedAt: new Date(r.handedAt).toISOString(),
+        // The newest input for this agent on it (an answer, the owner's
+        // words, a hand-off post, a decided proposal), null when none: a
+        // worker restarts a run that ended before it (finding f426e7ef).
+        signalAt: signalAt.get(r.id) ?? null,
+        // The role it was handed this work in (`handedRole`): its words are
+        // in `roles`, once per slug.
+        ...(r.handedRole && refs.get(r.handedRole)
+          ? { role: refs.get(r.handedRole)! }
+          : {}),
         ...(r.status === "stale"
           ? { resume: true as const, quietSince: quietSince.get(r.id) ?? null }
           : {}),
@@ -498,6 +537,23 @@ export async function readWaitingOnPerson(
   };
 }
 
+/**
+ * What the pod is for, in the words every door uses (`podScopeText`). A
+ * failed read is said as such, never as "unset".
+ */
+async function readPodScope(): Promise<PodScopeText | StartHereUnavailable> {
+  try {
+    const scope = podScopeText(await readPodPurpose());
+    // A lab pod adds one line (UI loop D1); every other pod's block is as written.
+    return isLabPod()
+      ? { ...scope, block: [...scope.block, LAB_POD_LINE] }
+      : scope;
+  } catch (err) {
+    logger.warn({ err }, "startHere: pod purpose unreadable");
+    return { status: "unavailable" };
+  }
+}
+
 export async function buildStartHere(p: {
   caller: HubProtocolCaller;
   userId: string;
@@ -516,6 +572,7 @@ export async function buildStartHere(p: {
   ranked?: Promise<Array<RankedProfile<LensProfile>>>;
 }): Promise<StartHere> {
   const [
+    pod,
     owedByPerson,
     openSessions,
     sessionsOwingGrade,
@@ -529,6 +586,7 @@ export async function buildStartHere(p: {
     statusRollup,
     statusOf,
   ] = await Promise.all([
+    readPodScope(),
     readOwedByPerson(p.userId),
     readOpenSessions(p.userId),
     readSessionsOwingGrade(p.userId),
@@ -568,7 +626,9 @@ export async function buildStartHere(p: {
   // Key order is the briefing order — pending review first, then the blockers
   // the agent is about to walk into, then its own open work.
   return {
-    // An explicit question comes first: the caller asked where these stand.
+    // What this pod is for leads (R4): it decides what belongs here at all.
+    pod,
+    // An explicit question comes next: the caller asked where these stand.
     ...(statusOf ? { statusOf } : {}),
     pendingReview,
     openFindings,

@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
   freshSlugs: new Set<string>(),
   /** What `pendingTemplateDataChanges` answers (the data-change hold). */
   pendingDataChanges: [] as unknown[],
+  /** Every playbook write files a real pending proposal (a floor). */
+  proposePlaybooks: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -77,6 +79,12 @@ vi.mock("@synap/database", async (importOriginal) => {
       views: { wouldOrphan: [] },
     }),
     pendingTemplateDataChanges: async () => h.pendingDataChanges,
+    // PGlite is one connection and `actual.sql` is a real pool: the lock door
+    // (a reserved pool connection) has nothing to pin here, so it just runs.
+    // Unmocked, every apply took a real Postgres connection (green only where
+    // one listens, ECONNREFUSED on the devbox).
+    withAdvisoryLock: async (_k1: string, _k2: string, fn: () => unknown) =>
+      fn(),
     // A FRESH create's layer-1 engine runs on the database package's own
     // client (not this PGlite): stand it in with the row it would write,
     // following its contract (left "pending", the version handed back). A
@@ -148,6 +156,24 @@ vi.mock("../../../../utils/permission-check.js", async (importOriginal) => {
     checkPermissionOrPropose: vi.fn(
       async (opts: { agentUserId?: string } & Record<string, unknown>) => {
         h.gateCalls.push(opts);
+        // A floor on playbook writes, whoever writes (perso pod, 18 Nov 2026:
+        // Operations' new playbook was re-filed): a real pending row, so the
+        // apply's warning reads it as waiting.
+        if (h.proposePlaybooks && opts.subjectType === "playbook") {
+          const proposalId = randomUUID();
+          await h.client!.query(
+            `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status)
+             values ($1,$2,'playbook',$3,'create','{}'::jsonb,'pending')`,
+            // One placeholder per column: PGlite refuses one $n deduced as
+            // two types (uuid id, text target_id).
+            [
+              proposalId,
+              (opts.workspaceId as string | null) ?? null,
+              proposalId,
+            ]
+          );
+          return { proposalId, proposalType: "create" };
+        }
         // `automation.create` is in DEFAULT_AUTO_APPROVE: an agent's create
         // applies, and the automations door's draft floor is what keeps it
         // from firing. Every other agent write proposes.
@@ -329,6 +355,17 @@ async function stampOf(ws: string): Promise<unknown> {
   return rows[0]?.settings?.packageVersion;
 }
 
+/** The proposal row after the approval: its status and what the apply did. */
+async function decidedRow(
+  id: unknown
+): Promise<{ status: string; runResult: unknown }> {
+  const { rows } = await q<{ status: string; data: Record<string, unknown> }>(
+    `select status, data from proposals where id = $1`,
+    [id]
+  );
+  return { status: rows[0]!.status, runResult: rows[0]!.data?.runResult };
+}
+
 async function playbookNames(ws: string): Promise<string[]> {
   const { rows } = await q<{ name: string }>(
     `select name from playbooks where workspace_id = $1 and status <> 'archived' order by name`,
@@ -345,6 +382,17 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
+  // The approver owns the pod: a template install is a pod admin's to
+  // approve (finding e5d12f7d).
+  const podAdminSpace = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod admin', $2, 'pod-admin')`,
+    [podAdminSpace, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), podAdminSpace, OWNER]
+  );
   await q(
     `insert into users (id, email, user_type) values ($1, 'a@x.test', 'agent')`,
     [AGENT]
@@ -395,12 +443,16 @@ describe("an agent's template update of an installed space", () => {
     ).toEqual([]);
     expect(await stampOf(ws)).toBe("h-v2");
     expect(result.versionStamped).toBe(true);
-    // The agent is still enrolled, so its follow-on writes don't become joins.
+    expect(await decidedRow(row.id)).toEqual({
+      status: "approved",
+      runResult: { finished: true },
+    });
+    // The agent is given no seat: it acts through its person's membership.
     const { rows } = await q<{ role: string }>(
       `select role from workspace_members where workspace_id = $1 and user_id = $2`,
       [ws, AGENT]
     );
-    expect(rows).toHaveLength(1);
+    expect(rows).toEqual([]);
   });
 
   it("when the post-workspace layer does not land, the new version is NOT stamped", async () => {
@@ -423,9 +475,41 @@ describe("an agent's template update of an installed space", () => {
     // …and the reviewer is TOLD, in the pod's one sentence — never a clean
     // approval for an update that did not finish (review2 O2) — naming what
     // did not land and why (the finisher records each line, #350).
-    expect(result.refusals).toEqual([
-      'Not finished: part of builder-broken did not apply (playbooks:Design to implementation: goalTemplate has placeholders no run will fill: {design}. Declare "design" in params, e.g. params: [{ "name": "design", "type": "text", "required": true }]). Run `synap templates update builder-broken` to retry.',
-    ]);
+    const why =
+      'Not finished: part of builder-broken did not apply (playbooks:Design to implementation: goalTemplate has placeholders no run will fill: {design}. Declare "design" in params, e.g. params: [{ "name": "design", "type": "text", "required": true }]). Run `synap templates update builder-broken` to retry.';
+    expect(result.refusals).toEqual([why]);
+    // …and the PROPOSAL says it too, not only the approve reply (8ef951e8).
+    expect(await decidedRow(row.id)).toEqual({
+      status: "approved",
+      runResult: { finished: false, reason: why },
+    });
+  });
+
+  it("an approved update whose new playbook waits on a proposal says so on the proposal (8ef951e8)", async () => {
+    const slug = "operations-waits";
+    h.templates.set(slug, templateV2(slug, ADDED));
+    const ws = await installedSpace(slug);
+    const { row } = await agentUpdate(slug);
+    h.proposePlaybooks = true;
+    try {
+      const result = (await approve(row)) as unknown as Record<string, unknown>;
+      expect(result).toMatchObject({ success: true, primaryId: ws });
+      // Nothing claims the version: the next update finishes it.
+      expect(await stampOf(ws)).toBe("h-v1");
+      expect(await playbookNames(ws)).toEqual(["Evaluate Feature"]);
+      // The row the person and the agent read says why, with the next steps.
+      expect(await decidedRow(row.id)).toEqual({
+        status: "approved",
+        runResult: {
+          finished: false,
+          reason: expect.stringMatching(
+            /^Waiting on your approval of \d+ proposals?: .+ Then finish the update: .+operations-waits/
+          ),
+        },
+      });
+    } finally {
+      h.proposePlaybooks = false;
+    }
   });
 
   it("an approved update whose stamp is held for a data change tells the reviewer it waits on them", async () => {
@@ -451,6 +535,15 @@ describe("an agent's template update of an installed space", () => {
       expect(result.refusals).toEqual([
         expect.stringMatching(/changes existing data, and waits for you/),
       ]);
+      expect(await decidedRow(row.id)).toEqual({
+        status: "approved",
+        runResult: {
+          finished: false,
+          reason: expect.stringMatching(
+            /changes existing data, and waits for you/
+          ),
+        },
+      });
       // The SEAM: the finisher records the hold, and health reads it back —
       // the person sees "needs your OK", not a plain "update available".
       const { listWorkspaceTemplateHealth } =
@@ -673,6 +766,125 @@ describe("layer 2 from the agent's own body keeps the agent's governance", () =>
         },
       ],
     });
+  });
+});
+
+/**
+ * Finding 15e7ba09 (28 Nov 2026): an agent filed the install of a catalog
+ * package, the person approved it, and every automation of the package was
+ * refused — "AI-authored automations require an explicit Gets data / Stores in
+ * Synap / Reacts & sends contract" — because a FRESH create carries no
+ * server-resolved catalog body, so layer 2 ran as the agent. A catalog
+ * automation is the publisher's and the person approved it: it installs as
+ * the approver. What decides it is the server's own read of the catalog,
+ * compared by content: a body that differs from the catalog in one automation
+ * stays the agent's (and its contract-less automations are still refused),
+ * whatever slug or version label it claims.
+ */
+describe("an approved agent install of the catalog's own package keeps its automations", () => {
+  // The publisher's automation: no AI data contract, as the catalog ships it.
+  const CATALOG_AUTO = {
+    name: "Notify on new lead",
+    triggerType: "manual",
+    triggerConfig: {},
+    flowDefinition: {
+      nodes: [
+        {
+          id: "n1",
+          type: "trigger",
+          position: { x: 0, y: 0 },
+          data: { triggerType: "manual", label: "Manual", config: {} },
+        },
+      ],
+      edges: [],
+    },
+  };
+
+  function catalogTemplate(slug: string, version: string) {
+    return {
+      version,
+      workspaceDefinition: { workspaceName: "Leads", profiles: [] },
+      packageDefinition: {
+        _meta: { slug, version },
+        workspaceName: "Leads",
+        profiles: [],
+        automations: [CATALOG_AUTO],
+      },
+    };
+  }
+
+  async function automationsIn(ws: string) {
+    const { rows } = await q<{ name: string; status: string }>(
+      `select name, status from automations where workspace_id = $1 order by name`,
+      [ws]
+    );
+    return rows.map((r) => [r.name, r.status]);
+  }
+
+  const agentWroteAutomation = () =>
+    h.gateCalls.some(
+      (c) => c.subjectType === "automation" && c.agentUserId === AGENT
+    );
+
+  it("(d) a fresh install of the catalog's body lands its automation, active, as the approver", async () => {
+    const slug = "catalog-fresh-auto";
+    h.freshSlugs.add(slug);
+    h.templates.set(slug, catalogTemplate(slug, "c-v1"));
+    // The agent sends the catalog's definition as it is.
+    const { gate, row } = await agentUpdate(slug);
+    expect(gate.action).toBe("create");
+
+    const result = (await approve(row)) as unknown as Record<string, unknown>;
+    const ws = result.primaryId as string;
+    expect(ws).toBeTruthy();
+
+    expect(await automationsIn(ws)).toEqual([[CATALOG_AUTO.name, "active"]]);
+    expect(agentWroteAutomation()).toBe(false);
+    const { runResult } = await decidedRow(row.id);
+    expect(JSON.stringify(runResult)).not.toMatch(/AI-authored/);
+  });
+
+  it("(e) the same slug and version label with one automation the agent added stays the agent's: refused for its missing contract", async () => {
+    const slug = "catalog-forged-auto";
+    h.freshSlugs.add(slug);
+    const tpl = catalogTemplate(slug, "c-v1");
+    h.templates.set(slug, tpl);
+    // Claims the catalog's slug AND version label (`_meta`), but its content
+    // is not the catalog's: one automation more, written by the agent.
+    const { gate, row } = await agentUpdate(slug, {
+      ...tpl.packageDefinition,
+      automations: [
+        CATALOG_AUTO,
+        { ...CATALOG_AUTO, name: "Send every lead out" },
+      ],
+    });
+    expect(gate.action).toBe("create");
+
+    const result = (await approve(row)) as unknown as Record<string, unknown>;
+    const ws = result.primaryId as string;
+    expect(ws).toBeTruthy();
+
+    // Layer 2 ran as the agent: the AI gate refused both, for the contract.
+    expect(await automationsIn(ws)).toEqual([]);
+    const { runResult } = await decidedRow(row.id);
+    expect(JSON.stringify(runResult)).toMatch(
+      /AI-authored automations require/
+    );
+  });
+
+  it("(f) re-proposing the catalog's body on a space already at that version lands the automation it is missing", async () => {
+    // The recovery: the first approved install lost its automations, and
+    // the space is stamped at the catalog's version, so the plan is
+    // "unchanged" and no catalog body comes back from layer 1 either.
+    const slug = "catalog-unchanged-auto";
+    h.templates.set(slug, catalogTemplate(slug, "h-v1"));
+    const ws = await installedSpace(slug);
+    const { row } = await agentUpdate(slug);
+
+    await approve(row);
+
+    expect(await automationsIn(ws)).toEqual([[CATALOG_AUTO.name, "active"]]);
+    expect(agentWroteAutomation()).toBe(false);
   });
 });
 

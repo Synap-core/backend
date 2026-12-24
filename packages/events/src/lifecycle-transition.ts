@@ -29,9 +29,10 @@
  *     `entity:updated`, AT MOST once per move — a retry finds the row
  *     written and appends nothing, so a crash between the insert and the
  *     hooks pushes nothing on retry. A pod-wide entity's push (workspace
- *     null) is refused by the realtime schema, like every pod-wide entity
- *     push. Goals and sessions are not bridged as an update: no client
- *     listens for that, and `focus_session:updated` has its own producer.
+ *     null) goes to the room of each person who may read the entity, the
+ *     same readers as its status event below. Goals and sessions are not
+ *     bridged as an update: no client listens for that, and
+ *     `focus_session:updated` has its own producer.
  *   - status events (`api/services/status/status-realtime.ts`): EVERY
  *     transition (a thing's, a role's, a goal's, a session's) is pushed as
  *     `status:transition:completed` to the room of each user who may read
@@ -93,9 +94,10 @@ import {
   settleTransitionOutbox,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import type {
-  AnyTransitionPayload,
-  TransitionSubjectType,
+import {
+  chainCauseOf,
+  type AnyTransitionPayload,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
@@ -115,6 +117,8 @@ export const TRANSITION_EVENT_TYPES = {
   playbook_run: "playbook_run.transition.completed",
   proposal: "proposal.transition.completed",
   slot: "slot.transition.completed",
+  // A link's release or void (links plan L3): the types reactions use.
+  link: "link.transition.completed",
 } as const satisfies Record<TransitionSubjectType, string>;
 
 export const LIFECYCLE_TRANSITION_EVENT_TYPE = TRANSITION_EVENT_TYPES.entity;
@@ -147,6 +151,11 @@ export function isDualEmittedStatusUpdate(
 
 /** The emit options a mover passes; stored on the outbox row and replayed. */
 export interface TransitionEmitContext {
+  /**
+   * The older carrier of an automation's chain, READ for one release: outbox
+   * rows owed before R2 still hold it. Since R2 the move carries its chain
+   * itself (`transition.cause`), and nothing writes this.
+   */
   automationContext?: SideEffectPayload["automationContext"];
   correlationId?: string;
 }
@@ -239,6 +248,13 @@ export async function emitLifecycleTransition(
     }
   }
 
+  // ONE CHAIN (reactions plan R2): the move's own cause (a reaction's, or an
+  // automation's since R2), else the chain an outbox row owed before R2
+  // stored beside it. The matcher counts the same depth the reactions engine
+  // counts, whichever engine made the move.
+  const cause = t.cause ?? chainCauseOf(opts);
+  const chain = cause ? { cause } : {};
+
   const delivered = [...progress.delivered];
   const failures: string[] = [];
   const fanOut = async (prefix: string, payload: SideEffectPayload) => {
@@ -262,7 +278,7 @@ export async function emitLifecycleTransition(
       workspaceId: t.workspaceId,
       sessionId: t.sessionId,
       eventId,
-      automationContext: opts.automationContext,
+      ...chain,
       // `data` is an untyped record, so the catalog-declared filter key is
       // named HERE, at the emit, where the tripwire
       // `entity-emits-carry-declared-filter-keys` can see it — the entity's
@@ -278,7 +294,7 @@ export async function emitLifecycleTransition(
         userId: actorId,
         workspaceId: t.workspaceId,
         sessionId: t.sessionId,
-        automationContext: opts.automationContext,
+        ...chain,
         data: {
           profileSlug: t.profileSlug ?? undefined,
           // The matcher's fingerprint names it: two identical A→S moves are
@@ -293,8 +309,8 @@ export async function emitLifecycleTransition(
       } as SideEffectPayload);
     }
   } else {
-    // A goal's, a session's, a run's, a proposal's or a slot's move: the
-    // transition alone. No rule ever read their status off an update event,
+    // A goal's, a session's, a run's, a proposal's, a slot's or a link's move:
+    // the transition alone. No rule ever read their status off an update event,
     // so there is nothing to keep working. (A proposal's `approved` /
     // `rejected` events stay, emitted by `emitProposalReviewed`: a different
     // event type, so a rule on either fires once.)
@@ -306,7 +322,7 @@ export async function emitLifecycleTransition(
       workspaceId: t.workspaceId,
       sessionId: t.sessionId,
       eventId,
-      automationContext: opts.automationContext,
+      ...chain,
       data,
     } as SideEffectPayload);
   }

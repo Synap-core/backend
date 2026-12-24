@@ -38,15 +38,15 @@
  * (ui-composition §2). The marks are `globals.css` `.rq-mark-*`.
  */
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 import {
   AppWindow,
   ArrowUpRight,
   ChevronRight,
-  Clock,
-  RotateCw,
   UserRound,
+  Workflow,
 } from "lucide-react";
 import {
   activityActorName,
@@ -64,7 +64,12 @@ import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { statusPillFor } from "../../(admin)/components/status-tone";
-import { AgentMark, Pill, PersonAvatar } from "../object/provenance-chips";
+import {
+  AgentMark,
+  Pill,
+  PersonAvatar,
+  SplitPill,
+} from "../object/provenance-chips";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { MediaView } from "../media/media-view";
 import { kindIcon } from "../object/kind-icon";
@@ -87,11 +92,12 @@ const NOW_PARTS: ReadonlySet<RequestContextPartName> = new Set([
   "subject",
 ]);
 
-type Mark = "done" | "now" | "next" | "wait" | "unread";
+export type Mark = "done" | "now" | "next" | "wait" | "unread";
 
 // ─── One item of the timeline ───────────────────────────────────────────────
 
-function Item({
+/** One timeline item, [when | mark | what]; an object's history line draws it too. */
+export function Item({
   when,
   mark,
   rail,
@@ -179,10 +185,11 @@ export interface StoryRequester {
  * pod did not resolve is absent, never guessed and never an id.
  */
 export interface RequestHeadParts {
-  /** Who asked: an agent, an app, a guest through a form, or a person. */
+  /** Who asked: an agent, an app, a guest through a form, a person, or a
+   *  person's automation an AI set off (the AI is then `forWhom`'s cause). */
   agent: {
     name: string;
-    role: "agent" | "app" | "guest" | "person";
+    role: "agent" | "app" | "guest" | "person" | "automation";
     door: LensDoor | null;
   } | null;
   /** For whom it acts: "for you" when it is the reader. */
@@ -221,78 +228,112 @@ export function RequestHead({
         className="flex flex-wrap items-center gap-1.5"
       >
         {status}
-        {agent && (
-          <Pill exit={doorExit(agent.door)}>
-            {agent.role === "agent" ? (
-              <AgentMark name={agent.name} />
-            ) : agent.role === "app" ? (
-              <AppWindow
-                aria-hidden
-                className="h-3.5 w-3.5 text-foreground/70"
-              />
-            ) : agent.role === "guest" ? (
-              <UserRound
-                aria-hidden
-                className="h-3.5 w-3.5 text-foreground/70"
-              />
-            ) : (
-              <PersonAvatar name={agent.name} />
-            )}
-            <span
-              data-head-part="agent"
-              className="truncate font-medium text-foreground"
-            >
-              {agent.role === "guest"
-                ? (proposalRequester({
-                    agentActorName: agent.name,
-                    actorKind: "guest",
-                  }) ?? agent.name)
-                : agent.name}
-            </span>
-          </Pill>
+        {/* Who acts and for whom read as ONE pill, each half its own door
+            (founder, 29 Nov 2026: a dual chip, not two equal ones). */}
+        {(agent || forWhom) && (
+          <SplitPill
+            label={t("head.label")}
+            parts={[
+              ...(agent
+                ? [
+                    {
+                      key: "agent",
+                      exit: doorExit(agent.door),
+                      children: (
+                        <>
+                          {agent.role === "agent" ? (
+                            <AgentMark name={agent.name} />
+                          ) : agent.role === "app" ? (
+                            <AppWindow
+                              aria-hidden
+                              className="h-3.5 w-3.5 text-foreground/70"
+                            />
+                          ) : agent.role === "guest" ? (
+                            <UserRound
+                              aria-hidden
+                              className="h-3.5 w-3.5 text-foreground/70"
+                            />
+                          ) : agent.role === "automation" ? (
+                            <Workflow
+                              aria-hidden
+                              className="h-3.5 w-3.5 text-foreground/70"
+                            />
+                          ) : (
+                            <PersonAvatar name={agent.name} />
+                          )}
+                          <span
+                            data-head-part="agent"
+                            className="truncate font-medium text-foreground"
+                          >
+                            {agent.role === "guest"
+                              ? (proposalRequester({
+                                  agentActorName: agent.name,
+                                  actorKind: "guest",
+                                }) ?? agent.name)
+                              : agent.name}
+                          </span>
+                        </>
+                      ),
+                    },
+                  ]
+                : []),
+              ...(forWhom
+                ? [
+                    {
+                      key: "person",
+                      children: (
+                        <span
+                          data-head-part="person"
+                          className="flex items-center gap-1.5"
+                        >
+                          {forWhom.you ? (
+                            <span className="text-foreground/80">
+                              {t("head.forYou")}
+                            </span>
+                          ) : forWhom.name ? (
+                            <>
+                              <span className="text-foreground/70">
+                                {t("head.for")}
+                              </span>
+                              <PersonAvatar name={forWhom.name} />
+                              <span className="truncate">{forWhom.name}</span>
+                            </>
+                          ) : (
+                            <span className="text-foreground/75">
+                              {forWhom.text}
+                            </span>
+                          )}
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         )}
-        {forWhom && (
-          <Pill>
-            <span data-head-part="person" className="flex items-center gap-1.5">
-              {forWhom.you ? (
-                <span className="text-foreground/80">{t("head.forYou")}</span>
-              ) : forWhom.name ? (
-                <>
-                  <span className="text-foreground/70">{t("head.for")}</span>
-                  <PersonAvatar name={forWhom.name} />
-                  <span className="truncate">{forWhom.name}</span>
-                </>
-              ) : (
-                <span className="text-foreground/75">{forWhom.text}</span>
-              )}
-            </span>
-          </Pill>
-        )}
+        {/* The work it belongs to: the row's one accented door. */}
         {session && (
           <Pill
+            accent
             exit={doorExit(session.door)}
             title={resolveObjectNoun("session")}
           >
-            <SessionIcon
-              aria-hidden
-              className="h-3.5 w-3.5 text-foreground/70"
-            />
+            <SessionIcon aria-hidden className="h-3.5 w-3.5" />
             <span data-head-part="session" className="truncate">
               {session.title}
             </span>
           </Pill>
         )}
+        {/* When: a quiet fact, not a chip. */}
         {asked && (
-          <Pill>
-            <Clock aria-hidden className="h-3.5 w-3.5 text-foreground/70" />
-            <time
-              data-head-part="age"
-              dateTime={asked}
-              title={formatTimestamp(asked)}
-            >
-              {formatRelative(asked)}
-            </time>
-          </Pill>
+          <time
+            data-head-part="age"
+            dateTime={asked}
+            title={formatTimestamp(asked)}
+            className="px-1 text-[12px] text-foreground/55"
+          >
+            {formatRelative(asked)}
+          </time>
         )}
       </div>
       {extra}
@@ -553,6 +594,7 @@ function Step({ step }: { step: RequestStoryStep }) {
 export function StoryDepth({ children }: { children: ReactNode }) {
   const t = useT(REQUEST_CATALOGS);
   const [open, setOpen] = useState(false);
+  const id = useId();
   return (
     <div data-story-depth="" className="flex flex-col gap-2">
       <Button
@@ -561,6 +603,7 @@ export function StoryDepth({ children }: { children: ReactNode }) {
         radius="md"
         className="-ml-2 min-h-11 self-start text-foreground/80"
         aria-expanded={open}
+        aria-controls={id}
         startContent={
           <ChevronRight
             aria-hidden
@@ -572,8 +615,15 @@ export function StoryDepth({ children }: { children: ReactNode }) {
         {t("story.depth")}
       </Button>
       {/* Kept in the page while closed (hidden), so what it holds stays one
-          read away and is never fetched twice. */}
-      <div hidden={!open} className="flex flex-col gap-3">
+          read away and is never fetched twice. A class's `display` beats the
+          `hidden` attribute (Tailwind's `.flex` comes after its preflight):
+          keep both, or the panel shows closed and Show opens nothing. */}
+      <div
+        id={id}
+        hidden={!open}
+        data-story-depth-panel=""
+        className={`${open ? "flex" : "hidden"} flex-col gap-3`}
+      >
         {children}
       </div>
     </div>
@@ -583,29 +633,6 @@ export function StoryDepth({ children }: { children: ReactNode }) {
 /** The decision bar's base: the story's footer, on the card's own surface. */
 export const STORY_FOOTER =
   "z-10 flex flex-col gap-2 border-t border-foreground/[0.08] bg-content1";
-
-/** A failed story read, said once and quietly under Now, with Try again
- *  (never drawn as "nothing happened"). */
-function StoryReadFailed({ retry }: { retry: () => void }) {
-  const t = useT(REQUEST_CATALOGS);
-  return (
-    <p
-      data-story-unreadable="all"
-      className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
-    >
-      {t("story.failed")}
-      <Button
-        size="sm"
-        variant="light"
-        className="min-h-11"
-        startContent={<RotateCw className="h-3 w-3" aria-hidden />}
-        onPress={retry}
-      >
-        {t("story.retry")}
-      </Button>
-    </p>
-  );
-}
 
 // ─── The story ───────────────────────────────────────────────────────────────
 
@@ -792,10 +819,19 @@ export function RequestStoryView({
         >
           {nowEntry?.body}
           <Unreadable lines={[...pastUnreadable, ...afterUnreadable]} />
-          {read.status === "error" && <StoryReadFailed retry={read.retry} />}
+          {read.status === "error" && (
+            <div data-story-unreadable="all">
+              <ResourceRowError
+                compact
+                message={t("story.failed")}
+                onRetry={read.retry}
+              />
+            </div>
+          )}
         </div>
         {footer}
-        {depth}
+        {/* Depth hugs the bar: it is last and quiet, not a section. */}
+        {depth && <div className="-mt-3">{depth}</div>}
       </div>
     );
   }
@@ -829,7 +865,7 @@ export function RequestStoryView({
         })}
       </ol>
       {footer}
-      {depth}
+      {depth && <div className="-mt-3">{depth}</div>}
     </div>
   );
 }

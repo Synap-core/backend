@@ -109,6 +109,22 @@ describe("concept vocabulary — Process, Rule, Tools (W5, D1)", () => {
     );
   });
 
+  it("an instruction skill is a Skill, a rule a Rule, a personality a Personality: Know-how's objects (founder, 10–11 Dec 2026)", () => {
+    expect(resolveObjectNoun("instruction_skill")).toBe("Skill");
+    expect(resolveObjectNounPlural("instruction_skill")).toBe("Skills");
+    expect(resolveObjectNoun("instruction_skill", "fr")).toBe("Compétence");
+    expect(resolveObjectNoun("personality")).toBe("Personality");
+    expect(resolveObjectNounPlural("personality")).toBe("Personalities");
+    expect(resolveObjectNoun("personality", "fr")).toBe("Personnalité");
+    // Registered kinds: each draws its own mark, never the fallback cube.
+    for (const kind of ["instruction_skill", "rule", "personality"]) {
+      expect(OBJECT_KINDS[kind]?.icon, kind).toBeDefined();
+      expect(OBJECT_KINDS[kind]?.icon, kind).not.toBe("Box");
+    }
+    // The umbrella word still names a skill row whose kind runs.
+    expect(resolveObjectNoun("skill")).toBe("Tool");
+  });
+
   it("skill, capability and tool are ONE user word, Tool", () => {
     for (const kind of ["skill", "capability", "tool"]) {
       expect(resolveObjectNoun(kind), kind).toBe("Tool");
@@ -166,10 +182,20 @@ describe("concept vocabulary — Space (N1)", () => {
 // ── D3 (founder, 2026-10-31, decision 985a59a8): one noun per object of making ──
 
 describe("concept vocabulary — nouns of making and connecting (D3)", () => {
-  it("a made UI block is a Card, never a Cell or a Widget (N1)", () => {
-    expect(resolveObjectNoun("cell")).toBe("Card");
-    expect(resolveObjectNounPlural("cell")).toBe("Cards");
-    expect(resolveObjectNoun("cell", "fr")).toBe("Carte");
+  it("a made UI block is a Cell, for users and agents (founder, 23 Nov 2026)", () => {
+    expect(resolveObjectNoun("cell")).toBe("Cell");
+    expect(resolveObjectNounPlural("cell")).toBe("Cells");
+    expect(resolveObjectNoun("cell", "fr")).toBe("Cellule");
+  });
+
+  it("the retired `widget` kind reads as a Cell through every door", () => {
+    expect(OBJECT_KINDS.widget).toBeUndefined();
+    expect(normalizeObjectKind("widget")).toBe("cell");
+    expect(normalizeObjectKind("widgets")).toBe("cell");
+    expect(resolveObjectNoun("widget")).toBe("Cell");
+    expect(resolveObjectNounPlural("widgets")).toBe("Cells");
+    expect(resolveObjectLabel("widget")).toBe("Cell");
+    expect(resolveObjectIcon("widget")).toBe(OBJECT_KINDS.cell?.icon);
   });
 
   it("a card bound to a kind's slot is a Display (N2)", () => {

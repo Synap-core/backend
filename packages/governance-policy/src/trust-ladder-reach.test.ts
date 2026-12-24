@@ -39,8 +39,8 @@ import {
  * sites is driven here. `HOST_ASKS_FIRST` is `ambiguous` too: the engine flips
  * it under an `auto` rule for the principal it judges (the computer), but the
  * ladder offers the AGENT's rule, which reaches the computer's pass only
- * through a host seed (`host-seed.ts`), so it is never offered. `AGENT_OWNED_DESTRUCTIVE` is only reachable with the
- * raw `allowDestructiveAutoApprove` opt-in (2.5 returns first otherwise); a
+ * through a host seed (`host-seed.ts`), so it is never offered. `AGENT_OWNED_DESTRUCTIVE` is only reachable once 2.5
+ * yields (the optimistic pod's yield, for a soft delete; 2.5 returns first otherwise); a
  * rule WOULD flip it, so it is classified `floor` as "never offered" — and its
  * action is destructive, which the reversibility input excludes as well.
  */
@@ -71,6 +71,38 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "file_entities",
     forcePropose: true,
   },
+  // The confused-deputy guard: a person's automation an AI's change set off.
+  AGENT_SET_OFF_AUTOMATION: {
+    subjectType: "entity",
+    action: "update",
+    forcePropose: true,
+    setOffAutomation: true,
+  },
+  // An agent withdrawing a step that waits on the person: the door's own
+  // reason, carried with its force.
+  WITHDRAWS_PERSONS_ASK: {
+    subjectType: "focus_session",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
+  },
+  // An agent releasing a blocker that is not its own: the link door's own
+  // reason, carried with its force (the release is judged as the session's
+  // update, `releasesSessionBlocker`).
+  RELEASES_BLOCKER_NOT_ITS_OWN: {
+    subjectType: "focus_session",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
+  },
+  // An agent changing an approved skill or rule: the skill doors' own reason,
+  // carried with their force.
+  APPROVED_SKILL_EDIT: {
+    subjectType: "skill",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "APPROVED_SKILL_EDIT",
+  },
   CRITERIA_CHANGE: {
     subjectType: "focus_session",
     action: "update",
@@ -84,6 +116,11 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
   DESTRUCTIVE_HARD_FLOOR: {
     subjectType: "entity",
     action: DESTRUCTIVE_ACTIONS[0]!,
+  },
+  // Rung 2.52: a send outside (act type), no other floor on the key.
+  IRREVERSIBLE_ACT: {
+    subjectType: "webhook",
+    action: "send",
   },
   UNTRUSTED_ORIGIN: {
     subjectType: "entity",
@@ -113,8 +150,10 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
   AGENT_OWNED_DESTRUCTIVE: {
     subjectType: "entity",
     action: DESTRUCTIVE_ACTIONS[0]!,
-    governanceMode: "agent-owned",
-    allowDestructiveAutoApprove: true,
+    isAgentOwnedWorkspace: true,
+    // Reached only once 2.5 yields: the optimistic pod's yield for a soft
+    // delete (`entity.delete`), with no rule deciding at 2.8.
+    floorsYield: { internal: true },
   },
   WRITES_REQUIRE_PROPOSAL: {
     subjectType: "entity",
@@ -135,6 +174,12 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     subjectType: "entity",
     action: "transition",
     lifecycleMove: { intoTerminal: true, humanOnly: false },
+  },
+  // A row born done/lost (the create door's floor): the same rung 2.85.
+  BORN_FINAL: {
+    subjectType: "entity",
+    action: "create",
+    lifecycleMove: { intoTerminal: true, humanOnly: false, born: true },
   },
   LIFECYCLE_REOPEN: {
     subjectType: "entity",

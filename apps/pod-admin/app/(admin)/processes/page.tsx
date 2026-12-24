@@ -6,8 +6,8 @@
  *
  * Rows are `playbooks.processes()`, the pod's ONE process list
  * (`@synap-core/types/processes` `ProcessSummary`: health, run counts, needs),
- * archived ones left out. A row opens `/processes/[id]`; authoring stays in
- * the desktop app. Automations, folded into this nav item, are always one
+ * archived ones left out. A row opens `/processes/[id]`; authoring is not on
+ * this page. Automations, folded into this nav item, are always one
  * door away ("All automations" in the header); the ACTIVE ones that belong
  * to no process (the read's `automationsOutsideProcess`, membership decided
  * once on the pod) are counted under the list, a door to
@@ -27,10 +27,9 @@ import {
   type ProcessHealthReason,
 } from "@synap-core/types/processes";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { navHref, navLabel } from "../../../lib/console-nav";
+import { navHref, navLabel, objectHrefFor } from "../../../lib/console-nav";
+import { useConsoleRole } from "../components/side-nav-role";
 import { trpc } from "../../../lib/trpc";
-import { openIn } from "../../../lib/open-in";
-import { ExitLink } from "../../../lib/exit-link";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { PageFallback, PageShell } from "../components/page-header";
 import {
@@ -85,9 +84,19 @@ function ProcessesInner() {
   const space = searchParams.get("space");
   const health = healthFilterOf(searchParams.get("health"));
   const list = trpc.playbooks.processes.useQuery({}, { staleTime: 30_000 });
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+  // Space names: every space for a pod admin, the member's own spaces for a
+  // member (`workspaces.list`, Lane M); the rows are floored either way.
+  const role = useConsoleRole();
+  const isAdmin = role === "admin";
+  const adminSpaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
+    enabled: isAdmin,
   });
+  const memberSpaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    enabled: !isAdmin,
+  });
+  const spaces = isAdmin ? adminSpaces : memberSpaces;
   useReauthOnUnauthorized(list.error);
   const isAuthRedirecting = list.error?.data?.code === "UNAUTHORIZED";
 
@@ -141,21 +150,15 @@ function ProcessesInner() {
         title={navLabel("processes")}
         description={t("list.description")}
         actions={
-          <>
-            <Button
-              as={Link}
-              href={navHref("automations")}
-              size="sm"
-              variant="flat"
-              radius="md"
-            >
-              {t("list.allAutomations")}
-            </Button>
-            <ExitLink
-              exit={openIn({ kind: "app", appId: "playbooks" })}
-              label={t("list.create")}
-            />
-          </>
+          <Button
+            as={Link}
+            href={navHref("automations")}
+            size="sm"
+            variant="flat"
+            radius="md"
+          >
+            {t("list.allAutomations")}
+          </Button>
         }
       />
 
@@ -249,7 +252,12 @@ function ProcessesInner() {
                   status={processHealthPill(p.health, locale)}
                   onSelect={() =>
                     router.push(
-                      `${navHref("processes")}/${encodeURIComponent(p.id)}`
+                      objectHrefFor(
+                        role,
+                        `${navHref("processes")}/${encodeURIComponent(p.id)}`,
+                        "playbook",
+                        p.id
+                      )
                     )
                   }
                   wrap

@@ -122,14 +122,15 @@ Federation routes accept short-lived ES256 JWTs with an exact canonical HTTPS
 
 `apps/api/src/routers/federation.ts`, mounted at `/api/federation`:
 
-| Route                                   | Caller                            | Purpose                                                             |
-| --------------------------------------- | --------------------------------- | ------------------------------------------------------------------- |
-| `GET /discovery`                        | browser                           | is federated sign-in available                                      |
-| `POST /identity-links`                  | browser with a direct pod session | link an issuer subject to the local user, return a one-time receipt |
-| `POST /identity-links/consume`          | issuer, server to server          | consume the receipt, get the pod's access projection                |
-| `POST /access-grants`                   | approved issuer                   | apply one exact workspace or project membership                     |
-| `POST /bootstrap`                       | installer                         | create the first local owner of a fresh pod                         |
-| `/application-connections/requests/...` | external application              | request and complete an approved cross-origin connection            |
+| Route                                   | Caller                            | Purpose                                                                                                     |
+| --------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /discovery`                        | browser                           | is federated sign-in available                                                                              |
+| `POST /identity-links`                  | browser with a direct pod session | link an issuer subject to the local user, return a one-time receipt                                         |
+| `POST /identity-links/consume`          | issuer, server to server          | consume the receipt, get the pod's access projection                                                        |
+| `POST /access-grants`                   | approved issuer                   | apply one exact workspace or project membership                                                             |
+| `POST /bootstrap`                       | installer                         | create the first local owner of a fresh pod                                                                 |
+| `POST /account-access`                  | the pod's federation issuer       | a one-time setup/recovery link for one linked person, only while the owner's trust is "sign in and recover" |
+| `/application-connections/requests/...` | external application              | request and complete an approved cross-origin connection                                                    |
 
 **Adding an existing pod to an account** never sends the pod session to the
 account service: the account service issues an identity-link assertion, the

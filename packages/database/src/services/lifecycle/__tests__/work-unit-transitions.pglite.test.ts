@@ -41,6 +41,8 @@ beforeAll(async () => {
     schema.projectTracks,
     schema.focusSessions,
     schema.lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    schema.sessionRunners,
     schema.proposals,
   ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
@@ -494,8 +496,8 @@ describe("a session that ENDS takes its pending stage gates with it", () => {
       expect(g.status).toBe("expired");
       expect(g.data).toMatchObject({
         stageKey: "draft",
-        expiredBy: "session_ended",
         sessionEndedAs: to,
+        ended: { reason: "session_ended" },
       });
     });
   }
@@ -542,8 +544,8 @@ describe("a session that ENDS takes its pending stage gates with it", () => {
       expect(g.status).toBe("expired");
       expect(g.data).toMatchObject({
         stageKey: "draft",
-        expiredBy: "session_ended",
         sessionEndedAs: status,
+        ended: { reason: "session_ended" },
       });
     }
     for (const gate of live) {
@@ -583,7 +585,6 @@ describe("a session that ENDS takes its pending stage gates with it", () => {
       const g = await proposalRow(gate);
       expect(g.status).toBe("expired");
       expect(g.data).toMatchObject({
-        expiredBy: "session_ended",
         sessionEndedAs: endedAs,
         ended: { reason: "session_ended" },
       });

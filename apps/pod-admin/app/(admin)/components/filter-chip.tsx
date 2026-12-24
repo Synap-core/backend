@@ -28,6 +28,7 @@ import {
 } from "@heroui/react";
 import { ChevronDown, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { shellT } from "./copy";
 import { useReplaceParams } from "../../../lib/use-replace-params";
 import {
   filterChipFace,
@@ -99,6 +100,7 @@ export type FilterChipProps<K extends string> =
   SingleProps<K> | MultipleProps<K>;
 
 export function FilterChip<K extends string>(props: FilterChipProps<K>) {
+  const t = shellT();
   const {
     label,
     options,
@@ -232,7 +234,7 @@ export function FilterChip<K extends string>(props: FilterChipProps<K>) {
       {clearable && face.isSet && (
         <button
           type="button"
-          aria-label={`Clear ${label}`}
+          aria-label={t("filter.clear", { label })}
           onClick={() => commit(defaultSelected)}
           className="mr-1 inline-flex h-6 w-6 items-center justify-center rounded text-foreground/55 transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
@@ -254,6 +256,7 @@ export function FilterRow({
   tabs,
   primary,
   className = "mb-4",
+  wrap = false,
 }: {
   search?: ReactNode;
   filters?: ReactNode;
@@ -261,12 +264,25 @@ export function FilterRow({
   primary?: ReactNode;
   /** Spacing around the row; a list's filter row sits `mb-4` above it. */
   className?: string;
+  /**
+   * Wrap onto a second line instead of scrolling sideways: for a narrow
+   * column (a side panel), where a scrolled-away chip is a hidden one.
+   */
+  wrap?: boolean;
 }) {
   return (
     <div className={className}>
-      <div className="-mx-0.5 -my-1 flex items-center gap-2 overflow-x-auto px-0.5 py-1">
+      <div
+        className={`-mx-0.5 -my-1 flex items-center gap-2 px-0.5 py-1 ${
+          wrap ? "flex-wrap" : "overflow-x-auto"
+        }`}
+      >
+        {/* On a phone the search gives way first, so the row's primary is
+            never pushed off the screen. */}
         {search && (
-          <div className="min-w-[10rem] max-w-md flex-1">{search}</div>
+          <div className="min-w-[6.5rem] max-w-md flex-1 sm:min-w-[10rem]">
+            {search}
+          </div>
         )}
         {filters}
         {tabs && <div className="shrink-0">{tabs}</div>}

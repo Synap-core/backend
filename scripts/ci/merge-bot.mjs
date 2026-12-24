@@ -23,7 +23,9 @@
  *        is Dependabot's (isDependabotAuthor: opened by Dependabot, and
  *        every commit made and signed by Dependabot, dependabotOnly; a PR on
  *        a `dependabot/*` branch that fails either waits for the founder);
- *      - it is not CONFLICTING and not already queued;
+ *      - it is not CONFLICTING and not already queued (a conflict GitHub
+ *        finds only at the enqueue is a skip too, never a red pass:
+ *        NOT_MERGEABLE);
  *      - it carries no commit of another OPEN PR that is older than it
  *        (sharedCommitOf): 29 Oct 2026, all 5 `invalid_merge_commit` queue
  *        removals were PRs carrying the commits of another PR still unmerged
@@ -68,10 +70,11 @@
  *    live rules say so (liveRequiredChecks); otherwise a dependent waits for
  *    its dependency to merge.
  * D. MAIN'S VICTIMS RUN AGAIN. After main's latest red→green transition of
- *    the last 24 h (mainRedWindow), every open, non-draft, non-queued PR whose
- *    latest CI run FAILED and was CREATED in the red window (from the first
- *    red push to the green run's end) gets ONE fresh CI run (victimReasons),
- *    at most MAX_TOGGLES_PER_SWEEP per sweep.
+ *    the last 24 h (mainRedWindow), or a main-red fix merged in the last 24 h
+ *    (mainRedFixWindow, below), every open, non-draft, non-queued PR whose
+ *    latest CI run FAILED and was CREATED in the window (from the first red
+ *    push to the green run's end; for a fix, before it merged) gets ONE fresh
+ *    CI run (victimReasons), at most MAX_TOGGLES_PER_SWEEP per sweep.
  *    NOT `gh run rerun --failed`: a re-run reuses the run's GITHUB_SHA, which
  *    for a pull_request run is GitHub's test merge AS IT WAS, red main
  *    included. Seen on run 40594912129: attempt 1 (22:31Z) and attempt 2
@@ -93,11 +96,29 @@
  *    The app has no `workflows` permission, so GitHub may refuse an update
  *    that brings in a change under .github/workflows/. Any refused update is
  *    told once, on the marker, and a person runs `gh pr update-branch <n>`.
- *    ONCE per main red: after the run it posts a neutral check run
+ *    ONCE per window: after the run it posts a neutral check run
  *    "Re-run after main green" on the PR's head with external_id
- *    `main-green-<green run id>`; a PR carrying it for that green run is
- *    skipped. (A re-run PR's newest run is also created after the window, so
+ *    `main-green-<green run id>` (or `main-red-fix-<PR number>`); a PR
+ *    carrying it for that window is skipped. (A re-run PR's newest run is also created after the window, so
  *    it no longer reads as a victim either.)
+ *    A MAIN-RED FIX OPENS A WINDOW TOO (mainRedFixWindow), whatever made the
+ *    PRs red. 1-2 Dec 2026: a security advisory turned Preflight's audit red
+ *    on every PR while main's push CI stayed green, so no red→green window
+ *    existed; after the fix (#1503, merged 13:42:11Z) the 13:42Z sweep logged
+ *    "no red→green transition to answer" and #1500-#1502 stayed red until a
+ *    person merged main into each by hand at 13:53Z. So when a main-red fix
+ *    (isMainRedFix: `fix/main-red-*`, the culprit finder's reverts included,
+ *    or a `fix: main red` title) merged into main in the last
+ *    WINDOW_MAX_AGE_HOURS, and main is not red, every PR whose latest CI run
+ *    FAILED and was CREATED before that merge is a victim the same way, once
+ *    per fix (external_id `main-red-fix-<PR number>`). A PR red for its own
+ *    reason is run again too, and stays red: it was tested on today's main.
+ *    Both windows share one sweep: one cap, a PR is run again once per sweep,
+ *    and a marker of either open window on its head keeps it from the other.
+ *    The marker sits on the head the bot judged: after an update-branch the
+ *    new head carries none, so a PR whose fresh run fails on its own, created
+ *    before a LATER fix merged, is run again once for that fix. One run per
+ *    fix merge, by design.
  * E. A /hold TAKES A QUEUED PR OUT (dequeueReason). A `/hold` only kept a PR
  *    from being enqueued: #1080 (16 Nov) was enqueued at 22:56Z, held at
  *    22:58Z and merged at 23:08Z. Every pass now takes out of the queue
@@ -106,6 +127,41 @@
  *    PERSON's enqueue AFTER the hold keeps it in: the founder's prcheck lets
  *    a held PR go; the bot's own enqueue never does (it raced the hold). An
  *    `/unhold` lets the next pass enqueue it again (A).
+ * F. STALE PRs DO NOT ROT (sweepDecisions, staleSweep; lane H9, 11 Dec 2026).
+ *    10 Dec 2026: eight PRs of dead lanes sat conflicting, or red on a stale
+ *    base, for up to a week, and only hours of hand update-branch and merge
+ *    work cleared them; the rule "a draft with no push for 48 h is closed"
+ *    had no enforcer. On sweeps only, after A-E, oldest activity first:
+ *      - STALE = the newest of its head commit's date and its author's last
+ *        comment is over STALE_HOURS old. GitHub signals only: the pod
+ *        session's own activity cannot be read from the workflow.
+ *      - stale, MERGEABLE, its checks red (statusCheckRollup FAILURE/ERROR)
+ *        and behind main (compare behind_by > 0), main green: ONE
+ *        update-branch, with one comment carrying `<!-- stale-sweep: updated
+ *        <head> -->`. Never again at that head, nor at the merge commit the
+ *        update made (its first parent is a marked head): one update per
+ *        push. A green or pending stale PR is left alone (the merge queue
+ *        tests it with main anyway).
+ *      - stale and CONFLICTING: ONE comment per head (`conflict <head>`)
+ *        naming the conflict and the `Pod session:` line; nothing pushed.
+ *      - a DRAFT idle STALE_DRAFT_HOURS: ONE comment per head saying where
+ *        its work stands; CLOSED (after its comment) only when the
+ *        repository variable STALE_DRAFT_CLOSE is `true` (default off).
+ *      - never on: /hold, a `hold` or `security` label, a negctl branch, a
+ *        main-red fix, Dependabot, a fork, a base other than main, a queued
+ *        PR, a PR this pass already acted on.
+ *      - G (lane H9b, 14 Dec 2026): a PR the merge queue failed
+ *        MAX_QUEUE_FAILURES_PER_HEAD times at its head (the same
+ *        queueFailureTimesSince derivation that holds it from enqueue) gets
+ *        ONE comment per head (`queue-failed <head>`), at once (no staleness
+ *        threshold), BEFORE the other comments, naming the failed queue runs
+ *        and steps when readable. #1869 sat 3 days green and rejected twice
+ *        with only a log line. Not when its author commented after the last
+ *        failure; shares the comment budget.
+ *    Bounded: MAX_SWEEP_UPDATES updates and MAX_SWEEP_COMMENTS comments per
+ *    pass, and no update while more than MAX_QUEUED_RUNS_FOR_UPDATES
+ *    workflow runs are queued. Markers are read from the last 50 comments.
+ *    A failure is a warning, never a red pass.
  *
  * ── IDENTITY ─────────────────────────────────────────────────────────────────
  * Events made with the Actions GITHUB_TOKEN start no workflow run (except
@@ -126,7 +182,7 @@
  * .github/workflows/merge-bot.yml: on every completed CI run (a PR's run
  * judges that PR only; a main push run sweeps), every 15 min and on demand
  * (sweep). One concurrency group, so two passes never run at once. A sweep
- * runs E, D, then A over every open PR. A maintainer's comment holding a
+ * runs E, D, A, then F over every open PR. A maintainer's comment holding a
  * `/hold` line starts a pass at once (issue_comment) that runs E ONLY: it has
  * its own concurrency group (one per PR, so an unrelated comment's skipped
  * run never replaces an enqueue pass), and therefore never enqueues.
@@ -135,11 +191,13 @@
  * (reads, checks: write), MERGE_BOT_TOKEN (writes), LAYOUT_TOKEN (optional:
  * the Reader App, to read a private repo's Depends-On target),
  * MERGE_BOT_DRY_RUN=true|1 (judge, write nothing; `--dry-run` likewise),
- * MERGE_BOT_ENQUEUE_WHILE_RED=true (override the red-main default of A).
+ * MERGE_BOT_ENQUEUE_WHILE_RED=true (override the red-main default of A),
+ * STALE_DRAFT_CLOSE=true (F closes stale drafts; from the repository
+ * variable), GITHUB_STEP_SUMMARY (F's decisions go to the job summary).
  * Transport: the `gh` CLI (`gh api`), so the tripwire drives it with a fake.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   CHECK_NAME as HOLD_CHECK,
@@ -327,28 +385,71 @@ export function descendantNumbers(pr, carriers) {
   return out;
 }
 
+/** A comment's own-line command, "hold" or "unhold" (`/hold` wins), else null. Pure. */
+const holdCommand = (c) => {
+  const lines = String(c?.body ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim());
+  return lines.includes("/hold")
+    ? "hold"
+    : lines.includes("/unhold")
+      ? "unhold"
+      : null;
+};
+
 /**
- * The `/hold` on a PR: the latest comment by someone with write access
- * (HOLD_ASSOCIATIONS) whose own line is `/hold` or `/unhold`, newest wins.
+ * The `/hold` on a PR: the latest comment by someone with write access whose
+ * own line is `/hold` or `/unhold`, newest wins. Write access is the comment's
+ * authorAssociation (HOLD_ASSOCIATIONS) or `canHold` (markHolders): the
+ * association reads CONTRIBUTOR to a token that is not in the org when the
+ * author's membership is private.
  * Returns { by, at } while held, else null. Pure.
  */
 export function holdOf(pr) {
   let last = null;
   for (const c of pr?.comments?.nodes ?? []) {
-    if (!HOLD_ASSOCIATIONS.includes(c?.authorAssociation)) continue;
-    const lines = String(c?.body ?? "")
-      .split(/\r?\n/)
-      .map((l) => l.trim());
-    const cmd = lines.includes("/hold")
-      ? "hold"
-      : lines.includes("/unhold")
-        ? "unhold"
-        : null;
+    if (!HOLD_ASSOCIATIONS.includes(c?.authorAssociation) && !c?.canHold)
+      continue;
+    const cmd = holdCommand(c);
     if (!cmd) continue;
     const at = Date.parse(c.createdAt ?? "");
     if (!last || at >= last.at) last = { cmd, at, by: c?.author?.login ?? "?" };
   }
   return last?.cmd === "hold" ? { by: last.by, at: last.at } : null;
+}
+
+/**
+ * Mark `canHold` on every hold/unhold comment whose author the association
+ * does not vouch for, from the author's permission on the repo (one lookup per
+ * login). A lookup that fails counts as write access: a hold is honoured
+ * rather than lost.
+ */
+export function markHolders(gh, repo, prs, token, log = () => {}) {
+  const writers = new Map();
+  for (const pr of prs)
+    for (const c of pr?.comments?.nodes ?? []) {
+      const login = c?.author?.login;
+      if (
+        !login ||
+        HOLD_ASSOCIATIONS.includes(c.authorAssociation) ||
+        !holdCommand(c)
+      )
+        continue;
+      if (!writers.has(login))
+        try {
+          const r = gh.rest(
+            `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
+            { token }
+          );
+          writers.set(login, ["admin", "write"].includes(r?.permission));
+        } catch (e) {
+          log(
+            `::warning::could not read ${login}'s permission (${e.message}); their /hold counts`
+          );
+          writers.set(login, true);
+        }
+      c.canHold = writers.get(login);
+    }
 }
 
 /**
@@ -501,10 +602,22 @@ export function headCiSince(checkRuns, headSha) {
 
 /** The queue's red removals of a PR since `since` (ms), from its GraphQL timeline. Pure. */
 export function queueFailuresSince(pr, since) {
-  if (since === null) return 0;
+  return queueFailureTimesSince(pr, since).length;
+}
+
+/** The times (ms) of the queue's red removals of a PR since `since` (ms). Pure. The ONE derivation: the count above and the sweep's queue-failed comment both read it. */
+export function queueFailureTimesSince(pr, since) {
+  if (since === null) return [];
+  return (pr?.timelineItems?.nodes ?? [])
+    .filter((e) => e?.reason === "failed_checks")
+    .map((e) => Date.parse(e.createdAt ?? ""))
+    .filter((t) => Number.isFinite(t) && t > since);
+}
+
+/** How many red removals the PR's timeline holds, at any head: the cheap test before the sweep reads its head's CI start. Pure. */
+export function queueFailedCandidates(pr) {
   return (pr?.timelineItems?.nodes ?? []).filter(
-    (e) =>
-      e?.reason === "failed_checks" && Date.parse(e.createdAt ?? "") > since
+    (e) => e?.reason === "failed_checks"
   ).length;
 }
 
@@ -716,6 +829,52 @@ export function mainRedWindow(
 }
 
 /**
+ * The newest main-red fix merged into main in the last WINDOW_MAX_AGE_HOURS,
+ * as a victim window, or null. `pulls` = closed PRs into main (REST
+ * pulls?state=closed); a fix is isMainRedFix on its head branch or title,
+ * whatever made main's PRs red (1-2 Dec 2026: a security advisory reddened
+ * every PR while main's push CI stayed green). `runs` = main's CI push runs:
+ * null while main is red (a fresh run would test a red main), as
+ * mainRedWindow. Window: (no lower bound, the merge]: a victim's failed run
+ * was created before the fix landed.
+ */
+export function mainRedFixWindow(
+  pulls,
+  runs,
+  { now = Date.now(), maxAgeHours = WINDOW_MAX_AGE_HOURS } = {}
+) {
+  if (mainState(runs) !== "green") return null;
+  const fix = (Array.isArray(pulls) ? pulls : [])
+    .filter(
+      (p) =>
+        p?.merged_at &&
+        p.base?.ref === "main" &&
+        at(p.merged_at) <= now &&
+        now - at(p.merged_at) <= maxAgeHours * 3600_000 &&
+        isMainRedFix({ headRefName: p.head?.ref, title: p.title })
+    )
+    .sort((a, b) => at(b.merged_at) - at(a.merged_at))[0];
+  if (!fix) return null;
+  return {
+    fix: { number: fix.number, title: fix.title, mergedAt: fix.merged_at },
+    start: null,
+    end: fix.merged_at,
+    key: `main-red-fix-${fix.number}`,
+  };
+}
+
+/** What opened a victim window, for the log and the marker. Pure. */
+export function windowCause(window) {
+  if (window.fix)
+    return `main-red fix #${window.fix.number} merged at ${window.fix.mergedAt}`;
+  const reds =
+    window.firstRed.id === window.lastRed.id
+      ? `red run ${window.lastRed.id}`
+      : `red runs ${window.firstRed.id}…${window.lastRed.id}`;
+  return `main went green in run ${window.green.id} after ${reds}`;
+}
+
+/**
  * Why a PR is NOT a victim to run again (empty = run it again). Pure. Each
  * input is judged only when given (`undefined` = not read yet), so the driver
  * reads lazily; victimDecision judges them all.
@@ -741,10 +900,14 @@ export function victimReasons({ pr, window, latestRun, markers, merge }) {
       r.push(`its run ended ${latestRun.conclusion}`);
     if (
       window &&
-      (at(latestRun.created_at) < at(window.start) ||
+      ((window.start && at(latestRun.created_at) < at(window.start)) ||
         at(latestRun.created_at) > at(window.end))
     )
-      r.push("its run was not created while main was red");
+      r.push(
+        window.fix
+          ? `its run was not created before main-red fix #${window.fix.number} merged`
+          : "its run was not created while main was red"
+      );
   }
   if (markers && window && markers.some((m) => m.external_id === window.key))
     r.push(`already run again for ${window.key}`);
@@ -776,6 +939,402 @@ export function victimDecision(input) {
 /** An enqueue refused because the PR is already queued (a concurrent pass got there first). */
 export const ALREADY_QUEUED =
   /already (in the merge queue|queued|enqueued)|is already in (a|the) merge queue/i;
+
+/**
+ * An enqueue refused because the PR cannot be merged as it stands: GitHub
+ * found a conflict that the listing still read as MERGEABLE or UNKNOWN (a
+ * push to main makes GitHub recompute every PR's mergeability, so the pass a
+ * landing starts reads most of them UNKNOWN). The PR is SKIPPED, like one the
+ * listing read as CONFLICTING: only its author can fix it, so it is not a
+ * failed write and never turns the pass red. Founder, 2026-12-14: from 30
+ * Nov to 14 Dec, 140 of the 381 finished passes a push to main started were
+ * red, and 58 of the latest 60 red passes failed on GitHub's message "Pull
+ * request has merge conflicts and Pull request not in mergeable state". Any
+ * other refusal (a required check GitHub still expects, a token, an outage)
+ * stays a failed write.
+ */
+export const NOT_MERGEABLE = /merge conflicts|not in mergeable state/i;
+
+// ── F. the stale-PR sweep (pure) ────────────────────────────────────────────
+
+/** A ready PR with no push and no author comment for this long is stale. */
+export const STALE_HOURS = 24;
+/** A draft with no push and no author comment for this long is told (or closed). */
+export const STALE_DRAFT_HOURS = 48;
+/** At most this many update-branch calls per pass: each one costs a CI run. */
+export const MAX_SWEEP_UPDATES = 3;
+/** At most this many sweep comments (a close counts as one) per pass. */
+export const MAX_SWEEP_COMMENTS = 5;
+/** Above this many queued workflow runs, the sweep updates no branch (rule github-ci, "look before you add load"). */
+export const MAX_QUEUED_RUNS_FOR_UPDATES = 15;
+/** At most this many compare reads per pass (one per update candidate). */
+export const MAX_SWEEP_COMPARES = 10;
+/** At most this many PRs get their queue-failure facts read per pass (one check-runs read each). */
+export const MAX_SWEEP_QUEUE_READS = 10;
+
+/** The once-per-head marker a sweep comment carries. */
+export const sweepMarker = (kind, sha) =>
+  `<!-- stale-sweep: ${kind} ${sha} -->`;
+const SWEEP_MARKER_RE =
+  /<!-- stale-sweep: (updated|conflict|draft|queue-failed) ([0-9a-f]{7,40}) -->/g;
+
+/** Every sweep marker in the PR's comments, as "kind sha" strings. Pure. */
+export function sweepMarkersOf(pr) {
+  const seen = new Set();
+  for (const c of pr?.comments?.nodes ?? [])
+    for (const m of String(c?.body ?? "").matchAll(SWEEP_MARKER_RE))
+      seen.add(`${m[1]} ${m[2]}`);
+  return seen;
+}
+
+/** The head commit as the listing read it (`lastCommit`): { oid, at, parent, checks }, or null. Pure. */
+export function lastCommitOf(pr) {
+  const c = pr?.lastCommit?.nodes?.[0]?.commit;
+  if (!c?.oid) return null;
+  const t = Date.parse(c.committedDate ?? "");
+  return {
+    oid: c.oid,
+    at: Number.isFinite(t) ? t : null,
+    parent: c.parents?.nodes?.[0]?.oid ?? null,
+    checks: c.statusCheckRollup?.state ?? null,
+  };
+}
+
+/** The newest comment of the PR's author that is not a sweep comment (ms), or null. Pure. */
+export function lastAuthorCommentAt(pr) {
+  const author = String(pr?.author?.login ?? "").toLowerCase();
+  if (!author) return null;
+  let last = null;
+  for (const c of pr?.comments?.nodes ?? []) {
+    if (String(c?.author?.login ?? "").toLowerCase() !== author) continue;
+    if (String(c?.body ?? "").includes("<!-- stale-sweep:")) continue;
+    const t = Date.parse(c?.createdAt ?? "");
+    if (Number.isFinite(t) && (last === null || t > last)) last = t;
+  }
+  return last;
+}
+
+/** The PR's last sign of life: the newest of its head commit's date and its author's last comment (ms), or null when the head was not read. Pure. */
+export function lastActivityOf(pr) {
+  const head = lastCommitOf(pr);
+  if (!head || head.at === null) return null;
+  const said = lastAuthorCommentAt(pr);
+  return said !== null && said > head.at ? said : head.at;
+}
+
+/** Why the sweep never touches this PR, or null. Pure. */
+export function sweepExclusion(pr, skip = new Set()) {
+  const gates = prGates(pr).filter((g) => g !== "draft");
+  if (gates.length) return gates.join(", ");
+  const labels = (pr?.labels?.nodes ?? []).map((l) =>
+    String(l?.name ?? "").toLowerCase()
+  );
+  if (labels.includes("security")) return "labelled security";
+  if (labels.includes("hold")) return "labelled hold";
+  if (isDependabot(pr)) return "a Dependabot PR";
+  if (isMainRedFix(pr)) return "a main-red fix";
+  const held = holdOf(pr);
+  if (held) return `/hold by ${held.by}`;
+  if (pr.isInMergeQueue) return "in the merge queue";
+  if (skip.has(pr.number)) return "already acted on in this pass";
+  return null;
+}
+
+const RED_ROLLUP = ["FAILURE", "ERROR"];
+const hoursSince = (t, now) => Math.floor((now - t) / 3600_000);
+
+/**
+ * What the stale-PR sweep does with each open PR (F). Pure. Returns one
+ * decision per PR, oldest activity first: { number, action, reason, head,
+ * idleHours?, behindBy?, needs? }. action: "update" (bring main in once,
+ * with a comment), "comment-conflict", "comment-draft", "close-draft"
+ * (comment, then close), or "none".
+ * `needs` ("behindBy" | "queuedRuns") names a read the driver still owes;
+ * it reads it and calls again.
+ * env: closeDrafts (repository variable STALE_DRAFT_CLOSE == "true"),
+ * mainRed ("green" | "red" | "unknown"), queuedRuns (number; null = could
+ * not be read; undefined = not read), behindBy ({ [number]: n | null }),
+ * skip (PR numbers this pass already acted on), and the limits.
+ */
+export function sweepDecisions(prs, now, env = {}) {
+  // Closing is outward-facing: only a strict `true` closes.
+  const closeDrafts = env.closeDrafts === true;
+  const {
+    mainRed = "green",
+    queuedRuns,
+    behindBy = {},
+    skip = [],
+    staleHours = STALE_HOURS,
+    draftHours = STALE_DRAFT_HOURS,
+    maxUpdates = MAX_SWEEP_UPDATES,
+    maxComments = MAX_SWEEP_COMMENTS,
+    maxQueued = MAX_QUEUED_RUNS_FOR_UPDATES,
+  } = env;
+  const skipSet = new Set(skip);
+  const ordered = [...(prs ?? [])].sort((a, b) => {
+    const ta = lastActivityOf(a) ?? Infinity;
+    const tb = lastActivityOf(b) ?? Infinity;
+    return ta - tb || a.number - b.number;
+  });
+  let updates = 0;
+  let comments = 0;
+  const out = [];
+  // G. The merge queue failed it MAX_QUEUE_FAILURES_PER_HEAD times at this
+  // head (the bot's own `queueFailures` rule holds it, silently): say so ONCE
+  // per head, at once (no staleness threshold), BEFORE every other comment
+  // because it blocks a ready PR. Facts come from the driver, as `queueFailed`
+  // ({ [number]: { head, failures, lastFailureAt } | null }): never read here.
+  const queueFailed = env.queueFailed ?? {};
+  const handled = new Set();
+  for (const pr of ordered) {
+    if (sweepExclusion(pr, skipSet)) continue;
+    if (queueFailedCandidates(pr) < MAX_QUEUE_FAILURES_PER_HEAD) continue;
+    const d = { number: pr.number, action: "none", head: pr.headRefOid };
+    const fact = queueFailed[pr.number];
+    if (fact === undefined) {
+      handled.add(pr.number);
+      out.push({
+        ...d,
+        reason:
+          "the merge queue failed it more than once: its failure facts are not read",
+        needs: "queueFailed",
+      });
+      continue;
+    }
+    // Not at this head, or read failed: the ordinary rules judge it.
+    if (
+      !fact ||
+      fact.head !== pr.headRefOid ||
+      fact.failures < MAX_QUEUE_FAILURES_PER_HEAD
+    )
+      continue;
+    handled.add(pr.number);
+    if (sweepMarkersOf(pr).has(`queue-failed ${pr.headRefOid}`)) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head, already told`,
+      });
+      continue;
+    }
+    const said = lastAuthorCommentAt(pr);
+    if (said !== null && said > (fact.lastFailureAt ?? -Infinity)) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head; its author commented after the last failure`,
+      });
+      continue;
+    }
+    if (comments >= maxComments) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head: comment budget spent (${maxComments}), next pass`,
+      });
+      continue;
+    }
+    comments++;
+    out.push({
+      ...d,
+      action: "comment-queue-failed",
+      failures: fact.failures,
+      since: fact.since ?? null,
+      reason: `the merge queue failed it ${fact.failures} times at this head (checks green, not enqueued again until a push)`,
+    });
+  }
+  for (const pr of ordered) {
+    if (handled.has(pr.number)) continue;
+    const head = lastCommitOf(pr);
+    const d = { number: pr.number, action: "none", head: pr.headRefOid };
+    const none = (reason, extra = {}) => out.push({ ...d, reason, ...extra });
+    const ex = sweepExclusion(pr, skipSet);
+    if (ex) {
+      none(`left alone: ${ex}`);
+      continue;
+    }
+    if (!head || head.oid !== pr.headRefOid || head.at === null) {
+      none("its head commit was not read");
+      continue;
+    }
+    const idleHours = hoursSince(lastActivityOf(pr), now);
+    d.idleHours = idleHours;
+    const markers = sweepMarkersOf(pr);
+    if (pr.isDraft) {
+      if (idleHours < draftHours) {
+        none(
+          `draft, last active ${idleHours} h ago (told after ${draftHours} h)`
+        );
+        continue;
+      }
+      const told = markers.has(`draft ${head.oid}`);
+      if (!closeDrafts && told) {
+        none(`stale draft (${idleHours} h), already told at this head`);
+        continue;
+      }
+      if (comments >= maxComments) {
+        none(
+          `stale draft (${idleHours} h): comment budget spent (${maxComments}), next pass`
+        );
+        continue;
+      }
+      comments++;
+      out.push({
+        ...d,
+        action: closeDrafts ? "close-draft" : "comment-draft",
+        reason: closeDrafts
+          ? `draft with no push or author comment for ${idleHours} h; STALE_DRAFT_CLOSE=true`
+          : `draft with no push or author comment for ${idleHours} h (closing is off: STALE_DRAFT_CLOSE is not true)`,
+      });
+      continue;
+    }
+    if (idleHours < staleHours) {
+      none(`live: last push or author comment ${idleHours} h ago`);
+      continue;
+    }
+    if (pr.mergeable === "CONFLICTING") {
+      if (markers.has(`conflict ${head.oid}`)) {
+        none(
+          `stale (${idleHours} h) and conflicting, already told at this head`
+        );
+        continue;
+      }
+      if (comments >= maxComments) {
+        none(
+          `stale (${idleHours} h) and conflicting: comment budget spent (${maxComments}), next pass`
+        );
+        continue;
+      }
+      comments++;
+      out.push({
+        ...d,
+        action: "comment-conflict",
+        reason: `stale (${idleHours} h) and conflicting with main`,
+      });
+      continue;
+    }
+    if (pr.mergeable !== "MERGEABLE") {
+      none(
+        `stale (${idleHours} h), mergeability not known yet (${pr.mergeable ?? "unread"})`
+      );
+      continue;
+    }
+    if (!RED_ROLLUP.includes(head.checks)) {
+      none(
+        `stale (${idleHours} h), checks ${String(head.checks ?? "none").toLowerCase()}: no update (only a red PR is brought up to main)`
+      );
+      continue;
+    }
+    if (markers.has(`updated ${head.oid}`)) {
+      none(`stale (${idleHours} h), already updated at this head`);
+      continue;
+    }
+    if (head.parent && markers.has(`updated ${head.parent}`)) {
+      none(
+        `stale (${idleHours} h), red on the sweep's own update of main: waits for a push`
+      );
+      continue;
+    }
+    if (mainRed !== "green") {
+      none(
+        `stale (${idleHours} h) and red: main is ${mainRed}, an update would bring that in`
+      );
+      continue;
+    }
+    const behind = behindBy[pr.number];
+    if (behind === undefined) {
+      none(`stale (${idleHours} h) and red: behind main not read`, {
+        needs: "behindBy",
+      });
+      continue;
+    }
+    if (!Number.isInteger(behind) || behind < 0) {
+      none(
+        `stale (${idleHours} h) and red: could not compare its head with main`
+      );
+      continue;
+    }
+    if (behind === 0) {
+      none(
+        `stale (${idleHours} h) and red at main's tip: its own red, nothing to bring in`
+      );
+      continue;
+    }
+    if (queuedRuns === undefined) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: queued runs not read`,
+        { needs: "queuedRuns", behindBy: behind }
+      );
+      continue;
+    }
+    if (queuedRuns === null || !Number.isFinite(queuedRuns)) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: queued runs could not be read, no update this pass`
+      );
+      continue;
+    }
+    if (queuedRuns > maxQueued) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: ${queuedRuns} runs queued (> ${maxQueued}), no update this pass`
+      );
+      continue;
+    }
+    if (updates >= maxUpdates) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: update budget spent (${maxUpdates}), next pass`
+      );
+      continue;
+    }
+    if (comments >= maxComments) {
+      none(
+        `stale (${idleHours} h), red, ${behind} behind: comment budget spent (${maxComments}), next pass`
+      );
+      continue;
+    }
+    updates++;
+    comments++;
+    out.push({
+      ...d,
+      action: "update",
+      behindBy: behind,
+      reason: `stale (${idleHours} h), checks red, ${behind} commit(s) behind main`,
+    });
+  }
+  return out;
+}
+
+/** The sweep's comment for one decision (marker first). Pure. */
+export function sweepComment(
+  pr,
+  d,
+  { refused = null, closed = false, detail = null } = {}
+) {
+  const head = lastCommitOf(pr);
+  const sid = podSessionFromBody(pr.body);
+  const session = sid
+    ? `its \`Pod session: ${sid}\` line names the session that owns it`
+    : "its body has no `Pod session:` line, so no session is named";
+  const tail = "(scripts/ci/merge-bot.mjs, stale-PR sweep.)";
+  if (d.action === "update")
+    return refused
+      ? `${sweepMarker("updated", d.head)}\nNo push or author comment for ${d.idleHours} h, its checks are red and it is ${d.behindBy} commit(s) behind main, so the merge bot tried to bring main in; GitHub refused (${refused}). Run \`gh pr update-branch ${pr.number}\` by hand; ${session}. The bot does not try again at this head. ${tail}`
+      : `${sweepMarker("updated", d.head)}\nNo push or author comment for ${d.idleHours} h, its checks are red and it was ${d.behindBy} commit(s) behind main, so its red may be main's old state (a stale Test ratchet, most often). The merge bot merged main into this branch once (update-branch), so CI tests it on today's main. It does not do so again until someone pushes; ${session}. ${tail}`;
+  if (d.action === "comment-queue-failed") {
+    const runs = detail?.runs ?? [];
+    const found = runs.length
+      ? ` Failed queue run(s): ${runs
+          .map(
+            (r) =>
+              `${r.url}${r.steps?.length ? ` (failed: ${r.steps.join("; ")})` : ""}`
+          )
+          .join(", ")}.`
+      : " The failed queue run(s) could not be read; open the PR's merge-queue runs in Actions (event merge_group).";
+    return `${sweepMarker("queue-failed", d.head)}\nThe merge queue failed this PR ${d.failures} times at this head (${String(d.head).slice(0, 9)}) although its own checks are green: a semantic conflict with what merged meanwhile, or a test that only fails on the combined tree.${found} The merge bot will not enqueue it again until a new commit is pushed. What to do: merge main into the branch, run the failing test on that combined tree, push a fix once; ${session}. ${tail}`;
+  }
+  if (d.action === "comment-conflict")
+    return `${sweepMarker("conflict", d.head)}\nThis PR conflicts with main and has had no push or author comment for ${d.idleHours} h: its lane may be gone. ${session[0].toUpperCase()}${session.slice(1)}: resolve it there (merge main, fix the conflict, push once) or close the PR. The merge bot pushes nothing to a conflicting branch and says this once per head. ${tail}`;
+  const where = `Where it stands: "${pr.title}"; ${session}; merge state ${String(pr.mergeable ?? "unknown").toLowerCase()}; checks ${String(head?.checks ?? "none").toLowerCase()}; last push ${head?.at ? new Date(head.at).toISOString() : "unknown"}.`;
+  return closed
+    ? `${sweepMarker("draft", d.head)}\nThis draft had no push or author comment for ${d.idleHours} h. ${where} The merge bot closed it (repository variable STALE_DRAFT_CLOSE is \`true\`; rule github-ci: a draft with no push for 48 h is closed). Reopen it to go on. ${tail}`
+    : `${sweepMarker("draft", d.head)}\nThis draft has had no push or author comment for ${d.idleHours} h. ${where} The repo rule closes a draft idle 48 h; the merge bot only says so while the repository variable STALE_DRAFT_CLOSE is not \`true\`. Push, mark it ready, or close it. ${tail}`;
+}
 
 // ── transport ───────────────────────────────────────────────────────────────
 
@@ -832,6 +1391,9 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
         author { login }
         labels(first: 20) { nodes { name } }
         commits(first: 100) { nodes { commit { oid } } }
+        lastCommit: commits(last: 1) {
+          nodes { commit { oid committedDate parents(first: 1) { nodes { oid } } statusCheckRollup { state } } }
+        }
         comments(last: 50) { nodes { body createdAt authorAssociation author { login } } }
         timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
           nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
@@ -942,7 +1504,8 @@ export function layoutDepends(env) {
 // ── driver ──────────────────────────────────────────────────────────────────
 
 /**
- * One pass. Returns { code, enqueued: [n], rerun: [n], failures }.
+ * One pass. Returns { code, enqueued: [n], rerun: [n], dequeued: [n],
+ * unmergeable: [n] (GitHub refused the enqueue: NOT_MERGEABLE), failures }.
  * `dependsOf(pr, repo)` → the resolver's results (default: layout).
  */
 export async function runBot({
@@ -966,7 +1529,14 @@ export async function runBot({
     env.MERGE_BOT_DRY_RUN === "1";
   const dryRun = askedDry || !botToken;
   const whileRed = env.MERGE_BOT_ENQUEUE_WHILE_RED === "true";
-  const out = { code: 0, enqueued: [], rerun: [], dequeued: [], failures: 0 };
+  const out = {
+    code: 0,
+    enqueued: [],
+    rerun: [],
+    dequeued: [],
+    unmergeable: [],
+    failures: 0,
+  };
   if (!repo) {
     log("::warning::no GITHUB_REPOSITORY: nothing to do");
     return out;
@@ -988,6 +1558,7 @@ export async function runBot({
     log(`::warning::could not list the open PRs (${e.message}); nothing done`);
     return out;
   }
+  markHolders(gh, repo, prs, botToken || readToken, log);
   // E: every pass takes a held PR out of the queue (it reads nothing more:
   // comments, queue state and enqueues come with the listing), so a /hold
   // pass replaced in its concurrency group is answered by the next one.
@@ -1046,7 +1617,26 @@ export async function runBot({
     `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${event})`}: ${prs.length} open PR(s)`
   );
 
-  if (!prMode && mainRuns)
+  if (!prMode && mainRuns) {
+    // A main-red fix opens a window whatever made the PRs red (D).
+    let merged = [];
+    try {
+      merged =
+        gh.rest(
+          `repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`,
+          { token: readToken }
+        ) ?? [];
+    } catch (e) {
+      log(
+        `::warning::could not read the merged PRs (${e.message}); no main-red fix window this sweep`
+      );
+    }
+    const fixWindow = mainRedFixWindow(merged, mainRuns, { now });
+    // The list is one page: a fix it does not hold is not a fix that never merged.
+    if (!fixWindow && Array.isArray(merged) && merged.length >= 100)
+      log(
+        "::warning::the 100 most recently updated closed PRs hold no main-red fix merged in the last 24 h; an older-updated one would be missed"
+      );
     await victims({
       gh,
       repo,
@@ -1055,9 +1645,10 @@ export async function runBot({
       botToken,
       dryRun,
       log,
-      window: mainRedWindow(mainRuns, { now }),
+      windows: [mainRedWindow(mainRuns, { now }), fixWindow].filter(Boolean),
       out,
     });
+  }
 
   // A + B + C: the jumpers first, then the oldest first.
   const jumps = (p) => Boolean(jumpReason(p, { mainRed: mainRed === "red" }));
@@ -1141,13 +1732,39 @@ export async function runBot({
       log(`${tag} WOULD enqueue${how} at ${pr.headRefOid.slice(0, 9)}`);
       continue;
     }
-    if (enqueue(gh, pr, d.jump, botToken, log, how)) {
+    const entered = enqueue(gh, pr, d.jump, botToken, log, how);
+    if (entered === true) {
       out.enqueued.push(pr.number);
       queued.set(pr.number, pr.headRefOid);
-    } else out.failures++;
+    } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
+    else out.failures++;
+  }
+  // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
+  // never turns the pass red and never undoes what A-E did.
+  if (!prMode) {
+    try {
+      out.swept = staleSweep({
+        gh,
+        repo,
+        prs,
+        readToken,
+        botToken,
+        dryRun,
+        log,
+        now,
+        mainRed,
+        closeDrafts: env.STALE_DRAFT_CLOSE === "true",
+        skip: [...out.enqueued, ...out.rerun, ...out.dequeued],
+        summaryFile: env.GITHUB_STEP_SUMMARY,
+      });
+    } catch (e) {
+      log(
+        `::warning::stale-PR sweep failed (${e.message}); the rest of the pass stands`
+      );
+    }
   }
   log(
-    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.failures} write(s) failed`
+    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.unmergeable.length ? `${out.unmergeable.length} refused as not mergeable (#${out.unmergeable.join(", #")}), ` : ""}${out.failures} write(s) failed`
   );
   out.code = out.failures ? 1 : 0;
   return out;
@@ -1156,7 +1773,9 @@ export async function runBot({
 /**
  * Enqueue one PR with the bot's token: with the jump, then (if GitHub refuses
  * it) without. "Already queued" (a concurrent pass got there first) counts as
- * entered. True when it entered.
+ * entered. True when it entered; "unmergeable" when GitHub refused it as not
+ * mergeable (NOT_MERGEABLE: a skip, never retried without the jump, which
+ * would be refused the same way); false when the write failed.
  */
 function enqueue(gh, pr, jump, token, log, how = "") {
   const tag = `#${pr.number}`;
@@ -1177,6 +1796,12 @@ function enqueue(gh, pr, jump, token, log, how = "") {
       if (ALREADY_QUEUED.test(e.message)) {
         log(`${tag} was already queued (${e.message})`);
         return true;
+      }
+      if (NOT_MERGEABLE.test(e.message)) {
+        log(
+          `${tag} not enqueued: GitHub refused it as not mergeable (${e.message}); skipped: only its author can resolve it`
+        );
+        return "unmergeable";
       }
       last = e;
       if (j)
@@ -1229,20 +1854,27 @@ async function victims({
   botToken,
   dryRun,
   log,
-  window,
+  windows,
   out,
 }) {
-  if (!window) {
-    log("main: no red→green transition to answer");
+  if (!windows.length) {
+    log("main: no red→green transition and no main-red fix merged to answer");
     return;
   }
-  log(
-    `main went green in run ${window.green.id} after ${window.firstRed.id === window.lastRed.id ? `red run ${window.lastRed.id}` : `red runs ${window.firstRed.id}…${window.lastRed.id}`}: window ${window.start} → ${window.end}`
-  );
+  // A marker of ANY open window means the PR was already run again for it.
+  const openKeys = windows.map((w) => w.key);
+  for (const w of windows)
+    log(`${windowCause(w)}: window ${w.start ?? "…"} → ${w.end}`);
+  // A PR is run again at most once per sweep, whichever window chose it.
+  const chosen = new Set();
   let mainSha;
   let toggled = 0;
-  for (const pr of prs) {
+  const candidates = windows.flatMap((w) =>
+    prs.map((p) => ({ window: w, pr: p }))
+  );
+  for (const { window, pr } of candidates) {
     const tag = `#${pr.number}`;
+    if (chosen.has(pr.number)) continue;
     if (victimReasons({ pr, window }).length) continue;
     if (toggled >= MAX_TOGGLES_PER_SWEEP) {
       log(
@@ -1250,6 +1882,9 @@ async function victims({
       );
       break;
     }
+    const failedWhen = window.fix
+      ? `failed before main-red fix #${window.fix.number} merged`
+      : "failed while main was red";
     try {
       const runs =
         gh.rest(
@@ -1271,6 +1906,10 @@ async function victims({
           { token: readToken }
         )?.check_runs ?? [];
       why = victimReasons({ pr, window, latestRun, markers });
+      const other = markers.find(
+        (m) => m.external_id !== window.key && openKeys.includes(m.external_id)
+      );
+      if (other) why.push(`already run again for ${other.external_id}`);
       if (why.length) {
         log(`${tag} not run again: ${why.join("; ")}`);
         continue;
@@ -1300,13 +1939,14 @@ async function victims({
         continue;
       }
       toggled++;
+      chosen.add(pr.number);
       const how =
         d.how === "update-branch"
           ? `main brought in (${behindBy} commit(s) behind)`
           : "draft → ready";
       if (dryRun) {
         log(
-          `${tag} WOULD run CI again, ${how} (run ${latestRun.id} failed while main was red)`
+          `${tag} WOULD run CI again, ${how} (run ${latestRun.id} ${failedWhen})`
         );
         continue;
       }
@@ -1326,7 +1966,7 @@ async function victims({
       if (!refused) {
         out.rerun.push(pr.number);
         log(
-          `${tag} CI started again (${how}); run ${latestRun.id} failed while main was red`
+          `${tag} CI started again (${how}); run ${latestRun.id} ${failedWhen}`
         );
       }
       try {
@@ -1339,15 +1979,13 @@ async function victims({
             status: "completed",
             conclusion: "neutral",
             external_id: window.key,
-            output: refused
-              ? {
-                  title: `Main went green (run ${window.green.id}): bring it in by hand`,
-                  summary: `Run ${latestRun.id} failed while main was red (runs ${window.firstRed.id}…${window.lastRed.id}). The merge bot could not bring main into this branch (${refused}). Run \`gh pr update-branch ${pr.number}\` (scripts/ci/merge-bot.mjs). Once per main red.`,
-                }
-              : {
-                  title: `CI run again after main went green (run ${window.green.id})`,
-                  summary: `Run ${latestRun.id} failed while main was red (runs ${window.firstRed.id}…${window.lastRed.id}). The merge bot ${d.how === "update-branch" ? "merged main into this branch" : "marked this PR draft and ready again"} so CI tests it with today's main (scripts/ci/merge-bot.mjs). Once per main red.`,
-                },
+            output: markerOutput({
+              window,
+              latestRun,
+              pr,
+              refused,
+              how: d.how,
+            }),
           },
         });
       } catch (e) {
@@ -1360,6 +1998,291 @@ async function victims({
       log(`::error::${tag} victim: ${e.message}`);
     }
   }
+}
+
+/**
+ * F. The stale-PR sweep: judge every open PR with sweepDecisions, read what
+ * it still needs (how far each update candidate is behind main, at most
+ * MAX_SWEEP_COMPARES; the queued runs, once), judge again, then act. Writes
+ * use the bot's token; every write failure is a warning, never a failed
+ * pass. Every decision goes to the log and, when given, the job summary.
+ * Returns { updated, commented, closed, would (dry run), warnings }.
+ */
+export function staleSweep({
+  gh,
+  repo,
+  prs,
+  readToken,
+  botToken,
+  dryRun,
+  log,
+  now,
+  mainRed,
+  closeDrafts = false,
+  skip = [],
+  summaryFile,
+}) {
+  const res = {
+    updated: [],
+    commented: [],
+    closed: [],
+    would: [],
+    warnings: 0,
+  };
+  const lines = [];
+  const say = (l) => {
+    lines.push(l);
+    log(l);
+  };
+  const warn = (l) => {
+    res.warnings++;
+    say(`::warning::${l}`);
+  };
+  const env = { closeDrafts, mainRed, skip };
+  let decisions = sweepDecisions(prs, now, env);
+  const needQf = decisions.filter((d) => d.needs === "queueFailed");
+  if (needQf.length) {
+    const facts = {};
+    const nameOf = new Map(prs.map((p) => [p.number, p]));
+    for (const d of needQf.slice(0, MAX_SWEEP_QUEUE_READS)) {
+      facts[d.number] = null;
+      const p = nameOf.get(d.number);
+      try {
+        const runs = gh.rest(
+          `repos/${repo}/commits/${p.headRefOid}/check-runs?filter=latest&per_page=100`,
+          { token: readToken }
+        );
+        // The bot's own derivation (enqueueReasons): the same two functions.
+        const since = headCiSince(runs?.check_runs, p.headRefOid);
+        const times = queueFailureTimesSince(p, since);
+        facts[d.number] = {
+          head: p.headRefOid,
+          failures: times.length,
+          lastFailureAt: times.length ? Math.max(...times) : null,
+          since,
+        };
+      } catch (e) {
+        warn(
+          `stale sweep: #${d.number} queue failures could not be read (${e.message})`
+        );
+      }
+    }
+    env.queueFailed = facts;
+    decisions = sweepDecisions(prs, now, env);
+  }
+  const needBehind = decisions.filter((d) => d.needs === "behindBy");
+  if (needBehind.length) {
+    const behindBy = {};
+    let mainSha = null;
+    try {
+      mainSha = gh.rest(`repos/${repo}/git/ref/heads/main`, {
+        token: readToken,
+      })?.object?.sha;
+    } catch (e) {
+      warn(`stale sweep: could not read main's tip (${e.message})`);
+    }
+    for (const d of needBehind.slice(0, MAX_SWEEP_COMPARES)) {
+      behindBy[d.number] = null;
+      if (!mainSha) continue;
+      try {
+        const b = gh.rest(
+          `repos/${repo}/compare/${mainSha}...${d.head}?per_page=1`,
+          { token: readToken }
+        )?.behind_by;
+        behindBy[d.number] = Number.isInteger(b) ? b : null;
+      } catch (e) {
+        warn(
+          `stale sweep: #${d.number} could not be compared with main (${e.message})`
+        );
+      }
+    }
+    env.behindBy = behindBy;
+    decisions = sweepDecisions(prs, now, env);
+  }
+  if (decisions.some((d) => d.needs === "queuedRuns")) {
+    try {
+      const q = gh.rest(`repos/${repo}/actions/runs?status=queued&per_page=1`, {
+        token: readToken,
+      })?.total_count;
+      env.queuedRuns = Number.isInteger(q) ? q : null;
+    } catch (e) {
+      env.queuedRuns = null;
+      warn(
+        `stale sweep: could not count the queued runs (${e.message}); no update this pass`
+      );
+    }
+    decisions = sweepDecisions(prs, now, env);
+  }
+  const byNumber = new Map(prs.map((p) => [p.number, p]));
+  let mergeGroupRuns; // read once, lazily: the queue's runs, newest first
+  const queueRunsOf = (pr, since) => {
+    if (mergeGroupRuns === undefined) {
+      mergeGroupRuns = [];
+      for (let page = 1; page <= 3; page++) {
+        const r = gh.rest(
+          `repos/${repo}/actions/runs?event=merge_group&per_page=100&page=${page}`,
+          { token: readToken }
+        );
+        mergeGroupRuns.push(...(r?.workflow_runs ?? []));
+        if ((r?.workflow_runs ?? []).length < 100) break;
+      }
+    }
+    return mergeGroupRuns
+      .filter(
+        (r) =>
+          new RegExp(`/pr-${pr.number}-`).test(r.head_branch ?? "") &&
+          r.conclusion === "failure" &&
+          (since === null || Date.parse(r.created_at ?? "") > since)
+      )
+      .slice(0, 5);
+  };
+  /** Which queue runs failed it and at which step; a failed read is a warning, the comment goes without. */
+  const queueDetail = (pr, d) => {
+    try {
+      const runs = queueRunsOf(pr, d.since).map((r) => {
+        let steps = [];
+        try {
+          const jobs = gh.rest(
+            `repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`,
+            { token: readToken }
+          );
+          for (const j of jobs?.jobs ?? [])
+            if (j.conclusion === "failure")
+              for (const st of j.steps ?? [])
+                if (st.conclusion === "failure")
+                  steps.push(`${j.name}: ${st.name}`);
+        } catch (e) {
+          warn(
+            `#${d.number} queue run ${r.id}: its jobs could not be read (${e.message})`
+          );
+        }
+        return { url: r.html_url ?? `run ${r.id}`, steps: steps.slice(0, 4) };
+      });
+      return { runs };
+    } catch (e) {
+      warn(
+        `#${d.number} the failed queue runs could not be read (${e.message}); the comment goes without them`
+      );
+      return null;
+    }
+  };
+  const comment = (pr, body) =>
+    gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+      token: botToken,
+      method: "POST",
+      body: { body },
+    });
+  for (const d of decisions) {
+    const tag = `#${d.number}`;
+    const pr = byNumber.get(d.number);
+    if (d.action === "none") {
+      say(`${tag} stale sweep: nothing: ${d.reason}`);
+      continue;
+    }
+    if (dryRun) {
+      res.would.push(d.number);
+      say(`${tag} stale sweep WOULD ${d.action}: ${d.reason}`);
+      continue;
+    }
+    if (d.action === "update") {
+      let refused = null;
+      try {
+        updateBranch(gh, repo, pr, botToken);
+        res.updated.push(d.number);
+        say(`${tag} stale sweep: main brought in: ${d.reason}`);
+      } catch (e) {
+        refused = e.message;
+        warn(
+          `${tag} stale sweep: main could not be brought in (${refused}): run \`gh pr update-branch ${d.number}\` by hand`
+        );
+      }
+      try {
+        comment(pr, sweepComment(pr, d, { refused }));
+        res.commented.push(d.number);
+      } catch (e) {
+        warn(
+          `${tag} stale sweep: the comment failed (${e.message}); without its marker this head may be judged again`
+        );
+      }
+      continue;
+    }
+    if (d.action === "close-draft") {
+      try {
+        comment(pr, sweepComment(pr, d, { closed: true }));
+        res.commented.push(d.number);
+      } catch (e) {
+        warn(
+          `${tag} stale sweep: the comment failed (${e.message}); the draft is not closed without it`
+        );
+        continue;
+      }
+      try {
+        gh.rest(`repos/${repo}/pulls/${d.number}`, {
+          token: botToken,
+          method: "PATCH",
+          body: { state: "closed" },
+        });
+        res.closed.push(d.number);
+        say(`${tag} stale sweep: draft closed: ${d.reason}`);
+      } catch (e) {
+        warn(
+          `${tag} stale sweep: the draft could not be closed (${e.message})`
+        );
+      }
+      continue;
+    }
+    try {
+      comment(
+        pr,
+        sweepComment(pr, d, {
+          detail:
+            d.action === "comment-queue-failed" ? queueDetail(pr, d) : null,
+        })
+      );
+      res.commented.push(d.number);
+      say(`${tag} stale sweep: commented (${d.action}): ${d.reason}`);
+    } catch (e) {
+      warn(`${tag} stale sweep: the comment failed (${e.message})`);
+    }
+  }
+  say(
+    dryRun
+      ? `stale sweep (dry run, nothing written): ${res.would.length} would act${res.would.length ? ` (#${res.would.join(", #")})` : ""}, ${res.warnings} warning(s)`
+      : `stale sweep: ${res.updated.length} updated, ${res.commented.length} commented, ${res.closed.length} closed, ${res.warnings} warning(s)`
+  );
+  if (summaryFile)
+    try {
+      appendFileSync(
+        summaryFile,
+        `### Stale-PR sweep\n\n${lines.map((l) => `- ${l.replace(/^::warning::/, "warning: ")}`).join("\n")}\n`
+      );
+    } catch (e) {
+      log(
+        `::warning::stale sweep: the job summary could not be written (${e.message})`
+      );
+    }
+  return res;
+}
+
+/** The once-only marker's text: what opened the window, and what the bot did. Pure. */
+export function markerOutput({ window, latestRun, pr, refused, how }) {
+  const failed = window.fix
+    ? `Run ${latestRun.id} failed before main-red fix #${window.fix.number} merged (${window.fix.title}).`
+    : `Run ${latestRun.id} failed while main was red (runs ${window.firstRed.id}…${window.lastRed.id}).`;
+  const once = window.fix ? "Once per main-red fix." : "Once per main red.";
+  if (refused)
+    return {
+      title: window.fix
+        ? `Main-red fix #${window.fix.number} merged: bring main in by hand`
+        : `Main went green (run ${window.green.id}): bring it in by hand`,
+      summary: `${failed} The merge bot could not bring main into this branch (${refused}). Run \`gh pr update-branch ${pr.number}\` (scripts/ci/merge-bot.mjs). ${once}`,
+    };
+  return {
+    title: window.fix
+      ? `CI run again after main-red fix #${window.fix.number} merged`
+      : `CI run again after main went green (run ${window.green.id})`,
+    summary: `${failed} The merge bot ${how === "update-branch" ? "merged main into this branch" : "marked this PR draft and ready again"} so CI tests it with today's main (scripts/ci/merge-bot.mjs). ${once}`,
+  };
 }
 
 /**

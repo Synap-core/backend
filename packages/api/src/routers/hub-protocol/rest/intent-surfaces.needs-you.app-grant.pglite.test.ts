@@ -280,7 +280,7 @@ beforeAll(async () => {
     [WS_B, NOTE_B],
   ])
     await q(
-      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at) values (gen_random_uuid(),$1,$2,'custom.note','inbox',$3,'unread',now())`,
+      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at, source_type, source_id) values (gen_random_uuid(),$1,$2,'custom.note','inbox',$3,'unread',now(),'entity',gen_random_uuid()::text)`,
       [OWNER, ws, title]
     );
   for (const k of Object.values(KEYS)) {
@@ -358,7 +358,8 @@ describe("GET /needs-you — a key bounded by a grant", () => {
   it("a key without session.read is refused by the fence", async () => {
     const { status, body } = await needsYou("noSession");
     expect(status, JSON.stringify(body)).toBe(403);
-    expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // `session.read` would open it: a permission to ask for.
+    expect(body.code).toBe("GRANT_PERMISSION_MISSING");
   });
 
   it("a key pinned to space A reads A's asks and reviews, never B's, and no notification", async () => {
@@ -468,6 +469,7 @@ describe("needsYouWithheld — the rule, per key", () => {
     "app-requests",
     "key-requests",
     "broken-connections",
+    "landed-needs",
     "invites",
     "convertible-goals",
   ];

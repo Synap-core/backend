@@ -73,6 +73,8 @@ const FORGED: Record<string, unknown> = {
   // An agent putting its own ask off in the person's list (only the person's Later sets it).
   laterUntil: "2020-01-01T00:00:00.000Z",
   criterionKey: "forged-key",
+  // An agent holding the person's grade back until an output it chose.
+  outputKey: "forged-output",
   paramName: "forged-param",
   // An agent claiming it read an answer it never read.
   answerPickedUpAt: "2020-01-01T00:00:00.000Z",
@@ -106,6 +108,22 @@ const FORGED: Record<string, unknown> = {
     relayedBy: "forged-agent",
     relayedAt: "2020-01-01T00:00:00.000Z",
   },
+  // The question's life, written only by its doors: an agent closing it
+  // on an event of its choosing, keeping it alive, or forging how it closed.
+  resolvesWhen: { moves: "date:2020-01-01" },
+  lapsesAt: "2099-01-01T00:00:00Z",
+  onLapse: "recommended",
+  resolvedBy: {
+    ref: "pr:forged/repo#1",
+    eventId: "forged-event",
+    at: "2020-01-01T00:00:00.000Z",
+  },
+  mergedInto: {
+    sessionId: "99999999-9999-4999-8999-999999999999",
+    key: "forged-question",
+  },
+  parkedAt: "2026-09-02T09:00:00.000Z",
+  foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
 };
 
 describe("a declared slot carries no receipt it did not earn", () => {
@@ -216,9 +234,12 @@ describe("a declared slot carries no receipt it did not earn", () => {
       [
         "the approval executor (the write an AI caller reaches)",
         "../routers/proposals/executors/focus-session.ts",
-        // Keyed at birth (`stampSlotKeys`, A2) around the floor — the floor
-        // itself is what this asserts, so the wrapper is allowed, not required.
-        [/expectedOutputs:\s*(?:stampSlotKeys\(\s*)?sanitizeDeclaredOutputs\(/],
+        // Keyed at birth (`stampSlotKeys`, A2) and filed through the question
+        // door (`fileAskList`, A3) around the floor — the floor itself is what
+        // this asserts, so the wrappers are allowed, not required.
+        [
+          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*\[\],\s*)?sanitizeDeclaredOutputs\(/,
+        ],
       ],
     ];
 

@@ -32,6 +32,12 @@ import {
   listInboundWebhookSources,
   rotateInboundWebhookSecret,
 } from "../services/webhooks/inbound-source.js";
+import { deleteWebhookSubscriptions } from "../services/webhooks/webhook-secret-vault.js";
+import {
+  INBOUND_DELIVERIES_DEFAULT_LIMIT,
+  INBOUND_DELIVERIES_MAX_LIMIT,
+  listInboundDeliveries,
+} from "../services/webhooks/inbound-deliveries.js";
 
 const logger = createLogger({ module: "webhooks-router" });
 
@@ -49,6 +55,18 @@ const UpdateWebhookInputSchema = z.object({
   eventTypes: z.array(z.string()).min(1).optional(),
   active: z.boolean().optional(),
 });
+
+/**
+ * A subscription row as a door returns it: never its secret, never the vault
+ * reference of an inbound source's secret (0562). The create and replace
+ * answers carry the new secret ONCE, beside the row, never in it.
+ */
+function withoutWebhookSecrets<
+  T extends { secret?: unknown; secretRef?: unknown },
+>(row: T): Omit<T, "secret" | "secretRef"> {
+  const { secret: _secret, secretRef: _secretRef, ...safe } = row;
+  return safe;
+}
 
 /**
  * Who may delete or disable a space's outbound webhook (audit F7): the member
@@ -117,7 +135,7 @@ export const webhooksRouter = router({
           .returning();
 
         return {
-          subscription,
+          subscription: withoutWebhookSecrets(subscription!),
           secret, // Return secret only once upon creation
         };
       } catch (error) {
@@ -153,15 +171,10 @@ export const webhooksRouter = router({
       // (S2), so it reads inactive here — the delivery door's liveness rule.
       const live = await liveApiKeyIds(subscriptions.map((s) => s.apiKeyId));
       // Don't return secrets in list view
-      return subscriptions.map(
-        (s) =>
-          ({
-            ...Object.fromEntries(
-              Object.entries(s).filter(([k]) => k !== "secret")
-            ),
-            active: s.active && subscriptionKeyLive(s.apiKeyId, live),
-          }) as typeof s
-      );
+      return subscriptions.map((s) => ({
+        ...withoutWebhookSecrets(s),
+        active: s.active && subscriptionKeyLive(s.apiKeyId, live),
+      }));
     } catch (error) {
       logger.error(
         { err: error, userId },
@@ -207,11 +220,7 @@ export const webhooksRouter = router({
           .where(eq(webhookSubscriptions.id, id))
           .returning();
 
-        const { secret: _, ...safeSubscription } = updated as unknown as Record<
-          string,
-          unknown
-        > as typeof updated;
-        return safeSubscription;
+        return withoutWebhookSecrets(updated!);
       } catch (error) {
         if (error instanceof TRPCError) throw error;
 
@@ -240,17 +249,14 @@ export const webhooksRouter = router({
       );
 
       try {
-        const result = await db
-          .delete(webhookSubscriptions)
-          .where(
-            and(
-              eq(webhookSubscriptions.id, input.id),
-              eq(webhookSubscriptions.userId, userId)
-            )
-          )
-          .returning();
+        const deleted = await deleteWebhookSubscriptions(
+          and(
+            eq(webhookSubscriptions.id, input.id),
+            eq(webhookSubscriptions.userId, userId)
+          )!
+        );
 
-        if (result.length === 0) {
+        if (deleted === 0) {
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "Webhook subscription not found",
@@ -285,12 +291,7 @@ export const webhooksRouter = router({
       ),
       orderBy: (s, { desc }) => [desc(s.createdAt)],
     });
-    return subs.map(
-      (s) =>
-        Object.fromEntries(
-          Object.entries(s).filter(([k]) => k !== "secret")
-        ) as typeof s
-    );
+    return subs.map(withoutWebhookSecrets);
   }),
 
   /**
@@ -321,9 +322,7 @@ export const webhooksRouter = router({
         })
         .returning();
       return {
-        subscription: Object.fromEntries(
-          Object.entries(subscription).filter(([k]) => k !== "secret")
-        ) as typeof subscription,
+        subscription: withoutWebhookSecrets(subscription!),
         secret,
       };
     }),
@@ -337,16 +336,13 @@ export const webhooksRouter = router({
     .mutation(async ({ ctx, input }) => {
       const workspaceId = ctx.workspaceId;
       await assertWebhookManage(ctx, input.id);
-      const result = await db
-        .delete(webhookSubscriptions)
-        .where(
-          and(
-            eq(webhookSubscriptions.id, input.id),
-            eq(webhookSubscriptions.workspaceId, workspaceId)
-          )
-        )
-        .returning();
-      if (result.length === 0)
+      const deleted = await deleteWebhookSubscriptions(
+        and(
+          eq(webhookSubscriptions.id, input.id),
+          eq(webhookSubscriptions.workspaceId, workspaceId)
+        )!
+      );
+      if (deleted === 0)
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Webhook not found",
@@ -378,11 +374,7 @@ export const webhooksRouter = router({
           code: "NOT_FOUND",
           message: "Webhook not found",
         });
-      const { secret: _, ...safe } = updated as unknown as Record<
-        string,
-        unknown
-      > as typeof updated;
-      return safe;
+      return withoutWebhookSecrets(updated);
     }),
 
   /**
@@ -398,12 +390,7 @@ export const webhooksRouter = router({
         ),
         orderBy: (s, { desc }) => [desc(s.createdAt)],
       });
-      return subs.map(
-        (s) =>
-          Object.fromEntries(
-            Object.entries(s).filter(([k]) => k !== "secret")
-          ) as typeof s
-      );
+      return subs.map(withoutWebhookSecrets);
     }),
 
   /**
@@ -434,9 +421,7 @@ export const webhooksRouter = router({
         })
         .returning();
       return {
-        subscription: Object.fromEntries(
-          Object.entries(subscription).filter(([k]) => k !== "secret")
-        ) as typeof subscription,
+        subscription: withoutWebhookSecrets(subscription!),
         secret,
       };
     }),
@@ -447,16 +432,13 @@ export const webhooksRouter = router({
   adminDeleteForWorkspace: podAdminProcedure
     .input(z.object({ id: z.string().uuid(), workspaceId: z.string().uuid() }))
     .mutation(async ({ input }) => {
-      const result = await db
-        .delete(webhookSubscriptions)
-        .where(
-          and(
-            eq(webhookSubscriptions.id, input.id),
-            eq(webhookSubscriptions.workspaceId, input.workspaceId)
-          )
-        )
-        .returning();
-      if (result.length === 0)
+      const deleted = await deleteWebhookSubscriptions(
+        and(
+          eq(webhookSubscriptions.id, input.id),
+          eq(webhookSubscriptions.workspaceId, input.workspaceId)
+        )!
+      );
+      if (deleted === 0)
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Webhook not found",
@@ -492,11 +474,7 @@ export const webhooksRouter = router({
           code: "NOT_FOUND",
           message: "Webhook not found",
         });
-      const { secret: _, ...safe } = updated as unknown as Record<
-        string,
-        unknown
-      > as typeof updated;
-      return safe;
+      return withoutWebhookSecrets(updated);
     }),
 
   // ── Inbound webhook sources (0362) ───────────────────────────────────────
@@ -514,6 +492,34 @@ export const webhooksRouter = router({
   adminListInboundSources: podAdminProcedure
     .input(z.object({ workspaceId: z.string().uuid() }))
     .query(({ input }) => listInboundWebhookSources(input.workspaceId)),
+
+  /**
+   * What ONE inbound source received and what happened to it (pod admin):
+   * newest first, keyset-paged, never the payload. Read-only.
+   */
+  adminListInboundDeliveries: podAdminProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(INBOUND_DELIVERIES_MAX_LIMIT)
+          .default(INBOUND_DELIVERIES_DEFAULT_LIMIT),
+        cursor: z
+          .object({
+            // A `timestamptz::text` (`2026-12-22 10:00:00.123456+00`).
+            at: z
+              .string()
+              .regex(/^\d{4}-\d{2}-\d{2}[ T][\d:.]+(Z|[+-]\d{2}(:?\d{2})?)$/),
+            id: z.string().uuid(),
+          })
+          .optional(),
+      })
+    )
+    .query(({ input }) => listInboundDeliveries(input)),
 
   /**
    * Create an inbound source in a space (pod admin); the secret is shown

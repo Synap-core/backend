@@ -64,7 +64,31 @@ describe("proposalSetupBlock — Approve waits on the first required row (B5)", 
       kind: "connect",
       hint: "Connect your Google account",
       url: "/apps/google",
+      // The account to connect on the web (lane A3: `useProviderConnect`).
+      provider: "google",
+      state: "missing",
     });
+  });
+  it("an expired account is a reconnect; a non-provider one names no provider", () => {
+    expect(
+      proposalSetupBlock({
+        blocking: true,
+        params: [],
+        connection: {
+          required: true,
+          kind: "provider",
+          provider: "github",
+          state: "expired",
+        },
+      } as ProposalSetup)
+    ).toMatchObject({ kind: "connect", provider: "github", state: "expired" });
+    expect(
+      proposalSetupBlock({
+        blocking: true,
+        params: [],
+        connection: { required: true, kind: "vault", state: "missing" },
+      } as ProposalSetup)
+    ).toMatchObject({ kind: "connect", provider: null });
   });
   it("a connection link the console cannot open as is is never offered", () => {
     const block = proposalSetupBlock({

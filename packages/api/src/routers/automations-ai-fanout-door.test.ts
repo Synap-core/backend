@@ -7,6 +7,15 @@
  * Real: `automationsRouter.create` → `prepareAutomationForMaterialization`.
  * DB mocked: an INSERT reaching the mock proves the flow passed validation.
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockGetDb } = vi.hoisted(() => ({ mockGetDb: vi.fn() }));
@@ -20,6 +29,7 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 
 import { automationsRouter } from "./automations.js";
+import { NO_USERS } from "../__tests__/no-users-db.js";
 
 function insertChain(captured: { values?: Record<string, unknown> }) {
   const chain = {
@@ -82,7 +92,10 @@ async function create(
   triggerConfig: Record<string, unknown> = { expression: "0 9 * * *" }
 ) {
   const captured: { values?: Record<string, unknown> } = {};
-  mockGetDb.mockResolvedValue({ insert: vi.fn(() => insertChain(captured)) });
+  mockGetDb.mockResolvedValue({
+    ...NO_USERS,
+    insert: vi.fn(() => insertChain(captured)),
+  });
   const outcome = await caller()
     .create({
       name: "Assess every company",

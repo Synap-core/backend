@@ -11,8 +11,8 @@ import {
  * The rung-2.5 DESTRUCTIVE floor must hold on the action a door ACTUALLY
  * files, not only on the bare verbs it lists. `channel.merge_branch` (renamed
  * from `merge` so its executor key matched) escaped it: the floor matched the
- * verb exactly, so a governance rule, an `autoApproveFor` glob or an
- * agent-owned space executed a branch merge with no review.
+ * verb exactly, so a governance rule (a glob included) or an agent-owned
+ * space executed a branch merge with no review.
  *
  * DERIVED, never hand-listed: every door of {@link GOVERNED_WRITE_DOORS} (the
  * typed list of `${subjectType}/${action}` pairs callers can file) whose action
@@ -49,13 +49,10 @@ describe("every governed door that spells a destructive verb is floored", () => 
     ({ subjectType, action }) => {
       const key = `${subjectType}.${action}`;
       expect(isDestructiveAction(action)).toBe(true);
-      // A rule, a glob, the exact key, an owned space, a capability mode:
+      // A rule, an owned space, a capability mode:
       // each on its own would execute a non-destructive write.
       for (const widen of [
         { governanceRuleVerdict: "auto" as const },
-        { autoApproveFor: ["*"] },
-        { autoApproveFor: [`${subjectType}.*`] },
-        { autoApproveFor: [key] },
         { isAgentOwnedWorkspace: true },
         { capabilityGovernance: "auto" as const },
       ]) {

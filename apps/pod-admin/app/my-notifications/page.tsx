@@ -2,7 +2,7 @@
 
 /**
  * /my-notifications — what may interrupt YOU on your phone, and which of
- * your phones get it. Self-service, like `/my-computers`: every call is a
+ * your phones get it. Self-service, like `/my-devices`: every call is a
  * `protectedProcedure` floored on the caller (`notifCenter.pushPrefs` /
  * `setPushPrefs` / `listDevices` / `revokeDevice`), so a member sees and
  * turns off only their own phones — and a pod admin has no view of anyone
@@ -88,7 +88,7 @@ function MyNotificationsInner() {
       </div>
       <PageHeader
         title="My notifications"
-        description="What can interrupt you on your phone, and which phones get it. Everything else waits for you in the app."
+        description="What can interrupt you on your phone, and which phones get it. Everything else waits for you in pod admin."
       />
       <div className="flex flex-col gap-5">
         <CategoriesSection

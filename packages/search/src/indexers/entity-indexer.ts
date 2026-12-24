@@ -9,7 +9,7 @@ import { buildEntityEmbeddingText } from "@synap/ai-embeddings";
 
 interface Entity {
   id: string;
-  title: string;
+  title: string | null;
   content: string | null;
   /**
    * The entity's short summary — the `entities.preview` column, which the write
@@ -21,6 +21,11 @@ interface Entity {
   preview: string | null;
   userId: string;
   workspaceId: string | null;
+  /**
+   * The space a POD-WIDE row was filed for (`entities.home_workspace_id`, set
+   * only when `workspaceId` is NULL): its members may read it.
+   */
+  homeWorkspaceId?: string | null;
   projectId: string | null;
   type: string;
   tags: string[] | null;
@@ -83,11 +88,16 @@ export class EntityIndexer extends BaseIndexer<Entity> {
 
     const doc: SearchDocument = {
       id: entity.id,
-      title: entity.title,
+      title: entity.title ?? undefined,
       content,
       description: entity.preview || undefined,
       userId: entity.userId,
       workspaceId: toSearchWorkspaceScope(entity.workspaceId),
+      // Home-space visibility (`homeSpaceSharedWhere`): pod-wide rows only.
+      homeWorkspaceId:
+        entity.workspaceId === null && entity.homeWorkspaceId
+          ? entity.homeWorkspaceId
+          : undefined,
       projectId: entity.projectId || undefined,
       entityType: entity.type,
       tags: entity.tags || undefined,

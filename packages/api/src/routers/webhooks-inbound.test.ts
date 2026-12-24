@@ -66,6 +66,8 @@ let toolRow: {
   metadata: unknown;
 } | null = null;
 let vaultSecret: string | null = null;
+// What each route redeemed the signing secret with (id, owner, field).
+const resolveVaultSecretMock = vi.fn();
 const sendJob = vi.fn().mockResolvedValue(undefined);
 
 // The generic door's two steps: store the delivery, then dispatch it FROM the
@@ -98,7 +100,11 @@ const recordInboundMessageMock = vi.fn((..._args: unknown[]) =>
     contextObjectId: null,
     inboundHash: "hash-1",
     recorded: true,
+    messageRowId: "msg-row-1",
   })
+);
+const holdMailgunAttachmentsMock = vi.fn((..._args: unknown[]) =>
+  Promise.resolve({ held: 1, failed: 0 })
 );
 
 function chainable(result: unknown) {
@@ -150,7 +156,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   entities: {},
   messagingAccounts: {},
   webhookSubscriptions: { id: "id", active: "active", direction: "direction" },
-  resolveVaultSecret: () => Promise.resolve(vaultSecret),
+  resolveVaultSecret: (...args: unknown[]) => {
+    resolveVaultSecretMock(...args);
+    return Promise.resolve(vaultSecret);
+  },
   resolveIdentity: (...args: unknown[]) => resolveIdentityMock(...args),
   recordInboundDelivery: (...args: unknown[]) => recordInboundDelivery(...args),
 }));
@@ -185,12 +194,19 @@ vi.mock("../services/connectors/inbound-recorder.js", () => ({
   recordInboundMessage: (...args: unknown[]) =>
     recordInboundMessageMock(...args),
 }));
+// The holder reaches the one door for outside media (a heavy graph): stubbed,
+// its own rows are services/mailgun/hold-mailgun-attachments.test.ts.
+vi.mock("../services/mailgun/hold-mailgun-attachments.js", () => ({
+  holdMailgunAttachments: (...args: unknown[]) =>
+    holdMailgunAttachmentsMock(...args),
+}));
 const recordAcceptedRelationMock = vi.fn();
 vi.mock("../services/connectors/linkedin-reach-sync.js", () => ({
   recordAcceptedRelation: (...args: unknown[]) =>
     recordAcceptedRelationMock(...args),
 }));
 const submitCaptureGraphMock = vi.fn();
+const captureAgentId = vi.fn(async (): Promise<string | null> => null);
 // The raw door's own behaviour is proven on PGlite (intake/__tests__); here only
 // that the Cal.com lane reaches it — with what — BEFORE anything is filed.
 const stageCaptureSourcesMock = vi.fn();
@@ -201,13 +217,35 @@ vi.mock("../services/capture-agent/submit-capture-graph.js", () => ({
   submitCaptureGraph: (...args: unknown[]) => submitCaptureGraphMock(...args),
 }));
 vi.mock("../services/capture-agent/ensure-capture-agent.js", () => ({
-  getCaptureAgentUserId: () => Promise.resolve(null),
+  getCaptureAgentUserId: () => captureAgentId(),
 }));
-vi.mock("../services/calcom/map-booking-to-graph.js", () => ({
-  mapBookingToGraph: () => ({ entities: [], relations: [] }),
+// The booking's graph (lead, call, attribution-event) is built by its own
+// door, proven in services/calcom; here only what the route hands it and files.
+const BOOKING_GRAPH = {
+  entities: [
+    { ref: "person", profileSlug: "person", title: "Ada" },
+    {
+      ref: "attribution",
+      profileSlug: "attribution-event",
+      title: "Booking: Ada (bk-1)",
+    },
+  ],
+  relations: [
+    { sourceRef: "attribution", targetRef: "person", type: "relates_to" },
+  ],
+  attribution: true,
+};
+const bookingGraphForMock = vi.fn(async (..._args: unknown[]) => BOOKING_GRAPH);
+vi.mock("../services/calcom/booking-graph.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../services/calcom/booking-graph.js")
+  >()),
+  bookingGraphFor: (...args: unknown[]) => bookingGraphForMock(...args),
 }));
 
 const { webhooksInboundRouter } = await import("./webhooks-inbound.js");
+const { calBookingIdempotencyKey } =
+  await import("../services/calcom/booking-graph.js");
 
 const app = new Hono();
 app.route("/api/webhooks", webhooksInboundRouter);
@@ -682,6 +720,7 @@ async function postMailgun(
 describe("mailgun inbound webhook", () => {
   beforeEach(() => {
     recordInboundMessageMock.mockClear();
+    holdMailgunAttachmentsMock.mockClear();
     vaultSecret = MG_SIGNING_KEY;
     identityResolution = { match: null, entity: null };
     toolRow = {
@@ -816,6 +855,84 @@ describe("mailgun inbound webhook", () => {
     expect(recordInboundMessageMock).not.toHaveBeenCalled();
   });
 
+  it("holds the email's own file parts through the door, bound to the channel and the stored message", async () => {
+    const form = mailgunForm();
+    form.set("attachment-count", "2");
+    form.set(
+      "attachment-2",
+      new File(["second"], "b.txt", { type: "text/plain" })
+    );
+    form.set(
+      "attachment-1",
+      new File(["first"], "a.txt", { type: "text/plain" })
+    );
+    const res = await postMailgun(MG_TOKEN, form);
+    expect(res.status).toBe(200);
+    expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+    const arg = holdMailgunAttachmentsMock.mock.calls[0][0] as {
+      channelId: string;
+      messageId: string;
+      userId: string;
+      collected: { files: Array<{ name: string }>; overCap: number };
+    };
+    expect(arg.channelId).toBe("chan-1");
+    expect(arg.messageId).toBe("msg-row-1");
+    expect(arg.userId).toBe(OWNER_ID);
+    expect(arg.collected.files.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("a message with no attachments holds nothing (as before)", async () => {
+    const res = await postMailgun(MG_TOKEN, mailgunForm());
+    expect(res.status).toBe(200);
+    expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
+  });
+
+  it("a duplicate delivery (not recorded) holds nothing twice", async () => {
+    recordInboundMessageMock.mockResolvedValueOnce({
+      channelId: "chan-1",
+      contextObjectId: null,
+      inboundHash: "hash-1",
+      recorded: false,
+    } as never);
+    const form = mailgunForm();
+    form.set("attachment-1", new File(["x"], "a.txt", { type: "text/plain" }));
+    const res = await postMailgun(MG_TOKEN, form);
+    expect(res.status).toBe(200);
+    expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a body past the 1 MB webhook cap (files ride it) and refuses one past the Mailgun bound", async () => {
+    const ok = await postMailgun(MG_TOKEN, mailgunForm(), {
+      "content-length": String(20 * 1024 * 1024),
+    });
+    expect(ok.status).toBe(200);
+    const tooBig = await postMailgun(MG_TOKEN, mailgunForm(), {
+      "content-length": String(41 * 1024 * 1024),
+    });
+    expect(tooBig.status).toBe(413);
+  });
+
+  // Fails with the bodyLimit middleware removed: a chunked body (no
+  // Content-Length) past the bound is buffered whole by the form parser.
+  it("refuses a CHUNKED body (no Content-Length) past the Mailgun bound", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent++ < 41) c.enqueue(chunk);
+        else c.close();
+      },
+    });
+    const res = await app.request(`/api/webhooks/mailgun/${MG_TOKEN}`, {
+      method: "POST",
+      headers: { "content-type": "multipart/form-data; boundary=x" },
+      body,
+      // Node's fetch needs this for a streamed request body.
+      duplex: "half",
+    } as RequestInit);
+    expect(res.status).toBe(413);
+  });
+
   it("rejects a request missing the Mailgun signature fields", async () => {
     const form = mailgunForm();
     form.delete("signature");
@@ -852,6 +969,8 @@ async function postCalcom(token: string, body: string, sig?: string) {
 
 describe("cal.com inbound webhook", () => {
   beforeEach(() => {
+    bookingGraphForMock.mockClear();
+    resolveVaultSecretMock.mockClear();
     submitCaptureGraphMock.mockClear();
     submitCaptureGraphMock.mockResolvedValue({ proposalId: "p-1" });
     stageCaptureSourcesMock.mockReset();
@@ -924,6 +1043,22 @@ describe("cal.com inbound webhook", () => {
     ).toEqual(["raw-1"]);
   });
 
+  it("Capture files the booking for the tool's person: their membership, Capture's governance", async () => {
+    captureAgentId.mockResolvedValueOnce("capture-agent");
+    const body = JSON.stringify({
+      triggerEvent: "BOOKING_CREATED",
+      payload: { uid: "bk-capture", title: "Intro call" },
+    });
+
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(200);
+
+    expect(submitCaptureGraphMock.mock.calls[0]![0]).toMatchObject({
+      userId: OWNER_ID,
+      agentUserId: "capture-agent",
+      workspaceId: WS_ID,
+    });
+  });
+
   it("a body whose raw could NOT be kept files nothing and is deferred, never marked handled", async () => {
     // `markSeen` stops Cal.com retrying — so a booking whose raw was lost must
     // not be acked as handled; the backfill retries it.
@@ -954,6 +1089,97 @@ describe("cal.com inbound webhook", () => {
 
     expect(res.status).toBe(401);
     expect(submitCaptureGraphMock).not.toHaveBeenCalled();
+  });
+
+  // ── Founder, 26 Nov 2026: bookings land directly (governed) + attribution ──
+  it("files the booking WITH its attribution-event, timed at Cal.com's createdAt, under the key the backfill shares", async () => {
+    captureAgentId.mockResolvedValueOnce("capture-agent");
+    const payload = { uid: "bk-1", title: "Intro call" };
+    const body = JSON.stringify({
+      triggerEvent: "BOOKING_CREATED",
+      createdAt: "2026-11-26T10:00:00.000Z",
+      payload,
+    });
+
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(200);
+
+    expect(bookingGraphForMock).toHaveBeenCalledWith(payload, {
+      userId: OWNER_ID,
+      workspaceId: WS_ID,
+      receivedAt: "2026-11-26T10:00:00.000Z",
+    });
+    const filed = submitCaptureGraphMock.mock.calls[0]![0] as {
+      agentUserId?: string;
+      entities: Array<{ profileSlug: string }>;
+      relations: unknown[];
+      rawSource: { idempotencyKey?: string };
+    };
+    // Agent mode (Capture) is what lets the policy APPLY it: no agent, no
+    // auto-apply terminal.
+    expect(filed.agentUserId).toBe("capture-agent");
+    expect(filed.entities.map((e) => e.profileSlug)).toContain(
+      "attribution-event"
+    );
+    expect(filed.relations).toEqual(BOOKING_GRAPH.relations);
+    expect(filed.rawSource.idempotencyKey).toBe(
+      calBookingIdempotencyKey("tool-cal", "bk-1")
+    );
+  });
+
+  it("answers how the booking landed: applied when the policy applied it, proposed when it filed it", async () => {
+    submitCaptureGraphMock.mockResolvedValueOnce({
+      proposalId: "p-applied",
+      applied: true,
+    });
+    const applied = await postCalcom(
+      CAL_TOKEN,
+      JSON.stringify({ triggerEvent: "BOOKING_CREATED", payload: { uid: "a" } })
+    );
+    expect(await applied.json()).toEqual({ received: true, landed: "applied" });
+
+    submitCaptureGraphMock.mockResolvedValueOnce({
+      proposalId: "p-pending",
+      applied: false,
+    });
+    const proposed = await postCalcom(
+      CAL_TOKEN,
+      JSON.stringify({ triggerEvent: "BOOKING_CREATED", payload: { uid: "b" } })
+    );
+    expect(await proposed.json()).toEqual({
+      received: true,
+      landed: "proposed",
+    });
+  });
+
+  it("a replay of a handled booking files nothing: no second booking, no second attribution-event", async () => {
+    (
+      toolRow!.metadata as { calcom: { webhook: { seen: object } } }
+    ).calcom.webhook.seen = { "bk-1:BOOKING_CREATED": "2026-11-26T10:00:01Z" };
+    const body = JSON.stringify({
+      triggerEvent: "BOOKING_CREATED",
+      payload: { uid: "bk-1" },
+    });
+
+    const res = await postCalcom(CAL_TOKEN, body);
+
+    expect(await res.json()).toEqual({ received: true, deduped: true });
+    expect(bookingGraphForMock).not.toHaveBeenCalled();
+    expect(submitCaptureGraphMock).not.toHaveBeenCalled();
+  });
+
+  it("redeems the secret the mint door stored (a vault:// reference) by its id", async () => {
+    const id = "0c0ffee0-0000-4000-8000-000000000001";
+    (
+      toolRow!.metadata as { calcom: { webhook: { secretVaultRef: string } } }
+    ).calcom.webhook.secretVaultRef = `vault://${id}`;
+    const body = JSON.stringify({ triggerEvent: "PING", payload: {} });
+
+    expect((await postCalcom(CAL_TOKEN, body)).status).toBe(200);
+    expect(resolveVaultSecretMock).toHaveBeenCalledWith(
+      id,
+      OWNER_ID,
+      undefined
+    );
   });
 });
 

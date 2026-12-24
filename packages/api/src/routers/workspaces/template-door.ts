@@ -24,6 +24,10 @@
  */
 import { TRPCError } from "@trpc/server";
 import {
+  assertMayInstallTemplate,
+  workspaceWriteAppliesTemplate,
+} from "../../services/capabilities/install-scope.js";
+import {
   db,
   eq,
   workspaces,
@@ -76,6 +80,7 @@ export interface TrpcTemplateApplyInput {
   identity: ApplyTemplateInput["identity"];
   catalogVersion?: ApplyTemplateInput["catalogVersion"];
   sentDefinition?: ApplyTemplateInput["sentDefinition"];
+  itemChoicesMade?: ApplyTemplateInput["itemChoicesMade"];
   /** Written into the space's settings only where the key is absent. */
   settingsFill?: Record<string, unknown>;
   /** Written into a space built just now (absent keys only, like above). */
@@ -256,6 +261,20 @@ export async function applyTemplateForTrpc(
   input: TrpcTemplateApplyInput
 ): Promise<TemplateApplyResult> {
   const { userId, identity } = input;
+  // A template reaches the whole pod (finding e5d12f7d; founder, 8 Dec 2026:
+  // "It is a request: a pod admin approves it"). These tRPC doors apply it
+  // directly and their reply cannot carry a request, so only a pod admin
+  // passes; anyone else asks through `ensureTemplate` (`install`), the
+  // Marketplace or Hub `/packages/apply`, which file it for a pod admin.
+  if (
+    workspaceWriteAppliesTemplate("create", {
+      definition: input.definition,
+      packageSlug: identity.packageSlug,
+      templateId: identity.templateId,
+    })
+  ) {
+    await assertMayInstallTemplate(userId);
+  }
   let result: TemplateApplyResult;
   try {
     result = await applyTemplate({
@@ -267,6 +286,7 @@ export async function applyTemplateForTrpc(
       identity,
       catalogVersion: input.catalogVersion,
       sentDefinition: input.sentDefinition,
+      itemChoicesMade: input.itemChoicesMade,
       onProgress: (step, pct, label) =>
         emitChatEvent({
           event: "workspace:creation_progress",

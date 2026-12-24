@@ -6,9 +6,9 @@
  * The scanned sets are DERIVED from the source, never hand-listed:
  *  - Hub REST: every route handler in `routers/hub-protocol/rest/*.ts` whose
  *    body streams (`streamSSE(` / `text/event-stream`), waits
- *    (`waitForSession…(` / `waitForConversation…(`) or reads a multipart body
- *    (`parseBody(` / `formData()` / `multipart/form-data`) must be exempt with
- *    the matching kind.
+ *    (`waitForSession…(` / `waitForConversation…(` / `waitForComputer…(`) or
+ *    reads a multipart body (`parseBody(` / `formData()` /
+ *    `multipart/form-data`) must be exempt with the matching kind.
  *  - MCP: every tool handler that waits is a long poll; every tool that
  *    declares `openWorldHint: true` is never timed; the guard runs only in the
  *    POST door, never on the GET SSE stream.
@@ -20,8 +20,12 @@ import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import { fileURLToPath } from "url";
 import {
+  definedToolNames,
+  toolDefinition,
+  toolUntimed,
+} from "../routers/mcp/define-tool.js";
+import {
   classifyHubRestRequest,
-  classifyMcpToolCall,
   guardPolicy,
   HUB_REQUEST_GUARD_ENV,
   HUB_REST_EXEMPT_ROUTES,
@@ -88,7 +92,7 @@ const routes = restFiles.flatMap(routesOf);
 
 const MARKERS: Array<[HubGuardExemption, RegExp]> = [
   ["stream", /streamSSE\(|text\/event-stream/],
-  ["long_poll", /\bwaitFor(?:Session|Conversation)\w*\(/],
+  ["long_poll", /\bwaitFor(?:Session|Conversation|Computer)\w*\(/],
   ["upload", /\.parseBody\(|\.formData\(\)|multipart\/form-data/],
 ];
 
@@ -99,6 +103,10 @@ const NOT_LONG: Record<string, string> = {
   // RFC 8628 token poll: an `application/x-www-form-urlencoded` body of three
   // short fields, read with parseBody. Not an upload.
   "POST /setup/device/token": "form-urlencoded device-flow poll",
+  // The dictation STATUS read: it takes no body. The words "multipart/form-data"
+  // in its block are the OpenAPI text of the POST registered right after it
+  // (that POST is exempt as `model`: it calls the transcription provider).
+  "GET /media/transcribe": "status read; the marker is the POST's description",
 };
 
 describe("tripwire: the Hub request guard never times out a long route", () => {
@@ -154,28 +162,23 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
       });
     }
     expect(waiting.length).toBeGreaterThan(0);
-    expect(
-      waiting.filter((t) => classifyMcpToolCall(t, new Set()) !== "long_poll")
-    ).toEqual([]);
+    expect(waiting.filter((t) => toolUntimed(t) !== "long_poll")).toEqual([]);
   });
 
   it("MCP: every tool that declares openWorldHint is never timed", () => {
-    const src = readFileSync(join(MCP_DIR, "tools/index.ts"), "utf8");
-    const openWorld = [
-      ...src.matchAll(
-        /name:\s*"(synap_\w+)",\s*annotations:\s*\{[^}]*openWorldHint:\s*true/g
-      ),
-    ].map((m) => m[1]);
-    expect(openWorld.length).toBeGreaterThan(0);
-    // The handler reads them from the tools' own metadata
-    // (`openWorldToolNames`); the classification honours that set.
-    expect(
-      openWorld.filter(
-        (t) => guardPolicy(classifyMcpToolCall(t, new Set(openWorld))).timed
-      )
-    ).toEqual([]);
+    // Read off the tools' own definitions (`define-tool.ts`), what the
+    // handler reads (`toolUntimed`).
+    const openWorld = definedToolNames().filter(
+      (t) => toolDefinition(t)?.annotations?.openWorldHint === true
+    );
+    expect(openWorld).toContain("synap_run_capability");
+    expect(openWorld.filter((t) => guardPolicy(toolUntimed(t)).timed)).toEqual(
+      []
+    );
     const handler = readFileSync(join(MCP_DIR, "http-handler.ts"), "utf8");
-    expect(handler).toMatch(/openWorldToolNames\(\)/);
+    // Read with the call's arguments: a start_session launch is untimed, a
+    // plain start is not (`untimed` on its definition).
+    expect(handler).toMatch(/toolUntimed\(toolName, args\)/);
   });
 
   it("MCP: the guard runs in the POST door only, never on the GET SSE stream", () => {
@@ -192,7 +195,7 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
     expect(calls[0]).toBeLessThan(del);
   });
 
-  it("Hub REST mounts the guard after auth, before session and idempotency", () => {
+  it("Hub REST mounts the guard after auth, before session; the write wrapper before the slices", () => {
     const src = code(
       readFileSync(join(SRC, "routers/hub-protocol-rest.ts"), "utf8")
     );
@@ -204,7 +207,11 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
     const guard = at('app.use("/*", hubRequestGuardMiddleware)');
     expect(guard).toBeGreaterThan(at('app.use("/*", hubAuthMiddleware)'));
     expect(guard).toBeLessThan(at('app.use("*", sessionMiddleware)'));
-    expect(guard).toBeLessThan(at("idempotencyMiddleware({"));
+    // The write wrapper (`guardHubWrites`) wraps the handlers of the routes
+    // registered after it, so it is installed before the first slice.
+    expect(at("guardHubWrites(app)")).toBeLessThan(
+      at("registerAuthRoutes(app)")
+    );
     expect(guard).toBeLessThan(at("registerAuthRoutes(app)"));
   });
 

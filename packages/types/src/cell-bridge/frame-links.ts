@@ -74,9 +74,49 @@ export function parseFrameNavigate(data: unknown): FrameNavigateMessage | null {
 export type FrameLinkAction =
   /** The reader's own tab: the console draws this. */
   | { action: "here"; href: string }
-  /** A new tab, opened with `noopener`: the console's tab is not replaced. */
+  /** A new tab on the console's own origin, opened with `noopener`. */
   | { action: "newTab"; href: string }
-  | { action: "ignore"; reason: "not-activated" };
+  /**
+   * Another site: the host ASKS the reader first, naming `host`, and only on
+   * a yes opens `href` (its origin and path, `frameExternalLink`) in a new tab.
+   */
+  | { action: "external"; href: string; host: string }
+  /**
+   * `declined`: the reader said no to the host's question. `review`: the page
+   * is not approved yet (`review-mode.ts`), so no link of it is followed.
+   */
+  | { action: "ignore"; reason: "not-activated" | "declined" | "review" };
+
+/** An address outside the console, as a host may open it. */
+export interface FrameExternalLink {
+  /** Origin and path only: the query and the fragment are cut. */
+  href: string;
+  /** What the reader is asked about (`url.host`: punycode, port included). */
+  host: string;
+}
+
+/**
+ * An http(s) address a frame asked to open, as the host may open it: its
+ * origin and path only. A page reads the viewer's pod data over the bridge;
+ * the query string and the fragment are where it would put that data on the
+ * way out (security review H2, 27 Nov 2026: `connect-src 'none'` closes the
+ * network, a link the reader follows must not reopen it). Null for anything
+ * that is not an absolute http(s) address without credentials.
+ *
+ * What it cannot cut: a page can still spell data into the PATH. That is why
+ * the reader is asked first, with the destination host in front of them.
+ */
+export function frameExternalLink(href: string): FrameExternalLink | null {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  return { href: `${url.origin}${url.pathname}`, host: url.host };
+}
 
 /**
  * Where a link goes. Pure: the host supplies what it knows.
@@ -92,22 +132,33 @@ export type FrameLinkAction =
  *     reader only to the console, never away from it).
  *
  * The reader's own tab only ever goes to an object door on the console
- * (`/open/…`). Everything else, even on the pod's origin, is a new tab.
+ * (`/open/…`), with no question asked. Anything else on the console's own
+ * origins is a new tab. Another site is never opened on the frame's word
+ * alone: `external`, cut to its origin and path, which the host opens only
+ * after the reader said yes to its host.
  */
 export function resolveFrameLink(
   nav: FrameNavigateMessage,
-  env: { ownOrigins: readonly string[]; activated: boolean | null }
+  env: {
+    ownOrigins: readonly string[];
+    activated: boolean | null;
+    /** The page is in review (`review-mode.ts`): every link is ignored. */
+    review?: boolean;
+  }
 ): FrameLinkAction {
+  if (env.review) return { action: "ignore", reason: "review" };
   if (env.activated === false)
     return { action: "ignore", reason: "not-activated" };
   const url = new URL(nav.href);
+  const own = env.ownOrigins.includes(url.origin);
   const consoleDoor =
-    env.ownOrigins.includes(url.origin) &&
-    (url.pathname === "/open" || url.pathname.startsWith("/open/"));
+    own && (url.pathname === "/open" || url.pathname.startsWith("/open/"));
   if (consoleDoor && !nav.newTab) return { action: "here", href: url.href };
   if (env.activated === null)
     return { action: "ignore", reason: "not-activated" };
-  return { action: "newTab", href: url.href };
+  if (own) return { action: "newTab", href: url.href };
+  // `parseFrameNavigate` already holds it to http(s) with no credentials.
+  return { action: "external", ...frameExternalLink(url.href)! };
 }
 
 /**
@@ -128,29 +179,70 @@ export const FRAME_SURFACE_OPEN_TYPE = "synap:surface:open" as const;
 
 /**
  * The objects a page may ask to open: what the page reads names (an entity, a
- * session, a document, a playbook, a goal, a proposal). Each is a kind of the
- * pod's typed `/open` route (`TYPED_OPEN_KINDS`, pinned by a test there).
+ * session, a document, a saved view, a playbook, a goal, a proposal). Each is
+ * a kind of the pod's typed `/open` route (`TYPED_OPEN_KINDS`, pinned by a
+ * test there). A `view` is how a frame that draws several views (a dashboard)
+ * gives a tile it cannot draw its door: the host opens the view on its own
+ * page (pod admin `/open/view/<id>`). A `workspace` is how a space map
+ * (frame contract 8) opens one of the spaces it draws: pod admin sends a pod
+ * admin to the space's page and draws the map for a member
+ * (`/open/workspace/<id>`).
  */
 export const FRAME_OPEN_KINDS = [
   "entity",
   "session",
   "document",
+  "view",
   "playbook",
   "track",
   "proposal",
+  "workspace",
+  // The machinery's own pages (frame contract 24): a command bar opens the
+  // capability, tool or skill behind an action, or an automation.
+  "capability",
+  "tool",
+  "skill",
+  "automation",
+  // The palette brain (frame contract 39): a command bar opens a channel or
+  // a direct message it found (`search.records` `channels`), and a project.
+  "channel",
+  "project",
+  // The room (frame contract 50): a message's run summary opens the run, an
+  // agent's name opens its page (keyed by the agent's user id).
+  "run",
+  "agent",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 
-/** Frame → host: open this object. */
+/**
+ * The pages a frame may ask to open by their SLUG, not an id (frame contract
+ * 39): a `kind`'s own page ("Deals" opens the Deals page), which pod admin
+ * routes by its slug (`/kinds/<slug>`) and the desktop by its own object
+ * door (`objectNavTarget("kind", slug)`). A kind is a page of the console,
+ * not an object of the pod's typed `/open` route, so it is not one of
+ * `FRAME_OPEN_KINDS`. The slug is a kind's (`FRAME_OPEN_SLUG`), nothing else.
+ */
+export const FRAME_OPEN_SLUG_KINDS = ["kind"] as const;
+export type FrameOpenSlugKind = (typeof FRAME_OPEN_SLUG_KINDS)[number];
+
+/** A slug a frame may name (`FRAME_OPEN_SLUG_KINDS`): a kind's slug. */
+export const FRAME_OPEN_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+/** Frame → host: open this object (or this page, by its slug). */
 export interface FrameOpenMessage {
   type: typeof FRAME_SURFACE_OPEN_TYPE;
-  surface: { kind: "object"; objectKind: FrameOpenKind; objectId: string };
+  surface: {
+    kind: "object";
+    objectKind: FrameOpenKind | FrameOpenSlugKind;
+    objectId: string;
+  };
 }
 
 /**
  * An open message, validated, or null: a kind of `FRAME_OPEN_KINDS` and a
- * uuid, nothing else. Whatever else the frame put on the surface (a `url`, a
- * placement, a space) is dropped, never forwarded.
+ * uuid, or a kind of `FRAME_OPEN_SLUG_KINDS` and a slug, nothing else.
+ * Whatever else the frame put on the surface (a `url`, a placement, a
+ * space) is dropped, never forwarded.
  */
 export function parseFrameOpen(data: unknown): FrameOpenMessage | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
@@ -161,8 +253,21 @@ export function parseFrameOpen(data: unknown): FrameOpenMessage | null {
     return null;
   }
   const { objectKind, objectId } = surface;
+  if (typeof objectKind !== "string") return null;
+  if ((FRAME_OPEN_SLUG_KINDS as readonly string[]).includes(objectKind)) {
+    if (typeof objectId !== "string" || !FRAME_OPEN_SLUG.test(objectId)) {
+      return null;
+    }
+    return {
+      type: FRAME_SURFACE_OPEN_TYPE,
+      surface: {
+        kind: "object",
+        objectKind: objectKind as FrameOpenSlugKind,
+        objectId,
+      },
+    };
+  }
   if (
-    typeof objectKind !== "string" ||
     !(FRAME_OPEN_KINDS as readonly string[]).includes(objectKind) ||
     !isUuid(objectId)
   ) {

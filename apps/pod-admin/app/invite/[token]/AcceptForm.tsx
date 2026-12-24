@@ -5,13 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { CopyButton } from "../../_lib/copy-button";
 import { Button, CardBody, Input, Tab, Tabs } from "@heroui/react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Cloud,
-  KeyRound,
-  UserPlus,
-} from "lucide-react";
+import { AlertCircle, CheckCircle2, Cloud, UserPlus } from "lucide-react";
 import {
   resolveSignInWayLabel,
   type SignInWay,
@@ -40,40 +34,50 @@ import { PasskeyPlacementMenu } from "../../_lib/passkey-placement/passkey-place
 import {
   joinWithPasskey,
   joinWithSynapCloud,
+  orderJoinWays,
+  type CloudNotice,
   type JoinDeps,
   type JoinOutcome,
 } from "./join-ways";
-import { trpc, POD_URL } from "../../../lib/trpc";
+import { trpc } from "../../../lib/trpc";
+import { podUrl, podUrlOrNull } from "../../../lib/pod-address";
+import { finishSetupHref } from "./finish-setup-door";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
-import { joinedDoors, type Exit, type JoinedDoor } from "../../../lib/open-in";
 import {
-  ExitLink,
-  externalProps,
-  PlacedFallback,
-  useAppOpenAttempt,
-  useIsPhone,
-  usePlacedExit,
-} from "../../../lib/exit-link";
+  joinedDoors,
+  MOBILE_FALLBACK,
+  type JoinedDoor,
+} from "../../../lib/open-in";
+import { ExitLink, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
 import {
   acceptInviteRefusal,
+  acceptLabel,
   createAccountRefusal,
+  sharedRecordHref,
+  type SharedRecord,
   inviteLine,
   inviteTitle,
+  isOwnershipSubject,
   joinedHeadline,
   type AcceptRefusal,
   type InviteSubject,
 } from "./invite-outcome";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 type InvitePreview =
   | {
       expired: false;
-      type: "workspace" | "pod";
+      type: "workspace" | "pod" | "project";
       inviterName: string;
       role: string;
       email: string;
       expiresAt: Date;
       workspaceName?: string;
+      /** A record shared by email (`project`). */
+      resourceTitle?: string | null;
+      resource?: SharedRecord | null;
     }
   | { expired: true };
 
@@ -130,6 +134,8 @@ function rememberCloudJoin(token: string, subject: OpenInvite): void {
         inviterName: subject.inviterName,
         role: subject.role,
         workspaceName: subject.workspaceName,
+        resourceTitle: subject.resourceTitle,
+        resource: subject.resource,
         email: subject.email,
       })
     );
@@ -153,7 +159,8 @@ function recallCloudJoin(
 /** The pod's own host (the API), not the console host this page is served on. */
 function podApiHost(): string | undefined {
   try {
-    return POD_URL ? new URL(POD_URL).host : undefined;
+    const pod = podUrlOrNull();
+    return pod ? new URL(pod).host : undefined;
   } catch {
     return undefined;
   }
@@ -163,11 +170,14 @@ export function AcceptForm({
   token,
   podHost,
   cloudSignIn,
+  cloudNotice = null,
 }: {
   token: string;
   podHost?: string;
   /** The pod offers "Continue with Synap Cloud" (discovery, read server-side). */
   cloudSignIn: boolean;
+  /** Why it does not, when the admin turned it off or it is broken. */
+  cloudNotice?: CloudNotice | null;
 }) {
   const [state, setState] = useState<PageState>({ status: "loading" });
   const [mode, setMode] = useState<AcceptMode>("join");
@@ -188,6 +198,11 @@ export function AcceptForm({
 
   const done = useCallback(
     (preview: OpenInvite, signedIn: boolean, way?: SignInWay) => {
+      // A record shared by email: a signed-in guest lands on it, read-only.
+      if (preview.type === "project" && signedIn && preview.resource) {
+        window.location.assign(sharedRecordHref(preview.resource));
+        return;
+      }
       setState({
         status: "done",
         subject: preview,
@@ -263,6 +278,10 @@ export function AcceptForm({
         const session = joined ? await whoami() : null;
         const email = session?.identity.traits?.email;
         if (joined && email?.toLowerCase() === joined.email.toLowerCase()) {
+          if (joined.type === "project" && joined.resource) {
+            window.location.assign(sharedRecordHref(joined.resource));
+            return;
+          }
           setState({
             status: "done",
             subject: joined,
@@ -356,7 +375,7 @@ export function AcceptForm({
     return (
       <Shell podHost={podHost}>
         <InviteHeader preview={preview} />
-        {acceptError ? <ErrorBanner message={acceptError} /> : null}
+        {acceptError ? <ResourceRowError message={acceptError} /> : null}
         <Button
           color="primary"
           radius="md"
@@ -364,7 +383,7 @@ export function AcceptForm({
           isLoading={acceptMutation.isPending}
           onPress={() => void accept(preview)}
         >
-          Accept and join
+          {acceptLabel(preview)}
         </Button>
       </Shell>
     );
@@ -380,6 +399,7 @@ export function AcceptForm({
           token={token}
           preview={preview}
           cloudSignIn={cloudSignIn}
+          cloudNotice={cloudNotice}
           onJoined={(signedIn, way) => done(preview, signedIn, way)}
           onRefused={(refusal) => void refuse(refusal, preview)}
           onSignedIn={async () =>
@@ -448,13 +468,14 @@ function QuietSwitch({
 
 /**
  * The three ways to make the account (decision B2), as chips with a default:
- * a passkey on a device that can make one, else a password. Synap Cloud only
- * when the pod offers it. Labels come from the vocabulary door.
+ * Synap Cloud when the pod offers it, else a passkey on a device that can make
+ * one, else a password (`orderJoinWays`). Labels come from the vocabulary door.
  */
 function JoinWays({
   token,
   preview,
   cloudSignIn,
+  cloudNotice,
   onJoined,
   onRefused,
   onSignedIn,
@@ -462,6 +483,7 @@ function JoinWays({
   token: string;
   preview: OpenInvite;
   cloudSignIn: boolean;
+  cloudNotice: CloudNotice | null;
   onJoined: (signedIn: boolean, way: SignInWay) => void;
   onRefused: (refusal: AcceptRefusal) => void;
   onSignedIn: () => Promise<void>;
@@ -469,19 +491,19 @@ function JoinWays({
   // Known only in the browser; null until then (no flash of a wrong default).
   const [passkeyOk, setPasskeyOk] = useState<boolean | null>(null);
   const [chosen, setChosen] = useState<SignInWay | null>(null);
+  // Set when the person's own try found Kratos has Cloud off, whatever
+  // discovery said: the way goes away and the notice says why.
+  const [cloudRefused, setCloudRefused] = useState(false);
   useEffect(() => setPasskeyOk(isPasskeySupported()), []);
 
-  const ways: SignInWay[] = [
-    ...(passkeyOk ? (["passkey"] as const) : []),
-    "password",
-    ...(cloudSignIn ? (["synap_cloud"] as const) : []),
-  ];
-  const way: SignInWay =
-    chosen && ways.includes(chosen)
-      ? chosen
-      : passkeyOk
-        ? "passkey"
-        : "password";
+  const { ways, defaultWay } = orderJoinWays({
+    passkeyOk: passkeyOk === true,
+    cloudSignIn: cloudSignIn && !cloudRefused,
+  });
+  const notice: CloudNotice | null = cloudRefused
+    ? "sign_in_unavailable"
+    : cloudNotice;
+  const way: SignInWay = chosen && ways.includes(chosen) ? chosen : defaultWay;
 
   const panel = (w: SignInWay) =>
     w === "passkey" ? (
@@ -492,7 +514,12 @@ function JoinWays({
         onSignedIn={onSignedIn}
       />
     ) : w === "synap_cloud" ? (
-      <CloudPanel token={token} preview={preview} onSignedIn={onSignedIn} />
+      <CloudPanel
+        token={token}
+        preview={preview}
+        onSignedIn={onSignedIn}
+        onCloudOff={() => setCloudRefused(true)}
+      />
     ) : (
       <RegisterPanel
         token={token}
@@ -509,6 +536,16 @@ function JoinWays({
   }
   return (
     <div className="flex flex-col">
+      {notice ? (
+        <p
+          role="status"
+          className="mb-3 type-caption leading-relaxed text-foreground/70"
+        >
+          {inviteT()(`cloud.off.${notice}`, {
+            passkey: passkeyOk ? "yes" : "no",
+          })}
+        </p>
+      ) : null}
       {ways.length > 1 ? (
         <Tabs
           aria-label="How to join"
@@ -549,6 +586,8 @@ async function settle(
     joined: () => void;
     signedIn: () => Promise<void>;
     error: (message: string) => void;
+    /** Only a Cloud try can find Kratos has the method off. */
+    cloudOff?: () => void;
   }
 ): Promise<void> {
   switch (outcome.kind) {
@@ -560,6 +599,9 @@ async function settle(
       return;
     case "signed-in":
       await on.signedIn();
+      return;
+    case "cloud-off":
+      on.cloudOff?.();
       return;
     case "refused":
       on.error(outcome.message);
@@ -617,7 +659,7 @@ function PasskeyPanel({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <Input
         label="Email"
         type="email"
@@ -654,10 +696,13 @@ function CloudPanel({
   token,
   preview,
   onSignedIn,
+  onCloudOff,
 }: {
   token: string;
   preview: OpenInvite;
   onSignedIn: () => Promise<void>;
+  /** Kratos does not run Synap Cloud here: the way is withdrawn. */
+  onCloudOff: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -675,6 +720,7 @@ function CloudPanel({
         joined: () => undefined,
         signedIn: onSignedIn,
         error: setError,
+        cloudOff: onCloudOff,
       });
       // The browser is leaving for Synap Cloud: keep the button busy.
       if (outcome.kind !== "redirect") setLeaving(false);
@@ -686,7 +732,7 @@ function CloudPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <p className="text-[13px] leading-relaxed text-foreground/70">
         Use the Synap Cloud account for{" "}
         <span className="font-medium text-foreground/85">{preview.email}</span>.
@@ -762,7 +808,7 @@ function RegisterPanel({
       setSubmitting(true);
       let res: Response;
       try {
-        res = await fetch(`${POD_URL}/api/hub/setup/accept-invite`, {
+        res = await fetch(`${podUrl()}/api/hub/setup/accept-invite`, {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
@@ -800,7 +846,7 @@ function RegisterPanel({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <Input
         label="Email"
         type="email"
@@ -947,8 +993,10 @@ function LoginPanel({
             return;
           }
           setError(
-            r.structuralError.message ??
+            personError(
+              r.structuralError,
               "Signing in did not work. Check your password and try again."
+            )
           );
         }
       } catch {
@@ -969,7 +1017,7 @@ function LoginPanel({
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
       {error || acceptError ? (
-        <ErrorBanner message={error ?? acceptError!} />
+        <ResourceRowError message={error ?? acceptError!} />
       ) : null}
       <Input
         label="Email"
@@ -1032,6 +1080,8 @@ function Shell({
 }
 
 function InviteHeader({ preview }: { preview: OpenInvite }) {
+  const t = inviteT();
+  const owning = isOwnershipSubject(preview);
   return (
     <>
       <span
@@ -1042,10 +1092,15 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
       </span>
       <div className="flex flex-col gap-1.5">
         <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
-          {inviteTitle(preview)}
+          {owning ? t("owner.title") : inviteTitle(preview)}
         </h1>
         <p className="text-[13.5px] leading-relaxed text-foreground/65">
-          {inviteLine(preview)}
+          {owning
+            ? t("owner.line", {
+                inviter: preview.inviterName,
+                where: podApiHost() ?? t("owner.thisPod"),
+              })
+            : inviteLine(preview)}
         </p>
         <InviteExpiry expiresAt={preview.expiresAt} />
       </div>
@@ -1079,18 +1134,6 @@ function InviteExpiry({ expiresAt }: { expiresAt: Date | string }) {
   );
 }
 
-function ErrorBanner({ message }: { message: string }) {
-  return (
-    <div
-      role="alert"
-      className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
-    >
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{message}</span>
-    </div>
-  );
-}
-
 function LoadingBody() {
   return (
     <>
@@ -1106,18 +1149,15 @@ function LoadingBody() {
 function ErrorBody({ onRetry }: { onRetry: () => void }) {
   return (
     <>
-      <AlertCircle className="h-10 w-10 text-warning" />
-      <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
-          We could not load this invitation
-        </h1>
-        <p className="text-[13.5px] text-foreground/65">
-          This pod did not answer. Check your connection and try again.
-        </p>
-      </div>
-      <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-        Try again
-      </Button>
+      <ResourceRowError
+        message="We could not load this invitation"
+        hint={
+          <p className="text-[12.5px] text-foreground/65">
+            This pod did not answer. Check your connection and try again.
+          </p>
+        }
+        onRetry={onRetry}
+      />
     </>
   );
 }
@@ -1156,12 +1196,12 @@ function ExpiredBody() {
 }
 
 /**
- * Joined. Where the work is done leads (`joinedDoors`, decision 94cd8636):
- * "Open in Synap", the Synap app on this device (`pairExit`: it opens THIS
- * pod's sign-in with the email filled in; a hint, never a secret), with the
- * device's install hatch beside it. Then the company's own apps when the
- * reader may list them, the phone off a phone, and last the console. Focus
- * moves to the headline so a screen reader hears the outcome.
+ * Joined (`joinedDoors`). On a phone the mobile app leads (`pairLink`: it
+ * opens THIS pod's sign-in with the email filled in; a hint, never a secret),
+ * with its install page beside it. The one primary door is "Finish setting
+ * up" (`/welcome`: the member's setup, which also holds the company's apps);
+ * the mobile install page off a phone and the console follow. Focus moves to
+ * the headline so a screen reader hears the outcome.
  */
 function DoneBody({
   subject,
@@ -1177,30 +1217,23 @@ function DoneBody({
   const t = inviteT();
   const onPhone = useIsPhone();
   const host = podApiHost();
-  /* The company's apps, when this reader may list them (a pod admin). A
-     member is refused (FORBIDDEN): that is the answer "not yours to list",
-     not a failure. Any other failure says so, with Try again. */
-  const apps = trpc.apps.adminPodApps.useQuery(undefined, {
-    enabled: signedIn,
-    retry: false,
-    staleTime: 60_000,
-  });
-  const appsCode = apps.error?.data?.code;
-  const appsFailed =
-    apps.isError && appsCode !== "FORBIDDEN" && appsCode !== "UNAUTHORIZED";
+  /* The company's apps are NOT drawn here any more: they are step 2 of
+     `/welcome` ("The apps your admin trusts"), one place, no duplicate. */
   const doors = joinedDoors({
-    podUrl: POD_URL,
+    podUrl: podUrlOrNull() ?? "",
     email,
     signedIn,
     onPhone,
-    apps: apps.data ?? [],
   });
-  const synap = doors.find(
-    (d): d is Extract<JoinedDoor, { kind: "synap" }> => d.kind === "synap"
+  const relay = doors.find(
+    (d): d is Extract<JoinedDoor, { kind: "relay" }> => d.kind === "relay"
   );
-  const appDoors = doors.filter(
-    (d): d is Extract<JoinedDoor, { kind: "app" }> => d.kind === "app"
-  );
+  /* ONE primary door: "Finish setting up". An ownership invite goes to the
+     admin's own setup (`/start`), not the member's, so it has none. */
+  const finishHref = finishSetupHref({
+    ownership: isOwnershipSubject(subject),
+    signedIn,
+  });
   const phone = doors.find(
     (d): d is Extract<JoinedDoor, { kind: "phone" }> => d.kind === "phone"
   );
@@ -1213,7 +1246,6 @@ function DoneBody({
   }, []);
   // How the person signs in next time; the email is drawn in bold.
   const [signInBefore, signInAfter = ""] = t("done.signInAs", {
-    app: synap ? "yes" : "no",
     where: host ?? t("done.yourSynap"),
     email,
     way: way ?? "none",
@@ -1227,7 +1259,9 @@ function DoneBody({
           tabIndex={-1}
           className="font-heading text-[20px] font-medium text-foreground outline-none"
         >
-          {joinedHeadline(subject, host)}
+          {isOwnershipSubject(subject)
+            ? t("owner.joined", { where: host ?? t("owner.thisPod") })
+            : joinedHeadline(subject, host)}
         </h1>
         <p className="text-[13.5px] leading-relaxed text-foreground/65">
           {signInBefore}
@@ -1236,44 +1270,36 @@ function DoneBody({
         </p>
       </div>
       {way === "synap_cloud" ? <LinkCloudStep /> : null}
-      {synap ? <OpenInSynap exit={synap.exit} label={t("done.open")} /> : null}
-      {appDoors.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
-          <p className="text-[12.5px] font-medium text-foreground/75">
-            {t("done.apps")}
-          </p>
-          <ul className="flex flex-col gap-1">
-            {appDoors.map((door) => (
-              <li key={door.href}>
-                <a
-                  href={door.href}
-                  {...externalProps(door.href)}
-                  className="inline-flex min-h-10 items-center text-[13px] text-primary underline-offset-2 hover:underline"
-                >
-                  {door.name}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {finishHref ? (
+        <Button
+          as="a"
+          href={finishHref}
+          color="primary"
+          radius="md"
+          size="md"
+          className="self-start"
+        >
+          {t("done.finish")}
+        </Button>
       ) : null}
-      {appsFailed ? (
-        <div className="flex flex-wrap items-center gap-2" role="alert">
-          <p className="text-[12.5px] text-foreground/70">
-            {t("done.appsFailed")}
-          </p>
+      {relay ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
-            size="sm"
-            variant="flat"
+            as="a"
+            href={relay.href}
+            color={finishHref ? "default" : "primary"}
+            variant={finishHref ? "flat" : "solid"}
             radius="md"
-            isLoading={apps.isFetching}
-            onPress={() => void apps.refetch()}
+            size="md"
           >
-            {t("done.appsRetry")}
+            {t("done.open")}
           </Button>
+          <ExitLink
+            exit={{ href: MOBILE_FALLBACK.href }}
+            label={t("done.phoneGet")}
+          />
         </div>
       ) : null}
-      {way === "synap_cloud" ? <AddPasskeyInvite /> : null}
       {phone ? (
         <div className="flex flex-col gap-1">
           <p className="text-[12.5px] text-foreground/65">
@@ -1282,7 +1308,7 @@ function DoneBody({
           <ExitLink exit={phone.exit} label={t("done.phoneGet")} />
         </div>
       ) : null}
-      {POD_URL ? <PodAddress origin={new URL(POD_URL).origin} /> : null}
+      {podUrlOrNull() ? <PodAddress origin={new URL(podUrl()).origin} /> : null}
       {consoleDoor ? (
         <a
           href={consoleDoor.href}
@@ -1324,40 +1350,15 @@ function LinkCloudStep() {
 }
 
 /**
- * An INVITE, never a requirement: a person who joined with Synap Cloud only
- * has no way into this pod without it (and cannot confirm a sensitive change
- * with it, B1 step-up). Settings › Security › Passkeys makes one.
- */
-function AddPasskeyInvite() {
-  return (
-    <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-foreground/10">
-      <p className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground/75">
-        <KeyRound aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-        Add a passkey to this pod, so you can sign in here without Synap Cloud.
-      </p>
-      <Button
-        as="a"
-        href="/settings/security#passkeys"
-        size="sm"
-        radius="md"
-        variant="flat"
-      >
-        Add a passkey to this pod
-      </Button>
-    </div>
-  );
-}
-
-/**
- * The pod's address, to paste where the app asks for it: an installed app
- * that predates `synap://pair` opens without it, and a phone without the app
- * needs it once installed.
+ * The pod's address, to paste where the mobile app asks for it: an installed
+ * one that predates `synap://pair` opens without it, and a phone without the
+ * app needs it once installed.
  */
 function PodAddress({ origin }: { origin: string }) {
   return (
     <div className="flex flex-col gap-1">
       <p className="text-[12.5px] text-foreground/65">
-        If the app asks for this pod&apos;s address:
+        If the mobile app asks for this pod&apos;s address:
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <span className="break-all font-mono text-[12px] leading-5 text-foreground/85">
@@ -1370,30 +1371,6 @@ function PodAddress({ origin }: { origin: string }) {
           ariaLabel="Copy this pod's address"
         />
       </div>
-    </div>
-  );
-}
-
-function OpenInSynap({ exit, label }: { exit: Exit; label: string }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      {placed.href !== null ? (
-        <Button
-          as="a"
-          href={placed.href}
-          {...externalProps(placed.href)}
-          onPress={open.onOpen}
-          color="primary"
-          radius="md"
-          size="md"
-        >
-          {label}
-        </Button>
-      ) : null}
-      <PlacedFallback placed={placed} />
-      {open.offer}
     </div>
   );
 }
@@ -1441,7 +1418,7 @@ function WrongAccountBody({
           Sign out to join as {inviteEmail}.
         </p>
       </div>
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <Button
         color="primary"
         radius="md"

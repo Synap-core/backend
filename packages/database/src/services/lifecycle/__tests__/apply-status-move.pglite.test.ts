@@ -488,3 +488,52 @@ describe("applyStatusMove — who approved it", () => {
     expect(owed.transition).toMatchObject({ approvedBy: "approver-1" });
   });
 });
+
+describe("the space a move's fact names (THE rule, finding #2126)", () => {
+  const HOME = "44444444-4444-4444-8444-444444444444";
+  const LENS = "55555555-5555-4555-8555-555555555555";
+
+  it("a pod-wide record homed in a space: its move names the HOME, never the mover's lens", async () => {
+    const chore = await kind("chore", "choreState", [
+      { key: "todo", category: "open" },
+      { key: "doing", category: "active" },
+    ]);
+    const [e] = await db
+      .insert(schema.entities)
+      .values({
+        userId: "u1",
+        profileId: chore,
+        type: "chore",
+        status: "todo",
+        homeWorkspaceId: HOME,
+        properties: { choreState: "todo" },
+      })
+      .returning();
+    for (const lens of [LENS, null]) {
+      const r = await applyStatusMove(db, {
+        target: await target(e.id),
+        to: lens ? "doing" : "todo",
+        actor: HUMAN,
+        lensWorkspaceId: lens,
+      });
+      if (r.status !== "moved") throw new Error(r.status);
+      expect(r.transition.workspaceId).toBe(HOME);
+    }
+  });
+
+  it("an un-homed pod-wide record still takes the mover's lens (the trigger hop)", async () => {
+    const errand = await kind("errand", "errandState", [
+      { key: "todo", category: "open" },
+      { key: "doing", category: "active" },
+    ]);
+    const id = await entityRow(errand, "errand", "todo");
+    const r = await applyStatusMove(db, {
+      target: await target(id),
+      to: "doing",
+      actor: HUMAN,
+      lensWorkspaceId: LENS,
+    });
+    if (r.status !== "moved") throw new Error(r.status);
+    expect(r.transition.workspaceId).toBe(LENS);
+  });
+});

@@ -63,6 +63,30 @@ describe("classifySettingSensitivity", () => {
     ).toBe("loosening");
   });
 
+  it("a pod number the governance reads is always the person's (loosening)", () => {
+    expect(
+      classifySettingSensitivity({
+        store: "config_settings",
+        op: "set",
+        spec: {
+          podSetting: { key: "governance.project_evidence_min", value: 9 },
+        },
+      })
+    ).toBe("loosening");
+    // A pod choice (0467): which read-only recipes run without asking.
+    for (const value of ["official", "official_and_mine"]) {
+      expect(
+        classifySettingSensitivity({
+          store: "config_settings",
+          op: "set",
+          spec: {
+            podSetting: { key: "governance.read_recipe_trust", value },
+          },
+        })
+      ).toBe("loosening");
+    }
+  });
+
   it("an unknown store falls to loosening (safe default)", () => {
     expect(
       classifySettingSensitivity({ store: "bogus" as never, op: "set" })

@@ -194,6 +194,27 @@ export const secrets = pgTable(
     authFailCount: integer("auth_fail_count").notNull().default(0),
     lastAuthErrorAt: timestamp("last_auth_error_at", { withTimezone: true }),
 
+    // ── What the connection may reach (0485) ──
+    // The OAuth scopes the provider GRANTED this connection, read by id from the
+    // connection broker when it is connected or re-authorised (Nango keeps them
+    // in `credentials.raw.scope`). Only meaningful on capability-connection rows.
+    //   grantedScopes — NULL = not read yet, or the provider reported none (the
+    //     two are told apart by `scopesReadAt`). Never written as `[]` and never
+    //     overwritten by a failed read: a failure keeps the previous value.
+    //   scopesSource — `granted` (what the provider said it granted). The
+    //     requested scopes are never stored in its place (founder, 7 Dec 2026:
+    //     a provider that reports none shows "not reported").
+    //   scopesReadAt — when the broker last answered the scope read.
+    grantedScopes: text("granted_scopes").array(),
+    scopesSource: text("scopes_source"),
+    scopesReadAt: timestamp("scopes_read_at", { withTimezone: true }),
+
+    // ── Which way to connect this credential serves (0491) ──
+    // The method key (`tools.auth_method`) of a capability tool that declares
+    // several ways to connect, when this row is that method's credential.
+    // NULL = not tied to one method (a plain tool's credential, or not said).
+    authMethod: text("auth_method"),
+
     // Soft delete
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     deletedBy: text("deleted_by"),

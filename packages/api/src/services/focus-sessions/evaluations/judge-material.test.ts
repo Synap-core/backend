@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   }>,
   isCap: 16_000,
   outputs: [] as Array<Record<string, unknown>>,
+  pending: [] as Array<Record<string, unknown>>,
   rowsByTable: new Map<unknown, Record<string, unknown>[]>(),
   bodies: new Map<string, string>(),
   outputsThrow: false,
@@ -32,6 +33,7 @@ const h = vi.hoisted(() => ({
   channelId: null as string | null,
   evalRows: [] as Array<Record<string, unknown>>,
   criteria: null as Array<Record<string, unknown>> | null,
+  verdict: "pass" as "pass" | "fail" | "unmeasured",
 }));
 
 const SESSION_BASE = {
@@ -113,7 +115,7 @@ vi.mock("../../object-graph/graph-service.js", () => ({
 vi.mock("../session-outputs.js", () => ({
   listSessionOutputs: vi.fn(async () => {
     if (h.outputsThrow) throw new Error("outputs read failed");
-    return { outputs: h.outputs, pendingExpected: [] };
+    return { outputs: h.outputs, pendingExpected: h.pending };
   }),
 }));
 vi.mock("./record.js", async (importOriginal) => {
@@ -142,8 +144,11 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
 import { documents, entities } from "@synap/database";
 import { hydrationScopeWhere } from "../../object-graph/graph-service.js";
 import { evaluateSession } from "./evaluate.js";
+import { recordSessionEvaluation } from "./record.js";
 import {
   buildJudgeMaterial,
+  EVIDENCE_DETAIL_MAX,
+  EVIDENCE_MAX,
   fairShares,
   LEGACY_IS_MATERIAL_MAX,
   MATERIAL_MAX,
@@ -155,6 +160,8 @@ const AUDIT_BODY =
 beforeEach(() => {
   h.judgeCalls = [];
   h.isCap = 16_000;
+  h.verdict = "pass";
+  vi.mocked(recordSessionEvaluation).mockClear();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, init: { body: string }) => {
@@ -170,13 +177,14 @@ beforeEach(() => {
         model: "judge/model-b",
         verdicts: payload.criteria.map((c) => ({
           key: c.key,
-          verdict: "pass",
+          verdict: h.verdict,
           rationale: "cites it",
         })),
       });
     })
   );
   h.outputsThrow = false;
+  h.pending = [];
   h.roomThrow = false;
   h.roomRefused = false;
   h.roomRows = [];
@@ -248,6 +256,22 @@ describe("judge rung — material is the work, not the labels", () => {
     expect(h.judgeCalls[0]!.material).not.toContain("graph-service.ts:1601");
   });
 
+  it("…and the judge is TOLD it exists and why its content is not shown (finding d294ec18)", async () => {
+    // It was dropped without a word: the judge graded as if the session had
+    // produced one item fewer.
+    h.rowsByTable.set(documents, []);
+    h.rowsByTable.set(entities, []);
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const { material } = h.judgeCalls[0]!;
+    expect(material).toContain(
+      '### document: Linkage audit (for "Current-state audit") — content not shown: the session owner cannot read it'
+    );
+    expect(material).toContain(
+      "### entity: Lessons — content not shown: the session owner cannot read it"
+    );
+    expect(material).not.toContain("Prior art: Linear");
+  });
+
   it("a failed outputs read is 'the judge could not run', never a verdict over labels", async () => {
     h.outputsThrow = true;
     const out = await evaluateSession({ sessionId: "s-1", userId: "u-1" });
@@ -256,6 +280,82 @@ describe("judge rung — material is the work, not the labels", () => {
       key: "mapped",
       status: "skipped",
     });
+  });
+});
+
+/**
+ * Ticket 0b401e: an outcome pointed at a document made outside the session
+ * (`synap doc create`) by its `ref`; no artifact row joined it, so the judge
+ * said "not in the material" and graded unmeasured. A declared output's ref
+ * is now read like produced work, through the same floor.
+ */
+describe("judge rung — a declared output's ref is read like produced work", () => {
+  const PLAN_ID = "aaaaaaaa-1111-4111-8111-111111111111";
+  const planRow = {
+    id: PLAN_ID,
+    title: "Linkage plan",
+    type: "markdown",
+    mimeType: "text/markdown",
+    storageKey: "k/plan.md",
+  };
+  beforeEach(() => {
+    h.pending = [
+      {
+        kind: "document",
+        label: "Linkage plan",
+        ref: { kind: "document", id: PLAN_ID },
+      },
+    ];
+    h.bodies.set(
+      "k/plan.md",
+      "## Plan\n- every door mapped: hub/sessions.ts:88"
+    );
+  });
+
+  it("the document an outcome points at reaches the judge, under its slot", async () => {
+    h.rowsByTable.set(documents, [...h.rowsByTable.get(documents)!, planRow]);
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const { material } = h.judgeCalls[0]!;
+    expect(material).toContain("hub/sessions.ts:88");
+    expect(material).toContain('(for "Linkage plan")');
+    expect(material).toContain("graph-service.ts:1601");
+  });
+
+  it("a ref the owner cannot read (floored out) is still dropped", async () => {
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(h.judgeCalls[0]!.material).not.toContain("hub/sessions.ts:88");
+  });
+
+  it("…named by its SLOT label, with why its content is not shown", async () => {
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(h.judgeCalls[0]!.material).toContain(
+      '### document: Linkage plan (for "Linkage plan") — content not shown: the session owner cannot read it'
+    );
+  });
+
+  it("an undelivered slot whose ref is a link or a kind the judge does not read is named, one line each", async () => {
+    h.pending = [
+      {
+        kind: "pull_request",
+        label: "PR #12",
+        ref: { url: "https://github.com/Synap-core/backend/pull/12" },
+      },
+      {
+        kind: "playbook",
+        label: "Release playbook",
+        ref: { kind: "playbook", id: "bbbbbbbb-2222-4222-8222-222222222222" },
+      },
+    ];
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const { material } = h.judgeCalls[0]!;
+    expect(material).toContain(
+      '### link: PR #12 (for "PR #12") — content not shown: a link (https://github.com/Synap-core/backend/pull/12), which the judge cannot open'
+    );
+    expect(material).toContain(
+      '### playbook: Release playbook (for "Release playbook") — content not shown: a playbook, whose content the judge does not read'
+    );
+    // The produced work is still read whole beside them.
+    expect(material).toContain("graph-service.ts:1601");
   });
 });
 
@@ -368,7 +468,116 @@ describe("judge rung — an IS still capped at 8000 (deploy order)", () => {
     expect(out.status === "evaluated" && out.results[0]).toMatchObject({
       key: "mapped",
       status: "skipped",
+      failureClass: "bad_request",
     });
+  });
+});
+
+/**
+ * Finding d294ec18 (A3): a judge `unmeasured` over CLIPPED material spent one
+ * of the criterion's two attempts, so a criterion whose work did not fit was
+ * handed to the person without ever being checked. Such a row is now marked
+ * (`evidence.materialClipped`) and `criterionAttempts` does not count it as
+ * an attempt; the bound and the escalation are pinned on a real database in
+ * `session-evaluations.pglite.test.ts`.
+ */
+describe("judge rung — an unmeasured over CLIPPED material is marked, so it spends no attempt", () => {
+  const recorded = () =>
+    vi.mocked(recordSessionEvaluation).mock.calls.map(([p]) => p);
+
+  it("an unmeasured over a cut material is recorded with the mark, and the outcome says why", async () => {
+    h.verdict = "unmeasured";
+    h.bodies.set("k/audit.md", "x".repeat(30_000));
+    const out = await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(h.judgeCalls[0]!.material.startsWith("NOTE: CLIPPED MATERIAL")).toBe(
+      true
+    );
+    expect(recorded()).toEqual([
+      expect.objectContaining({
+        criterionKey: "mapped",
+        verdict: "unmeasured",
+        evaluatorKind: "judge",
+        evidence: { materialClipped: true },
+      }),
+    ]);
+    expect(out.status === "evaluated" && out.results[0]).toMatchObject({
+      status: "recorded",
+      verdict: "unmeasured",
+      reason:
+        "The judge read cut material, so this unmeasured does not spend one of the agent's attempts.",
+    });
+  });
+
+  it("an unmeasured over a WHOLE material is an ordinary attempt: no mark", async () => {
+    h.verdict = "unmeasured";
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(h.judgeCalls[0]!.material).not.toContain("CLIPPED MATERIAL");
+    expect(recorded()).toHaveLength(1);
+    expect(recorded()[0]!.evidence).toBeUndefined();
+  });
+
+  it("a FAIL over a cut material is a verdict on the work: no mark", async () => {
+    h.verdict = "fail";
+    h.bodies.set("k/audit.md", "x".repeat(30_000));
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(recorded()).toHaveLength(1);
+    expect(recorded()[0]!.evidence).toBeUndefined();
+  });
+
+  it("the mark follows the material the verdict was given over: whole at 16000, refused, CUT at the 8000 retry", async () => {
+    h.verdict = "unmeasured";
+    h.isCap = LEGACY_IS_MATERIAL_MAX;
+    h.bodies.set("k/audit.md", "x".repeat(12_000));
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(h.judgeCalls).toHaveLength(2);
+    expect(h.judgeCalls[0]!.material).not.toContain("CLIPPED MATERIAL");
+    expect(h.judgeCalls[1]!.material.startsWith("NOTE: CLIPPED MATERIAL")).toBe(
+      true
+    );
+    expect(recorded()[0]!.evidence).toEqual({ materialClipped: true });
+  });
+});
+
+describe("judge rung — a judge that could not run says why in words", () => {
+  const answer = (status: number, statusText: string, body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(body, { status, statusText }))
+    );
+
+  it("an IS quota refusal (429 + failure envelope) is the account's quota, not the raw body", async () => {
+    answer(429, "Too Many Requests", {
+      error: "Token quota exceeded",
+      message: "Monthly token quota exceeded for this account",
+      failure: { code: "account_quota_exceeded", retryable: false },
+    });
+    const out = await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const result = out.status === "evaluated" ? out.results[0] : undefined;
+    expect(result).toMatchObject({
+      key: "mapped",
+      status: "skipped",
+      failureClass: "account_quota",
+    });
+    expect(result?.reason).toMatch(
+      /^The AI judge could not run: This pod is out of AI credits, so chat and agents are paused\./
+    );
+    expect(result?.reason).not.toContain("HTTP 429");
+    expect(result?.reason).not.toContain("Token quota exceeded");
+  });
+
+  it("the IS's generic 502 'Judge error' (no envelope) is classified from its status", async () => {
+    answer(502, "Bad Gateway", {
+      error: "Judge error",
+      message: "provider exploded",
+    });
+    const out = await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const result = out.status === "evaluated" ? out.results[0] : undefined;
+    expect(result).toMatchObject({
+      status: "skipped",
+      failureClass: "upstream",
+    });
+    expect(result?.reason).toContain("The AI service returned a server error.");
+    expect(result?.reason).not.toContain("provider exploded");
   });
 });
 
@@ -659,20 +868,159 @@ describe("buildJudgeMaterial — fair budget", () => {
     expect(material).toMatch(/\[clipped: \d+ chars omitted\]/);
   });
 
-  it("an over-long goal cuts the WHOLE material, marked, within the cap", () => {
+  it("an over-long goal cuts the GOAL, marked, and the produced work stays whole", () => {
+    // Changed (finding d294ec18): this test used to pin "an over-long goal
+    // cuts the WHOLE material" — the body was cut from its END, so the
+    // produced documents and the room were what went first, and the judge
+    // answered unmeasured over a material that kept the goal and dropped the
+    // work. The head's own facts are now the part that is cut.
     const material = buildJudgeMaterial(
-      { ...S, goal: "g".repeat(20_000) },
+      { ...S, goal: `GOAL-HEAD ${"g".repeat(20_000)} GOAL-TAIL` },
       [],
       undefined,
-      [{ kind: "document", title: "D", text: "y".repeat(5_000) }]
+      [{ kind: "document", title: "D", text: `${"y".repeat(5_000)}DOC-END` }]
     );
     expect(material.length).toBeLessThanOrEqual(MATERIAL_MAX);
+    // The cut head counts as one section: the document is not cut.
     expect(
       material.startsWith(
-        "NOTE: CLIPPED MATERIAL — 2 of 2 sections below were cut"
+        "NOTE: CLIPPED MATERIAL — 1 of 2 sections below was cut"
       )
     ).toBe(true);
+    expect(material).toContain(`${"y".repeat(5_000)}DOC-END`);
+    expect(material).toContain("GOAL-HEAD");
+    expect(material).toContain("GOAL-TAIL");
+    expect(material).toMatch(
+      /GOAL-HEAD g+…\[clipped: \d+ chars omitted\]…g+ GOAL-TAIL/
+    );
+  });
+
+  it("LAST RESORT: headers alone over the budget — the whole body is cut, bounded, and the note counts it", () => {
+    // Item headers are overhead, never cut by the fair shares: 40 titles of
+    // 500 chars (~20.6k) cannot fit 16000 whatever the content gets. Only the
+    // whole-body cut (`whole`) keeps the material under the IS cap (the IS
+    // refuses anything over it).
+    const produced = Array.from({ length: 40 }, (_, i) => ({
+      kind: "document",
+      title: `T${i}-${"t".repeat(500)}`,
+      text: `body ${i}`,
+    }));
+    const material = buildJudgeMaterial(S, [], undefined, produced);
+    expect(material.length).toBeLessThanOrEqual(MATERIAL_MAX);
+    // The whole cut is one more section, on both sides of the count.
+    expect(material).toMatch(
+      /^NOTE: CLIPPED MATERIAL — \d+ of 41 sections below (was|were) cut/
+    );
+    // Cut from the end, marked, the start kept.
     expect(material).toMatch(/\[clipped: \d+ chars omitted\]…$/);
+    expect(material).toContain(`### document: T0-`);
+    expect(material).not.toContain("### document: T39-");
+  });
+
+  it("an oversized POSTED EVIDENCE head no longer pushes the produced documents and the room out (finding d294ec18)", () => {
+    // The live shape: many evidence keys with long details, sent beside the
+    // work. The evidence was a fixed, unbudgeted head; the whole body was
+    // then cut from its end and the documents and room were dropped.
+    const evidence = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [
+        `gate-${i}`,
+        { passed: true, detail: `GATE-${i} ${"e".repeat(1_990)}` },
+      ])
+    );
+    const doc = `DOC-START ${"y".repeat(3_000)} DOC-END`;
+    const material = buildJudgeMaterial(
+      S,
+      [],
+      evidence,
+      [{ kind: "document", title: "Report", text: doc }],
+      { status: "ok", messages: [{ author: "agent", text: "ROOM-PROOF" }] }
+    );
+    expect(material.length).toBeLessThanOrEqual(MATERIAL_MAX);
+    expect(material).toContain(doc);
+    expect(material).toContain("[agent] ROOM-PROOF");
+    // The evidence still says what was posted, marked as cut.
+    expect(material).toContain("POSTED EVIDENCE:\n- gate-0: passed — GATE-0 ");
+    expect(
+      material.startsWith(
+        "NOTE: CLIPPED MATERIAL — 1 of 3 sections below was cut"
+      )
+    ).toBe(true);
+  });
+
+  it("posted evidence: one key's detail is capped (head + tail kept, marked) and the NOTE says so", () => {
+    const material = buildJudgeMaterial(
+      S,
+      [],
+      {
+        tsc: {
+          passed: false,
+          detail: `DETAIL-HEAD ${"d".repeat(1_900)} DETAIL-TAIL`,
+        },
+      },
+      []
+    );
+    const line = material
+      .split("\n")
+      .find((l) => l.startsWith("- tsc: failed — "))!;
+    expect(line).toBeDefined();
+    expect(line.length - "- tsc: failed — ".length).toBeLessThanOrEqual(
+      EVIDENCE_DETAIL_MAX
+    );
+    expect(line).toContain("DETAIL-HEAD");
+    expect(line).toContain("DETAIL-TAIL");
+    expect(line).toMatch(/…\[clipped: \d+ chars omitted\]…/);
+    expect(
+      material.startsWith(
+        "NOTE: CLIPPED MATERIAL — 1 of 1 section below was cut"
+      )
+    ).toBe(true);
+  });
+
+  it("posted evidence: all keys together stay under EVIDENCE_MAX; every shown key keeps its verdict, the rest are COUNTED", () => {
+    const evidence = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [
+        `key-${i}`,
+        { passed: i % 2 === 0, detail: "z".repeat(100) },
+      ])
+    );
+    const material = buildJudgeMaterial(S, [], evidence, []);
+    const section = material.slice(
+      material.indexOf("POSTED EVIDENCE:\n") + "POSTED EVIDENCE:\n".length
+    );
+    expect(section.length).toBeLessThanOrEqual(EVIDENCE_MAX);
+    const lines = section.split("\n");
+    const omitted = /^- …(\d+) more evidence keys omitted to fit$/.exec(
+      lines.at(-1)!
+    );
+    expect(omitted).not.toBeNull();
+    const shown = lines.slice(0, -1);
+    expect(shown.length + Number(omitted![1])).toBe(200);
+    shown.forEach((l, i) =>
+      expect(
+        l.startsWith(`- key-${i}: ${i % 2 === 0 ? "passed" : "failed"}`)
+      ).toBe(true)
+    );
+    expect(
+      material.startsWith(
+        "NOTE: CLIPPED MATERIAL — 1 of 1 section below was cut"
+      )
+    ).toBe(true);
+  });
+
+  it("posted evidence that fits is shown whole, with no note", () => {
+    const material = buildJudgeMaterial(
+      S,
+      [],
+      {
+        tsc: { passed: true, detail: "0 errors" },
+        lint: { passed: false },
+      },
+      []
+    );
+    expect(material).toContain(
+      "POSTED EVIDENCE:\n- tsc: passed — 0 errors\n- lint: failed"
+    );
+    expect(material).not.toContain("CLIPPED");
   });
 
   it("fairShares: short items keep everything, never over budget", () => {

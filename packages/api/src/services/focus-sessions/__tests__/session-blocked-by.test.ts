@@ -38,7 +38,7 @@ const { queue, calls, dbStub } = vi.hoisted(() => {
   }
 
   const shared = chain();
-  const dbStub = {
+  const dbStub: Record<string, unknown> = {
     select: (...a: unknown[]) =>
       (shared.select as (...x: unknown[]) => unknown)(...a),
     insert: (...a: unknown[]) => {
@@ -49,6 +49,9 @@ const { queue, calls, dbStub } = vi.hoisted(() => {
       calls.push({ method: "delete", args: a });
       return shared;
     },
+    // THE link door writes in a transaction: the stub is its own.
+    transaction: async (fn: (tx: unknown) => unknown): Promise<unknown> =>
+      fn(dbStub),
   };
   return { queue, calls, dbStub };
 });
@@ -60,6 +63,38 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, db: dbStub };
 });
+// THE link door owes its fact in the write's transaction: the owe and the
+// after-commit dispatch are captured here (their suites: links-door.pglite
+// and events owed-events.test.ts).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  oweEvent: async (_tx: unknown, fact: { subjectId: string }) => ({
+    id: `owed-${fact.subjectId}`,
+    at: new Date(0),
+    type: "link.owed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
+vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDomainMutation: async () => null,
+}));
+
+// A drop RELEASES the row (L5): the release write runs for real in
+// links/__tests__/blocked-by-release.pglite; here it answers the queued rows.
+const releases: Array<{ reason: unknown }> = [];
+vi.mock("../../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releaseLinks: async (
+    _tx: unknown,
+    _selector: unknown,
+    opts: { reason: unknown }
+  ) => {
+    releases.push({ reason: opts.reason });
+    return { rows: queue.shift() ?? [], afterCommit: async () => {} };
+  },
+}));
 
 import {
   addSessionBlocker,
@@ -75,6 +110,7 @@ const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 beforeEach(() => {
   queue.length = 0;
   calls.length = 0;
+  releases.length = 0;
 });
 
 describe("addSessionBlocker (producer)", () => {
@@ -152,7 +188,10 @@ describe("addSessionBlocker (producer)", () => {
     queue.push([]); // the cycle walk
     queue.push([{ id: "link-1" }]);
     await addSessionBlocker({ sessionId: A, blockerSessionId: B, userId: "u" });
-    const insertValues = calls.find((c) => c.method === "values")?.args[0] as {
+    // THE link door inserts a batch: the edge is its one row.
+    const insertValues = [
+      calls.find((c) => c.method === "values")?.args[0],
+    ].flat()[0] as {
       workspaceId: unknown;
     };
     expect(insertValues.workspaceId).toBe("ws-blocked");
@@ -221,7 +260,7 @@ describe("addSessionBlocker — no cycles (a cycle is a deadlock)", () => {
 describe("removeSessionBlocker (producer)", () => {
   it("reports no_edge rather than pretending it removed one", async () => {
     queue.push([{ id: A }, { id: B }]);
-    queue.push([]); // returning() → nothing deleted
+    queue.push([]); // nothing released: no live edge
     expect(
       await removeSessionBlocker({
         sessionId: A,
@@ -246,6 +285,9 @@ describe("removeSessionBlocker (producer)", () => {
     ).toEqual({
       removed: true,
     });
+    // Released with the default words, never deleted.
+    expect(releases).toEqual([{ reason: "Removed (no reason given)" }]);
+    expect(calls.filter((c) => c.method === "delete")).toHaveLength(0);
   });
 });
 

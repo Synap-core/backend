@@ -90,7 +90,7 @@ export const ROOT_FULL = [
   /^vitest[^/]*\.config\.[mc]?[jt]s$/,
   /^scripts\/(test-ratchet[^/]*\.mjs|tripwire-discovery\.mjs|test-floors\.json)$/,
   /^scripts\/(ci-changes|strip-comments)\.mjs$/,
-  /^scripts\/ci\/(affected\.mjs|import-graph\.mjs|shard-plan\.json)$/,
+  /^scripts\/ci\/(affected\.mjs|import-graph\.mjs|shard-plan(-\d+)?\.json)$/,
   /^\.github\/workflows\/ci\.yml$/,
   /^\.github\/actions\//,
   /^packages\/database\/migrations\//,
@@ -125,15 +125,16 @@ export const NARROWED = [
  * committed 4-shard plan in the full mode (ci-changes.mjs withPlan).
  * Measured on #522's own run 40930625305: main collects packages/auth's
  * compiled dist/*.test.js too (4 files, 18 tests), the plan named its 2
- * src files (9 tests). The shard plan (`shard-plan.json`) is here too: the
- * shard jobs read it. And so is any file a vitest config imports (the graph's
- * `configImports`, selectTier): a shared config decides collection as much as
- * the config itself. Its limit: a file such a file imports in turn is not.
+ * src files (9 tests). The shard plans (`shard-plan.json`, and a push's
+ * `shard-plan-8.json`) are here too: the shard jobs read them. And so is any
+ * file a vitest config imports (the graph's `configImports`, selectTier): a
+ * shared config decides collection as much as the config itself. Its limit:
+ * a file such a file imports in turn is not.
  */
 export const COMMITTED_PLAN = [
   /^scripts\/(test-ratchet[^/]*\.mjs|tripwire-discovery\.mjs|test-floors\.json)$/,
   /^scripts\/(ci-changes|strip-comments)\.mjs$/,
-  /^scripts\/ci\/(affected\.mjs|import-graph\.mjs|shard-plan\.json)$/,
+  /^scripts\/ci\/(affected\.mjs|import-graph\.mjs|shard-plan(-\d+)?\.json)$/,
   /^\.github\/workflows\/ci\.yml$/,
   // the setup action and turbo decide what is built before the tests run,
   // so whether a package's dist (and its compiled tests) exists
@@ -403,8 +404,7 @@ const cap = (xs, n = 8) =>
  * `collectionInert` lists the changed package.json files whose diff touches
  * only INERT_PACKAGE_KEYS (ci-changes.mjs reads both sides): they are package
  * config edges, not full-suite paths. Every tripwire is added, as a PR runs
- * them (so an empty change selects exactly every tripwire: a light merge-queue
- * entry, ci-changes.mjs).
+ * them (so an empty change selects exactly every tripwire).
  * Returns { scope: "full" | "selected", tests, e2e, why }:
  *   tests  scope=selected: every test file to run (sorted), tripwires included
  *   why    what forced the full suite, or what was selected and from what

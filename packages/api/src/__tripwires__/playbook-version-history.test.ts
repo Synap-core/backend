@@ -49,6 +49,8 @@ const KEEPS_VERSIONS: Record<string, string> = {
     "playbooks.create (insert, version 1) and playbooks.update (a definition change bumps version)",
   "api:services/playbooks/playbook-lifecycle.ts":
     "promoteSessionToPlaybook inserts a new playbook (version 1)",
+  "api:services/import/import-playbook.ts":
+    "ensureImportPlaybook seeds the pod-wide Import playbook once (version 1)",
 };
 
 /** Files whose playbook writes set no version and insert no row. */
@@ -57,16 +59,24 @@ const NO_VERSION: Record<string, string> = {
     "archives a playbook (status only)",
   "api:services/focus-sessions/complete-session.ts":
     "drops a closed session's subject from the pin list (metadata)",
-  // 0425: the ONE link's writer; it still stamps or clears the legacy
-  // `flow_automation_id` beside the join row (cron-automation no longer does).
+  // 0425: the ONE link's writer; it still clears the legacy
+  // `flow_automation_id` beside the join row.
   "api:services/playbooks/playbook-automation-links.ts":
-    "stamps or clears flow_automation_id",
+    "clears flow_automation_id",
   "api:services/playbooks/run-playbook.ts":
     "advances a rotating input cursor (inputStrategy.cursor), a run-time position, never a new definition",
+  "api:services/extensions/switch.ts":
+    "pauses and resumes an extension's playbooks (status only)",
   "api:services/playbooks/playbook-activators.ts":
     "writes the activators' memory into metadata",
+  // Clears the retired `schedule` column, never a definition field (goes
+  // with the column drop).
+  "api:services/playbooks/retired-schedule.ts":
+    "clears the retired schedule column",
   "api:services/capabilities/create-from-definition.ts":
     "stamps metadata.sourceCapability",
+  "api:services/move-to-space.ts":
+    "moves a playbook to another space (workspace_id only)",
 };
 
 const WRITE_CALL = /\.(insert|update)\(\s*(playbooks|playbooksTable)\s*\)/g;

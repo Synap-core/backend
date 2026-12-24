@@ -188,6 +188,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
   const EVERYDAY_DECISIONS: Record<string, string> = {
     "routers/intelligence.ts approveProposal":
       "forwards to the AI service's own proposal list (hubProxyFetch); any pod write it leads to comes back through the pod's own approve doors",
+    "routers/cell-versions.ts approve":
+      "an owner or admin makes their space's draft cell version live (cellLiveRefusal), the same write a cell/define approval makes; cell/define is not a SENSITIVE_APPROVALS type, so its approval through applyProposalApproval asks no proof either",
   };
 
   /** Every tRPC mutation named approve…/…Approve…/decide…, with its body. */
@@ -206,8 +208,30 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     return out;
   }
 
+  /**
+   * Top-level functions of the router files that apply through
+   * `applyProposalApproval` (a per-item door several procedures share): a
+   * procedure calling one applies through it too. Derived, never listed.
+   */
+  function applyingHelpers(): string[] {
+    const names: string[] = [];
+    for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {
+      for (const m of f.src.matchAll(/^async function ([A-Za-z]+)\(/gm)) {
+        const end = f.src.indexOf("\n}\n", m.index);
+        const body = f.src.slice(m.index, end === -1 ? undefined : end);
+        if (/\bapplyProposalApproval\(/.test(body)) names.push(m[1]!);
+      }
+    }
+    return names;
+  }
+
   it("every approve/decide mutation gates with a proof, applies through applyProposalApproval, or is listed as everyday", () => {
     const procs = decisionProcedures();
+    const helpers = applyingHelpers();
+    // Non-vacuity: the many-proposal approve door is seen as one.
+    expect(helpers).toContain("approveOneOfMany");
+    const callsHelper = (body: string) =>
+      helpers.some((name) => new RegExp(`\\b${name}\\(`).test(body));
     expect(procs.map((p) => p.key)).toEqual(
       expect.arrayContaining([
         "routers/proposals.ts approve",
@@ -220,7 +244,9 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
         (p) =>
           !/\bassertPresenceFor(?:Request|Approval)\(|\bapplyProposalApproval\(|\bdecideOAuthAuthorization\(|\bsetSkillApproved\(/.test(
             p.body
-          ) && !(p.key in EVERYDAY_DECISIONS)
+          ) &&
+          !callsHelper(p.body) &&
+          !(p.key in EVERYDAY_DECISIONS)
       )
       .map((p) => p.key);
     expect(
@@ -282,6 +308,13 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     expect(holders('presenceChecked: "oauth.consent",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
+    // An app a pod admin approved for the whole pod (decision 15a58e96): the
+    // consent door connects it with no proof asked of the person, resting on
+    // the admin's approval (`apps.adminApprovePodApp`, which asks its own
+    // proof, `pod_app_approval`).
+    expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
+      "routers/oauth/consent.ts",
+    ]);
     // The batch door asks the gate ONCE for the whole set, then hands each
     // item to its own body: only it may say a proof was checked that way.
     expect(holders('presenceChecked: "capabilityBatch",')).toEqual([
@@ -293,6 +326,22 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "routers/proposals/executors/skill.ts",
       "routers/proposals/executors/workspace.ts",
     ]);
+    // A marketplace install turns its actions on (founder 13 Dec 2026, card
+    // tools-on-by-default on session 97983dfa): ONE file decides which rows
+    // and says the install was the presence; a person's mode is derived from
+    // the server context at ONE door, an approved agent install's (reads) at
+    // its two approval executors, and nobody writes `all` by hand.
+    expect(holders('presenceChecked: "marketInstall",')).toEqual([
+      "services/capabilities/enable-on-install.ts",
+    ]);
+    expect(holders("enableOnInstall: installEnableMode(ctx),")).toEqual([
+      "routers/marketplace.ts",
+    ]);
+    expect(holders('enableOnInstall: "reads",')).toEqual([
+      "routers/proposals/executors/capability.ts",
+      "services/installations/request-installation.ts",
+    ]);
+    expect(holders('enableOnInstall: "all"')).toEqual([]);
   });
 
   // ── W3 slice 3: sensitive ACTIONS (founder decision 1, 4 Nov) ──────────────
@@ -319,8 +368,14 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminRevoke": "only takes power away",
     "apps.adminRemove": "only takes power away",
     "apps.adminRevokeClient": "only takes power away",
+    "apps.adminSetPolicy":
+      "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
+    "apps.adminRevokePodApproval": "only takes power away",
+    "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
+    "agentUsers.move":
+      "only narrows: moves an agent onto one of its person's computers and clips its keys to that computer's reach (never widens a grant); a job given with it is a label, the Job door's (agentUsers.setJob, owner only)",
     "govConfig.revoke": "only takes power away",
     "focusSessions.grantCapability":
       "a tool for ONE session room; an AI's grant routes to a proposal (checkPermissionOrPropose)",
@@ -334,6 +389,11 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: updates installed catalog packs; the grants it writes take a step-up where written",
     "marketplace.install":
       "FOUNDER: installs a catalog package the person chose",
+    // Founder, 6 Dec 2026 (asked directly): installing or updating a tool
+    // from pod admin takes a proof of presence (`installations.request` is
+    // in SENSITIVE_ACTIONS); checking or removing one stays everyday.
+    "installations.maintain":
+      "checks (a verify job) or removes a tool on the person's own computer: a check changes nothing, a removal only takes power away (founder, 6 Dec 2026)",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
     "forms.create": "FOUNDER: a form whose public link posts into the pod",
     "forms.update": "FOUNDER: a form whose public link posts into the pod",
@@ -381,6 +441,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: an invitation the invitee redeems with their own sign-in",
     "routers/workspaces/invites.ts regenerateInvite":
       "replaces an invitation link (the old one stops)",
+    "routers/workspaces/invites.ts changeOwner":
+      "FOUNDER: the owner offers the pod to an email; nothing moves until that person accepts with their own sign-in (founder, 15 Dec 2026, asked for a fresh sign-in)",
+    "routers/workspaces/invites.ts setPodAdmin":
+      "FOUNDER: the owner makes or removes a pod admin (owner only, founder 15 Dec 2026)",
   };
 
   /**
@@ -398,6 +462,26 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     const prefixOf = new Map<string, string>();
     for (const m of root.matchAll(/^ {2}(\w+):\s*(\w+Router)\s*,?\s*$/gm)) {
       prefixOf.set(m[2]!, m[1]!);
+    }
+    // A router mounted INSIDE another router (`access.requests`: `requests:
+    // accessRequestsRouter` in `access.ts`) takes its parent's path.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {
+        const parents = [
+          ...f.src.matchAll(/export const (\w+)\s*(?::[^=]+)?=\s*router\(\{/g),
+        ].map((m) => ({ name: m[1]!, at: m.index! }));
+        for (const m of f.src.matchAll(
+          /^ {2}(\w+):\s*(\w+Router)\s*,?\s*$/gm
+        )) {
+          const parent = parents.filter((r) => r.at < m.index!).pop()?.name;
+          const base = parent ? prefixOf.get(parent) : undefined;
+          if (base && !prefixOf.has(m[2]!)) {
+            prefixOf.set(m[2]!, `${base}.${m[1]}`);
+            changed = true;
+          }
+        }
+      }
     }
     const out: Array<{ key: string; path: string | null; body: string }> = [];
     for (const f of FILES.filter((x) => x.path.startsWith("routers/"))) {
@@ -472,8 +556,6 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "a workspace/template proposal's own tools and skills, applied on its (person's) approval",
     "routers/proposals/executors/skill.ts":
       "the skill/create executor: skill/create is a sensitive approval",
-    "routers/automations.ts":
-      "not a skill, tool or MCP column: `approved: true` is the flag `materializeApprovedAutomation` passes so a person-approved automation keeps its STATED status instead of the agent draft floor. Its callers are the automation/create executor, which runs only after applyProposalApproval's presence step (apply-approval.ts, assertPresenceForApproval; automation/create is a SENSITIVE_APPROVALS key, so it demands a proof), and the rule-loop automationCaller, which states `status: draft`",
     "routers/hub-protocol/rest/mcp-servers.ts":
       "selects the column (a read: `columns: { approved: true }`), writes nothing",
     "connectors/materialize-tools.ts":
@@ -482,6 +564,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "boot seed: the pod's own system skills",
     "services/capabilities/ensure-synap-core.ts":
       "boot seed: the Synap core pack",
+    "services/capabilities/tool-methods.ts":
+      "carryApprovalToAnchor: an update that moves a tool to ways to connect carries the approval a person already gave to the old tool row onto its anchor; only an anchor that is off, never for an acting agent, nothing new turned on (finding f7f51e2e)",
+    "routers/hub-protocol/skills.ts":
+      'returns the generated "how we work here" row on the IS prompt read (approved: true is part of that returned row, derived from the space contract at read time, never stored): it turns nothing on',
   };
 
   it("every write that turns a skill, tool or MCP server ON is gated or listed", () => {
@@ -705,8 +791,16 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
   const SENSITIVE_ROUTER_CALLERS: Record<string, string> = {
     "routers/hub-protocol/rest/vault.ts":
       "secretsVaultRouter.deleteSecret only (takes power away)",
+    "services/pod-hygiene/actions/widen-auto-approve.ts":
+      "governanceRulesRouter.revoke only (a cleanup item's undo takes back the rule its request led to: takes power away, revoke is no SENSITIVE_ACTIONS path, and it runs as the person at proposals.revertItem)",
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
+    "services/surfaces/frame-read-ops.ts":
+      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+    "services/surfaces/frame-room-reads.ts":
+      "intelligenceRouter.listCommands only (the frame read `chat.slashables`, frame contract 50: the commands of the room's `/` menu, a read on the viewer's own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+    "routers/hub-protocol/rest/commands.ts":
+      "intelligenceRouter.runCommand only (Hub POST /commands/:id/run, an AI command run bounded like a chat turn: chat.stream in the run's space, the Synap AI gate, the command and its entities read under the caller's grant; runCommand is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
   };
 
   it("a server-side caller of a sensitive router names the check it rests on (presenceChecked)", () => {

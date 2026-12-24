@@ -4,12 +4,7 @@
 
 import { z } from "zod";
 import { getDb, and, eq, inArray, isNull, or } from "@synap/database";
-import {
-  widgetDefinitions,
-  CONTENT_KINDS,
-  isPackageCellRendererType,
-  type PackageCellRendererType,
-} from "@synap/database/schema";
+import { widgetDefinitions, CONTENT_KINDS } from "@synap/database/schema";
 import {
   assertCellSourceMounts,
   CellDefinitionError,
@@ -17,10 +12,18 @@ import {
   AgentCellRequiresProposalError,
   validateDeps,
 } from "../../../services/cells/define-cell.js";
-// The ONE explicit-then-derive-from-viewTypes rule for a package cell's
-// renderer slot — shared with the tRPC twin and both package appliers.
-import { resolveCellContentKind } from "../../../services/cells/install-cell-from-definition.js";
-import { admitOfficialDefinition } from "../../../services/capabilities/official-catalog-trust.js";
+import {
+  cellDefineScopeRefusal,
+  cellInstallRefusal,
+  cellRetireRefusal,
+  findActiveCellType,
+  installMarketplaceCell,
+  retireCellType,
+} from "../../../services/cells/marketplace-cell-lifecycle.js";
+import {
+  declaredFrameIoFields,
+  readDeclaredFrameIo,
+} from "../../../services/cells/declared-frame-io.js";
 // typeKey PROVENANCE FLOOR — the SAME guard the tRPC door (`widgetDefinitions.
 // upsert`) applies, not a second implementation. This door declared `typeKey`
 // and passed it straight to `defineCell`, so an operator-scoped key could MINT
@@ -37,11 +40,11 @@ import {
   httpStatusForTrpcError,
 } from "./_shared.js";
 import { canWrite, userPrincipal } from "../../../access/door.js";
+import { confineCellScope } from "../confine-workspace.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
-import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { grantReadPredicate } from "../../../access/grant-read.js";
 import {
   CellPlacementSchema,
@@ -57,6 +60,8 @@ const InstallBodySchema = z.object({
   packageSlug: z.string().min(1),
   cellKey: z.string().min(1),
   workspaceId: uuidQueryParam.optional(),
+  /** Why an agent asks for it: shown to the person on the proposal. */
+  reasoning: z.string().max(2000).optional(),
 });
 
 /** One installed source cell, as `GET /cells` projects it. */
@@ -243,7 +248,12 @@ export function registerCellsRoutes(app: HubHono): void {
   /**
    * POST /cells/install
    * Install a cell from the marketplace into a workspace.
-   * Body: { packageSlug, cellKey, workspaceId }
+   * Body: { packageSlug, cellKey, workspaceId, reasoning? }
+   *
+   * GOVERNED: an agent's install is a `cell/install` proposal (floored, 2.09:
+   * an agent adding to what the pod can draw always asks); approving it runs
+   * the SAME `installMarketplaceCell` as the approver. A person installs
+   * directly. The person behind the call must be able to write in the space.
    */
   app.post("/cells/install", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -263,112 +273,59 @@ export function registerCellsRoutes(app: HubHono): void {
       );
     }
 
-    const { packageSlug, cellKey, workspaceId } = parsed.data;
-    if (!workspaceId) {
+    const { packageSlug, cellKey, reasoning } = parsed.data;
+    if (!parsed.data.workspaceId) {
       return c.json({ error: "workspaceId is required" }, 400);
     }
+    // A key bound to one space installs in that space only (review H3).
+    const scope = confineCellScope(
+      c.get("keyWorkspaceId") as string | null | undefined,
+      parsed.data.workspaceId
+    );
+    if (!scope.ok) return c.json({ error: scope.error }, 403);
+    const workspaceId = scope.workspaceId!;
 
-    const userId = c.get("userId");
-    if (!(await canWrite(userPrincipal(userId), { workspace: workspaceId }))) {
-      return c.json({ error: "Access denied to workspace" }, 403);
-    }
-
-    const cpUrl = controlPlaneBaseUrl();
-    if (!cpUrl) {
-      return c.json(
-        {
-          error:
-            "Cell marketplace install requires CONTROL_PLANE_URL (or CP_URL) to be configured on this pod",
-        },
-        503
-      );
-    }
+    const userId = c.get("userId") ?? "";
+    const refused = await cellInstallRefusal(userId, workspaceId);
+    if (refused) return c.json({ error: refused.error }, refused.status);
 
     try {
-      const resp = await fetch(
-        `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`
-      );
-      if (!resp.ok) {
-        return c.json({ error: `CP responded with ${resp.status}` }, 502);
-      }
-      const data = (await resp.json()) as { cells?: CellDef[] } | CellDef[];
-      const list = Array.isArray(data)
-        ? data
-        : ((data as { cells?: CellDef[] }).cells ?? []);
-      const cell = list.find(
-        (cell) =>
-          cell?.key === cellKey || cell?.key === `${packageSlug}:${cellKey}`
-      );
-
-      if (!cell) {
-        return c.json(
-          { error: `Cell '${cellKey}' not found in package '${packageSlug}'` },
-          404
-        );
-      }
-
-      // Fix 4: verify CP-returned key matches what was requested
-      const resolvedKey = cell.key.includes(":")
-        ? cell.key.split(":").pop()!
-        : cell.key;
-      if (resolvedKey !== cellKey) {
-        return c.json(
-          {
-            error: `CP returned cell key '${cell.key}' which does not match requested '${cellKey}'`,
-          },
-          400
-        );
-      }
-
-      // Synap's signature rule: the cell the Control Plane served must be the
-      // one its signed index lists for this package (refused once enforced).
-      const admission = await admitOfficialDefinition({
-        kind: "cell",
-        slug: `${packageSlug}/${cellKey}`,
-        definition: cell as unknown as Record<string, unknown>,
-      });
-      if (!admission.admitted) {
-        return c.json({ error: admission.reason }, 412);
-      }
-
-      const depsError = validateDeps(cell.deps);
-      if (depsError) {
-        return c.json({ error: depsError }, 400);
-      }
-
-      // Route through the ONE door (defineCell) — same idempotent upsert +
-      // realtime event MCP's synap_create_cell and POST /cells/define use.
-      // Pass the pre-existing marketplace typeKey scheme explicitly so
-      // already-installed cells keep resolving under it.
-      const { typeKey } = await defineCell({
-        name: cell.name,
-        rendererSource: cell.code,
+      const { checkPermissionOrPropose, proposedMessageFor } =
+        await import("../../../utils/permission-check.js");
+      const perm = await checkPermissionOrPropose({
+        userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
         workspaceId,
-        typeKey: `cell:${packageSlug}:${cellKey}`,
-        description: cell.description,
-        defaultSize: cell.defaultSize,
-        // Parity with the other two install doors (`installCellFromDefinition`
-        // and `/packages/apply`). Dropped here, the SAME CP cell installed
-        // through THIS door loses its render floor.
-        minSize: cell.minSize,
-        deps: cell.deps,
-        viewTypes: cell.viewTypes,
-        // Renderer SLOT. Its tRPC twin (`routers/cells.ts` cells.install) has
-        // threaded this since the raw-insert fix; this Hub door had not, so the
-        // SAME CP cell installed here landed as the column default `widget` and
-        // was invisible to `renderersForType`. Resolved through the ONE shared
-        // resolver so the explicit-then-derive-from-viewTypes rule cannot fork.
-        contentKind: resolveCellContentKind(cell.contentKind, cell.viewTypes),
-        // Rendering MECHANISM. Unrecognised values are dropped rather than
-        // forwarded — `"builtin"`/`"native"` must never reach the column
-        // through a marketplace payload.
-        rendererType: isPackageCellRendererType(cell.rendererType)
-          ? cell.rendererType
-          : undefined,
-        userId: userId ?? "",
+        subjectType: "cell",
+        action: "install",
+        data: { packageSlug, cellKey, workspaceId },
+        reasoning:
+          reasoning ??
+          `Install the cell "${cellKey}" from the package "${packageSlug}" in this space.`,
       });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed",
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Installing this cell was proposed: it is installed once the person approves it."
+          ),
+        });
+      }
 
-      return c.json({ success: true, typeKey });
+      const result = await installMarketplaceCell({
+        packageSlug,
+        cellKey,
+        workspaceId,
+        userId,
+      });
+      if (!result.ok) return c.json({ error: result.error }, result.status);
+      return c.json({ success: true, typeKey: result.typeKey });
     } catch (err) {
       if (err instanceof AgentCellRequiresProposalError) {
         return c.json({ error: err.message, code: err.code }, 403);
@@ -446,6 +403,26 @@ export function registerCellsRoutes(app: HubHono): void {
         reasoning: z.string().max(2000).optional(),
         /** Place the cell as a tile on this bento view when it is defined. */
         placeOn: CellPlacementSchema.optional(),
+        /**
+         * The reads its frame declares (`CellBridgeDeclaredReads`): a subset
+         * of `CELL_BRIDGE_READ_OPS`, enforced by `POST /frame/read`. Absent:
+         * the read ops the source names (`defineCell`); a cell that declares
+         * nothing reads nothing.
+         */
+        reads: z
+          .array(
+            z.object({
+              op: z.string(),
+              params: z.record(z.string(), z.string()).optional(),
+            })
+          )
+          .nullable()
+          .optional(),
+        /** The writes its frame declares (`CellBridgeDeclaredWrites`). */
+        writes: z
+          .array(z.object({ op: z.string() }))
+          .nullable()
+          .optional(),
       })
       .safeParse(rawBody);
 
@@ -459,7 +436,6 @@ export function registerCellsRoutes(app: HubHono): void {
     const {
       name,
       rendererSource,
-      workspaceId,
       description,
       defaultSize,
       deps,
@@ -468,7 +444,27 @@ export function registerCellsRoutes(app: HubHono): void {
       reasoning,
       placeOn,
     } = parsed.data;
+    // Checked against the ceiling before anything is filed (400).
+    const declared = readDeclaredFrameIo(parsed.data);
+    if (!declared.ok) return c.json({ error: declared.error }, 400);
+    const declaredFields = declaredFrameIoFields(declared);
     const userId = c.get("userId");
+    // A key bound to one space defines in that space only, never pod-wide
+    // (review H3); with no binding, `workspaceId` omitted is pod-wide.
+    const scope = confineCellScope(
+      c.get("keyWorkspaceId") as string | null | undefined,
+      parsed.data.workspaceId
+    );
+    if (!scope.ok) return c.json({ error: scope.error }, 403);
+    const workspaceId = scope.workspaceId ?? undefined;
+    // A POD-WIDE cell is drawn by every space: only a pod admin defines one,
+    // as only a pod admin retires one (review M1). Checked on the person
+    // behind the call, agent or not; the approval checks the approver again.
+    const podWide = await cellDefineScopeRefusal(
+      userId ?? "",
+      scope.workspaceId
+    );
+    if (podWide) return c.json({ error: podWide.error }, podWide.status);
     // body.agentUserId wins; fall back to the auto-injected context value the
     // auth middleware sets for an agent API key (same resolution order as the
     // entities door).
@@ -477,8 +473,8 @@ export function registerCellsRoutes(app: HubHono): void {
 
     // Only gate workspace access when a specific workspace is targeted — and
     // only on the OPERATOR path. An agent routes through the governance gate
-    // below, which owns RBAC (including turning a non-member agent into a
-    // `workspace.join` proposal); a manual write check here would
+    // below, which owns RBAC (the person's membership, and a role that lacks
+    // the write turned into a proposal); a manual write check here would
     // hard-deny what the gate would otherwise let PROPOSE. Same reasoning as the
     // MCP `synap_create_cell` door.
     if (
@@ -489,8 +485,9 @@ export function registerCellsRoutes(app: HubHono): void {
       return c.json({ error: "Access denied to workspace" }, 403);
     }
 
-    // The grant bounds every key — the governance gate below runs for agents
-    // only, so a non-agent key would otherwise define renderer code unbounded.
+    // The grant bounds every key. Asked here, before the define-time checks,
+    // so a key refused by its grant reads that refusal first (the governance
+    // gate below asks it again).
     const grantDenied = await grantWriteDenial({
       subjectType: "cell",
       action: "define",
@@ -525,22 +522,24 @@ export function registerCellsRoutes(app: HubHono): void {
       // The view's name rides in the proposal so the reviewer sees where the
       // tile lands; whether the APPROVER may write that view is checked again
       // when it is approved (and, on the direct path, by `defineCell`).
-      const proposedPlacement =
-        placeOn && agentUserId
-          ? await checkCellPlacement(placeOn, {
-              cellWorkspaceId: workspaceId ?? null,
-              userId: userId ?? "",
-              permission: "read",
-            })
-          : undefined;
+      const proposedPlacement = placeOn
+        ? await checkCellPlacement(placeOn, {
+            cellWorkspaceId: workspaceId ?? null,
+            userId: userId ?? "",
+            permission: "read",
+          })
+        : undefined;
 
-      // Governance membrane — AGENT callers only. Operator-initiated defines
-      // (CLI `synap cell push` / `synap artifact`, which post to this same
-      // route with no agentUserId) stay DIRECT writes: hub-protocol calls are
-      // all branded source:"intelligence", so gating them unconditionally would
-      // route an operator's own CLI push to a proposal. Mirrors the identical
-      // `if (input.agentUserId)` carve-out in automationsRouter.create.
-      if (agentUserId) {
+      // Governance membrane — EVERY caller (founder, 7 Dec 2026: only an
+      // owner or admin of the space makes a cell version live). An agent
+      // always proposes. A person's own key (CLI `synap cell push` /
+      // `synap artifact`, no agentUserId) is branded `api`, not
+      // `intelligence`, so an owner's or admin's push stays a DIRECT write;
+      // the gate asks `manage` of a person for `cell/define`, so an editor's
+      // push is filed as a proposal an owner or admin approves (or refused
+      // with the route when nobody else could approve it). Before 7 Dec 2026
+      // a person's key skipped the gate and any editor wrote live.
+      {
         const { checkPermissionOrPropose, proposedMessageFor } =
           await import("../../../utils/permission-check.js");
         const perm = await checkPermissionOrPropose({
@@ -551,11 +550,10 @@ export function registerCellsRoutes(app: HubHono): void {
           action: "define",
           // Agent-authored AI-generated renderer source — brand the provenance
           // "intelligence" for consistent attribution/telemetry, matching the
-          // automation execute door (automations.ts). Reached only on the agent
-          // path (`if (agentUserId)`); on the not-agent defence-in-depth
-          // fall-through in checkPermissionOrPropose this now routes to a
-          // proposal instead of a direct grant — the safer direction.
-          source: "intelligence",
+          // automation execute door (automations.ts). A person's own key is
+          // `api`: the gate's human path (role check, a proposal for a role
+          // that cannot make the cell live).
+          source: agentUserId ? "intelligence" : "api",
           // Carry the FULL define input so the `cell/define` approve-executor
           // materializes a real cell on approval, not a labelled shell.
           data: {
@@ -581,13 +579,19 @@ export function registerCellsRoutes(app: HubHono): void {
             // Where approving places the cell: the executor defines it AND
             // adds its tile to this view, in one act.
             ...(proposedPlacement ? { placeOn: proposedPlacement } : {}),
+            // What its frame declares it reads / writes.
+            ...declaredFields,
           },
           reasoning,
         });
         if ("denied" in perm && perm.denied) {
           return c.json({ error: perm.reason }, 403);
         }
-        if ("proposalId" in perm) {
+        if (
+          "proposalId" in perm &&
+          perm.proposalId &&
+          !("granted" in perm && perm.granted)
+        ) {
           return jsonGoverned(c, {
             status: "proposed",
             proposalId: perm.proposalId,
@@ -598,7 +602,9 @@ export function registerCellsRoutes(app: HubHono): void {
             ...(perm.deduped ? { deduped: true } : {}),
             message: proposedMessageFor(
               perm.proposalType,
-              "Cell definition proposed for review (AI-generated renderer source is governed) — it materializes on approval."
+              agentUserId
+                ? "Cell definition proposed for review (AI-generated renderer source is governed) — it materializes on approval."
+                : "Cell definition proposed for review: only an owner or admin of this space makes a cell version live. It materializes once one of them approves it."
             ),
             ...(advice.length > 0 ? { advice } : {}),
           });
@@ -616,6 +622,7 @@ export function registerCellsRoutes(app: HubHono): void {
         viewTypes,
         contentKind,
         placeOn,
+        ...declaredFields,
         userId: userId ?? "",
       });
 
@@ -647,35 +654,59 @@ export function registerCellsRoutes(app: HubHono): void {
 
   /**
    * DELETE /cells/:typeKey?workspaceId=...
-   * Uninstall a cell (soft-delete widget_definition).
-   * workspaceId is optional — when omitted, deletes the pod-global row (workspaceId IS NULL).
+   * Retire (soft-delete) an installed cell type.
+   * workspaceId is optional — when omitted, retires the POD-WIDE row
+   * (workspaceId IS NULL), which only a pod admin may do: every space draws it.
+   *
+   * GOVERNED: an agent's retire is a `cell/retire` proposal (floored, 2.09);
+   * approving it re-checks the approver with the same floor and retires it.
    */
   app.delete("/cells/:typeKey", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
     }
     const typeKey = c.req.param("typeKey");
-    const workspaceId = c.req.query("workspaceId");
-    const userId = c.get("userId");
-    if (
-      workspaceId &&
-      !(await canWrite(userPrincipal(userId), { workspace: workspaceId }))
-    ) {
-      return c.json({ error: "Access denied to workspace" }, 403);
-    }
+    // A key bound to one space retires in that space only (review H3).
+    const scope = confineCellScope(
+      c.get("keyWorkspaceId") as string | null | undefined,
+      c.req.query("workspaceId") || null
+    );
+    if (!scope.ok) return c.json({ error: scope.error }, 403);
+    const workspaceId = scope.workspaceId;
+    const userId = c.get("userId") ?? "";
+    const refused = await cellRetireRefusal(userId, workspaceId);
+    if (refused) return c.json({ error: refused.error }, refused.status);
     try {
-      const db = await getDb();
-      await db
-        .update(widgetDefinitions)
-        .set({ isActive: false, updatedAt: new Date() })
-        .where(
-          and(
-            eq(widgetDefinitions.typeKey, typeKey),
-            workspaceId
-              ? eq(widgetDefinitions.workspaceId, workspaceId)
-              : isNull(widgetDefinitions.workspaceId)
-          )
-        );
+      const cell = await findActiveCellType(typeKey, workspaceId);
+      if (!cell) return c.json({ error: "Cell not found" }, 404);
+
+      const { checkPermissionOrPropose, proposedMessageFor } =
+        await import("../../../utils/permission-check.js");
+      const perm = await checkPermissionOrPropose({
+        userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        workspaceId,
+        subjectType: "cell",
+        action: "retire",
+        data: { id: cell.id, typeKey, workspaceId, name: cell.name },
+        reasoning: `Retire the cell "${cell.name}": every view that draws it stops drawing it.`,
+      });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed",
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Retiring this cell was proposed: it is retired once the person approves it."
+          ),
+        });
+      }
+
+      await retireCellType(typeKey, workspaceId);
       return c.json({ success: true });
     } catch (err) {
       logger.error({ err }, "cells.uninstall failed");
@@ -685,25 +716,4 @@ export function registerCellsRoutes(app: HubHono): void {
       );
     }
   });
-}
-
-interface CellDef {
-  key: string;
-  name: string;
-  code: string;
-  deps?: Record<string, string>;
-  description?: string;
-  defaultSize?: { w: number; h: number };
-  /** Minimum grid footprint declared by the package — the Card's render floor. */
-  minSize?: { w: number; h: number };
-  /** View-type affinity declared by the package (0221) — optional. */
-  viewTypes?: string[];
-  /** Renderer slot declared by the package — see `resolveCellContentKind`. */
-  contentKind?: string;
-  /**
-   * Rendering MECHANISM declared by the package. Absent ⇒ `defineCell`'s
-   * `"frame"` default — which is exactly how an `iframe` HTML Card used to
-   * install as an ESM React cell and fail to mount.
-   */
-  rendererType?: PackageCellRendererType;
 }

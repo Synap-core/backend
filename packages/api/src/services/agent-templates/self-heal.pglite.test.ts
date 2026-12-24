@@ -10,6 +10,7 @@
  * with no template installed nobody is asked at all.
  */
 
+import { pgliteWaitsDdl } from "../../__tests__/pglite-ddl.js";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -29,6 +30,9 @@ const h = vi.hoisted(() => ({
   }>,
 }));
 
+vi.mock("../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -223,6 +227,8 @@ beforeAll(async () => {
     users,
   ])
     if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
   await h.client!.exec(
     `create unique index if not exists agent_templates_slug_unique on agent_templates (slug)`
   );
@@ -259,6 +265,7 @@ async function installOfficial() {
       slug,
       packageSlug: slug,
       packageVersion: null,
+      official: true,
       name,
       definition: DEF(slug, worker),
     });

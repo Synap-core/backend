@@ -10,11 +10,9 @@ import { z } from "zod";
 import { router, workspaceProcedure, podProcedure } from "../trpc.js";
 import { createLogger } from "@synap-core/core";
 import { ImportOrchestrator } from "../services/import-orchestrator.js";
-import { resolveImportSession } from "../services/import/session.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
-import { getBoss } from "@synap/jobs";
-import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
 import { importCurateProcedures } from "./import-curate.js";
+import { SOURCE_ROOT_ID_PATTERN } from "../import/import-stable-identity.js";
 
 const logger = createLogger({ module: "import-router" });
 
@@ -24,6 +22,13 @@ const logger = createLogger({ module: "import-router" });
 // reviews inline, then materializes by echoing back the SAME operations.
 const RevealSource = z.enum(["obsidian", "markdown", "csv", "bookmark"]);
 
+/**
+ * The space ONE item goes to (the CLI's `--home-map`): wins over the AI's pick
+ * and a path match; refused when it is not one of the key's reachable spaces
+ * (`services/import/item-homes.ts`). Omitted: the item follows the run.
+ */
+const ImportItemWorkspaceId = z.string().uuid().optional();
+
 const AnalyzeImportSchema = z.object({
   workspaceId: z.string().uuid().optional(),
   source: RevealSource,
@@ -32,6 +37,7 @@ const AnalyzeImportSchema = z.object({
       z.object({
         path: z.string().min(1).max(1024),
         content: z.string().max(200_000),
+        workspaceId: ImportItemWorkspaceId,
       })
     )
     .min(1)
@@ -56,6 +62,12 @@ const AnalyzeImportSchema = z.object({
    * Prevents inbox spam from preview/analyze loops.
    */
   previewOnly: z.boolean().optional(),
+  /**
+   * The source root, the same on every run of it (the CLI's id for a folder or
+   * vault). A re-run then skips unchanged files, updates changed ones and
+   * reports the missing ones. Send it only with the whole root.
+   */
+  sourceRootId: z.string().regex(SOURCE_ROOT_ID_PATTERN).optional(),
 });
 
 const applyImportOpsOrProposal = (
@@ -94,18 +106,17 @@ const ApplyImportSchema = ApplyImportBaseSchema.superRefine(
   applyImportOpsOrProposal
 );
 
-// Large (chunked) variants — same shape as analyze/apply with raised ceilings.
-// The orchestrator splits the corpus into chunks internally while preserving
-// cross-chunk dedup. `analyzeLarge` runs synchronously in one request;
-// `enqueueLargeImport` hands the same corpus to the `import-corpus` pg-boss
-// worker. Both validate this one schema, so the ceilings stay bounded (not
-// "no cap") by an aggregate byte budget.
+// The large corpus — same shape as analyze with raised ceilings. The Hub REST
+// door `POST /import/enqueue-corpus` hands it to the `import-corpus` pg-boss
+// worker, whose orchestrator splits it into chunks while preserving
+// cross-chunk dedup. The ceilings stay bounded (not "no cap") by an aggregate
+// byte budget. (The tRPC `analyzeLarge` / `enqueueLargeImport` / `applyLarge`
+// doors had no client and were removed, intake waves 3+6.)
 const MAX_LARGE_CONTENT_BYTES = 48 * 1024 * 1024; // 48MB total text/request
 
 /**
- * Exported so the Hub REST door (`POST /import/enqueue-corpus`) validates the
- * SAME shape as the tRPC procedures rather than re-declaring the item caps and
- * the aggregate byte budget — two copies would drift.
+ * Exported for the Hub REST door (`POST /import/enqueue-corpus`), which
+ * validates it: the item caps and the aggregate byte budget are declared once.
  */
 export const AnalyzeLargeImportSchema = AnalyzeImportSchema.extend({
   items: z
@@ -113,6 +124,7 @@ export const AnalyzeLargeImportSchema = AnalyzeImportSchema.extend({
       z.object({
         path: z.string().min(1).max(1024),
         content: z.string().max(200_000),
+        workspaceId: ImportItemWorkspaceId,
       })
     )
     .min(1)
@@ -127,10 +139,6 @@ export const AnalyzeLargeImportSchema = AnalyzeImportSchema.extend({
       }
     }),
 });
-
-const ApplyLargeImportSchema = ApplyImportBaseSchema.extend({
-  operations: z.array(z.record(z.string(), z.unknown())).max(25_000).optional(),
-}).superRefine(applyImportOpsOrProposal);
 
 // ─── Router ─────────────────────────────────────────────────────────────────
 
@@ -167,6 +175,7 @@ export const importRouter = router({
         playbookId: input.playbookId ?? null,
         playbookParams: input.playbookParams,
         previewOnly: input.previewOnly,
+        ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
       });
     }),
 
@@ -189,114 +198,6 @@ export const importRouter = router({
         projectId: input.projectId ?? null,
       });
       return orchestrator.apply({
-        source: input.source,
-        operations: input.operations as
-          CompositeProposalOperation[] | undefined,
-        idempotencyKey: input.idempotencyKey,
-        proposalId: input.proposalId,
-      });
-    }),
-
-  /**
-   * Large-corpus variant of `analyze`: chunks the items internally (cross-chunk
-   * dedup preserved via a shared graph resolver) so an arbitrarily large prose
-   * import produces ONE governed `import.graph` proposal without hitting the
-   * per-call deep ceiling. Returns the same shape family as `analyze`.
-   */
-  analyzeLarge: podProcedure
-    .input(AnalyzeLargeImportSchema)
-    .mutation(async ({ ctx, input }) => {
-      const workspaceId = input.workspaceId ?? ctx.workspaceId ?? null;
-      const orchestrator = new ImportOrchestrator({
-        workspaceId,
-        userId: ctx.userId as string,
-        trpcCtx: ctx as unknown as Record<string, unknown>,
-        sessionId: input.sessionId ?? null,
-        projectId: input.projectId ?? null,
-      });
-      return orchestrator.analyzeLarge({
-        source: input.source,
-        items: input.items,
-        relationType: input.relationType,
-        aiStructure: input.aiStructure,
-        sessionId: input.sessionId ?? null,
-        projectId: input.projectId ?? null,
-        previewOnly: input.previewOnly,
-      });
-    }),
-
-  /**
-   * Background variant of `analyzeLarge`: enqueues the corpus onto the
-   * `import-corpus` pg-boss queue and returns immediately. The worker runs
-   * `ImportOrchestrator.analyzeLarge` server-side, producing ONE governed
-   * `import.graph` proposal — so very large imports no longer block the HTTP
-   * request. The handler that runs analyzeLarge is wired at api boot (IoC), so
-   * the jobs package never imports the orchestrator.
-   */
-  enqueueLargeImport: podProcedure
-    .input(AnalyzeLargeImportSchema)
-    .mutation(async ({ ctx, input }) => {
-      const workspaceId = input.workspaceId ?? ctx.workspaceId ?? null;
-      // The run room exists BEFORE the job is queued, and the job names it, so
-      // a session cancel can find a corpus that has not started yet.
-      const session = await resolveImportSession(
-        {
-          workspaceId,
-          userId: ctx.userId as string,
-          trpcCtx: ctx as unknown as Record<string, unknown>,
-          projectId: input.projectId ?? null,
-        },
-        {
-          source: input.source,
-          items: input.items,
-          sessionId: input.sessionId ?? null,
-        }
-      );
-      const jobId = await getBoss().send(IMPORT_CORPUS_QUEUE, {
-        userId: ctx.userId as string,
-        workspaceId,
-        source: input.source,
-        items: input.items,
-        aiStructure: input.aiStructure,
-        ...(session.sessionId ? { sessionId: session.sessionId } : {}),
-      });
-      logger.info(
-        {
-          workspaceId,
-          userId: ctx.userId,
-          source: input.source,
-          itemCount: input.items.length,
-          jobId,
-        },
-        "Large import enqueued on import-corpus queue"
-      );
-      return {
-        queued: true as const,
-        jobId,
-        sessionId: session.sessionId,
-        sessionSource: session.sessionSource,
-        requestedSessionIgnored: session.requestedSessionIgnored,
-      };
-    }),
-
-  /**
-   * Large-corpus variant of `applyImport`: chunks the operations internally
-   * (cumulative ref→id map carried across chunks so cross-chunk relations
-   * resolve) and materializes them workspace-scoped. Same auth/workspace pattern
-   * as `applyImport`.
-   */
-  applyLarge: podProcedure
-    .input(ApplyLargeImportSchema)
-    .mutation(async ({ ctx, input }) => {
-      const workspaceId = input.workspaceId ?? ctx.workspaceId ?? null;
-      const orchestrator = new ImportOrchestrator({
-        workspaceId,
-        userId: ctx.userId as string,
-        trpcCtx: ctx as unknown as Record<string, unknown>,
-        sessionId: input.sessionId ?? null,
-        projectId: input.projectId ?? null,
-      });
-      return orchestrator.applyLarge({
         source: input.source,
         operations: input.operations as
           CompositeProposalOperation[] | undefined,

@@ -1,29 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Mock @synap/database so importing the archiver module never opens a DB
  * connection — the selection logic under test is pure and uses none of it.
  */
-vi.mock("@synap/database", () => ({
-  db: {},
-  projects: {},
-  projectMembers: {},
-  relations: {},
-  proposals: {},
-  insertPendingProposal: vi.fn(async () => ({
-    proposal: { id: "proposal-1" },
-    deduped: false,
-  })),
-  BELONGS_TO_PROJECT: "belongs_to_project",
-  ProposalStatus: { PENDING: "pending" },
-  eq: vi.fn(),
-  and: vi.fn(),
-  lt: vi.fn(),
-  inArray: vi.fn(),
-  drizzleSql: vi.fn(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    projects: {},
+    projectMembers: {},
+    relations: {},
+    proposals: {},
+    insertPendingProposal: vi.fn(async () => ({
+      proposal: { id: "proposal-1" },
+      deduped: false,
+    })),
+    BELONGS_TO_PROJECT: "belongs_to_project",
+    ProposalStatus: { PENDING: "pending" },
+    eq: vi.fn(),
+    and: vi.fn(),
+    lt: vi.fn(),
+    inArray: vi.fn(),
+    drizzleSql: vi.fn(),
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),

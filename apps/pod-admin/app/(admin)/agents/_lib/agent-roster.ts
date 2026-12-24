@@ -4,7 +4,7 @@
  * It composes the shared rules in `@synap-core/types/agents` (the ONE agent
  * mark, the ONE whose-agent direction, host humanizing) — the same ones the
  * browser and relay Settings › Agents read — and adds only what the console
- * needs on top: the status pill tone, one plain sentence per row, the join
+ * needs on top: one plain sentence per row, the join
  * with `diagnose.agents` standings, and the roster order.
  */
 
@@ -13,7 +13,9 @@ import {
   agentMarkText,
   isSynapAccountSeat,
   resolveAgentMark,
+  resolveAgentRunsOn,
   type AgentDirection,
+  type AgentRunsOn,
   type AgentMark,
   type AgentMarkRowLike,
   type AgentReachRowLike,
@@ -26,9 +28,20 @@ import {
   resolveAgentWakeStateLabel,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
+import type { UnitTone } from "@synap-core/types/units";
+import {
+  yourAiView,
+  type SynapAiStatusLike,
+} from "../../intelligence/_lib/intelligence-model";
 import { computerHref, navHref } from "../../../../lib/console-nav";
-import type { StatusKind } from "../../components/status-pill";
-import { AGENT_MARK_STATUS } from "../../components/status-tone";
+import {
+  setupCommandFor,
+  type SetupCommand,
+} from "../../devices/_lib/computer-model";
+import {
+  wakeFixDoor,
+  type WakeFixDoorKind,
+} from "../../../_lib/object/agent-runs";
 
 /** The slice of an `agentUsers.list` row this page reads. */
 export interface AgentRosterRowLike
@@ -53,6 +66,8 @@ export interface AgentRosterRowLike
   agentRole?: string | null;
   /** When its owner or a pod admin paused it (`agentUsers.setPaused`); null = not paused. */
   pausedAt?: string | Date | null;
+  /** Its stored metadata; its limits (`capabilities`) decide its role. */
+  agentMetadata?: unknown;
 }
 
 /** The slice of a `diagnose.agents` standing this page reads. */
@@ -68,7 +83,6 @@ export interface AgentRowView<
 > {
   row: R;
   mark: AgentMark;
-  status: { kind: StatusKind; label: string };
   /** One plain sentence: where the agent stands, in words. */
   sentence: string;
   direction: AgentDirection;
@@ -79,18 +93,6 @@ export interface AgentRowView<
   /** Lifetime approve / refuse standing, when the viewer may see it. */
   standing: AgentStandingLike | null;
 }
-
-/** Short pill words per mark — the sentence carries the detail. */
-const PILL_LABEL: Record<AgentMark["kind"], string> = {
-  builtIn: "Built-in",
-  seen: "Active",
-  stale: "Quiet",
-  approve: "Needs approval",
-  waiting: "Not called yet",
-  disconnected: "Disconnected",
-  noKey: "No key",
-  unmeasured: "Unknown",
-};
 
 /**
  * It reaches the pod through the person's Synap account (mcp.synap.live): its
@@ -207,24 +209,12 @@ export function buildAgentRoster<R extends AgentRosterRowLike>(
     const mark = resolveAgentMark(row, now);
     const needsReview = agentNeedsReview(row);
     const paused = isAgentPaused(row);
-    // A waiting key still outranks a pause: it is the row's one action.
-    const status =
-      needsReview && mark.kind !== "approve"
-        ? { kind: "stale" as const, label: PILL_LABEL.approve }
-        : paused
-          ? { kind: "stale" as const, label: resolveStatusLabel("paused") }
-          : {
-              kind:
-                mark.kind === "stale" ? "stale" : AGENT_MARK_STATUS[mark.tone],
-              label: PILL_LABEL[mark.kind],
-            };
     const base = viaSynapAccount(row)
       ? `${agentStatusSentence(row, mark, relative)} Through your Synap account.`
       : agentStatusSentence(row, mark, relative);
     return {
       row,
       mark,
-      status,
       sentence: paused ? `Paused: it takes no work. ${base}` : base,
       direction: agentDirectionOf(row),
       needsReview,
@@ -259,7 +249,7 @@ export function keyCountsLine(row: AgentRosterRowLike): string {
 
 const ORIGIN_LINE: Record<string, string> = {
   cli: "Connected from a terminal (synap init)",
-  ui: "Made or added in the app",
+  ui: "Made or added by a person",
   device: "Came with an approved computer",
   system: "Made by the pod for itself",
   "intelligence-service": "An Intelligence persona the pod runs",
@@ -313,23 +303,31 @@ export type AgentWakeSource =
 export type AgentWakeView =
   /** Still reading, or the roster does not list it (the pod's own agents). */
   | { kind: "unknown" }
-  /** The roster read failed: said, never drawn as "can't wake". */
+  /** The roster read failed: said, never drawn as "can't start". */
   | { kind: "unavailable" }
   | {
       kind: "known";
       /** The template's name, or `null` when its type names none. */
       template: string | null;
-      /** "Awake" · "Can wake" · "Can't wake". */
+      /** "Ready" · "Can start" · "Can’t start" (the vocabulary's words). */
       state: string;
       cantWake: boolean;
       /** Why not, in a few words; only when it can't wake. */
       why: string | null;
+      /** Why not, as the pod's token (`wake.why`): which act fixes it. */
+      reason: string | null;
       /** What to do about it, one sentence; only when it can't wake. */
       fix: string | null;
-      /** The command the fix names, with this agent's name in it. */
-      command: string | null;
-      /** The page the fix names (its computer), when there is one. */
+      /**
+       * The command its computer runs so it can start agents (`no_waker`),
+       * for that computer's OS (`setupCommandFor`); null when the OS is not
+       * known here (the computer's own card then hands it over).
+       */
+      setup: SetupCommand | null;
+      /** The page the fix names (`wakeFixDoor`), when there is one. */
       fixHref: string | null;
+      /** Which page that is, for its words. */
+      fixKind: WakeFixDoorKind | null;
     };
 
 /** Index the roster's agents by id: the join this page makes with `list`. */
@@ -346,19 +344,17 @@ export function agentWakeSource(read: {
   };
 }
 
-/** The reasons whose fix is to run the Synap worker for it on a computer. */
-const WORKER_FIX = new Set(["no_computer", "no_waker"]);
-/** The reasons whose fix is on its computer's page. */
-const COMPUTER_FIX = new Set(["computer_offline", "wakes_off"]);
-
 /**
  * One agent's wake, in words, with the door its fix names. The state and
  * reason come from the pod (`deriveAgentWake`, served by `agentUsers.roster`);
  * the words from the vocabulary door. Nothing is derived here.
+ * `hostPlatform` is its computer's OS when the viewer can read it: the setup
+ * command is OS-aware, never the macOS/Linux one handed to any computer.
  */
 export function agentWakeView(
   row: AgentRosterRowLike,
-  source: AgentWakeSource
+  source: AgentWakeSource,
+  hostPlatform?: string | null
 ): AgentWakeView {
   if (source.status === "failed") return { kind: "unavailable" };
   if (source.status === "loading") return { kind: "unknown" };
@@ -366,23 +362,30 @@ export function agentWakeView(
   if (!read) return { kind: "unknown" };
   const cantWake = read.wake.state === "cant_wake";
   const why = cantWake ? read.wake.why : null;
+  // THE map (`wakeFixDoor`); on its own page an agent needs no door to itself.
+  const door = wakeFixDoor(why, {
+    agentHref: null,
+    computerHref,
+    computerId: row.hostComputer?.id ?? null,
+    marketplaceHref: navHref("marketplace"),
+  });
   return {
     kind: "known",
     template: read.template?.label ?? null,
     state: resolveAgentWakeStateLabel(read.wake.state),
     cantWake,
     why: why ? resolveAgentWakeRefusalLabel(why) : null,
+    reason: why,
     fix: why ? resolveAgentWakeRefusalFix(why) : null,
-    command:
-      why && WORKER_FIX.has(why) && row.name
-        ? `synap worker --agent ${row.name}`
-        : null,
-    fixHref: why && COMPUTER_FIX.has(why) ? hostComputerHref(row) : null,
+    setup:
+      why === "no_waker" && hostPlatform ? setupCommandFor(hostPlatform) : null,
+    fixHref: door?.href ?? null,
+    fixKind: door?.kind ?? null,
   };
 }
 
 /**
- * "Claude Code · Can't wake: No computer" — `null` when nothing is known. An
+ * "Claude Code · Can’t start: No computer" — `null` when nothing is known. An
  * agent with no template names none (the pod's own agents need none); when
  * that is why it can't wake, the reason says so.
  */
@@ -390,4 +393,212 @@ export function agentWakeLine(view: AgentWakeView): string | null {
   if (view.kind !== "known") return null;
   const state = view.why ? `${view.state}: ${view.why}` : view.state;
   return view.template ? `${view.template} · ${state}` : state;
+}
+
+// ─── The list, grouped by how each agent runs (variant A, 10–11 Dec 2026) ──
+
+/**
+ * How one agent runs (`resolveAgentRunsOn`, the ONE rule): its direction, the
+ * computer it sits on, and how the roster's wake read says the pod would
+ * start it. While that read is loading or failed, an agent on no computer
+ * reads as connecting by itself, which is what the pod can prove.
+ */
+export function agentRunsOnOf(
+  row: AgentRosterRowLike,
+  wakes: AgentWakeSource
+): AgentRunsOn {
+  const read = wakes.status === "read" ? wakes.byAgent.get(row.id) : undefined;
+  return resolveAgentRunsOn({
+    direction: agentDirectionOf(row),
+    onComputer: !!row.hostComputer,
+    wakeHow: read?.wake.how ?? null,
+  });
+}
+
+/** The three groups, in the order the list draws them. */
+export type AgentGroups<R extends AgentRosterRowLike = AgentRosterRowLike> =
+  Record<AgentRunsOn, AgentRowView<R>[]>;
+
+/** Split rows into the three groups, each keeping the roster's order. */
+export function groupAgentsByRunsOn<R extends AgentRosterRowLike>(
+  views: readonly AgentRowView<R>[],
+  wakes: AgentWakeSource
+): AgentGroups<R> {
+  const out: AgentGroups<R> = { managed: [], computer: [], self: [] };
+  for (const v of views) out[agentRunsOnOf(v.row, wakes)].push(v);
+  return out;
+}
+
+/**
+ * Who an agent works for: the person who brought it (or whose Synap AI it
+ * is), or the pod itself for the pod's own agents. `null` when the pod did
+ * not record a person for an agent people brought (never guessed).
+ */
+export type AgentOwner = { kind: "pod" } | { kind: "person"; id: string };
+
+export function agentOwnerOf(row: AgentRosterRowLike): AgentOwner | null {
+  if (row.isPersonalAgent && row.createdByUserId)
+    return { kind: "person", id: row.createdByUserId };
+  if (agentDirectionOf(row) === "house") return { kind: "pod" };
+  return row.createdByUserId
+    ? { kind: "person", id: row.createdByUserId }
+    : null;
+}
+
+/** The "Works for" filter's value for one row: a person's id, or `pod`. */
+export function agentOwnerKey(row: AgentRosterRowLike): string | null {
+  const o = agentOwnerOf(row);
+  return o === null ? null : o.kind === "pod" ? "pod" : o.id;
+}
+
+/**
+ * The state a row draws (founder polish rule 1: mark the exception, not the
+ * default). A healthy agent is a quiet dot and when it was last seen; words
+ * appear only where the reader is needed: Needs your OK, Paused, Not
+ * connected. `exception` keys the Status filter.
+ */
+export type AgentException = "needs_your_ok" | "paused" | "not_connected";
+
+export interface AgentListMark {
+  tone: UnitTone;
+  /** The word, only for an exception. */
+  word: string | null;
+  /** When it was last seen (an ISO instant), for a dot with no word. */
+  seenAt: string | null;
+  /** The dot's accessible name when no word is drawn ("Works", "Idle"). */
+  label: string;
+  exception: AgentException | null;
+}
+
+/** The Status filter's values, in the order its menu lists them. */
+export const AGENT_EXCEPTIONS: readonly AgentException[] = [
+  "needs_your_ok",
+  "paused",
+  "not_connected",
+];
+
+export function agentListMark(view: AgentRowView): AgentListMark {
+  const exception: AgentException | null = view.needsReview
+    ? "needs_your_ok"
+    : isAgentPaused(view.row)
+      ? "paused"
+      : // The pod's own agents need no key: never "Not connected". A
+        // person's Synap AI does: with no live key it is not connected.
+        (view.direction === "external" || !!view.row.isPersonalAgent) &&
+          (view.mark.kind === "disconnected" || view.mark.kind === "noKey")
+        ? "not_connected"
+        : null;
+  if (exception) {
+    const word = resolveStatusLabel(exception);
+    return {
+      tone: exception === "not_connected" ? "textMuted" : "warning",
+      word,
+      seenAt: null,
+      label: word,
+      exception,
+    };
+  }
+  const works = resolveStatusLabel("works");
+  const idle = resolveStatusLabel("idle");
+  switch (view.mark.kind) {
+    case "seen":
+      return {
+        tone: "success",
+        word: null,
+        seenAt: view.mark.seenAt,
+        label: works,
+        exception,
+      };
+    case "stale":
+      return {
+        tone: "textMuted",
+        word: null,
+        seenAt: view.mark.seenAt,
+        label: idle,
+        exception,
+      };
+    case "builtIn":
+      return {
+        tone: "success",
+        word: null,
+        seenAt: null,
+        label: works,
+        exception,
+      };
+    default:
+      return {
+        tone: "textMuted",
+        word: null,
+        seenAt: null,
+        label: idle,
+        exception,
+      };
+  }
+}
+
+/** The person's own Synap AI as the list's mark: Paused, Not connected, or a dot. */
+export function yourAiMark(s: SynapAiStatusLike): AgentListMark {
+  if (s.paused) {
+    const word = resolveStatusLabel("paused");
+    return {
+      tone: "warning",
+      word,
+      seenAt: null,
+      label: word,
+      exception: "paused",
+    };
+  }
+  if (!s.connected) {
+    const word = resolveStatusLabel("not_connected");
+    return {
+      tone: "textMuted",
+      word,
+      seenAt: null,
+      label: word,
+      exception: "not_connected",
+    };
+  }
+  return {
+    tone: "success",
+    word: null,
+    seenAt: null,
+    label: yourAiView(s).status.label,
+    exception: null,
+  };
+}
+
+// ─── Add agent: first how it runs, then the one next step ──────────────
+
+/** The ways a person can add an agent (Managed by Synap: the pod makes those). */
+export type AddAgentWay = Exclude<AgentRunsOn, "managed">;
+
+export type AddAgentStep =
+  /** Go where it is added: one computer's page, or Devices (`computerId` null). */
+  | { kind: "page"; computerId: string | null }
+  /** No computer yet: the one command that connects one first. */
+  | { kind: "setup" }
+  /** An AI app: the one command that connects it. */
+  | { kind: "connect" };
+
+/**
+ * The step after "how it runs". On a computer: the person's only computer's
+ * page (its Add agent), Devices when they have several or the read failed
+ * (their computers are listed there, never a guessed "none"), the setup
+ * command when they have none.
+ */
+export function addAgentNextStep(
+  way: AddAgentWay,
+  computers: {
+    data?: readonly { id: string }[] | null;
+    isError: boolean;
+  }
+): AddAgentStep {
+  if (way === "self") return { kind: "connect" };
+  if (computers.isError || !computers.data)
+    return { kind: "page", computerId: null };
+  if (computers.data.length === 0) return { kind: "setup" };
+  return {
+    kind: "page",
+    computerId: computers.data.length === 1 ? computers.data[0]!.id : null,
+  };
 }

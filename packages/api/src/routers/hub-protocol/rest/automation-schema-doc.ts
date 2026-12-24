@@ -387,6 +387,8 @@ export const AUTOMATION_SCHEMA = {
       fields: {
         expression:
           "string — standard cron expression. E.g. '0 9 * * MON' (Mon 9am), '*/30 * * * *' (every 30min), '0 8 * * *' (daily 8am)",
+        timezone:
+          "string — the IANA time zone the expression is read in, e.g. 'Europe/Paris'. Optional: absent = the owner's time zone on create (UTC when they have set none), the current zone on update. An unknown zone is refused.",
       },
     },
     webhook: {
@@ -396,6 +398,10 @@ export const AUTOMATION_SCHEMA = {
           "string — ID of the webhook subscription to listen on",
         webhookSource:
           "{ name: string } — the space's inbound webhook source BY NAME (what a package declares). Bound to the source of that name a person created (webhookSubscriptionId is set); never created by the automation. When the space has none yet, the automation binds when a person creates it. Its secret is revealed to a person in pod-admin, never to the caller.",
+        webhookEvents:
+          "string[] — the sender's event types it acts on, read from the X-Synap-Event or X-GitHub-Event header (a sender that sends neither never matches), e.g. ['order', 'invoice']. Any other delivery starts no run. Absent: every delivery starts a run (pod health warns).",
+        webhookActions:
+          "{ [event]: string[] } — per listed event, the body `action`s it acts on, e.g. { order: ['created', 'paid'] }. An event not here: any action.",
       },
     },
     manual: {

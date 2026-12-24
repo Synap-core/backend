@@ -13,6 +13,8 @@
  *   - scalars (`engine`, `model`, `provider`, `promptVersion`,
  *     `guidelineStatus`, `idempotencyNamespace`): the LATEST writer that
  *     supplied the field wins; a patch that omits a field keeps the stored one.
+ *   - `progress`, `result` (a background run's state and outcome): the
+ *     latest writer wins, as a whole.
  *   A user's own work session that receives several captures therefore holds
  *   the facts of the most recent call only. A minted intake session holds
  *   exactly one run, which is what a rerun (lane B3) replays.
@@ -71,7 +73,64 @@ export interface SessionRunManifest {
    * dedup). Latest writer wins, as a whole.
    */
   timings?: RunTimings;
+  /**
+   * Where a background run stands (the corpus job): its state, the files it
+   * has structured of the total, and the chunk it is on. Latest writer wins,
+   * as a whole. Absent on a run no background job drives.
+   */
+  progress?: RunProgress;
+  /**
+   * What a finished background run produced (the corpus job's projected
+   * output: proposalId, filesProcessed/filesFailed, qualityScore, findings,
+   * and `reimport` when the run re-read a source root). Latest writer wins,
+   * as a whole. Absent until the run finished.
+   */
+  result?: RunResult;
+  /**
+   * Where this run's work went: another run now holds its import (a re-run
+   * superseded it, or deduplicated onto it). Its next move points there
+   * (finding 9ac8772b). Latest writer wins. Absent otherwise.
+   */
+  replacedBy?: RunReplacedBy;
   updatedAt: string;
+}
+
+/** Why a run's work is in another run. */
+export type RunReplacedReason = "superseded" | "deduplicated";
+
+export interface RunReplacedBy {
+  /** The run that now holds the import (its proposal waits there). */
+  sessionId: string;
+  reason: RunReplacedReason;
+}
+
+export const RUN_PROGRESS_STATES = ["running", "finished", "failed"] as const;
+export type RunProgressState = (typeof RUN_PROGRESS_STATES)[number];
+
+export interface RunProgress {
+  state: RunProgressState;
+  /** The background job driving the run (pg-boss id), when one does. */
+  jobId: string | null;
+  filesTotal: number;
+  /** `null` = not measured yet (the deterministic path reports only at the end). */
+  filesProcessed: number | null;
+  filesFailed: number | null;
+  /** The chunk just finished, of `chunks` (the deep path only). */
+  chunk?: number;
+  chunks?: number;
+  /**
+   * Why a `failed` run stopped, in words its person can act on (a refusal:
+   * items that need a home, a workspace outside the key's grant). Absent when
+   * the cause is only in the pod's log.
+   */
+  reason?: string;
+  updatedAt: string;
+}
+
+/** A finished run's projection; extra keys ride through as stored. */
+export interface RunResult {
+  proposalId: string | null;
+  [key: string]: unknown;
 }
 
 export interface RunTimings {
@@ -284,7 +343,50 @@ export function readSessionRunManifest(
     ...(readRunTimings(r.timings)
       ? { timings: readRunTimings(r.timings) }
       : {}),
+    ...(readRunProgress(r.progress)
+      ? { progress: readRunProgress(r.progress) }
+      : {}),
+    ...(readRunResult(r.result) ? { result: readRunResult(r.result) } : {}),
+    ...(readReplacedBy(r.replacedBy)
+      ? { replacedBy: readReplacedBy(r.replacedBy) }
+      : {}),
     updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : "",
+  };
+}
+
+const countOrNull = (v: unknown): number | null =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+
+/** A stored progress, validated; anything malformed is no progress. */
+export function readRunProgress(raw: unknown): RunProgress | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  if (!(RUN_PROGRESS_STATES as readonly unknown[]).includes(p.state)) {
+    return undefined;
+  }
+  const chunk = countOrNull(p.chunk);
+  const chunks = countOrNull(p.chunks);
+  return {
+    state: p.state as RunProgressState,
+    jobId: typeof p.jobId === "string" ? p.jobId : null,
+    filesTotal: countOrNull(p.filesTotal) ?? 0,
+    filesProcessed: countOrNull(p.filesProcessed),
+    filesFailed: countOrNull(p.filesFailed),
+    ...(chunk !== null && chunks !== null ? { chunk, chunks } : {}),
+    ...(typeof p.reason === "string" && p.reason
+      ? { reason: p.reason.slice(0, 1000) }
+      : {}),
+    updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : "",
+  };
+}
+
+/** A stored result, validated: an object with its `proposalId` (or null). */
+export function readRunResult(raw: unknown): RunResult | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  return {
+    ...r,
+    proposalId: typeof r.proposalId === "string" ? r.proposalId : null,
   };
 }
 
@@ -317,6 +419,15 @@ function readSourceExtractions(raw: unknown[]): RunSourceExtraction[] {
       },
     ];
   });
+}
+
+function readReplacedBy(raw: unknown): RunReplacedBy | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.sessionId !== "string" || r.sessionId === "") return undefined;
+  if (r.reason !== "superseded" && r.reason !== "deduplicated")
+    return undefined;
+  return { sessionId: r.sessionId, reason: r.reason };
 }
 
 function readRerunLineage(raw: unknown): RunRerunLineage | undefined {
@@ -355,6 +466,9 @@ export function mergeRunManifest(
   const provider = pick("provider");
   const idempotencyNamespace = pick("idempotencyNamespace");
   const timings = pick("timings");
+  const progress = pick("progress");
+  const result = pick("result");
+  const replacedBy = pick("replacedBy");
   // Lineage is set once, at mint; a later structure call's patch never drops it.
   const rerun = pick("rerun");
   return {
@@ -380,6 +494,9 @@ export function mergeRunManifest(
     ...(idempotencyNamespace ? { idempotencyNamespace } : {}),
     ...(rerun ? { rerun } : {}),
     ...(timings ? { timings } : {}),
+    ...(progress ? { progress } : {}),
+    ...(result ? { result } : {}),
+    ...(replacedBy ? { replacedBy } : {}),
     ...(prior?.extractions?.length || patch.extractions?.length
       ? {
           extractions: [

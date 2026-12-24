@@ -73,8 +73,10 @@ import {
   focusSessions,
   proposals,
   playbooks,
+  spaceAccess,
   entities,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { registerFocusSessionExecutors } from "../focus-session.js";
 import { proposalExecRegistry } from "../../execution-registry.js";
@@ -162,10 +164,12 @@ let SUBJECT: string;
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     focusSessions,
     proposals,
     playbooks,
     entities,
+    spaceAccess,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

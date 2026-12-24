@@ -24,6 +24,7 @@ import {
   nounInSentence,
   resolveActionLabel,
   resolveObjectNoun,
+  resolveStatusLabel,
 } from "../vocabulary/index.js";
 import { declinedAnswerText } from "./declined.js";
 import { askT } from "./copy.js";
@@ -71,6 +72,10 @@ import {
   askEndsWithSession,
 } from "./ends-with-session.js";
 export { ASK_MODES_ENDING_WITH_SESSION, askEndsWithSession };
+import { untilFactLabel } from "../lifecycle/hold.js";
+import { formatAbsoluteDate } from "../value-format/dates.js";
+import { parseWaitUntil } from "../waits/until.js";
+import type { AskResolvesWhen } from "./slot-fields.js";
 
 // ─── Copy ───────────────────────────────────────────────────────────────────
 
@@ -106,6 +111,10 @@ function buildAskCopy(locale: Locale) {
     no: t("ask.no"),
     didThis: t("ask.didThis"),
     notMine: t("ask.notMine"),
+    /** An act's "how the pod could do it without you", one line at rest. */
+    nextTime: (line: string): string => t("ask.nextTime", { line }),
+    /** The door to the proposal that would automate it. */
+    automateNextTime: t("ask.automateNextTime"),
     /**
      * "Not mine" said in the room as the person (`unblockOutput`), so the agent
      * that asked reads that the slot came back to it, and why.
@@ -296,6 +305,13 @@ function buildAskCopy(locale: Locale) {
     /** The mark on the answer the agent recommends. */
     recommended: t("ask.recommended"),
     /**
+     * A choose drawn as one recommendation (`chooseRecommendation`): the
+     * disclosure holding the other options, with their count.
+     */
+    otherOptions: (n: number): string => t("ask.otherOptions", { n }),
+    /** The same choose's way out: Refuse, said as a deferral. */
+    notNow: t("ask.notNow"),
+    /**
      * What raised an ask no agent asked ({@link AskCause}), as the door's words.
      * `at` is already formatted ("29 Sep"); absent, the date is left out.
      */
@@ -391,6 +407,357 @@ const ASK_CAUSE_UNBLOCKS: Record<AskCauseKind, string> = {
  * back (`warnings`), so the agent can name the real next step next time.
  */
 export const ASK_UNBLOCKS_DEFAULT = "The agent goes on with this work";
+
+/**
+ * Every TEMPLATE line the pod writes when an asker said nothing: the hand-over
+ * default and each system cause's "what moves" line. A `why` or an `unblocks`
+ * equal to one of these says nothing of this question, so the question door
+ * (`fileAsk`, plan b4e8769a §11.4) refuses it (`template_why`,
+ * `unblocks_required`; `askEnvelopeProblems`, `./envelope.ts`). The defaults
+ * themselves stay until the door enforces (A10): this list is what it
+ * compares against. Derived from the two tables above, never re-typed.
+ */
+export const ASK_TEMPLATE_TEXTS: readonly string[] = Object.freeze([
+  ASK_UNBLOCKS_DEFAULT,
+  ...Object.values(ASK_CAUSE_UNBLOCKS),
+]);
+
+/** A line folded for comparison: trimmed, one space, no final stop, any case. */
+function foldTemplateLine(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.!]+$/, "")
+    .toLowerCase();
+}
+
+const TEMPLATE_LINES = new Set(ASK_TEMPLATE_TEXTS.map(foldTemplateLine));
+
+/** Is this line one of the pod's own template lines ({@link ASK_TEMPLATE_TEXTS})? */
+export function isAskTemplateText(text: string | null | undefined): boolean {
+  return typeof text === "string" && TEMPLATE_LINES.has(foldTemplateLine(text));
+}
+
+/**
+ * What closes a question without the person, in their words ("Closes by itself
+ * when backend#1694 merges"), for the card and the agent's receipt. `null`
+ * when the `resolvesWhen` does not parse: never a guessed line.
+ *
+ * A subject (`entity:<id>`, a goal, a session) or an awaited question has no
+ * name in the grammar (a slot is stored by its key): pass `name` when the
+ * caller resolved one through the reader's access floor; without it the line
+ * names its kind ("the goal it waits on", "the other question").
+ */
+export function describeResolvesWhen(
+  rw: AskResolvesWhen | null | undefined,
+  opts: { locale?: Locale; name?: string | null; now?: number } = {}
+): string | null {
+  const target = parseWaitUntil(rw);
+  // The reconciler's own condition is never a question's: no line for it.
+  if (!target || target.kind === "moot") return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const t = askT(locale);
+  if (target.kind === "date") {
+    return t("ask.resolvesWhen.date", {
+      date: formatAbsoluteDate(target.at, opts.now ?? Date.now(), { locale }),
+    });
+  }
+  const name = opts.name?.trim() ?? "";
+  const named = name ? "yes" : "no";
+  if (target.kind === "template") {
+    return t("ask.resolvesWhen.spaceCurrent", { named, name });
+  }
+  if (target.kind === "wait") {
+    // The stored slot is a KEY or a label: never shown, only a resolved name.
+    return target.ref.kind === "answer"
+      ? t("ask.resolvesWhen.answered", { named, name })
+      : t("ask.resolvesWhen.proposalDecided");
+  }
+  if (target.kind === "fact") {
+    const ref = target.ref;
+    const label = untilFactLabel(ref);
+    if (ref.kind === "main")
+      return t("ask.resolvesWhen.mainGreen", { repo: label });
+    if (ref.kind === "job")
+      return t("ask.resolvesWhen.jobEnds", {
+        job: label,
+        verdict: target.to ?? "any",
+      });
+    if (ref.kind === "ai") return t("ask.resolvesWhen.aiBack");
+    if (target.to === "closed")
+      return t("ask.resolvesWhen.changeClosed", { pr: label });
+    if (target.to === "checks_failed")
+      return t("ask.resolvesWhen.changeChecksFailed", { pr: label });
+    if (target.to === "checks_green")
+      return t("ask.resolvesWhen.changeChecksGreen", { pr: label });
+    if (target.to === "settles")
+      return t("ask.resolvesWhen.changeSettles", { pr: label });
+    return t("ask.resolvesWhen.changeMerged", { pr: label });
+  }
+  const noun = nounInSentence(
+    resolveObjectNoun(
+      SUBJECT_NOUN_KIND[target.subjectType] ?? target.subjectType,
+      locale
+    )
+  );
+  return target.to
+    ? t("ask.resolvesWhen.movesTo", {
+        named,
+        name,
+        noun,
+        status: resolveStatusLabel(target.to, locale),
+      })
+    : t("ask.resolvesWhen.moves", { named, name, noun });
+}
+
+/** The vocabulary kind that names each subject a `resolvesWhen` may move on. */
+const SUBJECT_NOUN_KIND: Partial<Record<string, string>> = {
+  focus_session: "session",
+  playbook_run: "run",
+};
+
+/** The receipt fields {@link describeAskClosed} reads (`AskResolvedBy`). */
+export interface AskClosedReceipt {
+  /** The `resolvesWhen` ref that fired, in its stored spelling. */
+  ref: string;
+  /** Where the awaited thing landed (`approved`, `merged`, `answered`…). */
+  to?: string | null;
+  /** ISO — when what it waited on happened (the time the line shows). */
+  at: string;
+}
+
+/**
+ * The clock time a question closed, in the owner's zone ("14:02"), with its
+ * day in front when it is not `now`'s day there ("12 Dec 14:02").
+ */
+function closedAtWords(
+  at: string,
+  opts: { locale: Locale; timeZone?: string | null; now: number }
+): string {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return at;
+  const zone = opts.timeZone || "UTC";
+  let parts: (d: Date) => Record<string, string>;
+  try {
+    const fmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    parts = (d) =>
+      Object.fromEntries(fmt.formatToParts(d).map((p) => [p.type, p.value]));
+  } catch {
+    // An unknown zone name reads as UTC, never as a thrown line.
+    return closedAtWords(at, { ...opts, timeZone: "UTC" });
+  }
+  const p = parts(date);
+  const time = `${p.hour}:${p.minute}`;
+  const today = parts(new Date(opts.now));
+  if (p.year === today.year && p.month === today.month && p.day === today.day) {
+    return time;
+  }
+  // The day, read in the zone: the calendar date the person saw it close on.
+  const day = formatAbsoluteDate(
+    new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), 12)),
+    opts.now,
+    { locale: opts.locale }
+  );
+  return `${day} ${time}`;
+}
+
+/**
+ * WHAT CLOSED A QUESTION ON ITS OWN, in plain words with the time
+ * ("the request “Publish the March post” was approved at 14:02"): the
+ * `{why}` of the card's line (`ask.closed.line`) and of its room's line
+ * (`ask.closed.room`). Never an id: a thing the grammar names by id is named
+ * by `name` (resolved by the caller through the reader's floor), else by its
+ * kind. `null` when the ref does not parse.
+ */
+export function describeAskClosed(
+  receipt: AskClosedReceipt,
+  opts: {
+    locale?: Locale;
+    name?: string | null;
+    timeZone?: string | null;
+    now?: number;
+  } = {}
+): string | null {
+  const target = parseWaitUntil({ moves: receipt.ref });
+  if (!target || target.kind === "moot") return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const t = askT(locale);
+  const time = closedAtWords(receipt.at, {
+    locale,
+    timeZone: opts.timeZone,
+    now: opts.now ?? Date.now(),
+  });
+  const to = receipt.to?.trim() || "other";
+  const name = opts.name?.trim() ?? "";
+  const named = name ? "yes" : "no";
+  switch (target.kind) {
+    case "date":
+      return t("ask.closedBy.date", { time });
+    case "template":
+      return t("ask.closedBy.spaceCurrent", { named, name, time });
+    case "wait":
+      return target.ref.kind === "answer"
+        ? t("ask.closedBy.answered", { named, name, to, time })
+        : t("ask.closedBy.request", { named, name, to, time });
+    case "fact": {
+      const ref = target.ref;
+      if (ref.kind === "ai") return t("ask.closedBy.aiBack", { time });
+      const label = untilFactLabel(ref);
+      if (ref.kind === "main")
+        return t("ask.closedBy.mainGreen", { repo: label, time });
+      if (ref.kind === "job")
+        return t("ask.closedBy.job", { job: label, to, time });
+      return t("ask.closedBy.pr", { pr: label, to, time });
+    }
+    case "subject": {
+      const noun = nounInSentence(
+        resolveObjectNoun(
+          SUBJECT_NOUN_KIND[target.subjectType] ?? target.subjectType,
+          locale
+        )
+      );
+      return t("ask.closedBy.moved", {
+        named,
+        name,
+        noun,
+        status: resolveStatusLabel(receipt.to?.trim() || "done", locale),
+        time,
+      });
+    }
+  }
+}
+
+/** The card's line of a question that closed on its own ("Closed on its own: …"). */
+export function askClosedLine(
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.closed.line",
+    { why }
+  );
+}
+
+/**
+ * "Ends 29 Dec if nobody decides": a waiting request's end, said where it is
+ * shown (a Review row, the change line on its object), from the pod's ONE end
+ * time (its fate's `endsAt`, `fateEndsAt`). Null when it does not end
+ * unanswered or the time is unreadable: nothing is said rather than a guess.
+ */
+export function requestEndsLine(
+  endsAt: string | null | undefined,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string | null {
+  if (!endsAt) return null;
+  const when = new Date(endsAt);
+  if (!Number.isFinite(when.getTime())) return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const date = when.toLocaleDateString(locale, {
+    day: "numeric",
+    month: "short",
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+  });
+  return askT(locale)("ask.ends.line", { date });
+}
+
+/** Its room's line: which question closed, and what closed it. */
+export function askClosedRoomLine(
+  question: string,
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.closed.room",
+    { question, why }
+  );
+}
+
+/**
+ * The door's reply for a question NOT asked because its `resolvesWhen` had
+ * already happened when it was filed (the birth policy, plan b4e8769a A7):
+ * "Not asked: the request “X” was approved at 14:02, before the question was
+ * filed." Null when the receipt's ref does not parse.
+ */
+export function askNotAskedLine(
+  receipt: AskClosedReceipt,
+  opts: Parameters<typeof describeAskClosed>[1] = {}
+): string | null {
+  const why = describeAskClosed(receipt, opts);
+  if (!why) return null;
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.notAsked",
+    { why }
+  );
+}
+
+/**
+ * The room's line of a question NOT asked again (A4 check 1a): the person
+ * answered the same question on the same subject recently. Says when and
+ * what, so they can answer anew if it changed.
+ */
+export function askNotAskedAgainRoomLine(
+  question: string,
+  answer: string,
+  answeredAt: string,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string {
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const when = new Date(answeredAt);
+  const date = Number.isFinite(when.getTime())
+    ? when.toLocaleDateString(locale, {
+        day: "numeric",
+        month: "short",
+        ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+      })
+    : answeredAt;
+  return askT(locale)("ask.notAskedAgain.room", { question, date, answer });
+}
+
+/**
+ * The room's line of a form NOT asked because every field is already on
+ * file (A4 check 2): the values, each marked when an agent wrote it, so the
+ * person can correct one.
+ */
+export function askNotAskedOnFileRoomLine(
+  question: string,
+  fields: ReadonlyArray<{ label: string; value: string; byAgent: boolean }>,
+  opts: { locale?: Locale } = {}
+): string {
+  const t = askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale());
+  const values = fields
+    .map((f) =>
+      t(f.byAgent ? "ask.onFile.byAgent" : "ask.onFile.value", {
+        label: f.label,
+        value: f.value,
+      })
+    )
+    .join("; ");
+  return t("ask.notAskedOnFile.room", { question, values });
+}
+
+/** The room's line of a question that lapsed back to the agent. */
+export function askLapsedRoomLine(
+  question: string,
+  days: number,
+  opts: { locale?: Locale } = {}
+): string {
+  return askT(isLocale(opts.locale) ? opts.locale : ambientCatalogLocale())(
+    "ask.lapsed.room",
+    { question, days }
+  );
+}
 
 /**
  * WHAT MOVES when the person answers (decision E): the slot's own declared
@@ -571,6 +938,35 @@ export function askOptionChips(ask: Ask | null | undefined): AskOptionChip[] {
   return ask.options.map(optionChip);
 }
 
+/** A choose drawn as one recommendation: the lead, and the rest folded. */
+export interface ChooseRecommendation {
+  /** The one recommended option: the primary action. */
+  lead: AskOptionChip;
+  /** Every other option, in the asker's order: behind one disclosure. */
+  others: AskOptionChip[];
+}
+
+/**
+ * The choose's `presentation: "recommendation"` (`ASK_CHOOSE_PRESENTATIONS`),
+ * or `null` when the host draws the plain list. Honoured only when it fits:
+ * EXACTLY one option is recommended (the parse allows none) and that option
+ * opens no follow-up (a one-tap answer cannot ask a second question). An ask
+ * that does not opt in, or that the rule refuses, keeps the list unchanged.
+ */
+export function chooseRecommendation(
+  ask: Ask | null | undefined
+): ChooseRecommendation | null {
+  if (!ask || ask.mode !== "choose") return null;
+  if (ask.presentation !== "recommendation") return null;
+  const recommended = ask.options.filter((o) => o.recommended === true);
+  if (recommended.length !== 1 || recommended[0]!.followUp) return null;
+  const lead = recommended[0]!;
+  return {
+    lead: optionChip(lead),
+    others: ask.options.filter((o) => o !== lead).map(optionChip),
+  };
+}
+
 /**
  * The second level of the decision tree: the chips of the follow-up a picked
  * option opens (same mapping as {@link askOptionChips}); `[]` when it opens
@@ -681,6 +1077,43 @@ export function actView(ask: Ask | null | undefined): ActView | null {
     url,
     host: url ? new URL(url).host || null : null,
     steps: (ask.steps ?? []).map((s) => s.trim()).filter(Boolean),
+  };
+}
+
+/** An act's "next time", as a card draws it. */
+export interface AskNextTimeView {
+  /** "Next time: …", text only. */
+  line: string;
+  /**
+   * The door to the pending proposal that would automate it, or `null` when
+   * the agent filed none. `action` has the door shape of a needs-you action
+   * (`NeedsYouAction`), so a card can carry it as is.
+   */
+  door: {
+    action: { kind: "door"; door: "proposal:review"; label: string };
+    proposalId: string;
+  } | null;
+}
+
+/** What an act says about next time; `null` when it says nothing. */
+export function askNextTimeView(
+  ask: Ask | null | undefined
+): AskNextTimeView | null {
+  const next = ask?.mode === "act" ? ask.nextTime : undefined;
+  const line = next?.line.trim();
+  if (!next || !line) return null;
+  return {
+    line: ASK_COPY.nextTime(line),
+    door: next.proposalId
+      ? {
+          action: {
+            kind: "door",
+            door: "proposal:review",
+            label: ASK_COPY.automateNextTime,
+          },
+          proposalId: next.proposalId,
+        }
+      : null,
   };
 }
 
@@ -979,6 +1412,8 @@ export interface AskCardAnswer {
   tone: "positive" | "neutral";
   /** `check` / `x` for a confirm; a choose option's own icon, else null. */
   icon: string | null;
+  /** A choose option's one fact to weigh before picking it (a warning mark). */
+  caution?: string;
 }
 
 /**
@@ -1125,7 +1560,15 @@ export function askCardView(
 ): AskCardView {
   const ask = (effectiveSlotAsk(slot) as Ask | null) ?? null;
   const label = stripAskVerbPrefix(slot.label) || slot.label.trim();
-  const prompt = ask?.mode === "confirm" ? ask.prompt?.trim() || "" : "";
+  // The heading is the QUESTION the ask carries when it has one (a confirm's
+  // prompt, a form's title), the label otherwise (plan 25a50ba4 L2: the row
+  // says what is asked, never only the slot's key).
+  const prompt =
+    ask?.mode === "confirm"
+      ? ask.prompt?.trim() || ""
+      : ask?.mode === "form"
+        ? ask.form.title?.trim() || ""
+        : "";
   const heading = (prompt && stripAskVerbPrefix(prompt)) || label;
 
   const why = slot.why?.trim() || "";
@@ -1221,6 +1664,7 @@ function askCardAnswers(ask: Ask | null): AskCardAnswer[] {
       recommended: o.recommended === true,
       tone: "neutral" as const,
       icon: o.icon ?? null,
+      ...(o.caution?.trim() ? { caution: o.caution.trim() } : {}),
     }));
   }
   return [];

@@ -48,6 +48,38 @@ const EXEMPT = new Set<string>([
   // ticket is read-only. Proven red without it: room-ticket.test.ts "read
   // when the grant only reads" / "... only in ANOTHER space".
   "hub-protocol/rest/realtime.ts:post /realtime/room-ticket",
+  // A pod app's presence ticket for one channel (0552): the agent branch is
+  // a refusal. Every other key is bounded by its grant in the service the
+  // route calls (`services/realtime/presence-ticket.ts`): the channel is
+  // judged by `canRead` of its `channel:` room with the request's grant and
+  // the key's binding, and the ticket only listens. Proven red without it:
+  // realtime-presence-ticket.pglite.test.ts "a key whose grant does not read
+  // the channel's space: 404, no ticket".
+  "hub-protocol/rest/realtime.ts:post /realtime/presence-ticket",
+  // The session twin (0470): the agent branch is a refusal, and so is every
+  // key (`keyType`, a Hub caller) and a device session: only a person's
+  // Kratos session, which holds no grant, gets a ticket. Proven red without
+  // it: realtime.room-ticket.pglite.test.ts "refuses an agent, a key, a Hub
+  // caller and a device session".
+  "realtime.ts:roomTicket",
+  // The presence twin (0488): the agent branch is a refusal, and so is every
+  // key, a Hub caller and a device session (`browserSessionOf`); a person's
+  // Kratos session holds no grant, and the ticket writes nothing: it opens
+  // its person's own `/presence` room to listen. Proven red without it:
+  // realtime.room-ticket.pglite.test.ts "presenceTicket refuses an agent, a
+  // key, a Hub caller and a device session".
+  "realtime.ts:presenceTicket",
+  // An app's or an outside AI's durable chat turn (decision 4). The agent
+  // branches are refusals (Synap AI's own key, a conversation someone else
+  // spoke in, the turn cap); every key's grant is checked for EVERY caller,
+  // agent or not, by `chatStreamPermitted` (`chat.stream` in the turn's
+  // workspace and in the conversation's own) before anything is written, and
+  // the turn itself runs under the person's Synap AI ceiling (∩ the outside
+  // AI's grant within its limit). Proven red without it:
+  // chat.turns.grant.test.ts "no chat.stream in the turn's workspace: 403,
+  // no gate, no turn" and "a grant without chat.stream in the turn's
+  // workspace: 403, as an app's".
+  "hub-protocol/rest/chat.ts:post /chat/turns",
 ]);
 
 function walk(dir: string): string[] {
@@ -141,9 +173,17 @@ describe("tripwire: agent-only write gates still bound every key by its grant", 
     expect(chunks.length).toBeGreaterThanOrEqual(20);
     expect(
       chunks.some(
-        (c) => c.id === "hub-protocol/rest/cells.ts:post /cells/define"
+        (c) => c.id === "hub-protocol/rest/capabilities.ts:post /configs/detach"
       )
     ).toBe(true);
+    // `POST /cells/define`, the door this file was written for, gated agents
+    // only until slice V3 (backend#1646): every caller now goes through the
+    // gate, so it no longer branches on the agent. It is still scanned, and
+    // bounds every key by its grant.
+    const define = scanned.find(
+      (c) => c.id === "hub-protocol/rest/cells.ts:post /cells/define"
+    );
+    expect(define && checksGrant(define.body)).toBe(true);
   });
 
   it("reads MCP write tools and inline openapi write routes (non-vacuous)", () => {

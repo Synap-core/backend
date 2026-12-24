@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -68,11 +69,13 @@ const fakeDb = {
   }),
 };
 
-vi.mock("@synap/database", () => ({
-  getDb: async () => fakeDb,
-  eq: (a: unknown, b: unknown) => ({ a, b }),
-  getRequestGrant: () => grantMock(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    getDb: async () => fakeDb,
+    eq: (a: unknown, b: unknown) => ({ a, b }),
+    getRequestGrant: () => grantMock(),
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveGovernanceRule: (...args: unknown[]) =>

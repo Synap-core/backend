@@ -30,42 +30,36 @@ body {
 }
 
 /* ----------------------------------------------------------------------
- * Glass icon — visionOS material (verbatim port from Eve).
- *   1. Brand color base via inline `style.background`.
- *   2. 1px white inner ring at 18% — implies glass thickness.
- *   3. Top-edge linear-gradient highlight — system specular stand-in.
- *
- * NO drop shadow. NO ::before glossy reflection. NO bottom-shade gradient.
+ * Glass: the backdrop of a translucent surface, turned on by a theme file
+ * (--pa-glass-blur / --pa-glass-saturate). It sets NO fill and NO shadow: the
+ * surface keeps its own translucent fill and ring, so with no theme the blur is
+ * 0 and the look is unchanged. A surface adopts it by carrying the class.
  * ------------------------------------------------------------------- */
-.glass-icon {
-  position: relative;
-  isolation: isolate;
-  border-radius: 8px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-  transition:
-    transform 200ms ease-out,
-    box-shadow 200ms ease-out;
-  overflow: hidden;
+.pa-glass {
+  -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
+  backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
 }
-.glass-icon::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    transparent 50%
-  );
-  pointer-events: none;
-  z-index: 1;
+/* The top bar and the side nav: a translucent fill a theme file sets
+ * (--pa-chrome-fill) over the page's field, blurred like glass. With no theme
+ * the fill is transparent and the blur 0, so nothing changes. */
+.pa-chrome {
+  background-color: var(--pa-chrome-fill, transparent);
+  -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
+  backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
 }
-.glass-icon > * {
-  position: relative;
-  z-index: 2;
-}
-.glass-icon:hover {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+@media (prefers-reduced-transparency: reduce) {
+  .pa-glass,
+  .pa-chrome {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .pa-chrome {
+    background-color: var(--synap-background);
+  }
 }
 
 /* ----------------------------------------------------------------------
@@ -214,6 +208,24 @@ body {
 .rq-rail-next {
   border-left: 2px dashed var(--synap-muted);
 }
+/* A proposed change drawn ON the object (wave 7, design fe9803a4 §2.5): the
+ * same grammar as the marks above, dashed = not yet, the accent = your call.
+ * Once applied the outline goes (the object is real); set aside, it fades to
+ * a muted dash. The dash itself is the non-colour cue, with the corner mark's
+ * glyph and words. */
+.rq-proposed {
+  border: 2px dashed var(--synap-primary);
+  border-radius: var(--synap-radius-4);
+  padding: var(--synap-space-300);
+}
+.rq-proposed-aside {
+  border: 1px dashed var(--synap-muted);
+}
+@media (max-width: 480px) {
+  .rq-proposed {
+    padding: var(--synap-space-150);
+  }
+}
 /* The story's columns follow ITS width, not the viewport's (UX S14): in a
  * narrow story (a phone, the docked panel) the "when" goes inline above the
  * line and the rail narrows. */
@@ -278,5 +290,39 @@ body {
   /* A split button without its chevron is a whole button again. */
   .rq-verbs [role="group"] > button:first-child {
     border-radius: var(--heroui-radius-medium);
+  }
+}
+
+/* ----------------------------------------------------------------------
+ * The beside panel (`app/_lib/beside/beside-panel.tsx`) arrives once, when
+ * it appears; replacing its object does not play it again. Its TIMING is the
+ * `slide-in-side` enter token (motion.md §2); the 8 px slide and the fade
+ * are this file's own keyframes. Under reduced motion the movement is
+ * dropped and the fade stays.
+ * ------------------------------------------------------------------- */
+.beside-panel {
+  animation: beside-slide-in var(--synap-transition-slide-in-side-enter) both;
+}
+@keyframes beside-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes beside-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .beside-panel {
+    animation-name: beside-fade-in;
   }
 }

@@ -15,7 +15,7 @@ Known system-profile auto-syncs:
 | contact | `companyId` | company        | `works_at`           |
 | deal    | `contactId` | contact        | `deal_for`           |
 
-Custom profiles: an `entity_id` property does NOT create an edge on its own. Auto-sync writes a relation only when the property def is mapped to a relation def (its `relationDefId`), and the edge then takes THAT def's slug. An unmapped `entity_id` property stores the id and creates no relation at all — there is no default or fallback type. When you need the edge, create it explicitly (Way 2) with an existing relation-def slug; `synap_list_profiles` returns them under `relationTypes`.
+Custom profiles: an `entity_id` property does NOT create an edge on its own. Auto-sync writes a relation only when the property def is mapped to a relation def (its `relationDefId`), and the edge then takes THAT def's slug. In a space `definition` or template, declare the mapping with `relation: <relation-def slug>` on the property (`workspace-design`). An unmapped `entity_id` property stores the id and creates no relation at all — there is no default or fallback type. When you need the edge, create it explicitly (Way 2) with an existing relation-def slug; `synap_list_profiles` returns them under `relationTypes`.
 
 **Do not trust this table to stay current.** Always verify with `GET /api/hub/profiles` — the returned profile includes `properties[].valueType` and `properties[].targetProfileSlug`. Any property with `valueType: "entity_id"` is an auto-sync candidate.
 
@@ -75,7 +75,7 @@ A relation's `type` must be the slug of a relation definition the pod has. `syna
 | `references`                                | source → target | A task references a document, a note cites an article                                                                                                                                     |
 | `mentions`                                  | source → target | One entity is mentioned within another's content                                                                                                                                          |
 | `links_to`                                  | source → target | A hyperlink or explicit pointer                                                                                                                                                           |
-| `parent_of`                                 | source → target | Entity hierarchy (a kind instance of another). Not nested projects — those do not exist. A goal in a project is a track; a unit of work is a session.                                     |
+| `parent_of`                                 | source → target | Entity hierarchy (a kind instance of another). Not for projects: a sub-project names its `parentProjectId`. A goal is a track; a unit of work is a session.                               |
 | `belongs_to_project`                        | source → target | An entity filed into a project (prefer the `projectId` property — Way 1)                                                                                                                  |
 | `assigned_to`                               | source → target | A task/project assigned to a person                                                                                                                                                       |
 | `created_by`                                | source → target | A note/document authored or created by a person                                                                                                                                           |
@@ -85,6 +85,7 @@ A relation's `type` must be the slug of a relation definition the pod has. `syna
 | `works_at` · `works_on` · `affiliated_with` | source → target | A person and an organization / a project they contribute to / an affiliation                                                                                                              |
 | `knows` · `met_at` · `discussed_with`       | person → target | People who know each other / where they met / who they talked with                                                                                                                        |
 | `deal_for`                                  | source → target | A sales deal for a contact                                                                                                                                                                |
+| `deal_with_company`                         | source → target | A sales deal with a company (the deal's company; `deal_for` is its contact)                                                                                                               |
 | `has_skill`                                 | source → target | A person's skill                                                                                                                                                                          |
 
 **No fitting type? Do not invent one.** A slug that is not a relation definition is refused or lands as a link nobody can read. Use `relates_to` plus a more specific property or document, or — if the relationship recurs and deserves a name — propose a new relation definition (it is a schema change, reviewed like one).
@@ -122,7 +123,7 @@ GET /api/hub/graph/traverse?entityId={id}&maxDepth=2
 
 ## Common mistakes
 
-- **Spinning up a new project instead of linking into an existing one.** A project is a **commitment with gravity**, not a folder for a task, plan, repo, or theme (those are entities). Before `create_project`, search existing projects and file the entity into one via `belongs_to_project` (Way 1 `projectId`, or Way 2 relation). A near-duplicate project name is filed for review with the existing project shown to the person, and an agent-created project also requires **≥5 existing entities** as evidence.
+- **Spinning up a new project instead of linking into an existing one.** Search existing projects first and file the entity into the one that fits (Way 1 `projectId`, or Way 2 `belongs_to_project`). A similar name is filed for review, showing the existing project.
 - **Creating an orphan, then forgetting to link it.** Every `POST /entities` should include properties that link, OR be immediately followed by a `POST /relations`. Never close the operation with a disconnected node.
 - **Double-linking.** If you set `properties.projectId` AND also `POST /relations` with type `belongs_to_project`, the auto-sync already did it. Don't duplicate.
 - **Using `relates_to` when a specific type fits.** `relates_to` is the fallback. `created_by`, `depends_on`, `references` carry more meaning to both the user and downstream views.

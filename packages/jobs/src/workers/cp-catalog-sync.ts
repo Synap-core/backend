@@ -69,6 +69,7 @@ import {
   reportUnverifiedOfficialRows,
 } from "./official-catalog-signature.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 
 const logger = createLogger({ module: "cp-catalog-sync" });
 
@@ -313,7 +314,10 @@ const MAX_PAGES = 100;
 /** Shared 8s-timeout GET. Distinguishes a 4xx (permanent) from a transient failure. */
 async function safeFetchJson(url: string): Promise<SourceFetch<unknown>> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) {
       // 4xx = the request is malformed/unacceptable — will never self-heal.
       // 5xx (and anything else non-2xx) = server-side, treat as transient.
@@ -518,7 +522,8 @@ async function fetchPackagesPages(
         description?: string | null;
         version?: string;
         requiredTier?: string | null;
-        vendorId?: string | null;
+        /** The vendor's slug: what the pod can compare (an id means nothing to it). */
+        vendorSlug?: string | null;
         tags?: string[];
         retired?: RetiredDto | null;
       }>;
@@ -535,7 +540,7 @@ async function fetchPackagesPages(
           description: p.description ?? null,
           version: p.version ?? null,
           tier: p.requiredTier ?? null,
-          vendor: p.vendorId ?? null,
+          vendor: p.vendorSlug ?? null,
           tags: p.tags ?? null,
           // List view omits the definition body by design — null here means a
           // per-slug GET /api/packages/:slug/:version fetch is required at

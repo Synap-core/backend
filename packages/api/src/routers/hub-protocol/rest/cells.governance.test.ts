@@ -9,12 +9,18 @@
  *  2. The context-injected agentUserId (agent API key) gates identically, so an
  *     agent cannot dodge the gate by omitting the body field.
  *  3. A gate denial is a 403, not a silent write.
- *  4. An OPERATOR caller (no agentUserId — the CLI `synap cell push` path) is
- *     NOT gated and still writes directly, keeping its workspace-access check.
+ *  4. A PERSON's own key (no agentUserId — the CLI `synap cell push` path)
+ *     goes through the SAME gate since 7 Dec 2026 (founder: only an owner or
+ *     admin of the space makes a cell version live), branded `api`: granted
+ *     (an owner or admin) it writes directly; an editor's push comes back
+ *     `proposed` and writes NOTHING. It keeps its workspace-access check. The
+ *     gate's own role rule (`manage` of a person) is pinned in
+ *     `utils/permission-check.cell-live.test.ts`.
  */
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   defineCalls: [] as Array<Record<string, unknown>>,
@@ -26,24 +32,33 @@ const h = vi.hoisted(() => ({
     { scopes: Array<Record<string, unknown>>; clientId: null } | undefined,
 }));
 
-vi.mock("@synap/database", () => ({
-  // The grant rung (utils/grant-write-check.ts) reads the request's grant.
-  db: {},
-  getRequestGrant: () => h.grant,
-  getDb: async () => ({
-    query: { widgetDefinitions: { findMany: async () => [] } },
-    // The define-time check reads the stored row only for a source it
-    // refuses (is it kept as builtin / mcp-app, does it hold an egress grant):
-    // none here.
-    select: () => ({
-      from: () => ({ where: () => ({ limit: async () => [] }) }),
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The grant rung (utils/grant-write-check.ts) reads the request's grant.
+    db: {},
+    getRequestGrant: () => h.grant,
+    getDb: async () => ({
+      query: { widgetDefinitions: { findMany: async () => [] } },
+      // The define-time check reads the stored row only for a source it
+      // refuses (is it kept as builtin / mcp-app, does it hold an egress grant):
+      // none here.
+      select: () => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      }),
     }),
-  }),
-  and: (...c: unknown[]) => ({ op: "and", c }),
-  eq: (a: unknown, b: unknown) => ({ op: "eq", a, b }),
-  isNull: (a: unknown) => ({ op: "isNull", a }),
-  or: (...c: unknown[]) => ({ op: "or", c }),
-}));
+    and: (...c: unknown[]) => ({ op: "and", c }),
+    eq: (a: unknown, b: unknown) => ({ op: "eq", a, b }),
+    isNull: (a: unknown) => ({ op: "isNull", a }),
+    or: (...c: unknown[]) => ({ op: "or", c }),
+    // The route's import chain now reaches `services/status/status-facts.ts`
+    // (domain-event-bridge → status-floor → status-facts), which names
+    // `drizzleSql` as a binding; a total mock must define it. Never called here.
+    drizzleSql: Object.assign(() => ({ op: "sql" }), {
+      join: () => ({ op: "sql" }),
+      raw: () => ({ op: "sql" }),
+    }),
+  })
+);
 
 // PARTIAL mock: the route also reads `CONTENT_KINDS` (it builds its
 // `contentKind` zod enum from that runtime SSOT). A TOTAL replacement dropped
@@ -249,8 +264,8 @@ describe("POST /cells/define — agent caller is governed", () => {
   });
 });
 
-describe("POST /cells/define — operator caller is NOT regressed", () => {
-  it("writes directly, without invoking the gate", async () => {
+describe("POST /cells/define — a person's own key goes through the gate", () => {
+  it("granted (an owner or admin): writes directly, the gate asked as the person", async () => {
     const app = buildApp({});
     const res = await app.request("/cells/define", defineBody());
 
@@ -259,8 +274,52 @@ describe("POST /cells/define — operator caller is NOT regressed", () => {
       success: true,
       typeKey: "generated:my-cell",
     });
-    expect(h.gateCalls).toHaveLength(0);
+    expect(h.gateCalls).toHaveLength(1);
+    expect(h.gateCalls[0]).toMatchObject({
+      subjectType: "cell",
+      action: "define",
+      workspaceId: WS,
+      source: "api",
+    });
+    expect(h.gateCalls[0]?.agentUserId).toBeUndefined();
     expect(h.defineCalls).toHaveLength(1);
+  });
+
+  it("an editor's push comes back proposed and writes NOTHING", async () => {
+    h.gateResult = {
+      granted: false,
+      proposalId: "proposal-editor",
+      proposalType: "cell.define",
+      summary: "s",
+      reviewPath: "/open/proposal-editor",
+      reviewUrl: "u",
+    };
+    const app = buildApp({});
+    const res = await app.request("/cells/define", defineBody());
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toMatchObject({
+      status: "proposed",
+      proposalId: "proposal-editor",
+      message: expect.stringContaining("only an owner or admin"),
+    });
+    expect(h.defineCalls).toHaveLength(0);
+  });
+
+  it("refused with the route when nobody else could approve it: 403, nothing written", async () => {
+    h.gateResult = {
+      denied: true,
+      reason:
+        "Only an owner or admin of this space can make a cell version live.",
+    };
+    const app = buildApp({});
+    const res = await app.request("/cells/define", defineBody());
+
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "owner or admin"
+    );
+    expect(h.defineCalls).toHaveLength(0);
   });
 
   it("still enforces workspace access on the operator path", async () => {

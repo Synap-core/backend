@@ -24,6 +24,8 @@ import {
 /** The slice of the `documents.get` answer this reads. */
 export interface DocumentReadAnswer {
   document: {
+    /** The document's id: what a running page is anchored to (its context, its brand). */
+    id?: string | null;
     type?: string | null;
     storageKey?: string | null;
     storageUrl?: string | null;
@@ -56,9 +58,8 @@ const REFERENCE_EMBEDS: ReadonlySet<string> = new Set(
  * A LIVING document: a page whose parts move without anyone editing it — it
  * embeds a live object (a cell, a view, a record: markdown-core's
  * `EMBED_DIRECTIVES`), reads through a stored scope, or is rewritten by a
- * bound refresher (0387). The Synap app draws those parts live; the console
- * draws a copy of them (a snapshot, a door). So on `/open` the app is the
- * page's first door and the console's read the second (Generative UI plan
+ * bound refresher (0387). Where no renderer bundle draws those parts live,
+ * the console draws a copy of them (a snapshot, a door) (Generative UI plan
  * 9ad4b2fc, founder Q8, 3 Nov 2026). A plain note, a file or a stored HTML
  * page (which RUNS here) is not living: it reads in place, as before.
  */
@@ -100,6 +101,8 @@ export type DocumentContent =
       tooLarge: boolean;
       /** The page's space — the lens its reads are stamped with. */
       workspaceId: string | null;
+      /** The document it is: the page's anchor (its context and brand). */
+      documentId: string | null;
       source: PreparedContent;
     }
   | { kind: "error" };
@@ -199,6 +202,7 @@ export function documentContent(
       bytes,
       tooLarge: bytes > CELL_FRAME_MAX_BYTES,
       workspaceId: document.workspaceId ?? null,
+      documentId: document.id ?? null,
       source: prepareContent(content, format),
     };
   }

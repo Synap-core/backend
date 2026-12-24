@@ -8,6 +8,12 @@
  *   - `contentKind` (SINGULAR, here) — WHAT it renders + which profile assignment
  *     it fills. `widget` is the content-agnostic default (the safe fallback for
  *     AI-generated / imported cells); never a profile assignment, only placeable.
+ *     `document` and `command-bar` are the renderer slots that are no profile
+ *     assignment either: a text document and the host's command bar. The pod
+ *     KEEPS them as declared (founder, 16 Dec 2026, finding eb0ffc6e): folded
+ *     into `widget`, a palette cell a person binds to the bar could never win
+ *     over the bundle's, because the one resolution draws a bound bar only
+ *     when its cell's contentKind is `command-bar`.
  *   - `placement` (PLURAL) — WHERE it can render (bento/page/side/inline/floating).
  *   - rendering mechanism (`renderer_type`: frame/builtin/iframe/native) — HOW it's
  *     implemented. Distinct from contentKind; lives on the cell/widget definition.
@@ -23,6 +29,8 @@ export const CONTENT_KINDS = [
   "entity-profile", // renders the WHOLE profile/type — its dashboard / home
   "collection", // renders a view of MANY entities — table / kanban / gallery / …
   "widget", // generic, content-agnostic — the DEFAULT; not a profile assignment
+  "document", // draws ONE text document (a bundle's `defaults.document`, a document's look)
+  "command-bar", // draws the host's command bar (`HOST_SLOTS`, the bar ⌘K opens)
 ] as const;
 
 export type ContentKind = (typeof CONTENT_KINDS)[number];

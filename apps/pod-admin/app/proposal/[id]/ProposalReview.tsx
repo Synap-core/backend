@@ -1,40 +1,82 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
-import { ShieldCheck } from "lucide-react";
-import { openIn } from "../../../lib/open-in";
-import { ExitLink } from "../../../lib/exit-link";
+import {
+  proposalOpenPath,
+  resolveProposalAction,
+} from "@synap-core/types/proposals";
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import { StoryStatusMark } from "../../_lib/request/request-story-view";
+import { DECISION_BAR_PIN } from "../../_lib/request/decision-footer";
 import { trpc } from "../../../lib/trpc";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { proposalHeading } from "./proposal-heading";
+import {
+  documentLayerTitle,
+  proposalHeading,
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "@synap-core/types/proposals/readings";
+import { carriesObjectText } from "./document-layer-model";
+import { changeBadge, landedEntityOf } from "./proposal-review-model";
+import { ProposalMark } from "./ProposalMark";
 import {
   isActionable,
   ProposalReviewBody,
   reviewStatus,
   useProposalReview,
 } from "./ProposalReviewCard";
+import { renderedRevision } from "./use-proposal-decision";
 import { AfterDecision } from "./ProposalSessionContext";
 import { afterDecisionShown } from "./proposal-session-model";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
+import { revisionChanged, type SheetParams } from "./sheet-model";
+import { SheetOutcome } from "./SheetOutcome";
+
+/** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
+function OpenOnObject({ path }: { path: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(path);
+  }, [path, router]);
+  return null;
+}
 
 export function ProposalReview({
   proposalId,
+  details = false,
   podHost,
   identity,
+  canGoHome,
+  sheet,
 }: {
   proposalId: string;
+  /** `?details=1`: the full request card, never the object. */
+  details?: boolean;
   podHost?: string;
   identity?: string;
+  /** The reader is a member or an admin: the mark leads Home. */
+  canGoHome?: boolean;
+  /** Opened as the confirm sheet (`?sheet=1`): the same review, then the hand-back. */
+  sheet?: SheetParams;
 }) {
   const { query, sourceExits, sourceState, workspaceName } =
     useProposalReview(proposalId);
   const utils = trpc.useUtils();
+  // A request about one existing object opens on that object, the change shown
+  // in place; an approved create opens the one object it made (`landed`). The
+  // ONE rule (`proposalOpenPath`); the card stays one `?details=1` away.
+  const objectPath =
+    query.data && !sheet
+      ? proposalOpenPath(
+          { ...query.data, status: reviewStatus(query.data) },
+          { details }
+        )
+      : null;
   // Decided HERE — what `afterDecisionShown` reads.
   const [decided, setDecided] = useState(false);
   // When the request's own newest event IS its status ("Approval failed",
@@ -50,34 +92,19 @@ export function ProposalReview({
     }
   }, [query.error, proposalId]);
 
-  /* Resolved through the one door rather than hand-written, so this link is
-     covered by the same fallback rule as every other exit: a synap:// href
-     does nothing at all when the app isn't installed, and this page is often
-     someone's FIRST contact with Synap — arriving from an email or a CLI
-     link — so "nothing happened" is the worst possible outcome here. */
   const t = proposalPageT();
-  const appExit = openIn({
-    kind: "objectInApp",
-    objectKind: "proposal",
-    id: proposalId,
-  });
-  const openInApp = <ExitLink exit={appExit} label={t("openInDesktop")} />;
 
   /* Shared with the other inbound routes — /open, invite, agent approval and
      OAuth consent — so a reader who lands on two of them recognises the
      second. `connection-requests` and `connect` still render their own. */
-  /* `footer` is opt-in per branch. Passing it unconditionally offered "Open in
-     the Synap desktop app" on the loading, not-found and unauthorized cards —
-     a link into nothing for a proposal that does not exist or that the reader
-     is not allowed to see. */
   /* Who asked, for whom, where and when is drawn INSIDE the card, by the
      review itself (`ProposalReviewBody`) — the same line the Review drawer
      shows, so the shell's `requested` slot stays empty here. */
-  const shell = (children: ReactNode, footer?: ReactNode, pinsBar = false) => (
+  const shell = (children: ReactNode, pinsBar = false) => (
     <ReceiverShell
       podHost={podHost}
       identity={identity}
-      footer={footer}
+      canGoHome={canGoHome}
       pinsBar={pinsBar}
       /* Widens to a document's width when the review shows text
          (`reviewReadsWide`, drawn by the body as `READS_WIDE_ATTR`). */
@@ -87,10 +114,11 @@ export function ProposalReview({
     </ReceiverShell>
   );
 
-  if (query.isLoading) {
+  if (query.isLoading || objectPath) {
     return shell(
       <CardBody className="items-center gap-3 px-7 py-16">
         <Spinner label={t("read.loading")} />
+        {objectPath && <OpenOnObject path={objectPath} />}
       </CardBody>
     );
   }
@@ -98,9 +126,6 @@ export function ProposalReview({
   const p = query.data;
   const failure = requestReadFailure(query.error, !!p);
   if (failure || !p) {
-    /* A read that failed may still open in the Synap app, where the work is
-       done (decision 94cd8636). A missing request or a refusal answers the
-       same there: no link into nothing. */
     return shell(
       <CardBody className="gap-4 px-7 py-8">
         <RequestUnreadable
@@ -108,7 +133,6 @@ export function ProposalReview({
           retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />
-        {failure?.retry ? openInApp : null}
       </CardBody>
     );
   }
@@ -120,36 +144,82 @@ export function ProposalReview({
      `p.proposalType` verbatim, so the highest-stakes page in the product, the
      one a stranger reaches from an email, greeted them with `entity.create`.
      That exact leak is named in .claude/rules/vocabulary.md. */
-  const { heading } = proposalHeading(p, p.request.data ?? p.data);
+  const payload = p.request.data ?? p.data;
+  // The header names the object once: its glyph says the kind, the badge the
+  // change, the title the verb and the name (founder, 29 Nov 2026).
+  const { title: requestTitle } = proposalHeading(p, payload);
+  // A move's payload names no kind; the pod's move names its subject's.
+  const moveKind = (p as { statusMove?: { subjectKind?: unknown } | null })
+    .statusMove?.subjectKind;
+  const subjectKind =
+    typeof moveKind === "string" && moveKind
+      ? moveKind
+      : proposalSubjectKind(
+          { targetType: String(p.targetType ?? "") },
+          payload
+        );
+  const action = resolveProposalAction({
+    proposalType: p.proposalType,
+    data: p.data,
+  });
+  const badge = changeBadge(action);
+  /* A document a request made or changed is, once applied, that document:
+     the header names it, never "Create…" (wave 7, design fe9803a4 §3.4); so
+     is a rule or a skill whose text the request writes (slice 1b), and the
+     one entity an approval landed on (founder, 1 Dec 2026: the page
+     "transforms into the entity itself"), by the name the pod read. */
+  const landedEntity = landedEntityOf(status, p.landed);
+  const title =
+    (action === "create" || action === "update") &&
+    (subjectKind === "document" ||
+      carriesObjectText({
+        kind: subjectKind,
+        action,
+        changes: (p.review as { changes?: { path: string }[] } | null)?.changes,
+      }))
+      ? documentLayerTitle({
+          status,
+          requestTitle,
+          name: proposalSubjectName(p, payload),
+        })
+      : landedEntity
+        ? documentLayerTitle({ status, requestTitle, name: landedEntity.name })
+        : requestTitle;
 
   return shell(
     <>
-      <CardHeader className="flex items-start justify-between gap-3 px-7 pb-0 pt-7">
-        <div className="flex min-w-0 items-start gap-3">
-          <span
-            aria-hidden
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/20"
-          >
-            <ShieldCheck className="h-5 w-5" strokeWidth={2} />
-          </span>
+      {/* One row, centred on one line: the mark, the title, the status. */}
+      <CardHeader className="flex items-center justify-between gap-3 px-7 pb-0 pt-7">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <ProposalMark kind={subjectKind} badge={badge} />
           <h1 className="min-w-0 break-words font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
-            {heading}
+            {title}
           </h1>
         </div>
         {/* The one status door (`statusPillFor`): the tone every console
             pill and app chip paints `status` with, never a table of this
             page's own (it painted `rejected` red, `approval_failed` amber). */}
-        {statusPill && <StoryStatusMark status={status} at={statusAt} />}
+        {statusPill && (
+          <span className="shrink-0">
+            <StoryStatusMark status={status} at={statusAt} />
+          </span>
+        )}
       </CardHeader>
 
       {/* Clips nothing, so the decision bar pins to the window. */}
       <CardBody className="overflow-visible px-7 pb-7 pt-5">
+        {sheet &&
+          isActionable(status) &&
+          revisionChanged(sheet.expectedRevision, renderedRevision(p)) && (
+            <p role="status" className="mb-3 text-sm text-warning">
+              {t("confirmSheet.changed")}
+            </p>
+          )}
         <ProposalReviewBody
           proposal={p}
           sourceExits={sourceExits}
           sourceState={sourceState}
           workspaceName={workspaceName}
-          identity={identity}
           onDecided={() => {
             setDecided(true);
             // What waits — this session's count and the next door — moved.
@@ -163,23 +233,24 @@ export function ProposalReview({
              with no list behind it: once this one is decided, the next one
              is a door here, not a trip back to Review. */
           afterDecision={
-            afterDecisionShown(decided, isActionable(status)) ? (
+            sheet ? undefined : afterDecisionShown(
+                decided,
+                isActionable(status)
+              ) ? (
               <AfterDecision proposalId={p.id} focus={decided} />
             ) : undefined
           }
         />
+        {sheet && (
+          <SheetOutcome
+            proposalId={p.id}
+            status={status}
+            decided={decided}
+            sheet={sheet}
+          />
+        )}
       </CardBody>
     </>,
-    openInApp,
     true
   );
 }
-
-/**
- * The decision bar pinned to the window's bottom: Approve and Refuse stay in
- * reach under a long review (a 106-record capture read 34,545 px). The
- * story's own footer, spanning the card body's padding, on the card's own
- * surface (`STORY_FOOTER`'s `bg-content1`), so nothing scrolls visibly
- * beneath it and it never runs past the card's edge.
- */
-const DECISION_BAR_PIN = "bottom-0 -mx-7 px-7 py-3";

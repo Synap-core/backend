@@ -7,6 +7,7 @@ import {
   HOME_MOVES_CAP,
   homeBriefInputOf,
   homeBriefSince,
+  homeBriefSoFar,
   homeMoves,
   liveSessionCount,
   resolveHomeLastSeen,
@@ -14,6 +15,7 @@ import {
   projectStandLensRow,
   type HomeBriefReads,
 } from "./home-brief-reads.js";
+import { homeBrief } from "./home-brief.js";
 
 const ready = <T>(data: T) => ({ status: "ready" as const, data });
 
@@ -80,6 +82,22 @@ describe("homeBriefInputOf — Home reads → the shared brief input", () => {
     })!;
     expect(input.decisions).toEqual({ count: 90, floor: true });
     expect(input.produced).toEqual({ count: 1, floor: true });
+  });
+
+  it('with { pending: "leave-out" } a read in flight is PENDING, a failed one unknown (rules out: one null for both)', () => {
+    const input = homeBriefInputOf(
+      {
+        ...READS,
+        produced: { status: "loading" },
+        moving: { status: "failed" },
+        projectCounts: { status: "loading" },
+      },
+      { pending: "leave-out" }
+    );
+    expect(input.produced).toEqual({ count: null, pending: true });
+    expect(input.projectsHeldUp).toEqual({ count: null, pending: true });
+    expect(input.working).toEqual({ count: null });
+    expect(input.decisions).toEqual({ count: 3, floor: false });
   });
 
   it("no last visit counts today, from the day start", () => {
@@ -300,5 +318,48 @@ describe("projectStandLensRow — ONE project row for Home and every projects in
     expect(row.cls).toBe("happening");
     expect(row.state).toBe(state);
     expect(row.reason).toBeNull();
+  });
+});
+
+describe("homeBriefSoFar — the brief clause by clause as Home's reads land", () => {
+  const LOADING = { status: "loading" as const };
+
+  it("draws the clauses whose counts are in, unflagged, while other reads are in flight", () => {
+    const b = homeBriefSoFar({
+      ...READS,
+      produced: LOADING,
+      moving: LOADING,
+      projectCounts: LOADING,
+    })!;
+    // needs-you is in: "1 run failed." speaks; the waiting clause waits for the project count.
+    expect(b.clauses.map((c) => c.key)).toEqual(["failed"]);
+    expect(b.unknown).toBe(false);
+  });
+
+  it("null while it has nothing to say only because reads are in flight (the host keeps its placeholder)", () => {
+    expect(
+      homeBriefSoFar({
+        ...READS,
+        needsYou: LOADING,
+        produced: LOADING,
+        moving: LOADING,
+        projectCounts: LOADING,
+      })
+    ).toBeNull();
+  });
+
+  it("a failed read with nothing to say still answers unknown (rules out: a failure hidden as still loading)", () => {
+    const b = homeBriefSoFar({
+      ...READS,
+      needsYou: { status: "failed" },
+      produced: LOADING,
+      moving: LOADING,
+    })!;
+    expect(b.answer).toBe("unknown");
+    expect(b.unknown).toBe(true);
+  });
+
+  it("every read in is the same brief as the waiting path", () => {
+    expect(homeBriefSoFar(READS)).toEqual(homeBrief(homeBriefInputOf(READS)!));
   });
 });

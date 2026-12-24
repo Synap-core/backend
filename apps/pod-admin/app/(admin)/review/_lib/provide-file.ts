@@ -27,7 +27,7 @@ export function fileProblem(
   }
   if (file.size === 0) return "This file is empty. Pick another one.";
   if (file.size > MAX_UPLOAD_BYTES) {
-    return "This file is larger than 10 MB. Add larger files in the Synap app.";
+    return "This file is larger than 10 MB. Files up to 10 MB can be added here.";
   }
   return null;
 }
@@ -40,7 +40,7 @@ export function uploadRefusalWords(status: number): string {
     case 403:
       return "You can't add files to this space.";
     case 413:
-      return "This file is too large to upload here. Add it in the Synap app.";
+      return "This file is too large to upload here.";
     case 415:
       return "This type of file can't be stored on the pod.";
     default:

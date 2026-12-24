@@ -26,8 +26,32 @@ const {
   verifyPermissionMock: vi.fn(async () => ({ allowed: true })),
   // Verdict keyed by the principal the ladder is resolved against.
   resolveDecisionMock: vi.fn(
-    async (input: { agentUserId: string; forcePropose?: boolean }) => {
+    async (input: {
+      agentUserId: string;
+      subjectType: string;
+      action: string;
+      forcePropose?: boolean;
+      setOffAutomation?: boolean;
+    }) => {
       switch (input.agentUserId) {
+        // The ENGINE's own answer for exactly what the guard passes (the real
+        // `decideAgentPolicy`, not a canned reason), so the filed reason is
+        // the one a live pod stores.
+        case "producer-agent-engine": {
+          const { decideAgentPolicy } =
+            await import("@synap/governance-policy");
+          const v = decideAgentPolicy({
+            subjectType: input.subjectType,
+            action: input.action,
+            forcePropose: input.forcePropose,
+            setOffAutomation: input.setOffAutomation,
+          });
+          return {
+            decision: v.verdict,
+            reason: "reason" in v ? (v.reason ?? "") : "",
+            reasonCode: "reasonCode" in v ? v.reasonCode : undefined,
+          };
+        }
         case "producer-agent":
           return {
             decision: "propose" as const,
@@ -36,6 +60,10 @@ const {
           };
         case "producer-agent-denied":
           return { decision: "deny" as const, reason: "capability denied" };
+        // The resolver lifted the force (an internal write on an optimistic
+        // pod, `setOffFollowsPod`) and the producer's ladder applied it.
+        case "producer-agent-optimistic":
+          return { decision: "execute" as const };
         case "agent-owner":
           return {
             decision: "execute" as const,
@@ -155,6 +183,25 @@ describe("confused-deputy guard", () => {
     expect(inserted.createdBy).toBe("producer-agent");
   });
 
+  // Optimistic pod (founder, 17 Dec 2026): the guard always asks the resolver
+  // to let the force follow the pod; when the resolver lifts it, the
+  // producer's own ladder applies the write and nothing is filed.
+  it("asks the resolver to let the force follow the pod; a lifted force applies the write", async () => {
+    const result = await checkAutomationWriteOrPropose({
+      ...baseOpts,
+      ownerId: "human-owner",
+      producerAgentUserId: "producer-agent-optimistic",
+    });
+    expect(result).toEqual({ granted: true });
+    expect(resolveDecisionMock.mock.calls[1][0]).toMatchObject({
+      agentUserId: "producer-agent-optimistic",
+      forcePropose: true,
+      setOffAutomation: true,
+      setOffFollowsPod: true,
+    });
+    expect(insertPendingProposalMock).not.toHaveBeenCalled();
+  });
+
   // (ii) human / non-agent trigger → owner auto-executes exactly as before.
   it("human (non-agent) producer + human owner → auto-executes (granted)", async () => {
     const result = await checkAutomationWriteOrPropose({
@@ -206,6 +253,41 @@ describe("confused-deputy guard", () => {
     expect(resolveDecisionMock.mock.calls[0][0].agentUserId).toBe(
       "agent-owner"
     );
+  });
+
+  // Finding 1ea9774b: a person's automation set off by an AI's change read
+  // "Changes its kind" (the scope/identity fallback) on a plain field patch.
+  // It is filed with its own reason, a floor, and keeps the automation as the
+  // one that writes: its run on the request, the AI only as the cause.
+  it("an AI's change setting off a person's automation files AGENT_SET_OFF_AUTOMATION", async () => {
+    const result = await checkAutomationWriteOrPropose({
+      ...baseOpts,
+      action: "update",
+      data: { entityId: "pr-record", properties: { session: "s-1" } },
+      ownerId: "human-owner",
+      producerAgentUserId: "producer-agent-engine",
+      automationRunId: "run-1",
+      nodeId: "name-session",
+    });
+
+    expect(result).toEqual({ proposed: true, proposalId: "proposal-1" });
+    expect(resolveDecisionMock.mock.calls[1][0]).toMatchObject({
+      agentUserId: "producer-agent-engine",
+      forcePropose: true,
+      setOffAutomation: true,
+    });
+    const inserted = insertPendingProposalMock.mock.calls[0][0] as {
+      governanceReason: string;
+      subjectUserId: string;
+      nodeId: string;
+      data: Record<string, unknown>;
+    };
+    expect(inserted.governanceReason).toBe("AGENT_SET_OFF_AUTOMATION");
+    // The automation is the one that writes, for its person.
+    expect(inserted.data.source).toBe("automation");
+    expect(inserted.data.automationRunId).toBe("run-1");
+    expect(inserted.nodeId).toBe("name-session");
+    expect(inserted.subjectUserId).toBe("human-owner");
   });
 
   // A producer agent whose own FLOOR denies must DENY, not silently grant.

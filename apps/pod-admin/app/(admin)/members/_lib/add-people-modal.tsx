@@ -20,6 +20,8 @@ import { Check, Copy, Mail } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { ResourceRowError } from "../../components/resource-row";
+import { personError } from "../../../_lib/person-error";
 
 const ROLE_OPTIONS: Array<{
   key: "admin" | "editor" | "viewer";
@@ -44,14 +46,21 @@ type InviteResultItem = {
 export function AddPeopleModal({
   isOpen,
   onClose,
+  spaceId = null,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  /** Opened from a space's people: that space is already picked. */
+  spaceId?: string | null;
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
-  const [scope, setScope] = useState<"pod" | "workspaces">("pod");
-  const [selectedWs, setSelectedWs] = useState<Set<string>>(new Set());
+  const [scope, setScope] = useState<"pod" | "workspaces">(
+    spaceId ? "workspaces" : "pod"
+  );
+  const [selectedWs, setSelectedWs] = useState<Set<string>>(
+    () => new Set(spaceId ? [spaceId] : [])
+  );
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<InviteResultItem[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -120,7 +129,7 @@ export function AddPeopleModal({
       }
       void utils.workspaces.listInvites.invalidate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create invite");
+      setError(personError(err, "Failed to create invite"));
     } finally {
       setSending(false);
     }
@@ -137,8 +146,8 @@ export function AddPeopleModal({
   function handleClose() {
     setEmail("");
     setRole("editor");
-    setScope("pod");
-    setSelectedWs(new Set());
+    setScope(spaceId ? "workspaces" : "pod");
+    setSelectedWs(new Set(spaceId ? [spaceId] : []));
     setError(null);
     setResults(null);
     setSending(false);
@@ -311,11 +320,7 @@ export function AddPeopleModal({
                 </div>
               )}
 
-              {error ? (
-                <div className="rounded-md bg-status-down/10 px-3 py-2 text-[12px] text-status-down ring-1 ring-inset ring-status-down/20">
-                  {error}
-                </div>
-              ) : null}
+              {error ? <ResourceRowError message={error} /> : null}
             </>
           )}
         </ModalBody>

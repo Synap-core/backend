@@ -20,9 +20,12 @@ import {
 } from "../services/box-runs/box-spec.js";
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import {
-  spacesCoveredWhole,
-  spacesOfScopeRows,
-} from "@synap-core/types/grants";
+  skillObjectKind,
+  type SkillObjectKind,
+  skillTitleName,
+  type RuleSkillLike,
+} from "@synap-core/types/skill-rule";
+import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
 import { classifySpaceOperation } from "@synap-core/types/workspaces";
 import {
@@ -30,9 +33,6 @@ import {
   proposals,
   eq,
   and,
-  or,
-  isNull,
-  gt,
   desc,
   drizzleSql,
   entities,
@@ -50,20 +50,24 @@ import {
   getNamedSessionId,
   callingKeyAttribution,
   computeProposalDedupHash,
+  podGovernanceModeOf,
   type InsertPendingProposalResult,
   type ResolveOrCreateAgentProposalSessionInput,
 } from "@synap/database";
+import { LAB_POD_REASON } from "@synap/shared-utils";
 import {
   buildDerivedSessionTitle,
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
 import {
   resolveAgentGovernanceDecision,
+  resolveEffectiveAgentVerdicts,
   resolveGovernanceLane,
   resolveGovernanceRule,
   resolveOriginTrust,
   resolvePendingProposalCap,
   isOwnSessionBookkeeping,
+  type OrchestratorProof,
   type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
@@ -78,30 +82,32 @@ import {
 import {
   users,
   workspaces,
-  governanceRules,
   channelMembers,
   messages,
   focusSessions,
   playbooks,
   skills,
+  automations,
   ChannelMemberKind,
   ProposalStatus,
 } from "@synap/database/schema";
 import { randomUUID } from "crypto";
 import { resolveProposalTargetId } from "./proposal-target-id.js";
 import { createLogger } from "@synap-core/core";
+import { shadowD4Verdict, verdictOf } from "./d4-shadow-verdict.js";
 import {
-  DEFERRED_WRITES_MAX,
   readDeferredWrites,
   replayableDeferredPair,
   type DeferredWrite,
 } from "@synap-core/types/proposals/deferred-writes";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 import type { RequestShapedProposalData } from "@synap-core/types";
 import type {
   DuplicateCheck,
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
   buildObjectActionTitle,
   resolveActionLabel,
@@ -127,6 +133,7 @@ import { broadcastNotification } from "@synap/jobs";
 import { queueReceiptReactions } from "@synap/jobs/workers/reactions.js";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { NotificationService } from "../notifications/NotificationService.js";
+import { observationValidatedOnThisPod } from "../services/pod-purpose/pod-purpose.js";
 import { notifyProposalCreatedOrdered } from "../notifications/notify-proposal-created-ordered.js";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -154,6 +161,7 @@ import {
 import { reviveSessionForWrite } from "../services/focus-sessions/revive-stale-session.js";
 import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fields.js";
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
+import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
 import { logEvent } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
@@ -165,23 +173,32 @@ import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
 import {
+  CELL_LIVE_ROLES,
+  cellLiveRuleMessage,
+  makesCellLive,
+} from "../services/cells/cell-live-rule.js";
+import {
   grantWriteDenial,
+  type GrantWriteInput,
   type NamedGrantPermission,
 } from "./grant-write-check.js";
 import {
   decideAgentPolicy,
   findMatchingPattern,
+  matchesActionPattern,
+  GATE_WRITE_DOORS,
   requiredPermissionFor,
   isBlockedFilesystemPath,
-  getWorkspaceGovernanceMode,
   DEFAULT_AUTO_APPROVE,
   DESTRUCTIVE_ACTIONS,
+  POD_CLASS_PATTERNS,
   classifySettingSensitivity,
+  writesHtmlPage,
   type AgentPolicyInput,
   type ChannelCapabilityGrant,
   type GovernedWritePair,
   type GovConfigStore,
-  type PROPOSE_REASON,
+  PROPOSE_REASON,
 } from "@synap/governance-policy";
 
 // Back-compat: these governance-policy symbols historically lived in this
@@ -200,6 +217,7 @@ import {
   HELD_WRITES_TARGET_TYPE,
   HELD_WRITES_PROPOSAL_TYPE,
 } from "./held-writes-pack.js";
+import { outsideAgentWriteModeAsks } from "../services/chat-turns/outside-agent-write-mode.js";
 export type { ChannelCapabilityGrant };
 export type { ChannelCapabilityDecision } from "@synap/governance-policy";
 
@@ -327,9 +345,10 @@ function isFocusSessionCriteriaUpdate(
  * the stamp here and force the write to a PROPOSAL (decideAgentPolicy rung 2.1)
  * even when the action would otherwise auto-approve.
  *
- * Mirrors the F2 depth-floor's `deriveSessionChainContext` (automation-trigger-
- * matcher.ts): a session-keyed governance property the write-side gate re-derives
- * from the session because the agent's Hub call cannot carry it explicitly.
+ * Mirrors the F2 depth-floor's `sessionChainCause` (@synap/jobs
+ * run-session-chain.ts): a session-keyed governance property the write-side
+ * gate re-derives from the session because the agent's Hub call cannot carry
+ * it explicitly.
  *
  * Best-effort: a lookup failure degrades to `false` (no forced proposal) rather
  * than blocking the write — the caller's own `forcePropose` and the rest of the
@@ -658,10 +677,8 @@ export type PermissionResult =
       granted: false;
       proposalId: string;
       /**
-       * The proposal's type: "join" for a workspace-join gate, "held_writes"
-       * for a write held past the agent's daily ceiling, else
-       * "<subject>.<action>" (e.g. "entity.create"). Lets callers distinguish
-       * a membership gate from a content proposal.
+       * The proposal's type: "held_writes" for a write held past the agent's
+       * daily ceiling, else "<subject>.<action>" (e.g. "entity.create").
        */
       proposalType: string;
       /** Short human-readable summary: e.g., `Delete task "Q2 plan review"`. */
@@ -680,10 +697,10 @@ export type PermissionResult =
        */
       deduped?: boolean;
       /**
-       * JOIN GATE or HELD WRITES ONLY — the write was KEPT on the join or on
-       * today's held-writes pack (`data.deferredWrites`) and is replayed as
-       * the agent once that is approved. The agent must not resend it. Absent
-       * for a pair that cannot be deferred: that write was not kept.
+       * HELD WRITES ONLY — the write was KEPT on today's held-writes pack
+       * (`data.deferredWrites`) and is replayed as the agent once that is
+       * approved. The agent must not resend it. Absent for a pair that cannot
+       * be deferred: that write was not kept.
        */
       deferred?: true;
       /** The kept write's `ref` (`data.deferredOutcomes[ref]`). */
@@ -695,9 +712,15 @@ export type PermissionResult =
       /**
        * A typed refusal: `DENIED_BY_RULE` = a person's stored "Never" for this
        * agent and this kind of act (0381). The reason text opens with it too,
-       * for doors that forward only the text.
+       * for doors that forward only the text. Or the code of a proposal
+       * that cannot apply, refused when filed (`can-apply.ts`).
        */
       reasonCode?: string;
+      /**
+       * A proposal that cannot apply only: its failure class
+       * (`@synap-core/types/failures`), the class its approval would record.
+       */
+      errorClass?: FailureErrorClass;
       /**
        * F2 CAP REFUSAL ONLY — the open `settings.update` cap-raise request the
        * refusal filed (or found already open) for this agent. The link is
@@ -747,58 +770,69 @@ type EntityPreviousData = {
 // @synap/governance-policy (imported + re-exported above for back-compat).
 
 /**
- * Resolve the effective governance policy for a workspace.
+ * Resolve the effective governance policy for a workspace: what
+ * `synap_governance` and GET /api/hub/workspaces/:id/governance show.
  *
- * Returns the actual whitelist that would be used at runtime, plus metadata
- * about whether it's the default or a workspace override. Used by:
- *   - GET /api/hub/workspaces/:id/governance (client-facing introspection)
- *   - skills (to tell the user what will be auto-approved vs proposed)
- *
- * HONEST DISPLAY (Governance Rules editor wave): `effective.autoApproveFor` is
- * derived from the `governance_rules` STORE — the SAME store enforcement reads
- * at rung 2.8 — NOT from the raw `settings.aiGovernance.autoApproveFor` JSONB.
- * The JSONB was a stale mirror: per-agent / pod / widen-lane rules never showed
- * up in it, so display could disagree with what actually auto-applies. The
- * enforced set is ADDITIVE: DEFAULT_AUTO_APPROVE (rung 8 code floor) ∪ the
- * workspace-authored `verdict:"auto"` action rules (pod ∪ this workspace,
- * `principal_kind = "any"`), minus any action a `verdict:"propose"` action rule
- * pins back to review. CONTRACT PHASE (Governance Convergence): the raw JSONB
- * sub-key is RETIRED as a write target and no longer read here —
- * `effective.settingsAutoApproveFor` is kept in the response shape for
- * back-compat but is now always null. No write path is touched here — this is a
- * read only.
- *
- * AGENT OVERRIDES (2026-08-15): `autoApproveFor` above is the workspace
- * BASELINE — `principal_kind = "any"` rules only. A `principal_kind = "agent"`
- * rule ALSO resolves at rung 2.8 (above rung 8's DEFAULT_AUTO_APPROVE), so an
- * agent-scoped `verdict:"auto"` grant was ENFORCED while being invisible here —
- * that is exactly how a real drift (`profile.create` auto-approving for one
- * agent) went undetectable from inside the product for days. Those rules are now
- * surfaced as `effective.agentOverrides[]` — a SEPARATE, clearly-labelled field,
- * deliberately NOT merged into `autoApproveFor` (merging would misreport a
- * one-agent grant as a workspace-wide one). Same lens (pod ∪ this workspace),
- * same authz floor, same shared predicate as the Rules editor door.
+ * `effective.autoApproveFor` is the list of keys the engine executes in a lens
+ * (`resolveEffectiveAgentVerdicts`), judged over every gate door, the default
+ * list's exact keys and every exact key a rule of the lens names; a
+ * `<subject>.*` glob that covers none of those keys is judged through one
+ * action no rule names. The lens: with `agentUserId`, that agent's (its rules,
+ * flags, space and computer); without, every AI agent with nothing of its own,
+ * whose per-agent rules stay apart in `effective.agentOverrides`. Neither lens
+ * sees the facts in `lens.excludes`; the dry run (`verdict`) does, for one
+ * write. `effective.settingsAutoApproveFor` is always null (the JSONB sub-key
+ * is retired). A read only.
  */
-export async function getEffectiveGovernance(workspaceId: string): Promise<{
+export async function getEffectiveGovernance(
+  workspaceId: string,
+  opts: {
+    agentUserId?: string | null;
+    /**
+     * The person reading: when `agentUserId` is their current orchestrator,
+     * their "my orchestrator may hand work without asking" row for this
+     * space counts for its hand-off, as at the gate (`orchestratorProof`).
+     */
+    userId?: string | null;
+  } = {}
+): Promise<{
   workspaceId: string;
   effective: {
+    /** The event keys the engine executes in this lens (see the docblock). */
     autoApproveFor: readonly string[];
     /** RETIRED back-compat field — always null (the JSONB sub-key is no longer read or written). */
     settingsAutoApproveFor: readonly string[] | null;
-    /** Actions a `verdict:"propose"` rule pins back to review (rules-derived). */
+    /** Actions a `verdict:"propose"` rule for every agent pins back to review. */
     alwaysProposeFor: readonly string[];
-    /** True when the displayed `autoApproveFor` is now derived from the rules store. */
+    /** True: `autoApproveFor` is derived from the engine and the rules store. */
     rulesDerived: boolean;
     /**
      * ACTIVE `principal_kind = "agent"` rules in this lens — per-agent grants
-     * that resolve at rung 2.8 and are therefore ENFORCED but are NOT part of
-     * the workspace baseline above. Never merge these into `autoApproveFor`:
-     * each applies to exactly ONE agent. `provenance` distinguishes an earned
+     * that resolve at rung 2.8. Never merge these into `autoApproveFor`: each
+     * applies to exactly ONE agent. `provenance` distinguishes an earned
      * widening (`sourceProposalId` lineage) from a machine-minted backfill.
      */
     agentOverrides: readonly AgentGovernanceOverride[];
-    governanceMode: "default" | "agent-owned";
+    /** Whose verdicts `autoApproveFor` lists, and what it cannot see. */
+    lens: {
+      /** The agent asked about, or null: every AI agent with nothing of its own. */
+      agentUserId: string | null;
+      excludes: readonly string[];
+    };
+    /**
+     * The POD's mode, read from its class rows (`readPodGovernanceMode`):
+     * `optimistic` (every write that stays inside applies with Undo; outward
+     * sends, purges, hard deletes, members and keys ask), `careful` (only
+     * reversible writes apply), or `custom` (the switches under Advanced say
+     * otherwise).
+     */
+    podMode: "optimistic" | "careful" | "custom";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
+    /**
+     * Whether rung 2.5 proposes EVERY destructive action: true unless the
+     * pod's `@internal` row is on, which applies a soft delete or an archive
+     * (a purge, a merge and a hard delete still ask).
+     */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -813,115 +847,129 @@ export async function getEffectiveGovernance(workspaceId: string): Promise<{
     autoApproveFor: readonly string[];
   };
 }> {
-  const [ws] = await db
-    .select({ settings: workspaces.settings })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
+  // The probe a covering-nothing glob is judged through: an action of its
+  // subject that no rule names exactly, so only globs and the default list
+  // can match it, as for any real write under that subject.
+  const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
+  const globProbes = new Map<string, string>();
 
-  const settings = ws?.settings as WorkspaceSettings | undefined;
-  const governanceMode =
-    getWorkspaceGovernanceMode(settings) === "agent-owned"
-      ? "agent-owned"
-      : "default";
+  const orchestratorOf =
+    opts.userId && opts.agentUserId
+      ? await (
+          await import("../services/agent-dispatch/orchestrator.js")
+        ).orchestratorProof(opts.userId, opts.agentUserId)
+      : null;
+  const [effective, agentOverrides] = await Promise.all([
+    resolveEffectiveAgentVerdicts({
+      db,
+      workspaceId,
+      agentUserId: opts.agentUserId ?? null,
+      orchestratorOf,
+      eventKeys: (rules) => {
+        const ruleTargets = rules
+          .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
+          .map((r) => r.targetPattern);
+        const isExactKey = (p: string) =>
+          p.includes(".") && !p.includes("*") && !p.startsWith("@");
+        const keys = new Set<string>([
+          ...Object.keys(GATE_WRITE_DOORS).map((door) =>
+            door.replace("/", ".")
+          ),
+          ...DEFAULT_AUTO_APPROVE.filter(isExactKey),
+          ...ruleTargets.filter(isExactKey),
+        ]);
+        const covered = [...keys];
+        for (const glob of [...DEFAULT_AUTO_APPROVE, ...ruleTargets]) {
+          // Only `<subject>.*` is a glob the gate's matcher honours (`*.*`
+          // and `*` name no subject: `*.*` matches nothing, `*` is ranked as
+          // a catch-all on the keys above).
+          if (
+            /^[^*.]+\.\*$/.test(glob) &&
+            !covered.some((key) => matchesActionPattern(key, [glob]))
+          ) {
+            globProbes.set(probeOf(glob), glob);
+          }
+        }
+        return [...keys, ...globProbes.keys()];
+      },
+    }),
+    // Agent-principal rules — the SEPARATE field, read through the shared
+    // `governance-rule-reads` module (the Rules editor's predicate and lens).
+    listAgentGovernanceOverrides(workspaceId),
+  ]);
+  // The pod's mode from the rows the lens already read (its class rows are
+  // `any` / pod / action, so every lens holds them): the same derivation as
+  // `readPodGovernanceMode`, with no second read.
+  const podMode = podGovernanceModeOf((pattern) =>
+    effective.rules.some(
+      (r) =>
+        r.principalKind === "any" &&
+        r.scopeKind === "pod" &&
+        r.targetKind === "action" &&
+        r.targetPattern === pattern &&
+        !r.targetSubjectId &&
+        r.verdict === "auto"
+    )
+  );
+
+  const settings = effective.settings;
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
-  // Rules-store read (same store enforcement uses at rung 2.8). Workspace
-  // BASELINE = principal "any" (agent-scoped rules are per-agent overrides, not
-  // part of the workspace's displayed baseline), action-target, pod ∪ this
-  // workspace, active only.
-  const ruleRows = await db
-    .select({
-      principalKind: governanceRules.principalKind,
-      targetPattern: governanceRules.targetPattern,
-      verdict: governanceRules.verdict,
-    })
-    .from(governanceRules)
-    .where(
-      and(
-        isNull(governanceRules.revokedAt),
-        or(
-          isNull(governanceRules.expiresAt),
-          gt(governanceRules.expiresAt, new Date())
-        ),
-        eq(governanceRules.principalKind, "any"),
-        eq(governanceRules.targetKind, "action"),
-        // A rule naming ONE object (0420) allows that object only: it is
-        // never the space's baseline for the whole action.
-        isNull(governanceRules.targetSubjectId),
-        or(
-          eq(governanceRules.scopeKind, "pod"),
-          and(
-            eq(governanceRules.scopeKind, "workspace"),
-            eq(governanceRules.workspaceId, workspaceId)
-          )
-        )
-      )
-    );
-
-  // Defence-in-depth: the SQL above already floors on `principal_kind = "any"`
-  // — this in-memory re-check is a no-op against a correct query, but it means
-  // a future query change can never let an AGENT-scoped rule leak into the
-  // workspace-wide `autoApproveFor` baseline. An agent grant applies to ONE
-  // agent; reporting it as the workspace baseline would be a lie. Agent rules
-  // are surfaced separately as `effective.agentOverrides` below.
-  const anyPrincipalRows = ruleRows.filter((r) => r.principalKind === "any");
-
-  const autoRulePatterns = anyPrincipalRows
-    .filter((r) => r.verdict === "auto")
-    .map((r) => r.targetPattern);
+  // The rules every agent gets: never an agent- or class-scoped row, never a
+  // rule naming one object (0420).
+  const everyAgentRows = effective.rules.filter(
+    (r) =>
+      r.principalKind === "any" &&
+      r.targetKind === "action" &&
+      !r.targetSubjectId
+  );
+  // A pod class row is a switch position, never a rule: an off switch
+  // (`propose`) is not an "always asks" pattern.
   const proposeRulePatterns = new Set(
-    anyPrincipalRows
-      .filter((r) => r.verdict === "propose")
+    everyAgentRows
+      .filter(
+        (r) =>
+          r.verdict === "propose" &&
+          !(POD_CLASS_PATTERNS as readonly string[]).includes(r.targetPattern)
+      )
       .map((r) => r.targetPattern)
   );
 
-  // A person's "Never" (`deny`, 0381) on an action is not auto either.
-  const denyRulePatterns = new Set(
-    anyPrincipalRows
-      .filter((r) => r.verdict === "deny")
-      .map((r) => r.targetPattern)
-  );
-
-  // Additive union (rung 8 default ∪ rung 2.8 auto rules), then subtract any
-  // action a propose or deny rule takes back (exact-pattern match).
-  const effectiveAutoApproveFor = Array.from(
-    new Set<string>([...DEFAULT_AUTO_APPROVE, ...autoRulePatterns])
-  ).filter((p) => !proposeRulePatterns.has(p) && !denyRulePatterns.has(p));
-
-  // Agent-principal rules — the SEPARATE field. Read through the shared
-  // `governance-rule-reads` module (same active predicate + same pod ∪
-  // workspace lens the Rules editor uses), so this display can never drift
-  // from the store enforcement reads.
-  const agentOverrides = await listAgentGovernanceOverrides(workspaceId);
-
-  const hasContributingRules = anyPrincipalRows.length > 0;
+  const effectiveAutoApproveFor = [...effective.verdicts]
+    .filter(([, verdict]) => verdict === "auto")
+    .map(([key]) => globProbes.get(key) ?? key)
+    .sort();
 
   return {
     workspaceId,
     effective: {
       autoApproveFor: effectiveAutoApproveFor,
-      // CONTRACT PHASE (Governance Convergence): the raw
-      // `settings.aiGovernance.autoApproveFor` JSONB sub-key is RETIRED as a
-      // write target and no longer read here — the meaningful, enforced set is
-      // `effective.autoApproveFor` above (rules-derived). This back-compat field
-      // is kept in the response SHAPE but always null (its only consumer,
-      // WorkspaceIntelligenceTabs, is migrated to the rules door).
       settingsAutoApproveFor: null,
       alwaysProposeFor: Array.from(proposeRulePatterns),
       rulesDerived: true,
       agentOverrides,
-      governanceMode,
+      lens: {
+        agentUserId: effective.agentUserId,
+        excludes: [
+          "the daily write ceiling",
+          "a rule narrowed to one kind or one object",
+          "an untrusted channel",
+          "a write the door forces to review (scope, criteria, a possible duplicate, a lifecycle move)",
+        ],
+      },
+      podMode: podMode.mode,
       proposalApprovalPolicy,
-      destructiveAlwaysPropose: governanceMode === "agent-owned",
+      // Rung 2.5 proposes every destructive action unless the pod's
+      // `@internal` row yields it for a soft delete or an archive.
+      destructiveAlwaysPropose: !podMode.switches["@internal"],
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
         autoApprove: false,
         allowedResourceTypes: ["entity", "view", "doc", "cell", "channel"],
       },
     },
-    source: hasContributingRules ? "rules" : "default",
+    source: everyAgentRows.length > 0 ? "rules" : "default",
     defaults: {
       autoApproveFor: DEFAULT_AUTO_APPROVE,
     },
@@ -1042,6 +1090,50 @@ export async function resolveChannelCapabilities(
 }
 
 /**
+ * A waiting session's blocker RELEASE (`releasesSessionBlocker` below): the
+ * session whose blocker stops holding, and the space the key's grant is
+ * checked in for it (`grantWorkspaceId`): the session update door's own,
+ * `sessionGrantWorkspaceId` (a project-only session counts in its project's
+ * spaces; one it does not count in leaves its own space, null, which a key
+ * pinned to spaces never covers).
+ */
+export interface SessionBlockerRelease {
+  sessionId: string;
+  grantWorkspaceId: string | null;
+}
+
+/**
+ * The write every rung judges for a gate call: the door's own pair, or, for a
+ * blocker release, the waiting session's update (see `releasesSessionBlocker`).
+ * ONE derivation, read by rung 0, the role check and the agent ladder.
+ */
+function judgedWriteOf(opts: {
+  subjectType: string;
+  action: string;
+  releasesSessionBlocker?: SessionBlockerRelease;
+}): {
+  subjectType: string;
+  action: string;
+  /** Rung 0's write for a release: the session update door's, exactly. */
+  grantWrite?: GrantWriteInput;
+  subjectEntityId?: string;
+} {
+  const release = opts.releasesSessionBlocker;
+  if (!release) return { subjectType: opts.subjectType, action: opts.action };
+  return {
+    subjectType: "focus_session",
+    action: "update",
+    grantWrite: {
+      subjectType: "focus_session",
+      action: "update",
+      workspaceId: release.grantWorkspaceId,
+      data: { id: release.sessionId },
+    },
+    subjectEntityId: release.sessionId,
+  };
+}
+
+/**
  * Everything the gate needs EXCEPT the governed-write door itself. The door —
  * the `(subjectType, action)` PAIR — is intersected in below as
  * {@link GovernedWritePair}, derived from `GATE_WRITE_DOORS` in
@@ -1092,6 +1184,24 @@ export interface PermissionCheckBaseOpts {
    * proposes (`grant-write-check.ts` `namedPermissionPermits`).
    */
   grantNamedPermission?: NamedGrantPermission;
+  /**
+   * This `link/delete` RELEASES a waiting session's blocker (a released link
+   * type, L5: the row stays, with who, when and why). Set ONLY from the one
+   * predicate `sessionBlockerRelease` (services/links/dependency-links.ts).
+   * A release is a write of the waiting SESSION, never a delete (founder,
+   * round 2, 18 Dec 2026: an agent re-plans its own blockers), so EVERY rung
+   * that judges the write reads it as that session's update:
+   *   - rung 0, the key's grant: the session update door's own check
+   *     (`focus_session.update` of that session, in `grantWorkspaceId`);
+   *   - the workspace role: `write`, not `delete`;
+   *   - the agent ladder (its capability limit, floors, rules, auto-approve
+   *     list, ceiling): `focus_session.update` of that session, so the
+   *     destructive and irreversible floors of a hard delete do not apply.
+   * What is FILED stays `link/delete` with the release's reason: a proposal
+   * is approved through the link executor, which releases (never deletes).
+   * Any other link type has no cover and is judged as the delete it is.
+   */
+  releasesSessionBlocker?: SessionBlockerRelease;
   /**
    * The workspace a proposal or auto-approve receipt is FILED in, when it is
    * not the governance home: a shared role's row names no space, so its write
@@ -1187,6 +1297,16 @@ export interface PermissionCheckBaseOpts {
    */
   forcePropose?: boolean;
   /**
+   * The reason the ONE resolver gave a MEMBER of this batch, when the caller
+   * forces the batch because that member proposes (`capture.execute`, from
+   * `captureGraphMemberVerdict`). With `forcePropose`, rung 2.1 names it
+   * instead of SCOPE_IDENTITY_CHANGE, so the text capture door files a graph
+   * with the same why the graph door (`submitCaptureGraph`) stores. Words only.
+   * Also a single door's own reason for its force (`updateFocusSession`:
+   * `WITHDRAWS_PERSONS_ASK`).
+   */
+  forcedForMemberReason?: string | null;
+  /**
    * The POD files this proposal on its own, not the person it is filed for
    * (code-core F3, 2026-10-24): a `system:<producer>` author stamped as the
    * row's `createdBy` — the machine marker the codebase already reads
@@ -1213,12 +1333,26 @@ export interface PermissionCheckBaseOpts {
    */
   heldAsDraft?: boolean;
   /**
+   * With `heldAsDraft`: `runPlaybook` holds the whole run (not a one-shot
+   * `generate` run, which makes its model call at once), so the agent's
+   * "writes need approval" switch yields to the draft too. Set ONLY by
+   * `playbooks.run`.
+   */
+  heldBeforeAnyEffect?: boolean;
+  /**
    * The ONE object this write acts on and its version (0420), for a rule that
    * names it: `playbooks.run` passes the playbook and `playbooks.version`.
    * Only a rule naming this subject at this version matches it, and then the
    * grant carries `preApprovedByRuleId`.
    */
   ruleSubject?: RuleSubject;
+  /**
+   * The hand-off gate (`gateAgentHandOff`) PROVED the acting agent is the
+   * person's current orchestrator: only then may their "my orchestrator may
+   * hand work without asking" row for the space match (rung 2.8). Set ONLY
+   * by that gate, for `focus_session/assign_agent`.
+   */
+  orchestratorOf?: OrchestratorProof | null;
   /**
    * The duplicate door (`findDuplicateCandidates`) found a possible twin of
    * this create (same kind, same name or strong identity, as a record or a
@@ -1228,12 +1362,15 @@ export interface PermissionCheckBaseOpts {
    */
   possibleDuplicate?: boolean;
   /**
-   * The session update's door PROVED the session is the acting agent's OWN
-   * (plan d679e92c C6, founder 2026-10-31): an agent session the agent is on
-   * and no person ever wrote on (`isAgentsOwnSession`, update-session.ts).
-   * Its criteria change then applies directly — with a revertible line in the
-   * room — instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY
-   * by `updateFocusSession`; every other floor and rule still decides.
+   * The session update's door PROVED this criteria change is the acting
+   * agent's OWN to make (`isOwnSessionCriteriaChange`, update-session.ts): an
+   * undoable change on a session the agent started that adds no capability
+   * check and edits or drops no criterion its playbook gave or a person may
+   * own. It then applies directly — with a revertible line in the room —
+   * instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY by the
+   * two session update doors (`updateFocusSession`, Hub
+   * `PATCH /focus-sessions/:id`), from that one predicate; every other floor
+   * and rule still decides.
    */
   ownSessionCriteria?: boolean;
   /**
@@ -1263,6 +1400,8 @@ export interface PermissionCheckBaseOpts {
     humanOnly: boolean;
     outOfTerminal?: boolean;
     atSessionBirth?: boolean;
+    /** Born in this status (`initialStatusFloor`): `BORN_FINAL`, not `LIFECYCLE_TERMINAL`. */
+    born?: boolean;
   };
   /**
    * An AGENT's write its key's grant does not permit is filed as a PENDING
@@ -1283,6 +1422,15 @@ export interface PermissionCheckBaseOpts {
    * the key from approving its own request holds for agent credentials only.
    */
   proposeBeyondGrant?: boolean;
+  /**
+   * The PERSON asks for a review of their own write: it is filed as a
+   * pending proposal even when their role could apply it, after the grant and
+   * RBAC rungs (a person who may not write at all is still refused). Not a
+   * force: the person chose it. Ignored for an agent (it proposes anyway).
+   * Set ONLY by `cells.versions.sendForReview` (a draft cell version sent for
+   * review by its author, founder 7 Dec 2026).
+   */
+  personRequestsReview?: boolean;
   /**
    * Lifecycle complete escape for focus sessions (pack mode).
    *
@@ -1346,6 +1494,10 @@ export type PermissionCheckOpts = PermissionCheckBaseOpts & GovernedWritePair;
 export async function checkPermissionOrPropose(
   callerOpts: PermissionCheckOpts
 ): Promise<PermissionResult> {
+  // THE run fence (0510): a worker's run that was replaced (a newer run, a
+  // hand-off, the session closed) writes nothing, executed or proposed. Only
+  // a request naming its run is read; it throws `RUN_SUPERSEDED` (409).
+  await assertRunNotFenced();
   const opts = withNamedSession(callerOpts);
   const result = await evaluatePermission(opts, false);
   if ("__dryRunPropose" in result) {
@@ -1357,6 +1509,10 @@ export async function checkPermissionOrPropose(
     );
     return { denied: true, reason: "Permission check error" };
   }
+  // D4 shadow (finding 960ff25a): inside an AI-service turn with no agent on
+  // this write, log what the gate would decide with the turn's `act.sub` as
+  // the agent. Measures only: not awaited, never changes `result`.
+  shadowD4Verdict(opts, verdictOf(result), previewPermissionDecision);
   // D6: a write (executed OR proposed) attributed to a STALE session is the
   // agent coming back — revive the session and its stale run. Here because
   // this is the one door every governed write passes; never on a denial,
@@ -1376,7 +1532,6 @@ export async function checkPermissionOrPropose(
  *   - no `proposals` row (pending OR auto-approved receipt)
  *   - no `.requested` event append
  *   - no notification / broadcast / side-effect emission
- *   - no `workspace.join` proposal
  *   - no daily agent-proposal-cap consumption (the cap is not even read)
  *
  * Reads (RBAC lookup, profile resolution, governance rules, workspace settings,
@@ -1460,10 +1615,13 @@ interface AnonymousPolicyFacts {
         humanOnly: boolean;
         outOfTerminal?: boolean;
         atSessionBirth?: boolean;
+        born?: boolean;
       }
     | undefined;
   /** rung 2.07 — 4d's pod-admin schema-change floor, resolved on the human principal. */
   podAdminSchemaChange: boolean;
+  /** rung 2.09 (page) — the AI write makes an executable HTML page (`writesHtmlPage`). */
+  agentHtmlPage: boolean;
   /** rung 2.8 — the resolved `governance_rules` verdict ("any"-principal rules only). */
   governanceRuleVerdict: "auto" | "propose" | "deny" | undefined;
   /** rung 2.8 attribution — the rule behind the verdict (echoed on execute, never decides). */
@@ -1507,6 +1665,8 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *   2.06 ARBITRARY EXEC    — FIRES (previously hand-mirrored here).
  *   2.07 POD-ADMIN SCHEMA  — FIRES. Resolved by 4d on `userId`, the human the
  *                            write acts for — not on an agent row.
+ *   2.09 HTML PAGE         — FIRES. An unattributed AI write of an executable
+ *                            HTML page is reviewed like an agent's (D1).
  *   2.1  forcePropose      — FIRES (previously hand-mirrored here).
  *   2.1  criteriaChange    — FIRES (an AI write changing a session's criteria).
  *   2.1  possibleDuplicate — FIRES (an AI create with a possible twin).
@@ -1534,9 +1694,6 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *   2.8  GOVERNANCE_RULES  — FIRES (previously hand-mirrored here).
  *   3    OWNED WORKSPACE   — NO-OP. Ownership means `workspace.linkedAgentId ===
  *                            agentUserId`; with no agent that can never be true.
- *   4    explicit autoApproveFor — NO-OP by design (`undefined`), so rung 8
- *                            falls back to DEFAULT_AUTO_APPROVE — byte-identical
- *                            to what this path did by hand.
  *   5    writesRequireProposal — NO-OP, **and it has no reachable source**. The
  *                            flag lives ONLY on `users.agentMetadata`
  *                            (schema/users.ts:25); there is no workspace-level
@@ -1548,8 +1705,6 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *                            rung 2.8, which DOES now fire correctly (before
  *                            this change the deprecated `aiAutoApprove` toggle
  *                            could silently override it).
- *   6    agent-owned mode + destructive — NO-OP; destructive already returned at
- *                            2.5, so the rung is unreachable regardless.
  *   7    PER-CHANNEL GRANT — NO-OP. `channelCapabilities: undefined`. A grant is
  *                            a per-teammate row keyed on a channel MEMBER; an
  *                            unattributed key is not a member of anything.
@@ -1567,6 +1722,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     possibleDuplicate: facts.possibleDuplicate,
     lifecycleMove: facts.lifecycleMove,
     podAdminSchemaChange: facts.podAdminSchemaChange,
+    agentHtmlPage: facts.agentHtmlPage,
     governanceRuleVerdict: facts.governanceRuleVerdict,
     governanceRuleId: facts.governanceRuleId,
     governanceRuleNamesWrite: facts.governanceRuleNamesWrite,
@@ -1579,14 +1735,11 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     agentCapabilities: undefined, // rung 1
     subjectKind: undefined, // rung 1 — read only alongside agentCapabilities
     isAgentOwnedWorkspace: undefined, // rung 3
-    autoApproveFor: undefined, // rung 4 → rung 8 uses DEFAULT_AUTO_APPROVE
     writesRequireProposal: undefined, // rung 5 — no reachable source
-    governanceMode: undefined, // rung 6
     channelCapabilities: undefined, // rungs 2.7-tighten + 7
     capabilityGovernance: undefined, // rung 2.7
     capabilityExecMode: undefined, // rung 2.7
     ceilingVerdict: undefined, // rung 2.56 — DEFERRED (see table above)
-    allowDestructiveAutoApprove: undefined, // never: no "Crazy" mode here
     // B3: the own-organise class needs an ATTRIBUTED agent and its key's own
     // records — an unattributed write is never "its own".
     ownWorkOrganise: undefined,
@@ -1594,9 +1747,18 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // B6: only an attributed agent's run is held as the person's draft
     // (`runPlaybook` holds on `agentUserId`); an unattributed write never is.
     heldAsDraft: undefined,
+    heldBeforeAnyEffect: undefined,
+    // The pod's floor switches yield 2.08 / 2.09 for an ATTRIBUTED agent
+    // only: an unattributed write keeps both floors.
+    floorsYield: undefined,
     // The host step's second pass judges an agent AS its computer; an
     // unattributed key has no agent and runs on no computer.
     hostPass: undefined,
+    // A batch member's reason comes from the AGENT's member verdict
+    // (`capture.execute` asks it only for an attributed agent).
+    forcedForMemberReason: undefined,
+    // The confused-deputy guard is the automation door's (`@synap/jobs`).
+    setOffAutomation: undefined,
   };
   return input;
 }
@@ -1625,6 +1787,10 @@ async function evaluatePermission(
     nodeId,
     channelCapabilities,
   } = opts;
+  // The write every rung below JUDGES: the door's own pair, or a blocker
+  // release's session update (`releasesSessionBlocker`). What is filed
+  // (proposal, receipt) keeps the door's own pair.
+  const judged = judgedWriteOf(opts);
   // Where a proposal or receipt is filed. Record only: every rung below
   // decides on `workspaceId`.
   const filedWorkspaceId =
@@ -1698,17 +1864,28 @@ async function evaluatePermission(
   // The one exception is a door that asks for it (`proposeBeyondGrant`, a
   // template update) on an AGENT's write: it goes on to RBAC, then is filed
   // as a pending proposal below (`beyondGrant`) — never executed.
+  // A blocker release is checked as the session update door checks it
+  // (`judged.grantWrite`); every other write as its own door.
   const grantDenied = await grantWriteDenial({
-    subjectType,
-    action,
-    workspaceId:
-      opts.grantWorkspaceId !== undefined ? opts.grantWorkspaceId : workspaceId,
-    projectId,
-    data: data as Record<string, unknown> | undefined,
-    namedPermission: opts.grantNamedPermission,
-    ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
-    ...(opts.grantProjectIdIsStored
-      ? { storedProjectIds: projectId ? [projectId] : null }
+    ...(judged.grantWrite ?? {
+      subjectType,
+      action,
+      workspaceId:
+        opts.grantWorkspaceId !== undefined
+          ? opts.grantWorkspaceId
+          : workspaceId,
+      projectId,
+      data: data as Record<string, unknown> | undefined,
+      namedPermission: opts.grantNamedPermission,
+      ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
+      ...(opts.grantProjectIdIsStored
+        ? { storedProjectIds: projectId ? [projectId] : null }
+        : {}),
+    }),
+    // Filed as a proposal below (`beyondGrant`): the proposal is the ask, so
+    // no request to widen the key (a purge request would ask for the purge).
+    ...(opts.proposeBeyondGrant && agentUserId
+      ? { proposedBeyondGrant: true }
       : {}),
   });
   const beyondGrant =
@@ -1756,13 +1933,21 @@ async function evaluatePermission(
     }
   }
 
-  // 2. Determine required permission (canonical map in @synap/governance-policy)
-  const requiredPermission = requiredPermissionFor(action);
+  // 2. Determine required permission (canonical map in @synap/governance-policy).
+  // One exception: a PERSON makes a cell version live only as an owner or
+  // admin of its space (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`),
+  // so `cell/define` asks `manage` of a person. An editor then lands on the
+  // "member with an insufficient role" branch below and PROPOSES. An agent
+  // keeps `write`: it always proposes a cell (rung 2.09), and its approval is
+  // owner/admin only (`review-authority.ts`).
+  const cellLiveWrite = makesCellLive(subjectType, action);
+  const requiredPermission =
+    cellLiveWrite && !agentUserId
+      ? "manage"
+      : requiredPermissionFor(judged.action);
 
-  // 3. Determine effective user for permission check
-  const effectiveUserId = agentUserId || userId;
-
-  // 4. Check workspace permission using the effective user's role
+  // 3-4. Check workspace permission with the person's role: an agent is
+  // never a member, it acts through its person's membership.
   try {
     const { eq } = await import("@synap/database");
 
@@ -1772,58 +1957,21 @@ async function evaluatePermission(
     if (workspaceId) {
       const result = await verifyWorkspaceAccess({
         userId,
-        agentUserId,
         workspaceId,
         requiredPermission,
-        subjectType,
-        action,
-        data,
-        sessionId,
+        asAgent: !!agentUserId,
       });
 
       if (!result.allowed) {
-        // PRODUCT DECISION ("agent asks to join"): an agent actor that is not yet
-        // a member of the workspace does not hard-deny — instead it files a
-        // `workspace.join` proposal the human can approve. Approval materializes a
-        // workspace_members row (`workspace/join` executor) and replays the
-        // write when its pair is replayable (deferred writes — see
-        // `maybeCreateWorkspaceJoinProposal`); any other write the agent
-        // retries. Any OTHER denial (insufficient role for a
-        // member, etc.) still hard-denies. Gated on the membership-miss reason so a
-        // member-but-under-privileged agent is NOT silently escalated to a join.
         const isMembershipMiss = result.reason === WORKSPACE_MEMBERSHIP_MISS;
         if (isMembershipMiss && agentUserId) {
-          const join = await maybeCreateWorkspaceJoinProposal({
-            dryRun,
-            agentUserId,
-            requesterUserId: userId,
-            workspaceId,
-            correlationId,
-            threadId,
-            commandRunId,
-            sourceMessageId,
-            sessionId,
-            // Thread the original subject + data so the proposal card shows
-            // WHAT the agent wanted to do (e.g. create a session with goal X).
-            // Without this, every join proposal looks identical — the reviewer
-            // can't tell if the agent wants to create a session, write an entity,
-            // or execute a capability.
-            requestedSubjectType: subjectType,
-            requestedAction: action,
-            requestedData: data,
-            requestedProjectId: projectId,
-            requestedReasoning: opts.reasoning,
-            requestedExpectedLabel: opts.expectedLabel,
-          });
-          if (join) return join;
-          // Not an agent user row (defence-in-depth) → fall through to deny.
+          return { denied: true, reason: AGENT_PERSON_NOT_MEMBER };
         }
-        // AGENT + insufficient ROLE (a member, but its role lacks this
-        // permission — e.g. an editor agent attempting a destructive `delete`,
-        // which needs owner): route to a PROPOSAL rather than hard-denying.
-        // Extends the same "agent denial → reviewable proposal" philosophy as
-        // the workspace-join branch above — an agent's role gates AUTO
-        // execution, not the ability to PROPOSE. The human owner (who DOES hold
+        // AGENT + insufficient ROLE (its person is a member, but that role
+        // lacks this permission — e.g. an editor attempting a destructive
+        // `delete`, which needs owner): route to a PROPOSAL rather than
+        // hard-denying. The role gates AUTO execution, not the ability to
+        // PROPOSE. The human owner (who DOES hold
         // the permission) authorizes it at approval time. Direct users are NOT
         // affected: a user is the authority, so an under-privileged user is
         // still correctly denied. Guarded to genuine agent user rows.
@@ -1893,8 +2041,11 @@ async function evaluatePermission(
           const policy =
             settings?.aiGovernance?.proposalApprovalPolicy ??
             "owner_and_admins";
-          const reviewerRoles =
-            policy === "any_editor"
+          // A cell version is approved by an owner or admin whatever the
+          // space's policy (the review ladder's cell rung).
+          const reviewerRoles: string[] = cellLiveWrite
+            ? [...CELL_LIVE_ROLES]
+            : policy === "any_editor"
               ? ["owner", "admin", "editor"]
               : ["owner", "admin"];
           const reviewerRows = await db
@@ -1935,15 +2086,77 @@ async function evaluatePermission(
         }
         logger.warn(
           {
-            userId: effectiveUserId,
+            userId,
             workspaceId,
             requiredPermission,
             reason: result.reason,
           },
           "Permission denied"
         );
+        // A member refused a cell write reads who can and the route open to
+        // them; a non-member keeps the membership reason.
+        if (cellLiveWrite && result.role && !isMembershipMiss) {
+          return { denied: true, reason: cellLiveRuleMessage("space") };
+        }
         return { denied: true, reason: result.reason || "Permission denied" };
       }
+    }
+
+    // 3b. A PERSON asked for a review of their own write
+    // (`personRequestsReview`): filed as a pending proposal, after the grant
+    // and RBAC rungs above, whatever their role could apply.
+    if (opts.personRequestsReview === true && !agentUserId) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        proposedByUserId: userId,
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason:
+          "Sent for review by its author: it applies once a reviewer approves it.",
+      });
+    }
+
+    // 3c. A TEMPLATE install by someone who is not a pod admin (founder,
+    // 8 Dec 2026: "It is a request: a pod admin approves it"; finding
+    // e5d12f7d): a template reaches the whole pod whatever space it names, so
+    // it is filed as a pending proposal, after the grant and RBAC rungs above
+    // and before any rung that could auto-approve it. The person is the one
+    // asked about, also behind an agent: an agent's template install is
+    // otherwise held only by a floor a pod switch can lift (rung 2.09), and a
+    // rule could then apply it. The install rung of the review ladder lets
+    // only a pod admin decide it (`proposalInstallsPackage`). The rule is
+    // `services/capabilities/install-scope.ts`'s. A pod admin, and their
+    // agents, go on through the ladder as before.
+    const templateRule =
+      subjectType === "workspace"
+        ? await import("../services/capabilities/install-scope.js")
+        : null;
+    if (
+      templateRule &&
+      templateRule.workspaceWriteAppliesTemplate(action, data) &&
+      !(await templateRule.mayInstallTemplate(userId))
+    ) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        ...(agentUserId ? {} : { proposedByUserId: userId }),
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason: templateRule.TEMPLATE_INSTALL_REQUEST_REASON,
+      });
     }
 
     // 4a. Beyond the key's grant, on a door that asks for it (rung 0,
@@ -2088,6 +2301,16 @@ async function evaluatePermission(
         podAdminSchemaChange = true;
       }
     }
+    // An AI write that makes an executable HTML page is always reviewed
+    // (rung 2.09, decision D1 default): one classification of the write's
+    // data, whatever door it came through. A person's own page never is.
+    const agentHtmlPage =
+      isAiWrite &&
+      writesHtmlPage(
+        subjectType,
+        action,
+        data as Record<string, unknown> | undefined
+      );
 
     // Session-scoped force-propose: an unattended propose-only playbook's session
     // (e.g. CRM hygiene) stamps `metadata.governance.forceProposeWrites` so every
@@ -2228,10 +2451,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // #4 instruction-provenance ACTIVATION: resolve the acting channel for
       // this agent turn. An explicit `opts.channelId` (a future per-turn routing
@@ -2250,22 +2476,27 @@ async function evaluatePermission(
       // autoApproveFor list over the workspace override
       // (`preferAgentMetadataAutoApproveFor: true`). The propose/execute SIDE
       // EFFECTS below are this door's own concern and stay here.
-      const gov = await resolveAgentGovernanceDecision({
+      const ladder = await resolveAgentGovernanceDecision({
         db,
         agentUserId,
         workspaceId,
-        subjectType,
-        action,
+        // A blocker release is judged as its session's update (`judged`).
+        subjectType: judged.subjectType,
+        action: judged.action,
         channelCapabilities,
         subjectProfileSlug,
         subjectEntityId:
-          typeof data?.id === "string"
+          judged.subjectEntityId ??
+          (typeof data?.id === "string"
             ? data.id
             : typeof data?.entityId === "string"
               ? data.entityId
-              : null,
+              : null),
         subjectUoValidated,
         forcePropose: effectiveForcePropose,
+        ...(opts.forcedForMemberReason
+          ? { forcedForMemberReason: opts.forcedForMemberReason }
+          : {}),
         criteriaChange: isAgentCriteriaChange,
         possibleDuplicate: isAgentPossibleDuplicate,
         lifecycleMove: opts.lifecycleMove,
@@ -2273,8 +2504,11 @@ async function evaluatePermission(
         // forcePropose above wins at 2.1); the proof only reaches the store.
         ownWorkOrganise: opts.ownWorkOrganise,
         heldAsDraft: opts.heldAsDraft,
+        heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
+        ...(opts.orchestratorOf ? { orchestratorOf: opts.orchestratorOf } : {}),
         podAdminSchemaChange,
+        agentHtmlPage,
         // #4 instruction-provenance (rung 2.55): the acting channel + the human
         // owner let the ladder classify origin trust server-side and force-propose
         // a would-be-auto write from an untrusted (external / bridge) channel.
@@ -2284,8 +2518,48 @@ async function evaluatePermission(
         // Text tiers (b): a human-owned entity's body rides the entity lane.
         subjectDocumentId: subjectDocumentIdOf(subjectType, data),
       });
+      // An OUTSIDE AI's Synap AI turn (decision 4): the ladder above judged
+      // Synap AI; the outside AI's own write mode applies too, the stricter
+      // of the two. Tighten only: a write that would apply proposes instead.
+      const gov: typeof ladder =
+        ladder.decision === "execute" &&
+        !ladder.labPod &&
+        (await outsideAgentWriteModeAsks({
+          subjectType: judged.subjectType,
+          action: judged.action,
+          workspaceId,
+        }))
+          ? {
+              decision: "propose",
+              reason: PROPOSE_REASON.GOVERNANCE_RULE,
+              reasonCode: "GOVERNANCE_RULE",
+            }
+          : ladder;
 
       if (gov.decision === "deny") {
+        // Refused by the agent's own LIMIT (rung 1): recorded like a key's
+        // grant refusal, so it files the key's ONE request and its owner sees
+        // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
+        // could not run 21c5b6 / 2d35c3). Awaited (it never rejects): a run's
+        // turn end reads this record to fail the run, so it must land before
+        // the refused call answers. A dry run records nothing.
+        if (gov.missingPermission && !dryRun) {
+          const missingPermission = gov.missingPermission;
+          // An app's key: recorded, no request (an app's access is changed
+          // on its page), as at the grant rung.
+          const app = !!getRequestGrant()?.clientId;
+          await import("../services/access-requests/refusals.js")
+            .then(({ noteAccessRefusal }) =>
+              noteAccessRefusal({
+                // The calling key, read inside (`getRequestApiKeyId`).
+                keyId: undefined,
+                permissions: [missingPermission],
+                door: "write",
+                app,
+              })
+            )
+            .catch(() => null);
+        }
         return {
           denied: true,
           reason: gov.reason,
@@ -2511,7 +2785,7 @@ async function evaluatePermission(
             data: data ?? {},
             autoApproved: {
               matchedPattern: findMatchingPattern(
-                `${subjectType}.${action}`,
+                `${judged.subjectType}.${judged.action}`,
                 (gov.decision === "execute"
                   ? gov.explicitAutoApproveFor
                   : undefined) ?? DEFAULT_AUTO_APPROVE
@@ -2576,6 +2850,8 @@ async function evaluatePermission(
         const {
           expectedLabel: _callerSlotClaim,
           expectedKey: _callerSlotKey,
+          // Only `proposals.reopen` stamps a keep.
+          [PROPOSAL_KEPT_KEY]: _callerKeep,
           ...receiptData
         } = data ?? {};
         try {
@@ -2617,7 +2893,9 @@ async function evaluatePermission(
                 ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
                 _autoApprove: {
                   matchedPattern: findMatchingPattern(
-                    eventKey,
+                    // The key the ladder judged (a release: its session's
+                    // update), so the pattern named is the one that matched.
+                    `${judged.subjectType}.${judged.action}`,
                     // This block is entered on `execute` OR `lifecycleCloseEscape`,
                     // so `gov` is NOT narrowed to the execute variant — read
                     // `explicitAutoApproveFor` only when it actually is one.
@@ -2629,6 +2907,11 @@ async function evaluatePermission(
                   // the engine only when that rung is the one that executed.
                   ...(gov.decision === "execute" && gov.governanceRuleId
                     ? { governanceRuleId: gov.governanceRuleId }
+                    : {}),
+                  // A lab pod applied a write that would have been a proposal:
+                  // the receipt says so (UI loop D1).
+                  ...(gov.decision === "execute" && gov.labPod
+                    ? { reason: LAB_POD_REASON }
                     : {}),
                   approvedAt: new Date().toISOString(),
                   approvedBy: "system:auto_approve",
@@ -2775,20 +3058,24 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // rung 2.8 — the ONE user-editable governance store.
       // `includeAgentPrincipal: false`: there is no agent user here to attribute
       // an agent-scoped rule to, so only "any"-principal (workspace-authored)
       // rules are eligible.
       // Text tiers (b): the rule store is read on the lane the engine decides on.
+      // A blocker release is judged as its session's update (`judged`).
       const lane = await resolveGovernanceLane({
         db,
-        subjectType,
-        action,
+        subjectType: judged.subjectType,
+        action: judged.action,
         subjectDocumentId: subjectDocumentIdOf(subjectType, data),
       });
       const ruleMatch = await resolveGovernanceRule({
@@ -2814,8 +3101,8 @@ async function evaluatePermission(
 
       const gov = decideAgentPolicy(
         anonymousPolicyInput({
-          subjectType,
-          action,
+          subjectType: judged.subjectType,
+          action: judged.action,
           subjectProfileSlug,
           subjectUoValidated,
           forcePropose: effectiveForcePropose,
@@ -2823,6 +3110,7 @@ async function evaluatePermission(
           possibleDuplicate: isAgentPossibleDuplicate,
           lifecycleMove: opts.lifecycleMove,
           podAdminSchemaChange,
+          agentHtmlPage,
           governanceRuleVerdict: ruleMatch?.verdict,
           governanceRuleId: ruleMatch?.ruleId,
           governanceRuleNamesWrite: ruleMatch?.namesWrite,
@@ -2904,7 +3192,8 @@ async function evaluatePermission(
             autoApproved: {
               principal: "anonymous",
               matchedPattern: findMatchingPattern(
-                eventKey,
+                // The key the ladder judged (a release: its session's update).
+                `${judged.subjectType}.${judged.action}`,
                 DEFAULT_AUTO_APPROVE
               ),
               ...(gov.verdict === "execute" && gov.governanceRuleId
@@ -2930,6 +3219,8 @@ async function evaluatePermission(
         // is logged loudly rather than swallowed. The PRIMARY durable audit
         // remains the event spine.
         let autoApprovedProposalId: string | undefined;
+        // Only `proposals.reopen` stamps a keep.
+        const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
         const receiptProjectId = await deriveProposalProjectId({
           projectId,
           sessionId: sessionId ?? null,
@@ -2945,7 +3236,7 @@ async function evaluatePermission(
               targetId: String(data?.id ?? randomUUID()),
               proposalType: eventKey,
               data: {
-                ...data,
+                ...filedData,
                 ...(correlationId ? { correlationId } : {}),
                 ...(requestedEventId ? { requestedEventId } : {}),
                 ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
@@ -2958,7 +3249,9 @@ async function evaluatePermission(
                   // Present only when rung 8 matched; absent when the legacy
                   // `aiAutoApprove` toggle is what granted the write.
                   matchedPattern: findMatchingPattern(
-                    eventKey,
+                    // The key the ladder judged (a release: its session's
+                    // update), as the agent path's receipt names it.
+                    `${judged.subjectType}.${judged.action}`,
                     DEFAULT_AUTO_APPROVE
                   ),
                   // Rung 2.8's rule, when it (not rung 8 / the toggle) decided.
@@ -3451,6 +3744,23 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
 }
 
 /**
+ * " as <label>" for a proposal whose hand names a role (`handedRole`, the
+ * hand-role door's `{slug, label}`); "" when it names none.
+ */
+function handedRoleClause(data: Record<string, unknown>): string {
+  const role = data.handedRole;
+  if (!role || typeof role !== "object") return "";
+  const { label, slug } = role as Record<string, unknown>;
+  const name =
+    typeof label === "string" && label.trim()
+      ? label.trim()
+      : typeof slug === "string" && slug.trim()
+        ? slug.trim()
+        : null;
+  return name ? ` as ${name}` : "";
+}
+
+/**
  * Build a short human-readable summary of what's being proposed.
  * Example: `Create task "Design new onboarding flow"`
  *          `Delete entity ent_abc`
@@ -3461,6 +3771,12 @@ export function buildProposalSummary(
   action: string,
   data: Record<string, unknown>
 ): string {
+  // An AI's request to delete for good (`entity/purge`, founder decision 3):
+  // the words say it is final, never the door's bare "Purge".
+  if (subjectType === "entity" && action === "purge") {
+    const name = payloadName(data.title);
+    return name ? `Delete "${name}" for good` : "Delete a record for good";
+  }
   // A capability asked for one of the person's computers: "Add ffmpeg and
   // install it on Mac", never the door's "Request Installation". Stored, so
   // activity, session titles and notifications read the same words as the
@@ -3474,6 +3790,17 @@ export function buildProposalSummary(
   // never the generic "Create Kind" of the define door it rides.
   if (subjectType === "profile" && data.updateExistingProfile === true) {
     return buildDescriptiveProfileUpdateSummary(data);
+  }
+  // An extension's switch (`workspaces.setExtension`): it names the extension
+  // AND the space, never `Update Space "grants"` (the slug read as the space).
+  if (
+    subjectType === "workspace" &&
+    action === "update" &&
+    data.operation === "set_extension"
+  ) {
+    const name = payloadName(data.extensionName) ?? payloadName(data.slug);
+    const space = payloadName(data.spaceName);
+    return `Switch ${name ? `"${name}"` : "an extension"} ${data.on === true ? "on" : "off"}${space ? ` in ${space}` : ""}`;
   }
   // A template apply onto the space that already holds the template (Hub
   // `/packages/apply`, `operation: "template_update"`) — "Update Space
@@ -3509,6 +3836,13 @@ export function buildProposalSummary(
     const name = payloadName(data.name);
     return name ? `Add ${noun} "${name}"` : `Add a ${noun}`;
   }
+  // A surface create or attach: the door wrote its own sentence in `title`
+  // (`Create Document "X"`, naming what the reviewer gets: a document, a
+  // view), never wrapped in the plumbing word "Surface" (founder, 29 Nov 2026).
+  if (subjectType === "surface") {
+    const sentence = payloadName(data.title);
+    if (sentence) return sentence;
+  }
   // An agent's Library organisation (`library/organize`): the door wrote the
   // one-line summary from the ops and the names it resolved.
   if (
@@ -3543,16 +3877,48 @@ export function buildProposalSummary(
   }
   // focus_session HAND-OFF — an agent putting another agent on the roster
   // (`services/focus-sessions/agent-hand-off.ts`). Names who gets the work.
-  if (subjectType === "focus_session" && action === "assign_agent") {
+  // Its other half, `remove_agent` (`gateAgentRemoval`), names who is taken
+  // off; an `assign_agent` filed before that door existed carries
+  // `removeAgentId` and reads the same.
+  if (
+    subjectType === "focus_session" &&
+    (action === "assign_agent" || action === "remove_agent")
+  ) {
     const name = sessionLabelOf(data);
     const agent =
       typeof data.agentName === "string" && data.agentName.trim()
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
+    // A REASSIGN (plan 50e1ee8e W2): one hand-off carrying both halves.
+    const reassign =
+      action === "assign_agent" &&
+      typeof data.removeAgentId === "string" &&
+      typeof data.addAgentId === "string";
+    if (
+      !reassign &&
+      (action === "remove_agent" || typeof data.removeAgentId === "string")
+    ) {
+      return name
+        ? `Take ${agent} off ${noun} "${name}"`
+        : `Take ${agent} off a ${noun}`;
+    }
+    if (reassign) {
+      const replaced =
+        typeof data.removedAgentName === "string" &&
+        data.removedAgentName.trim()
+          ? data.removedAgentName
+          : "another agent";
+      const asRole = handedRoleClause(data);
+      return name
+        ? `Hand ${noun} "${name}" to ${agent}${asRole} in place of ${replaced}`
+        : `Hand a ${noun} to ${agent}${asRole} in place of ${replaced}`;
+    }
+    // The role it wears for this work travels with the hand (`handedRole`).
+    const as = handedRoleClause(data);
     return name
-      ? `Hand ${noun} "${name}" to ${agent}`
-      : `Hand a ${noun} to ${agent}`;
+      ? `Hand ${noun} "${name}" to ${agent}${as}`
+      : `Hand a ${noun} to ${agent}${as}`;
   }
   // WHO IS ON A GOAL (W3) — the goal hand-off (`track/assign_agent`) and an
   // agent's participant change under `track/update`: names the goal, who, and
@@ -3585,7 +3951,11 @@ export function buildProposalSummary(
         ? data.targetName
         : undefined);
     if (goal) {
-      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"`;
+      // A start that hands its agents a role says it (`handedRole`).
+      const as = handedRoleClause(data);
+      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"${
+        as ? `, its agents handed${as}` : ""
+      }`;
     }
   }
 
@@ -3699,10 +4069,14 @@ export function buildProposalSummary(
   const composite = labelFromOperations(
     (data as { operations?: unknown }).operations
   );
+  // `targetObjectKind` is what the gate read the target as when its kind is
+  // not its table (a skill that is a rule: `resolveSkillObjectKind`).
   const objectKind =
     typeof data.profileSlug === "string" && data.profileSlug
       ? data.profileSlug
-      : (composite?.objectKind ?? subjectType);
+      : (composite?.objectKind ??
+        payloadName(data.targetObjectKind) ??
+        subjectType);
   // A FOCUS SESSION is named by `resolveSessionTitle` — the ONE display-name
   // door — not by picking `goal` out of the chain below.
   //
@@ -3813,32 +4187,6 @@ function fieldSlugList(fields: unknown[]): string {
   return ` ${listed}${more}`;
 }
 
-/**
- * The `proposalType` a WORKSPACE-JOIN gate carries. `maybeCreateWorkspaceJoinProposal`
- * is the only producer; every governed write door can receive it, because the gate
- * fires for ANY agent write into a workspace the agent is not yet a member of.
- */
-export const JOIN_GATE_PROPOSAL_TYPE = "join";
-
-/**
- * Summary for a proposed response that turned out to be a JOIN gate. Doors that
- * SYNTHESIZE a summary from (subjectType, action) must use this instead — the
- * synthesized "Update entity …" narrates a write that was never proposed.
- */
-export const JOIN_GATE_SUMMARY =
-  "Workspace access required — a workspace JOIN request is pending review";
-
-/**
- * The words for a join gate that KEPT the write (`perm.deferred`). "Proposed is
- * success" holds: approving the join replays the write as the agent, through
- * the normal ladder — it may then apply, or ask for its own review.
- */
-export const JOIN_GATE_DEFERRED_MESSAGE =
-  "Workspace access was required, so a workspace JOIN request was filed for " +
-  "review, and this write was kept on it. When the join is approved, the write " +
-  "is replayed for you (it then applies, or asks for its own review) — do not " +
-  "resend it, and do not retry it into a different workspace.";
-
 // The held-writes pack's identity lives in a leaf module so a reader of it
 // (`session-content-redaction.ts`) does not import this whole gate.
 export {
@@ -3861,43 +4209,17 @@ export const HELD_WRITE_MESSAGE =
   "of today's in ONE review for the person. Each write they keep is replayed " +
   "for you when they approve — do not resend it.";
 
-/** True when a proposed-branch result is a workspace-JOIN gate, not the requested write. */
-export function isJoinGate(proposalType: string | undefined | null): boolean {
-  return proposalType === JOIN_GATE_PROPOSAL_TYPE;
-}
-
 /**
- * The `message` a governed door returns on its proposed branch.
- *
- * WHY THIS EXISTS: the join gate DEGRADES the write — it files a
- * `workspace.join` proposal INSTEAD of the content proposal the caller asked
- * for. A door that hardcodes "<X> proposed for review" then narrates a write
- * that was never proposed, and the agent reading it builds a wrong theory of
- * what is pending. `proposalType` is the discriminator that already rides the
- * result; this derives the prose FROM it instead of ignoring it.
- *
- * Same family as the "PHANTOM ENVELOPE ID FIX" in `entities/create.ts`: on a
- * join gate, also OMIT any pre-allocated id (`proposedEntityId` and friends) —
- * an id that can never resolve is worse than an absent field.
- *
- * `deferred` is the gate's `perm.deferred`: the write was KEPT on the join and
- * is replayed as the agent once the join is approved, so it must not be resent.
+ * The `message` a governed door returns on its proposed branch: a write held
+ * on today's pack says so, any other proposal says what was proposed.
  */
 export function proposedMessageFor(
   proposalType: string | undefined | null,
-  contentMessage: string,
-  deferred?: boolean
+  contentMessage: string
 ): string {
-  if (proposalType === HELD_WRITES_PROPOSAL_TYPE) return HELD_WRITE_MESSAGE;
-  if (!isJoinGate(proposalType)) return contentMessage;
-  if (deferred) return JOIN_GATE_DEFERRED_MESSAGE;
-  return (
-    "Workspace access was required, so a workspace JOIN request was filed for " +
-    "review INSTEAD of the requested write — nothing about the write itself is " +
-    "pending yet, and no id was allocated for it. Approve the join, then retry " +
-    "the write. If you cannot wait for approval, ASK THE USER where this should " +
-    "go — do not retry into a different workspace hoping it lands."
-  );
+  return proposalType === HELD_WRITES_PROPOSAL_TYPE
+    ? HELD_WRITE_MESSAGE
+    : contentMessage;
 }
 
 /**
@@ -3975,7 +4297,7 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * from the INSERT so it can run AFTER the transaction commits — we never hold a
  * tx open across this notification network/queue work (would pin a pool conn).
  */
-async function notifyProposalCreated(
+export async function notifyProposalCreated(
   proposal: typeof proposals.$inferSelect,
   input: CreatePendingProposalInput
 ): Promise<void> {
@@ -4018,6 +4340,7 @@ async function notifyProposalCreated(
         input.notificationDescription ??
         `${input.proposalType} ${input.targetType}`,
       agentUserId: input.agentUserId ?? undefined,
+      sessionId: proposal.sessionId,
     }).catch(() => {});
   }
   // Pod-wide proposal (workspaceId === null): no workspace membership to notify,
@@ -4039,25 +4362,9 @@ async function notifyProposalCreated(
             input.notificationDescription ??
             `${input.proposalType} ${input.targetType}`,
           agentUserId: input.agentUserId ?? undefined,
+          sessionId: proposal.sessionId,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: input.userId,
-      workspaceId: input.workspaceId ?? undefined,
-      data: {
-        proposalStatus: "created",
-        targetType: input.targetType,
-        changeType: input.proposalType,
-        correlationId:
-          typeof input.data.correlationId === "string"
-            ? input.data.correlationId
-            : undefined,
-        requestedEventId:
-          typeof input.data.requestedEventId === "string"
-            ? input.data.requestedEventId
-            : undefined,
-      },
-    },
+    proposalId: proposal.id,
   });
 }
 
@@ -4068,13 +4375,18 @@ export async function createPendingProposal(
    * the caller's transaction and notifications are SKIPPED here — the caller must
    * invoke notifyProposalCreated() AFTER the tx commits (see createProposal).
    */
-  tx?: DbTx
+  tx?: DbTx,
+  /**
+   * `canApplyAsked`: the caller asked the one filing check itself, before
+   * the event it writes first (`createEventBackedProposal`).
+   */
+  opts: { canApplyAsked?: true } = {}
 ) {
   // Public shape unchanged (returns the row) so the many simple callers stay
   // as-is; they still benefit transparently from the SSOT's dedup guard (they
   // get the existing row back, no duplicate). Only createProposal needs the
   // `deduped` signal — it uses createPendingProposalRow directly.
-  const { proposal } = await createPendingProposalRow(input, tx);
+  const { proposal } = await createPendingProposalRow(input, tx, opts);
   return proposal;
 }
 
@@ -4132,8 +4444,38 @@ export async function resolveAgentRunReceipt(input: {
  */
 async function createPendingProposalRow(
   input: CreatePendingProposalInput,
-  tx?: DbTx
+  tx?: DbTx,
+  opts: {
+    /**
+     * The caller asked the one filing check itself, before its transaction
+     * (`createProposal`). Every other caller is asked here.
+     */
+    canApplyAsked?: true;
+  } = {}
 ): Promise<InsertPendingProposalResult> {
+  // CAN IT APPLY? The ONE check per proposal kind (`can-apply.ts`, plan
+  // 8032a127 D1), asked here because every API door files through this row:
+  // a proposal its approval would refuse is refused NOW, before a receipt
+  // session is minted or a row inserted, with the approval's own sentence.
+  // A read that fails files as before. Its own reads go through the caller's
+  // transaction when there is one.
+  if (!opts.canApplyAsked) {
+    const { proposalCannotApply, ProposalCannotApplyError } =
+      await import("../services/proposals/can-apply.js");
+    const cannotApply = await proposalCannotApply({
+      targetType: input.targetType,
+      targetId: input.targetId,
+      proposalType: input.proposalType,
+      data: input.data,
+      userId: input.userId,
+      workspaceId: input.workspaceId ?? null,
+      agentUserId: input.agentUserId ?? null,
+      sessionId: input.sessionId ?? null,
+      ...(tx ? { reader: tx } : {}),
+    });
+    if (cannotApply) throw new ProposalCannotApplyError(cannotApply);
+  }
+
   // Wave 2 — agent writes without a session get packaged into a focus session
   // (teammate metaphor). Humans and already-sessioned callers are untouched.
   // Never mint for focus_session self-writes (recursion). Best-effort.
@@ -4680,6 +5022,13 @@ async function createProposal(args: {
     targetId,
     data
   );
+  // A skill is named as what it IS: a rule reads `Update Rule "work-units"`,
+  // never "Update Tool" (proposal 0a641510). Display only: the summary input
+  // carries it, the stored payload the executor replays does not.
+  const targetObjectKind =
+    singularType === "skill"
+      ? await resolveSkillObjectKind(targetId, data)
+      : undefined;
   const spaceNames = await resolveSpaceOpNames(
     singularType,
     action,
@@ -4690,6 +5039,7 @@ async function createProposal(args: {
   const summary = buildProposalSummary(singularType, action, {
     ...data,
     ...(targetName ? { targetName } : {}),
+    ...(targetObjectKind ? { targetObjectKind } : {}),
     ...spaceNames,
   });
 
@@ -4911,6 +5261,31 @@ async function createProposal(args: {
   // `.requested` append failure now ROLLS BACK the proposal instead of being
   // swallowed — an un-traceable proposal is worse than a surfaced error.
   // Notifications run AFTER commit (never hold the tx across network/queue work).
+  //
+  // CAN IT APPLY? The ONE filing check (`can-apply.ts`), asked HERE, before
+  // the transaction: its reads are not the transaction's, and a proposal its
+  // approval would refuse writes neither the event nor the row. It comes
+  // back as this gate's denial, with the approval's own sentence and code.
+  const { proposalCannotApply } =
+    await import("../services/proposals/can-apply.js");
+  const cannotApply = await proposalCannotApply({
+    targetType: singularType,
+    targetId,
+    proposalType: action,
+    data: storedData,
+    userId,
+    workspaceId: workspaceId ?? null,
+    agentUserId: attributionAgentUserId ?? null,
+    sessionId: sessionId ?? null,
+  });
+  if (cannotApply) {
+    return {
+      denied: true,
+      reason: cannotApply.message,
+      reasonCode: cannotApply.reasonCode,
+      ...(cannotApply.errorClass ? { errorClass: cannotApply.errorClass } : {}),
+    };
+  }
   const { proposal, pendingInput, deduped, superseded } = await db.transaction(
     async (tx) => {
       let reqEventId = requestedEventId;
@@ -4961,7 +5336,9 @@ async function createProposal(args: {
         proposal: created,
         deduped,
         superseded,
-      } = await createPendingProposalRow(pendingInput, tx);
+      } = await createPendingProposalRow(pendingInput, tx, {
+        canApplyAsked: true,
+      });
       return { proposal: created, pendingInput, deduped, superseded };
     }
   );
@@ -4995,155 +5372,51 @@ async function createProposal(args: {
 export const WORKSPACE_MEMBERSHIP_MISS =
   "User is not a member of this workspace";
 
+/** An agent's write in a space its person is not a member of. */
+export const AGENT_PERSON_NOT_MEMBER =
+  "The person you act for is not a member of this space. An agent works only " +
+  "where its person is a member: an owner of the space can add them. Nothing was written.";
+
 /**
- * THE membership check of the gate (rung 4): may the actor (the agent when
- * there is one, else the person) do `requiredPermission` in `workspaceId`?
- * A started track admits its agent into the track's step spaces, scoped to
- * that track's sessions (DECISION 2a, `services/tracks/track-space-grant.ts`):
- * only a membership MISS by an agent is asked, and an admitted one is allowed.
- *
- * Shared by `checkPermissionOrPropose` and `parkWriteOnWorkspaceJoin`, so a
- * door that checks membership BEFORE it writes reads the same answer the gate
- * gives at each write.
+ * THE membership check of the gate (rung 4): may `userId` (the person, never
+ * the agent acting for them) do `requiredPermission` in `workspaceId`? An
+ * agent acts with the person's role capped at editor (`asAgent`). Shared with
+ * the doors that check membership BEFORE they write, so they read the same
+ * answer the gate gives at each write.
  */
 async function verifyWorkspaceAccess(opts: {
   userId: string;
-  agentUserId?: string;
   workspaceId: string;
   requiredPermission: ReturnType<typeof requiredPermissionFor>;
-  subjectType: string;
-  action: string;
-  data?: Record<string, unknown>;
-  sessionId?: string;
+  asAgent?: boolean;
 }) {
   const { verifyPermission } = await import("@synap/database");
-  const result = await verifyPermission({
+  return verifyPermission({
     db,
-    userId: opts.agentUserId || opts.userId,
+    userId: opts.userId,
     workspace: { id: opts.workspaceId },
     requiredPermission: opts.requiredPermission,
+    asAgent: opts.asAgent,
   });
-  if (
-    !result.allowed &&
-    result.reason === WORKSPACE_MEMBERSHIP_MISS &&
-    opts.agentUserId &&
-    (await (
-      await import("../services/tracks/track-space-grant.js")
-    ).admittedByTrackSpaceGrant(db, {
-      userId: opts.userId,
-      agentUserId: opts.agentUserId,
-      workspaceId: opts.workspaceId,
-      requiredPermission: opts.requiredPermission,
-      subjectType: opts.subjectType,
-      action: opts.action,
-      data: opts.data,
-      sessionId: opts.sessionId,
-    }))
-  ) {
-    result.allowed = true;
-  }
-  return result;
 }
 
 /**
- * Would the gate's membership check admit this write in `workspaceId`? The
- * same check (`verifyWorkspaceAccess`, track-space grant included), asked
+ * Would the gate's membership check admit this write in `workspaceId`? Asked
  * before a door picks a space: the session space ladder
  * (`resolveSessionWorkspacePlacement`) places a start only where this says
  * yes, so the ladder and the gate cannot disagree.
  */
 export async function gateAdmitsWorkspace(opts: {
   userId: string;
-  agentUserId?: string;
   workspaceId: string;
-  subjectType: string;
   action: string;
-  data?: Record<string, unknown>;
 }): Promise<boolean> {
   const result = await verifyWorkspaceAccess({
-    ...opts,
+    userId: opts.userId,
+    workspaceId: opts.workspaceId,
     requiredPermission: requiredPermissionFor(opts.action),
   });
   return result.allowed;
-}
-
-/**
- * Park a WHOLE multi-step write on a workspace join BEFORE any of it is
- * written (finding 590ca76a). A door whose one call makes several writes (a
- * capture graph) cannot let the gate decide at each write: the first write
- * into a space the agent has not joined is kept on the join, the door then
- * stops, and the steps before and after are lost or orphaned. So the door
- * asks here first, for every space the write lands in. When the agent misses
- * membership of one, the whole write is kept on that space's join as ONE
- * deferred write (`subjectType/action` must be a replayable pair), the same
- * join and the same replay every other door uses, and nothing is written.
- *
- * Returns null when there is nothing to park: no agent, every space admits
- * it, or the actor is not an agent user row (the door's own gate then denies,
- * as it always did). Otherwise the gate's own answer: the join's proposed
- * envelope (`deferred: true` when the write was kept), or a refusal (an
- * archived space, the join's cap).
- */
-export async function parkWriteOnWorkspaceJoin(opts: {
-  userId: string;
-  agentUserId: string | null | undefined;
-  /** Every space the write lands in (null = pod-wide, never a join). */
-  workspaceIds: ReadonlyArray<string | null | undefined>;
-  /** The permission the write needs in each space (its steps' action). */
-  permissionAction: string;
-  /** The replayable pair the whole write is kept under. */
-  subjectType: string;
-  action: string;
-  /** What the replay door rebuilds the write from. */
-  data: Record<string, unknown>;
-  sessionId?: string;
-  projectId?: string | null;
-  sourceMessageId?: string;
-  threadId?: string;
-  reasoning?: string;
-}): Promise<PermissionResult | null> {
-  const agentUserId = getActingAgentUserId() ?? opts.agentUserId ?? undefined;
-  if (!agentUserId) return null;
-  const requiredPermission = requiredPermissionFor(opts.permissionAction);
-  const spaces = [
-    ...new Set(
-      opts.workspaceIds.filter((w): w is string => typeof w === "string")
-    ),
-  ];
-  for (const workspaceId of spaces) {
-    const access = await verifyWorkspaceAccess({
-      userId: opts.userId,
-      agentUserId,
-      workspaceId,
-      requiredPermission,
-      subjectType: opts.subjectType,
-      action: opts.action,
-      data: opts.data,
-      sessionId: opts.sessionId,
-    });
-    if (access.allowed || access.reason !== WORKSPACE_MEMBERSHIP_MISS) continue;
-    const join = await maybeCreateWorkspaceJoinProposal({
-      agentUserId,
-      requesterUserId: opts.userId,
-      workspaceId,
-      sessionId: opts.sessionId,
-      sourceMessageId: opts.sourceMessageId,
-      threadId: opts.threadId,
-      requestedSubjectType: opts.subjectType,
-      requestedAction: opts.action,
-      requestedData: opts.data,
-      requestedProjectId: opts.projectId,
-      requestedReasoning: opts.reasoning,
-    });
-    // Never the dry-run sentinel: this call is not a dry run.
-    return join && !("__dryRunPropose" in join) ? join : null;
-  }
-  return null;
-}
-
-/** Why an agent cannot join (or write in) an archived space. */
-function archivedSpaceRefusal(name: string): string {
-  return `The space "${name}" is archived, so an agent cannot join it or write there. A person must do this, or restore the space first.`;
 }
 
 /** What {@link requestWorkspaceJoin} answers. */
@@ -5151,90 +5424,29 @@ export type WorkspaceJoinRequestResult =
   | {
       status: "member";
       workspaceId: string;
-      /** The actor's role in the space, when one is recorded. */
+      /** The person's role in the space. */
       role: string | null;
       /** Set when the role does not cover writing: writes are proposed. */
       note?: string;
     }
-  | {
-      status: "proposed";
-      workspaceId: string;
-      proposalId: string;
-      summary: string;
-      reviewUrl: string;
-      message: string;
-    }
   | { status: "refused"; workspaceId: string; reason: string };
 
 /**
- * Why a key pinned to projects or records does not ask to join a space: it
- * covers no space whole, but a write of one of its rows there still files the
- * join (the gate's membership-miss branch), so it is told that, never that it
- * cannot write there.
- */
-const PINNED_JOIN_REFUSAL =
-  "This key is limited to projects or records, not to this whole space, so it " +
-  "cannot ask to join the space on its own. Writing one of its records in this " +
-  "space files the join request for the person, with that write. Nothing was filed.";
-
-/**
- * A scope pinned to named projects or records, holding more than reads, whose
- * rows may sit in `workspaceId`: pinned with no space, or inside that space.
- */
-function pinnedRowsMaySitIn(
-  scope: Parameters<typeof spacesOfScopeRows>[0],
-  workspaceId: string
-): boolean {
-  if (!scope.projectIds?.length && !scope.entityIds?.length) return false;
-  if (!scope.permissions.some((p) => !p.endsWith(".read"))) return false;
-  const rows = spacesOfScopeRows(scope);
-  return (
-    rows !== null &&
-    rows !== "anywhere" &&
-    (rows.length === 0 || rows.includes(workspaceId))
-  );
-}
-
-/** Said with a filed (or reused) join request. */
-const WORKSPACE_JOIN_REQUESTED_MESSAGE =
-  "A workspace JOIN request is pending the person's review (a pending one for " +
-  "this space is reused, never doubled). Until it is approved, a write into " +
-  "this space is kept on the join and replayed for you on approval: do not " +
-  "resend it, and do not retry it into another space.";
-
-/**
- * ASK, on purpose, for the workspace JOIN the gate would otherwise file on an
- * agent's first write into a space it is not a member of (ticket 4790c862).
- * The SAME join: the gate's own membership check (`verifyWorkspaceAccess`)
- * and its only producer (`maybeCreateWorkspaceJoinProposal`: agent rows only,
- * an archived space refused, a pending join reused), so a write made after
- * this request is kept on that join and replayed with the rest.
- *
- * Refused before anything is filed when no scope of the key's grant covers
- * the WHOLE space beyond pod-wide reads (`spacesCoveredWhole`). A scope of
- * other spaces, or of pod-wide reads only, would be denied every write there
- * by the gate's rung 0, so a join would put a card in front of the person
- * that changes nothing. A scope pinned to projects or objects covers no
- * space whole (decision 51ad8d1e F3), so it does not ask for one on its own;
- * its rows may still sit in the space, and a write of one of them there
- * meets the gate's membership-miss branch, which files the join WITH that
- * write. The refusal says so (`pinnedJoinRefusal`), never that the key
- * cannot write there.
- * An archived space is refused, a member's included: no agent writes there.
+ * May this caller work in `workspaceId`? An agent never joins a space: it
+ * works where its person is a member, within its key's grant. Answers the
+ * person's membership, or why not (the grant does not cover the space whole,
+ * no such space, an archived space, the person is not a member).
  */
 export async function requestWorkspaceJoin(opts: {
   userId: string;
-  agentUserId?: string | null;
+  agentUserId?: string;
   workspaceId: string;
-  sessionId?: string;
 }): Promise<WorkspaceJoinRequestResult> {
   const { workspaceId } = opts;
   const grant = getRequestGrant();
   if (
     grant &&
     !grant.scopes.some((scope) => {
-      // A join is a membership of the WHOLE space: only a scope that covers
-      // it whole counts, never one pinned to projects or objects.
       const spaces = spacesCoveredWhole(scope);
       return (
         spaces === "anywhere" ||
@@ -5245,11 +5457,8 @@ export async function requestWorkspaceJoin(opts: {
     return {
       status: "refused",
       workspaceId,
-      reason: grant.scopes.some((scope) =>
-        pinnedRowsMaySitIn(scope, workspaceId)
-      )
-        ? PINNED_JOIN_REFUSAL
-        : "This key's grant does not reach this space, so joining it would not let you write there. The person can add the space to this key's permissions, or give you a key that has it. Nothing was filed.",
+      reason:
+        "This key's grant does not reach this whole space. The person can add the space to this key's permissions, or give you a key that has it.",
     };
   }
   const [ws] = await db
@@ -5268,266 +5477,28 @@ export async function requestWorkspaceJoin(opts: {
     return {
       status: "refused",
       workspaceId,
-      reason: archivedSpaceRefusal(ws.name),
+      reason: `The space "${ws.name}" is archived, so an agent cannot write there. A person must do this, or restore the space first.`,
     };
   }
-  const agentUserId = getActingAgentUserId() ?? opts.agentUserId ?? undefined;
   const access = await verifyWorkspaceAccess({
     userId: opts.userId,
-    agentUserId,
     workspaceId,
     requiredPermission: requiredPermissionFor("create"),
-    subjectType: "workspace",
-    action: "join",
-    sessionId: opts.sessionId,
+    asAgent: !!opts.agentUserId,
   });
-  if (access.allowed || access.reason !== WORKSPACE_MEMBERSHIP_MISS) {
-    return {
-      status: "member",
-      workspaceId,
-      role: access.role ?? null,
-      ...(access.allowed
-        ? {}
-        : {
-            note: `${access.reason}: a write beyond this role is proposed for the person's review.`,
-          }),
-    };
-  }
-  const join = agentUserId
-    ? await maybeCreateWorkspaceJoinProposal({
-        agentUserId,
-        requesterUserId: opts.userId,
-        workspaceId,
-        sessionId: opts.sessionId,
-      })
-    : null;
-  if (!join) {
-    return {
-      status: "refused",
-      workspaceId,
-      reason:
-        "Only an agent asks to join a space; a person is added by an owner of the space.",
-    };
-  }
-  if ("denied" in join && join.denied) {
-    return { status: "refused", workspaceId, reason: join.reason };
-  }
-  // Not filed (this call is never a dry run, so never the dry-run sentinel).
-  if (!("proposalId" in join)) {
-    return {
-      status: "refused",
-      workspaceId,
-      reason: "The join request could not be filed.",
-    };
+  if (access.reason === WORKSPACE_MEMBERSHIP_MISS) {
+    return { status: "refused", workspaceId, reason: AGENT_PERSON_NOT_MEMBER };
   }
   return {
-    status: "proposed",
+    status: "member",
     workspaceId,
-    proposalId: join.proposalId,
-    summary: join.summary,
-    reviewUrl: join.reviewUrl,
-    message: WORKSPACE_JOIN_REQUESTED_MESSAGE,
+    role: access.role ?? null,
+    ...(access.allowed
+      ? {}
+      : {
+          note: `${access.reason}: a write beyond this role is proposed for the person's review.`,
+        }),
   };
-}
-
-/**
- * Workspace-join proposal: an agent actor that is not yet a member of the
- * workspace files this instead of being hard-denied. On approval the
- * `workspace/join` executor inserts the workspace_members row and replays the
- * deferred writes (`services/governance/deferred-writes.ts`).
- *
- * Returns the standard proposed envelope, or `null` when the actor is NOT an
- * agent user row (so the caller falls through to a hard deny). DEDUPE: if a
- * pending `workspace.join` proposal already exists for (agentUserId,
- * workspaceId), its id is returned rather than creating a second one.
- *
- * DEFERRED WRITES (#6): a write whose pair is replayable
- * (`REPLAYABLE_DEFERRED_PAIRS`) is KEPT on the join's `data.deferredWrites` —
- * on the create path AND on the dedupe path, so every write the agent makes
- * while the join is pending is kept, not only the first. Capped at
- * `DEFERRED_WRITES_MAX`; the next one is refused in words. A resend of the
- * same write (same fingerprint) returns the kept ref instead of queueing it
- * twice. Any other pair is not kept: the agent retries it after approval.
- */
-async function maybeCreateWorkspaceJoinProposal(opts: {
-  /**
-   * Decision-only mode: resolve the SAME verdict (is this actor an agent that
-   * would file a join proposal?) and return the dry-run sentinel instead of
-   * creating anything. The agent-user confirmation above the short-circuit is a
-   * READ and still runs, so the non-agent → `null` → hard-deny fallthrough is
-   * preserved verbatim.
-   */
-  dryRun?: boolean;
-  agentUserId: string;
-  requesterUserId: string;
-  workspaceId: string;
-  correlationId?: string;
-  threadId?: string;
-  commandRunId?: string;
-  sourceMessageId?: string;
-  sessionId?: string;
-  /** The original subjectType the agent wanted to act on (e.g. "focus_session"). */
-  requestedSubjectType?: string;
-  /** The original action (e.g. "create"). */
-  requestedAction?: string;
-  /** The original data payload (e.g. { goal, templateId } for sessions). */
-  requestedData?: Record<string, unknown>;
-  /** Gate provenance the replay hands back to the write's door. */
-  requestedProjectId?: string | null;
-  requestedReasoning?: string;
-  requestedExpectedLabel?: string;
-}): Promise<PermissionResult | DryRunPropose | null> {
-  const {
-    dryRun,
-    agentUserId,
-    requesterUserId,
-    workspaceId,
-    correlationId,
-    threadId,
-    commandRunId,
-    sourceMessageId,
-    sessionId,
-    requestedSubjectType,
-    requestedAction,
-    requestedData,
-  } = opts;
-
-  // Defence-in-depth: confirm the actor really is an agent user row before
-  // minting a join proposal on its behalf.
-  const [agentUser] = await db
-    .select({ userType: users.userType, name: users.name })
-    .from(users)
-    .where(eq(users.id, agentUserId))
-    .limit(1);
-  if (agentUser?.userType !== "agent") return null;
-
-  const [ws] = await db
-    .select({ name: workspaces.name, archivedAt: workspaces.archivedAt })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
-  // An archived space takes no new member: a join filed there could only be
-  // approved into a retired space (ticket 86b6faae). Refused in words, in
-  // dry-run too, since it is the verdict.
-  if (ws?.archivedAt) {
-    return { denied: true, reason: archivedSpaceRefusal(ws.name) };
-  }
-
-  // Verdict resolved (agent → join proposal). In dry-run stop here: everything
-  // below either reads to build the card or WRITES the proposal.
-  if (dryRun) return DRY_RUN_PROPOSE;
-
-  const role = "editor";
-  const agentName = agentUser.name ?? "Agent";
-  const workspaceName = ws?.name ?? workspaceId;
-  // Enrich the summary when we know WHAT the agent wanted to do — a join
-  // proposal for a session carries the goal so the reviewer sees the full
-  // picture before approving workspace access.
-  const summary =
-    requestedSubjectType === "focus_session" && requestedData?.goal
-      ? `Agent ${agentName} wants to create a session in ${workspaceName}: "${String(requestedData.goal)}"`
-      : `Agent ${agentName} requests to join workspace ${workspaceName} as ${role}`;
-  const reasoning =
-    requestedSubjectType === "focus_session"
-      ? `The agent needs workspace access to create a focus session (${requestedAction}). Once joined, it will start working on: ${String(requestedData?.goal ?? "an unspecified goal")}.`
-      : summary;
-
-  // The write to keep, when its pair can be replayed.
-  const deferredWrite: DeferredWrite | null =
-    requestedSubjectType &&
-    requestedAction &&
-    requestedData &&
-    replayableDeferredPair(requestedSubjectType, requestedAction)
-      ? buildDeferredWrite({
-          subjectType: requestedSubjectType,
-          action: requestedAction,
-          data: requestedData,
-          workspaceId,
-          agentUserId,
-          userId: requesterUserId,
-          sessionId: sessionId ?? null,
-          projectId: opts.requestedProjectId,
-          reasoning: opts.requestedReasoning,
-          expectedLabel: opts.requestedExpectedLabel,
-          sourceMessageId,
-        })
-      : null;
-
-  const proposedEnvelope = (
-    proposalId: string,
-    kept?: { ref: string; deduped?: boolean }
-  ): PermissionResult => ({
-    granted: false,
-    proposalId,
-    proposalType: "join",
-    summary,
-    reasoning: kept ? JOIN_GATE_DEFERRED_MESSAGE : reasoning,
-    reviewPath: openPath(proposalId),
-    reviewUrl: openLink(proposalId),
-    ...(kept?.deduped ? { deduped: true } : {}),
-    ...(kept ? { deferred: true as const, deferredRef: kept.ref } : {}),
-  });
-
-  // DEDUPE: return an existing pending join proposal for this (agent, workspace)
-  // rather than stacking duplicates each time the agent retries the write.
-  const [existing] = await db
-    .select({ id: proposals.id })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.workspaceId, workspaceId),
-        eq(proposals.targetType, "workspace"),
-        eq(proposals.proposalType, "join"),
-        eq(proposals.agentUserId, agentUserId),
-        eq(proposals.status, ProposalStatus.PENDING)
-      )
-    )
-    .limit(1);
-
-  if (existing) {
-    if (!deferredWrite) return proposedEnvelope(existing.id);
-    const kept = await appendDeferredWrite(existing.id, deferredWrite);
-    if ("refused" in kept) return { denied: true, reason: kept.refused };
-    return proposedEnvelope(existing.id, kept);
-  }
-
-  const { createEventBackedProposal } =
-    await import("./event-backed-proposal.js");
-  const { proposal: row } = await createEventBackedProposal({
-    userId: requesterUserId,
-    workspaceId,
-    targetType: "workspace",
-    targetId: workspaceId,
-    proposalType: "join",
-    action: "join",
-    source: "intelligence",
-    summary,
-    agentUserId,
-    createdBy: agentUserId,
-    threadId: threadId ?? null,
-    commandRunId: commandRunId ?? null,
-    sourceMessageId: sourceMessageId ?? null,
-    sessionId: sessionId ?? null,
-    data: {
-      role,
-      agentUserId,
-      requestedBy: "ai",
-      // Surface WHAT the agent wanted to do so the proposal card renders
-      // rich context (session goal, expected outputs, etc.) instead of a
-      // generic "join workspace" card.
-      ...(requestedSubjectType ? { requestedSubjectType } : {}),
-      ...(requestedAction ? { requestedAction } : {}),
-      ...(requestedData ? { requestedData } : {}),
-      ...(deferredWrite ? { deferredWrites: [deferredWrite] } : {}),
-      source: "agent",
-      ...(correlationId ? { correlationId } : {}),
-    },
-  });
-
-  return proposedEnvelope(
-    row.id,
-    deferredWrite ? { ref: deferredWrite.ref } : undefined
-  );
 }
 
 /** The deferred-write record for one blocked write (pure but for the grant read). */
@@ -5582,7 +5553,7 @@ function buildDeferredWrite(w: {
 }
 
 /**
- * Keep `write` on the pending join (or held-writes pack) `proposalId`. ONE
+ * Keep `write` on the pending held-writes pack `proposalId`. ONE
  * statement appends it, so concurrent writes all land, and the WHERE holds the
  * three rules: still pending, under the cap, not already kept (same
  * fingerprint). When nothing was written the row is re-read to say which rule
@@ -5590,12 +5561,11 @@ function buildDeferredWrite(w: {
  */
 async function appendDeferredWrite(
   proposalId: string,
-  write: DeferredWrite,
-  holder: "join" | "held" = "join"
+  write: DeferredWrite
 ): Promise<
   { ref: string; deduped?: boolean } | { refused: string; decided?: true }
 > {
-  const max = holder === "held" ? HELD_WRITES_MAX : DEFERRED_WRITES_MAX;
+  const max = HELD_WRITES_MAX;
   const appended = await db
     .update(proposals)
     .set({
@@ -5626,19 +5596,15 @@ async function appendDeferredWrite(
   if (row?.status === ProposalStatus.PENDING) {
     return {
       refused:
-        holder === "held"
-          ? `Today's held writes already number ${kept.length} (the limit ` +
-            `is ${max}). Nothing was kept for this one: stop writing until ` +
-            "the person reviews them, or until the next UTC day."
-          : `This workspace's join request already holds ${kept.length} writes ` +
-            `waiting for approval (the limit is ${max}). Nothing ` +
-            "was kept for this one: wait until the join is approved, then send it again.",
+        `Today's held writes already number ${kept.length} (the limit ` +
+        `is ${max}). Nothing was kept for this one: stop writing until ` +
+        "the person reviews them, or until the next UTC day.",
     };
   }
   return {
     refused:
-      "The workspace join request was decided while this write was being " +
-      "kept, so it was not kept. Send the write again.",
+      "Today's held writes were decided while this write was being kept, " +
+      "so it was not kept. Send the write again.",
     decided: true,
   };
 }
@@ -5691,7 +5657,7 @@ async function joinTodaysHeldWrites(
     )
     .limit(1);
   if (!pack) return null;
-  const kept = await appendDeferredWrite(pack.id, write, "held");
+  const kept = await appendDeferredWrite(pack.id, write);
   if ("refused" in kept) {
     return kept.decided ? null : { denied: true, reason: kept.refused };
   }
@@ -5820,6 +5786,60 @@ export async function captureEntityPreviousData(
   }
 }
 
+/** What a skill's title reads of its row: its name and what makes it a rule. */
+async function readSkillTitleRow(
+  targetId: string
+): Promise<(RuleSkillLike & { name: string }) | undefined> {
+  const [skill] = await db
+    .select({
+      name: skills.name,
+      slug: skills.slug,
+      category: skills.category,
+      metadata: skills.metadata,
+      kind: skills.kind,
+    })
+    .from(skills)
+    .where(eq(skills.id, targetId))
+    .limit(1);
+  return skill;
+}
+
+/**
+ * The object kind a skill proposal names (`skillObjectKind`: "rule",
+ * "instruction_skill" (a Skill) or "skill" (a Tool)), read from the row as
+ * the reviewer knows it now; a create (no row yet) is judged on the payload
+ * it will write, its kind derived as `skills.create` derives it (code present
+ * makes it code). Title only: a failed read names it a skill, it never blocks
+ * the proposal.
+ */
+export async function resolveSkillObjectKind(
+  targetId: string,
+  data: Record<string, unknown>
+): Promise<SkillObjectKind> {
+  if (isLikelyUUID(targetId)) {
+    try {
+      const skill = await readSkillTitleRow(targetId);
+      if (skill) return skillObjectKind(skill);
+    } catch (err) {
+      logger.warn(
+        { err, targetId },
+        "resolveSkillObjectKind: skill lookup failed"
+      );
+    }
+  }
+  return skillObjectKind({
+    category: typeof data.category === "string" ? data.category : null,
+    metadata: data.metadata,
+    slug: typeof data.slug === "string" ? data.slug : null,
+    kind:
+      typeof data.kind === "string"
+        ? data.kind
+        : typeof data.code === "string" && data.code.trim()
+          ? "code"
+          : "instruction",
+  });
+}
+
 export async function resolveProposalTargetName(
   subjectType: string,
   targetId: string,
@@ -5834,21 +5854,50 @@ export async function resolveProposalTargetName(
   // A skill is named by the name the reviewer knows it by: its CURRENT name.
   // An update patch carries `name` only when it renames, and then it is the
   // NEW name, so the inline read below would title a rename by a name nobody
-  // knows yet. No row (a create) falls through to the inline name.
+  // knows yet. No row (a create) falls through to the inline name. A rule
+  // kept under `rules/<ref>` is known by its ref (`skillTitleName`).
   if (subjectType === "skill" && isLikelyUUID(targetId)) {
     try {
-      const [skill] = await db
-        .select({ name: skills.name })
-        .from(skills)
-        .where(eq(skills.id, targetId))
-        .limit(1);
-      if (skill?.name) return skill.name;
+      const skill = await readSkillTitleRow(targetId);
+      const name = skill ? skillTitleName(skill) : undefined;
+      if (name) return name;
     } catch (err) {
       // Title only, as for a playbook below: never blocks the proposal.
       logger.warn(
         { err, targetId },
         "resolveProposalTargetName: skill name lookup failed"
       );
+    }
+  }
+  // A surface proposal's `title` is the door's SENTENCE (`Create Document
+  // "X"`), never the object's name: read as the name it was wrapped again,
+  // `Create Surface "Create Document "X""` (founder, 29 Nov 2026). Its object
+  // is named by `name` (create: the body's title; attach: the surface's).
+  if (subjectType === "surface") {
+    return stringField(data, "name") ?? stringField(data, "label");
+  }
+  // An automation is named by its CURRENT name: its archive, activate and
+  // update payloads carry only `automationId` (an update's patch sits in
+  // `update`), so the review page titled it "Untitled" (29 Nov 2026).
+  if (subjectType === "automation") {
+    const automationId = isLikelyUUID(targetId)
+      ? targetId
+      : stringField(data, "automationId");
+    if (automationId && isLikelyUUID(automationId)) {
+      try {
+        const [row] = await db
+          .select({ name: automations.name })
+          .from(automations)
+          .where(eq(automations.id, automationId))
+          .limit(1);
+        if (row?.name) return row.name;
+      } catch (err) {
+        // Title only, as for a skill above: never blocks the proposal.
+        logger.warn(
+          { err, targetId },
+          "resolveProposalTargetName: automation name lookup failed"
+        );
+      }
     }
   }
   const inline =

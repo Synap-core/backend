@@ -2,10 +2,15 @@ import { TRPCError } from "@trpc/server";
 import {
   db,
   proposals,
+  profiles,
   eq,
   getWorkspaceMembership,
   transitionProposal,
 } from "@synap/database";
+import {
+  withNearTwin,
+  type NearTwinPosture,
+} from "@synap-core/types/profiles/ai-posture";
 import { ProposalStatus } from "@synap/database/schema";
 import type { RendererRef, RendererSurface } from "@synap/database";
 import { profilesRouter } from "../../profiles.js";
@@ -22,6 +27,7 @@ import { createLogger } from "@synap-core/core";
 import {
   createAndLinkPropertyDef,
   type CreateAndLinkPropertyDefInput,
+  type CreateAndLinkPropertyDefResult,
 } from "../../../services/profiles/create-and-link-property-def.js";
 import { ProposedKindFieldSchema } from "../../../services/profiles/proposed-kind-field.js";
 
@@ -46,6 +52,175 @@ async function markApproved(proposalId: string, userId: string) {
     },
     where: eq(proposals.id, proposalId),
   });
+}
+
+/** One carried field of an approved kind: created, or refused with why. */
+export interface KindFieldOutcome {
+  slug: string | null;
+  outcome: "created" | "refused";
+  reason?: string;
+  /** The slug matched a pod-wide field: reused, or the kind got its own. */
+  globalField?: CreateAndLinkPropertyDefResult["globalField"];
+}
+
+/**
+ * Create an approved kind AND its fields, as the approver: the
+ * `profile/create` executor's apply, shared with a plan's `define_kind` op.
+ * Through the SAME `profilesRouter.create` the direct path uses (no agent ⇒
+ * the re-entrant gate grants), the proposal owning the row. `existing` = the
+ * slug-idempotent door returned a kind that was already there; its fields are
+ * refused, never attached to someone's kind.
+ */
+export async function materializeKindCreate(args: {
+  userId: string;
+  workspaceId: string;
+  proposalId: string;
+  agentAuthored: boolean;
+  duplicateReviewed: boolean;
+  profile: {
+    slug: string;
+    displayName: string;
+    parentProfileId?: string;
+    uiHints?: Record<string, unknown>;
+    defaultValues?: Record<string, unknown>;
+    scope?: "system" | "shared" | "workspace" | "user";
+    entityScope?: "pod" | "workspace";
+    profileKind?: "kind" | "role";
+    applicableKinds?: string[];
+    roleCategory?: string;
+  };
+  kindFields: unknown[];
+}): Promise<{
+  profileId: string | undefined;
+  slug: string | undefined;
+  existing: boolean;
+  /** The existing kind's owner, when `existing` (a retry finds its own). */
+  existingOwnerId: string | null;
+  fieldOutcomes: KindFieldOutcome[];
+}> {
+  const { userId, workspaceId } = args;
+  const membership = await getWorkspaceMembership(db, workspaceId, userId);
+  if (!membership) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "No workspace access",
+    });
+  }
+  const profileCaller = profilesRouter.createCaller({
+    db,
+    authenticated: true as const,
+    userId,
+    workspaceId,
+    workspaceRole: membership.role,
+    // Provenance (0263): server-only ctx, never tRPC input. The kind is the
+    // PROPOSAL's — agent-authored when an agent filed it — and the proposal
+    // owns the row (retire-on-revert lineage).
+    profileProvenance: {
+      origin: args.agentAuthored ? "agent" : "authored",
+      ownerKind: "proposal",
+      ownerId: args.proposalId,
+    },
+    duplicateReviewed: args.duplicateReviewed,
+  } as unknown as Context);
+  const result = await profileCaller.create(args.profile);
+  // The approver IS the authority — the re-entrant gate should auto-grant.
+  // A nested proposal means the approver lacks profile.create rights; surface
+  // it rather than reporting a kind nobody built.
+  if (
+    result &&
+    typeof result === "object" &&
+    "status" in result &&
+    result.status === "proposed"
+  ) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Profile approval unexpectedly re-proposed",
+    });
+  }
+
+  const replayed = result as {
+    profile?: { id?: string; slug?: string; ownerId?: string | null } | null;
+    existing?: boolean;
+  } | null;
+  const existing = replayed?.existing === true;
+  const createdProfileId = existing ? undefined : replayed?.profile?.id;
+  // Each field is CHECKED AGAIN here, not trusted from when it was filed: a
+  // proposal can sit for days, and a stored payload is data. A field that no
+  // longer passes is REPORTED, never silently dropped.
+  const fieldOutcomes: KindFieldOutcome[] = [];
+  const slugOf = (raw: unknown): string | null =>
+    raw &&
+    typeof raw === "object" &&
+    typeof (raw as { slug?: unknown }).slug === "string"
+      ? (raw as { slug: string }).slug
+      : null;
+  if (existing) {
+    for (const raw of args.kindFields) {
+      fieldOutcomes.push({
+        slug: slugOf(raw),
+        outcome: "refused",
+        reason:
+          "the kind already exists, so the approval created nothing to attach it to; add it with define_kind",
+      });
+    }
+  }
+  if (createdProfileId) {
+    for (const raw of args.kindFields) {
+      const parsed = ProposedKindFieldSchema.safeParse(raw);
+      if (!parsed.success) {
+        fieldOutcomes.push({
+          slug: slugOf(raw),
+          outcome: "refused",
+          reason: parsed.error.issues
+            .map((i) => `${i.path.join(".") || "field"}: ${i.message}`)
+            .join("; "),
+        });
+        continue;
+      }
+      const field = parsed.data;
+      try {
+        const written = await createAndLinkPropertyDef({
+          userId,
+          workspaceId,
+          profileId: createdProfileId,
+          slug: field.slug,
+          valueType:
+            field.valueType as CreateAndLinkPropertyDefInput["valueType"],
+          constraints: field.constraints,
+          uiHints: field.uiHints,
+          overlay: field.overlay === true,
+          required: field.required,
+          defaultValue: field.defaultValue,
+          displayOrder: field.displayOrder,
+        });
+        fieldOutcomes.push({
+          slug: field.slug,
+          outcome: "created",
+          ...(written?.globalField ? { globalField: written.globalField } : {}),
+        });
+      } catch (err) {
+        // One field never undoes the kind or its siblings.
+        fieldOutcomes.push({
+          slug: field.slug,
+          outcome: "refused",
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+  if (fieldOutcomes.some((o) => o.outcome === "refused")) {
+    logger.warn(
+      { proposalId: args.proposalId, fieldOutcomes },
+      "kind create approval: carried field(s) refused (kind kept)"
+    );
+  }
+  return {
+    profileId: replayed?.profile?.id,
+    slug: replayed?.profile?.slug,
+    existing,
+    existingOwnerId: existing ? (replayed?.profile?.ownerId ?? null) : null,
+    fieldOutcomes,
+  };
 }
 
 /** Register the profile/* approve executors. */
@@ -101,165 +276,36 @@ export function registerProfileExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
-      const membership = await getWorkspaceMembership(db, workspaceId, userId);
-      if (!membership) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "No workspace access",
-        });
-      }
-      const profileCaller = profilesRouter.createCaller({
-        db,
-        authenticated: true as const,
+      const { fieldOutcomes } = await materializeKindCreate({
         userId,
         workspaceId,
-        workspaceRole: membership.role,
-        // Provenance (0263): server-only ctx, never tRPC input. The kind is
-        // the PROPOSAL's — agent-authored when an agent filed it — and the
-        // proposal owns the row (retire-on-revert lineage).
-        profileProvenance: {
-          origin: proposal.agentUserId ? "agent" : "authored",
-          ownerKind: "proposal",
-          ownerId: input.proposalId,
-        },
+        proposalId: input.proposalId,
+        agentAuthored: !!proposal.agentUserId,
         // The reviewer was SHOWN the existing kinds (the duplicate door's
         // answer rides this proposal, B2): approving is their "keep both", so
-        // the replay's twin check stands down. Server-only ctx, never input.
-        // A legacy row filed with the agent's old `forceCreate` judgement
-        // (before B2) keeps it.
+        // the replay's twin check stands down. A legacy row filed with the
+        // agent's old `forceCreate` judgement (before B2) keeps it.
         duplicateReviewed:
           readDuplicateCheck(proposal.data)?.status === "possible" ||
           innerData.forceCreate === true,
-      } as unknown as Context);
-      const result = await profileCaller.create({
-        slug,
-        displayName,
-        parentProfileId: innerData.parentProfileId as string | undefined,
-        uiHints: innerData.uiHints as Record<string, unknown> | undefined,
-        defaultValues: innerData.defaultValues as
-          Record<string, unknown> | undefined,
-        scope: innerData.scope as
-          "system" | "shared" | "workspace" | "user" | undefined,
-        entityScope: innerData.entityScope as "pod" | "workspace" | undefined,
-        profileKind: innerData.profileKind as "kind" | "role" | undefined,
-        applicableKinds: innerData.applicableKinds as string[] | undefined,
-        roleCategory: innerData.roleCategory as string | undefined,
+        profile: {
+          slug,
+          displayName,
+          parentProfileId: innerData.parentProfileId as string | undefined,
+          uiHints: innerData.uiHints as Record<string, unknown> | undefined,
+          defaultValues: innerData.defaultValues as
+            Record<string, unknown> | undefined,
+          scope: innerData.scope as
+            "system" | "shared" | "workspace" | "user" | undefined,
+          entityScope: innerData.entityScope as "pod" | "workspace" | undefined,
+          profileKind: innerData.profileKind as "kind" | "role" | undefined,
+          applicableKinds: innerData.applicableKinds as string[] | undefined,
+          roleCategory: innerData.roleCategory as string | undefined,
+        },
+        kindFields: Array.isArray(innerData.kindFields)
+          ? innerData.kindFields
+          : [],
       });
-      // The approver IS the authority — the re-entrant gate should auto-grant.
-      // A nested proposal means the approver lacks profile.create rights; surface
-      // it rather than silently flipping the proposal APPROVED with nothing built
-      // (mirrors the skill/create executor's guard below).
-      if (
-        result &&
-        typeof result === "object" &&
-        "status" in result &&
-        result.status === "proposed"
-      ) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Profile approval unexpectedly re-proposed",
-        });
-      }
-
-      // The fields that rode this proposal (ticket a375443d): one approval
-      // creates the kind AND its fields, through the SAME helper the
-      // `property_def/create` executor uses, as the approver. One field that
-      // fails never undoes the kind or its siblings; it is reported (below)
-      // for the author to add (define_kind is slug-idempotent).
-      // Only a kind THIS approval created takes the carried fields: on the
-      // slug-idempotent hit (`existing: true`, a kind of that slug appeared
-      // since filing) the reviewer was told a kind was being CREATED, so its
-      // fields are refused and reported, never attached to someone's kind.
-      const replayed = result as {
-        profile?: { id?: string } | null;
-        existing?: boolean;
-      } | null;
-      const landedOnExisting = replayed?.existing === true;
-      const createdProfileId = landedOnExisting
-        ? undefined
-        : replayed?.profile?.id;
-      // Each field is CHECKED AGAIN here, not trusted from when it was filed:
-      // a proposal can sit for days, and a stored payload is data. A field
-      // that no longer passes (bad shape, a slug taken since, a type clash) is
-      // REPORTED on the row — `data.fieldOutcomes` — never silently dropped.
-      const rawFields = Array.isArray(innerData.kindFields)
-        ? innerData.kindFields
-        : [];
-      const fieldOutcomes: Array<{
-        slug: string | null;
-        outcome: "created" | "refused";
-        reason?: string;
-      }> = [];
-      if (landedOnExisting) {
-        for (const raw of rawFields) {
-          fieldOutcomes.push({
-            slug:
-              raw &&
-              typeof raw === "object" &&
-              typeof (raw as { slug?: unknown }).slug === "string"
-                ? (raw as { slug: string }).slug
-                : null,
-            outcome: "refused",
-            reason:
-              "the kind already exists, so the approval created nothing to attach it to; add it with define_kind",
-          });
-        }
-      }
-      if (createdProfileId) {
-        for (const raw of rawFields) {
-          const parsed = ProposedKindFieldSchema.safeParse(raw);
-          const rawSlug =
-            raw &&
-            typeof raw === "object" &&
-            typeof (raw as { slug?: unknown }).slug === "string"
-              ? (raw as { slug: string }).slug
-              : null;
-          if (!parsed.success) {
-            fieldOutcomes.push({
-              slug: rawSlug,
-              outcome: "refused",
-              reason: parsed.error.issues
-                .map((i) => `${i.path.join(".") || "field"}: ${i.message}`)
-                .join("; "),
-            });
-            continue;
-          }
-          const field = parsed.data;
-          try {
-            await createAndLinkPropertyDef({
-              userId,
-              workspaceId,
-              profileId: createdProfileId,
-              slug: field.slug,
-              valueType:
-                field.valueType as CreateAndLinkPropertyDefInput["valueType"],
-              constraints: field.constraints,
-              uiHints: field.uiHints,
-              overlay: field.overlay === true,
-              required: field.required,
-              defaultValue: field.defaultValue,
-              displayOrder: field.displayOrder,
-            });
-            fieldOutcomes.push({ slug: field.slug, outcome: "created" });
-          } catch (err) {
-            // One field never undoes the kind or its siblings.
-            fieldOutcomes.push({
-              slug: field.slug,
-              outcome: "refused",
-              reason: err instanceof Error ? err.message : String(err),
-            });
-          }
-        }
-        const refusedCount = fieldOutcomes.filter(
-          (o) => o.outcome === "refused"
-        ).length;
-        if (refusedCount > 0) {
-          logger.warn(
-            { proposalId: input.proposalId, fieldOutcomes },
-            "profile/create approval: carried field(s) refused (kind kept)"
-          );
-        }
-      }
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -332,6 +378,10 @@ export function registerProfileExecutors(): void {
       // approved `mcp-app` proposal to the IN-APP surface.
       const surface =
         (innerData.surface as RendererSurface | undefined) ?? "app";
+      // The project of a `scope: 'project'` binding (0487). Absent on every
+      // other proposal; the write door refuses a project scope without one.
+      const projectId =
+        (innerData.projectId as string | null | undefined) ?? null;
       if (!profileSlug || !slot || ref === undefined) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -350,6 +400,7 @@ export function registerProfileExecutors(): void {
 
       await setProfileRenderer({
         userId,
+        agentUserId: proposal.agentUserId ?? null,
         workspaceId: proposal.workspaceId,
         profileSlug,
         slot,
@@ -357,6 +408,7 @@ export function registerProfileExecutors(): void {
         scope,
         subjectId,
         surface,
+        projectId,
         // Lineage: the binding row records the proposal that minted it, the
         // same `source_proposal_id` trail `governance_rules` keeps for a rule
         // born of an approved widening.
@@ -475,8 +527,10 @@ export function registerProfileExecutors(): void {
   // FORBIDDEN instead of flipping APPROVED with nothing changed.
   //
   // PAYLOAD: `data: { profileId, slug, displayName, scope?, fromScope?,
-  // allowedWorkspaceIds?, entityScope?, fromEntityScope? }` (nested as
-  // `data.data`).
+  // allowedWorkspaceIds?, entityScope?, fromEntityScope?, aiPosture?:
+  // { nearTwin }, fromAiPosture? }` (nested as `data.data`). `aiPosture`
+  // carries ONLY `nearTwin`: it is MERGED into the kind's posture as it stands
+  // at approval (`withNearTwin`), so a posture key changed meanwhile stays.
   registerProposalExecutor({
     key: "profile/change_scope",
     async execute({ proposal, userId, input, deps }) {
@@ -497,6 +551,12 @@ export function registerProfileExecutors(): void {
             (id): id is string => typeof id === "string"
           )
         : undefined;
+      const posture = inner.aiPosture as
+        { nearTwin?: NearTwinPosture | null } | undefined;
+      const nearTwin =
+        posture && typeof posture === "object" && "nearTwin" in posture
+          ? (posture.nearTwin ?? null)
+          : undefined;
       if (typeof profileId !== "string" || !workspaceId) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -506,7 +566,8 @@ export function registerProfileExecutors(): void {
       if (
         scope === undefined &&
         entityScope === undefined &&
-        !allowedWorkspaceIds?.length
+        !allowedWorkspaceIds?.length &&
+        nearTwin === undefined
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -540,6 +601,20 @@ export function registerProfileExecutors(): void {
           : {}),
         ...(allowedWorkspaceIds?.length ? { allowedWorkspaceIds } : {}),
         ...(entityScope !== undefined ? { entityScope } : {}),
+        ...(nearTwin !== undefined
+          ? {
+              aiPosture: withNearTwin(
+                (
+                  await db
+                    .select({ aiPosture: profiles.aiPosture })
+                    .from(profiles)
+                    .where(eq(profiles.id, profileId))
+                    .limit(1)
+                )[0]?.aiPosture ?? null,
+                nearTwin
+              ),
+            }
+          : {}),
       });
 
       await markApproved(input.proposalId, userId);

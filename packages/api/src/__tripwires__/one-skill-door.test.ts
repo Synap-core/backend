@@ -153,10 +153,9 @@ describe("tripwire: code skills run through one door", () => {
     ).toBe(true);
     const wire = scanned.find((f) => f.rel === IS_WIRE);
     expect(wire && namesIsSkillRoute(wire.literals)).toBe(true);
-    // The four doors that run a code skill call `runSkill`.
+    // The three doors that run a code skill call `runSkill`.
     for (const caller of [
       "packages/api/src/services/capabilities/execute-capability.ts",
-      "packages/api/src/routers/skills.ts",
       "packages/api/src/routers/capabilities.ts",
       "packages/api/src/routers/hub-protocol/rest/skills-crud.ts",
     ]) {
@@ -166,6 +165,18 @@ describe("tripwire: code skills run through one door", () => {
         `${caller} no longer calls runSkill`
       ).toBe(true);
     }
+    // The person's own Run (`skills.execute`) reaches it through THE
+    // post-gate runner since the one door for outside media (PR 3): declared
+    // media, write-back and the proven mark run on that path too.
+    const own = "packages/api/src/routers/skills.ts";
+    const ownCalls = scan(
+      own,
+      readFileSync(join(BACKEND_ROOT, own), "utf8")
+    ).calls;
+    expect(
+      ownCalls.has("runResolvedSkill") && !ownCalls.has("runSkill"),
+      `${own} runs a skill outside runResolvedSkill`
+    ).toBe(true);
   });
 
   it("the matcher sees a call and an IS route, not a route string of its own", () => {

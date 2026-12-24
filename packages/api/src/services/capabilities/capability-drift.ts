@@ -46,6 +46,11 @@ import {
   SKILL_METADATA_PROPOSE_ONLY,
   declaredProposeOnly,
 } from "@synap-core/types/proposals";
+import {
+  SKILL_METADATA_MEDIA,
+  parseDeclaredMediaOutput,
+  type DeclaredMediaOutput,
+} from "@synap-core/types/capability-media";
 
 /** Canonical (key-sorted) JSON — jsonb does not preserve key insertion order, so a
  * plain JSON.stringify would report false drift on key order alone. Normalizes
@@ -81,6 +86,20 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
+ * v19 = v18 + `metadata.media` (the outside media a verb DECLARES it hands
+ *      back — see `declaredMediaOutput`; the run seam in
+ *      `execute-capability.ts` holds those bytes as pod files through the one
+ *      door for outside media). Before it the applier dropped the key, so a
+ *      catalog verb could declare its media and no pod would hold them; a
+ *      v18 stamp certified a container under a comparator that never read
+ *      it, so retiring v18 stamps makes each container re-diff once and the
+ *      declaration lands.
+ * v18 = v17 + three more COMPUTER BLOCKS in `metadata.computer`
+ *      (`loginItem`, `postInstall`, `settings`; decision 8023c577), read by
+ *      `capabilityComputerDrift` through `pickComputerSpec`. A v17 stamp
+ *      certified a container under a comparator that never picked them, so
+ *      a template that starts declaring them would reach no pod already
+ *      stamped; retiring v17 stamps makes each container re-diff once.
  * v17 = v16 + `metadata.compute` (a compute verb's DECLARED lifecycle: the
  *      release verb a `provision_compute` verb names, the modes a
  *      `release_compute` verb serves — see `declaredCompute`). The run door
@@ -172,7 +191,7 @@ export function canonicalJson(value: unknown): string {
  * v2 = the ten `PROJECTED_SKILL_FIELDS` + the projected verb catalog (intent).
  * v1 (never written) = the original providerSpec/parameters/code/description.
  */
-export const DRIFT_COMPARATOR_VERSION = 17;
+export const DRIFT_COMPARATOR_VERSION = 19;
 
 /**
  * Do the computer blocks a definition declares differ from the ones stored on
@@ -584,6 +603,64 @@ export function declaredReadOnly(
 }
 
 /**
+ * Does a run of this verb carry a CALLER-WRITTEN BODY to a third party? Read
+ * from the verb's own wire shape (`skills.kind` + `provider_spec`), the facts
+ * the at-most-once router already classifies on, never from its name.
+ *   - builtin              → no: a local hub op;
+ *   - declarative GET/HEAD → no: the request has no body;
+ *   - declarative GraphQL  → yes: every GraphQL call POSTs its variables;
+ *   - declarative, any other method, or its spec not at hand → yes;
+ *   - code, external, anything else → yes: opaque, fail closed.
+ *
+ * WHY (H1 of the Simple/Careful research, founder 15 Dec 2026: "a read that
+ * sends out a body it wrote counts as outward, in both modes"): `readOnly`
+ * means "does not change the pod", never "sends nothing out". `exa_search`
+ * (kind code) POSTs the query an agent wrote, so text injected into the pod
+ * could leave through a "search" with no one asked.
+ */
+export function readCallSendsBody(skill: {
+  kind: string | null | undefined;
+  providerSpec?: unknown;
+}): boolean {
+  if (skill.kind === "builtin") return false;
+  if (skill.kind === "declarative") {
+    const spec = skill.providerSpec as
+      { method?: unknown; transport?: unknown } | null | undefined;
+    if (!spec) return true;
+    if (spec.transport === "graphql") return true;
+    return !/^(GET|HEAD)$/i.test(String(spec.method ?? ""));
+  }
+  return true;
+}
+
+/**
+ * THE read short-circuit's question for a verb's authored declaration: does
+ * it RUN WITHOUT ASKING as a read? Only a declared read whose call sends no
+ * caller-written body ({@link readCallSendsBody}); a declared read that does
+ * is outward and meets the full ladder (an approval row naming it still runs
+ * it). `undefined` when the verb declares nothing, as {@link declaredReadOnly}.
+ *
+ * Every door that says how a verb runs (the run door, the inbound-source
+ * filing gate, the capability listings through `runPosture`) asks THIS, so
+ * none of them can call a body-carrying read "auto" while the gate asks.
+ */
+export function declaredReadRunsUnasked(skill: {
+  kind: string | null | undefined;
+  providerSpec?: unknown;
+  /**
+   * {@link readCallSendsBody} already answered for this row, by a door that
+   * had its `provider_spec` and carries only the answer (a registry row,
+   * `skillCallSendsBody`). Absent → answered here from `kind` + `providerSpec`.
+   */
+  sendsBody?: boolean;
+  metadata: Record<string, unknown> | null | undefined;
+}): boolean | undefined {
+  const declared = declaredReadOnly(skill.metadata);
+  if (declared === undefined) return undefined;
+  return declared && !(skill.sendsBody ?? readCallSendsBody(skill));
+}
+
+/**
  * A box skill's DECLARATION (`skills.execution_mode = 'box'`): language, exact
  * package pins, hosts and limits, parsed by the ONE parser every skill door
  * uses (`parseBoxDeclaration`) and returned NORMALISED (entrypoint and limits
@@ -608,6 +685,21 @@ export function declaredBox(
 }
 
 /**
+ * The outside media a verb DECLARES it hands back (`metadata.media`: kinds,
+ * types, hosts, how many, the role and the object each file is linked to).
+ * Parsed by THE parser in `@synap-core/types/capability-media`, the one the
+ * run seam and the catalog tooling read, so a declaration the seam would not
+ * honour is never persisted as if it worked (`undefined`, the same contract
+ * as `declaredWriteBack`). No re-approval rule: the pod fetches only what a
+ * delivered run returned, through its own guarded door, never the skill code.
+ */
+export function declaredMediaOutput(
+  metadata: Record<string, unknown> | null | undefined
+): DeclaredMediaOutput | undefined {
+  return parseDeclaredMediaOutput((metadata ?? {})[SKILL_METADATA_MEDIA]);
+}
+
+/**
  * THE applier's `skills.metadata` projection — the single expression the
  * template applier's `.set({ metadata: ... })` uses, and the one the drift
  * comparator is derived from.
@@ -615,7 +707,7 @@ export function declaredBox(
  * Contract, pinned by `capability-drift.projection-parity.tripwire.test.ts`:
  * every key of the live bag is preserved byte-identically and ONLY the
  * definition-owned keys (`allowedHosts`, `readOnly`, `writeBack`, `metering`,
- * `box`, `proposeOnly`, `compute`) are ever written. That is what lets `PROJECTED_SKILL_FIELDS` carry a `metadata` entry
+ * `box`, `proposeOnly`, `compute`, `media`) are ever written. That is what lets `PROJECTED_SKILL_FIELDS` carry a `metadata` entry
  * that reads just those keys without the stamp overclaiming: the marker asserts
  * exactly what the comparator checked.
  *
@@ -649,6 +741,7 @@ function declaredMetadataKeys(
   const box = declaredBox(metadata);
   const proposeOnly = declaredProposeOnly(metadata);
   const compute = declaredCompute(metadata);
+  const media = declaredMediaOutput(metadata);
   if (
     hosts === undefined &&
     readOnly === undefined &&
@@ -656,7 +749,8 @@ function declaredMetadataKeys(
     metering === undefined &&
     box === undefined &&
     proposeOnly === undefined &&
-    compute === undefined
+    compute === undefined &&
+    media === undefined
   ) {
     return undefined;
   }
@@ -672,7 +766,49 @@ function declaredMetadataKeys(
     ...(metering !== undefined ? { [SKILL_METADATA_METERING]: metering } : {}),
     ...(box !== undefined ? { [SKILL_METADATA_BOX]: box } : {}),
     ...(compute !== undefined ? { [SKILL_METADATA_COMPUTE]: compute } : {}),
+    ...(media !== undefined ? { [SKILL_METADATA_MEDIA]: media } : {}),
   };
+}
+
+/** Who reads a skill, narrowest first. */
+const SKILL_SCOPES = ["user", "workspace", "pod"];
+
+/**
+ * The scope a re-apply leaves on a skill that EXISTS: the declared one when it
+ * is narrower, else the live one. A package never widens who can use a skill;
+ * a new skill takes the declared scope at its creation.
+ */
+export function skillScopeAfterApply(
+  declared: string | null | undefined,
+  live: string | null | undefined
+): string {
+  const kept = live ?? "pod";
+  const at = SKILL_SCOPES.indexOf(declared ?? "");
+  return at >= 0 && at < SKILL_SCOPES.indexOf(kept) ? declared! : kept;
+}
+
+/**
+ * Does this patch give the skill to an agent type it did not reach? Null or an
+ * empty list reaches every agent; dropping a type only narrows it.
+ */
+export function agentTypesWidened(
+  patch: readonly string[] | null | undefined,
+  existing: readonly string[] | null | undefined
+): boolean {
+  if (patch === undefined || !existing?.length) return false;
+  return !patch?.length || patch.some((type) => !existing.includes(type));
+}
+
+/**
+ * The agent types a re-apply writes on a skill that EXISTS: the declared ones,
+ * or `undefined` (nothing written) when they would reach an agent the live
+ * skill does not. The same rule as `skillScopeAfterApply`.
+ */
+export function skillAgentTypesToApply(
+  declared: string[] | undefined,
+  live: string[] | null | undefined
+): string[] | undefined {
+  return agentTypesWidened(declared, live) ? undefined : declared;
 }
 
 /**
@@ -727,7 +863,15 @@ export const PROJECTED_SKILL_FIELDS: Record<
   // Defaulted by the applier (`s.kind ?? "code"` etc.) — the default IS written,
   // so an absent template value compares against it, never skips.
   kind: { expected: (d) => d.kind ?? "code", actual: (i) => i.kind ?? "code" },
-  scope: { expected: (d) => d.scope ?? "pod", actual: (i) => i.scope ?? "pod" },
+  // Written only when it narrows (`skillScopeAfterApply`): a live scope a
+  // re-apply would keep is not drift, or it would re-apply on every boot.
+  scope: {
+    expected: (d) => d.scope ?? "pod",
+    actual: (i, d) =>
+      skillScopeAfterApply(d.scope, i.scope) === (i.scope ?? "pod")
+        ? (d.scope ?? "pod")
+        : (i.scope ?? "pod"),
+  },
   executionMode: {
     expected: (d) => d.executionMode ?? "sync",
     actual: (i) => i.executionMode ?? "sync",
@@ -740,7 +884,11 @@ export const PROJECTED_SKILL_FIELDS: Record<
   category: { expected: (d) => d.category, actual: (i) => i.category ?? null },
   agentTypes: {
     expected: (d) => d.agentTypes,
-    actual: (i) => i.agentTypes ?? null,
+    // Not written when it would widen (`skillAgentTypesToApply`): no drift.
+    actual: (i, d) =>
+      agentTypesWidened(d.agentTypes, i.agentTypes)
+        ? d.agentTypes
+        : (i.agentTypes ?? null),
   },
   /**
    * THE ROUTING INTENT, as its own COLUMN entry rather than a metadata key.

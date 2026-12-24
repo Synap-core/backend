@@ -349,6 +349,10 @@ describe("the 0416 backfill keeps the same fields a version keeps", () => {
     // kept before it keep the old key (history is not rewritten): their one
     // reader, `stage-uses.ts`, reads name, stages and params only.
     const since0419 = keys.map((k) => (k === "requiredIntents" ? "tools" : k));
-    expect([...since0419].sort()).toEqual([...PLAYBOOK_VERSION_FIELDS].sort());
+    // 0501 added `work` (a version bump field). Versions kept before it have
+    // none: a pinned version is read over the live row, so it takes the
+    // row's `work` (`playbook-versions.ts`).
+    const since0501 = [...since0419, "work"];
+    expect([...since0501].sort()).toEqual([...PLAYBOOK_VERSION_FIELDS].sort());
   });
 });

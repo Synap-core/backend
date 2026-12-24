@@ -94,6 +94,15 @@ describe("lens block copy", () => {
       "block.placeholder.failed.title",
       "block.placeholder.open",
       "block.placeholder.retry",
+      "block.door.why.needsRead",
+      "block.door.why.ownPage",
+      "block.door.why.webPage",
+      "block.door.why.layout",
+      "block.door.openPage",
+      "block.image.why.web",
+      "block.image.open",
+      "block.image.failed",
+      "block.image.noAccess",
     ]);
   });
 });

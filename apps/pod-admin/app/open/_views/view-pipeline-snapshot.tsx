@@ -4,7 +4,7 @@
  * A pipeline view's read-only snapshot, drawn from `flow.of`: each declared
  * state in its own order with its exact count, how many are stuck, and the
  * first few things as doors to their pages. It is a summary, not the view:
- * moving a card and filtering happen in the Synap app (the hand-off under it
+ * moving a card and filtering are not available here (the note under it
  * says so). A failed read says it failed and offers a retry; it is never drawn
  * as an empty pipeline.
  */

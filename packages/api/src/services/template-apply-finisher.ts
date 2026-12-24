@@ -33,6 +33,8 @@
 
 import type { WorkspaceSettings } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { untilMovesRef } from "@synap-core/types/waits";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 import {
   describeLayerItem,
   postWorkspaceLayersConverged,
@@ -136,6 +138,15 @@ export interface FinishTemplateApplyInput {
    */
   layerTwoFailed?: { error: unknown };
   /**
+   * What LAYER 1 did not converge, one line each (`layerOneUnconvergedLines`:
+   * a template lifecycle the re-sync could not declare). Non-empty = not
+   * converged, exactly like a layer-2 item that errored: no stamp, the space
+   * is recorded `partial` with these lines among its `failures`, and health
+   * reads it unfinished so the next update re-syncs it. Omitted = nothing
+   * layer 1 left unconverged that it reports.
+   */
+  layerOneFailures?: readonly string[];
+  /**
    * The template definition this apply converged the space to. An UPDATE's
    * stamp (a re-hit, not a build: a first install converts nothing) and an
    * already-recorded pack's version are HELD while a consentable data change
@@ -213,6 +224,19 @@ export async function finishTemplateApply(
   input: FinishTemplateApplyInput
 ): Promise<FinishTemplateApplyResult> {
   const result = await finishTemplateApplyOutcome(input);
+  // The space may be current now: judge what waits on it (`template:<space>`)
+  // at once. A wake only: the evaluator reads template health itself, and the
+  // one sweeper re-reads it every 5 minutes when this send is lost.
+  if (result.state === "converged") {
+    await wakeWaits(
+      {
+        refs: [
+          untilMovesRef({ kind: "template", workspaceId: input.workspaceId }),
+        ],
+      },
+      { eventId: null }
+    );
+  }
   if (result.state !== "failed") await fillSpaceNeedsAfterApply(input);
   return result;
 }
@@ -284,10 +308,14 @@ async function finishTemplateApplyOutcome(
   const { getDb, writeTemplateState, withPack } =
     await import("@synap/database");
 
+  const layerOneFailures = (input.layerOneFailures ?? []).map((line) =>
+    line.slice(0, REASON_MAX)
+  );
   const converged =
-    post === null
+    layerOneFailures.length === 0 &&
+    (post === null
       ? !pendingVersionStamp && !pendingPack
-      : postWorkspaceLayersConverged(post);
+      : postWorkspaceLayersConverged(post));
   // Read BEFORE the row lock (a dry run per pending op); applied under it.
   const hold =
     converged &&
@@ -297,10 +325,12 @@ async function finishTemplateApplyOutcome(
       : null;
   let held: DataChangeHold | undefined;
   let versionWasHeld = false;
-  const { proposals, failures, needsSetup } =
+  const landed =
     !converged && post
       ? notLanded(post)
       : { proposals: [], failures: [], needsSetup: [] };
+  const { proposals, needsSetup } = landed;
+  const failures = [...layerOneFailures, ...landed.failures];
   const recordState: TemplateApplyRecord["state"] =
     post === null
       ? "layer-2-not-run"

@@ -50,6 +50,12 @@ import {
   type CreateDocumentInput,
 } from "../repositories/document-repository.js";
 import type { EventRepository } from "../repositories/event-repository.js";
+import {
+  HTML_PAGE_DOOR_MARK,
+  htmlPageSizeRefusal,
+  isHtmlPageBody,
+} from "./html-page-door-token.js";
+import { assertNoUnfiledAskDefinition } from "./ask-definition-guard.js";
 import type { Document } from "../schema/documents.js";
 import type { LensScope } from "@synap-core/types/lens";
 
@@ -142,6 +148,14 @@ export interface ClaimedDocumentRevision {
   contentChanged: boolean;
   /** Checkpoint-only claim that found nothing new to record. */
   skipped: boolean;
+  /**
+   * The checkpoint row that holds the content as it stands after this claim,
+   * when the claim knows one: the row it cut, or, for a checkpoint-only claim
+   * that found nothing new (`skipped`), the last checkpoint it matched. A
+   * proposal records it as the BASE it was drafted on, so its approval can
+   * merge with what was written since (`services/document-patch/draft-merge`).
+   */
+  contentVersionId: string | null;
 }
 
 /** The storage checksum format (`sha256:<hex>`) — the one every provider stamps. */
@@ -252,6 +266,18 @@ export async function claimDocumentRevision(
       "This document has no stored content (an external reference); there is nothing to write."
     );
   }
+  // An HTML page is at most 2 MB on EVERY write, not only at create (review
+  // S4): an edit, an approved patch, a restore. Refused inside the claim's
+  // transaction, so the revision bump rolls back and nothing is written. A
+  // stored file (`type: "file"`) is bytes, not a page: not judged here.
+  if (
+    writesContent &&
+    claimed.type !== "file" &&
+    isHtmlPageBody({ type: claimed.type, mimeType: claimed.mimeType })
+  ) {
+    const tooLarge = htmlPageSizeRefusal(options.content!);
+    if (tooLarge) throw new DocumentWriteTargetError("BAD_REQUEST", tooLarge);
+  }
   const storageKey = claimed.storageKey;
   const mimeType = options.mimeType || claimed.mimeType || "text/plain";
 
@@ -322,6 +348,7 @@ export async function claimDocumentRevision(
   let undoVersionId: string | null = null;
   let checkpointVersionId: string | null = null;
   let skipped = false;
+  let matchedVersionId: string | null = null;
 
   if (!writesContent) {
     // Checkpoint-only (snapshot). The content is whatever the last writer
@@ -332,6 +359,7 @@ export async function claimDocumentRevision(
       !!lastRow && checksumMatchesContent(lastRow.checksum, current);
     if (unchanged && options.skipIfUnchanged) {
       skipped = true;
+      matchedVersionId = lastRow?.id ?? null;
     } else {
       checkpointVersionId = await insertRow(
         current,
@@ -405,6 +433,7 @@ export async function claimDocumentRevision(
     authorSwitched,
     contentChanged: writesContent,
     skipped,
+    contentVersionId: checkpointVersionId ?? matchedVersionId,
   };
 }
 
@@ -462,6 +491,13 @@ export interface CreateDocumentWithContentInput {
    * does not touch it; readers still skip the duplicate heading in read mode.
    */
   verbatim?: boolean;
+  /**
+   * The agent whose WORDS this body is, when a person's approval writes them
+   * under the person's provenance (an approved agent proposal). A
+   * `provenance.agentUserId` says the same. Read only by
+   * the unfiled-question guard (`ask-definition-guard.ts`): not stored.
+   */
+  draftedByAgentUserId?: string | null;
 }
 
 /** Storage extension for a document type (`markdown` → `md`). */
@@ -531,6 +567,38 @@ export async function createDocumentWithContent(
   eventRepo: EventRepository,
   input: CreateDocumentWithContentInput
 ): Promise<CreatedDocument> {
+  // An HTML page is written only through the HTML page door (`html-page.ts`:
+  // size cap, declared reads), which marks its input. Refused before any
+  // upload, so a page that skipped the door's checks is never stored.
+  if (
+    isHtmlPageBody(input) &&
+    (input as { [HTML_PAGE_DOOR_MARK]?: true })[HTML_PAGE_DOOR_MARK] !== true
+  ) {
+    throw new Error(
+      "An HTML page is created only through createHtmlPage (@synap/database html-page door), which checks its size and declared reads."
+    );
+  }
+  // The last guard: an agent's markdown that still holds a question
+  // DEFINITION is refused, never stored as a block nobody can answer
+  // (`ask-definition-guard.ts`). Agent doors file it (Hub create) or refuse
+  // it first; this catches a door that forgot, and an approval of a proposal
+  // filed before them. The agent is the one NAMED (`agentUserId`, as
+  // `materialize-asks.ts` reads it): a person's or the pod's body, and a raw
+  // source kept `verbatim`, keep their bytes.
+  if (input.type === "markdown" && !input.verbatim) {
+    const agent = input.provenance.agentUserId ?? input.draftedByAgentUserId;
+    assertNoUnfiledAskDefinition(
+      [input.content],
+      agent,
+      input.draftedByAgentUserId ? "approval" : "write",
+      "document",
+      // The pod's own words (a template install, a system create) are kept
+      // inside any request, a key's included.
+      !agent && input.provenance.createdByKind === "system"
+        ? { writer: "person" }
+        : undefined
+    );
+  }
   const id = input.id ?? randomUUID();
   const { title, content } = namedDocumentBody(input);
   const key = storage.buildPath(

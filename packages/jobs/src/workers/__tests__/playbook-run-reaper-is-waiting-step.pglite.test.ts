@@ -29,6 +29,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  chatTurns,
+  events,
   focusSessions,
   playbookRuns,
   messages,
@@ -36,7 +38,9 @@ import {
   automationRuns,
   lifecycleTransitionOutbox,
   sessionStageRuns,
-  apiKeys,
+  sessionRunners,
+  links,
+  tools,
 } from "@synap/database/schema";
 import { handlePlaybookRunReaper } from "../playbook-run-reaper.js";
 import { registerSessionCloser } from "../../utils/session-close.js";
@@ -93,6 +97,9 @@ const statusOf = async (id: string) =>
 
 beforeAll(async () => {
   for (const t of [
+    // The run reaper reads its agent's Working clock (turns, events).
+    chatTurns,
+    events,
     focusSessions,
     playbookRuns,
     messages,
@@ -100,7 +107,9 @@ beforeAll(async () => {
     automationRuns,
     lifecycleTransitionOutbox,
     sessionStageRuns,
-    apiKeys,
+    sessionRunners,
+    links,
+    tools,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerSessionCloser(async ({ sessionId }) => {

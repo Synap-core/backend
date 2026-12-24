@@ -3,25 +3,43 @@
 /**
  * `/open/view/:id` — a saved view. When a renderer cell draws its type (the
  * view's own bound cell, else the installed bundle's default for its type,
- * picked by the one resolution in `RenderedObject`), the view itself runs
- * under the header in the module frame, filling the height left (View
- * template: fill), the card widening to a document's width
- * (`READS_WIDE_ATTR`), and "Open in app" sits in the header. Otherwise this
- * page says which view it is and hands it to the app in ONE card; a pod
- * admin also reads there, in one line, that the renderers are not on this
- * pod. `views.get` re-checks access server-side; the frame reads through
+ * picked by the one resolution in `RenderedObject`), the view itself runs in
+ * the full-window reader (`OpenReader`, View template: fill): a slim bar with
+ * its title, Share and ⋯ (its facts and Advanced), and the
+ * module frame filling the rest of the window. Otherwise this
+ * page says which view it is, and that it is not drawn here, in ONE card; a
+ * pod admin also reads there, in one line, that the renderers are not on
+ * this pod. `views.get` re-checks access server-side; the frame reads through
  * the same floored doors.
+ *
+ * A drawing that fails (its code, the shared parts, a frame that never
+ * starts or stops) stays in the reader: `drawn` is what the resolution
+ * picked, so the layout does not jump when a frame fails late. The failure
+ * names its step and stands ALONE: Try again and "Show the basic look"
+ * (`failureAlone`), never the card that names the view under it. A cell that
+ * declines this view draws that card alone, never a failure; so does the
+ * basic look, which says the person chose it.
+ *
+ * A BOARD's waiting changes (plan b24e4f1a, Track 1 slice 1): a whiteboard
+ * request (`update_shapes`, `delete_shapes`) targets the board's document,
+ * and opens here (`proposalOpenPath`: `/open/view/<viewId>?change=<id>`).
+ * The page holds the changes waiting on its board's document
+ * (`useProposedChanges`) and draws their door (`ProposedChangesDoor`): the
+ * chip above the board, and the change opened in place of it, drawn ON the
+ * board by its renderer cell (`ProposedBoardRendered`), decided whole by the
+ * page's bar. Any other view holds none: nothing is read for it.
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
 import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
+import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
-import { HandoffCard } from "../../(admin)/components/handoff-card";
-import { openIn } from "../../../lib/open-in";
+import { StopNote } from "../../(admin)/components/stop-note";
 import { openT } from "../copy";
 import { describeView, viewKind } from "./view-summary";
 import { ViewPipelineSnapshot } from "./view-pipeline-snapshot";
@@ -30,8 +48,13 @@ import {
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
 import { frameT } from "../../_lib/object/content/frame-copy";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
+import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
+import { readerLayout } from "../reader-model";
+import {
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../../_lib/object/proposed/proposed-changes";
 
 /** Canvas lenses have no prose description worth showing on the web. */
 const CANVAS_VIEW_TYPES = new Set(["whiteboard", "mindmap"]);
@@ -45,17 +68,19 @@ type ViewPayload = {
     workspaceId?: string | null;
     updatedAt?: Date | string | null;
     config?: unknown;
+    /** A canvas view's own document: its live room (`whiteboard-<id>`). */
+    documentId?: string | null;
   };
 };
 
-/** The view's `config.render` (its bound renderer, read by the resolution only). */
-function viewRender(config: unknown): unknown {
-  return config && typeof config === "object"
-    ? (config as { render?: unknown }).render
-    : undefined;
-}
-
-export function ViewView({ id }: { id: string }) {
+export function ViewView({
+  id,
+  breadcrumb,
+}: {
+  id: string;
+  /** The trail back, when this view opened on an object (`?surface=`). */
+  breadcrumb?: ObjectCrumb[];
+}) {
   const query = trpc.views.get.useQuery({ id });
   useReauthOnUnauthorized(query.error);
   const loaded = (query.data as ViewPayload | undefined)?.view;
@@ -63,18 +88,34 @@ export function ViewView({ id }: { id: string }) {
     kind: "view" as const,
     viewId: loaded?.id ?? id,
     viewType: loaded?.type?.trim() ?? "",
-    render: viewRender(loaded?.config),
+    // Its bound renderer, read by the resolution only (flat
+    // `config.rendererRef`, as the desktop writes it, else `config.render`).
+    render: viewBindingRender(loaded?.config),
   };
   // Whether a renderer draws it decides what sits around the drawing.
   const drawn = useDrawsCell(subject, loaded?.workspaceId ?? null);
   const isPodAdmin = useConsoleRole() === "admin";
+  // A board's requests target its DOCUMENT: the changes waiting on it.
+  const boardDocumentId =
+    loaded?.type === "whiteboard" ? (loaded.documentId ?? "") : "";
+  const proposed = useProposedChanges(boardDocumentId, {
+    enabled: boardDocumentId.length > 0,
+    onLanded: () => void query.refetch(),
+  });
 
   if (query.isLoading) return <OpenLoading label="Loading view…" />;
   const data = query.data as ViewPayload | undefined;
   const fail = loadFailure(query.error, "View");
   if (fail || !data?.view) {
     return (
-      <OpenFailure kind="view" id={id} failure={fail ?? couldNotLoad("View")} />
+      <OpenFailure
+        kind="view"
+        id={id}
+        failure={fail ?? couldNotLoad("View")}
+        breadcrumb={breadcrumb}
+        onRetry={() => void query.refetch()}
+        retrying={query.isFetching}
+      />
     );
   }
 
@@ -86,10 +127,10 @@ export function ViewView({ id }: { id: string }) {
   // what the view is from its own layout and config (never an empty card).
   const written = canvas ? null : shortDescription(view.description);
   // Only a pipeline gets a snapshot: its content is a kind's declared flow,
-  // which `flow.of` reads. Every other layout is handed over, never half-drawn.
+  // which `flow.of` reads. Every other layout is named, never half-drawn.
   const snapshotKind = lens === "pipeline" ? viewKind(view.config) : null;
   const title = view.name?.trim() || t("view.untitled");
-  const identity = (notInstalled: boolean) => (
+  const identity = (notInstalled: boolean, basic: boolean) => (
     <div className="flex flex-col gap-4">
       {snapshotKind && (
         <ViewPipelineSnapshot
@@ -97,13 +138,15 @@ export function ViewView({ id }: { id: string }) {
           workspaceId={view.workspaceId ?? null}
         />
       )}
-      <HandoffCard
+      <StopNote
         title={t("view.handoff.title")}
         body={
-          snapshotKind ? t("view.handoff.bodySnapshot") : t("view.handoff.body")
+          snapshotKind
+            ? t("view.handoff.bodySnapshot")
+            : basic
+              ? t("view.handoff.bodyBasic")
+              : t("view.handoff.body")
         }
-        exit={openIn({ kind: "objectInApp", objectKind: "view", id })}
-        cta={t("view.handoff.cta")}
         {...(notInstalled && isPodAdmin
           ? { note: frameT()("renderer.notInstalled") }
           : {})}
@@ -113,13 +156,24 @@ export function ViewView({ id }: { id: string }) {
   return (
     <OpenObject
       width="auto"
+      // Drawn by a renderer: the view reads in the whole window, full width
+      // (`readerLayout`); not drawn, it keeps its card.
+      reader={readerLayout("view", { drawn })}
+      shareSubject={{ resourceType: "view", resourceId: view.id ?? id }}
       header={{
         kind: "view",
         title,
+        breadcrumb,
         summary: written ?? describeView(view, t),
-        ...(drawn
-          ? { secondaryActions: <OpenInAppLink type="view" id={id} /> }
-          : {}),
+        // The renderer drawing it, and the door to pick another (absent
+        // when nothing can draw it here).
+        secondaryActions: (
+          <RendererSwitch
+            subject={subject}
+            workspaceId={view.workspaceId ?? null}
+            viewConfig={view.config}
+          />
+        ),
       }}
       facts={[
         ...(lens ? [{ label: "Layout", value: humanizeToken(lens) }] : []),
@@ -136,13 +190,21 @@ export function ViewView({ id }: { id: string }) {
         ],
       }}
     >
-      <RenderedObject
-        subject={subject}
-        workspaceId={view.workspaceId ?? null}
-        title={title}
-        fill
-        fallback={({ notInstalled }) => identity(notInstalled)}
-      />
+      <ProposedChangesDoor changes={proposed}>
+        <RenderedObject
+          subject={subject}
+          workspaceId={view.workspaceId ?? null}
+          title={title}
+          fill
+          fallback={({ notInstalled, basic }) => identity(notInstalled, basic)}
+          // A failed draw: its failure, Try again and the basic look only.
+          failureAlone
+          // A canvas's live room is its OWN document, read from the pod with
+          // the view: a cell that declares `document.room` joins it through
+          // the page, never by naming it.
+          roomDocumentId={canvas ? (view.documentId ?? null) : null}
+        />
+      </ProposedChangesDoor>
     </OpenObject>
   );
 }

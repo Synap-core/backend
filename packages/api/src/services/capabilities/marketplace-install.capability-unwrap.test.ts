@@ -84,6 +84,9 @@ describe("applyMarketInstall — a capability package is unwrapped", () => {
       key: "apify",
       created: { tools: [] },
       webhooks: [],
+      // Its tool needs a key, and the stub created no tool to read the card
+      // of: the connection is not checked, never claimed connected.
+      connection: { required: true, state: "unverified" },
     });
   });
 

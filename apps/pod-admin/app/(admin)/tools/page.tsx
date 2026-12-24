@@ -2,11 +2,11 @@
 
 /**
  * Tools — every tool on this pod in ONE list (decision 79f5b7a2, contract
- * a0f787b7): search, type chips (All · Capabilities · Instructions · Code),
- * a list / gallery switch, and every row opens its tool's own page. "Tools"
- * is the user word for capabilities and skills (concepts.md, founder D2); a
- * capability's actions live on its page. What can be installed is
- * Marketplace.
+ * a0f787b7): search, ONE type chip (All · Capabilities · Code), a list /
+ * gallery switch, and every row opens its tool's own page. A capability's
+ * actions live on its page. The instruction skills moved to Know-how ›
+ * Skills (founder, 10–11 Dec 2026; an old `?type=instructions` link lands
+ * there, console-nav). What can be installed is Marketplace.
  *
  * The three tabs this page had (`?tab=installed|actions|skills`) are gone:
  * an old link lands on its filter, or on the capability it focused

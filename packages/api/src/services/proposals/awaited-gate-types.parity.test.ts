@@ -19,6 +19,7 @@ import {
   DEV_PLAN_APPROVAL_TYPE,
   stageAfterDevGate,
 } from "./dev-approval.js";
+import { GATE_PROPOSAL_TYPES } from "@synap-core/types/proposals/fate";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerDevApprovalExecutors } from "../../routers/proposals/executors/dev-approval.js";
 
@@ -38,6 +39,12 @@ describe("awaited gate types === the dev approval types, each executable", () =>
   it("the database mirror of the HUMAN stage gate types (a run waiting on one is not closed; an ended run expires them) matches the playbooks source", () => {
     expect([...STAGE_GATE_PROPOSAL_TYPES_MIRROR].sort()).toEqual(
       [...STAGE_GATE_PROPOSAL_TYPES].sort()
+    );
+  });
+
+  it("the types mirror of every gate (never ended unanswered, plan W5) matches the playbooks source", () => {
+    expect([...GATE_PROPOSAL_TYPES].sort()).toEqual(
+      [...STAGE_GATE_PROPOSAL_TYPES, ...AWAITED_GATE_PROPOSAL_TYPES].sort()
     );
   });
 

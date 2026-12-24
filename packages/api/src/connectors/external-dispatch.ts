@@ -28,7 +28,8 @@ import {
   MessageCategory,
   tools,
   computeMessageHash,
-  emitMessageEvent,
+  dispatchMessageEvent,
+  oweMessageEvent,
 } from "@synap/database";
 import {
   channels,
@@ -38,6 +39,7 @@ import {
   CONNECTION_REAUTH_FAILURE_THRESHOLD,
   links,
   entities,
+  skills,
 } from "@synap/database/schema";
 import { ownerPrivateVisibleWhere } from "../utils/user-visible-where.js";
 import { getMessagingConnector } from "./index.js";
@@ -93,6 +95,10 @@ import {
 } from "./provider-file-body.js";
 import { createLogger } from "@synap-core/core";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import {
+  parseCredentialRef,
+  type CredentialRefScheme,
+} from "@synap-core/types/capability-manifest";
 import {
   channelMeta,
   channelPersonId,
@@ -207,6 +213,11 @@ async function mirrorConnectionAuthOutcome(
  */
 export type { FailureErrorClass } from "@synap-core/types/failures";
 import type { FailureErrorClass } from "@synap-core/types/failures";
+import {
+  PROVIDER_SETUP_MESSAGE,
+  dispatchFailureDetail,
+} from "./dispatch-failure-detail.js";
+export { dispatchFailureDetail } from "./dispatch-failure-detail.js";
 
 /**
  * SINGLE CLASSIFIER — map an already-known dispatch failure ({status, message,
@@ -243,9 +254,22 @@ export function classifyDispatchFailure(args: {
     return "permission";
   }
 
-  // transient — timeout / rate-limit / upstream server error → retryable. Outranks
-  // auth so a 5xx/429 with an incidental credential word is not mis-read as reconnect.
-  if (status === 408 || status === 429 || status >= 500) return "transient";
+  // rate_limited — the provider asked to wait (a 429). Retryable after the time
+  // it named (`dispatchFailureDetail().retryAt`); outranks auth for the same
+  // reason as transient below.
+  if (status === 429) return "rate_limited";
+
+  // provider_setup — the provider refuses because something is not switched
+  // on ON ITS SIDE (Google: "… API has not been used in project … or it is
+  // disabled. Enable it by visiting https://console.developers.google.com/…").
+  // A 403, distinct from a credential refusal: reconnecting never clears it.
+  if (status === 403 && PROVIDER_SETUP_MESSAGE.test(message)) {
+    return "provider_setup";
+  }
+
+  // transient — timeout / upstream server error → retryable. Outranks auth so
+  // a 5xx with an incidental credential word is not mis-read as reconnect.
+  if (status === 408 || status >= 500) return "transient";
 
   // auth — credential/token failure. THE auth decision = isConnectionAuthError
   // (message-driven, status-agnostic by design — the live dead-connection shapes
@@ -261,26 +285,45 @@ export function classifyDispatchFailure(args: {
 
 /**
  * Teach-in-response affordance for the no-credential/no-connection error
- * family below. No stable deep link to Settings → Connectors exists yet
- * (verified: `synap-app/packages/headless/src/deep-link-constants` has no
- * `settings/connectors` path) — point the agent at the user instead of
- * fabricating a URL.
+ * family below: the connect link for the service (pod admin's one landing,
+ * `/accounts/connect?service=`), or the place to start when the pod has no
+ * public URL.
  */
-const CONNECT_AFFORDANCE =
-  " Ask the user to connect it in Settings → Connectors.";
+function connectAffordance(service?: string): string {
+  const link = service ? accountsConnectUrl({ service }) : null;
+  return link
+    ? ` Ask the user to connect it here: ${link}`
+    : " Ask the user to connect it in Sources › Add a source.";
+}
 
 // Re-exported so existing importers of `EXTERNAL_DISPATCH_SOURCE` from this
 // module keep working; the canonical definition lives in the dependency-free
 // leaf module below (see its docstring for why it's split out).
 export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
+import { accountsConnectUrl } from "../utils/pod-admin-origin.js";
 import {
   doNotContactRefusal,
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { encodeFormBody } from "./form-encode.js";
+import {
+  CODE_HOST_GITHUB,
+  codeHostToken,
+  GITHUB_API_BASE_URL,
+} from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  acceptedWays,
+  describeWay,
+  noWayConnectedMessage,
+  secretServesWay,
+  verbAcceptedWays,
+  wayKey,
+  type WayRow,
+  type WayToConnect,
+} from "./ways-to-connect.js";
 
 /**
  * Record a completed external send to the run/event spine — the UNIVERSAL SINK
@@ -440,7 +483,7 @@ export async function resolveNangoCall(
           errorCode: "bad_request",
           errorClass: "auth",
           connectionId: accountHint,
-          error: `Your "${providerConfigKey}" connection needs to be reconnected — its credential could not be refreshed (${byId.error}).${CONNECT_AFFORDANCE}`,
+          error: `Your "${providerConfigKey}" connection needs to be reconnected — its credential could not be refreshed (${byId.error}).${connectAffordance(providerConfigKey)}`,
         },
       };
     }
@@ -485,8 +528,8 @@ export async function resolveNangoCall(
         errorCode: "not_found",
         error:
           pick.reason === "hint_mismatch"
-            ? `The selected "${providerConfigKey}" account is not among your live connections — it may have been disconnected. Pick another account or reconnect it.${CONNECT_AFFORDANCE}`
-            : `No connection found for provider "${providerConfigKey}".${CONNECT_AFFORDANCE}`,
+            ? `The selected "${providerConfigKey}" account is not among your live connections — it may have been disconnected. Pick another account or reconnect it.${connectAffordance(providerConfigKey)}`
+            : `No connection found for provider "${providerConfigKey}".${connectAffordance(providerConfigKey)}`,
       },
     };
   }
@@ -507,8 +550,36 @@ export async function resolveNangoCall(
  * bound credential or the required principal is absent — the caller turns the throw
  * into a 400 (never silently falls back to a shared cred).
  */
+/**
+ * Nothing is bound for this principal (or the selected connection is not one
+ * of this tool's): the way to connect is NOT CONNECTED. A different class from
+ * a failed read, so the method pick can try the next way on this and never on
+ * a fault. Its message is the refusal a plain tool gives, unchanged.
+ */
+class NoBoundCredential extends Error {}
+
+/**
+ * How many of a principal's registry credentials a way to connect looks
+ * through for the one that serves it (own first). A person holds one or two
+ * per capability; the bound keeps the read small.
+ */
+const BOUND_CANDIDATES = 20;
+
+/** The registry columns that say which way to connect a credential serves. */
+type SecretWayColumns = {
+  authMethod: string | null;
+  accountHint: string | null;
+  providerIntegrationId: string | null;
+};
+
 async function resolveBoundCredentialRef(
-  tool: Pick<ToolRow, "id" | "name" | "authBinding" | "credentialRef">,
+  tool: Pick<ToolRow, "id" | "name" | "authBinding" | "credentialRef"> & {
+    /**
+     * A way to connect's row (0491): its capability is found through its
+     * anchor's `member_of` edge (a way row has none of its own).
+     */
+    methodOf?: string | null;
+  },
   ctx: {
     userId: string;
     agentUserId?: string | null;
@@ -519,8 +590,16 @@ async function resolveBoundCredentialRef(
      * matches nothing THROWS (never silently falls back to a shared/default cred).
      */
     connectionSelector?: ConnectionSelector | null;
+    /**
+     * For a way to connect: keep only the registry credentials that serve it
+     * (`secretServesWay`). Absent: every credential of the capability, as
+     * before.
+     */
+    serves?: (secret: SecretWayColumns) => boolean;
   }
 ): Promise<{ ref: string; accountHint?: string | null }> {
+  const capabilityToolId = tool.methodOf ?? tool.id;
+  const serves = ctx.serves ?? (() => true);
   // ── Runtime connection selector (Wave 4) ────────────────────────────────────
   // An explicit connection chosen at the execute door outranks the tool's own
   // authBinding. `connectionId` picks a specific connection (verified to be THIS
@@ -535,7 +614,7 @@ async function resolveBoundCredentialRef(
       .where(
         and(
           eq(links.fromType, "tool"),
-          eq(links.fromId, tool.id),
+          eq(links.fromId, capabilityToolId),
           eq(links.linkType, "member_of"),
           eq(links.toType, "capability")
         )
@@ -558,6 +637,8 @@ async function resolveBoundCredentialRef(
           accountHint: secrets.accountHint,
           userId: secrets.userId,
           isPodWide: secrets.isPodWide,
+          authMethod: secrets.authMethod,
+          providerIntegrationId: secrets.providerIntegrationId,
         })
         .from(secrets)
         .where(
@@ -569,9 +650,9 @@ async function resolveBoundCredentialRef(
           )
         )
         .limit(1);
-      if (!row) {
-        throw new Error(
-          `Connection "${selector.connectionId}" is not a valid connection for "${tool.name}".${CONNECT_AFFORDANCE}`
+      if (!row || !serves(row)) {
+        throw new NoBoundCredential(
+          `Connection "${selector.connectionId}" is not a valid connection for "${tool.name}".${connectAffordance()}`
         );
       }
       // A nango:// tool's connection is a Nango ACCOUNT: keep the tool's own
@@ -597,11 +678,13 @@ async function resolveBoundCredentialRef(
     // key for the same context — never another member's private key. `desc(own)`
     // orders own-first so a member's own connection always wins over the pod-wide.
     const ownFirst = desc(drizzleSql`(${secrets.userId} = ${ctx.userId})`);
-    const [row] = await db
+    const bound = await db
       .select({
         id: secrets.id,
         accountHint: secrets.accountHint,
         userId: secrets.userId,
+        authMethod: secrets.authMethod,
+        providerIntegrationId: secrets.providerIntegrationId,
       })
       .from(secrets)
       .where(
@@ -613,9 +696,10 @@ async function resolveBoundCredentialRef(
         )
       )
       .orderBy(ownFirst)
-      .limit(1);
+      .limit(ctx.serves ? BOUND_CANDIDATES : 1);
+    const row = bound.find(serves);
     if (!row) {
-      throw new Error(
+      throw new NoBoundCredential(
         `No connection bound to context object "${selector.contextObjectId}" for "${tool.name}".`
       );
     }
@@ -635,7 +719,7 @@ async function resolveBoundCredentialRef(
   const binding = tool.authBinding ?? "static";
   if (binding === "static") {
     if (!tool.credentialRef)
-      throw new Error(`Tool "${tool.name}" has no credential.`);
+      throw new NoBoundCredential(`Tool "${tool.name}" has no credential.`);
     return { ref: tool.credentialRef };
   }
 
@@ -660,7 +744,7 @@ async function resolveBoundCredentialRef(
   if (!principalId) {
     const need =
       principalType === "entity" ? "subject entity" : "acting principal";
-    throw new Error(
+    throw new NoBoundCredential(
       `Tool "${tool.name}" is bound "${binding}" but no ${need} is in context.`
     );
   }
@@ -699,14 +783,14 @@ async function resolveBoundCredentialRef(
     .where(
       and(
         eq(links.fromType, "tool"),
-        eq(links.fromId, tool.id),
+        eq(links.fromId, capabilityToolId),
         eq(links.linkType, "member_of"),
         eq(links.toType, "capability")
       )
     )
     .limit(1);
   if (!memberEdge) {
-    throw new Error(
+    throw new NoBoundCredential(
       `No credential is bound to this ${
         binding === "per_entity" ? "entity" : "principal"
       } for "${tool.name}". Bind one in the capability's Authentication step.`
@@ -719,8 +803,13 @@ async function resolveBoundCredentialRef(
   // NEVER falls back to an unrelated secret or another member's private key. This
   // branch always yields a `vault://` ref, so widening stays VAULT ONLY by design.
   const ownFirstBinding = desc(drizzleSql`(${secrets.userId} = ${ctx.userId})`);
-  const [row] = await db
-    .select({ id: secrets.id })
+  const bound = await db
+    .select({
+      id: secrets.id,
+      authMethod: secrets.authMethod,
+      accountHint: secrets.accountHint,
+      providerIntegrationId: secrets.providerIntegrationId,
+    })
     .from(secrets)
     .where(
       and(
@@ -732,9 +821,10 @@ async function resolveBoundCredentialRef(
       )
     )
     .orderBy(ownFirstBinding)
-    .limit(1);
+    .limit(ctx.serves ? BOUND_CANDIDATES : 1);
+  const row = bound.find(serves);
   if (!row) {
-    throw new Error(
+    throw new NoBoundCredential(
       `No credential is bound to this ${
         binding === "per_entity" ? "entity" : "principal"
       } for "${tool.name}". Bind one in the capability's Authentication step.`
@@ -852,6 +942,8 @@ export interface SendExternalMessageResult {
   errorClass?: FailureErrorClass;
   /** P1: the provider/platform the failed send targeted (for the action label). */
   providerRef?: string;
+  /** A `missing_field` refusal of a channel send: what is missing. */
+  missing?: "profile" | "provider_id";
   /** A channel send: the channel the message landed in (another one when its chat was already held). */
   channelId?: string;
   /** A channel send: the provider's chat id. */
@@ -1095,9 +1187,11 @@ export async function sendExternalMessage(
     !input.alreadyApproved
   ) {
     // The reach check at FILING (CRM Messages contract b4f8c2cd, B): a
-    // LinkedIn first message to someone who is not a connection is HELD, never
+    // LinkedIn first message to someone who is not a connection, or who has
+    // no LinkedIn profile on file (plan 8032a127 D1), is HELD, never
     // refused: filed as a proposal with `data.held` and the next step named,
-    // so the draft is kept and shown, and becomes sendable once they connect
+    // so the draft is kept and shown. It becomes sendable once they connect;
+    // a missing profile, on an approval after the person fixes their record
     // (`services/channels/held-sends.ts`). Same rule as at dispatch
     // (`readChannelReach`); a failed read files as before. An ungated send
     // skips it: the dispatch check runs straight after.
@@ -1108,7 +1202,15 @@ export async function sendExternalMessage(
         connector,
         namedAccountId: input.accountId,
       });
-      if (unreachable) held = heldSend(unreachable.error);
+      if (unreachable)
+        held = heldSend(
+          unreachable.error,
+          new Date(),
+          unreachable.errorClass === "missing_field"
+            ? "missing_field"
+            : "not_connected",
+          unreachable.missing
+        );
     }
     held = held ?? limitHold;
     const gateResult = await gateMessagingSend({
@@ -1233,36 +1335,40 @@ export async function sendExternalMessage(
     const msgId = randomUUID();
     const msgHash = computeMessageHash(msgId, body);
 
-    const [msg] = await db
-      .insert(messages)
-      .values({
-        id: msgId,
-        channelId: linkedChannel.id,
-        userId,
-        role: MessageRole.USER,
-        authorType: MessageAuthorType.HUMAN,
-        messageCategory: MessageCategory.CHAT,
-        content: body,
-        hash: msgHash,
-      })
-      .onConflictDoNothing()
-      .returning({ id: messages.id });
-
-    messageId = msg?.id;
-
-    // Keystone fact write: append `message.sent` to the `events` log — ONLY
-    // when the mirror insert actually landed a NEW row (`onConflictDoNothing`
-    // no-op means a redelivered producer already emitted this fact).
-    if (msg?.id) {
-      await emitMessageEvent({
+    // Keystone fact, owed with the insert (W-b): `message.sent`, in the
+    // mirror insert's own transaction, ONLY when it landed a NEW row
+    // (`onConflictDoNothing` no-op means a redelivered producer already owed
+    // this fact).
+    const channelId = linkedChannel.id;
+    const { msg, owed } = await db.transaction(async (tx) => {
+      const [msg] = await tx
+        .insert(messages)
+        .values({
+          id: msgId,
+          channelId,
+          userId,
+          role: MessageRole.USER,
+          authorType: MessageAuthorType.HUMAN,
+          messageCategory: MessageCategory.CHAT,
+          content: body,
+          hash: msgHash,
+        })
+        .onConflictDoNothing()
+        .returning({ id: messages.id });
+      if (!msg?.id) return { msg, owed: null };
+      const owed = await oweMessageEvent(tx, {
         type: "message.sent",
         userId,
-        channelId: linkedChannel.id,
+        channelId,
         messageId: msg.id,
         workspaceId: input.workspaceId ?? null,
         data: { provider, accountId },
       });
-    }
+      return { msg, owed };
+    });
+    await dispatchMessageEvent(owed);
+
+    messageId = msg?.id;
   }
 
   // Universal-sink audit append (this wave): every confirmed dispatch (owner
@@ -1400,6 +1506,7 @@ async function sendOnChannel(args: {
       error: plan.error,
       errorClass: plan.errorClass,
       providerRef: plan.providerRef ?? provider,
+      ...(plan.missing ? { missing: plan.missing } : {}),
     };
   }
   // THE provider call. The provider REFUSING it (an HTTP 4xx answer: a rate
@@ -1985,14 +2092,30 @@ export interface TriggerProviderActionInput {
    */
   connectionSelector?: ConnectionSelector | null;
   /**
+   * The verb this call serves, by its skill name. For a tool with several ways
+   * to connect (design 26e884d9), only the ways the verb accepts (its catalog
+   * entry's `methods`) are picked. Absent: every way, unless `verbAct` names
+   * the verb. A plain tool ignores it.
+   */
+  verb?: string | null;
+  /**
+   * The way to connect to use, by key: set by an approved `capability/run`
+   * replay from the proposal (`data.authMethod`), so the approval acts with
+   * the SAME identity that was reviewed. Not picked again: used, or refused
+   * when it is no longer connected — never swapped for another way. A plain
+   * tool ignores it.
+   */
+  authMethod?: string | null;
+  /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
    * `services/webhooks/connect-inbound-source.ts`: its approval executor
-   * (`webhook/inbound_source.connect`, with `sourceProposalId`) writes the
-   * host's env vars and redeploys, and its filing preflight READS the host
-   * (project, env var keys) once the caller's own gate on each read verb said
-   * run (`gateHostReads`), as `executeProviderVerb` sends a read once its
-   * verb's gate ran. That module checks the tool's enable floor itself, since
+   * (`webhook/inbound_source.connect`, with `sourceProposalId`) hands the
+   * source's URL and secret to the host through its adapter's verbs (Vercel:
+   * env vars + redeploy; GitHub: an organization webhook + its ping), and its
+   * filing preflight READS the host once the caller's own gate on each read
+   * verb said run (`gateHostReads`), as `executeProviderVerb` sends a read
+   * once its verb's gate ran. That module checks the tool's enable floor itself, since
    * this flag skips it, and pins the pod-wide tool by id. When `true`, the
    * capability-execution gate is SKIPPED and the dispatch runs directly, exactly
    * once — so an already-approved proposal never loops back into a new proposal.
@@ -2076,6 +2199,24 @@ export interface TriggerProviderActionResult {
    */
   providerRef?: string;
   /**
+   * A `rate_limited` failure: when the provider said to try again (its
+   * `Retry-After`, ISO). Absent when it named no time.
+   */
+  retryAt?: string;
+  /**
+   * A `provider_setup` failure: the link the provider named to turn the
+   * missing thing on, kept only on the provider's own domain.
+   */
+  setupUrl?: string;
+  /**
+   * A typed refusal's own code, for a program to branch on: a `code-host://`
+   * call refused before it reached GitHub carries the Control Plane's code
+   * (`CODE_HOST_NOT_CONNECTED`, `GITHUB_MINT_DISABLED`,
+   * `GITHUB_MINT_RATE_LIMITED`...) or the pod's (`CODE_HOST_*`). Absent
+   * otherwise.
+   */
+  reasonCode?: string;
+  /**
    * The connection (Nango connectionId) this call actually used. Set by the
    * nango handler so the dispatcher can mirror the call's auth outcome onto the
    * connection-health store (`secrets.connection_state` by `accountHint`): an
@@ -2091,6 +2232,17 @@ export interface TriggerProviderActionResult {
    * fails with LinkedIn's own sentence.
    */
   held?: HeldSend;
+  /**
+   * The way to connect this call used (its key), for a tool with several
+   * (design 26e884d9). Absent for a plain tool.
+   */
+  authMethod?: string;
+  /**
+   * Nothing ran because none of the ways to connect this verb accepts is
+   * connected: the ways that would unlock it, most preferred first, so the
+   * caller can offer "connect X with <way>". Absent otherwise.
+   */
+  connectWith?: WayToConnect[];
 }
 
 /** A resolved `tools` row, passed to each scheme handler. */
@@ -2115,6 +2267,7 @@ const SCHEME_ALLOWED_KINDS: Record<string, ReadonlyArray<string>> = {
   // `kind:'mcp'` is the natural kind for an `mcp://` tool; `provider`/`external`
   // are accepted too so a generic external-action tool can target an MCP server.
   mcp: ["mcp", "provider", "external"],
+  "code-host": ["provider", "external"],
 };
 
 // Build the dispatch envelope from a Nango proxy result, HONORING the HTTP status.
@@ -3232,6 +3385,64 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
   };
 };
 
+// ── code-host:// handler (the person's verified GitHub connection) ─────────
+//
+// The token is minted per call by the pod's Control Plane from the person's
+// VERIFIED code-host connection, narrowed to the call's repository and to
+// read levels for a read (`code-host-credential.ts` has the rule), and sent
+// to GitHub's API only: the host is fixed, a redirect is refused (the
+// headers carry the token), and a `baseUrlOverride` is refused.
+const codeHostHandler: SchemeHandler = async ({ input }) => {
+  const host = parseCredentialRef(input.provider)?.target.toLowerCase();
+  if (host !== CODE_HOST_GITHUB) {
+    return {
+      success: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: `"${input.provider}" names no code host this pod reaches; the one it reaches is code-host://${CODE_HOST_GITHUB}.`,
+    };
+  }
+  if (input.baseUrlOverride) {
+    return {
+      success: false,
+      status: 400,
+      errorCode: "bad_request",
+      error:
+        "A code-host:// call goes to GitHub's API only: baseUrlOverride is refused. Nothing was sent.",
+    };
+  }
+  const pass = await codeHostToken({
+    userId: input.userId,
+    sessionId: input.sessionId ?? null,
+    method: input.method,
+    path: input.path,
+    verb: input.verb ?? null,
+    verbAct: input.verbAct ?? null,
+  });
+  if (!pass.ok) return pass.result;
+
+  const target = composeVaultUrl(GITHUB_API_BASE_URL, input.path);
+  if (!target.ok) return target.result;
+  // Custom headers first, without any spelling of Authorization: the token
+  // set below always wins.
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.headers ?? {})) {
+    if (k.toLowerCase() !== "authorization") headers[k] = v;
+  }
+  if (input.body !== undefined) headers["Content-Type"] = "application/json";
+  headers.Authorization = `Bearer ${pass.token}`;
+  const sent = await sendVaultRequest(
+    target.url,
+    {
+      method: input.method.toUpperCase(),
+      headers,
+      body: input.body === undefined ? undefined : JSON.stringify(input.body),
+    },
+    target.allowedPorts
+  );
+  return sent.result;
+};
+
 /**
  * TEST-ONLY handle on the vault:// handler, so its HTTP behaviour (legacy static
  * key AND the session mode) is pinned at the handler seam with `fetch` mocked —
@@ -3240,12 +3451,31 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
  */
 export const __vaultHandlerForTests = vaultHandler;
 
-/** scheme → handler. Adding a connector type = one entry here. */
-const SCHEME_HANDLERS: Record<string, SchemeHandler> = {
+/**
+ * scheme → handler. Typed over `CREDENTIAL_REF_SCHEMES` (@synap-core/types
+ * capability-manifest), the list the install check accepts: a handler added
+ * here without its scheme there (or the reverse) does not compile, so the
+ * install can never accept a ref this table cannot call. Adding a connector
+ * type = one entry there + one entry here (and a row in the skill
+ * `skills/synap-market/connect-a-capability.md`, held equal to that list by
+ * `__tripwires__/connect-a-capability-skill-drift.test.ts`).
+ */
+const SCHEME_HANDLERS: Record<CredentialRefScheme, SchemeHandler> = {
   nango: brokerHandler,
   vault: vaultHandler,
   mcp: mcpHandler,
+  "code-host": codeHostHandler,
 };
+
+/**
+ * The credential schemes a connection BROKER holds (their handler is
+ * `brokerHandler`), derived from the table above: a broker is never a
+ * source's name (`CONNECTION_BROKERS`, Sources wave 9783abbc, defect 6; held
+ * by `sources-honour-the-source-contract.tripwire.test.ts`).
+ */
+export const BROKER_SCHEMES: readonly CredentialRefScheme[] = (
+  Object.keys(SCHEME_HANDLERS) as CredentialRefScheme[]
+).filter((scheme) => SCHEME_HANDLERS[scheme] === brokerHandler);
 
 /**
  * Execute an agnostic provider tool, dispatching by the tool's credentialRef
@@ -3254,6 +3484,8 @@ const SCHEME_HANDLERS: Record<string, SchemeHandler> = {
  *   - `nango://` → the connection broker (`brokerHandler`): the acting user's
  *     OAuth connection, proxied through `resolveBroker`.
  *   - `mcp://`   → bridged to the resolved MCP server's tool call (mcpHandler)
+ *   - `code-host://github` → GitHub's API with a token the Control Plane
+ *     mints from the person's verified connection (codeHostHandler)
  *
  * Returns a structured result so both the REST endpoint (needs status codes for
  * its HTTP response) and the proposal-approval executor (needs success/result)
@@ -3368,15 +3600,63 @@ export async function triggerProviderAction(
     } else {
       tool = matches[0]!;
     }
-    if (!tool.credentialRef) {
+    // An anchor of several ways to connect holds no credential of its own:
+    // the pick below gives it one. Anything else without one is refused there.
+    credentialRef = tool.credentialRef ?? "";
+  }
+
+  // ── Several ways to connect (design 26e884d9, slice M2) ────────────────────
+  // From here `tool` is the row the call is MADE with (its credential, config,
+  // kind, handler) and `govTool` the row it is GOVERNED by (approval, gate,
+  // grants, a verb's own tools, the proposal's target). One row for a plain
+  // tool. A way's own row is never governed by itself: a call that reached
+  // one (by its credentialRef, name or id) is governed by its anchor, with
+  // that way pinned.
+  let govTool: ToolRow = tool;
+  let usedWay: string | null = null;
+  let accountHintOverride: string | null = null;
+  const ways = await waysToConnectOf(tool, credentialRef);
+  if (!ways && !credentialRef) {
+    return {
+      success: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: `Tool "${provider}" has no credentialRef and cannot be executed.`,
+    };
+  }
+  if (ways) {
+    if (
+      ways.pinnedByRow &&
+      input.authMethod &&
+      input.authMethod !== ways.pinnedByRow
+    ) {
       return {
         success: false,
         status: 400,
         errorCode: "bad_request",
-        error: `Tool "${provider}" has no credentialRef and cannot be executed.`,
+        error: `"${provider}" is the "${ways.pinnedByRow}" way to connect "${ways.anchor.name}", not "${input.authMethod}". Nothing ran.`,
       };
     }
-    credentialRef = tool.credentialRef;
+    // The verb this call serves: named by the caller (a declarative verb),
+    // else the decided verb running it (`verbAct`), and only on its OWN tool.
+    const verb =
+      input.verb ??
+      (input.verbAct && input.verbAct.toolIds.includes(ways.anchor.id)
+        ? await skillNameOf(input.verbAct.skillId)
+        : null);
+    const picked = await pickWayToConnect({
+      anchor: ways.anchor,
+      ways: ways.rows,
+      pinned: ways.pinnedByRow ?? input.authMethod ?? null,
+      verb,
+      input,
+    });
+    if (!picked.ok) return picked.result;
+    govTool = ways.anchor;
+    tool = picked.row;
+    credentialRef = picked.ref;
+    accountHintOverride = picked.accountHint;
+    usedWay = wayKey(picked.row);
   }
 
   // ── Dynamic auth binding — resolve the effective credential per principal ───
@@ -3391,8 +3671,12 @@ export async function triggerProviderAction(
       !!input.connectionSelector.contextObjectId);
   // A selector that pins a Nango account resolves to the tool's own nango:// ref
   // PLUS an account hint (the chosen 1-of-N connection); thread it to the handler.
-  let accountHintOverride: string | null = null;
-  if ((tool.authBinding ?? "static") !== "static" || hasConnectionSelector) {
+  // A way to connect was resolved by the pick above (binding and selector
+  // included).
+  if (
+    !ways &&
+    ((tool.authBinding ?? "static") !== "static" || hasConnectionSelector)
+  ) {
     try {
       const resolved = await resolveBoundCredentialRef(tool, {
         userId: input.userId,
@@ -3436,7 +3720,7 @@ export async function triggerProviderAction(
       success: false,
       status: 400,
       errorCode: "bad_request",
-      error: `Files can be sent only to API-key (vault://) tools today; "${tool.name}" takes a JSON body only.`,
+      error: `Files can be sent only to API-key (vault://) tools today; "${govTool.name}" takes a JSON body only.`,
     };
   }
 
@@ -3445,20 +3729,20 @@ export async function triggerProviderAction(
   if (
     input.fileBody &&
     input.fileToolIds &&
-    !input.fileToolIds.includes(tool.id)
+    !input.fileToolIds.includes(govTool.id)
   ) {
     return {
       success: false,
       status: 403,
       errorCode: "bad_request",
-      error: `This run's files can be sent only to the tools its verb requires; "${tool.name}" is not one of them. Nothing was sent.`,
+      error: `This run's files can be sent only to the tools its verb requires; "${govTool.name}" is not one of them. Nothing was sent.`,
     };
   }
 
   const coveredByVerb =
     !!input.verbAct &&
-    tool.approved === true &&
-    input.verbAct.toolIds.includes(tool.id);
+    govTool.approved === true &&
+    input.verbAct.toolIds.includes(govTool.id);
   if (input.alreadyApproved && carriesRedactedSecret(input.body)) {
     // An approved replay of a call whose credential was redacted from the
     // proposal: sending the marker would be a broken call, never a leak.
@@ -3483,11 +3767,11 @@ export async function triggerProviderAction(
     const effectiveActorUserId = input.agentUserId ?? input.userId;
     const decision = await gateCapabilityExecution({
       capabilityKind: "tool",
-      capabilityId: tool.id,
+      capabilityId: govTool.id,
       tool: {
-        id: tool.id,
-        approved: tool.approved,
-        createdBy: tool.createdBy,
+        id: govTool.id,
+        approved: govTool.approved,
+        createdBy: govTool.createdBy,
       },
       actorUserId: effectiveActorUserId,
       agentUserId: input.agentUserId ?? null,
@@ -3503,9 +3787,9 @@ export async function triggerProviderAction(
       const refusal = await resolveNotEnabledRefusal({
         capability: {
           kind: "tool",
-          id: tool.id,
-          name: tool.name,
-          approved: tool.approved,
+          id: govTool.id,
+          name: govTool.name,
+          approved: govTool.approved,
         },
         installed: true,
         reason: decision.reason,
@@ -3552,7 +3836,7 @@ export async function triggerProviderAction(
           success: false,
           status: 409,
           errorCode: "bad_request",
-          error: `Sending files to "${tool.name}" needs this run to be approved first; the call was not stored and nothing was sent.`,
+          error: `Sending files to "${govTool.name}" needs this run to be approved first; the call was not stored and nothing was sent.`,
         };
       }
       // The door PRODUCES a reviewable proposal that,
@@ -3571,13 +3855,13 @@ export async function triggerProviderAction(
         createdBy: input.userId,
         workspaceId: proposalWorkspaceId,
         targetType: "capability",
-        targetId: tool.id,
+        targetId: govTool.id,
         // ONE literal, imported — a private `"run"` here classified every
         // external-dispatch run as objectWork, which never expires.
         proposalType: CAPABILITY_RUN_PROPOSAL_TYPE,
         data: {
           capabilityKind: "tool",
-          capabilityId: tool.id,
+          capabilityId: govTool.id,
           provider,
           method: input.method,
           path: input.path,
@@ -3591,6 +3875,11 @@ export async function triggerProviderAction(
           // the SAME credential the caller selected (else it silently falls back
           // to the capability's default connection).
           connectionSelector: input.connectionSelector ?? null,
+          // The way to connect the pick chose (several ways, design
+          // 26e884d9): the replay pins it, so the approved run acts with the
+          // identity that was reviewed (the bot, or the person). Null for a
+          // plain tool.
+          authMethod: usedWay,
           workspaceId: proposalWorkspaceId,
           agentUserId: input.agentUserId ?? null,
           sessionId: input.sessionId ?? null,
@@ -3598,7 +3887,7 @@ export async function triggerProviderAction(
         },
         agentUserId: input.agentUserId ?? undefined,
         sessionId: input.sessionId ?? null,
-        notificationDescription: `Run tool ${tool.name}`,
+        notificationDescription: `Run tool ${govTool.name}`,
       });
       return {
         success: true,
@@ -3615,7 +3904,7 @@ export async function triggerProviderAction(
     // consume and is skipped. If the grant was exhausted in the race window,
     // fail closed rather than dispatch the credentialed call ungoverned.
     if (input.agentUserId) {
-      const consumed = await resolveCapabilityGrant("tool", tool.id, {
+      const consumed = await resolveCapabilityGrant("tool", govTool.id, {
         agentUserId: input.agentUserId,
         workspaceId: input.workspaceId ?? null,
       });
@@ -3631,9 +3920,11 @@ export async function triggerProviderAction(
   }
 
   // ── Parse scheme://rest from the resolved credentialRef and pick the handler ─
-  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\//i.exec(credentialRef);
-  const scheme = schemeMatch?.[1]?.toLowerCase();
-  const handler = scheme ? SCHEME_HANDLERS[scheme] : undefined;
+  const scheme = parseCredentialRef(credentialRef)?.scheme;
+  const handler =
+    scheme && Object.hasOwn(SCHEME_HANDLERS, scheme)
+      ? SCHEME_HANDLERS[scheme as CredentialRefScheme]
+      : undefined;
   if (!scheme || !handler) {
     return {
       success: false,
@@ -3747,6 +4038,20 @@ export async function triggerProviderAction(
           ? cfgKey
           : credentialRef.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "") || undefined;
     }
+    // When to retry a rate limit, and a provider-side setup's own fix link:
+    // read here, where the response's headers and message still are.
+    const detail = dispatchFailureDetail({
+      errorClass: result.errorClass,
+      message: result.error,
+      headers: result.headers,
+      provider: result.providerRef ?? provider,
+    });
+    if (detail.retryAt && result.retryAt === undefined) {
+      result.retryAt = detail.retryAt;
+    }
+    if (detail.setupUrl && result.setupUrl === undefined) {
+      result.setupUrl = detail.setupUrl;
+    }
   }
 
   // Mirror this call's AUTH outcome onto the connection-health store so the
@@ -3785,7 +4090,8 @@ export async function triggerProviderAction(
         status: "sent",
         data: {
           provider,
-          tool: tool.name,
+          tool: govTool.name,
+          ...(usedWay ? { authMethod: usedWay } : {}),
           method: input.method,
           path: input.path,
           status: result.status,
@@ -3805,12 +4111,297 @@ export async function triggerProviderAction(
           action: "action",
           correlationId,
           provider,
-          tool: tool.name,
+          tool: govTool.name,
         },
         "recordExternalAction failed after a completed triggerProviderAction — audit row missing, send was NOT retried"
       );
     }
-    return { ...result, correlationId };
+    return {
+      ...result,
+      correlationId,
+      ...(usedWay ? { authMethod: usedWay } : {}),
+    };
   }
-  return result;
+  return usedWay ? { ...result, authMethod: usedWay } : result;
+}
+
+// ── Several ways to connect: the pick (design 26e884d9, slice M2) ────────────
+
+/**
+ * The ways to connect a resolved row belongs to, or `null` for a plain tool
+ * (one with a credential of its own that is no way's row: no read at all, so
+ * a plain tool dispatches exactly as before). A way's own row brings its
+ * anchor, with that way pinned.
+ */
+async function waysToConnectOf(
+  tool: ToolRow,
+  /** The credential the row was resolved with ("" when it holds none). */
+  credentialRef: string
+): Promise<{
+  anchor: ToolRow;
+  rows: ToolRow[];
+  pinnedByRow: string | null;
+} | null> {
+  if (tool.methodOf) {
+    const [anchor] = await db
+      .select()
+      .from(tools)
+      .where(eq(tools.id, tool.methodOf))
+      .limit(1);
+    // The FK cascades, so a way row always has its anchor; were it gone, the
+    // row is called as the plain tool it then is.
+    if (!anchor) return null;
+    const rows = await db
+      .select()
+      .from(tools)
+      .where(eq(tools.methodOf, anchor.id));
+    return { anchor, rows, pinnedByRow: tool.authMethod };
+  }
+  if (credentialRef) return null;
+  const rows = await db.select().from(tools).where(eq(tools.methodOf, tool.id));
+  return rows.length > 0 ? { anchor: tool, rows, pinnedByRow: null } : null;
+}
+
+/** A skill's name by id (the verb a `verbAct` runs), or null. */
+async function skillNameOf(skillId: string): Promise<string | null> {
+  if (!isUuid(skillId)) return null;
+  const [row] = await db
+    .select({ name: skills.name })
+    .from(skills)
+    .where(eq(skills.id, skillId))
+    .limit(1);
+  return row?.name ?? null;
+}
+
+type WayProbe =
+  | { kind: "connected"; ref: string; accountHint: string | null }
+  | { kind: "not_connected" }
+  | { kind: "fault"; result: TriggerProviderActionResult };
+
+/**
+ * Pick the way to connect a call uses (`ways-to-connect.ts` has the rule):
+ * the ways the verb accepts, of those the first in preference order the
+ * acting person has connected. A pinned way is used or refused, never
+ * swapped. A probe that FAILED (the broker did not answer) ends the pick with
+ * that failure: a way that could not be read is never taken as "not
+ * connected", which would quietly act as another identity.
+ */
+async function pickWayToConnect(args: {
+  anchor: ToolRow;
+  ways: ToolRow[];
+  pinned: string | null;
+  verb: string | null;
+  input: TriggerProviderActionInput;
+}): Promise<
+  | { ok: true; row: ToolRow; ref: string; accountHint: string | null }
+  | { ok: false; result: TriggerProviderActionResult }
+> {
+  const { anchor, ways, pinned, verb, input } = args;
+  const accepted = acceptedWays(
+    ways,
+    verbAcceptedWays(anchor.capabilities, verb)
+  );
+  let candidates = accepted;
+  if (pinned) {
+    const row = ways.find((w) => wayKey(w) === pinned);
+    if (!row) {
+      return {
+        ok: false,
+        result: {
+          success: false,
+          status: 400,
+          errorCode: "bad_request",
+          error: `"${anchor.name}" has no way to connect named "${pinned}" (its ways: ${ways
+            .map((w) => `"${wayKey(w)}"`)
+            .join(", ")}). Nothing ran.`,
+        },
+      };
+    }
+    if (!accepted.includes(row)) {
+      return {
+        ok: false,
+        result: {
+          success: false,
+          status: 400,
+          errorCode: "bad_request",
+          error: `"${verb ?? anchor.name}" does not run with "${describeWay(row).label}"; it runs with ${accepted
+            .map((w) => `"${describeWay(w).label}"`)
+            .join(", ")}. Nothing ran.`,
+          connectWith: accepted.map(describeWay),
+        },
+      };
+    }
+    candidates = [row];
+  }
+
+  let brokerList: Promise<
+    | { ok: true; connections: SyncConnectorConnection[] }
+    | { ok: false; result: TriggerProviderActionResult }
+  > | null = null;
+  const listBrokerConnections = () =>
+    (brokerList ??= listBrokerConnectionsOf(input.userId));
+
+  for (const row of candidates) {
+    const probe = await probeWay(row, ways, input, listBrokerConnections);
+    if (probe.kind === "fault") return { ok: false, result: probe.result };
+    if (probe.kind === "connected") {
+      return { ok: true, row, ref: probe.ref, accountHint: probe.accountHint };
+    }
+  }
+  const connectWith = candidates.map(describeWay);
+  return {
+    ok: false,
+    result: {
+      success: false,
+      status: 424,
+      errorCode: "bad_request",
+      errorClass: "no_connection",
+      error: noWayConnectedMessage({
+        toolName: anchor.name,
+        verb,
+        ways: connectWith,
+      }),
+      connectWith,
+    },
+  };
+}
+
+async function listBrokerConnectionsOf(
+  userId: string
+): Promise<
+  | { ok: true; connections: SyncConnectorConnection[] }
+  | { ok: false; result: TriggerProviderActionResult }
+> {
+  const resolved = await resolveBroker("nango");
+  if (!resolved.ok) {
+    // No broker on this pod: no broker way can be connected (a fact). A
+    // broker that is there and failing is a fault.
+    if (resolved.reason === "not-configured")
+      return { ok: true, connections: [] };
+    return {
+      ok: false,
+      result: {
+        success: false,
+        status: 503,
+        errorCode: "unavailable",
+        error: `This pod's connection broker is unavailable (${resolved.reason}): ${resolved.error}`,
+      },
+    };
+  }
+  const listed = await resolved.broker.listConnectionsResult(userId);
+  if (!listed.ok) {
+    return {
+      ok: false,
+      result: {
+        success: false,
+        status: 503,
+        errorCode: "unavailable",
+        error: `Could not list your connections (${listed.reason}): ${listed.error}`,
+      },
+    };
+  }
+  return { ok: true, connections: listed.connections };
+}
+
+/**
+ * Is this way connected for the acting person, and with which credential?
+ *   - a per-person binding, or a run that selected a connection: the
+ *     capability's registry credential that serves this way (the resolver a
+ *     plain tool uses, narrowed by `secretServesWay`);
+ *   - a broker way (`nango://`): a live broker connection of the person for
+ *     its provider (the account the call pinned, when it pinned one), not
+ *     marked needs-reauth;
+ *   - a key way (`vault://<id>`): the key exists (who may use it is the
+ *     vault policy's, applied by the handler as for any key);
+ *   - a server way (`mcp://`): nothing per person to check.
+ */
+async function probeWay(
+  row: ToolRow,
+  ways: ToolRow[],
+  input: TriggerProviderActionInput,
+  listBrokerConnections: () => Promise<
+    | { ok: true; connections: SyncConnectorConnection[] }
+    | { ok: false; result: TriggerProviderActionResult }
+  >
+): Promise<WayProbe> {
+  const selected =
+    !!input.connectionSelector &&
+    (!!input.connectionSelector.connectionId ||
+      !!input.connectionSelector.contextObjectId);
+  if ((row.authBinding ?? "static") !== "static" || selected) {
+    try {
+      const resolved = await resolveBoundCredentialRef(row, {
+        userId: input.userId,
+        agentUserId: input.agentUserId ?? null,
+        subjectId: input.subjectId ?? null,
+        connectionSelector: input.connectionSelector ?? null,
+        serves: (secret) =>
+          secretServesWay(secret, wayKey(row), ways as WayRow[]),
+      });
+      return {
+        kind: "connected",
+        ref: resolved.ref,
+        accountHint: resolved.accountHint ?? null,
+      };
+    } catch (e) {
+      if (e instanceof NoBoundCredential) return { kind: "not_connected" };
+      return {
+        kind: "fault",
+        result: {
+          success: false,
+          status: 400,
+          errorCode: "bad_request",
+          error:
+            e instanceof Error
+              ? e.message
+              : "Credential binding could not be resolved.",
+        },
+      };
+    }
+  }
+  const ref = row.credentialRef;
+  const scheme = ref ? parseCredentialRef(ref)?.scheme : undefined;
+  if (!ref || !scheme) return { kind: "not_connected" };
+  if (scheme === "nango") {
+    const listed = await listBrokerConnections();
+    if (!listed.ok) return { kind: "fault", result: listed.result };
+    const config = (row.config ?? {}) as Record<string, unknown>;
+    const providerConfigKey =
+      typeof config.providerConfigKey === "string" && config.providerConfigKey
+        ? config.providerConfigKey
+        : ref.replace(/^nango:\/\//i, "");
+    const pick = pickNangoConnection(
+      listed.connections,
+      providerConfigKey,
+      input.accountHint
+    );
+    if (!pick.ok) return { kind: "not_connected" };
+    const [dead] = await db
+      .select({ id: secrets.id })
+      .from(secrets)
+      .where(
+        and(
+          eq(secrets.accountHint, pick.connection.connectionId),
+          eq(secrets.connectionState, "needs_reauth"),
+          isNull(secrets.deletedAt)
+        )
+      )
+      .limit(1);
+    return dead
+      ? { kind: "not_connected" }
+      : { kind: "connected", ref, accountHint: null };
+  }
+  if (scheme === "vault") {
+    const id = ref.replace(/^vault:\/\//i, "");
+    if (!isUuid(id)) return { kind: "not_connected" };
+    const [key] = await db
+      .select({ id: secrets.id })
+      .from(secrets)
+      .where(and(eq(secrets.id, id), isNull(secrets.deletedAt)))
+      .limit(1);
+    return key
+      ? { kind: "connected", ref, accountHint: null }
+      : { kind: "not_connected" };
+  }
+  return { kind: "connected", ref, accountHint: null };
 }

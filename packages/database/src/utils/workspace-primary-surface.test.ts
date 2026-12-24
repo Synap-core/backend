@@ -1,74 +1,11 @@
 import { describe, expect, it } from "vitest";
-import {
-  mergeWorkspacePrimarySurface,
-  resolveWorkspacePrimarySurface,
-} from "./workspace-primary-surface.js";
+import { resolveWorkspacePrimarySurface } from "./workspace-primary-surface.js";
 
 const dashboard = {
   kind: "app" as const,
   appId: "dashboard",
   rendererType: "native" as const,
 };
-
-describe("mergeWorkspacePrimarySurface", () => {
-  it("preserves the live surface when the directive is absent", () => {
-    const live = { primarySurface: dashboard, theme: "dark" };
-    expect(mergeWorkspacePrimarySurface(live, { theme: "light" })).toEqual({
-      layout: live,
-      changed: false,
-    });
-  });
-
-  it("replaces the live surface without losing other layout fields", () => {
-    const crm = {
-      kind: "app" as const,
-      appId: "crm",
-      rendererType: "external" as const,
-      url: "https://crm.synap.live",
-    };
-    expect(
-      mergeWorkspacePrimarySurface(
-        { primarySurface: dashboard, theme: "dark" },
-        { primarySurface: crm }
-      )
-    ).toEqual({
-      layout: { primarySurface: crm, theme: "dark" },
-      changed: true,
-    });
-  });
-
-  it("clears to workspace home and is idempotent", () => {
-    expect(
-      mergeWorkspacePrimarySurface(
-        { primarySurface: dashboard, pinnedApps: ["data"] },
-        { primarySurface: null }
-      )
-    ).toEqual({
-      layout: { primarySurface: null, pinnedApps: ["data"] },
-      changed: true,
-    });
-    expect(
-      mergeWorkspacePrimarySurface(
-        { primarySurface: null, pinnedApps: ["data"] },
-        { primarySurface: null }
-      ).changed
-    ).toBe(false);
-  });
-
-  it("uses structural equality independent of object key order", () => {
-    const reordered = {
-      rendererType: "native" as const,
-      appId: "dashboard",
-      kind: "app" as const,
-    };
-    expect(
-      mergeWorkspacePrimarySurface(
-        { primarySurface: dashboard },
-        { primarySurface: reordered }
-      ).changed
-    ).toBe(false);
-  });
-});
 
 describe("resolveWorkspacePrimarySurface", () => {
   const candidates = [

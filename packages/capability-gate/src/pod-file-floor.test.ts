@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Pod files to tools (decision 7d42be8c, founder 2026-10-28): an AGENT run
@@ -48,11 +49,13 @@ const fakeDb = {
   }),
 };
 
-vi.mock("@synap/database", () => ({
-  getDb: async () => fakeDb,
-  eq: (a: unknown, b: unknown) => ({ a, b }),
-  getRequestGrant: () => grantMock(),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    getDb: async () => fakeDb,
+    eq: (a: unknown, b: unknown) => ({ a, b }),
+    getRequestGrant: () => grantMock(),
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveGovernanceRule: (...args: unknown[]) =>

@@ -78,7 +78,7 @@ const CAPABILITIES_PAYLOAD = {
     OperationalEventTypes.CHANNEL_MESSAGE_CREATED.type,
     OperationalEventTypes.NOTIFICATION_CREATED.type,
     // Every status move, one shape per subject (the transition door):
-    // things, goals, sessions, runs, proposals and owed slots.
+    // things, goals, sessions, runs, proposals, owed slots and links.
     ...Object.values(TRANSITION_EVENT_TYPES),
     "workspace.member.added",
     "workspace.member.removed",

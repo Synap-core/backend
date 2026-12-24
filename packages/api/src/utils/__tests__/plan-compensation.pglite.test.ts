@@ -189,7 +189,7 @@ function callersFor(
     sessionOwnerUserId: USER,
     workspaceId: null,
     entityCaller: { update: vi.fn() },
-    proposal: { id: null, sessionId: null },
+    proposal: { id: null, sessionId: null, agentUserId: null },
   });
   const entityCaller = {
     create: async (input: { title: string }) => {
@@ -222,7 +222,11 @@ function callersFor(
         );
         return { id };
       },
+      // Not exercised by this plan (no re-plan edit): the real door.
+      update: real.sessionCaller.update,
     },
+    // Not exercised by this plan (no goal): the real door.
+    trackCaller: real.trackCaller,
     linkCaller: {
       create: async ({ type, fromSessionId, toSessionId }) => {
         const id = randomUUID();
@@ -232,6 +236,8 @@ function callersFor(
         );
         return { linkId: id, preExisting: false };
       },
+      createCrossKind: real.linkCaller.createCrossKind,
+      remove: real.linkCaller.remove,
     },
     documentCaller: {
       create: async () => {

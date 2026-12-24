@@ -3,9 +3,11 @@
  * module runs (`buildCellModuleFrameSrcdoc`, `module-frame.ts`). Moved verbatim:
  *
  *   - `SYNAP_WIDGET_SDK` (synap-app `packages/web/src/cell-runtime/
- *     iframe-protocol.ts`): `window.SynapWidget` — onInit, onUpdate, resize,
- *     navigate, toast, error, and v2 `query` / `mutate` / `openPanel` /
- *     `subscribe`, all over postMessage to `window.parent`.
+ *     iframe-protocol.ts`): `window.synap` — onInit, onUpdate, resize,
+ *     navigate, toast, error, and v2 `query` / `mutate` / `context` /
+ *     `openPanel` / `subscribe`, all over postMessage to `window.parent`.
+ *     `window.SynapWidget` is the same object under its old name, a
+ *     deprecated shim nobody is taught (founder, 23 Nov 2026: Cell).
  *   - `SYNAP_VIEW_SDK` (synap-app `packages/hooks/src/synap-bridge/
  *     view-sdk.inline.ts`): `window.SynapView` + `window.createSynapView`, the
  *     typed helpers (`listEntities`, `createEntity`, …) on the same bridge.
@@ -23,11 +25,31 @@ export const SYNAP_WIDGET_SDK = `
   var _onInit, _onUpdate, _lastInit;
   var post = function(msg) { window.parent.postMessage(msg, '*'); };
 
+  // onInit's handler is taught (config, context). A cell written as
+  // ({ config, context }) or init.context gets them too: the first argument
+  // IS the config, and also carries context and config as non-enumerable
+  // keys, so its own keys, Object.keys and a spread are unchanged, and a real
+  // key of that name wins. No config is an empty one.
+  function _initArg(config, context) {
+    var arg = (config === undefined || config === null) ? {} : config;
+    if (typeof arg !== 'object') return arg;
+    var own = Object.prototype.hasOwnProperty;
+    try {
+      if (!own.call(arg, 'context')) {
+        Object.defineProperty(arg, 'context', { value: context, enumerable: false, writable: true, configurable: true });
+      }
+      if (!own.call(arg, 'config')) {
+        Object.defineProperty(arg, 'config', { value: arg, enumerable: false, writable: true, configurable: true });
+      }
+    } catch (err) { /* a frozen config keeps only its own keys */ }
+    return arg;
+  }
+
   window.addEventListener('message', function(e) {
     if (!e.data || typeof e.data.type !== 'string') return;
     if (e.data.type === 'synap:init') {
       _lastInit = e.data;
-      if (typeof _onInit === 'function') _onInit(e.data.config, e.data.context);
+      if (typeof _onInit === 'function') _onInit(_initArg(e.data.config, e.data.context), e.data.context);
     } else if (e.data.type === 'synap:update') {
       if (typeof _onUpdate === 'function') _onUpdate(e.data.config);
     } else if (e.data.type === 'synap:theme') {
@@ -38,7 +60,10 @@ export const SYNAP_WIDGET_SDK = `
     }
   });
 
-  window.SynapWidget = {
+  // window.synap is the frame's one global (founder, 23 Nov 2026: the word
+  // is Cell); window.SynapWidget is the SAME object under its old name, kept
+  // so a cell written for it keeps working. Teach window.synap only.
+  var api = {
     /** Register the init handler. Call this early — triggers synap:ready signal. */
     onInit: function(fn) {
       _onInit = fn;
@@ -46,7 +71,7 @@ export const SYNAP_WIDGET_SDK = `
       if (_lastInit) {
         var last = _lastInit;
         Promise.resolve().then(function() {
-          if (_onInit) _onInit(last.config, last.context);
+          if (_onInit) _onInit(_initArg(last.config, last.context), last.context);
         });
       }
     },
@@ -63,26 +88,40 @@ export const SYNAP_WIDGET_SDK = `
     navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
     /** Show a toast notification in the host app. */
     toast: function(msg, level) { post({ type: 'synap:toast', message: msg, level: level || 'info' }); },
-    /** Report an error (renders error state in host). */
-    error: function(msg) { post({ type: 'synap:error', message: msg }); },
+    /** Report an error (renders error state in host); \`reason\` types it (\`needs-subject\`). */
+    error: function(msg, reason) {
+      var m = { type: 'synap:error', message: msg };
+      if (typeof reason === 'string') m.reason = reason;
+      post(m);
+    },
   };
+  window.synap = api;
+  /** @deprecated the old name of window.synap (same object). */
+  window.SynapWidget = api;
 
   // v2: promise-based data API
   var _pending = {};
   var _pendingId = 0;
+  // A refusal as an Error: its words, and the code the host typed it with
+  // (frame contract 36) as \`code\` and \`data.code\`; none from an older host.
+  function _bridgeError(m) {
+    var err = new Error(m.error);
+    if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+    return err;
+  }
 
   window.addEventListener('message', function(e) {
     if (!e.data || typeof e.data.type !== 'string') return;
-    if (e.data.type === 'synap:query:result' || e.data.type === 'synap:mutate:result') {
+    if (e.data.type === 'synap:query:result' || e.data.type === 'synap:mutate:result' || e.data.type === 'synap:context:result') {
       var p = _pending[e.data.id];
       if (!p) return;
       delete _pending[e.data.id];
-      if (e.data.error) { p.reject(new Error(e.data.error)); }
-      else { p.resolve(e.data.type === 'synap:query:result' ? e.data.data : { status: e.data.status, data: e.data.data, proposalId: e.data.proposalId }); }
+      if (e.data.error) { p.reject(_bridgeError(e.data)); }
+      else { p.resolve(e.data.type === 'synap:mutate:result' ? { status: e.data.status, data: e.data.data, proposalId: e.data.proposalId } : e.data.data); }
     }
   });
 
-  window.SynapWidget.query = function(operation, params) {
+  api.query = function(operation, params) {
     return new Promise(function(resolve, reject) {
       var id = String(++_pendingId);
       _pending[id] = { resolve: resolve, reject: reject };
@@ -90,7 +129,7 @@ export const SYNAP_WIDGET_SDK = `
     });
   };
 
-  window.SynapWidget.mutate = function(operation, payload) {
+  api.mutate = function(operation, payload) {
     return new Promise(function(resolve, reject) {
       var id = String(++_pendingId);
       _pending[id] = { resolve: resolve, reject: reject };
@@ -98,8 +137,18 @@ export const SYNAP_WIDGET_SDK = `
     });
   };
 
+  // v3: what the frame is about (anchor, space, project, goal, filters,
+  // brand, locale, theme), answered by the host ('synap:context').
+  api.context = function() {
+    return new Promise(function(resolve, reject) {
+      var id = String(++_pendingId);
+      _pending[id] = { resolve: resolve, reject: reject };
+      post({ type: 'synap:context', id: id });
+    });
+  };
+
   // v2: fire-and-forget shell action to open an entity/view/document in the side panel
-  window.SynapWidget.openPanel = function(panelType, resourceId) {
+  api.openPanel = function(panelType, resourceId) {
     var id = String(++_pendingId);
     post({ type: 'synap:open-panel', id: id, panelType: panelType, resourceId: resourceId });
   };
@@ -133,7 +182,7 @@ export const SYNAP_WIDGET_SDK = `
     }
   });
 
-  window.SynapWidget.subscribe = function(eventName, handler) {
+  api.subscribe = function(eventName, handler) {
     var entry = { event: eventName, handler: handler };
     _subscriptions.push(entry);
     return function() {
@@ -163,6 +212,12 @@ export const SYNAP_VIEW_SDK: string = `
     var _pending = {};
     var _pendingId = 0;
     var _bridgeSubs = [];
+    // A refusal as an Error, with the host's code (frame contract 36).
+    var _bridgeError = function(m) {
+      var err = new Error(m.error);
+      if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+      return err;
+    };
 
     var post = function(msg) { window.parent.postMessage(msg, '*'); };
 
@@ -185,6 +240,24 @@ export const SYNAP_VIEW_SDK: string = `
             // calls SynapView.listEntities(context.query) to pull its own data.
             query: ctx.query,
           };
+          // The host's language and frame contract v3's context (what the
+          // frame is about: surfaceContextInitFields), only when sent. Without
+          // them a document editor frame never learned its document (founder,
+          // 3 Dec 2026: "This renderer was opened without anything to show").
+          // Contract v9's 'proposed' (the object as a pending request would
+          // leave it) too: a host sends it only to a cell that declared it.
+          // Contract 37's 'placement' and 'hostInset' (page-cell.ts): sent
+          // only to a cell that IS the object's page (presentation: page).
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset'];
+          for (var i = 0; i < V3_FIELDS.length; i++) {
+            if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
+          }
+          // Contract 48: the contract the host answers (a number, stamped by
+          // the shared frame host). Dropped here, every live view or cell
+          // embed in a document or a room read its host as older and said
+          // "Update the pod" on a pod that serves the base kit. Mirrors
+          // synap-app's iframe.ts createFrameBridge.
+          if (typeof ctx.hostContract === 'number' && isFinite(ctx.hostContract)) context.hostContract = ctx.hostContract;
           _lastInitCtx = context;
           if (typeof _onInitFn === 'function') _onInitFn(context);
           break;
@@ -199,7 +272,7 @@ export const SYNAP_VIEW_SDK: string = `
           if (!entry) break;
           delete _pending[msg.id];
           clearTimeout(entry.timer);
-          if (msg.error) { entry.reject(new Error(msg.error)); }
+          if (msg.error) { entry.reject(_bridgeError(msg)); }
           else { entry.resolve(msg.data); }
           break;
         }
@@ -208,7 +281,7 @@ export const SYNAP_VIEW_SDK: string = `
           if (!entry2) break;
           delete _pending[msg.id];
           clearTimeout(entry2.timer);
-          if (msg.error) { entry2.reject(new Error(msg.error)); }
+          if (msg.error) { entry2.reject(_bridgeError(msg)); }
           else { entry2.resolve({ status: msg.status, data: msg.data, proposalId: msg.proposalId }); }
           break;
         }
@@ -220,7 +293,7 @@ export const SYNAP_VIEW_SDK: string = `
           }
           break;
         }
-        // entity:changed is dispatched via SynapWidget.subscribe (wired in
+        // entity:changed is dispatched via synap.subscribe (wired in
         // SYNAP_WIDGET_SDK). We also mirror it through the bridge subscribe
         // channel so SynapView.subscribe('entity:changed', fn) works too.
         case 'synap:entity:changed': {
@@ -284,7 +357,13 @@ export const SYNAP_VIEW_SDK: string = `
       },
       navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
       toast: function(message, level) { post({ type: 'synap:toast', message: message, level: level || 'info' }); },
-      error: function(message) { post({ type: 'synap:error', message: message }); },
+      // The reason rides along (\`needs-subject\`: a cell opened on nothing
+      // asks for input, nothing failed); without it the host drew a failure.
+      error: function(message, reason) {
+        var m = { type: 'synap:error', message: message };
+        if (typeof reason === 'string') m.reason = reason;
+        post(m);
+      },
       resize: function(height) { post({ type: 'synap:resize', height: height }); },
       updateContext: function(meta) { post({ type: 'synap:context-update', meta: meta }); },
       openPanel: function(panelType, resourceId) {
@@ -366,7 +445,7 @@ export const SYNAP_VIEW_SDK: string = `
       toast: function(message, level) { bridge.toast(message, level); },
       updateContext: function(meta) { bridge.updateContext(meta); },
       subscribe: function(event, handler) { return bridge.subscribe(event, handler); },
-      error: function(message) { bridge.error(message); },
+      error: function(message, reason) { bridge.error(message, reason); },
       resize: function(height) { bridge.resize(height); },
       bridge: bridge,
       destroy: function() { if (bridge.destroy) bridge.destroy(); },

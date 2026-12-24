@@ -22,12 +22,14 @@ import {
   and,
   db,
   documents,
+  drizzleSql,
   entities,
   eq,
   focusSessions,
   inArray,
   isNull,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   proposals,
   transitionProposal,
   type ProposalTransitionSet,
@@ -35,6 +37,7 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import type { ProposalMaterializedRecord } from "@synap-core/types";
 import { opRef } from "@synap-core/types/proposals";
+import { readMaterializedOps } from "@synap-core/types/proposals/landed";
 import { createLogger } from "@synap-core/core";
 import {
   readPartialMaterialization,
@@ -56,7 +59,10 @@ import {
   type ProposalFailureMeta,
 } from "../../routers/proposals/failure-classification.js";
 import { redactForStorage, redactSecrets } from "../../utils/redact-secrets.js";
+// The entity property naming the file an import record came from.
+import { IMPORT_SOURCE_DOCUMENT_PROPERTY } from "../../import/import-stable-identity.js";
 import { recordProposalFault } from "../server-faults/record.js";
+import type { KindMissingDetail } from "../../utils/kind-missing.js";
 import {
   SESSION_UNDO_COLUMNS,
   type SessionUndoColumn,
@@ -68,27 +74,12 @@ const logger = createLogger({ module: "stamp-materialized" });
 
 /**
  * The complete created-rows record. Extends the shared
- * `ProposalMaterializedRecord` (`@synap-core/types`) with the fields only the
- * api writes and reads today.
+ * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
+ * list a reader needs) with the fields only the api writes and reads.
  */
 export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
   /** Facets attached by the run (revert re-checks each row's lineage). */
   facetIds?: string[];
-  /** Rule Loop config rows created by the run. */
-  skillIds?: string[];
-  automationIds?: string[];
-  /** Rules are `skills` rows (`kind: "rule"`). */
-  ruleIds?: string[];
-  /** DRAFT playbooks created by `create_playbook` ops (revert archives them). */
-  playbookIds?: string[];
-  /** Lists created by `create_view` ops (revert deletes them while untouched). */
-  viewIds?: string[];
-  /**
-   * Cells a `create_cell` op CREATED (`widget_definitions` ids). Revert deletes
-   * one while it is untouched and nothing else shows it. A cell the door
-   * updated instead was never this run's, and is not listed.
-   */
-  cellIds?: string[];
   /** Renderer bindings a `bind_renderer` op wrote (revert revokes them while active). */
   rendererBindingIds?: string[];
   /**
@@ -99,10 +90,14 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
   entityDocumentIds?: string[];
   /** What merges overwrote on PRE-EXISTING entities, with prior values. */
   propertyDiffs?: EntityPropertyDiff[];
-  /** Connected plan: focus sessions, projects and session edges created by the run. */
-  sessionIds?: string[];
-  projectIds?: string[];
+  /** Connected plan: session edges created by the run. */
   linkIds?: string[];
+  /**
+   * Goals a plan started (`create_track`). A failed plan's compensation drops
+   * them (`plan-callers.ts`); like the plan's sessions, a later whole revert
+   * does not.
+   */
+  trackIds?: string[];
   /** projectId → the subject entity the run bound it to (its own edge, see safe-revert). */
   projectSubjectIds?: Record<string, string>;
   /**
@@ -116,6 +111,12 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
    * Undo puts each `before` back only while the document still holds `after`.
    */
   documentEdit?: DocumentEditRecord;
+  /**
+   * Entity BODIES a composite's `update_entity` rewrote (`patch.body`, a
+   * re-import of a changed file): each body's text before and after, put
+   * back the same way (`undoDocumentEdit`). Present only when some.
+   */
+  documentEdits?: DocumentEditRecord[];
   /** ISO time the record was last stamped. */
   stampedAt?: string;
   /**
@@ -141,6 +142,16 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
   notRun?: MaterializedOpRef[];
   /** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
   skipped?: MaterializedSkippedOp[];
+  /**
+   * A capture that applied what it could (`applyWhatItCan`): EVERY member
+   * that could not be filed, each with its own reason and class (`failedOp`
+   * is the first of them). They stay pending on the request: approving it
+   * again (after a fix) files them, and links what already landed
+   * ({@link resumeStoppedOperations}).
+   */
+  failedOps?: MaterializedFailedOp[];
+  /** Ops not tried because they wait on a failed member: `on` = its keys. */
+  waiting?: MaterializedWaitingOp[];
 }
 
 /** One op of a run, addressed the way `byOp` keys it. */
@@ -159,6 +170,15 @@ export interface MaterializedFailedOp extends MaterializedOpRef {
   reason: string;
   /** `data.failure.errorClass` of the same failure. */
   errorClass: string;
+  /** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+  kindMissing?: KindMissingDetail;
+  /** For a connection class: the provider to connect. */
+  providerRef?: string;
+}
+
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+  /** The `byOp` keys of the failed members it waits on. */
+  on: string[];
 }
 
 export interface MaterializedSkippedOp extends MaterializedOpRef {
@@ -172,6 +192,8 @@ const STOPPED_RUN_FIELDS = [
   "failedOp",
   "notRun",
   "skipped",
+  "failedOps",
+  "waiting",
 ] as const satisfies ReadonlyArray<keyof CompleteMaterializedRecord>;
 
 /**
@@ -221,6 +243,9 @@ export interface MaterializedOpRecord {
     | "create_automation"
     | "create_rule"
     | "create_playbook"
+    | "create_workspace"
+    | "define_kind"
+    | "declare_lifecycle"
     | "create_view"
     | "create_cell"
     | "bind_renderer"
@@ -228,6 +253,8 @@ export interface MaterializedOpRecord {
     | "create_document"
     | "create_project"
     | "create_link"
+    | "create_track"
+    | "update_session"
     | UpdateOpName;
   entityId?: string;
   linked?: boolean;
@@ -237,8 +264,14 @@ export interface MaterializedOpRecord {
   skillId?: string;
   automationId?: string;
   ruleId?: string;
-  /** `create_playbook`: the DRAFT playbook it created. */
+  /** `create_playbook`: the playbook it created. */
   playbookId?: string;
+  /** `create_workspace`: the space it created. */
+  workspaceId?: string;
+  /** `define_kind` / `declare_lifecycle`: the kind. */
+  profileId?: string;
+  /** `declare_lifecycle`: the status field it declared. */
+  propertyDefId?: string;
   /** `create_view`: the List it created. */
   viewId?: string;
   /** `create_cell`: the cell row it created. */
@@ -249,6 +282,8 @@ export interface MaterializedOpRecord {
   projectId?: string;
   documentId?: string;
   linkId?: string;
+  /** `create_track`: the goal it started. */
+  trackId?: string;
   /**
    * `update_*`: the row it changed and the fields' values before and after
    * (`{before, patch}` — `after` is the patch as it landed). An
@@ -256,6 +291,8 @@ export interface MaterializedOpRecord {
    * record's `propertyDiffs`; a config update carries it here.
    */
   update?: RowPatchRecord;
+  /** `update_entity` with a body rewrite: what it changed in the body. */
+  documentEdit?: DocumentEditRecord;
   /** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
   revertedAt?: string;
   revertedBy?: string;
@@ -294,6 +331,9 @@ type RecordSource = Pick<MaterializeResult, "entities" | "relations"> &
       | "automations"
       | "rules"
       | "playbooks"
+      | "workspaces"
+      | "kinds"
+      | "lifecycles"
       | "views"
       | "cells"
       | "renderers"
@@ -302,6 +342,9 @@ type RecordSource = Pick<MaterializeResult, "entities" | "relations"> &
       | "sessions"
       | "links"
       | "documents"
+      | "tracks"
+      | "crossLinks"
+      | "sessionUpdates"
     >
   >;
 
@@ -315,6 +358,44 @@ export function linkOpKey(link: {
 
 function unique(ids: Iterable<string>): string[] {
   return [...new Set(ids)];
+}
+
+/** Upper bound on `materializedIds` entries on a BASIC row — a list stays bounded. */
+export const PROPOSAL_MATERIALIZED_IDS_MAX = 200;
+
+/** One op's real id in an applied composite, by its ref. */
+export type MaterializedIds = Record<
+  string,
+  { op: string; id: string; linked?: true; revertedAt?: string }
+>;
+
+/**
+ * ref → the REAL id each op of an applied composite produced, lifted from the
+ * record the materializer stamps (`data.materialized.byOp`). This is how an
+ * agent that filed a plan by REF reads the ids once it applies: on a proposal
+ * read, on a revision reply, and on the receipt of a plan applied at once
+ * (report 251a3e). Before approval there is no record, so the key is absent —
+ * never a guessed id. Bounded by {@link PROPOSAL_MATERIALIZED_IDS_MAX}.
+ */
+export function materializedIdsOf(
+  data: Record<string, unknown>
+): MaterializedIds | undefined {
+  const ops = readMaterializedOps(data.materialized).slice(
+    0,
+    PROPOSAL_MATERIALIZED_IDS_MAX
+  );
+  if (ops.length === 0) return undefined;
+  return Object.fromEntries(
+    ops.map((o) => [
+      o.ref,
+      {
+        op: o.op,
+        id: o.id,
+        ...(o.linked ? { linked: true as const } : {}),
+        ...(o.revertedAt ? { revertedAt: o.revertedAt } : {}),
+      },
+    ])
+  );
 }
 
 /**
@@ -356,6 +437,7 @@ export function buildMaterializedRecord(
       ...(extra?.propertyDiffs ?? []),
     ],
     ...rowPatchFields(result),
+    ...documentEditFields(result),
     ...planRecordFields(result),
     byOp: buildByOp(result),
   };
@@ -397,6 +479,16 @@ function rowPatchOf(
   };
 }
 
+/** Bodies `update_entity` ops rewrote. Present only when there are some. */
+function documentEditFields(
+  result: RecordSource
+): Partial<CompleteMaterializedRecord> {
+  const documentEdits = (result.updates ?? []).flatMap((u) =>
+    u.documentEdit ? [u.documentEdit] : []
+  );
+  return documentEdits.length > 0 ? { documentEdits } : {};
+}
+
 /** Config rows `update_*` ops changed. Present only when there are some. */
 function rowPatchFields(
   result: RecordSource
@@ -426,7 +518,15 @@ function planRecordFields(
   const rendererBindingIds = unique(
     (result.renderers ?? []).map((r) => r.bindingId)
   );
+  const workspaceIds = unique(
+    (result.workspaces ?? []).filter((w) => !w.linked).map((w) => w.workspaceId)
+  );
+  const profileIds = unique(
+    (result.kinds ?? []).filter((k) => !k.linked).map((k) => k.profileId)
+  );
   const configRows: Partial<CompleteMaterializedRecord> = {
+    ...(workspaceIds.length > 0 ? { workspaceIds } : {}),
+    ...(profileIds.length > 0 ? { profileIds } : {}),
     ...(playbookIds.length > 0 ? { playbookIds } : {}),
     ...(viewIds.length > 0 ? { viewIds } : {}),
     ...(cellIds.length > 0 ? { cellIds } : {}),
@@ -442,12 +542,21 @@ function planOnlyRecordFields(
   const projects = result.projects ?? [];
   const links = result.links ?? [];
   const documents = result.documents ?? [];
+  const tracks = result.tracks ?? [];
+  const crossLinks = result.crossLinks ?? [];
   if (
-    sessions.length + projects.length + links.length + documents.length ===
+    sessions.length +
+      projects.length +
+      links.length +
+      documents.length +
+      tracks.length +
+      crossLinks.length ===
     0
   ) {
     return {};
   }
+  // A goal the start door handed back (a live one of that name) is not ours.
+  const ownTracks = tracks.filter((t) => !t.linked);
   // A project the door REUSED (exact-name match) is not this run's row.
   const ownProjects = projects.filter((p) => !p.linked);
   // Same for a session the door REUSED (open twin of the same goal + scope):
@@ -456,11 +565,20 @@ function planOnlyRecordFields(
   return {
     sessionIds: unique(ownSessions.map((s) => s.sessionId)),
     projectIds: unique(ownProjects.map((p) => p.projectId)),
-    linkIds: unique(
-      links
+    linkIds: unique([
+      ...links
         .filter((l) => !l.preExisting && l.linkId)
-        .map((l) => l.linkId as string)
-    ),
+        .map((l) => l.linkId as string),
+      // Goal → goal edges the run wrote for its goals.
+      ...tracks.flatMap((t) => t.blockerLinkIds ?? []),
+      // Step → decision / goal edges.
+      ...crossLinks
+        .filter((l) => !l.preExisting && l.linkId)
+        .map((l) => l.linkId as string),
+    ]),
+    ...(ownTracks.length > 0
+      ? { trackIds: unique(ownTracks.map((t) => t.trackId)) }
+      : {}),
     projectSubjectIds: Object.fromEntries(
       ownProjects.flatMap((p) =>
         p.subjectEntityId ? [[p.projectId, p.subjectEntityId]] : []
@@ -522,6 +640,27 @@ function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
   for (const v of result.views ?? []) {
     byOp[v.ref] = { op: "create_view", viewId: v.viewId };
   }
+  for (const w of result.workspaces ?? []) {
+    byOp[w.ref] = {
+      op: "create_workspace",
+      workspaceId: w.workspaceId,
+      linked: w.linked,
+    };
+  }
+  for (const k of result.kinds ?? []) {
+    byOp[k.ref] = {
+      op: "define_kind",
+      profileId: k.profileId,
+      linked: k.linked,
+    };
+  }
+  for (const l of result.lifecycles ?? []) {
+    byOp[l.ref] = {
+      op: "declare_lifecycle",
+      profileId: l.profileId,
+      propertyDefId: l.propertyDefId,
+    };
+  }
   for (const c of result.cells ?? []) {
     // A cell the door UPDATED was somebody's already: recorded as linked.
     byOp[c.ref] = c.created
@@ -534,7 +673,11 @@ function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
   for (const u of result.updates ?? []) {
     byOp[u.ref] =
       u.op === "update_entity"
-        ? { op: u.op, entityId: u.targetId }
+        ? {
+            op: u.op,
+            entityId: u.targetId,
+            ...(u.documentEdit ? { documentEdit: u.documentEdit } : {}),
+          }
         : {
             op: u.op,
             update: {
@@ -561,6 +704,25 @@ function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
   }
   for (const d of result.documents ?? []) {
     byOp[d.ref] = { op: "create_document", documentId: d.documentId };
+  }
+  for (const t of result.tracks ?? []) {
+    byOp[t.ref] = {
+      op: "create_track",
+      trackId: t.trackId,
+      ...(t.linked ? { linked: true } : {}),
+    };
+  }
+  for (const l of result.crossLinks ?? []) {
+    byOp[linkOpKey({ requested: l.requested, type: "blocked_by" })] = {
+      op: "create_link",
+      ...(l.linkId ? { linkId: l.linkId } : {}),
+      ...(l.preExisting ? { preExisting: true } : {}),
+    };
+  }
+  // A re-plan's step update: the step it changed (the change itself is put
+  // back by a failed plan's compensation, not by a later revert).
+  for (const u of result.sessionUpdates ?? []) {
+    byOp[u.ref] = { op: "update_session", sessionId: u.sessionId };
   }
   // An edge has no ref of its own — keyed by what it asked for, like a relation.
   for (const l of result.links ?? []) {
@@ -684,6 +846,7 @@ const ID_FIELDS = [
   "sessionIds",
   "projectIds",
   "linkIds",
+  "trackIds",
 ] as const satisfies ReadonlyArray<keyof CompleteMaterializedRecord>;
 
 /** Union two records. Keeps any fields a record carries that this module does not own (e.g. `merge`). */
@@ -728,6 +891,17 @@ export function mergeMaterializedRecords(
     }
     merged.rowPatches = [...patches.values()];
   }
+  if (older?.documentEdits || newer.documentEdits) {
+    // The same write stamped twice (a re-stamp) is one edit.
+    const edits = new Map<string, DocumentEditRecord>();
+    for (const edit of [
+      ...(older?.documentEdits ?? []),
+      ...(newer.documentEdits ?? []),
+    ]) {
+      edits.set(JSON.stringify(edit), edit);
+    }
+    merged.documentEdits = [...edits.values()];
+  }
   if (older?.byOp || newer.byOp) {
     const byOp = { ...(older?.byOp ?? {}) };
     for (const [key, entry] of Object.entries(newer.byOp ?? {})) {
@@ -738,8 +912,12 @@ export function mergeMaterializedRecords(
   merged.stampedAt = newer.stampedAt ?? older?.stampedAt;
   // How the LATEST run ended is the newer stamp's to say: a retry that
   // completed must not keep reading "1 could not be filed".
-  if (newer.opCount === undefined) {
-    for (const field of STOPPED_RUN_FIELDS) delete merged[field];
+  // A newer stopped run says it whole: a field it does not carry (no member
+  // failed this time) does not keep the older run's.
+  for (const field of STOPPED_RUN_FIELDS) {
+    if (newer.opCount === undefined || newer[field] === undefined) {
+      delete merged[field];
+    }
   }
   return merged;
 }
@@ -787,7 +965,12 @@ function opKeys(operations: readonly LooseOp[]): string[] {
  */
 export function buildStoppedRunRecord(
   partial: PartialMaterialization,
-  failure: { reason: string; errorClass: string }
+  failure: { reason: string; errorClass: string },
+  /**
+   * How one failed member's error reads (sentence, class, fix inputs), for a
+   * capture that applied what it could. Absent: each reads as `failure`.
+   */
+  classifyMember?: (err: unknown) => MemberFailureReading
 ): CompleteMaterializedRecord {
   const operations = partial.operations as unknown as LooseOp[];
   const { result } = partial;
@@ -867,11 +1050,46 @@ export function buildStoppedRunRecord(
     !skippedAt.has(partial.failedOpIndex)
       ? partial.failedOpIndex
       : undefined;
+  // A capture that applied what it could: every member that failed, and
+  // every op that waits on one. Neither is "not run".
+  const failedMembers = (partial.memberFailures ?? []).filter(
+    (m) =>
+      m.opIndex >= 0 &&
+      m.opIndex < operations.length &&
+      !landed.has(m.opIndex) &&
+      !skippedAt.has(m.opIndex)
+  );
+  const failedSet = new Set(failedMembers.map((m) => m.opIndex));
+  const waiting: MaterializedWaitingOp[] = (partial.waiting ?? [])
+    .filter((w) => w.opIndex >= 0 && w.opIndex < operations.length)
+    .map((w) => ({ ...ref(w.opIndex), on: w.on.map((at) => keys[at]!) }));
+  const waitingSet = new Set(waiting.map((w) => w.opIndex));
   const notRun: MaterializedOpRef[] = [];
   operations.forEach((_, i) => {
-    if (!landed.has(i) && !skippedAt.has(i) && i !== failedAt) {
+    if (
+      !landed.has(i) &&
+      !skippedAt.has(i) &&
+      i !== failedAt &&
+      !failedSet.has(i) &&
+      !waitingSet.has(i)
+    ) {
       notRun.push(ref(i));
     }
+  });
+  const failedOps: MaterializedFailedOp[] = failedMembers.map((m) => {
+    const own: MemberFailureReading = classifyMember
+      ? classifyMember(m.error)
+      : { ...failure };
+    // The first one IS the request's failure: its sentence and class are the
+    // ones the row stores (`rejectionReason`, `data.failure`).
+    const reading = m.opIndex === failedAt ? { ...own, ...failure } : own;
+    return {
+      ...ref(m.opIndex),
+      reason: reading.reason,
+      errorClass: reading.errorClass,
+      ...(reading.kindMissing ? { kindMissing: reading.kindMissing } : {}),
+      ...(reading.providerRef ? { providerRef: reading.providerRef } : {}),
+    };
   });
 
   return {
@@ -892,7 +1110,50 @@ export function buildStoppedRunRecord(
     skipped: [...skippedAt.entries()]
       .sort(([a], [b]) => a - b)
       .map(([i, reason]) => ({ ...ref(i), reason })),
+    ...(failedOps.length > 0 ? { failedOps } : {}),
+    ...(waiting.length > 0 ? { waiting } : {}),
   };
+}
+
+/** One failed member's error, as its record entry carries it. */
+export interface MemberFailureReading {
+  /** The SAFE, classified sentence. */
+  reason: string;
+  errorClass: string;
+  kindMissing?: KindMissingDetail;
+  providerRef?: string;
+}
+
+/**
+ * The ops to apply when a request whose capture applied part of itself is
+ * approved again: the same ops, in the same order, with every member that
+ * LANDED turned into a link to the record it made (`existingEntityId`). So a
+ * second apply files only what failed and what waited, links the rest by the
+ * id the record names (never by an idempotency key, which differs between the
+ * auto-apply and the approval doors), and creates nothing twice. A member
+ * whose row was undone since (`revertedAt`) is filed again.
+ *
+ * Unchanged when the record names no stopped run (`opCount`).
+ */
+export function resumeStoppedOperations<T extends { op: string }>(
+  operations: readonly T[],
+  record: unknown
+): T[] {
+  const r =
+    record && typeof record === "object"
+      ? (record as CompleteMaterializedRecord)
+      : undefined;
+  if (!r || typeof r.opCount !== "number" || !r.byOp) return [...operations];
+  const keys = opKeys(operations as unknown as LooseOp[]);
+  return operations.map((op, i) => {
+    if (op.op !== "create_entity") return op;
+    if ((op as { existingEntityId?: unknown }).existingEntityId) return op;
+    const entry = r.byOp?.[keys[i]!];
+    if (!entry || entry.revertedAt || typeof entry.entityId !== "string") {
+      return op;
+    }
+    return { ...op, existingEntityId: entry.entityId };
+  });
 }
 
 const SKIPPED_REASON_MAX = 300;
@@ -910,10 +1171,26 @@ export function stoppedRunRecordOf(
 ): CompleteMaterializedRecord | undefined {
   const partial = readPartialMaterialization(err);
   if (!partial) return undefined;
-  const record = buildStoppedRunRecord(partial, {
-    reason: sentence,
-    errorClass: meta.errorClass ?? "unknown",
-  });
+  const record = buildStoppedRunRecord(
+    partial,
+    {
+      reason: sentence,
+      errorClass: meta.errorClass ?? "unknown",
+    },
+    (memberErr) => {
+      const memberMeta = classifyThrownFailure(memberErr);
+      return {
+        reason: safeFailureSentence(memberErr, memberMeta),
+        errorClass: memberMeta.errorClass ?? "unknown",
+        ...(memberMeta.kindMissing
+          ? { kindMissing: memberMeta.kindMissing }
+          : {}),
+        ...(memberMeta.providerRef
+          ? { providerRef: memberMeta.providerRef }
+          : {}),
+      };
+    }
+  );
   return mergeMaterializedRecords(
     older && typeof older === "object"
       ? (older as CompleteMaterializedRecord)
@@ -1219,6 +1496,26 @@ export async function stampSessionUpdate(args: {
 }
 
 /**
+ * An edge a goal filing wrote (`project --uses--> space`, or the session's own
+ * to the goal's project), on the receipt that already holds the session's
+ * columns: one Undo takes both back. Best effort,
+ * like {@link stampSessionUpdate}: unrecorded, the edge outlives an Undo.
+ */
+export async function recordFilingLink(
+  proposalId: string,
+  linkId: string
+): Promise<void> {
+  try {
+    await stampMaterialized({ proposalId, record: { linkIds: [linkId] } });
+  } catch (err) {
+    logger.error(
+      { err, proposalId, linkId },
+      "goal filing: an edge it wrote was NOT recorded for its undo"
+    );
+  }
+}
+
+/**
  * Stamp what an AUTO-APPROVED create actually wrote onto its receipt — the
  * create-side twin of `stampEntityUpdate`. The document patch door stamps its
  * receipt's `documentEdit` through it too (the same best-effort contract).
@@ -1311,35 +1608,52 @@ export async function writeProducedEdges(args: {
     );
   if (ownedDocuments.length === 0) return { inserted: 0 };
   const liveEntities = await database
-    .select({ id: entities.id, workspaceId: entities.workspaceId })
+    .select({
+      id: entities.id,
+      workspaceId: entities.workspaceId,
+      sourceDocumentId: drizzleSql<
+        string | null
+      >`${entities.properties} ->> ${IMPORT_SOURCE_DOCUMENT_PROPERTY}`,
+    })
     .from(entities)
     .where(inArray(entities.id, entityIds));
   if (liveEntities.length === 0) return { inserted: 0 };
 
+  // An import names, on each record, the ONE file it was read or drawn from
+  // (`importSourceDocumentId`): that file produced it, not every file of the
+  // run (a 12-file run gave every record 12 "produced" edges). When the run's
+  // records carry it, each links to its own document only and a record that
+  // names none gets no document edge. A capture (one text, no such property)
+  // links every document to every entity, as before.
+  const owned = new Set(ownedDocuments.map((d) => d.id));
+  const perRecord = liveEntities.some(
+    (e) => e.sourceDocumentId !== null && owned.has(e.sourceDocumentId)
+  );
+  const pairs = perRecord
+    ? liveEntities.flatMap((entity) =>
+        entity.sourceDocumentId !== null && owned.has(entity.sourceDocumentId)
+          ? [{ doc: { id: entity.sourceDocumentId }, entity }]
+          : []
+      )
+    : ownedDocuments.flatMap((doc) =>
+        liveEntities.map((entity) => ({ doc, entity }))
+      );
+  if (pairs.length === 0) return { inserted: 0 };
+
   const inserted = await database
     .insert(links)
     .values(
-      ownedDocuments.flatMap((doc) =>
-        liveEntities.map((entity) => ({
-          workspaceId: entity.workspaceId,
-          fromType: "document" as const,
-          fromId: doc.id,
-          toType: "entity" as const,
-          toId: entity.id,
-          linkType: "produced" as const,
-          metadata: args.proposalId ? { proposalId: args.proposalId } : {},
-        }))
-      )
+      pairs.map(({ doc, entity }) => ({
+        workspaceId: entity.workspaceId,
+        fromType: "document" as const,
+        fromId: doc.id,
+        toType: "entity" as const,
+        toId: entity.id,
+        linkType: "produced" as const,
+        metadata: args.proposalId ? { proposalId: args.proposalId } : {},
+      }))
     )
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });
   return { inserted: inserted.length };
 }

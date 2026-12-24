@@ -10,7 +10,8 @@
  * per-run fact, 0389), `skill_slugs` the skills it loads. Its harness and its
  * computer are the agent's own row (`agent_type`, `host_user_id`), never
  * stored again, so the command that opens it is the harness's launch template
- * rendered by the pod (`resolveAgentLaunch`), with the preset's model.
+ * (its installed template's, else the floor's) rendered by the pod
+ * (`resolveAgentLaunch`), with the preset's model.
  *
  * Who: reading is the agent's owner (the person, or any of their agent keys,
  * the worker included) or a pod admin. Writing is the person's act, like the
@@ -27,9 +28,11 @@ import {
   parseReportedModel,
   resolveAgentLaunch,
   type AgentLaunchRef,
+  type HarnessTemplate,
   type ModelProviderSlug,
 } from "@synap-core/types/agents";
 import { SKILL_SLUG_PATTERN } from "./skills/skill-authoring.js";
+import { loadInstalledAgentTemplates } from "./agent-templates/installed.js";
 
 type Db = typeof defaultDb;
 
@@ -136,7 +139,8 @@ function assertOwner(
 
 function toPreset(
   agentType: string | null,
-  row: typeof agentConfigs.$inferSelect
+  row: typeof agentConfigs.$inferSelect,
+  templates: readonly HarnessTemplate[]
 ): AgentPreset {
   return {
     key: row.presetKey!,
@@ -145,7 +149,11 @@ function toPreset(
     model: row.modelOverride,
     provider: row.providerOverride,
     skills: row.skillSlugs,
-    open: resolveAgentLaunch({ agentType, model: row.modelOverride }),
+    open: resolveAgentLaunch({
+      agentType,
+      model: row.modelOverride,
+      templates,
+    }),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -160,14 +168,20 @@ export async function listAgentPresets(input: {
   const db = input.db ?? defaultDb;
   const agent = await loadAgent(db, input.agentUserId);
   assertOwner(agent, input.callerId, input.callerIsPodAdmin, "read");
-  const rows = await db
-    .select()
-    .from(agentConfigs)
-    .where(
-      and(eq(agentConfigs.userId, agent.id), isNotNull(agentConfigs.presetKey))
-    )
-    .orderBy(asc(agentConfigs.presetKey));
-  return rows.map((r) => toPreset(agent.agentType, r));
+  const [rows, templates] = await Promise.all([
+    db
+      .select()
+      .from(agentConfigs)
+      .where(
+        and(
+          eq(agentConfigs.userId, agent.id),
+          isNotNull(agentConfigs.presetKey)
+        )
+      )
+      .orderBy(asc(agentConfigs.presetKey)),
+    loadInstalledAgentTemplates(db),
+  ]);
+  return rows.map((r) => toPreset(agent.agentType, r, templates));
 }
 
 /** Create or replace one preset (the whole preset: an omitted field clears). */
@@ -219,7 +233,7 @@ export async function putAgentPreset(input: {
       set: fields,
     })
     .returning();
-  return toPreset(agent.agentType, row!);
+  return toPreset(agent.agentType, row!, await loadInstalledAgentTemplates(db));
 }
 
 /** Remove one preset; false when the agent had none by that key. */

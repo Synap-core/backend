@@ -1,7 +1,7 @@
 /**
  * The OBJECT catalogs of `findByIntent` — the things a person or an agent can
  * OPEN, found by their words: instruction skills and rules, automations,
- * sessions, goals, projects, saved views and documents.
+ * sessions, goals, projects, saved views, documents and entities (the pod's records, by title).
  *
  * `find-intent.ts` answered "what can DO this" (runnable verbs, the intent
  * axis, playbooks, spaces). Every other object that says HOW something is done
@@ -38,7 +38,18 @@
  * catalog passes the lens to `searchInstructionSkills`, whose visibility tiers
  * and linked-first order depend on it; at pod altitude it reads every skill
  * the viewer can see in any of their spaces.
+ *
+ * ── THE SCOPE (the frame door's lens) ───────────────────────────────────────
+ * A caller may pass `scope` (`ObjectScope`, `services/retrieval/object-scope.ts`):
+ * the command bar on a space's or a project's page, which shows only that
+ * space's or that project's objects (founder, 18 Dec 2026). Every catalog but
+ * `skills` then ANDs it in its WHERE (`objectInScopeWhere` on the row's space,
+ * `recordInScopeWhere` for entities), so its {@link CANDIDATE_CAP} candidates
+ * are drawn FROM the scope, never cut from the whole floor first. `skills`
+ * keeps the lens rule above (what the space runs). MCP `synap_find` and tRPC
+ * `knowledge.find` pass no scope.
  */
+import { countHiddenViews, viewsShownWhere } from "../extensions/hidden.js";
 import {
   and,
   db,
@@ -49,11 +60,14 @@ import {
   ne,
   automations,
   documents,
+  entities,
+  listableEntityWhere,
   focusSessions,
   projects,
   projectTracks,
   views,
 } from "@synap/database";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   queryTerms,
@@ -72,6 +86,11 @@ import { projectVisibleWhere } from "../../access/project-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 import { AccessContext } from "../../access/context.js";
 import { openLink } from "../../utils/deep-links.js";
+import {
+  objectInScopeWhere,
+  recordInScopeWhere,
+  type ObjectScope,
+} from "../retrieval/object-scope.js";
 
 /** The object catalogs, in the order they are reported. */
 export const OBJECT_CATALOGS = [
@@ -82,6 +101,7 @@ export const OBJECT_CATALOGS = [
   "projects",
   "views",
   "documents",
+  "entities",
 ] as const;
 export type ObjectCatalog = (typeof OBJECT_CATALOGS)[number];
 
@@ -94,7 +114,8 @@ export type FoundObjectKind =
   | "goal"
   | "project"
   | "view"
-  | "document";
+  | "document"
+  | "entity";
 
 /** One object the query's words landed on, with how to open it. */
 export interface FoundObject {
@@ -107,6 +128,8 @@ export interface FoundObject {
   open: string;
   /** Skills and rules: the slug `synap_load_skill({ ref })` reads. */
   ref?: string;
+  /** Entities only: the kind slug (`entities.type`), for the reader to name through the vocabulary. */
+  profileSlug?: string;
   workspaceId: string | null;
   score: number;
   /** `score` ÷ the best score in THIS catalog's block. */
@@ -117,7 +140,13 @@ export interface FoundObject {
 }
 
 /** `matches` and `error` are mutually exclusive: a failed read is `error`. */
-export type FindObjects = { matches: FoundObject[] } | { error: string };
+export type FindObjects =
+  | {
+      matches: FoundObject[];
+      /** Views that match but are not listed: their extension is off. */
+      hiddenByExtensions?: number;
+    }
+  | { error: string };
 
 /** How many candidates one catalog reads before ranking. */
 export const CANDIDATE_CAP = 25;
@@ -134,6 +163,7 @@ interface Candidate {
   labels: string[];
   workspaceId: string | null;
   ref?: string;
+  profileSlug?: string;
 }
 
 function oneLine(text: string | null | undefined): string | null {
@@ -157,9 +187,17 @@ function lexical(terms: string[], fields: SqlMatchableText) {
   return { where: m.anyHit, order: m.score(terms.map(() => 1)) };
 }
 
-type Reader = (terms: string[], userId: string) => Promise<Candidate[]>;
+type Reader = (
+  terms: string[],
+  userId: string,
+  scope?: ObjectScope
+) => Promise<Candidate[] | { candidates: Candidate[]; hidden: number }>;
 
-const readAutomations: Reader = async (terms, userId) => {
+/** The scope on a row's space column, or no condition with no scope. */
+const inScope = (scope: ObjectScope | undefined, column: AnyPgColumn) =>
+  scope ? objectInScopeWhere(scope, column) : undefined;
+
+const readAutomations: Reader = async (terms, userId, scope) => {
   const m = lexical(terms, {
     primary: [drizzleSql`${automations.name}`],
     tertiary: drizzleSql`${automations.description}`,
@@ -181,6 +219,7 @@ const readAutomations: Reader = async (terms, userId) => {
         userVisibleWhere(automations.workspaceId, userId),
         grantReadPredicate(automations),
         ne(automations.status, "archived"),
+        inScope(scope, automations.workspaceId),
         m.where
       )
     )
@@ -198,7 +237,7 @@ const readAutomations: Reader = async (terms, userId) => {
   }));
 };
 
-const readSessions: Reader = async (terms, userId) => {
+const readSessions: Reader = async (terms, userId, scope) => {
   const m = lexical(terms, {
     primary: [drizzleSql`${focusSessions.title}`],
     tertiary: drizzleSql`${focusSessions.goal}`,
@@ -213,7 +252,13 @@ const readSessions: Reader = async (terms, userId) => {
     })
     .from(focusSessions)
     // THE session read rule (the `session` probe's floor): owner-only.
-    .where(and(sessionReadableWhere({ userId }), m.where))
+    .where(
+      and(
+        sessionReadableWhere({ userId }),
+        inScope(scope, focusSessions.workspaceId),
+        m.where
+      )
+    )
     .orderBy(desc(m.order), desc(focusSessions.updatedAt))
     .limit(CANDIDATE_CAP);
   return rows.map((r) => {
@@ -233,7 +278,7 @@ const readSessions: Reader = async (terms, userId) => {
   });
 };
 
-const readGoals: Reader = async (terms, userId) => {
+const readGoals: Reader = async (terms, userId, scope) => {
   const m = lexical(terms, {
     primary: [drizzleSql`${projectTracks.name}`],
     tertiary: drizzleSql`${projects.name}`,
@@ -256,6 +301,7 @@ const readGoals: Reader = async (terms, userId) => {
         projectVisibleWhere(AccessContext.operator({ userId })),
         grantReadPredicate(projectTracks),
         grantReadPredicate(projects),
+        inScope(scope, projects.workspaceId),
         m.where
       )
     )
@@ -271,7 +317,7 @@ const readGoals: Reader = async (terms, userId) => {
   }));
 };
 
-const readProjects: Reader = async (terms, userId) => {
+const readProjects: Reader = async (terms, userId, scope) => {
   const m = lexical(terms, {
     primary: [drizzleSql`${projects.name}`],
     tertiary: drizzleSql`${projects.description}`,
@@ -291,6 +337,7 @@ const readProjects: Reader = async (terms, userId) => {
       and(
         projectVisibleWhere(AccessContext.operator({ userId })),
         grantReadPredicate(projects),
+        inScope(scope, projects.workspaceId),
         m.where
       )
     )
@@ -306,12 +353,18 @@ const readProjects: Reader = async (terms, userId) => {
   }));
 };
 
-const readViews: Reader = async (terms, userId) => {
+const readViews: Reader = async (terms, userId, scope) => {
   const m = lexical(terms, {
     primary: [drizzleSql`${views.name}`],
     secondary: drizzleSql`ARRAY[${views.type}]::text[]`,
     tertiary: drizzleSql`${views.description}`,
   });
+  // The canonical views floor (the `view` probe's): owner or member.
+  const matching = and(
+    ownerPrivateVisibleWhere(views.workspaceId, views.userId, userId),
+    inScope(scope, views.workspaceId),
+    m.where
+  );
   const rows = await db
     .select({
       id: views.id,
@@ -321,26 +374,23 @@ const readViews: Reader = async (terms, userId) => {
       workspaceId: views.workspaceId,
     })
     .from(views)
-    // The canonical views floor (the `view` probe's): owner or member.
-    .where(
-      and(
-        ownerPrivateVisibleWhere(views.workspaceId, views.userId, userId),
-        m.where
-      )
-    )
+    .where(and(matching, await viewsShownWhere()))
     .orderBy(desc(m.order), desc(views.updatedAt))
     .limit(CANDIDATE_CAP);
-  return rows.map((r) => ({
-    kind: "view",
-    id: r.id,
-    title: r.name,
-    why: oneLine(r.description) ?? `${r.type ?? "Saved"} view`,
-    labels: r.type ? [r.type] : [],
-    workspaceId: r.workspaceId ?? null,
-  }));
+  return {
+    hidden: await countHiddenViews(matching),
+    candidates: rows.map((r) => ({
+      kind: "view" as const,
+      id: r.id,
+      title: r.name,
+      why: oneLine(r.description) ?? `${r.type ?? "Saved"} view`,
+      labels: r.type ? [r.type] : [],
+      workspaceId: r.workspaceId ?? null,
+    })),
+  };
 };
 
-const readDocuments: Reader = async (terms, userId) => {
+const readDocuments: Reader = async (terms, userId, scope) => {
   const m = lexical(terms, { primary: [drizzleSql`${documents.title}`] });
   const rows = await db
     .select({
@@ -361,6 +411,7 @@ const readDocuments: Reader = async (terms, userId) => {
           userId,
           documentFollowsEntity: true,
         }),
+        inScope(scope, documents.workspaceId),
         m.where
       )
     )
@@ -372,6 +423,51 @@ const readDocuments: Reader = async (terms, userId) => {
     title: r.title ?? "Untitled document",
     why: `${r.type ?? "markdown"} document`,
     labels: [],
+    workspaceId: r.workspaceId ?? null,
+  }));
+};
+
+/**
+ * Entities: the pod's own records (notes, tasks, people, deals…) by title.
+ * Floored by the `entity` probe's predicate (`resolveObjectKind`), so a hit is
+ * always openable, AND bounded by the key's grant (`grantReadPredicate`) and
+ * the listing rule (`listableEntityWhere`: probe and demo rows are never hits).
+ * `why` names the kind (`entities.type`) and the preview, one line.
+ */
+const readEntities: Reader = async (terms, userId, scope) => {
+  const m = lexical(terms, {
+    primary: [drizzleSql`${entities.title}`],
+    secondary: drizzleSql`ARRAY[${entities.type}]::text[]`,
+    tertiary: drizzleSql`${entities.preview}`,
+  });
+  const rows = await db
+    .select({
+      id: entities.id,
+      title: entities.title,
+      type: entities.type,
+      preview: entities.preview,
+      workspaceId: entities.workspaceId,
+    })
+    .from(entities)
+    .where(
+      and(
+        isNull(entities.deletedAt),
+        ownerPrivateVisibleWhere(entities.workspaceId, entities.userId, userId),
+        grantReadPredicate(entities),
+        listableEntityWhere(),
+        scope ? recordInScopeWhere(scope) : undefined,
+        m.where
+      )
+    )
+    .orderBy(desc(m.order), desc(entities.updatedAt))
+    .limit(CANDIDATE_CAP);
+  return rows.map((r) => ({
+    kind: "entity",
+    id: r.id,
+    title: r.title?.trim() || "Untitled",
+    why: oneLine(r.preview),
+    labels: [r.type],
+    profileSlug: r.type,
     workspaceId: r.workspaceId ?? null,
   }));
 };
@@ -423,6 +519,8 @@ function readerFor(
       return readViews;
     case "documents":
       return readDocuments;
+    case "entities":
+      return readEntities;
   }
 }
 
@@ -447,6 +545,7 @@ function rank(
     why: item.why,
     open: openLink(item.id),
     ...(item.ref ? { ref: item.ref } : {}),
+    ...(item.profileSlug ? { profileSlug: item.profileSlug } : {}),
     workspaceId: item.workspaceId,
     score,
     confidence: best > 0 ? Math.round((score / best) * 100) / 100 : 0,
@@ -461,6 +560,8 @@ export interface SearchObjectCatalogsInput {
   workspaceId: string | null;
   catalogs: readonly ObjectCatalog[];
   limit: number;
+  /** The frame door's lens: candidates drawn from it (module doc). */
+  scope?: ObjectScope;
 }
 
 /**
@@ -476,14 +577,20 @@ export async function searchObjectCatalogs(
       async (catalog): Promise<[ObjectCatalog, FindObjects]> => {
         if (terms.length === 0) return [catalog, { matches: [] }];
         try {
-          const candidates = await readerFor(
-            catalog,
-            input.query,
-            input.workspaceId
-          )(terms, input.userId);
+          const read = await readerFor(catalog, input.query, input.workspaceId)(
+            terms,
+            input.userId,
+            input.scope
+          );
+          const { candidates, hidden } = Array.isArray(read)
+            ? { candidates: read, hidden: 0 }
+            : read;
           return [
             catalog,
-            { matches: rank(input.query, candidates, terms, input.limit) },
+            {
+              matches: rank(input.query, candidates, terms, input.limit),
+              ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
+            },
           ];
         } catch (err) {
           return [catalog, { error: errorText(err) }];

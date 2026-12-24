@@ -1,0 +1,25 @@
+{
+  "numTotalTests": 1563,
+  "numPassedTests": 1562,
+  "testResults": [
+    {
+      "name": "/home/runner/work/backend/backend/packages/jobs/src/__tripwires__/relay-templates-match-runtime.tripwire.test.ts",
+      "status": "failed",
+      "message": "Cannot read the relay automation templates at /home/runner/work/backend/relay-app/src/lib/relay-automations.ts. This tripwire validates them against this package's runtime, so an unreadable file means it proved NOTHING \u2014 it fails rather than skips. Check out relay-app as a sibling of synap-backend.",
+      "assertionResults": []
+    },
+    {
+      "name": "/home/runner/work/backend/backend/packages/jobs/src/workers/__tests__/bookmark-enrichment-flow.test.ts",
+      "status": "failed",
+      "message": "",
+      "assertionResults": [
+        {
+          "status": "failed",
+          "failureMessages": [
+            "Cannot find /home/runner/work/backend/synap-cli/templates/automations/bookmark-enrichment.automation.json. This test proves the enrichment template's branching against the real executor primitives; it needs synap-cli checked out beside synap-backend. Do not delete or skip it.: expected false to be t"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -12,30 +12,42 @@
  *                 (`governanceRules.listAll`: pod rows and the reader's
  *                 spaces), newest first, narrowed by ONE filter row: agent,
  *                 tool, verdict, space (`approvals-model.ts`);
- *   ?view=grid    the agent × work matrix (it was Governance › Agents &
- *                 work; `/governance/agents` redirects here), `?agent=`
- *                 narrowing it to one agent's row.
+ *   ?view=grid    the agents × tools grid, read from the same rows (lane
+ *                 W3, `tools-grid.tsx`): who × each tool those rows name,
+ *                 narrowed by the same filter row;
+ *   ?view=work    the agent × work matrix (each space's processes; it was
+ *                 Governance › Agents & work, `/governance/agents`
+ *                 redirects here), `?agent=` narrowing it to one agent's row.
  *
- * Taking a row back is `governanceRules.revoke` (the pod re-checks who may);
- * a pod default is changed by its switch and a posture row on its agent's
- * page, so a revoke here never fights the setting that wrote it. Receivers:
+ * Taking a row back is `governanceRules.revoke` (the pod re-checks who may,
+ * `use-take-back.tsx`, the same on a tool's and an agent's page); a pod
+ * default is changed by its switch and a posture row on its agent's page, so
+ * a revoke here never fights the setting that wrote it. Receivers:
  * `?agent=`, `?tool=`, `?verdict=`, `?space=`, `?view=`, `?focus=<row id>`.
+ *
+ * Exceptions (founder, 10–11 Dec 2026): this list and its two tuning pages,
+ * Limits (`/approvals/limits`) and Calibration (`/approvals/calibration`), are
+ * its three tabs (`exceptions-frame.tsx`). The list groups its rows by mode,
+ * Never · Asks first · Goes ahead, each heading drawn once (a row repeats no
+ * mode chip); a row's way back sits in its menu. "Add exception" writes one
+ * row through `governanceRules.create` (every agent or one, a tool,
+ * everywhere or a space, and how), with the proof of presence.
  */
 
-import { Button, addToast } from "@heroui/react";
+import { Button } from "@heroui/react";
+import { Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import {
-  APPROVALS_TITLE,
   humanizePrincipal,
   humanizeScope,
+  type ActionRunMode,
 } from "@synap-core/types/governance-rules";
 import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { navHref } from "../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { readableError } from "../../../lib/format";
-import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { useReplaceParams } from "../../../lib/use-replace-params";
 import {
   buildConnectionLabelLookup,
@@ -49,7 +61,6 @@ import {
   approvalMode,
   approvalSpaceKey,
   approvalTitle,
-  approvalToolKey,
   approvalToolName,
   filterValues,
   toolNamesOf,
@@ -59,26 +70,38 @@ import {
   CATALOG_INPUT,
 } from "../tools/_lib/tools-model";
 import { matrixAgents } from "../../../lib/agent-matrix/matrix-view-model";
-import { ConfirmModal } from "../components/confirm-modal";
 import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-  PageHeader,
-} from "../components/list-page";
+  toolIndex,
+  toolsGrid,
+} from "../../../lib/governance-rules/tool-approvals-model";
+import { FilterChip, ListCard, ListToolbar } from "../components/list-page";
 import { PageFallback, PageShell } from "../components/page-header";
 import { SegmentedChoice } from "../components/segmented-choice";
 import { useFocusRow } from "../components/use-focus-row";
 import { en, fr } from "./_lib/copy";
-import { ApprovalLine, MODE_ICON, MODE_TONE } from "./_lib/approval-line";
+import { AddExceptionModal, ExceptionReason } from "./_lib/add-exception-modal";
+import {
+  ADD_PARAM,
+  FROM_RULE_PARAM,
+  addFromAddress,
+} from "./_lib/add-exception-model";
+import { VERDICT_STYLE, VerdictMark } from "../components/verdict-mark";
+import { ApprovalLine } from "./_lib/approval-line";
+import { usePersonalAgentIds } from "../../_lib/access/personal-agents";
+import { ExceptionsHeader } from "./_lib/exceptions-frame";
 import { ApprovalsGrid } from "./_lib/matrix/matrix-view";
+import { ToolsGridView } from "./_lib/tools-grid";
+import { useTakeBack } from "./_lib/use-take-back";
 
 const CATALOGS = { en, fr };
 const BASE = navHref("approvals");
 /** Rows drawn before "Show N more" (lists are capped, ui-composition §4). */
 const FIRST_ROWS = 50;
 
-type View = "list" | "grid";
+type View = "list" | "grid" | "work";
+const VIEWS: readonly View[] = ["list", "grid", "work"];
+/** The list's groups, the strongest first: Never · Asks first · Goes ahead. */
+const MODE_GROUPS: readonly ActionRunMode[] = ["never", "ask", "auto"];
 
 export default function ApprovalsPage() {
   return (
@@ -90,9 +113,15 @@ export default function ApprovalsPage() {
 
 function ApprovalsInner() {
   const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
-  const view: View = params.get("view") === "grid" ? "grid" : "list";
+  // Another page may open Add exception at once (`?add=1`), its space
+  // preset and the rule it comes from as its reason (`addFromAddress`).
+  const fromAddress = addFromAddress(params);
+  const [adding, setAdding] = useState(fromAddress.open);
+  const asked = params.get("view");
+  const view: View = VIEWS.find((v) => v === asked) ?? "list";
   const filters = {
     agent: params.get("agent"),
     tool: params.get("tool"),
@@ -102,16 +131,29 @@ function ApprovalsInner() {
 
   const rules = trpc.governanceRules.listAll.useQuery(undefined, {
     staleTime: 30_000,
-    enabled: view === "list",
+    enabled: view !== "work",
   });
-  // The grid's agents, for the Agent chip when the grid is shown.
+  // The work grid's agents, for the Agent chip when it is shown.
   const matrix = trpc.governanceRules.matrix.useQuery(
     { lens: "pod" },
-    { staleTime: 30_000, enabled: view === "grid" }
+    { staleTime: 30_000, enabled: view === "work" }
   );
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
+  // The rule an exception is made from: its words as the reason, a door
+  // back to it. Unknown or unreadable: no reason line, the form still opens.
+  const fromRule = trpc.skills.getRule.useQuery(
+    { id: fromAddress.fromRule ?? "" },
+    { enabled: adding && !!fromAddress.fromRule, retry: false }
+  );
+  // Which agents are a person's own Synap AI (their rows' AI tile).
+  const personal = usePersonalAgentIds();
+  // Add exception's agents (read when it opens).
+  const agents = trpc.agentUsers.list.useQuery(
+    { includeComputers: false },
+    { staleTime: 30_000, enabled: adding }
+  );
   const all: GovernanceRuleRow[] = useMemo(
     () => rules.data?.rules ?? [],
     [rules.data]
@@ -126,13 +168,20 @@ function ApprovalsInner() {
   );
   // A tool rule names an action by its stable id: its words come from the
   // catalog (the Tools list's read), else the vocabulary; never the raw id.
+  const namesTools = all.some((r) => r.targetKind === "capability");
   const catalog = trpc.capabilities.catalog.useQuery(CATALOG_INPUT, {
     ...CAPABILITY_READ_OPTIONS,
-    enabled: all.some((r) => r.targetKind === "capability"),
+    // Add exception picks one of the pod's tools from the same read.
+    enabled: namesTools || adding,
+  });
+  // A row made from a grant names one of a tool's member tool rows.
+  const compositions = trpc.capabilities.compositions.useQuery(undefined, {
+    ...CAPABILITY_READ_OPTIONS,
+    enabled: namesTools,
   });
   const toolName = useMemo(
-    () => toolNamesOf(catalog.data ?? []),
-    [catalog.data]
+    () => toolNamesOf(catalog.data ?? [], compositions.data ?? []),
+    [catalog.data, compositions.data]
   );
 
   useEffect(() => {
@@ -148,7 +197,42 @@ function ApprovalsInner() {
       ? t("space.pod")
       : humanizeScope(row, spaceName(row.workspaceId ?? ""));
 
-  const shown = all.filter((r) => approvalMatches(r, filters));
+  // Pattern → the tool it belongs to: the Tool filter and the grid's columns
+  // are tools, each holding the rows on the whole tool and on its actions.
+  const index = useMemo(
+    () => toolIndex(catalog.data ?? [], compositions.data ?? []),
+    [catalog.data, compositions.data]
+  );
+  const toolKeyOf = useMemo(
+    () => (row: { targetKind: string; targetPattern: string }) =>
+      row.targetKind === "capability"
+        ? (index.get(row.targetPattern)?.id ?? row.targetPattern)
+        : null,
+    [index]
+  );
+  const shown = useMemo(
+    () =>
+      all.filter((r) =>
+        approvalMatches(
+          r,
+          {
+            agent: filters.agent,
+            tool: filters.tool,
+            verdict: filters.verdict,
+            space: filters.space,
+          },
+          toolKeyOf
+        )
+      ),
+    [
+      all,
+      filters.agent,
+      filters.tool,
+      filters.verdict,
+      filters.space,
+      toolKeyOf,
+    ]
+  );
   const [expanded, setExpanded] = useState(false);
   const focusId = useFocusRow({ ready: !rules.isLoading });
   const focusIndex = focusId ? shown.findIndex((r) => r.id === focusId) : -1;
@@ -157,7 +241,7 @@ function ApprovalsInner() {
 
   // Each chip's values come from the rows (or the grid's agents).
   const agentOptions =
-    view === "grid"
+    view === "work"
       ? matrix.data
         ? matrixAgents(matrix.data).map(({ agent }) => ({
             id: agent.agentUserId,
@@ -169,19 +253,19 @@ function ApprovalsInner() {
           label: humanizePrincipal(v.sample),
           count: v.count,
         }));
-  const toolOptions = filterValues(all, approvalToolKey).map((v) => ({
+  const toolOptions = filterValues(all, toolKeyOf).map((v) => ({
     id: v.id,
-    label: approvalToolName(v.id, toolName),
+    label: index.get(v.id)?.name ?? approvalToolName(v.id, toolName),
     count: v.count,
   }));
   const verdictOptions = APPROVAL_VERDICTS.map((v) => {
     const mode = approvalMode(v);
     return {
       id: v,
-      label: resolveActionRunModeLabel(mode),
+      label: resolveActionRunModeLabel(mode, locale),
       count: all.filter((r) => r.verdict === v).length,
-      icon: MODE_ICON[mode],
-      tone: MODE_TONE[mode],
+      icon: VERDICT_STYLE[mode].icon,
+      tone: VERDICT_STYLE[mode].kind,
     };
   });
   const spaceOptions = filterValues(all, approvalSpaceKey).map((v) => ({
@@ -193,35 +277,20 @@ function ApprovalsInner() {
     count: v.count,
   }));
 
-  const [pending, setPending] = useState<GovernanceRuleRow | null>(null);
-  const [actError, setActError] = useState<string | null>(null);
-  const utils = trpc.useUtils();
-  const revoke = trpc.governanceRules.revoke.useMutation();
   const titleOf = (row: GovernanceRuleRow) =>
     approvalTitle(row, { connectionLabel, toolName });
+  const takeBack = useTakeBack<GovernanceRuleRow>(titleOf);
 
-  async function confirmTakeBack() {
-    if (!pending) return;
-    setActError(null);
-    try {
-      await revoke.mutateAsync({ id: pending.id });
-      addToast({
-        title: t("takeBack.done", { what: titleOf(pending) }),
-        color: "default",
-      });
-      setPending(null);
-      await Promise.all([
-        utils.governanceRules.listAll.invalidate(),
-        utils.governanceRules.matrix.invalidate(),
-      ]);
-    } catch (err) {
-      // The pod's refusal, as it said it: who may take a row back is its call.
-      setActError(
-        readableError(err instanceof Error ? err.message : null) ??
-          t("takeBack.failed")
-      );
-    }
-  }
+  // The agents × tools grid: the filtered rows, each tool grouped through
+  // the catalog (a failed catalog read is a failure, never fewer columns).
+  const gridReady =
+    !namesTools || (catalog.isSuccess && compositions.isSuccess);
+  const grid = useMemo(
+    () => (view === "grid" && gridReady ? toolsGrid(shown, index) : null),
+    [view, gridReady, shown, index]
+  );
+  const gridWaits = namesTools && (catalog.isLoading || compositions.isLoading);
+  const gridFailed = namesTools && (catalog.isError || compositions.isError);
 
   const viewSwitch = (
     <SegmentedChoice<View>
@@ -229,12 +298,13 @@ function ApprovalsInner() {
       options={[
         { key: "list", label: t("view.list") },
         { key: "grid", label: t("view.grid") },
+        { key: "work", label: t("view.work") },
       ]}
       active={view}
       onSelect={(next) =>
         replaceParams((p) => {
-          if (next === "grid") p.set("view", "grid");
-          else p.delete("view");
+          if (next === "list") p.delete("view");
+          else p.set("view", next);
         })
       }
     />
@@ -242,7 +312,7 @@ function ApprovalsInner() {
 
   return (
     <PageShell>
-      <PageHeader title={APPROVALS_TITLE} description={t("description")} />
+      <ExceptionsHeader tab="approvals" />
 
       <ListToolbar
         filters={
@@ -254,7 +324,7 @@ function ApprovalsInner() {
               value={filters.agent}
               options={agentOptions}
             />
-            {view === "list" && (
+            {view !== "work" && (
               <>
                 <FilterChip
                   label={t("filter.tool")}
@@ -282,14 +352,52 @@ function ApprovalsInner() {
           </>
         }
         tabs={viewSwitch}
+        primary={
+          <Button
+            size="md"
+            color="primary"
+            radius="md"
+            startContent={<Plus className="h-4 w-4" />}
+            onPress={() => setAdding(true)}
+          >
+            {t("add.open")}
+          </Button>
+        }
       />
 
-      {view === "grid" ? (
+      {view === "work" ? (
         <ApprovalsGrid agentId={filters.agent} base={BASE} />
+      ) : view === "grid" ? (
+        <ListCard
+          title={t("view.grid")}
+          count={null}
+          loading={rules.isLoading || gridWaits}
+          isError={rules.isError || gridFailed}
+          onRetry={() => {
+            if (rules.isError) void rules.refetch();
+            if (catalog.isError) void catalog.refetch();
+            if (compositions.isError) void compositions.refetch();
+          }}
+          errorMessage={
+            rules.isError ? t("list.failed") : t("toolsGrid.failed")
+          }
+          rowCount={grid ? Math.max(grid.principals.length, 1) : 1}
+          emptyMessage={t("toolsGrid.empty")}
+          skeletonRows={4}
+        >
+          {grid && (
+            <ToolsGridView
+              grid={grid}
+              toolName={toolName}
+              listHref={(agent) => `${BASE}?agent=${encodeURIComponent(agent)}`}
+            />
+          )}
+        </ListCard>
       ) : (
         <ListCard
-          title={t("list.title")}
-          count={rules.isLoading || rules.isError ? null : shown.length}
+          // The page names the list: the card draws no "Every exception".
+          title=""
+          count={null}
           loading={rules.isLoading}
           isError={rules.isError}
           onRetry={() => void rules.refetch()}
@@ -314,51 +422,80 @@ function ApprovalsInner() {
             ) : undefined
           }
         >
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {drawn.map((row) => (
-              <ApprovalLine
-                key={row.id}
-                row={row}
-                title={titleOf(row)}
-                where={whereOf(row)}
-                onTakeBack={() => {
-                  setActError(null);
-                  setPending(row);
-                }}
-              />
-            ))}
+          <div className="-mx-2 flex flex-col gap-4">
+            {MODE_GROUPS.map((mode) => {
+              const rows = drawn.filter(
+                (r) => approvalMode(r.verdict) === mode
+              );
+              // OMIT: a mode with no row draws nothing (absence says zero).
+              if (rows.length === 0) return null;
+              const of = shown.filter(
+                (r) => approvalMode(r.verdict) === mode
+              ).length;
+              return (
+                <section
+                  key={mode}
+                  aria-label={resolveActionRunModeLabel(mode, locale)}
+                  className="flex flex-col"
+                >
+                  <h3 className="flex items-center gap-2 px-2 pb-1">
+                    <VerdictMark mode={mode} />
+                    <span className="text-[12.5px] tabular-nums text-foreground/50">
+                      {of}
+                    </span>
+                  </h3>
+                  <div className="divide-y divide-foreground/[0.05]">
+                    {rows.map((row) => (
+                      <ApprovalLine
+                        key={row.id}
+                        row={row}
+                        title={titleOf(row)}
+                        where={whereOf(row)}
+                        onTakeBack={() => takeBack.ask(row)}
+                        grouped
+                        ai={!!row.agentUserId && personal.has(row.agentUserId)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         </ListCard>
       )}
 
-      <ConfirmModal
-        isOpen={pending !== null}
-        onClose={() => {
-          if (revoke.isPending) return;
-          setPending(null);
-          setActError(null);
-        }}
-        onConfirm={() => void confirmTakeBack()}
-        title={t("takeBack.title", {
-          what: pending ? titleOf(pending) : "",
-        })}
-        consequence={
-          pending?.verdict === "auto"
-            ? t("takeBack.auto", { who: humanizePrincipal(pending) })
-            : pending?.verdict === "deny"
-              ? t("takeBack.deny", { who: humanizePrincipal(pending) })
-              : pending
-                ? t("takeBack.propose")
-                : null
-        }
-        confirmLabel={t("takeBack.label")}
-        confirmColor="warning"
-        isPending={revoke.isPending}
-      >
-        {actError && (
-          <p className="text-[12.5px] text-status-down">{actError}</p>
-        )}
-      </ConfirmModal>
+      {takeBack.modal}
+      {adding ? (
+        <AddExceptionModal
+          agents={agents}
+          tools={{
+            data: (catalog.data ?? []).flatMap((c) =>
+              c.id ? [{ id: c.id, name: c.name }] : []
+            ),
+            isError: catalog.isError,
+            isLoading: catalog.isLoading,
+            refetch: () => catalog.refetch(),
+          }}
+          spaces={spaces.data ?? []}
+          initial={fromAddress.draft}
+          reason={
+            fromRule.data ? (
+              <ExceptionReason
+                words={fromRule.data.rule.name}
+                href={navHref("rules", { focus: fromRule.data.rule.id })}
+              />
+            ) : null
+          }
+          onClose={() => {
+            setAdding(false);
+            // Closing forgets the ask: a reload does not reopen it.
+            replaceParams((p) => {
+              p.delete(ADD_PARAM);
+              p.delete(FROM_RULE_PARAM);
+            });
+          }}
+        />
+      ) : null}
     </PageShell>
   );
 }

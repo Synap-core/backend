@@ -89,6 +89,8 @@ const edgeWrites: string[] = [];
 const sessionOwners = new Map<string, string>();
 /** Edges that exist before the approval (the idempotent-conflict case). */
 const existingEdges = new Set<string>();
+/** The PR that releases an existing edge, when it has one (`releaseOn`). */
+const existingReleases = new Map<string, string>();
 
 vi.mock(
   "../../../../services/focus-sessions/session-blocked-by.js",
@@ -107,6 +109,7 @@ vi.mock(
         sessionId: string;
         blockerSessionId: string;
         userId: string;
+        releaseOn?: string;
       }) => {
         blockerCalls.push({ ...i });
         if (i.sessionId === i.blockerSessionId) {
@@ -119,6 +122,14 @@ vi.mock(
           return { linked: false, reason: "not_found" } as const;
         }
         const key = `${i.sessionId}->${i.blockerSessionId}`;
+        // The producer's own refusal: a differing PR on an existing pair.
+        if (
+          existingEdges.has(key) &&
+          i.releaseOn &&
+          existingReleases.get(key) !== i.releaseOn
+        ) {
+          return { linked: false, reason: "release_differs" } as const;
+        }
         if (existingEdges.has(key))
           return { linked: true, inserted: 0 } as const;
         existingEdges.add(key);
@@ -312,6 +323,7 @@ describe("(3b) link/create blocked_by", () => {
     edgeWrites.length = 0;
     sessionOwners.clear();
     existingEdges.clear();
+    existingReleases.clear();
     sessionOwners.set(BLOCKED, OWNER);
     sessionOwners.set(BLOCKER, OWNER);
   });
@@ -391,6 +403,44 @@ describe("(3b) link/create blocked_by", () => {
       subject: "link",
     });
     expect(edgeWrites).toHaveLength(0);
+  });
+
+  it("carries the proposal's `metadata.releaseOn` to the producer in its one spelling; a malformed one is refused, the producer never called", async () => {
+    const a = blockedByArgs();
+    const data = (a.payload as { data: Record<string, unknown> }).data;
+    data.metadata = { releaseOn: "pr:Synap-core/Backend#12" };
+    await catchAll().execute(a);
+    expect(blockerCalls).toEqual([
+      {
+        sessionId: BLOCKED,
+        blockerSessionId: BLOCKER,
+        userId: OWNER,
+        releaseOn: "pr:synap-core/backend#12",
+      },
+    ]);
+
+    blockerCalls.length = 0;
+    const bad = blockedByArgs();
+    (bad.payload as { data: Record<string, unknown> }).data.metadata = {
+      releaseOn: "backend#12",
+    };
+    await expect(catchAll().execute(bad)).rejects.toThrow(/releaseOn/);
+    expect(blockerCalls).toHaveLength(0);
+  });
+
+  it("a differing PR release on an existing pair is refused with its reason, nothing written", async () => {
+    const key = `${BLOCKED}->${BLOCKER}`;
+    existingEdges.add(key);
+    existingReleases.set(key, "pr:synap-core/backend#11");
+    const a = blockedByArgs();
+    (a.payload as { data: Record<string, unknown> }).data.metadata = {
+      releaseOn: "pr:synap-core/backend#12",
+    };
+    await expect(catchAll().execute(a)).rejects.toThrow(
+      /already waits on that session/
+    );
+    expect(edgeWrites).toHaveLength(0);
+    expect(auditCalls).toHaveLength(0);
   });
 
   it("a proposal with no recorded owner (pre-0248) is refused without calling the producer", async () => {
@@ -596,10 +646,10 @@ describe("(4) MATERIALIZED_DOORS mirrors the materializer worker's ACTION GUARDS
   // If this reads red the parser has silently reverted to scoring whole
   // subjects as materialized, and every verdict below is worthless.
   it("SELF-GUARD: the parser reads NEGATIVE action guards", () => {
-    // `materializeWorkspace` guards `if (action !== "join") return;`.
-    expect(WORKER_PAIRS.has("workspace/join")).toBe(true);
+    // `materializeLink` guards `if (action !== "create") { warn; return; }`.
+    expect(WORKER_PAIRS.has("link/create")).toBe(true);
     expect(
-      WORKER_PAIRS.has("workspace/update"),
+      WORKER_PAIRS.has("link/update"),
       "The parser thinks a `case` label covers every action. It does not."
     ).toBe(false);
   });

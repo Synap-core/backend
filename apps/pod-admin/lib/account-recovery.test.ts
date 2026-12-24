@@ -3,6 +3,7 @@ import {
   readRecoveryFragment,
   recoveryApi,
   recoveryCodesFile,
+  onlyCloudSignIn,
   visibleDoors,
 } from "./account-recovery";
 
@@ -20,6 +21,51 @@ describe("visibleDoors — only what works on this pod, one order", () => {
     expect(
       visibleDoors({ recoveryCode: true, email: true, cloud: true })
     ).toEqual(["code", "email", "cloud"]);
+  });
+
+  // Catches: a pod-wide recovery-code door hiding the Synap Cloud sign-in
+  // (dogfood 30 Nov 2026: a person with no codes of their own was stuck).
+  it("offers Synap Cloud sign-in beside the other doors, once", () => {
+    expect(
+      visibleDoors({
+        recoveryCode: true,
+        email: false,
+        cloud: false,
+        cloudSignIn: true,
+      })
+    ).toEqual(["code", "cloud"]);
+    expect(
+      visibleDoors({
+        recoveryCode: false,
+        email: false,
+        cloud: true,
+        cloudSignIn: true,
+      })
+    ).toEqual(["cloud"]);
+  });
+});
+
+describe("onlyCloudSignIn", () => {
+  it("is true only when a Synap Cloud sign-in is the one way back", () => {
+    expect(
+      onlyCloudSignIn({
+        recoveryCode: false,
+        email: false,
+        cloud: false,
+        cloudSignIn: true,
+      })
+    ).toBe(true);
+    expect(
+      onlyCloudSignIn({
+        recoveryCode: true,
+        email: false,
+        cloud: false,
+        cloudSignIn: true,
+      })
+    ).toBe(false);
+    expect(
+      onlyCloudSignIn({ recoveryCode: false, email: false, cloud: false })
+    ).toBe(false);
   });
 });
 

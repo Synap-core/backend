@@ -43,12 +43,15 @@ import {
 import type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackOff,
   TemplateState,
 } from "@synap-core/types/workspaces/settings";
 
 export type {
   TemplateApplyStateName,
   TemplatePackEntry,
+  TemplatePackOff,
+  TemplatePackOffUnreadable,
   TemplateState,
 } from "@synap-core/types/workspaces/settings";
 
@@ -72,6 +75,9 @@ export interface TemplateStatePatch {
   failures?: string[] | null;
   needsSetup?: string[] | null;
   packs?: TemplatePackEntry[] | null;
+  nameFromTemplate?: string | null;
+  builtByTemplate?: true | null;
+  declinedItems?: string[] | null;
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
 }
@@ -116,6 +122,43 @@ const strings = (v: unknown): string[] | undefined =>
     ? v.filter((x): x is string => typeof x === "string")
     : undefined;
 
+const isStrings = (v: unknown): boolean =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/**
+ * A stored `off` record. Anything that is not the declared shape stays OFF and
+ * says so (`unreadable`, with the stored value kept): read as "on", the next
+ * boot would re-apply an extension a person switched off.
+ */
+function parseOff(v: unknown): NonNullable<TemplatePackEntry["off"]> {
+  if (isObject(v)) {
+    if (v.unreadable === true && "stored" in v)
+      return { unreadable: true, stored: v.stored };
+    const { hidden, paused, removed } = v;
+    if (
+      str(v.at) &&
+      str(v.by) &&
+      isObject(hidden) &&
+      isStrings(hidden.kinds) &&
+      isStrings(hidden.views) &&
+      isObject(paused) &&
+      isStrings(paused.playbooks) &&
+      isStrings(paused.automations) &&
+      isObject(removed) &&
+      Array.isArray(removed.homeBlocks) &&
+      Array.isArray(removed.sidebarItems) &&
+      Array.isArray(removed.actionButtons)
+    )
+      return v as unknown as TemplatePackOff;
+  }
+  return { unreadable: true, stored: v };
+}
+
+/** Is this extension switched off? An unreadable record counts as off. */
+export function isPackOff(pack: Pick<TemplatePackEntry, "off">): boolean {
+  return pack.off !== undefined;
+}
+
 function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: TemplatePackEntry[] = [];
@@ -126,6 +169,7 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       // Legacy wrote "" for "recorded without a version".
       version: str(e.version) ?? null,
       installedAt: typeof e.installedAt === "string" ? e.installedAt : "",
+      ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
     });
   }
   return out;
@@ -163,6 +207,10 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (needsSetup) out.needsSetup = needsSetup;
   const packs = parsePacks(t.packs);
   if (packs) out.packs = packs;
+  if (str(t.nameFromTemplate)) out.nameFromTemplate = str(t.nameFromTemplate);
+  if (t.builtByTemplate === true) out.builtByTemplate = true;
+  const declined = strings(t.declinedItems);
+  if (declined) out.declinedItems = declined;
   const held = strings(t.heldForDataChanges);
   if (held) out.heldForDataChanges = held;
   if (t.heldForDataChangesUnreadable === true)
@@ -290,7 +338,7 @@ export function mergeTemplateState(
 /**
  * Upsert a pack into a pack list (by slug). `version: undefined` keeps the
  * entry's previous version (recorded, not earned); the first `installedAt`
- * is kept. Pure.
+ * is kept, and so is `off`: recording a pack never switches it back on. Pure.
  */
 export function withPack(
   packs: TemplatePackEntry[] | undefined,
@@ -306,6 +354,7 @@ export function withPack(
         ? (existing?.version ?? null)
         : (pack.version ?? null),
     installedAt: existing?.installedAt ?? now,
+    ...(existing?.off !== undefined ? { off: existing.off } : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -326,6 +375,7 @@ export const TEMPLATE_STATE_MIRROR_KEYS = [
  * `null`-valued `failedStep*` / `templateApply` are today's "cleared"
  * convention; the keys in `remove` are dropped from the blob. `packageSlug`
  * is written only when the state has one (identity is never erased here).
+ * A pack's `off` is NOT mirrored: `template.packs` is its only home.
  */
 export function legacyMirror(t: TemplateState): {
   set: Partial<WorkspaceSettings>;

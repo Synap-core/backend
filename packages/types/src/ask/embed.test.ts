@@ -6,6 +6,7 @@ import {
   askCardReceipt,
   askEmbedRead,
   askEmbedRef,
+  askEmbedUnfiled,
   findAskSlot,
   receiptStands,
   type AskCardEvent,
@@ -249,16 +250,22 @@ describe("askEmbedRead — each state is its own fact", () => {
     expect(read([owed({ owner: "agent" })]).state).toBe("closed");
   });
 
-  it("a hand-over (provide: secret, connection, file) is never answered inline", () => {
+  it("a hand-over of a secret or a connection is never answered inline", () => {
     for (const provide of [
       { kind: "secret", name: "STRIPE_KEY" },
       { kind: "connection", service: "github" },
-      { kind: "file" },
     ]) {
       expect(read([owed({ ask: { mode: "provide", provide } })]).state).toBe(
         "elsewhere"
       );
     }
+  });
+
+  it("a file asked for is answered in place (frame contract 50: the room's attachment door), as answer-ask with a file ref", () => {
+    const r = read([
+      owed({ ask: { mode: "provide", provide: { kind: "file" } } }),
+    ]);
+    expect(r.state).toBe("open");
   });
 
   it("a criterion slot whose ask is not the Pass / Fail grade is answered elsewhere", () => {
@@ -358,6 +365,37 @@ describe("the shared model stays a leaf", () => {
       expect(src).not.toMatch(/\(\?<[=!]/);
     }
   );
+});
+
+describe("askEmbedUnfiled: a question written but never sent", () => {
+  it("a definition (an `ask`, no sessionId, no slot) is unfiled, with a confirm's prompt as its question", () => {
+    expect(askEmbedUnfiled({}, { ask: CONFIRM, label: "Ship?" })).toEqual({
+      question: "Ship it today?",
+    });
+  });
+
+  it("with no prompt the definition's label is the question; with neither, null (the prose says it)", () => {
+    const choose = { mode: "choose", options: [{ label: "A" }] };
+    expect(askEmbedUnfiled({}, { ask: choose, label: " Pick one " })).toEqual({
+      question: "Pick one",
+    });
+    expect(askEmbedUnfiled({}, { ask: choose })).toEqual({ question: null });
+    expect(askEmbedUnfiled({ sessionId: " " }, { ask: null })).toEqual({
+      question: null,
+    });
+  });
+
+  it("a half-written reference (a slot or a session only) is NOT unfiled: it stays broken", () => {
+    expect(askEmbedUnfiled({ slot: "ship-it" }, { ask: CONFIRM })).toBeNull();
+    expect(
+      askEmbedUnfiled({ sessionId: SESSION }, { ask: CONFIRM })
+    ).toBeNull();
+  });
+
+  it("an embed with no `ask` in its props names nothing: not unfiled", () => {
+    expect(askEmbedUnfiled({}, undefined)).toBeNull();
+    expect(askEmbedUnfiled({}, { label: "Ship?" })).toBeNull();
+  });
 });
 
 describe("the ask-embed catalog", () => {

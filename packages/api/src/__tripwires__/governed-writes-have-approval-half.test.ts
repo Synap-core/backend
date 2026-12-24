@@ -41,10 +41,10 @@
  *     wildcard. Read from the LIVE registry after `registerApproveExecutors()`,
  *     so an executor a sibling branch adds is counted without touching this file.
  *  2. The MATERIALIZER's per-subject ACTION GUARDS, not its `case` labels. This
- *     distinction is the point: `case "workspace"` exists, but
- *     `materializeWorkspace` early-returns unless `action === "join"`, and
- *     `materializeRelation` unless `action === "create"`. Counting case labels
- *     would score three severed doors as wired.
+ *     distinction is the point: `case "link"` exists, but `materializeLink`
+ *     early-returns unless `action === "create"`, as does
+ *     `materializeRelation`. Counting case labels would score severed doors
+ *     as wired.
  *  3. The INLINE branches in `apply-approval.ts` that run BEFORE the registry
  *     (`proposal.proposalType === "governance.tighten_lane"`, ...). All five
  *     `governance.*` doors are handled there and nowhere else — a scanner that
@@ -238,21 +238,6 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
   { door: "bento/arrange", reason: SEVERED },
   { door: "context/link", reason: SEVERED },
   {
-    door: "entity/capture.graph",
-    reason:
-      "JUSTIFIED KEEP, not a severance — apply-approval.ts branch B0 applies it. " +
-      "That branch keys on the PAYLOAD SHAPE (`isCompositeProposalData`: an " +
-      "`operations[]` array of create_entity/create_relation/... ops) and runs " +
-      "at line ~495, long before `dispatchProposalApproval` at ~1553, so it " +
-      "materializes the whole graph through the real entity/relation callers. " +
-      "A proposalType-keyed scan structurally cannot see a payload predicate — " +
-      "the same payload-predicate blind spot (`document/user_edit` had it until " +
-      "the W4b patch executor gave it a registered approval half). " +
-      "Teaching the parser to treat a payload predicate as coverage would score " +
-      "every future composite-shaped door as wired, so this is acknowledged " +
-      "instead of widening the detector.",
-  },
-  {
     door: "entity/import.graph",
     reason:
       "JUSTIFIED KEEP, not a severance — apply-approval.ts branch B0 applies it. " +
@@ -269,7 +254,6 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
   },
   { door: "focus_session/grant_capability", reason: SEVERED },
   { door: "proactive/recap", reason: SEVERED },
-  { door: "whiteboard/place", reason: SEVERED },
 ];
 
 /**
@@ -277,7 +261,7 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
  * LOWERED. Raising it is how this contract would quietly erode, so any PR that
  * raises it is doing the thing this file exists to prevent.
  */
-const GAP_CEILING = 8;
+const GAP_CEILING = 6;
 
 // ── Load the sources ─────────────────────────────────────────────────────────
 
@@ -358,15 +342,15 @@ describe("governed write doors have an approval half", () => {
     expect(proposalExecRegistry.resolveExact("entity/create")).toBeDefined();
   });
 
-  it("SELF-GUARD: the materializer parser reads NEGATIVE guards (workspace/join)", () => {
-    // `materializeWorkspace` guards with `if (action !== "join") return;`.
+  it("SELF-GUARD: the materializer parser reads NEGATIVE guards (link/create)", () => {
+    // `materializeLink` guards with `if (action !== "create") { warn; return; }`.
     // If this fails, the parser is only seeing `action === ` and is silently
     // scoring severed doors as wired.
-    expect(MATERIALIZED.has("workspace/join")).toBe(true);
+    expect(MATERIALIZED.has("link/create")).toBe(true);
     expect(
-      MATERIALIZED.has("workspace/update"),
-      'The materializer parser thinks `case "workspace"` covers every action. ' +
-        "It does not — `materializeWorkspace` handles ONLY 'join'. Reading case " +
+      MATERIALIZED.has("link/update"),
+      'The materializer parser thinks `case "link"` covers every action. ' +
+        "It does not — `materializeLink` handles ONLY 'create'. Reading case " +
         "labels instead of action guards is the exact mistake this guard exists for."
     ).toBe(false);
   });

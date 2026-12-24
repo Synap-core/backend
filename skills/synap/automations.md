@@ -14,9 +14,11 @@ Every automation has:
 | Type      | Config                       | Example                              |
 | --------- | ---------------------------- | ------------------------------------ |
 | `event`   | `{ eventPattern, filters? }` | Entity created with specific profile |
-| `cron`    | `{ expression }`             | Daily at 9am: `"0 9 * * *"`          |
+| `cron`    | `{ expression, timezone? }`  | Daily at 9am: `"0 9 * * *"`          |
 | `webhook` | `{ webhookSubscriptionId }`  | External service sends data          |
 | `manual`  | `{}`                         | User-triggered from UI               |
+
+A `webhook` trigger also takes `webhookEvents` (the sender's event types) and `webhookActions` (per event); set them, or every delivery of the source starts a run. How facts reach reactions, and why not to poll: `system/synap/event-backbone`.
 
 ### Event Patterns
 
@@ -29,6 +31,8 @@ Common patterns:
 - `entity.delete.completed` — entity deleted
 - `document.create.completed` — document created
 - `document.update.completed` — document updated
+
+Every other type, with what it is about, its payload keys and its filter keys: load `event-catalog` (`event-catalog/<prefix>` for one family, e.g. `event-catalog/focus_session`). Only a type marked "fires reactions" can trigger an automation; one marked "logged only" is history.
 
 Filters narrow the event to specific conditions:
 
@@ -56,11 +60,11 @@ Other subjects move through the same door and emit their own transition event, f
 
 **The pod applies some automations itself.** An outcome met wherever it was filed, a run that stops early going to Needs you, a roll-up a relation declares: each shows in the same list as the person's automations (Built in, Declared on a link), applied by the pod after the move (`work-model`). Do not write an automation that repeats one.
 
-**A worker usually beats a hand-written rule.** "When a post enters Review, run the review" is an activator on the playbook (`on: enters_status`), and "once 5 leads wait in qualified" is `on: count` + `min`; both compile to a governed rule like the one above, fire once per thing per transition, and are throttled by `maxPendingApprovals`. Write the rule by hand only for work no method owns. Workers: `processes`.
+**A worker usually beats a hand-written rule.** "When a post enters Review, run the review" is an activator on the playbook (`on: enters_status`), and "once 5 leads wait in qualified" is `on: count` + `min`; both compile to an automation like the one above, fire once per thing per transition, and are throttled by `maxPendingApprovals`. Write the rule by hand only for work no method owns. Workers: `processes`.
 
 ### Cron Expressions
 
-Standard 5-field cron (minute hour day month weekday):
+Standard 5-field cron (minute hour day month weekday), read in `triggerConfig.timezone` (an IANA zone such as `"Europe/Paris"`). Without a zone it runs in the zone of the person it belongs to (UTC when they have set none), and an edit that leaves the zone out keeps the one it has; an unknown zone is refused.
 
 - `"0 9 * * *"` — daily at 9am
 - `"0 9 * * MON"` — every Monday at 9am
@@ -205,7 +209,7 @@ Only server-encrypted secrets can be resolved by the automation engine. The user
 2. **Name clearly** — Use descriptive labels: "When task created with high priority" not "Trigger 1".
 3. **One purpose** — Each automation should do one thing well. Compose multiple automations rather than building one complex flow.
 4. **Filter early** — Use trigger filters to avoid unnecessary execution. Don't use a condition step when a trigger filter suffices.
-5. **Test first** — Create automations as `draft` status. Let the user review the flow visualization before activating.
+5. **Review first** — An agent's create is a proposal: the person reviews the flow visualization, and approving it turns the automation on. Ask for `draft` only when they want to switch it on later themselves.
 
 ## Example: Auto-archive completed tasks
 

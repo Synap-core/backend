@@ -2,7 +2,7 @@
  * Ensure Default Relation Definitions
  *
  * Seeds the domain-level relation types into a workspace's relation_defs table.
- * Called during workspace-init (same pattern as ensureDefaultViews, ensureDefaultCommands).
+ * Called during workspace-init (same pattern as ensureDefaultCommands).
  * Checks existing defs first to avoid unnecessary upserts and report accurate counts.
  */
 

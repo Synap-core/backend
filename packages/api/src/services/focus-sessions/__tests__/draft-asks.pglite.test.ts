@@ -12,11 +12,16 @@
  *   - ATTESTING ("I did this") accepts it too;
  *   - "Not mine" (unblock) does NOT;
  *   - a second answer is a no-op on acceptance (no second stamp, no event);
- *   - a person's own session is never stamped.
+ *   - a person's own session is never stamped;
+ *   - an agent's session is BORN OPEN now (founder decision 6207d8da, 22 Dec
+ *     2026, `born-open.ts`): its asks list individually from birth, never in
+ *     the draft lens. A draft exists only when the start asked for one
+ *     (`draft: true`) or a run is held; the rows below seed such drafts.
  *
  * Harness copied from `ask-doors.pglite.test.ts` (same stubs, same reasons).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -64,13 +69,21 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  // The session facts are OWED and delivered by the outbox (durable-events
+  // E2, FULL): captured at the real door, in the shape their fan-out has.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      h.effects.push(f);
+      h.events.push({ type: f.type, data: f.data });
+    }),
     emitSideEffects: async (p: Record<string, unknown>) => {
       h.effects.push(p);
     },
@@ -140,6 +153,7 @@ import {
   chatTurns,
   events,
   playbookRuns,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { FOCUS_SESSION_TRIAGE_ACCEPTED_EVENT_TYPE } from "../lifecycle-events.js";
@@ -147,6 +161,7 @@ import { answerSessionSlot, attestSessionSlot } from "../session-answer.js";
 import { unblockExpectedOutput } from "../block-output.js";
 import { listOwedSlots } from "../owed-outputs.js";
 import { listDraftAskSlots } from "../draft-asks.js";
+import { bornOpenReceipt } from "../born-open.js";
 import {
   asksYouSessionIds,
   listNeedsYouOwed,
@@ -155,6 +170,7 @@ import {
   foldOwedByPerson,
   readOwedByPersonSlots,
 } from "../../discover/owed-by-person.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const EXT_AGENT = "44444444-4444-4444-8444-444444444444";
@@ -191,6 +207,8 @@ async function seedSession(opts: {
   /** Owed labels that carry a stored `confirm` ask (the rest carry none). */
   asks?: string[];
   agentIds?: string[];
+  /** The row's metadata (default `{}`: a draft, as `draft: true` writes it). */
+  metadata?: Record<string, unknown>;
 }): Promise<{ sessionId: string }> {
   const channelId = randomUUID();
   await q(
@@ -221,7 +239,7 @@ async function seedSession(opts: {
   ];
   await q(
     `insert into focus_sessions (id, user_id, goal, title, status, origin, expected_outputs, agent_ids, metadata, criteria, channel_id, created_at, updated_at, started_at)
-     values ($1, $2, 'Ship billing', 'Ship billing', 'active', $3, $4::jsonb, $5, '{}'::jsonb, '[]'::jsonb, $6, now(), now(), now())`,
+     values ($1, $2, 'Ship billing', 'Ship billing', 'active', $3, $4::jsonb, $5, $7::jsonb, '[]'::jsonb, $6, now(), now(), now())`,
     [
       sessionId,
       OWNER,
@@ -229,6 +247,7 @@ async function seedSession(opts: {
       JSON.stringify(slots),
       opts.agentIds ?? [EXT_AGENT],
       channelId,
+      JSON.stringify(opts.metadata ?? {}),
     ]
   );
   return { sessionId };
@@ -259,6 +278,7 @@ const owedIn = async (sessionId: string, lens: "exclude" | "only") =>
 describe("draft asks: the read and acceptance on engagement", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       notifications,
@@ -281,6 +301,11 @@ describe("draft asks: the read and acceptance on engagement", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),
@@ -297,6 +322,17 @@ describe("draft asks: the read and acceptance on engagement", () => {
     h.events.length = 0;
     h.effects.length = 0;
     h.triggers.length = 0;
+  });
+
+  it("an agent's session BORN OPEN: its asks list individually from birth, never in the draft lens", async () => {
+    const { sessionId } = await seedSession({
+      origin: "agent",
+      owed: [ASK_A, ASK_B],
+      metadata: bornOpenReceipt({ acceptedBy: OWNER, agentStarted: true }),
+    });
+    expect(await owedIn(sessionId, "exclude")).toEqual([ASK_A, ASK_B].sort());
+    expect(await owedIn(sessionId, "only")).toEqual([]);
+    expect(await triageOf(sessionId)).toMatchObject({ via: "agent_start" });
   });
 
   it("the read: a draft's asks are ONLY in the draft lens, with the starter named", async () => {

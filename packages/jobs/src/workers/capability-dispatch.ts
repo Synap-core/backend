@@ -13,6 +13,7 @@ import {
 } from "../utils/automation-governance.js";
 import type { PlaybookRunWorkerSpec } from "@synap/database";
 import type { WorkerSkipReason } from "@synap-core/types/workers";
+import type { AutomationChainHop } from "@synap-core/types/lifecycle";
 
 /**
  * Discriminated result mirror of `@synap/api`'s `ExecuteCapabilityResult`. jobs
@@ -50,12 +51,16 @@ export type CapabilityExecutorInput = {
   } | null;
   suppressProposal?: boolean;
   /**
-   * The automation run this step belongs to: its session and the agent the
-   * run records for its writes (`openRunSession`'s `startedByAgentId`, null for
-   * a person's automation). Handed to builtin verbs only (`document.update`
-   * writes as that agent in that session, decision D4); never the gate.
+   * The automation run this step belongs to: its session and the agent that
+   * authored the automation (null for a person's own). Builtin verbs write as
+   * that agent in that session (decision D4); skill resolution also sees the
+   * agent's own user-scope skills. Never the gate.
    */
-  automationRun?: { sessionId: string; agentUserId: string | null } | null;
+  automationRun?: {
+    sessionId: string;
+    agentUserId: string | null;
+    authorAgentUserId?: string | null;
+  } | null;
 };
 
 type CapabilityExecutor = (
@@ -113,12 +118,7 @@ export async function resolveNeedVerbViaPod(
  * imported — circular dep); the boot wiring `(input) => runPlaybook(input)`
  * type-checks against both.
  */
-export interface PlaybookRunnerChainContext {
-  automationRunId: string;
-  automationId: string;
-  chainDepth: number;
-  rootRunId: string;
-  chainAutomationIds: string[];
+export type PlaybookRunnerChainContext = AutomationChainHop & {
   /**
    * The `events` row that fired this run (`automation_runs.trigger_event_id`,
    * 0256). Absent for cron / manual / webhook runs. Provenance only — no guard
@@ -131,7 +131,7 @@ export interface PlaybookRunnerChainContext {
    * failure can flip THAT step (`automation-parent-settle.ts`).
    */
   stepRunId?: string;
-}
+};
 
 export interface PlaybookRunnerInput {
   playbookId?: string;

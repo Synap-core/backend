@@ -20,9 +20,13 @@
  *   · failed  — why, in the reader's words, with "Try again" when asking
  *               again can help, and the file when the browser could not play
  *               it. A failure never looks like "no image".
+ *
+ * `InlinePicture` is the same door for a small picture a value carries
+ * inline (an app's icon): only an allowlisted raster `data:` URL is drawn
+ * (`inlinePictureSrc`), anything else draws the caller's `fallback`.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Modal,
@@ -36,20 +40,27 @@ import { EXTERNAL_REL } from "../object/content/markdown-model";
 import {
   fileTypeLabel,
   imageDraw,
+  inlinePictureSrc,
   withLoadFailure,
   type ImageDraw,
 } from "./stored-media-model";
+import { mediaT } from "./copy";
 import { useStoredMedia } from "./use-stored-media";
 
-/** `thumb` in a card or list; `full` on the object's own page. */
-export type MediaSize = "thumb" | "full";
+/**
+ * `row` beside a list row's lines (a needs-you row's picture); `thumb` in a
+ * card or list; `full` on the object's own page.
+ */
+export type MediaSize = "row" | "thumb" | "full";
 
 const BOX: Record<MediaSize, string> = {
+  row: "h-12 w-12",
   thumb: "h-40 w-full max-w-[16rem]",
   full: "h-64 w-full max-w-xl",
 };
 
 const IMG: Record<MediaSize, string> = {
+  row: "max-h-12 max-w-12",
   thumb: "max-h-40 max-w-[16rem]",
   full: "max-h-[70vh] max-w-full",
 };
@@ -88,6 +99,7 @@ export function MediaFrame({
   /** The signed `src` whose image, video or audio element errored. */
   onMediaError?: (src: string) => void;
 }) {
+  const t = mediaT();
   // What it is called to someone who cannot see it, when the record named it
   // nothing: the kind it is, never "Image" over a recording.
   const name =
@@ -105,7 +117,7 @@ export function MediaFrame({
         <div
           role="status"
           aria-busy="true"
-          aria-label={`Loading ${name}…`}
+          aria-label={t("loading", { name })}
           className={`${BOX[size]} rounded-lg bg-foreground/[0.07] shimmer-pulse`}
         />
       );
@@ -129,7 +141,7 @@ export function MediaFrame({
           <div className="flex flex-wrap items-center justify-center gap-3">
             {draw.retryable && onRetry && (
               <Button size="sm" variant="flat" onPress={onRetry}>
-                Try again
+                {t("retry")}
               </Button>
             )}
             {draw.downloadHref && (
@@ -138,7 +150,7 @@ export function MediaFrame({
                 className={`inline-flex items-center gap-1.5 text-[12.5px] text-foreground/75 ${DOOR}`}
               >
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
-                Download
+                {t("download")}
               </a>
             )}
           </div>
@@ -153,7 +165,7 @@ export function MediaFrame({
           className={`${CHIP} ${DOOR}`}
         >
           <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{`Image: ${name}`}</span>
+          <span className="truncate">{t("image", { name })}</span>
         </a>
       );
     case "file": {
@@ -192,7 +204,7 @@ export function MediaFrame({
             className={`inline-flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/75 ${DOOR}`}
           >
             <Download aria-hidden="true" className="h-3.5 w-3.5" />
-            Download
+            {t("download")}
           </a>
         </div>
       );
@@ -217,7 +229,7 @@ export function MediaFrame({
             className={`inline-flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/75 ${DOOR}`}
           >
             <Download aria-hidden="true" className="h-3.5 w-3.5" />
-            Download
+            {t("download")}
           </a>
         </div>
       );
@@ -228,7 +240,7 @@ export function MediaFrame({
         <button
           type="button"
           onClick={onOpen}
-          aria-label={`Open ${name} full size`}
+          aria-label={t("open", { name })}
           className="block w-fit max-w-full cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {/* A plain <img>, not next/image: the URL is signed and expires,
@@ -276,6 +288,7 @@ export function MediaView({
   // Only the full-size viewer needs a name here; the frame defaults its own by
   // what it draws (an image, a video or a recording).
   const name = alt.trim() || "Image";
+  const t = mediaT();
   return (
     <>
       <MediaFrame
@@ -304,7 +317,7 @@ export function MediaView({
                 className={`inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-normal text-foreground/75 ${DOOR}`}
               >
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
-                Download
+                {t("download")}
               </a>
             </ModalHeader>
             <ModalBody className="items-center pb-6">
@@ -319,5 +332,39 @@ export function MediaView({
         </Modal>
       )}
     </>
+  );
+}
+
+/**
+ * A small picture carried inside a value (an app's icon), drawn only when it
+ * is an allowlisted raster `data:` URL (`inlinePictureSrc`); else the
+ * caller's `fallback`. Decorative: the name it stands beside says what it is.
+ */
+export function InlinePicture({
+  value,
+  edge,
+  className,
+  fallback = null,
+}: {
+  value: string | null | undefined;
+  /** Its width and height in pixels. */
+  edge: number;
+  className?: string;
+  fallback?: ReactNode;
+}) {
+  const src = inlinePictureSrc(value);
+  // A picture the browser cannot decode falls back too, never a broken icon.
+  const [broken, setBroken] = useState<string | null>(null);
+  if (!src || broken === src) return <>{fallback}</>;
+  return (
+    <img
+      src={src}
+      alt=""
+      width={edge}
+      height={edge}
+      decoding="async"
+      onError={() => setBroken(src)}
+      className={className}
+    />
   );
 }

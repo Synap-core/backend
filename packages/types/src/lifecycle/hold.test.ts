@@ -5,16 +5,22 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  HOLD_DEV_MOVES_HELP,
   HOLD_REQUIRED_MESSAGE,
   HOLD_UNSPECIFIED_BY_AGENT_MESSAGE,
   HOLD_WAIT_MOVES_HELP,
+  HOLD_WAKE_NOT_A_SESSION_MESSAGE,
   decideMoveHold,
   holdProblem,
+  holdResumesAt,
   holdWaitSlotMatches,
   holdWokenBy,
   parseHoldDevRef,
+  HOLD_AI_MOVES,
   parseHoldWaitRef,
+  repairHoldUntil,
   resolveOccurredAt,
+  untilProblem,
   type RecordedHold,
 } from "./hold.js";
 
@@ -80,19 +86,53 @@ describe("decideMoveHold", () => {
   });
 
   it("takes an agent's hold; a dated resume needs no review date", () => {
-    const until = { date: "2026-11-10T00:00:00.000Z" };
     const d = decideMoveHold({
       ...pause,
       actorKind: "agent",
-      given: { on: "external", ref: "company:acme", until },
+      given: {
+        on: "external",
+        ref: "company:acme",
+        until: { date: "2026-11-10T00:00:00.000Z" },
+      },
     });
     expect(d.ok && d.hold).toMatchObject({
       on: "external",
       ref: "company:acme",
-      until,
+      // A whole day is stored as the day (round 2), never midnight UTC.
+      until: { date: "2026-11-10" },
       reviewBy: null,
       resumeTo: "active",
     });
+  });
+
+  it("round 2: a whole day is recorded as the day, a time as its instant; each says when it resumes in the owner's zone", () => {
+    const record = (date: string) => {
+      const d = decideMoveHold({
+        ...pause,
+        actorKind: "agent",
+        given: { on: "date", until: { date } },
+      });
+      return d.ok ? d.hold : null;
+    };
+    const day = record("2026-12-18")!;
+    expect(day.until).toEqual({ date: "2026-12-18" });
+    // The start of the 18th in Paris (CET, +01:00) is 23:00 UTC the 17th.
+    expect(holdResumesAt(day, "Europe/Paris")).toBe("2026-12-17T23:00:00.000Z");
+    expect(holdResumesAt(day)).toBe("2026-12-18T00:00:00.000Z");
+    const time = record("2026-12-18T09:30:00+01:00")!;
+    expect(time.until).toEqual({ date: "2026-12-18T08:30:00.000Z" });
+    expect(holdResumesAt(time, "Europe/Paris")).toBe(
+      "2026-12-18T08:30:00.000Z"
+    );
+    // An old row (a day stored at midnight UTC) still reads as that day.
+    expect(
+      holdResumesAt(
+        { until: { date: "2026-12-18T00:00:00.000Z" } },
+        "Europe/Paris"
+      )
+    ).toBe("2026-12-17T23:00:00.000Z");
+    expect(holdResumesAt({ until: { moves: "pr:a/b#1" } }, "UTC")).toBeNull();
+    expect(holdResumesAt({ until: null })).toBeNull();
   });
 
   it("refuses a hold whose date has passed, and a moves ref naming no subject", () => {
@@ -185,7 +225,8 @@ describe("decideMoveHold — review fixes", () => {
     });
     expect(d.ok && d.hold).toMatchObject({
       on: "external",
-      until: passed.until,
+      // A whole day (even spelled at midnight UTC) is stored as the day.
+      until: { date: "2026-10-20" },
     });
     // A malformed one is still refused.
     expect(
@@ -263,6 +304,65 @@ describe("decideMoveHold — review fixes", () => {
   });
 });
 
+describe("a hold that asks to wake its holder (`wake`)", () => {
+  const given = {
+    on: "thing" as const,
+    reason: "waits for the contract",
+    until: { moves: "entity:e1" },
+    wake: true,
+  };
+
+  it("is recorded on a session's pause, by an agent or a person", () => {
+    for (const actorKind of ["agent", "human"] as const) {
+      const d = decideMoveHold({ ...pause, actorKind, given, wakeable: true });
+      expect(d.ok && d.hold).toMatchObject({
+        wake: true,
+        until: { moves: "entity:e1" },
+      });
+    }
+  });
+
+  it("is refused on a pause that is not a session's: nobody holds it to wake", () => {
+    expect(decideMoveHold({ ...pause, actorKind: "agent", given })).toEqual({
+      ok: false,
+      code: "HOLD_INVALID",
+      message: HOLD_WAKE_NOT_A_SESSION_MESSAGE,
+    });
+  });
+
+  it("is absent from the record unless asked: a hold without it keeps its shape", () => {
+    for (const wake of [undefined, false, null]) {
+      const d = decideMoveHold({
+        ...pause,
+        actorKind: "agent",
+        given: { ...given, wake },
+        wakeable: true,
+      });
+      expect(d.ok).toBe(true);
+      expect(d.ok && d.hold).not.toHaveProperty("wake");
+    }
+  });
+
+  it("carries across a move between two pauses, as the rest of the hold does", () => {
+    const first = decideMoveHold({
+      ...pause,
+      actorKind: "agent",
+      given,
+      wakeable: true,
+    });
+    const current = first.ok ? first.hold : null;
+    const stale = decideMoveHold({
+      ...pause,
+      from: "paused",
+      fromCategory: "paused",
+      actorKind: "system",
+      current,
+      wakeable: true,
+    });
+    expect(stale.ok && stale.hold).toMatchObject({ wake: true });
+  });
+});
+
 describe("resolveOccurredAt", () => {
   it("defaults to now, not backdated", () => {
     expect(resolveOccurredAt(undefined, NOW)).toEqual({
@@ -319,7 +419,15 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
       given: { on: "external", until },
     });
 
-  it("parses the three forms, and nothing else", () => {
+  it("names ai:available where a pause is refused, never in the tool descriptions' dev help", () => {
+    expect(HOLD_DEV_MOVES_HELP).not.toContain("ai:");
+    expect(HOLD_REQUIRED_MESSAGE).toContain('"ai:available"');
+    expect(
+      holdProblem({ on: "external", until: { moves: "ai:later" } }, NOW)
+    ).toContain("'ai:available' when this pod's AI is back");
+  });
+
+  it("parses the four forms, and nothing else", () => {
     expect(parseHoldDevRef("pr:Synap-core/backend#47")).toEqual({
       kind: "pr",
       repo: "Synap-core/backend",
@@ -333,7 +441,11 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
       kind: "job",
       name: "dev-feed-h",
     });
+    expect(parseHoldDevRef("ai:available")).toEqual({ kind: "ai" });
     for (const bad of [
+      "ai:",
+      "ai:credits_empty",
+      "ai:Available",
       "pr:backend#47",
       "pr:Synap-core/backend",
       "pr:Synap-core/backend#0",
@@ -353,6 +465,8 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
     });
     const m = pauseOn({ moves: "main:Synap-core/Backend" });
     expect(m.ok && m.hold?.until).toEqual({ moves: "main:synap-core/backend" });
+    const a = pauseOn({ moves: HOLD_AI_MOVES });
+    expect(a.ok && a.hold?.until).toEqual({ moves: "ai:available" });
     // An open-ended wait still gets its review date.
     expect(d.ok && d.hold?.reviewBy).toBe(
       new Date(NOW.getTime() + 14 * DAY).toISOString()
@@ -368,9 +482,23 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
     expect(pauseOn({ moves: "job:dev-feed-h", to: "failed" })).toMatchObject({
       ok: true,
     });
+    for (const to of ["checks_failed", "checks_green", "settles"]) {
+      expect(pauseOn({ moves: "pr:Synap-core/backend#47", to })).toMatchObject({
+        ok: true,
+      });
+      // A job's verdict is `passed` / `failed`: the PR's checks words are not its.
+      expect(pauseOn({ moves: "job:dev-feed-h", to })).toMatchObject({
+        ok: false,
+        code: "HOLD_INVALID",
+      });
+    }
     expect(
       pauseOn({ moves: "pr:Synap-core/backend#47", to: "done" })
     ).toMatchObject({
+      ok: false,
+      code: "HOLD_INVALID",
+    });
+    expect(pauseOn({ moves: HOLD_AI_MOVES, to: "ok" })).toMatchObject({
       ok: false,
       code: "HOLD_INVALID",
     });
@@ -479,5 +607,62 @@ describe("a hold that waits on the person (answer: / proposal:)", () => {
     expect(holdWaitSlotMatches(slot, "founder picks a HOST")).toBe(true);
     expect(holdWaitSlotMatches(slot, "Founder picks")).toBe(false);
     expect(holdWaitSlotMatches(null, "host-choice")).toBe(false);
+  });
+});
+
+describe("repairHoldUntil: a stored until the rule refuses, re-spelled (W-off-c)", () => {
+  const S = "8c1f2c1e-5a8e-4f39-9d55-0d1f6b1c2a33";
+  const valid = (u: Parameters<typeof untilProblem>[0]) =>
+    untilProblem(u, { dateRef: true }) === null;
+
+  it("leaves a valid until as it is (the same object)", () => {
+    const u = { moves: `focus_session:${S}`, to: "done" };
+    expect(repairHoldUntil(u, { dateRef: true })).toBe(u);
+  });
+
+  it("drops a to where none applies: a wait on the person or a proposal, a fact that takes none, a date: ref", () => {
+    for (const [given, want] of [
+      [
+        { moves: `answer:${S}/host`, to: "answered" },
+        { moves: `answer:${S}/host` },
+      ],
+      [{ moves: `proposal:${S}`, to: "approved" }, { moves: `proposal:${S}` }],
+      [{ moves: "ai:available", to: "yes" }, { moves: "ai:available" }],
+      [{ moves: "main:acme/app", to: "green" }, { moves: "main:acme/app" }],
+      [
+        { moves: "date:2026-12-15T10:00:00Z", to: "x" },
+        { moves: "date:2026-12-15T10:00:00Z" },
+      ],
+    ] as const) {
+      expect(valid(given)).toBe(false);
+      const r = repairHoldUntil(given, { dateRef: true });
+      expect(r).toEqual(want);
+      expect(valid(r)).toBe(true);
+    }
+  });
+
+  it("trims, and lowercases a fact's to the fact accepts", () => {
+    expect(
+      repairHoldUntil(
+        { moves: "  pr:acme/app#12 ", to: " Merged " },
+        { dateRef: true }
+      )
+    ).toEqual({ moves: "pr:acme/app#12", to: "merged" });
+    expect(
+      repairHoldUntil({ moves: "job:nightly", to: "" }, { dateRef: true })
+    ).toEqual({ moves: "job:nightly" });
+  });
+
+  it("has no repair for what names nothing, or a to the fact does not accept", () => {
+    expect(
+      repairHoldUntil({ moves: "nonsense" }, { dateRef: true })
+    ).toBeNull();
+    expect(
+      repairHoldUntil(
+        { moves: "pr:acme/app#12", to: "deployed" },
+        { dateRef: true }
+      )
+    ).toBeNull();
+    expect(repairHoldUntil(null)).toBeNull();
   });
 });

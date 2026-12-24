@@ -30,11 +30,22 @@ on:
   #               cancels an older nightly still waiting for approval (runs
   #               from before this change) so only the newest commit is ever
   #               offered.
-  # The old `workflow_run: CI completed` trigger built a fast release (and asked
-  # for a production approval) after every merge.
+  #   - EVERY GREEN MAIN COMMIT (decision ce5fb987, 2026-11-27) → FAST release
+  #               main-<sha7> of the commit whose post-merge CI run just
+  #               finished (`workflow_run`), when that run is all green. A pod
+  #               deploys a commit by PULLING its release instead of building
+  #               it on the host (a host build starves the pod it serves).
+  #               Like the nightly: `nightly-fast` environment (no reviewer,
+  #               main only), no Control Plane notification (client pods stay
+  #               on stable), and channel-fast only moves forward. It asks for
+  #               no production approval and notifies no one.
   push:
     tags:
       - "v*"
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
   schedule:
     # 18:30 UTC (decision c4978f50, Q4): GitHub starts this schedule hours
@@ -56,6 +67,14 @@ on:
 permissions:
   contents: read
 
+# The automatic fast releases (per commit and nightly) run one at a time, so
+# two never move channel-fast at once; a newer one waiting replaces an older
+# one waiting (GitHub keeps one pending run per group), and the running one is
+# never cancelled mid-publish. A tag or a "Run workflow" is its own group.
+concurrency:
+  group: ${{ (github.event_name == 'workflow_run' || github.event_name == 'schedule') && 'docker-publish-fast-auto' || format('docker-publish-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
 
@@ -73,6 +92,14 @@ jobs:
   # out that commit (outputs sha / build).
   ci-gate:
     runs-on: ubuntu-latest
+    # workflow_run: only the post-merge (push) run of main in this repository.
+    # A merge-queue or pull-request run of CI never releases; every later job
+    # needs this one, so they are skipped with it.
+    if: >
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository)
     permissions:
       checks: read
       contents: read
@@ -84,7 +111,7 @@ jobs:
     steps:
       # The gate script only (no credential kept): it reads GitHub, never the tree.
       - name: Checkout the release gate script
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_run'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -97,7 +124,7 @@ jobs:
       # 40704054177). No push run, or a required check that ended in anything
       # but success, still fails at once.
       - name: Post-merge run all green on this commit
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_run'
         timeout-minutes: 95
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,19 +132,28 @@ jobs:
           SHA: ${{ github.sha }}
         run: node scripts/ci/release-gate-wait.mjs "$REPO" "$SHA"
 
-      - name: Checkout main (nightly)
-        if: github.event_name == 'schedule'
+      - name: Checkout main (nightly, per commit)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_run'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 50
 
-      - name: Pick the newest main commit whose post-merge run was all green (nightly)
+      # Nightly: the newest main commit whose post-merge run was all green.
+      # Per commit: the commit whose post-merge run just finished, if it was.
+      - name: Pick the commit to release (nightly, per commit)
         id: pick
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: bash deploy/release/nightly-fast-pick.sh "$REPO" 30 >> "$GITHUB_OUTPUT"
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_run ]; then
+            bash deploy/release/nightly-fast-pick.sh --commit "$RUN_HEAD_SHA" "$REPO" >> "$GITHUB_OUTPUT"
+          else
+            bash deploy/release/nightly-fast-pick.sh "$REPO" 30 >> "$GITHUB_OUTPUT"
+          fi
 
       # Approving an older nightly after a newer release would move channel-fast
       # BACKWARDS, and two open prompts for one day's work is noise. A run that
@@ -136,8 +172,8 @@ jobs:
             gh api -X POST "repos/$REPO/actions/runs/$id/cancel"
           done
 
-  # RELEASE CHECKS: the deploy tests and the backend image smoke on the exact
-  # commit a release builds, BEFORE any build job asks for the `production`
+  # RELEASE CHECKS: the security audit, the deploy tests and the backend image
+  # smoke on the exact commit a release builds, BEFORE any build job asks for the `production`
   # approval (a red check: no approval request, no image). Why a release runs
   # them itself: scripts/ci-changes.mjs IMAGE_INPUTS. This job has no
   # environment and publishes nothing; the build jobs keep `production`.
@@ -149,24 +185,45 @@ jobs:
     if: >
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'push' ||
-      (github.event_name == 'schedule' && needs.ci-gate.outputs.build == 'true') ||
-      (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository)
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.build == 'true')
     permissions:
       contents: read
+      # Reads the commit's security/release-review status.
+      statuses: read
     steps:
       - name: Checkout the release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The nightly builds the commit ci-gate picked, not main's head.
-          ref: ${{ github.event_name == 'schedule' && needs.ci-gate.outputs.sha || github.sha }}
+          ref: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.sha || github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
+
+      # `pnpm audit` needs pnpm, not an install.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # NO RELEASE WITH AN OPEN HIGH ADVISORY (founder, 2026-12-02). A pull
+      # request is red only for an advisory it ADDS (ci.yml "Security Audit"),
+      # so one published against main's lockfile blocks no PR: it is refused
+      # HERE, on every door (nightly, per green commit, tag, Run workflow),
+      # until main's fix lands. Its one owner is the `security` issue
+      # security-audit.yml opens. An exception needs a written reason in
+      # pnpm-workspace.yaml auditConfig.ignoreGhsas.
+      - name: No open high advisory (security audit)
+        run: node scripts/ci/security-audit.mjs full
+
+      # NO STABLE RELEASE WITHOUT A SECURITY REVIEW of its exact commit
+      # (founder, 2026-12-22). `pnpm release stable` only tags a reviewed
+      # commit; this refuses a tag made by hand. `push` here is only a v* tag:
+      # fast releases do not wait for a review.
+      - name: Security review passed on this commit (stable only)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/security-review.mjs check "$GITHUB_SHA"
 
       - name: Deploy safety tests
         run: bash scripts/ci/deploy-tests.sh
@@ -182,7 +239,7 @@ jobs:
           push: false
           load: true
           tags: synap-backend:release-check
-          build-args: GIT_SHA=${{ github.event_name == 'schedule' && needs.ci-gate.outputs.sha || github.sha }}
+          build-args: GIT_SHA=${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.sha || github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
@@ -193,22 +250,19 @@ jobs:
   build-and-push-backend-api:
     needs: [ci-gate, release-checks]
     runs-on: ubuntu-latest
-    # Only run if CI passed (workflow_run), or if triggered by tag push / manual dispatch
+    # A tag, a "Run workflow", or a commit ci-gate picked (nightly, per commit)
     if: >
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'push' ||
-      (github.event_name == 'schedule' && needs.ci-gate.outputs.build == 'true') ||
-      (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository)
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.build == 'true')
     # D16: a production build (main via CI, or a v* tag) waits for the
     # `production` environment's required reviewer; develop builds do not use
     # an environment at all (empty name = none). publish-release and
     # notify-control-plane `needs` these jobs, so one approval gates the release.
-    # The nightly (schedule) uses `nightly-fast` instead: no reviewer, main
-    # only (decision c4978f50, see the header).
-    environment: ${{ github.event_name == 'schedule' && 'nightly-fast' || (((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') || (github.event_name != 'workflow_run' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))) && 'production' || '') }}
+    # The nightly (schedule) and the per-commit release (workflow_run) use
+    # `nightly-fast` instead: no reviewer, main only (decisions c4978f50 and
+    # ce5fb987, see the header).
+    environment: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && 'nightly-fast' || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'production' || '') }}
     permissions:
       contents: read
       packages: write
@@ -221,7 +275,9 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg15
+        image: ghcr.io/synap-core/timescaledb-ha:pg15@sha256:0c9bb9f0e4547b6b400567f1307cccf5adcb2ff76fa0b64ca8f100fa1d7b6da7
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
         env:
           POSTGRES_USER: synap
           POSTGRES_PASSWORD: testpass
@@ -241,16 +297,11 @@ jobs:
         # (a branch name is attacker-controlled text).
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_REF: ${{ github.ref }}
           GH_SHA: ${{ github.sha }}
           NIGHTLY_SHA: ${{ needs.ci-gate.outputs.sha }}
         run: |
-          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            REF="refs/heads/${RUN_HEAD_BRANCH}"
-            SHA="${RUN_HEAD_SHA}"
-          elif [[ "$EVENT_NAME" == "schedule" ]]; then
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_run" ]]; then
             REF="refs/heads/main"
             SHA="${NIGHTLY_SHA}"
           else
@@ -392,18 +443,15 @@ jobs:
     if: >
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'push' ||
-      (github.event_name == 'schedule' && needs.ci-gate.outputs.build == 'true') ||
-      (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository)
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.build == 'true')
     # D16: a production build (main via CI, or a v* tag) waits for the
     # `production` environment's required reviewer; develop builds do not use
     # an environment at all (empty name = none). publish-release and
     # notify-control-plane `needs` these jobs, so one approval gates the release.
-    # The nightly (schedule) uses `nightly-fast` instead: no reviewer, main
-    # only (decision c4978f50, see the header).
-    environment: ${{ github.event_name == 'schedule' && 'nightly-fast' || (((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') || (github.event_name != 'workflow_run' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))) && 'production' || '') }}
+    # The nightly (schedule) and the per-commit release (workflow_run) use
+    # `nightly-fast` instead: no reviewer, main only (decisions c4978f50 and
+    # ce5fb987, see the header).
+    environment: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && 'nightly-fast' || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'production' || '') }}
     permissions:
       contents: read
       packages: write
@@ -417,16 +465,11 @@ jobs:
         # (a branch name is attacker-controlled text).
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_REF: ${{ github.ref }}
           GH_SHA: ${{ github.sha }}
           NIGHTLY_SHA: ${{ needs.ci-gate.outputs.sha }}
         run: |
-          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            REF="refs/heads/${RUN_HEAD_BRANCH}"
-            SHA="${RUN_HEAD_SHA}"
-          elif [[ "$EVENT_NAME" == "schedule" ]]; then
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_run" ]]; then
             REF="refs/heads/main"
             SHA="${NIGHTLY_SHA}"
           else
@@ -499,18 +542,15 @@ jobs:
     if: >
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'push' ||
-      (github.event_name == 'schedule' && needs.ci-gate.outputs.build == 'true') ||
-      (github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository)
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.build == 'true')
     # D16: a production build (main via CI, or a v* tag) waits for the
     # `production` environment's required reviewer; develop builds do not use
     # an environment at all (empty name = none). publish-release and
     # notify-control-plane `needs` these jobs, so one approval gates the release.
-    # The nightly (schedule) uses `nightly-fast` instead: no reviewer, main
-    # only (decision c4978f50, see the header).
-    environment: ${{ github.event_name == 'schedule' && 'nightly-fast' || (((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') || (github.event_name != 'workflow_run' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))) && 'production' || '') }}
+    # The nightly (schedule) and the per-commit release (workflow_run) use
+    # `nightly-fast` instead: no reviewer, main only (decisions c4978f50 and
+    # ce5fb987, see the header).
+    environment: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && 'nightly-fast' || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'production' || '') }}
     permissions:
       contents: read
       packages: write
@@ -524,16 +564,11 @@ jobs:
         # (a branch name is attacker-controlled text).
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_REF: ${{ github.ref }}
           GH_SHA: ${{ github.sha }}
           NIGHTLY_SHA: ${{ needs.ci-gate.outputs.sha }}
         run: |
-          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            REF="refs/heads/${RUN_HEAD_BRANCH}"
-            SHA="${RUN_HEAD_SHA}"
-          elif [[ "$EVENT_NAME" == "schedule" ]]; then
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_run" ]]; then
             REF="refs/heads/main"
             SHA="${NIGHTLY_SHA}"
           else
@@ -584,6 +619,44 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
+      # The render smoke (scripts/ci/pod-admin-smoke.mjs, also in ci.yml's
+      # Release gate) on the exact image about to be pushed: a stub pod on the
+      # host, the image on `--network host`, signed-in pages must render on
+      # the server. On 10 Dec 2026 an image whose every signed-in page was a
+      # 500 reached production with no check (pod document 075e5210, H1).
+      # The push below builds the same inputs in the same builder, so every
+      # layer is this build's (cache hit); the last step records whether the
+      # image ids match.
+      - name: Build pod-admin image (local, for the render smoke)
+        id: local
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./apps/pod-admin/Dockerfile
+          push: false
+          load: true
+          tags: pod-admin:smoke-test
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Pod admin renders signed-in pages (render smoke on the image)
+        timeout-minutes: 5
+        run: node scripts/ci/pod-admin-smoke.mjs --image pod-admin:smoke-test
+
+      # The same smoke the way `synap update` runs it on a pod before it
+      # installs this console (H2): from INSIDE the image, whose copy of the
+      # script it ships (apps/pod-admin/Dockerfile), in a throwaway container.
+      # Exit 3 = a page failed, 2 = could not run; both fail this step.
+      - name: Pod admin renders signed-in pages (the smoke synap update runs, inside the image)
+        timeout-minutes: 5
+        run: docker run --rm pod-admin:smoke-test node scripts/ci/pod-admin-smoke.mjs --server apps/pod-admin/server.js
+
       - name: Build and push pod-admin image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -596,6 +669,19 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+
+      # Evidence, not a gate (the push is done): whether the pushed image is
+      # the one the render smoke ran, by image id (the config digest).
+      - name: The pushed image is the one the render smoke ran
+        env:
+          SMOKED: ${{ steps.local.outputs.imageid }}
+          PUSHED: ${{ steps.push.outputs.imageid }}
+        run: |
+          if [ -n "$SMOKED" ] && [ "$SMOKED" = "$PUSHED" ]; then
+            echo "::notice::pod-admin: the pushed image is the smoke-tested image ($PUSHED)"
+          else
+            echo "::warning::pod-admin: pushed image id ($PUSHED) differs from the smoke-tested one ($SMOKED); the layers come from the same builder cache, but check the build log"
+          fi
 
   # ── Release manifest (update-door plan P1) ─────────────────────────────────
   # One immutable release per green main commit (channel fast, id main-<sha7>)
@@ -660,6 +746,7 @@ jobs:
             --image "SYNAP_IMAGE_BACKEND=ghcr.io/${OWNER}/backend@${{ needs.build-and-push-backend-api.outputs.digest }}" \
             --image "SYNAP_IMAGE_POD_ADMIN=ghcr.io/${OWNER}/pod-admin@${{ needs.build-and-push-pod-admin.outputs.digest }}" \
             --image "SYNAP_IMAGE_POD_AGENT=ghcr.io/${OWNER}/pod-agent@${{ needs.build-and-push-pod-agent.outputs.digest }}" \
+            --with-sizes \
             --bundle "synap-deploy-${{ steps.id.outputs.id }}.tar.gz" > release.json
           cat release.json
 
@@ -680,7 +767,7 @@ jobs:
       # @refs/tags/vX.Y.Z for a stable one) and Rekor logs it. `synap update`
       # verifies with the same identity + issuer (_ue_verify_manifest_sig).
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: "v2.5.3"
 
@@ -727,11 +814,11 @@ jobs:
     needs:
       - build-and-push-backend-api
       - publish-release
-    # Never for the nightly: the CP marks the notified tag isLatest, and
-    # claim-warm-pod plus legacy auto_latest pods would then take a fast build
-    # (decision c4978f50: client pods unchanged). The dogfood pod reads
-    # channel-fast on its own timer.
-    if: github.event_name != 'schedule'
+    # Never for the nightly or a per-commit release: the CP marks the notified
+    # tag isLatest, and claim-warm-pod plus legacy auto_latest pods would then
+    # take a fast build (decisions c4978f50, ce5fb987: client pods unchanged).
+    # The dogfood pod reads channel-fast on its own timer.
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_run'
 
     steps:
       - name: Compute image tag

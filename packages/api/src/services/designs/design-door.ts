@@ -45,6 +45,7 @@ import {
   WIDTH_CLASS_BREAKPOINTS,
   applyOps,
   catalogSchema,
+  catalogView,
   composeAppCatalog,
   designEditability,
   designOpSchema,
@@ -55,6 +56,7 @@ import {
   readDesignLifecycle,
   widthClassOf,
   type Board,
+  type CatalogDetail,
   type DesignCatalogSnapshot,
   type DesignChange,
   type DesignKitCatalog,
@@ -67,6 +69,7 @@ import {
 } from "@synap-core/types/design-board";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import type { Context } from "../../context.js";
+import { openLink } from "../../utils/deep-links.js";
 import { readAppKit } from "./app-kit.js";
 
 /** The kind of a design (builder.yaml). */
@@ -192,10 +195,15 @@ const appOf = (p: Record<string, unknown>): string | null => {
  * blocks, the grid, the frame presets. With `appId`, the catalog of that
  * app's designs; when the app has its own kit, `kit` says how the Design app
  * loads it (React major, the two files' hashes, how a dropped block starts).
+ * `detail` and `components` choose how much of the two halves it shows
+ * (`catalogView`); `hash` is in every answer, whatever it shows.
  */
 export async function designCatalog(
   userId: string,
-  appId: string | null = null
+  appId: string | null = null,
+  view: { detail: CatalogDetail; components?: readonly string[] } = {
+    detail: "full",
+  }
 ) {
   const read = await readCatalogFor(userId, appId);
   if (read.status !== "installed")
@@ -204,8 +212,7 @@ export async function designCatalog(
   return {
     kitId: catalog.kitId,
     hash: catalog.hash,
-    components: catalog.components,
-    layout: catalog.layout,
+    ...catalogView(catalog, view),
     grid: { columns: GRID_COLUMNS, breakpoints: WIDTH_CLASS_BREAKPOINTS },
     frames: FRAME_PRESETS,
     ...(catalog.generatedAt ? { generatedAt: catalog.generatedAt } : {}),
@@ -408,6 +415,14 @@ export type ApplyDesignReply =
   | {
       status: "applied" | "created" | "revised";
       designId: string;
+      /**
+       * The design's page, the one address to hand a person:
+       * `${PUBLIC_URL}/open/<designId>`, the pod's public link that sends a
+       * signed-in person to pod admin. Never a Design app or devbox host.
+       * Inside run_capability it sits in `result`, which the MCP reply's own
+       * `link` does not reach.
+       */
+      link: string;
       /** `revised`: the design past its review that this revision copies (it was not written). */
       revisedFrom?: string;
       updatedAt: string | null;
@@ -717,6 +732,7 @@ export async function applyDesign(
       : {
           status: "revised",
           designId: ack.id,
+          link: openLink(ack.id),
           revisedFrom: row.id,
           updatedAt: ack.updatedAt,
           ...done,
@@ -745,7 +761,13 @@ export async function applyDesign(
   const updatedAt =
     ack.updatedAt ??
     (await loadDesignRow(ctx.userId, row.id)).updatedAt.toISOString();
-  return { status: "applied", designId: row.id, updatedAt, ...done };
+  return {
+    status: "applied",
+    designId: row.id,
+    link: openLink(row.id),
+    updatedAt,
+    ...done,
+  };
 }
 
 async function createDesign(
@@ -811,6 +833,7 @@ async function createDesign(
     : {
         status: "created",
         designId: ack.id,
+        link: openLink(ack.id),
         updatedAt: ack.updatedAt,
         ...done,
       };

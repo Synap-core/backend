@@ -99,8 +99,20 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
       reject: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // A capture's items may be left out (`ProposedItem`).
+      rejectItem: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      restoreItem: { useMutation: () => ({ mutate() {}, isPending: false }) },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Nothing is applying in the background (`approval-progress`).
+      // What work can start once it applied: none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: null,
@@ -118,6 +130,19 @@ vi.mock("../../../lib/trpc", async () => ({
       },
     },
     entities: { get: { useQuery: () => ({ data: undefined }) } },
+    /* A pending session update reads the session to draw the change on it
+       (`ProposedSession`, covered in `proposed-session.test.tsx`). Here the
+       viewer may not read it, so the page draws what the request sets. */
+    focusSessions: {
+      get: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: { data: { code: "NOT_FOUND" } },
+          refetch() {},
+        }),
+      },
+    },
     // A decided (or expired) proposal's page offers the next door from
     // Review's rows: nothing waits here.
     signals: {
@@ -296,7 +321,7 @@ const named = (html: string) =>
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 const press = (key: string) => {
@@ -422,6 +447,20 @@ describe("Refuse and never allow", () => {
   });
 });
 
+describe("Advanced (ids and the raw request) is a pod admin's", () => {
+  it("a pod admin sees it", () => {
+    state.role = "admin";
+    state.proposal = personCreate(null);
+    expect(text(render())).toMatch(/\bAdvanced\b/);
+  });
+
+  it("a member does not: no ids, no raw JSON", () => {
+    state.role = "member";
+    state.proposal = personCreate(null);
+    expect(text(render())).not.toMatch(/\bAdvanced\b/);
+  });
+});
+
 describe("the approve is bound to the revision this page drew", () => {
   it("sends the length of the revision history it rendered", () => {
     // An agent revised it twice before the page loaded; a third revise after
@@ -472,12 +511,19 @@ describe("a capture graph with a twin", () => {
 });
 
 describe("the record card", () => {
-  it("the record's name is the heading and its kind a mark — not rows", () => {
+  it("one record is named once, by the page header, and drawn without a box", () => {
     state.proposal = personCreate(null);
     const html = render();
+    // The header carries the name and, by its glyph, the kind.
+    expect(html).toContain('data-proposal-mark="person"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Create "Ada Lovelace"');
+    // No card inside the card: no second heading, no second kind mark.
     const card = html.slice(html.indexOf("data-proposed-record"));
-    expect(card).toMatch(/<h2[^>]*>Ada Lovelace<\/h2>/);
-    expect(card).toContain("data-record-kind");
+    expect(card).toContain("data-record-inline");
+    expect(card).not.toMatch(/<h2[^>]*>Ada Lovelace<\/h2>/);
+    expect(card).not.toContain("data-record-kind");
     expect(html).not.toContain('data-record-field="title"');
     expect(html).not.toContain('data-record-field="profileSlug"');
   });
@@ -612,6 +658,85 @@ describe("a skill rewrite (acts on its own)", () => {
     // A plain change keeps the split.
     state.proposal = personCreate(null);
     expect(named(render())).toContain(ALWAYS);
+  });
+});
+
+// Design c38564eb §3: a request a floor routed offers no "Always approve"
+// (the rule would be saved and never fire); it says which floor instead,
+// and "Always reject" stays (a deny is above the floors).
+describe("a request a floor routed", () => {
+  it("offers no Always approve, says why, and keeps Always reject", () => {
+    state.proposal = {
+      ...personCreate(null),
+      proposalType: "update",
+      governanceReason: "AGENT_SET_OFF_AUTOMATION",
+    };
+    const html = render();
+    const seen = named(html);
+    expect(seen).not.toContain(ALWAYS);
+    expect(seen).toContain(NEVER);
+    expect(text(html)).toContain(
+      "No rule can skip this: An AI's change set off one of your automations"
+    );
+  });
+
+  it("a reason a rule reaches keeps Always approve", () => {
+    state.proposal = {
+      ...personCreate(null),
+      governanceReason: "WRITES_REQUIRE_PROPOSAL",
+    };
+    expect(named(render())).toContain(ALWAYS);
+  });
+});
+
+/* Review 8a3cf0d7 must-fix 1: the object page dropped the bar over a change
+   it could not draw, but its door led here, where Approve and Reject were
+   still offered over nothing. The request's own page keeps the same rule. */
+describe("the request's own page over a change nothing draws", () => {
+  /** An automation's field set to a machine key: no view draws it. */
+  function machineKeySet() {
+    const payload = { properties: { ownerId: ids.AGENT } };
+    return {
+      ...personCreate(null),
+      proposalType: "update",
+      targetName: null,
+      data: { data: payload, changeType: "update", targetType: "entity" },
+      request: {
+        targetType: "entity",
+        targetId: ids.NEW,
+        changeType: "update",
+        data: payload,
+      },
+      review: {
+        changes: [
+          {
+            path: "properties.ownerId",
+            label: "Owner",
+            operation: "update",
+            after: ids.AGENT,
+          },
+        ],
+      },
+    };
+  }
+
+  it("no bar, no Approve: the fields it changes by name, and no door back to itself", () => {
+    state.proposal = machineKeySet();
+    const html = render();
+    expect(html).not.toContain("data-review-decision");
+    expect(presses.has("Approve")).toBe(false);
+    expect(html).toContain("data-empty-change");
+    expect(text(html)).toContain("It changes: Owner");
+    // On its own page, the door would lead here.
+    expect(html).not.toContain("data-empty-change-door");
+  });
+
+  it("anti-vacuity: a change the page draws keeps its bar", () => {
+    state.proposal = personCreate(null);
+    const html = render();
+    expect(html).toContain("data-review-decision");
+    expect(html).not.toContain("data-empty-change");
+    expect(presses.has("Approve")).toBe(true);
   });
 });
 
@@ -1040,7 +1165,7 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     );
   });
 
-  it("once decided, the outcome says where it is kept: the Audit log, a door for an admin", () => {
+  it("once decided, the outcome says where it is kept: the Audit log (a door) for an admin, Activity for a member", () => {
     state.proposal = { ...personCreate(null), status: "approved" };
     const recordedIn = (html: string) => {
       const at = html.indexOf("data-recorded-in");
@@ -1052,7 +1177,358 @@ describe("the decision bar on a phone: one row of verbs, nothing else", () => {
     expect(admin).toContain('href="/audit"');
     state.role = "member";
     const member = recordedIn(render());
-    expect(text(member)).toContain("Recorded in the Audit log");
+    // A member reads "Activity", never "Audit log", and gets no door to it.
+    expect(text(member)).toContain("Recorded in Activity.");
+    expect(text(member)).not.toContain("Audit log");
     expect(member).not.toContain('href="/audit"');
+  });
+});
+
+/*
+ * Founder dogfood, 29 Nov 2026: "Archive Automation" over an "Untitled ·
+ * Automation" card whose one field named the automation ("Automation ID →
+ * Generate report"): the kind written four times, the name hidden in a field.
+ * The row is that proposal's shape: no stored name, the pod's ref to it.
+ */
+function automationArchive() {
+  const id = "4f0c2a1e-1d2b-4c3d-8e9f-0a1b2c3d4e5f";
+  const base = personCreate(null);
+  return {
+    ...base,
+    targetType: "automation",
+    targetId: id,
+    targetName: null,
+    proposalType: "archive",
+    revertable: false,
+    data: {
+      data: { automationId: id },
+      changeType: "archive",
+      targetType: "automation",
+    },
+    request: {
+      targetType: "automation",
+      targetId: id,
+      changeType: "archive",
+      data: { automationId: id },
+    },
+    review: {
+      changes: [
+        {
+          path: "automationId",
+          label: "Automation ID",
+          operation: "create",
+          after: id,
+        },
+      ],
+    },
+    objectRefs: {
+      automationId: { id, kind: "automation", name: "Generate report" },
+    },
+  };
+}
+
+describe("an automation archive names its automation once", () => {
+  it("the header names it by the pod's ref; no card repeats it", () => {
+    state.proposal = automationArchive();
+    const html = render();
+    expect(html).toContain('data-proposal-mark="automation"');
+    expect(html).toContain('data-change-badge="archive"');
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Archive "Generate report"');
+    const page = text(html);
+    expect(page).not.toMatch(/Untitled/);
+    expect(page).not.toMatch(/Archive Automation/);
+    // The only field pointed back at the automation: nothing left to box.
+    expect(html).not.toContain("data-proposed-record");
+  });
+});
+
+/*
+ * Founder dogfood, 29 Nov 2026 (the "Move" page): the raw payload as fields
+ * ("To: merged · Property: changeStatus · Expected from: ready"), a "Closes
+ * it" chip nobody could read, and "What it made" repeating the object the
+ * title names. The row is that proposal's shape, approved.
+ */
+function mergedMove() {
+  const id = "0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e";
+  const base = personCreate(null);
+  const payload = {
+    entityId: id,
+    property: "changeStatus",
+    expectedFrom: "ready",
+    to: "merged",
+  };
+  return {
+    ...base,
+    targetType: "entity",
+    targetId: id,
+    targetName: "lab/dev-flow-lab#7 Lane K dry-run change",
+    proposalType: "transition",
+    status: "approved",
+    governanceReason: "LIFECYCLE_TERMINAL",
+    data: { data: payload, changeType: "transition", targetType: "entity" },
+    request: {
+      targetType: "entity",
+      targetId: id,
+      changeType: "transition",
+      data: payload,
+    },
+    review: {
+      changes: [
+        { path: "to", label: "To", operation: "set", after: "merged" },
+        {
+          path: "property",
+          label: "Property",
+          operation: "set",
+          after: "changeStatus",
+        },
+        {
+          path: "expectedFrom",
+          label: "Expected from",
+          operation: "set",
+          after: "ready",
+        },
+      ],
+    },
+    statusMove: {
+      property: "changeStatus",
+      from: { key: "ready", label: "Ready", category: "active" },
+      to: { key: "merged", label: "Merged", category: "done" },
+      subjectKind: "dev_flow_lab_change",
+      subjectName: "lab/dev-flow-lab#7 Lane K dry-run change",
+    },
+    landed: [
+      {
+        id,
+        kind: "entity",
+        name: "lab/dev-flow-lab#7 Lane K dry-run change",
+        role: "updated",
+        profileSlug: "dev_flow_lab_change",
+      },
+    ],
+  };
+}
+
+describe("a lifecycle move reads as the move", () => {
+  it("draws Ready → Merged, final, never the raw payload or a 'Closes it' chip", () => {
+    // Still to decide: approved, the page is the entity itself, the move
+    // folded under it (`proposed-entity.test.tsx`).
+    state.proposal = { ...mergedMove(), status: "pending", landed: [] };
+    const html = render();
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).toContain('Move "lab/dev-flow-lab#7 Lane K dry-run change" to Merged');
+    // The header's glyph is the moved thing's kind, from the pod's move.
+    expect(html).toContain('data-proposal-mark="dev_flow_lab_change"');
+    const move = html.slice(html.indexOf("data-status-move"));
+    expect(move).toContain('data-status-key="ready"');
+    expect(move).toContain('data-status-key="merged"');
+    expect(move).toContain("data-status-final");
+    const page = text(html);
+    expect(page).not.toMatch(/changeStatus|Expected from|Closes it/);
+    // The move is drawn on the entity, in its status slot, inside the
+    // proposed frame (W7 slice 2): never a card of its own beside it.
+    const frame = html.indexOf('data-proposed-frame="proposed"');
+    const record = html.indexOf('data-proposed-op="move"');
+    const slot = html.indexOf("data-status-slot");
+    expect(frame).toBeGreaterThan(-1);
+    expect(frame).toBeLessThan(record);
+    expect(record).toBeLessThan(slot);
+    expect(slot).toBeLessThan(html.indexOf("data-status-move"));
+    // Read: the move stands alone (no fields to mark), and an unanswered
+    // read is never said as a failed one.
+    expect(html).not.toContain("data-layer-unread");
+  });
+
+  /* Approved, its object's one door is the decided line's Open, never a
+     "What it made" row: pinned with the live entity it now is, in
+     `proposed-entity.test.tsx` ("has exactly ONE Open door"). */
+});
+
+/*
+ * Founder, 4 Dec 2026 (request 4520800f): an AI asked Fixing → Fixed, then
+ * Fixing → Verified; the pod merged them into ONE request with its path, and
+ * the finding has since moved to Fixed. The card says where it stands and
+ * what approving now does; a path still to walk offers "Approve to Verified"
+ * (the primary) and "Stop at Fixed", and each sends what it says.
+ */
+function findingPath(movedSince?: unknown) {
+  const base = mergedMove();
+  const FIXING = { key: "fixing", label: "Fixing", category: "active" };
+  const FIXED = { key: "fixed", label: "Fixed", category: "done" };
+  const VERIFIED = { key: "verified", label: "Verified", category: "done" };
+  return {
+    ...base,
+    status: "pending",
+    landed: [],
+    targetName: "Events reads hash all of a person's sessions",
+    statusMove: {
+      property: "status",
+      from: FIXING,
+      to: VERIFIED,
+      path: [FIXED, VERIFIED],
+      ...(movedSince ? { movedSince } : {}),
+      subjectKind: "finding",
+      subjectName: "Events reads hash all of a person's sessions",
+    },
+  };
+}
+
+describe("a move asked in two steps, and a thing that moved since", () => {
+  it("draws the path and its two verbs; each sends what it says", () => {
+    state.proposal = findingPath();
+    const html = render();
+    const move = html.slice(html.indexOf("data-status-move"));
+    expect(move).toContain('data-status-via="fixed"');
+    expect(move.indexOf('data-status-key="fixing"')).toBeLessThan(
+      move.indexOf('data-status-key="fixed"')
+    );
+    expect(move.indexOf('data-status-key="fixed"')).toBeLessThan(
+      move.indexOf('data-status-key="verified"')
+    );
+    expect(html).not.toContain("data-moved-since");
+    press("Approve to Verified");
+    expect(approveCalls).toEqual([{ proposalId: ids.PROPOSAL }]);
+    approveCalls.length = 0;
+    expect(text(html)).toContain("Stop at Fixed");
+    press("stop-at:fixed");
+    expect(approveCalls).toEqual([
+      { proposalId: ids.PROPOSAL, stopAt: "fixed" },
+    ]);
+  });
+
+  it("moved forward since: says so, and the stop already passed is gone", () => {
+    state.proposal = findingPath({
+      now: { key: "fixed", label: "Fixed", category: "done" },
+      applies: true,
+      remaining: ["verified"],
+    });
+    const html = render();
+    expect(html).toContain('data-moved-since="applies"');
+    expect(text(html)).toContain(
+      "Moved since to Fixed · approving moves it Fixed → Verified"
+    );
+    expect(presses.has("stop-at:fixed")).toBe(false);
+    press(resolveActionLabel("approve"));
+    expect(approveCalls).toEqual([{ proposalId: ids.PROPOSAL }]);
+  });
+
+  it("moved back since: says it can't, and what to do", () => {
+    state.proposal = findingPath({
+      now: { key: "open", label: "Open", category: "open" },
+      applies: false,
+      refusal: "moved_back",
+    });
+    const html = render();
+    expect(html).toContain('data-moved-since="refused"');
+    expect(text(html)).toContain("Reject it, or ask for it again.");
+    expect(presses.has("stop-at:fixed")).toBe(false);
+  });
+});
+
+/*
+ * Founder, 29 Nov 2026: a session update (the most common proposal) drew
+ * "Criteria" and "ExpectedOutputs" as raw arrays and "Complete output:
+ * pull-request". The row is a real `focus_session/update`'s shape.
+ */
+function sessionUpdate() {
+  const id = "2224a34e-2e05-4b09-9e13-adb611258a81";
+  const base = personCreate(null);
+  const was = {
+    criteria: [
+      { key: "kept", statement: "Typecheck passes", check: { kind: "judge" } },
+      {
+        key: "gone",
+        statement: "Screenshots attached",
+        check: { kind: "judge" },
+      },
+    ],
+    expectedOutputs: [{ key: "pull-request", label: "Backend PR #1420" }],
+  };
+  const payload = {
+    id,
+    sessionName: "Words lane: shared words follow-ups",
+    currentStage: "pr-opened",
+    completeOutput: "pull-request",
+    criteria: [
+      was.criteria[0],
+      {
+        key: "new",
+        statement: "The refused word lives in the vocabulary",
+        check: { kind: "judge" },
+      },
+    ],
+    expectedOutputs: [
+      {
+        key: "commit-browser-61dbf0a6",
+        kind: "commit",
+        label: "browser@61dbf0a6 refactor(settings): switch words",
+        ref: { url: "https://github.com/Synap-core/browser/commit/61dbf0a6" },
+      },
+    ],
+  };
+  return {
+    ...base,
+    targetType: "focus_session",
+    targetId: id,
+    targetName: "Words lane: shared words follow-ups",
+    proposalType: "update",
+    governanceReason: null,
+    before: was,
+    data: { data: payload, changeType: "update", targetType: "focus_session" },
+    request: {
+      targetType: "focus_session",
+      targetId: id,
+      changeType: "update",
+      data: payload,
+    },
+    review: {
+      changes: [
+        {
+          path: "criteria",
+          label: "Criteria",
+          operation: "update",
+          after: payload.criteria,
+        },
+        {
+          path: "expectedOutputs",
+          label: "ExpectedOutputs",
+          operation: "update",
+          after: payload.expectedOutputs,
+        },
+        {
+          path: "completeOutput",
+          label: "CompleteOutput",
+          operation: "update",
+          after: "pull-request",
+        },
+      ],
+    },
+  };
+}
+
+describe("a session update reads as what it changes", () => {
+  it("draws the step, what it marks done, the outputs and criteria it adds or drops", () => {
+    state.proposal = sessionUpdate();
+    const html = render();
+    const view = html.slice(html.indexOf("data-session-update"));
+    const seen = text(view);
+    expect(seen).toContain("Pr opened");
+    expect(seen).toContain("Backend PR #1420");
+    expect(view).toContain('data-session-output="commit-browser-61dbf0a6"');
+    expect(view).toContain(
+      'href="https://github.com/Synap-core/browser/commit/61dbf0a6"'
+    );
+    expect(view).toMatch(/data-session-criterion="new" data-change="added"/);
+    expect(view).toMatch(/data-session-criterion="gone" data-change="removed"/);
+    // The criterion kept as it was is counted, not repeated.
+    expect(view).not.toContain('data-session-criterion="kept"');
+    // Never the payload's machine words or a raw array.
+    const page = text(html);
+    expect(page).not.toMatch(
+      /ExpectedOutputs|CompleteOutput|pull-request|"key"/
+    );
+    expect(html).not.toContain("data-proposed-record");
   });
 });

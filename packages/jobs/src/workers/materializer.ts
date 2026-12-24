@@ -34,18 +34,18 @@ import {
   ViewRepository,
   ProfileRepository,
   isProfileKindTwinError,
+  isUnfiledAskDefinitionError,
+  unfiledAskAfterApprovalSentence,
   RelationDefRepository,
   FacetRepository,
   type ProfileScope,
   sql,
   db as sharedDb,
   eventRepository as sharedEventRepository,
-  createDocumentWithContent,
+  createHtmlPage,
   eq,
-  and,
   storedVersionValues,
   uploadDocumentVersionSnapshot,
-  normalizeDocumentType,
   links,
   type LinkEndpointType,
   type LinkType,
@@ -53,6 +53,7 @@ import {
   resolveProjectPlacement,
   stampProvenance,
   storedSessionSource,
+  proposalProjectExplicitOnly,
   EXPOSURE_GRANT_RELATION_TYPE,
 } from "@synap/database";
 import {
@@ -62,8 +63,6 @@ import {
   documents,
   documentVersions,
   cellInstances,
-  workspaceMembers,
-  users,
   proposals,
   ProposalStatus,
   relations,
@@ -89,6 +88,7 @@ import {
   resolveMaterializedFacetWorkspaceId,
   resolveMaterializedRelationWorkspaceId,
 } from "./materialize-placement.js";
+import { recordAppliedApprovalFailure } from "../utils/applied-approval-failure.js";
 
 const logger = createLogger({ module: "materializer" });
 
@@ -255,9 +255,6 @@ export async function handleMaterialize(
       case "cell":
         await materializeCell(action, subjectId, userId, workspaceId, data);
         break;
-      case "workspace":
-        await materializeWorkspace(action, subjectId, workspaceId, data);
-        break;
       case "link":
         await materializeLink(action, workspaceId, data);
         break;
@@ -268,12 +265,16 @@ export async function handleMaterialize(
         await materializeProjectMember(action, data);
         break;
       case "whiteboard":
-        // Whiteboard proposals are handled inline by their own REST route;
-        // the materializer path is not yet implemented. Log and skip rather
-        // than hard-fail so the job does not fill the retry queue.
-        logger.warn(
-          { subjectType, action, subjectId },
-          "Whiteboard materialization via worker is not yet supported; skipping"
+        // A whiteboard write is applied by its approve executor
+        // (api routers/proposals/executors/whiteboard.ts, through the place
+        // door's realtime write), never here: this worker cannot reach the
+        // board. Nothing emits `whiteboard.*.validated` any more (the catch-all
+        // executor no longer hands whiteboards to this worker), so a stray job
+        // is refused loudly and ONCE: a throw would retry a write that can never
+        // succeed here and dead-letter it.
+        logger.error(
+          { subjectType, action, subjectId, correlationId },
+          "REFUSED materialization: a whiteboard write is applied by its approve executor (api routers/proposals/executors/whiteboard.ts), not this worker."
         );
         return;
       default:
@@ -284,6 +285,28 @@ export async function handleMaterialize(
         return;
     }
   } catch (error) {
+    // An agent's body holding an unfiled question definition is refused by
+    // the body door (`ask-definition-guard.ts`): it can never succeed on a
+    // retry, so it is refused loudly and ONCE (a throw would retry it into
+    // the dead-letter queue), and nothing is announced as completed.
+    if (isUnfiledAskDefinitionError(error)) {
+      logger.error(
+        { err: error, eventType, subjectId, correlationId },
+        "REFUSED materialization: the body holds a question definition that was never filed; nothing was written."
+      );
+      // The person sees it: the approved request is recorded FAILED through
+      // the shared recorder (the fault, `approval_failed` with the person's
+      // sentence, the hand-back to whoever fixes it, the owner told: nobody
+      // saw this fail). The words can never be written as they are: a
+      // `validation` failure, which no retry changes. Never throws.
+      await recordAppliedApprovalFailure({
+        proposalId: proposal.id,
+        err: error,
+        sentence: unfiledAskAfterApprovalSentence(),
+        errorClass: "validation",
+      });
+      return;
+    }
     logger.error(
       { err: error, eventType, subjectId },
       "Materialization failed"
@@ -419,9 +442,12 @@ async function materializeEntity(
     // worker (which cannot import @synap/api) shares the ONE implementation. The
     // document is scoped to the entity's workspace so a workspace purge reclaims
     // both. NOTE: like the old inline block, this path does NOT emit the document
-    // Typesense side-effect (unchanged). A materialization failure folds back to
+    // Typesense side-effect (unchanged). A storage or row failure folds back to
     // inline inside the service (previously it threw the job) — content is never
     // lost and the proposal no longer gets stuck; a minor, strictly-safer nuance.
+    // One refusal is NOT folded back: an agent's body holding an unfiled
+    // question definition throws `UnfiledAskDefinitionError`, refused once by
+    // the catch around the switch above (never retried).
     let documentId: string | undefined =
       (data.documentId as string) || undefined;
     let properties = baseProperties;
@@ -897,9 +923,11 @@ async function materializeView(
  *
  * The proposal data payload carries everything written by the REST route into
  * checkPermissionOrPropose({ data: { cellType, name, html?, userId, workspaceId, ... } }).
- * For html-embed cells the `html` field is present and a backing document is
- * created in MinIO + document_versions (mirroring the inline path in
- * rest/cell-instances.ts POST /cell-instances/html). For generic cells only a
+ * An `html` payload is a `cell/create` proposal filed before the ONE HTML
+ * write door (27 Nov 2026; the cell routes now file the page as a
+ * `document/create` proposal that places its cell on approval): its page is
+ * written by the HTML page door (`createHtmlPage`: checked, `type: "html"`)
+ * and the cell is a placement pointing at it. For generic cells only a
  * cell_instances row is inserted.
  */
 async function materializeCell(
@@ -938,30 +966,29 @@ async function materializeCell(
   const agentUserId = data.agentUserId as string | undefined;
   const html = data.html as string | undefined;
 
-  // For html-embed cells: create a backing document in MinIO + document_versions,
-  // then create the cell_instances row referencing it. Mirrors the inline path in
-  // rest/cell-instances.ts POST /cell-instances/html.
+  // A legacy html-embed proposal: the page through the HTML page door, then
+  // the cell points at it (in its props too: a placement holds no content).
   let sourceDocumentId: string | undefined =
     (data.sourceDocumentId as string) || undefined;
+  let config = (data.config as Record<string, unknown>) ?? {};
 
   if (cellType === "html-embed" && html && !sourceDocumentId) {
-    // The ONE create door: fresh-key upload + row + v1 checkpoint.
-    const { id: documentId } = await createDocumentWithContent(
+    const { id: documentId } = await createHtmlPage(
       sharedDb,
       sharedEventRepository,
       {
         ownerUserId: effectiveUserId,
         workspaceId: effectiveWorkspaceId || null,
         title: name ?? "HTML Cell",
-        type: normalizeDocumentType("text", "text"),
-        extension: "html",
         content: html,
-        mimeType: "text/html",
-        provenance: { createdByKind: "human" },
+        provenance: agentUserId
+          ? { createdByKind: "ai_agent", agentUserId }
+          : { createdByKind: "human" },
       }
     );
 
     sourceDocumentId = documentId;
+    config = { ...config, sourceDocumentId: documentId };
   }
 
   await sharedDb
@@ -971,7 +998,7 @@ async function materializeCell(
       workspaceId: effectiveWorkspaceId,
       userId: effectiveUserId,
       cellType,
-      config: (data.config as Record<string, unknown>) ?? {},
+      config,
       name,
       isTemplate: (data.isTemplate as boolean) ?? false,
       sourceDocumentId,
@@ -986,21 +1013,6 @@ async function materializeCell(
   );
 }
 
-/**
- * Materialize a workspace-membership join from a proposal-approved event
- * (PRODUCT DECISION "agent asks to join").
- *
- * The proposal was filed by `checkPermissionOrPropose` when an agent actor was
- * not a member of the workspace; on approval the `workspace/join` executor
- * inserts the membership itself (synchronously, so deferred writes can replay)
- * and emits `workspace.join.validated`, which the materialization hook routes
- * here. This inserts the `workspace_members` row idempotently
- * (onConflictDoNothing), so it finds the executor's row and is a no-op — as is
- * a pg-boss retry, or an agent that gained membership another way.
- *
- * subjectId is the workspaceId (the proposal's targetId). The agent to add comes
- * from `data.agentUserId`; the role from `data.role` (default editor).
- */
 /**
  * Materialize an approved `link.create` proposal — insert the edge into the
  * `links` config/runtime graph. Closes the loop for the bridge write path
@@ -1069,6 +1081,7 @@ async function linkSessionProduced(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (placement.projectId) {
     // Report what the DOOR returned, not that we called it. `linkEntityToProject`
@@ -1252,79 +1265,6 @@ async function materializeProjectMember(
     .values({ projectId, userId, role })
     .onConflictDoNothing();
   logger.info({ projectId, userId, role }, "ProjectMember materialized");
-}
-
-async function materializeWorkspace(
-  action: string,
-  subjectId: string,
-  workspaceId: string | undefined,
-  data: Record<string, unknown>
-): Promise<void> {
-  if (action !== "join") {
-    logger.warn(
-      { action },
-      "Workspace materialization only supports 'join' action"
-    );
-    return;
-  }
-
-  const targetWorkspaceId =
-    (data.workspaceId as string) || workspaceId || subjectId;
-  const agentUserId = data.agentUserId as string | undefined;
-  if (!targetWorkspaceId || !agentUserId) {
-    logger.error(
-      { subjectId, targetWorkspaceId, agentUserId },
-      "Workspace join missing workspaceId or agentUserId; skipping"
-    );
-    return;
-  }
-
-  const role = (data.role as string) || "editor";
-
-  // Idempotency: skip if the agent is already a member. Since #6 this is the
-  // NORMAL path — the `workspace/join` executor inserts the row in the approval
-  // transaction; this worker is the backstop for any other route here.
-  const existing = await sharedDb.query.workspaceMembers.findFirst({
-    where: and(
-      eq(workspaceMembers.workspaceId, targetWorkspaceId),
-      eq(workspaceMembers.userId, agentUserId)
-    ),
-    columns: { id: true },
-  });
-  if (existing) {
-    logger.info(
-      { targetWorkspaceId, agentUserId },
-      "Agent already a workspace member, skipping join materialization"
-    );
-    return;
-  }
-
-  // Defence-in-depth: only ever materialize a join for an actual agent user row.
-  const agentUser = await sharedDb.query.users.findFirst({
-    where: eq(users.id, agentUserId),
-    columns: { userType: true },
-  });
-  if (agentUser?.userType !== "agent") {
-    logger.warn(
-      { agentUserId },
-      "Workspace join target is not an agent user; skipping"
-    );
-    return;
-  }
-
-  await sharedDb
-    .insert(workspaceMembers)
-    .values({
-      workspaceId: targetWorkspaceId,
-      userId: agentUserId,
-      role,
-    })
-    .onConflictDoNothing();
-
-  logger.info(
-    { targetWorkspaceId, agentUserId, role },
-    "Agent workspace membership materialized"
-  );
 }
 
 // ── CLI Command Execution (proposal-approved) ────────────────────────────────

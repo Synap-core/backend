@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * Entities tab — pod-wide entity browser with delete capabilities.
+ * Entities tab — the whole graph of every entity the person can read (the
+ * default view, decision 2329f2e0: `entity-graph-view.tsx`), and the pod-wide
+ * entity browser with delete capabilities (`?view=list`).
  *
- * Features:
+ * The list's features:
  *   1. Filter by profileSlug (dropdown), workspaceId (text input or null toggle), search
  *   2. Paginated table (limit 50) with title, type, workspace, created-by, created-at
  *   3. Per-row delete via `entities.adminDelete` with inline confirmation
@@ -11,11 +13,19 @@
  *   5. Toast notifications after deletions
  */
 
-import { addToast, Button, Checkbox } from "@heroui/react";
+import { addToast, Button, Checkbox, Tab, Tabs } from "@heroui/react";
 import { Building2, Database, Globe, Trash2 } from "lucide-react";
 import { keepPreviousData } from "@tanstack/react-query";
 import Link from "next/link";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { entitiesFilterFrom } from "./filter-params";
+import { entitiesViewFrom, type EntitiesView } from "./view-param";
+import { EntityGraphView } from "./entity-graph-view";
+import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
+import { ENTITIES_CATALOGS } from "./copy";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { useReplaceParams } from "../../../lib/use-replace-params";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageShell } from "../components/page-header";
@@ -56,19 +66,84 @@ const POD_WIDE = "pod-wide";
 export default function EntitiesPage() {
   return (
     <Suspense fallback={<PageFallback />}>
-      <EntitiesInner />
+      <EntitiesFromLink />
     </Suspense>
+  );
+}
+
+/** The Map/List switch, in the header of both views (`?view=`). */
+function EntitiesViewSwitch({ view }: { view: EntitiesView }) {
+  const t = useT(ENTITIES_CATALOGS);
+  const replace = useReplaceParams();
+  return (
+    <Tabs
+      aria-label={t("view.label")}
+      size="sm"
+      radius="md"
+      selectedKey={view}
+      onSelectionChange={(key) =>
+        replace((params) => params.set("view", String(key)))
+      }
+    >
+      <Tab key="map" title={t("view.map")} />
+      <Tab key="list" title={t("view.list")} />
+    </Tabs>
+  );
+}
+
+/**
+ * Two views of one page (decision 2329f2e0): the whole graph (the default)
+ * and the table. `?space=<id>&kind=<slug>` opens the list already filtered:
+ * a kind's row in a space's sidebar lands here (plan c3968cb8 S2), as does
+ * ⌘K's `?focus=` (`entitiesViewFrom`). Keyed by the link, so a second kind's
+ * row starts from its own filters.
+ */
+function EntitiesFromLink() {
+  const t = useT(ENTITIES_CATALOGS);
+  const params = useSearchParams();
+  const initial = entitiesFilterFrom(params);
+  // The map is the page only where the pod's bundle draws it.
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const drawn = bundleCellPlacement(status, "entity-graph").state !== "absent";
+  const view = entitiesViewFrom(params, drawn ? "map" : "list");
+  const viewSwitch = <EntitiesViewSwitch view={view} />;
+  if (view === "map") {
+    return (
+      <EntityGraphView
+        space={initial.space}
+        header={
+          <PageHeader
+            title={t("title")}
+            description={t("map.description")}
+            actions={viewSwitch}
+          />
+        }
+      />
+    );
+  }
+  return (
+    <EntitiesInner
+      key={`${initial.space ?? ""}|${initial.kind}`}
+      initial={initial}
+      viewSwitch={viewSwitch}
+    />
   );
 }
 
 // ─── Main inner component ─────────────────────────────────────────────
 
-function EntitiesInner() {
+function EntitiesInner({
+  initial,
+  viewSwitch,
+}: {
+  initial: { space: string | null; kind: string };
+  viewSwitch: ReactNode;
+}) {
   const searchBox = useDebouncedQuery();
   const search = searchBox.query;
-  const [profileSlug, setProfileSlug] = useState<string>("");
+  const [profileSlug, setProfileSlug] = useState<string>(initial.kind);
   /** The scope filter: nothing = every space, POD_WIDE = no space, else a space id. */
-  const [scope, setScope] = useState<string | null>(null);
+  const [scope, setScope] = useState<string | null>(initial.space);
   const [offset, setOffset] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
@@ -237,23 +312,26 @@ function EntitiesInner() {
         title="Entities"
         description="Every entity on this pod, across all spaces. Deletions are permanent."
         actions={
-          someSelected && (
-            <>
-              <span className="text-[12.5px] text-foreground/65">
-                {selectedIds.size} selected
-              </span>
-              <Button
-                color="danger"
-                variant="flat"
-                radius="md"
-                size="sm"
-                startContent={<Trash2 className="h-3.5 w-3.5" />}
-                onPress={() => setConfirmBulkDelete(true)}
-              >
-                Delete selected
-              </Button>
-            </>
-          )
+          <>
+            {someSelected && (
+              <>
+                <span className="text-[12.5px] text-foreground/65">
+                  {selectedIds.size} selected
+                </span>
+                <Button
+                  color="danger"
+                  variant="flat"
+                  radius="md"
+                  size="sm"
+                  startContent={<Trash2 className="h-3.5 w-3.5" />}
+                  onPress={() => setConfirmBulkDelete(true)}
+                >
+                  Delete selected
+                </Button>
+              </>
+            )}
+            {viewSwitch}
+          </>
         }
       />
 

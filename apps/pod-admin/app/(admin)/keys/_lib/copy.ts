@@ -1,6 +1,6 @@
 /**
  * The words of "change what a key may do" (the Keys drawer's door and the
- * editor it opens), as catalogs (`@synap-core/types/i18n`): English is the
+ * editor it opens) and of a key's status, as catalogs (`@synap-core/types/i18n`): English is the
  * source and the type. DRAFT French ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
@@ -31,9 +31,15 @@ export const en = {
     "This key belongs to an app. Change its access on the app’s page.",
   "edit.appOpen": "Open the app",
   "edit.notYours":
-    "Only the person this key belongs to can change what it may do.",
+    "Only the person this key belongs to, or a pod admin, can change what it may do.",
   "edit.whoFailed": "Couldn’t check whether you may change this key.",
   "edit.agentKeys": "Open its keys",
+  "status.noAccess": "No access",
+  "category.cli": "Command line",
+  "category.service": "Service",
+  "category.system": "System",
+  "category.operator": "Operator",
+  "space.none": "No key matches in this space.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -63,9 +69,15 @@ export const fr: Catalog<typeof en> = {
     "Cette clé appartient à une application. Modifiez son accès sur la page de l’application.",
   "edit.appOpen": "Ouvrir l’application",
   "edit.notYours":
-    "Seule la personne à qui appartient cette clé peut modifier ce qu’elle peut faire.",
+    "Seule la personne à qui appartient cette clé, ou un administrateur du pod, peut modifier ce qu’elle peut faire.",
   "edit.whoFailed": "Impossible de vérifier si vous pouvez modifier cette clé.",
   "edit.agentKeys": "Ouvrir ses clés",
+  "status.noAccess": "Aucun accès",
+  "category.cli": "Ligne de commande",
+  "category.service": "Service",
+  "category.system": "Système",
+  "category.operator": "Opérateur",
+  "space.none": "Aucune clé de cet espace ne correspond.",
 };
 
 export const KEYS_CATALOGS = { en, fr };

@@ -51,6 +51,7 @@ afterEach(() => {
 describe("all = the one process as it ran before the split", () => {
   it("boot phase: what index.ts started after serve(), in order", () => {
     expect(keys("all", "boot")).toEqual([
+      "person-lookup",
       "event-loop-watch",
       "kratos-cors-probe",
       "control-plane-issuer-probe",
@@ -58,6 +59,7 @@ describe("all = the one process as it ran before the split", () => {
       "skill-runtime-warm",
       "document-title-backfill",
       "retire-unasked-decision-asks",
+      "update-setting-host-sync",
       "session-changed-listener",
     ]);
   });
@@ -67,6 +69,7 @@ describe("all = the one process as it ran before the split", () => {
       "side-effect-reactors",
       "local-sync-driver",
       "pg-boss-workers",
+      "outbox-owed-listener",
       "jobs-ioc-slots",
       "boot-one-shots",
       "cron-schedules",
@@ -103,6 +106,7 @@ describe("api: the request side, no background work", () => {
       "event-stream-relay-listener",
       "side-effect-reactors",
       "jobs-ioc-slots",
+      "person-lookup",
     ]) {
       expect(api(), k).toContain(k);
     }
@@ -136,6 +140,8 @@ describe("worker: the background side, no request side", () => {
       "retire-unasked-decision-asks",
       "media-backfills",
       "pg-boss-send",
+      // the worker mounts the deploy dir read-only (no update-setting folder)
+      "update-setting-host-sync",
     ]) {
       expect(worker(), k).not.toContain(k);
     }
@@ -147,8 +153,10 @@ describe("worker: the background side, no request side", () => {
       "cron-schedules",
       "boot-one-shots",
       "side-effect-reactors",
+      "outbox-owed-listener",
       "jobs-ioc-slots",
       "event-loop-watch",
+      "person-lookup",
     ]) {
       expect(worker(), k).toContain(k);
     }

@@ -1,0 +1,703 @@
+/**
+ * Declared sync mapping — how a capability says, AS DATA, which provider records
+ * its connection mirrors and how each one becomes a canonical Synap shape
+ * (decision D7 of plan 8b0929c2: a small fixed set of shapes owned by Synap, ONE
+ * writer each, every tool declaring its mapping into them).
+ *
+ * The declaration extends the existing `tools[].metadata.sync.kinds.<kind>` with
+ * ONE key, `mapping` (never a second format):
+ *
+ *   - `shape` + `form`: the canonical shape and how the record presents it
+ *     (`event/record`, `person/contact`, `person/correspondents`,
+ *     `channel/thread`); the shape's writer (`shape-writers.ts`) owns the
+ *     rules every tool shares.
+ *   - `read`: the ONE read verb, its result collection, its page max, and its
+ *     params with `{variables}` (the first-import window, the steady watermark);
+ *     for a channel, `read.detail`: the per-record full-content read.
+ *   - `record`: field paths from the provider record into the shape.
+ *   - `changeToken`: reserved for the provider's change token (W4).
+ *
+ * ONE reader, `readKindMapping`: the row's declared mapping when it carries
+ * one (validated; an invalid one FAILS the kind, it never falls back), else the
+ * built-in mapping registered for that provider and kind — the old
+ * `metadata.sync` shape every pod carries today — else none; with it, the
+ * person's intake rules for one connection (its private record's `intake`),
+ * written in the same condition grammar as the mapping's `skipWhen`. PURE: no
+ * I/O, no import of the capability door (the pure mappers and their tests load
+ * it).
+ */
+
+import { z } from "zod";
+import { intakeTypeKeys } from "@synap-core/types/capability-intents";
+
+// ── Path language ───────────────────────────────────────────────────────────────
+//
+//   a.b           walk
+//   a|b           the first alternative with a value (text reads only)
+//   list[k=v]     the first element whose `k` equals `v`, case-insensitively
+//   list[k?]      the first element whose `k` is truthy, else the first element
+
+interface PathSegment {
+  key: string;
+  select?: { path: string; equals: string } | { path: string; prefer: true };
+}
+
+function splitOutsideBrackets(path: string): string[] {
+  const out: string[] = [];
+  let buf = "";
+  let depth = 0;
+  for (const ch of path) {
+    if (ch === "[") depth += 1;
+    if (ch === "]") depth -= 1;
+    if (ch === "." && depth === 0) {
+      out.push(buf);
+      buf = "";
+      continue;
+    }
+    buf += ch;
+  }
+  out.push(buf);
+  return out;
+}
+
+function parseSegment(raw: string): PathSegment {
+  const open = raw.indexOf("[");
+  if (open < 0 || !raw.endsWith("]")) return { key: raw };
+  const key = raw.slice(0, open);
+  const inner = raw.slice(open + 1, -1);
+  if (inner.endsWith("?")) {
+    return { key, select: { path: inner.slice(0, -1), prefer: true } };
+  }
+  const eq = inner.indexOf("=");
+  if (eq < 0) return { key, select: { path: inner, prefer: true } };
+  return {
+    key,
+    select: { path: inner.slice(0, eq), equals: inner.slice(eq + 1) },
+  };
+}
+
+function step(value: unknown, key: string): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  return (value as Record<string, unknown>)[key];
+}
+
+/** The raw value at ONE path (no alternatives). Never throws. */
+export function readPath(record: unknown, path: string): unknown {
+  let value: unknown = record;
+  for (const raw of splitOutsideBrackets(path)) {
+    const seg = parseSegment(raw);
+    value = seg.key ? step(value, seg.key) : value;
+    if (!seg.select) continue;
+    if (!Array.isArray(value)) return undefined;
+    const sel = seg.select;
+    if ("equals" in sel) {
+      const want = sel.equals.toLowerCase();
+      value = value.find((el) => {
+        const v = readPath(el, sel.path);
+        return typeof v === "string" && v.toLowerCase() === want;
+      });
+    } else {
+      value = value.find((el) => !!readPath(el, sel.path)) ?? value[0];
+    }
+  }
+  return value;
+}
+
+/** The first alternative that is a non-empty string, trimmed. */
+export function readText(
+  record: unknown,
+  expr: string | undefined
+): string | undefined {
+  if (!expr) return undefined;
+  for (const path of expr.split("|")) {
+    const v = readPath(record, path);
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return undefined;
+}
+
+/** The raw string at a path, untrimmed (what a header parser expects). */
+export function readRawString(
+  record: unknown,
+  path: string | undefined
+): string | undefined {
+  if (!path) return undefined;
+  const v = readPath(record, path);
+  return typeof v === "string" ? v : undefined;
+}
+
+export function readList(record: unknown, path: string): unknown[] {
+  const v = readPath(record, path);
+  return Array.isArray(v) ? v : [];
+}
+
+// ── The declaration ─────────────────────────────────────────────────────────────
+
+/**
+ * A condition on a record: the mapping's `skipWhen` (the author's, the same for
+ * everyone) and the person's intake rules (`intake.exclude` of the connection) are
+ * written in this ONE grammar and read by the one reader below.
+ *
+ *   { path }                     the value is truthy (present)
+ *   { path, equals }             the value is exactly this string
+ *   { path, contains }           the value is an array holding this item
+ *   { path, matches }            the value is a string matching this pattern, or
+ *                                one of these patterns, case-insensitively; `*`
+ *                                stands for any run of characters
+ *   { any, path, ... }           `path` (and its test) read on each element of
+ *                                the list at `any`: holds when one element holds
+ *                                (a thread's messages, a record's labels)
+ */
+const conditionShape = z
+  .object({
+    path: z.string().min(1),
+    /** Strict equality with this value; absent = the value is truthy. */
+    equals: z.string().optional(),
+    /** The value is an array holding this item. */
+    contains: z.string().optional(),
+    /** The value is a string matching this pattern (`*` = any run), or one of these. */
+    matches: z
+      .union([z.string().min(1), z.array(z.string().min(1)).min(1).max(20)])
+      .optional(),
+    /** Read the condition on each element of the list at this path. */
+    any: z.string().min(1).optional(),
+  })
+  .strict();
+
+const condition = conditionShape.refine(
+  (c) =>
+    [c.equals, c.contains, c.matches].filter((t) => t !== undefined).length <=
+    1,
+  { message: "a condition tests at most one of equals, contains, matches" }
+);
+export type MappingCondition = z.infer<typeof condition>;
+
+/**
+ * Whether `pattern` matches the whole of `value`, case-insensitively, where
+ * `*` stands for any run of characters. Linear-backtracking wildcard match, no
+ * regular expression built from data (a person's pattern can never be slow).
+ */
+export function wildcardMatches(pattern: string, value: string): boolean {
+  const p = pattern.toLowerCase();
+  const v = value.toLowerCase();
+  let pi = 0;
+  let vi = 0;
+  let star = -1;
+  let mark = 0;
+  while (vi < v.length) {
+    if (pi < p.length && p[pi] !== "*" && p[pi] === v[vi]) {
+      pi += 1;
+      vi += 1;
+    } else if (pi < p.length && p[pi] === "*") {
+      star = pi;
+      mark = vi;
+      pi += 1;
+    } else if (star >= 0) {
+      pi = star + 1;
+      mark += 1;
+      vi = mark;
+    } else {
+      return false;
+    }
+  }
+  while (pi < p.length && p[pi] === "*") pi += 1;
+  return pi === p.length;
+}
+
+export function conditionHolds(record: unknown, c: MappingCondition): boolean {
+  if (c.any !== undefined) {
+    const { any: list, ...inner } = c;
+    return readList(record, list).some((el) => conditionHolds(el, inner));
+  }
+  const v = readPath(record, c.path);
+  if (c.contains !== undefined) {
+    return Array.isArray(v) && v.includes(c.contains);
+  }
+  if (c.equals !== undefined) return v === c.equals;
+  if (c.matches !== undefined) {
+    const patterns = Array.isArray(c.matches) ? c.matches : [c.matches];
+    return typeof v === "string" && patterns.some((p) => wildcardMatches(p, v));
+  }
+  return !!v;
+}
+
+// ── Intake rules (the person's, per connection and kind) ────────────────────────
+
+const ruleKey = z
+  .string()
+  .regex(
+    /^[a-z0-9][a-z0-9-]{0,63}$/,
+    "a rule key is lowercase letters, digits and dashes"
+  );
+
+const ruleBody = {
+  label: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional(),
+  /** Every condition holds = the record is skipped by this rule. */
+  when: z.array(condition).min(1).max(10),
+};
+
+export const intakeRuleSchema = z
+  .object({ key: ruleKey, ...ruleBody })
+  .strict();
+export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+
+/**
+ * What ONE connection takes of ONE kind: the `intake` of the connection's
+ * private record (`connection_sync_state`, never the shared tool row), beside
+ * its run state and kept when a disconnect clears that. `exclude`: named rules, the
+ * first one that holds skips the record before anything is written.
+ */
+export const intakeRulesSchema = z
+  .object({
+    exclude: z
+      .array(intakeRuleSchema)
+      .max(50)
+      .default([])
+      .refine(
+        (rules) => new Set(rules.map((r) => r.key)).size === rules.length,
+        {
+          message: "two intake rules share a key",
+        }
+      ),
+  })
+  .strict();
+export type IntakeRules = z.output<typeof intakeRulesSchema>;
+
+/**
+ * The rules a tool's author suggests for a kind (`metadata.sync.kinds.<kind>.
+ * suggestedRules`), keyed by rule key so a later manifest adds new ones to an
+ * installed row. Offered to the person, OFF until they accept one: accepting
+ * copies it into their `exclude`. Never applied from here.
+ */
+export const suggestedRulesSchema = z.record(
+  ruleKey,
+  z.object(ruleBody).strict()
+);
+
+/** The rule that skips this record (the first that holds), or none. */
+export function skippingRule(
+  exclude: readonly IntakeRule[],
+  record: unknown
+): IntakeRule | undefined {
+  return exclude.find((rule) =>
+    rule.when.every((c) => conditionHolds(record, c))
+  );
+}
+
+const paramValue = z.union([z.string(), z.number(), z.boolean()]);
+
+const readFields = {
+  verb: z.string().min(1),
+  /** The result field holding the page's records. */
+  collection: z.string().min(1),
+  /** The result field holding the next page token. */
+  nextPageToken: z.string().min(1).default("nextPageToken"),
+  /** The verb's max page size; `{pageSize}` is clamped to [1, pageMax]. */
+  pageMax: z.number().int().positive(),
+  params: z.record(z.string(), paramValue).default({}),
+  /** Applied on a steady run, per param, when every variable it names has a value. */
+  steadyParams: z.record(z.string(), paramValue).default({}),
+};
+
+const readDecl = z.object(readFields).strict();
+
+/**
+ * The per-record full-content read (a channel's message bodies): ONE verb call
+ * per record that the mapping's `skipWhen` and the person's intake rules let
+ * in, made only by a run that writes the records. `{id}` in `params` is the
+ * record's id; the verb's result is set on the record under `into`, or
+ * `{ error }` when that one record's read failed.
+ */
+const detailDecl = z
+  .object({
+    verb: z.string().min(1),
+    params: z.record(z.string(), paramValue).default({}),
+    into: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_]*$/, "`into` is one plain field name"),
+  })
+  .strict();
+
+const eventRecord = z
+  .object({
+    id: z.string().min(1),
+    idProperty: z.string().min(1).optional(),
+    title: z.string().optional(),
+    /**
+     * Who organises the event, read only to name an event the person's rules
+     * skipped (its skip sample, shown to the connection's owner).
+     */
+    organizer: z.string().optional(),
+    /**
+     * The SERIES an occurrence belongs to (a recurring event read one
+     * occurrence per item): every occurrence with the same series id lands as
+     * ONE record, identified by the series, dated by its next upcoming
+     * occurrence (Sources wave 9783abbc, defect 9). `rule` = where the
+     * recurrence rule is, when the item carries it.
+     */
+    series: z
+      .object({ id: z.string().min(1), rule: z.string().optional() })
+      .strict()
+      .optional(),
+    url: z.string().optional(),
+    skipWhen: z.array(condition).default([]),
+    start: z.string().min(1),
+    end: z.string().optional(),
+    allDay: z
+      .object({ present: z.string().min(1), absent: z.string().min(1) })
+      .strict()
+      .optional(),
+    location: z.string().optional(),
+    meetingUrl: z.string().optional(),
+    description: z.string().optional(),
+    attendees: z
+      .object({
+        list: z.string().min(1),
+        email: z.string().min(1),
+        name: z.string().optional(),
+        status: z.string().optional(),
+        skipWhen: z.array(condition).default([]),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+const contactRecord = z
+  .object({
+    id: z.string().min(1),
+    idProperty: z.string().min(1).optional(),
+    url: z.string().optional(),
+    skipWhen: z.array(condition).default([]),
+    name: z.string().optional(),
+    email: z.string().optional(),
+    phone: z.string().optional(),
+    jobTitle: z.string().optional(),
+  })
+  .strict();
+
+const correspondentsRecord = z
+  .object({
+    id: z.string().min(1),
+    skipWhen: z.array(condition).default([]),
+    messages: z.string().min(1),
+    message: z
+      .object({
+        time: z.string().optional(),
+        /** A message the connection's owner wrote. A thread with none is skipped. */
+        fromSelf: condition,
+        /** The owner's own address(es), read on the messages they wrote. */
+        from: z.string().min(1),
+        /** Every address list of a message, in reading order. */
+        addresses: z.array(z.string().min(1)).min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
+/**
+ * A conversation (a mail thread) that lands as a CHANNEL with its messages
+ * (decision D1 of plan 8b0929c2: the messaging model, one for mail, LinkedIn,
+ * Slack). Its correspondents are extracted by the same rules as
+ * `person/correspondents`, from the threads the owner wrote in.
+ */
+const threadRecord = z
+  .object({
+    id: z.string().min(1),
+    /** The channel's provider tag (`channels.external_source`), e.g. `gmail`. */
+    source: z.string().min(1),
+    skipWhen: z.array(condition).default([]),
+    messages: z.string().min(1),
+    message: z
+      .object({
+        /** The provider's message id: the message's dedup key. */
+        id: z.string().min(1),
+        /** Epoch milliseconds, or a date string. */
+        time: z.string().optional(),
+        /** A message the connection's owner wrote: outbound. */
+        fromSelf: condition,
+        from: z.string().min(1),
+        /** Every address list of a message, in reading order. */
+        addresses: z.array(z.string().min(1)).min(1),
+        /** The thread's title is its first message's subject. */
+        subject: z.string().optional(),
+      })
+      .strict(),
+    /**
+     * Where the full-content read put each message's body: the list at
+     * `list` (on the record), joined to `messages` by `id`, the body at `text`.
+     */
+    bodies: z
+      .object({
+        list: z.string().min(1),
+        id: z.string().min(1),
+        text: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
+const common = {
+  version: z.literal(1),
+  read: readDecl,
+  /** The provider's change token (Gmail historyId, Calendar syncToken): W4. */
+  changeToken: z.string().nullable().optional(),
+};
+
+export const syncKindMappingSchema = z.discriminatedUnion("form", [
+  z
+    .object({
+      ...common,
+      shape: z.literal("event"),
+      form: z.literal("record"),
+      record: eventRecord,
+    })
+    .strict(),
+  z
+    .object({
+      ...common,
+      shape: z.literal("person"),
+      form: z.literal("contact"),
+      record: contactRecord,
+    })
+    .strict(),
+  z
+    .object({
+      ...common,
+      shape: z.literal("person"),
+      form: z.literal("correspondents"),
+      record: correspondentsRecord,
+    })
+    .strict(),
+  z
+    .object({
+      ...common,
+      // A channel's bodies come from a full-content read, per record.
+      read: z.object({ ...readFields, detail: detailDecl }).strict(),
+      shape: z.literal("channel"),
+      form: z.literal("thread"),
+      record: threadRecord,
+    })
+    .strict(),
+]);
+
+/** A mapping as authored (defaults optional). */
+export type SyncKindMappingInput = z.input<typeof syncKindMappingSchema>;
+/** A validated mapping (defaults filled). */
+export type SyncKindMapping = z.output<typeof syncKindMappingSchema>;
+export type EventMapping = Extract<SyncKindMapping, { form: "record" }>;
+export type ContactMapping = Extract<SyncKindMapping, { form: "contact" }>;
+export type CorrespondentsMapping = Extract<
+  SyncKindMapping,
+  { form: "correspondents" }
+>;
+export type ThreadMapping = Extract<SyncKindMapping, { form: "thread" }>;
+
+// ── Built-in mappings (the old metadata.sync shape) ─────────────────────────────
+
+const BUILT_IN = new Map<string, SyncKindMapping>();
+
+/** Register the mapping a provider's kind uses when its tool row declares none. */
+export function registerBuiltInMapping(
+  provider: string,
+  kind: string,
+  mapping: SyncKindMappingInput
+): SyncKindMapping {
+  const parsed = syncKindMappingSchema.parse(mapping);
+  BUILT_IN.set(`${provider}\u0000${kind}`, parsed);
+  return parsed;
+}
+
+export function getBuiltInMapping(
+  provider: string,
+  kind: string
+): SyncKindMapping | undefined {
+  return BUILT_IN.get(`${provider}\u0000${kind}`);
+}
+
+export type ReadKindMapping =
+  | { status: "declared"; mapping: SyncKindMapping; exclude: IntakeRule[] }
+  | { status: "built-in"; mapping: SyncKindMapping; exclude: IntakeRule[] }
+  | { status: "none" }
+  | { status: "invalid"; message: string; verb: string };
+
+/**
+ * THE reader (pure). The tool row's `metadata.sync.kinds.<kind>.mapping` when
+ * present, else the built-in mapping, else `none` (the kind has no mapping).
+ * With the mapping come the connection's stored intake rules (`storedIntake`:
+ * the `intake` of its private record, `connection_sync_state`, never the tool
+ * row; none stored, or none given = no rule): what the runner applies, after
+ * the mapping's own `skipWhen`, BEFORE the shape writer, so a skipped record
+ * writes nothing.
+ *
+ * A declared mapping that does not validate, or whose shape/form differs from
+ * the built-in one (the kind's registered writer and profile slugs), is
+ * `invalid`: a bad declaration must fail the kind where the person sees it,
+ * never quietly run the built-in instead (`mappingFor` throws it). Stored
+ * intake rules that do not validate are `invalid` too: running without them
+ * would land the very records the person asked to skip.
+ */
+export function readKindMapping(
+  provider: string,
+  kind: string,
+  toolMetadata: Record<string, unknown> | null | undefined,
+  storedIntake?: unknown
+): ReadKindMapping {
+  // An intake type has ONE name, and an old key stays an alias of it
+  // (`email.thread` = `mail`): the built-in and the row's declaration are found
+  // under either, so a stored `connection_sync_state` row keyed by the old key
+  // keeps working. The asked key is tried first.
+  const keys = intakeTypeKeys(kind);
+  const builtIn = keys
+    .map((k) => getBuiltInMapping(provider, k))
+    .find((m) => m !== undefined);
+  // Not `readPath`: a kind key may hold a dot (`email.thread`).
+  const kinds = step(step(toolMetadata, "sync"), "kinds");
+  const kindEntry = keys.map((k) => step(kinds, k)).find((e) => e != null);
+  const declared = step(kindEntry, "mapping");
+  let found: { status: "declared" | "built-in"; mapping: SyncKindMapping };
+  if (declared === undefined || declared === null) {
+    if (!builtIn) return { status: "none" };
+    found = { status: "built-in", mapping: builtIn };
+  } else {
+    const declaredVerb = readPath(declared, "read.verb");
+    const verb =
+      typeof declaredVerb === "string" && declaredVerb
+        ? declaredVerb
+        : `${kind} mapping`;
+    const parsed = syncKindMappingSchema.safeParse(declared);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return {
+        status: "invalid",
+        verb,
+        message:
+          `The declared sync mapping of ${provider} ${kind} is not valid` +
+          (issue
+            ? ` (${issue.path.map(String).join(".") || "mapping"}: ${issue.message})`
+            : ""),
+      };
+    }
+    if (
+      builtIn &&
+      (parsed.data.shape !== builtIn.shape || parsed.data.form !== builtIn.form)
+    ) {
+      return {
+        status: "invalid",
+        verb,
+        message: `The declared sync mapping of ${provider} ${kind} is ${parsed.data.shape}/${parsed.data.form}; this kind writes ${builtIn.shape}/${builtIn.form}`,
+      };
+    }
+    found = { status: "declared", mapping: parsed.data };
+  }
+
+  if (storedIntake === undefined || storedIntake === null) {
+    return { ...found, exclude: [] };
+  }
+  const rules = intakeRulesSchema.safeParse(storedIntake);
+  if (!rules.success) {
+    const issue = rules.error.issues[0];
+    return {
+      status: "invalid",
+      verb: found.mapping.read.verb,
+      message:
+        `The intake rules of this ${provider} connection for ${kind} are not valid` +
+        (issue
+          ? ` (${issue.path.map(String).join(".") || "rules"}: ${issue.message})`
+          : ""),
+    };
+  }
+  return { ...found, exclude: rules.data.exclude };
+}
+
+export type ReadSuggestedRules =
+  | { status: "ok"; rules: IntakeRule[] }
+  | { status: "invalid"; message: string };
+
+/**
+ * The rules the tool's author suggests for a kind, in declaration order. An
+ * invalid declaration is reported, never half-read (a suggestion is only
+ * offered, so it fails the offer, not the kind's sync).
+ */
+export function readSuggestedRules(
+  toolMetadata: Record<string, unknown> | null | undefined,
+  kind: string
+): ReadSuggestedRules {
+  const kindEntry = step(step(step(toolMetadata, "sync"), "kinds"), kind);
+  const declared = step(kindEntry, "suggestedRules");
+  if (declared === undefined || declared === null) {
+    return { status: "ok", rules: [] };
+  }
+  const parsed = suggestedRulesSchema.safeParse(declared);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return {
+      status: "invalid",
+      message:
+        `The suggested intake rules of ${kind} are not valid` +
+        (issue
+          ? ` (${issue.path.map(String).join(".") || "rules"}: ${issue.message})`
+          : ""),
+    };
+  }
+  return {
+    status: "ok",
+    rules: Object.entries(parsed.data).map(([key, body]) => ({ key, ...body })),
+  };
+}
+
+// ── Params ──────────────────────────────────────────────────────────────────────
+
+export type MappingVariables = Record<string, string | number | null>;
+
+const VAR = /\{([a-zA-Z]+)\}/g;
+
+/**
+ * One param value with its `{variables}` filled. A value that is exactly one
+ * variable keeps the variable's type (`{pageSize}` stays a number). Returns
+ * `undefined` when a variable it names has no value (the param is left out).
+ */
+export function fillParam(
+  value: string | number | boolean,
+  vars: MappingVariables
+): string | number | boolean | undefined {
+  if (typeof value !== "string") return value;
+  const whole = /^\{([a-zA-Z]+)\}$/.exec(value);
+  if (whole) {
+    const v = vars[whole[1]!];
+    return v === null || v === undefined || v === "" ? undefined : v;
+  }
+  let missing = false;
+  const filled = value.replace(VAR, (_m, name: string) => {
+    const v = vars[name];
+    if (v === null || v === undefined || v === "") {
+      missing = true;
+      return "";
+    }
+    return String(v);
+  });
+  return missing ? undefined : filled;
+}
+
+export function fillParams(
+  params: Record<string, string | number | boolean>,
+  vars: MappingVariables
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    const filled = fillParam(value, vars);
+    if (filled !== undefined) out[key] = filled;
+  }
+  return out;
+}
+
+/** Whether a read pages across the kind's configured sources (`{source}`). */
+export function readUsesSources(read: SyncKindMapping["read"]): boolean {
+  return [
+    ...Object.values(read.params),
+    ...Object.values(read.steadyParams),
+  ].some((v) => typeof v === "string" && v.includes("{source}"));
+}

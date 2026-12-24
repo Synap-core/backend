@@ -14,7 +14,9 @@
  *     its code names in `callProvider(...)` (the runtime lets it call any of
  *     the person's connections, each call governed), a declarative verb's
  *     provider connection and fixed `baseUrlOverride` host, nothing for a
- *     builtin (it runs in the pod);
+ *     builtin (it runs in the pod) EXCEPT the built-ins that read outside
+ *     (`builtinStepReach`): `http.get_json` the host of the URL its step
+ *     writes out, `web.read` any public page (`ANY_PUBLIC_HOST`);
  *   - a `fetch` step / `webhook` output → its URL's host, when the URL is
  *     written out (not built from run data).
  * Anything it cannot read — a verb no skill answers for this viewer, a URL
@@ -39,6 +41,7 @@ import {
 } from "@synap/database";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import {
+  ANY_PUBLIC_HOST,
   isLikelyUUID,
   isCompositeProposalData,
   type ProposalPartReach,
@@ -51,6 +54,8 @@ import {
 
 /** The columns of a skill row that say where it reaches. */
 export interface SkillReachRow {
+  /** The verb it answers (a built-in's reach depends on which one). */
+  name?: unknown;
   kind?: unknown;
   metadata?: unknown;
   providerSpec?: unknown;
@@ -190,6 +195,76 @@ export function skillReach(row: SkillReachRow): ProposalPartReach | null {
   }
 }
 
+/**
+ * Where ONE step of a built-in verb reaches, read from the arguments it is
+ * given (`data.inputMapping`, what the automation step hands the verb). A
+ * built-in runs in the pod, so most reach nothing; two read outside it:
+ *   - `http.get_json`: the host of its `url` when written out (the run then
+ *     refuses it unless the host is on the pod's allow-list); a URL built
+ *     while it runs is counted as unread, never "nothing";
+ *   - `web.read`: any public page (`ANY_PUBLIC_HOST`), whatever its `url`;
+ *   - `messaging.send`: the messaging tool it writes through (`provider`, a
+ *     person's connection) when written out; one built while it runs is
+ *     counted as unread (finding a959d0a3: it was read as "nothing").
+ * Shared by the review's reach and the allow-list's "what uses it"
+ * (`routers/gov-config.ts`), so the two never read a step differently.
+ */
+export function builtinStepReach(
+  verbId: string,
+  args: unknown
+): ProposalPartReach {
+  switch (verbId) {
+    case "http.get_json": {
+      const host = literalHost(bag(args)?.url);
+      return host
+        ? { hosts: [host], connections: [], unreadSteps: 0 }
+        : { hosts: [], connections: [], unreadSteps: 1 };
+    }
+    case "web.read":
+      return { hosts: [ANY_PUBLIC_HOST], connections: [], unreadSteps: 0 };
+    case "messaging.send": {
+      const provider = str(bag(args)?.provider);
+      return provider && !provider.includes("{{")
+        ? {
+            hosts: [],
+            connections: [resolveServiceName(provider)],
+            unreadSteps: 0,
+          }
+        : { hosts: [], connections: [], unreadSteps: 1 };
+    }
+    default:
+      return { hosts: [], connections: [], unreadSteps: 0 };
+  }
+}
+
+/** The verbs whose reach is read live, from pod state, for a catalog row. */
+export const LIVE_REACH_VERBS = ["http.get_json"] as const;
+
+/**
+ * Where each named verb can reach TODAY, read from the pod, for the
+ * catalog's row (`synap_list_capabilities`): `http.get_json` reaches the hosts
+ * on the pod's allow-list (`listAllowedHosts`), and only those. Verbs not in
+ * {@link LIVE_REACH_VERBS} are absent: not measured, never "nothing". Reads
+ * nothing when no such verb is named.
+ */
+export async function readLiveVerbReach(
+  names: Iterable<string>
+): Promise<Map<string, ProposalPartReach>> {
+  const out = new Map<string, ProposalPartReach>();
+  const wanted = new Set(names);
+  if (wanted.has("http.get_json")) {
+    // Lazy: the allow-list module pulls in the guarded fetch.
+    const { listAllowedHosts } =
+      await import("../capabilities/http-get-json.js");
+    out.set("http.get_json", {
+      hosts: await listAllowedHosts(),
+      connections: [],
+      unreadSteps: 0,
+    });
+  }
+  return out;
+}
+
 /** The action nodes of a stored flow. */
 function flowNodes(flow: unknown): Bag[] {
   const nodes = bag(flow)?.nodes;
@@ -201,6 +276,29 @@ function flowNodes(flow: unknown): Bag[] {
     : [];
 }
 
+/**
+ * The hosts an automation's `http.get_json` steps read (written-out URLs,
+ * `builtinStepReach`), and how many such steps build their URL while they
+ * run. The allow-list's "what uses it" (`govConfig.allowedHosts`).
+ */
+export function httpGetJsonFlowHosts(flow: unknown): {
+  hosts: string[];
+  unreadSteps: number;
+} {
+  const hosts = new Set<string>();
+  let unreadSteps = 0;
+  for (const node of flowNodes(flow)) {
+    const data = bag(node.data) ?? {};
+    if (node.type !== "capability" || str(data.verbId) !== "http.get_json") {
+      continue;
+    }
+    const reach = builtinStepReach("http.get_json", data.inputMapping);
+    reach.hosts.forEach((h) => hosts.add(h));
+    unreadSteps += reach.unreadSteps;
+  }
+  return { hosts: [...hosts].sort(), unreadSteps };
+}
+
 /** What an automation's flow can reach, step by step. */
 export function flowReach(
   flow: unknown,
@@ -209,12 +307,16 @@ export function flowReach(
   const hosts = new Set<string>();
   const connections = new Set<string>();
   let unreadSteps = 0;
-  const addSkill = (row: SkillReachRow | undefined) => {
+  const addSkill = (row: SkillReachRow | undefined, args: unknown) => {
     if (!row) {
       unreadSteps++;
       return;
     }
-    const reach = skillReach(row);
+    const name = str(row.name);
+    const reach =
+      row.kind === "builtin" && name
+        ? builtinStepReach(name, args)
+        : skillReach(row);
     reach?.hosts.forEach((h) => hosts.add(h));
     reach?.connections.forEach((c) => connections.add(c));
     unreadSteps += reach?.unreadSteps ?? 0;
@@ -229,12 +331,12 @@ export function flowReach(
     switch (node.type) {
       case "capability": {
         const verbId = str(data.verbId);
-        addSkill(verbId ? lookup.byVerb(verbId) : undefined);
+        addSkill(verbId ? lookup.byVerb(verbId) : undefined, data.inputMapping);
         break;
       }
       case "skill": {
         const skillId = str(data.skillId);
-        addSkill(skillId ? lookup.byId(skillId) : undefined);
+        addSkill(skillId ? lookup.byId(skillId) : undefined, data.inputMapping);
         break;
       }
       case "fetch":
@@ -304,46 +406,87 @@ export async function readStepSkillLookups(
   }
   const lookups = new Map<string | null, StepSkillLookup>();
   for (const [workspaceId, { verbs, ids }] of wanted) {
-    const found = await db
-      .select({
-        id: skills.id,
-        name: skills.name,
-        kind: skills.kind,
-        metadata: skills.metadata,
-        providerSpec: skills.providerSpec,
-        code: skills.code,
-      })
-      .from(skills)
-      .where(
-        and(
-          answeringSkillsWhere(userId, workspaceId),
-          or(
-            verbs.size ? inArray(skills.name, [...verbs]) : undefined,
-            ids.size ? inArray(skills.id, [...ids]) : undefined
-          )
-        )
-      )
-      .orderBy(...answeringSkillOrder());
-    const required = await readRequiredToolNames(
-      userId,
-      found.map((row) => row.id)
+    lookups.set(
+      workspaceId,
+      await lookupForWorkspace(userId, workspaceId, verbs, ids)
     );
-    const byName = new Map<string, SkillReachRow>();
-    const byId = new Map<string, SkillReachRow>();
-    for (const skillRow of found) {
-      const row = { ...skillRow, requiredTools: required.get(skillRow.id) };
-      // Ordered: the first of a name is the one the run door would pick.
-      if (!byName.has(row.name)) byName.set(row.name, row);
-      byId.set(row.id, row);
-    }
-    lookups.set(workspaceId, {
-      byVerb: (verbId) => byName.get(verbId),
-      byId: (skillId) => byId.get(skillId),
-    });
   }
   const none: StepSkillLookup = {
     byVerb: () => undefined,
     byId: () => undefined,
   };
   return (workspaceId) => lookups.get(workspaceId) ?? none;
+}
+
+/**
+ * The skills `userId` would run for these verbs and skill ids in one
+ * workspace, through the run door's rule (`answeringSkillsWhere`, ordered as
+ * it picks). A failed read throws.
+ */
+async function lookupForWorkspace(
+  userId: string,
+  workspaceId: string | null,
+  verbs: ReadonlySet<string>,
+  ids: ReadonlySet<string>
+): Promise<StepSkillLookup> {
+  if (verbs.size === 0 && ids.size === 0)
+    return { byVerb: () => undefined, byId: () => undefined };
+  const found = await db
+    .select({
+      id: skills.id,
+      name: skills.name,
+      kind: skills.kind,
+      metadata: skills.metadata,
+      providerSpec: skills.providerSpec,
+      code: skills.code,
+    })
+    .from(skills)
+    .where(
+      and(
+        answeringSkillsWhere(userId, workspaceId),
+        or(
+          verbs.size ? inArray(skills.name, [...verbs]) : undefined,
+          ids.size ? inArray(skills.id, [...ids]) : undefined
+        )
+      )
+    )
+    .orderBy(...answeringSkillOrder());
+  const required = await readRequiredToolNames(
+    userId,
+    found.map((row) => row.id)
+  );
+  const byName = new Map<string, SkillReachRow>();
+  const byId = new Map<string, SkillReachRow>();
+  for (const skillRow of found) {
+    const row = { ...skillRow, requiredTools: required.get(skillRow.id) };
+    // Ordered: the first of a name is the one the run door would pick.
+    if (!byName.has(row.name)) byName.set(row.name, row);
+    byId.set(row.id, row);
+  }
+  return {
+    byVerb: (verbId) => byName.get(verbId),
+    byId: (skillId) => byId.get(skillId),
+  };
+}
+
+/**
+ * The lookup for ONE flow about to be stored (an automation create, edit or
+ * switch-on): the same read as a review's, for the person it runs for in its
+ * space.
+ */
+export async function readFlowStepSkillLookup(
+  flow: unknown,
+  userId: string,
+  workspaceId: string | null
+): Promise<StepSkillLookup> {
+  const verbs = new Set<string>();
+  const ids = new Set<string>();
+  for (const node of flowNodes(flow)) {
+    const d = bag(node.data) ?? {};
+    const verbId = node.type === "capability" ? str(d.verbId) : null;
+    const skillId = node.type === "skill" ? str(d.skillId) : null;
+    if (verbId) verbs.add(verbId);
+    if (skillId && isLikelyUUID(skillId)) ids.add(skillId);
+  }
+  return lookupForWorkspace(userId, workspaceId, verbs, ids);
 }

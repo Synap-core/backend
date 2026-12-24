@@ -38,11 +38,13 @@ describe("capabilityStatus — the ONE mark, list and page", () => {
     expect(capabilityStatus({ card: card("ready"), health: OK })).toEqual({
       kind: "healthy",
       label: "On",
+      quiet: true,
     });
     // No run yet is still On: being on is the card's fact, not the runs'.
     expect(capabilityStatus({ card: card("ready"), health: NONE })).toEqual({
       kind: "healthy",
       label: "On",
+      quiet: true,
     });
   });
 
@@ -63,6 +65,7 @@ describe("capabilityStatus — the ONE mark, list and page", () => {
     expect(capabilityStatus({ card: card("draft", 0), health: OK })).toEqual({
       kind: "healthy",
       label: "On",
+      quiet: true,
     });
   });
 
@@ -99,6 +102,7 @@ describe("approvedStatus", () => {
     expect(approvedStatus({ approved: true })).toEqual({
       kind: "healthy",
       label: "On",
+      quiet: true,
     });
     expect(approvedStatus({ approved: false })).toEqual({
       kind: "stale",
@@ -147,7 +151,7 @@ describe("capabilityStatus — its access to the service (founder dogfood 2026-1
   it("an empty or absent list changes nothing", () => {
     expect(
       capabilityStatus({ card: { ...card("ready"), toolsOff: [] }, health: OK })
-    ).toEqual({ kind: "healthy", label: "On" });
+    ).toEqual({ kind: "healthy", label: "On", quiet: true });
     expect(capabilityStatus({ card: card("ready"), health: OK }).label).toBe(
       "On"
     );

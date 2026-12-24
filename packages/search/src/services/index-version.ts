@@ -25,11 +25,22 @@ import { podSettings } from "@synap/database/schema";
 export const SEARCH_INDEX_VERSIONS: Readonly<Record<string, number>> = {
   // 2: `description` holds the entity's preview (it was always empty), and a
   //    full reindex folds the linked document body into `content`.
-  entities: 2,
+  // 3: an untitled entity is indexed (`title` optional: the import refused
+  //    it before, finding 2d40acc3) and a pod-wide entity carries the space
+  //    it was filed for (`homeWorkspaceId`), so that space's members find it.
+  entities: 3,
+  // 1: an agent is indexed as the pod-wide record it is (no invented space,
+  //    its owner type and owning person): the import refused every agent
+  //    before (finding 2d40acc3, 0 of 36 on 3 Dec 2026).
+  agents: 1,
   // 1: an entity's, view's or skill's body, and an entity's picture, are no
   //    longer indexed as documents (`indexableDocumentWhere`). The reindex
   //    prunes the rows an older indexer wrote.
   documents: 1,
+  // 1: a message landed through the message-fact door (room posts, agent
+  //    replies, hub channel and thread writes) is indexed (finding
+  //    ff0173a7): none of them were before, so the reindex backfills them.
+  messages: 1,
 };
 
 /** The collections whose stamped version is below `SEARCH_INDEX_VERSIONS`. */

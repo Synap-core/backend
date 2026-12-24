@@ -13,8 +13,10 @@ import { join } from "path";
  * degrade to `"missing"` (the connectable state), never to `"unavailable"`.
  *
  * The invariant has two load-bearing sites in capability-catalog.ts:
- *   1. `loadConnState()` only ever assigns `providerAvailable` INSIDE the
- *      `if (declared.ok)` guard — i.e. only when Nango actually answered.
+ *   1. `loadProviderConnections()` (the one broker read `loadConnState()`
+ *      calls) only ever assigns `providerAvailable` INSIDE the
+ *      `if (declared?.ok)` guard — i.e. only when Nango actually answered
+ *      (`declared` is null when availability was not asked for).
  *      An unconditional assignment (or one moved outside the guard) reopens
  *      the "unknown reads as known-absent" bug.
  *   2. `deriveConnection()` only returns `state: "unavailable"` behind a
@@ -29,11 +31,11 @@ import { join } from "path";
  * is `null` — asserted BEHAVIOURALLY below; the scans then pin that the
  * catalog reaches them only the guarded way.
  *
- * Neither function is exported (loadConnState touches the `secrets` table —
+ * These are read at source level (the broker read is async and networked —
  * not unit-testable without DB mocks; deriveConnection is pure but kept
  * private) so this is source-level static analysis, matching the style of
  * the other tripwires in this directory. If this fails: you moved the
- * `providerAvailable` assignment out of the `declared.ok` guard, added a
+ * `providerAvailable` assignment out of the `declared?.ok` guard, added a
  * second assignment site, or made `deriveConnection` return "unavailable"
  * without checking `providerAvailable !== null`. Fix capability-catalog.ts —
  * do NOT loosen this test.
@@ -85,8 +87,11 @@ describe("tripwire: connector availability degrades unknown → missing, never u
     );
   });
 
-  it("loadConnState assigns providerAvailable exactly once, only inside the `declared.ok` guard", () => {
-    const body = extractFunctionBody(src, /async function loadConnState\(/);
+  it("loadProviderConnections assigns providerAvailable exactly once, only inside the `declared?.ok` guard", () => {
+    const body = extractFunctionBody(
+      src,
+      /async function loadProviderConnections\(/
+    );
 
     // All reassignments (not the `let providerAvailable = null` init, which
     // uses `:` for the type annotation right before `=`).
@@ -95,7 +100,7 @@ describe("tripwire: connector availability degrades unknown → missing, never u
     const allAssignments = body.match(ASSIGN) ?? [];
     expect(allAssignments.length).toBe(1);
 
-    const ifBlock = extractFunctionBody(body, /if\s*\(declared\.ok\)/);
+    const ifBlock = extractFunctionBody(body, /if\s*\(declared\?\.ok\)/);
     const assignmentsInGuard = ifBlock.match(ASSIGN) ?? [];
     expect(assignmentsInGuard.length).toBe(1);
   });

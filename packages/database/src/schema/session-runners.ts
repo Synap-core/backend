@@ -23,15 +23,28 @@
  * Since 0389 it also carries the model and provider the runner says it runs
  * on (`X-Synap-Model` / `X-Synap-Model-Provider`): facts, not identity.
  *
+ * Since 0497 it also records how a worker's run ENDED: its exit code
+ * (`X-Synap-Run-Exit`, text so a signal name fits), its verdict
+ * (`X-Synap-Run-Verdict`: done / blocked / failed) and which program launched
+ * it (`launched_by`, from `X-Synap-Runner`: worker / waker / bridge).
+ *
+ * Since 0510 a worker's run carries the RUN FENCE: which run of the session it
+ * is (`run_epoch`, from its claim) and whether it was replaced (`fenced_at`,
+ * `fenced_by`; since 0538 also who: `fenced_by_user_id`, `fenced_by_agent_id`).
+ * A fenced run is never live and its writes are refused
+ * (`services/focus-sessions/run-fence.ts`).
+ *
  * Read floor = the session's (`sessionRunnerReadableWhere`,
  * `access/registry.ts`). `user_id` is the session owner, copied as the
  * visibility floor like `session_evaluations.user_id`.
  */
 
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
   text,
+  integer,
   timestamp,
   primaryKey,
   index,
@@ -111,6 +124,52 @@ export const sessionRunners = pgTable(
      * unlisted one. NULL = unknown, never "anthropic". Never a URL.
      */
     provider: text("provider"),
+    /**
+     * How the run's process ended (0497, `X-Synap-Run-Exit`): an integer exit
+     * code or a signal name (`SIGTERM`). NULL = not ended, or none said.
+     */
+    exitCode: text("exit_code"),
+    /** The run's verdict at its end (0497, `RUN_VERDICTS`); NULL = none said. */
+    verdict: text("verdict"),
+    /**
+     * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+     * reason, decoded, at most 300 characters. NULL = none said, or no verdict.
+     */
+    verdictReason: text("verdict_reason"),
+    /**
+     * Why the run CANNOT run (0557): a HELD code of the one cannot-run
+     * vocabulary (`CANNOT_RUN_REASONS`), from its end report's reason
+     * (`"<CODE>: <message>"`) or written by the pod when it refuses the run
+     * its GitHub pass. Never a transient code. NULL = no held reason known.
+     */
+    reasonCode: text("reason_code"),
+    /** The program that launched it (0497, `RUN_LAUNCHERS`); NULL = unknown. */
+    launchedBy: text("launched_by"),
+    /**
+     * Which run of the session this is (0510): 1, 2, ... in claim order (the
+     * worker's claim, else its run's first call naming the session). NULL =
+     * not a worker's run (the bridge, an interactive conversation): never
+     * fenced. Every row of one process on one session carries the same epoch.
+     */
+    runEpoch: integer("run_epoch"),
+    /** When the run was replaced (0510); NULL = it still holds the session. */
+    fencedAt: timestamp("fenced_at", { mode: "date", withTimezone: true }),
+    /**
+     * What replaced it (0510): the newer run's process key, or a cause
+     * (`RUN_FENCE_CAUSES`): `handoff` (its agent was taken off the session),
+     * `closed` (the session ended), `stop` (a person stopped it), `takeover`
+     * (a person took the session over), `reassign` (the session was handed
+     * to another agent in the same act).
+     */
+    fencedBy: text("fenced_by"),
+    /**
+     * Who fenced it (0538): the person the act was for (who acted, or who
+     * approved the agent's proposal). NULL = before 0538, or a newer run's
+     * claim.
+     */
+    fencedByUserId: text("fenced_by_user_id"),
+    /** The agent that acted or proposed the act (0538); NULL = the person acted directly. */
+    fencedByAgentId: text("fenced_by_agent_id"),
     firstSeenAt: timestamp("first_seen_at", {
       mode: "date",
       withTimezone: true,
@@ -134,6 +193,16 @@ export const sessionRunners = pgTable(
       table.clientKey,
       table.processKey
     ),
+    /** A worker's processes, by key: its poll's heartbeat and fenced runs (0510). */
+    processIdx: index("idx_session_runners_process").on(table.processKey),
+    /**
+     * A person's runs held by a cannot-run reason (0557): the grant door
+     * clears them in one bounded UPDATE (`setAgentGithubPush`). Partial: most
+     * rows hold none.
+     */
+    reasonCodeIdx: index("idx_session_runners_reason_code")
+      .on(table.userId)
+      .where(sql`${table.reasonCode} IS NOT NULL`),
   })
 );
 

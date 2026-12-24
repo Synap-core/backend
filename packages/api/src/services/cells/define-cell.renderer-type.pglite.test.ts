@@ -41,7 +41,7 @@ vi.mock("../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 
-import { widgetDefinitions } from "@synap/database";
+import { widgetDefinitions, widgetDefinitionVersions } from "@synap/database";
 import { defineCell } from "./define-cell.js";
 
 const BASIC =
@@ -92,6 +92,8 @@ const define = (
 
 beforeAll(async () => {
   await h.client!.exec(ddlFor(widgetDefinitions as never));
+  // Every write keeps a version (0480).
+  await h.client!.exec(ddlFor(widgetDefinitionVersions as never));
   // The production unique index the space branch's ON CONFLICT targets.
   await h.client!.exec(
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`

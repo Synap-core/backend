@@ -43,6 +43,9 @@ const h = vi.hoisted(() => ({
   sockets: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -63,10 +66,22 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The notification's fact is owed in its transaction (E-β2): stubbed here.
+  oweEvent: async () => ({
+    id: crypto.randomUUID(),
+    at: new Date(),
+    type: "notification.created.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../expo-push.js", () => ({
   sendExpoPush: async (input: Record<string, unknown>) => {
     h.pushes.push(input);

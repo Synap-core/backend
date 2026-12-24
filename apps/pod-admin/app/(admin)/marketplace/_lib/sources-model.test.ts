@@ -275,8 +275,9 @@ describe("install area", () => {
     ).toBe(
       "I accept that it can use my existing Gmail, Notion and Slack connections."
     );
-    expect(riskLines(risks)).toEqual([
-      "Connects: nango://google-mail",
+    // The pod never sends a `nango://` ref in `connectors` (it is the
+    // existing-connection list's); the line names the service only.
+    expect(riskLines({ ...risks, connectors: [] })).toEqual([
       "Uses your existing Gmail connection",
     ]);
   });

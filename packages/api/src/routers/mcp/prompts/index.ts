@@ -74,7 +74,7 @@ export const prompts = {
                 type: "text",
                 text: `You are connected to Synap — the user's sovereign knowledge infrastructure. All their projects, tasks, contacts, decisions, notes, and memory live here. Operate in Synap-first mode:
 
-1. ORIENT FIRST: Call synap_orient at the start of every session — it returns a light lens map. Two composable lenses: a PROJECT is a company/initiative (what you organize by); a WORKSPACE is an operational domain (Foundation, CRM, Marketing, Finance…) where data lives. Reads default pod-wide; writes default to a workspace. When the user has projects, orient around them; if they have none (a fresh single-domain pod), don't push project-framing. Never assume what exists. If a project clearly lacks a domain it needs — and the user hasn't declined it — offer once, at the end, to set it up.
+1. ORIENT FIRST: Call synap_orient at the start of every session — it returns a light lens map. A WORKSPACE (space) is the home of one main thing and its states; a PROJECT is the home of all the work on a big thing, opened once, for as long as there is work: new wishes become new goals in it. Reads default pod-wide; writes default to a workspace. When the user has projects, orient around them; if they have none (a fresh single-domain pod), don't push project-framing. Never assume what exists. If a project clearly lacks a domain it needs — and the user hasn't declined it — offer once, at the end, to set it up.
 
 2. ASK BEFORE ANSWERING: Before answering any question about the user's projects, tasks, people, decisions, or data — call synap_ask (the one recall door; it routes across entities, runbooks, and remembered facts). Do not answer from your own training when Synap has the authoritative answer.
 
@@ -99,10 +99,10 @@ Synap is the ground truth. Prefer it over your own knowledge for anything about 
                 type: "text",
                 text: `You are turning a user INTENT into Synap structure. Load synap_load_skill({ref:"system/synap/from-intent"}) and follow it.
 
-1. Orient + list_profiles. If startHere.pendingReview.count > 0, raise the queue first.
-2. REUSE. If orient.projects already names this company/commitment, that is the project — ask to reuse; do not mint a twin.
-3. Ask only what is still unknown. EXTEND FIRST (system/synap-schema/extend-first). Hats on ANY kind.
-4. First user-facing reply: short reuse/extend map + ONE next write to confirm. Never a 7-step plan. Never onboard an empty workspace just because it is empty. Never invent CLI.
+1. Orient + list_profiles. If startHere.pendingReview.count > 0, check those proposals for this request: revise one, never file a twin.
+2. REUSE. If orient.projects already covers this thing, that is the project: new wishes become new goals in it, never a new project.
+3. Which thing is this about, what state is it in, what is the next state? Decide it yourself. EXTEND FIRST (system/synap-schema/extend-first). Hats on ANY kind.
+4. First user-facing reply: one small thing asked for directly: start it. Else show ONE plan in a few lines (what is reused, project, goal, 2 to 5 checks, first sessions), wait for one yes, then file it. Never a 7-step sequence. Never onboard an empty workspace just because it is empty. Never invent CLI.
 5. Missing DOMAIN only → agent-os. proposed is success.`,
               },
             },
@@ -110,7 +110,7 @@ Synap is the ground truth. Prefer it over your own knowledge for anything about 
               role: "user",
               content: {
                 type: "text",
-                text: `User intent: ${args?.projectName || "Untitled"}\n\n${args?.description || ""}\n\nFollow from-intent: orient, ask what is still unknown (commitment / domains / thing vs hat vs relationship-with-a-life), propose extend-first structure, confirm, then write.`,
+                text: `User intent: ${args?.projectName || "Untitled"}\n\n${args?.description || ""}\n\nFollow from-intent: orient, decide the objects, show one plan in a few lines, wait for one yes, then file it.`,
               },
             },
           ],

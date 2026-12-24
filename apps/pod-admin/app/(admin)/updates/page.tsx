@@ -10,20 +10,33 @@
  *                      both stored on the POD
  *                      (`/api/pod-updates`). Editable only by a pod admin
  *                      (`canEdit`); the pod re-checks on every write.
- *   • Update now     — the exact host command. The console cannot run host
- *                      commands (the engine runs on the machine hosting the
- *                      pod), so it says so and offers the command to copy.
+ *   • Update now     — a button (pod admins): the host action door
+ *                      (`podHealth.requestAction` "update-now"); the HOST
+ *                      picks the release (its channel's latest), refuses a
+ *                      pinned pod, and runs it like any update request. The
+ *                      console never shows a command to type on the server
+ *                      (founder, 21 Dec 2026).
+ *   • Renderers      — a door to Building blocks › Renderers, where Synap's
+ *                      renderers and their updates are handled (one door:
+ *                      this page never draws a second copy). That card
+ *                      links back to Auto-update and Update now here.
+ *
+ * Words: `_lib/copy.ts` (English source, French draft).
  *
  * A failed read is an error with Retry, never the default setting shown as the
  * owner's choice; a 404 is an older pod that cannot do this yet.
  */
 
-import { Radio, RadioGroup, Switch, addToast } from "@heroui/react";
+import { Button, Radio, RadioGroup, Switch, addToast } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { CommandLine } from "../../_lib/command-line";
+import type { TFunction } from "@synap-core/types/i18n";
+import Link from "next/link";
+import { useEffect, useState, type ReactNode } from "react";
+import { trpc } from "../../../lib/trpc";
+import { useHostActions } from "../health/_lib/use-host-actions";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { navLabel } from "../../../lib/console-nav";
+import { displayTabHref } from "../display/_lib/display-tabs";
 import { PageHeader, PageShell } from "../components/page-header";
 import {
   ResourceRowEmpty,
@@ -33,10 +46,23 @@ import {
 import { SectionCard } from "../components/section-card";
 import { StatusPill } from "../components/status-pill";
 import {
+  AUTO_UPDATE_ANCHOR,
+  autoSubline,
   currentRelease,
+  diskCleanFor,
+  hostLine,
+  type HostLine,
+  type HostMark,
   outcomeView,
+  PENDING_STUCK_MS,
+  shownAuto,
+  shownChannel,
   UPDATE_CHANNELS,
-  updateCommand,
+  UPDATE_NOW_ANCHOR,
+  UPDATE_NOW_ACTION,
+  updateNowState,
+  type HostActionsView,
+  type UpdateNowState,
   type PodUpdatesView,
   type UpdateChannel,
   type UpdateSettings,
@@ -47,32 +73,39 @@ import {
   readPodUpdatesResponse,
   usePodUpdates,
 } from "./_lib/use-pod-updates";
+import { en, fr } from "./_lib/copy";
+import { useT } from "../../../lib/i18n/locale-provider";
+
+const CATALOGS = { en, fr };
 
 export default function UpdatesPage() {
+  const t = useT(CATALOGS);
   const q = usePodUpdates();
 
   return (
     <PageShell>
       <PageHeader
         title={navLabel("updates")}
-        description="Which version your pod runs and how it updates."
+        description={t("page.description")}
       />
       {q.isLoading ? (
         // The three cards the page lands with, so nothing jumps on arrival.
         <div className="flex flex-col gap-4" aria-busy="true">
-          {["Release", "Auto-update", "How to update now"].map((title) => (
-            <SectionCard key={title} title={title}>
-              <ResourceRowSkeleton count={title === "Release" ? 2 : 1} />
-            </SectionCard>
-          ))}
+          {(["release.title", "auto.title", "now.title"] as const).map(
+            (key) => (
+              <SectionCard key={key} title={t(key)}>
+                <ResourceRowSkeleton count={key === "release.title" ? 2 : 1} />
+              </SectionCard>
+            )
+          )}
         </div>
       ) : q.isError || !q.data ? (
-        <SectionCard title="Release">
+        <SectionCard title={t("release.title")}>
           {q.error instanceof PodUpdatesError && q.error.status === 404 ? (
-            <ResourceRowEmpty message="This pod manages updates in a newer version. Update it once from the machine hosting it, then come back." />
+            <ResourceRowEmpty message={t("release.older")} />
           ) : (
             <ResourceRowError
-              message="Couldn't read this pod's update status."
+              message={t("release.failed")}
               onRetry={() => void q.refetch()}
             />
           )}
@@ -80,11 +113,45 @@ export default function UpdatesPage() {
       ) : (
         <div className="flex flex-col gap-4">
           <ReleaseCard view={q.data} />
-          <AutoUpdateCard view={q.data} />
-          <UpdateNowCard channel={q.data.settings.channel} />
+          <div id={AUTO_UPDATE_ANCHOR} className="scroll-mt-4">
+            <AutoUpdateCard view={q.data} />
+          </div>
+          <div id={UPDATE_NOW_ANCHOR} className="scroll-mt-4">
+            <UpdateNowCard
+              channel={shownChannel(q.data)}
+              canEdit={q.data.canEdit}
+            />
+          </div>
         </div>
       )}
+      <div className="mt-4">
+        <RenderersDoor />
+      </div>
     </PageShell>
+  );
+}
+
+// ─── Renderers: a door to Display ──────────────────────────────────
+
+function RenderersDoor() {
+  const t = useT(CATALOGS);
+  return (
+    <SectionCard title={t("renderers.title")}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12.5px] text-foreground/65">
+          {t("renderers.door")}
+        </p>
+        <Button
+          as={Link}
+          href={displayTabHref("renderers")}
+          size="sm"
+          radius="md"
+          variant="flat"
+        >
+          {t("renderers.door.open")}
+        </Button>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -104,29 +171,33 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function ReleaseCard({ view }: { view: PodUpdatesView }) {
+  const t = useT(CATALOGS);
   const { lastUpdate } = view;
   const release = currentRelease(lastUpdate);
   const outcome =
     lastUpdate.kind === "recorded" ? outcomeView(lastUpdate.outcome) : null;
   const when = lastUpdate.kind === "recorded" ? lastUpdate.outcome.at : null;
+  // No room to update: the same clean action Pod health offers (one door).
+  const cleanAction = view.canEdit ? diskCleanFor(lastUpdate) : null;
+  const { onHostAction, sendingAction } = useHostActions();
 
   return (
-    <SectionCard title="Release" hint="What this pod runs, and the last update">
+    <SectionCard title={t("release.title")} hint={t("release.hint")}>
       <div className="flex flex-col gap-4">
         <dl className="flex flex-col gap-2">
           <Fact
-            label="Current release"
+            label={t("release.current")}
             value={
               release ? (
                 <span className="font-mono">{release}</span>
               ) : (
-                "Not recorded"
+                t("release.notRecorded")
               )
             }
           />
           {when && (
             <Fact
-              label="Last update"
+              label={t("release.last")}
               value={`${formatTimestamp(when)} (${formatRelative(when)})`}
             />
           )}
@@ -139,16 +210,32 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
               <p className="text-[13px] text-foreground">{outcome.sentence}</p>
               {outcome.reason && (
                 <p className="text-[12.5px] text-foreground/65">
-                  Why: {outcome.reason}
+                  {t("release.why", { reason: outcome.reason })}
                 </p>
+              )}
+              {cleanAction && (
+                <div className="flex flex-col items-start gap-1 pt-1">
+                  <p className="text-[12.5px] text-foreground/65">
+                    {t("release.disk.hint")}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    isLoading={sendingAction === cleanAction}
+                    isDisabled={sendingAction !== null}
+                    onPress={() => onHostAction(cleanAction)}
+                  >
+                    {t("release.disk.run")}
+                  </Button>
+                </div>
               )}
             </div>
           </div>
         ) : (
           <p className="text-[12.5px] text-foreground/65">
             {lastUpdate.kind === "unreadable"
-              ? "The record of the last update couldn't be read."
-              : "No update has run on this pod yet."}
+              ? t("release.unreadable")
+              : t("release.none")}
           </p>
         )}
       </div>
@@ -158,9 +245,78 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
 
 // ─── Auto-update ────────────────────────────────────────────────────
 
+/** The mark's word and the line's sentence: the words are `copy.ts`'s, the choice is `hostLine`'s. */
+type T = TFunction<typeof en>;
+
+const MARK_KEYS: Record<HostMark, keyof typeof en> = {
+  scheduled: "auto.host.mark.scheduled",
+  notRunning: "auto.host.mark.notRunning",
+  waiting: "auto.host.mark.waiting",
+  notScheduled: "auto.host.mark.notScheduled",
+  serverDecides: "auto.host.mark.serverDecides",
+  notReportedYet: "auto.host.mark.notReportedYet",
+  unreadable: "auto.host.mark.unreadable",
+};
+
+function hostSentence(t: T, line: HostLine): string {
+  const { channel, window } = line.params;
+  // An empty window drops its clause rather than printing "nightly  (server time)".
+  const hasWindow = window.length > 0;
+  switch (line.token) {
+    case "on":
+      return hasWindow
+        ? t("auto.host.on", { channel, window })
+        : t("auto.host.onNoWindow", { channel });
+    case "overrideOn":
+      return hasWindow
+        ? t("auto.host.overrideOn", { channel, window })
+        : t("auto.host.overrideOnNoWindow", { channel });
+    case "overrideOff":
+      return t("auto.host.overrideOff");
+    case "timerOffLinked":
+      return t("auto.host.timerOffLinked");
+    case "timerOff":
+      return t("auto.host.timerOff");
+    case "timerInactive":
+      return t("auto.host.timerInactive");
+    case "hostOff":
+      return t("auto.host.hostOff");
+    case "pending":
+      return t("auto.host.pending");
+    case "absent":
+      return t("auto.host.absent");
+    case "unreadable":
+      return t("auto.host.unreadable");
+    case "unknown":
+      return t("auto.host.unknown");
+  }
+}
+
+/** True once `active` has held for `ms`; resets the moment it stops. */
+function useHeldFor(active: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setHeld(false);
+      return;
+    }
+    const id = setTimeout(() => setHeld(true), ms);
+    return () => clearTimeout(id);
+  }, [active, ms]);
+  return held;
+}
+
+const SUBLINE_KEYS = {
+  on: "auto.on",
+  off: "auto.off",
+  intentOn: "auto.intentOn",
+  intentOff: "auto.intentOff",
+} as const;
+
 function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
+  const t = useT(CATALOGS);
   const queryClient = useQueryClient();
-  const { settings, canEdit } = view;
+  const { canEdit } = view;
 
   const save = useMutation({
     mutationFn: async (patch: Partial<UpdateSettings>) => {
@@ -176,53 +332,90 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
     onSuccess: (next) => queryClient.setQueryData(POD_UPDATES_KEY, next),
     onError: (err) =>
       addToast({
-        title: "Couldn't save",
+        title: t("auto.save.failed"),
         description:
           err instanceof PodUpdatesError && err.status === 403
-            ? "Only a pod admin can change this."
-            : "The setting wasn't changed. Try again.",
+            ? t("auto.save.forbidden")
+            : t("auto.save.retry"),
         color: "danger",
       }),
   });
 
-  const locked = !canEdit || save.isPending;
+  const host = hostLine(view);
+  const overridden = host?.overridden ?? false;
+  const locked = !canEdit || save.isPending || overridden;
+  const subline = autoSubline(view);
+  const channel = shownChannel(view);
   const consequence = UPDATE_CHANNELS.find(
-    (c) => c.id === settings.channel
+    (c) => c.id === channel
   )?.consequence;
+  const stuck = useHeldFor(host?.token === "pending", PENDING_STUCK_MS);
 
   return (
-    <SectionCard
-      title="Auto-update"
-      hint="Whether the pod installs new releases by itself"
-    >
+    <SectionCard title={t("auto.title")} hint={t("auto.hint")}>
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-[13px] text-foreground">
-              Install updates automatically
+              {t("auto.switch")}
             </span>
-            <span className="text-[12.5px] text-foreground/65">
-              {settings.auto
-                ? "New releases on your channel are installed as they come."
-                : "Nothing is installed until you update by hand."}
-            </span>
+            {subline && (
+              <span className="text-[12.5px] text-foreground/65">
+                {t(SUBLINE_KEYS[subline])}
+              </span>
+            )}
           </div>
           <Switch
             size="sm"
-            isSelected={settings.auto}
+            isSelected={shownAuto(view)}
             isDisabled={locked}
             onValueChange={(auto) => save.mutate({ auto })}
-            aria-label="Install updates automatically"
+            aria-label={t("auto.switch")}
           />
         </div>
 
+        {/* Polite live region, always mounted so a change of line is announced. */}
+        <div aria-live="polite">
+          {host && (
+            // What the server itself does: one mark (none for an old pod) and one sentence.
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-start gap-3">
+                {host.mark && (
+                  <StatusPill
+                    kind={host.kind}
+                    label={t(MARK_KEYS[host.mark])}
+                  />
+                )}
+                <p
+                  className={`min-w-0 flex-1 text-[12.5px] ${
+                    host.mark ? "text-foreground" : "text-foreground/65"
+                  }`}
+                >
+                  {hostSentence(t, host)}
+                  {stuck && host.token === "pending" && (
+                    <> {t("auto.host.pendingStuck")}</>
+                  )}
+                </p>
+              </div>
+              {host.door === "update-now" && (
+                <Link
+                  href={`#${UPDATE_NOW_ANCHOR}`}
+                  className="w-fit text-[12.5px] text-primary underline underline-offset-2"
+                >
+                  {t("auto.door.updateNow")}
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
+
         <RadioGroup
-          label="Channel"
+          label={t("auto.channel")}
           size="sm"
-          value={settings.channel}
+          value={channel}
           isDisabled={locked}
-          onValueChange={(channel) =>
-            save.mutate({ channel: channel as UpdateChannel })
+          onValueChange={(next) =>
+            save.mutate({ channel: next as UpdateChannel })
           }
           classNames={{ label: "text-[12px] text-foreground/65" }}
         >
@@ -237,7 +430,7 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
         )}
         {!canEdit && (
           <p className="text-[12.5px] text-foreground/65">
-            Only a pod admin can change these.
+            {t("auto.adminOnly")}
           </p>
         )}
       </div>
@@ -247,19 +440,68 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
 
 // ─── Update now ─────────────────────────────────────────────────────
 
-function UpdateNowCard({ channel }: { channel: UpdateChannel }) {
-  const command = updateCommand(channel);
+function updateNowLine(t: T, s: UpdateNowState): string | null {
+  const when = "at" in s && s.at ? formatRelative(s.at) : "";
+  switch (s.kind) {
+    case "idle":
+      return null;
+    case "waiting":
+      return t("now.waiting");
+    case "busy":
+      return t("now.busy");
+    case "started":
+      return t("now.started", { when });
+    case "refused":
+      return t(`now.refused.${s.reason}`, { when });
+    case "failed":
+      return t("now.failed", { when });
+  }
+}
+
+function UpdateNowCard({
+  channel,
+  canEdit,
+}: {
+  channel: UpdateChannel;
+  canEdit: boolean;
+}) {
+  const t = useT(CATALOGS);
+  const label = UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
+  // The host action door's state: pod admins only, like the door itself.
+  const health = trpc.podHealth.get.useQuery(undefined, {
+    enabled: canEdit,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const { onHostAction, sendingAction } = useHostActions();
+  const state = updateNowState(
+    (health.data?.actions as HostActionsView | undefined) ?? null
+  );
+  const line = updateNowLine(t, state);
+  const blocked = state.kind === "waiting" || state.kind === "busy";
   return (
-    <SectionCard
-      title="How to update now"
-      hint="Run this on the machine that hosts your pod"
-    >
+    <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
         <p className="text-[12.5px] text-foreground/65">
-          This console can&apos;t run commands on the host, so updating by hand
-          happens in a terminal there.
+          {t("now.body", { channel: label })}
         </p>
-        <CommandLine command={command} />
+        {canEdit ? (
+          <Button
+            size="sm"
+            variant="flat"
+            className="w-fit"
+            isDisabled={blocked}
+            isLoading={sendingAction === UPDATE_NOW_ACTION}
+            onPress={() => onHostAction(UPDATE_NOW_ACTION)}
+          >
+            {t("now.run")}
+          </Button>
+        ) : (
+          <p className="text-[12.5px] text-foreground/65">
+            {t("now.adminOnly")}
+          </p>
+        )}
+        {line && <p className="text-[12.5px] text-foreground">{line}</p>}
       </div>
     </SectionCard>
   );

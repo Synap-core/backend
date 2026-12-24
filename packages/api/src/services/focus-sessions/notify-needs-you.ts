@@ -27,8 +27,9 @@
  * ({@link relayAwaitsTapGroupKey}), so the push that asked the question —
  * still unread inside the window, most likely — does not swallow it.
  *
- * Side effect only: never throws, never gates the write it follows, never
- * touches governance (`NotificationService.create` is itself non-fatal).
+ * HOW IT IS REACHED. A door owes `focus_session.needs_you_raised` in its own
+ * write (`needs-you-raised.ts`) and that fact's reactor calls this, asking for
+ * failures to be thrown so the fact is retried. Never touches governance.
  */
 import {
   db,
@@ -43,7 +44,10 @@ import {
   focusSessionWaitsOnPersonWhere,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
-import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import {
+  isPlannedSessionStatus,
+  resolveSessionTitle,
+} from "@synap-core/types/focus-sessions";
 import {
   ASK_COPY,
   askCardSlotOf,
@@ -63,6 +67,7 @@ import {
   type NeedsYouPriority,
 } from "@synap-core/types/needs-you";
 import type { NotificationPriority } from "@synap/database";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { NOTIFICATION_REGISTRY } from "../../notifications/registry.js";
@@ -167,17 +172,23 @@ export function newlyOwedSlots(
   after: readonly ExpectedOutput[] | null | undefined
 ): ExpectedOutput[] {
   const owedBefore = new Set<string>();
-  for (const o of before ?? []) {
-    if (o && typeof o === "object" && isOwedSlot(o)) {
+  const was = before ?? [];
+  const now = after ?? [];
+  for (const o of was) {
+    if (o && typeof o === "object" && isOwedSlot(o, was)) {
       const key = normalizeExpectedLabel(o.label);
       if (key) owedBefore.add(key);
     }
   }
-  return (after ?? []).filter(
+  return now.filter(
     (o) =>
       !!o &&
       typeof o === "object" &&
-      isOwedSlot(o) &&
+      isOwedSlot(o, now) &&
+      // Filed parked (A4 check 3): owed, but no push until its fact.
+      !isParked(o) &&
+      // Folded under an open head (A5): no push until it is the head.
+      !isFoldedHidden(o, now as never) &&
       !owedBefore.has(normalizeExpectedLabel(o.label) ?? "")
   );
 }
@@ -273,6 +284,8 @@ export async function notifySessionNeedsYou(p: {
    */
   recipientUserId?: string;
   reason: Reason;
+  /** Throw on a failure instead of logging it: the fact's reactor retries. */
+  rethrow?: boolean;
 }): Promise<boolean> {
   if (!p.byAgent) return false;
   try {
@@ -332,9 +345,13 @@ export async function notifySessionNeedsYou(p: {
         workspaceId: true,
         title: true,
         goal: true,
+        status: true,
       },
     });
     if (!session) return false;
+    // A planned step owes nothing until it starts (P2): no push for it. When
+    // it wakes, `session.unblocked` is the news (session-unblock-reactor).
+    if (isPlannedSessionStatus(session.status)) return false;
 
     const asked = fresh.length > 0 ? needsYouPush(session.id, fresh) : null;
     // A relay's push says the relay and asks for the tap: the ask's own quick
@@ -364,6 +381,7 @@ export async function notifySessionNeedsYou(p: {
       ...(agentUserId ? { agentUserId } : {}),
     };
     const id = await NotificationService.create({
+      ...(p.rethrow ? { rethrowFailure: true } : {}),
       type: SESSION_NEEDS_YOU_NOTIFICATION_TYPE,
       ...(priority ? { priority } : {}),
       // The session's OWNER — for an agent key that is its operator.
@@ -402,7 +420,8 @@ export async function notifySessionNeedsYou(p: {
     });
     return !!id;
   } catch (err) {
-    // A failed notification must never fail the hand-off it follows.
+    // The hand-off has committed: its reactor retries, any other caller goes on.
+    if (p.rethrow) throw err;
     logger.warn(
       { err, sessionId: p.sessionId },
       "session.needs_you notification failed"

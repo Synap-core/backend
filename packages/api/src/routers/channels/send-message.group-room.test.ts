@@ -49,6 +49,11 @@ const m = vi.hoisted(() => ({
   reach: {} as Record<string, "pod" | "dispatch" | "pull">,
   overrides: vi.fn(async (_k: unknown): Promise<unknown> => null),
   streamRequests: [] as Array<Record<string, unknown>>,
+  personality: vi.fn(async (_o: Record<string, unknown>): Promise<unknown> => ({
+    ok: true,
+    personality: null,
+  })),
+  finishTurn: vi.fn(async (_p: Record<string, unknown>) => undefined),
 }));
 
 vi.mock("../../trpc.js", async (importOriginal) => {
@@ -79,7 +84,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     agentOverridesForTurn: m.overrides,
+    // The message fact door (W-b) is not under test here.
+    oweMessageEvent: vi.fn(async () => null),
+    dispatchMessageEvent: vi.fn(async () => undefined),
     db: {
+      // The user message and its owed fact run in ONE transaction (W-b).
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(this);
+      },
       query: {
         channels: { findFirst: vi.fn(async () => m.channel) },
         focusSessions: { findFirst: vi.fn(async () => ({ id: "session-1" })) },
@@ -97,6 +109,13 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: vi.fn(),
+  // The message's owed fan-out fact (W-b) is not under test here.
+  oweEvent: vi.fn(async () => ({
+    id: "owed-1",
+    type: "channel_message.created.completed",
+    duplicate: false,
+  })),
+  dispatchOwed: vi.fn(async () => 0),
 }));
 vi.mock("../../utils/message-anchor.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/message-anchor.js")>()),
@@ -168,12 +187,6 @@ vi.mock("../../services/agent-dispatch/room-follow-through.js", () => ({
   wakeMentionedAgents: m.wake,
   offerRoomChoice: m.offer,
 }));
-vi.mock("../../utils/emit-message-observation.js", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../../utils/emit-message-observation.js")
-  >()),
-  emitMessageObservation: vi.fn(async () => undefined),
-}));
 vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../utils/chat-realtime-broadcast.js")
@@ -182,10 +195,36 @@ vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
     m.chatEvents.push(e)
   ),
 }));
+// The durable turn a send with `clientRequestId` reserves (finding 6a5973e9):
+// its reservation is canned, its finish is observed.
+vi.mock(
+  "../../services/chat-turns/chat-turn-store.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../services/chat-turns/chat-turn-store.js")
+    >()),
+    // A first send: no turn holds this request yet.
+    getChatTurnByRequest: vi.fn(async () => undefined),
+    createOrGetChatTurnWithUserMessage: vi.fn(
+      async (p: { turn: Record<string, unknown> }) => ({
+        turn: { id: "turn-1", ...p.turn },
+        created: true,
+        owed: null,
+        owedFacts: [],
+      })
+    ),
+    finishChatTurn: m.finishTurn,
+  })
+);
 // The person's ONE personal AI (decision 6b45c6c3): the acting agent of
 // every turn this door runs, whichever teammate the room routes to.
 vi.mock("../../utils/personal-agent-user.js", () => ({
   ensurePersonalAgentUser: async (userId: string) => `personal-ai-of-${userId}`,
+}));
+// The ONE personality resolver (services/personalities): what it is asked and
+// what it answers is the case's; the door must send what it resolved.
+vi.mock("../../services/personalities/personalities.js", () => ({
+  resolveTurnPersonality: (o: Record<string, unknown>) => m.personality(o),
 }));
 vi.mock("./helpers.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./helpers.js")>()),
@@ -240,6 +279,7 @@ beforeEach(() => {
   m.chatEvents.length = 0;
   m.streamRequests.length = 0;
   m.overrides.mockResolvedValue(null);
+  m.personality.mockResolvedValue({ ok: true, personality: null });
   m.roster = [
     { agentUserId: RESEARCHER, name: "Researcher", agentType: "researcher" },
   ];
@@ -307,6 +347,67 @@ describe("chat.sendMessage — the agent's own config rides the IS turn", () => 
     m.overrides.mockResolvedValue(undefined);
     await send({ content: "@researcher again", workspaceId: WS });
     expect(m.streamRequests[1]).not.toHaveProperty("agentOverrides");
+  });
+});
+
+describe("chat.sendMessage — the turn wears a stored personality", () => {
+  const WS = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const CRITIC = {
+    slug: "critic",
+    name: "Critic",
+    instructions: "Pressure-test every idea.",
+    skills: [],
+    contextRefs: [],
+    toolEmphasis: [],
+    modelTier: null,
+  };
+
+  it("the turn's pick is resolved for the person and rides the IS turn", async () => {
+    m.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    await send({
+      content: "@researcher check this",
+      workspaceId: WS,
+      personality: "critic",
+    });
+    expect(m.personality).toHaveBeenCalledWith({
+      userId: "user-1",
+      pick: "critic",
+    });
+    expect(m.personality).toHaveBeenCalledTimes(1);
+    expect(m.streamRequests[0]).toMatchObject({ personality: CRITIC });
+  });
+
+  it("a refused pick is a BAD_REQUEST before anything is written", async () => {
+    m.personality.mockResolvedValue({
+      ok: false,
+      error: 'No personality "nope" is available to you',
+    });
+    const out = (await send({
+      content: "@researcher check this",
+      personality: "nope",
+    })) as { error?: { code?: string; message?: string } };
+    expect(out.error).toMatchObject({
+      code: "BAD_REQUEST",
+      message: 'No personality "nope" is available to you',
+    });
+    expect(m.inserted).toEqual([]);
+    expect(m.streamRequests).toEqual([]);
+  });
+
+  it("no pick: the channel's personality is resolved from what the door read", async () => {
+    m.channel = { ...m.channel!, agentConfig: { personality: "critic" } };
+    m.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    await send({ content: "@researcher check this", workspaceId: WS });
+    expect(m.personality).toHaveBeenCalledWith({
+      userId: "user-1",
+      inheritedSlug: "critic",
+    });
+    expect(m.streamRequests[0]).toMatchObject({ personality: CRITIC });
+  });
+
+  it("none resolved: the IS turn carries no personality", async () => {
+    await send({ content: "@researcher check this", workspaceId: WS });
+    expect(m.streamRequests[0]).not.toHaveProperty("personality");
   });
 });
 
@@ -420,6 +521,34 @@ describe("chat.sendMessage — several house agents, nobody named", () => {
 
     expect(answering()).toEqual([WRITER]);
     expect(m.offer).not.toHaveBeenCalled();
+  });
+});
+
+describe("chat.sendMessage — a turn nobody answers ends at send (finding 6a5973e9)", () => {
+  const REQ = "c0ffee00-0000-4000-8000-000000000001";
+
+  it("a silent room finishes the durable turn the send reserved", async () => {
+    const out = await send({ content: "Try again now", clientRequestId: REQ });
+
+    expect(out).toEqual({ messageId: expect.any(String), channelId: CHANNEL });
+    expect(answering()).toEqual([]);
+    expect(m.finishTurn).toHaveBeenCalledTimes(1);
+    expect(m.finishTurn).toHaveBeenCalledWith({
+      turnId: "turn-1",
+      status: "completed",
+    });
+    // Socket observers saw the turn start; they see it end, with no answer.
+    const turnFrames = m.chatEvents
+      .map((e) => e.data)
+      .filter((d) => d.turnId === "turn-1");
+    expect(turnFrames.map((d) => d.type)).toEqual(["start", "complete"]);
+    expect(turnFrames[1]).toMatchObject({ assistantMessageId: null });
+  });
+
+  it("a silent send without clientRequestId reserves no turn and finishes none", async () => {
+    await send({ content: "Try again now" });
+
+    expect(m.finishTurn).not.toHaveBeenCalled();
   });
 });
 

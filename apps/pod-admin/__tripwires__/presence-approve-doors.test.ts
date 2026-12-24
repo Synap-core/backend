@@ -46,6 +46,10 @@ const DOORS: Record<string, RegExp> = {
     /\bproposals\s*\.\s*approve\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "tRPC proposals.batchApprove":
     /\bproposals\s*\.\s*batchApprove\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
+  // Approve a whole session in order (backend#1284): one proof per proposal
+  // (`presenceByProposal`), as batchApprove. No pod-admin page calls it yet.
+  "tRPC proposals.approveSession":
+    /\bproposals\s*\.\s*approveSession\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "tRPC secretsVault.grantAIAccess":
     /\bsecretsVault\s*\.\s*grantAIAccess\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   // `…/approve`, `/approve-batch`, or a templated verb (`…/${action}`), which
@@ -80,10 +84,18 @@ const DOORS: Record<string, RegExp> = {
     /\bsources\s*\.\s*approveKeyChange\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "tRPC trustedIssuers.approve":
     /\btrustedIssuers\s*\.\s*approve\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
+  // An app approved for the whole pod (decision 15a58e96): its members then
+  // connect it with no proof of their own, so the admin's approval takes one.
+  "tRPC apps.adminApprovePodApp":
+    /\bapps\s*\.\s*adminApprovePodApp\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
+  // An app marked trusted (founder, 20 Dec 2026): `pod_app_trust`.
+  "tRPC apps.adminTrustApp":
+    /\bapps\s*\.\s*adminTrustApp\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "REST /skills/:id/approve": /\/api\/hub\/skills\/[^`"'\s]*\/approve\b/,
   "REST /tools/:id/approve": /\/api\/hub\/tools\/[^`"'\s]*\/approve\b/,
   // W3 slice 3: a skill born ON, the mode switched off, a passkey change, and
-  // a second device key each take a proof (no pod-admin page calls them yet).
+  // a second device key each take a proof. Know-how's New calls
+  // `skills.create` through the helper (`useCreateSkillUnproved`).
   "tRPC skills.create":
     /\bskills\s*\.\s*create\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "tRPC presence.setMode":
@@ -127,9 +139,16 @@ for (const path of SENSITIVE_PATHS) {
  * presence on the pod", section "As built".
  */
 const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
+  // `presenceProofSchema` is read 5 times: approve, batchApprove (per item,
+  // and its ONE set proof `presenceSet`, decision d3bf0b7b), approveSession,
+  // and the service args' `presence` type (not an input).
   "proposals.ts": {
-    inputs: 2,
-    doors: ["tRPC proposals.approve", "tRPC proposals.batchApprove"],
+    inputs: 5,
+    doors: [
+      "tRPC proposals.approve",
+      "tRPC proposals.batchApprove",
+      "tRPC proposals.approveSession",
+    ],
   },
   "secrets-vault.ts": {
     inputs: 1,
@@ -201,6 +220,12 @@ const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
   },
   "tools.ts": { inputs: 1, doors: ["tRPC tools.setApproved"] },
   "trusted-issuers.ts": { inputs: 1, doors: ["tRPC trustedIssuers.approve"] },
+  // An app approved for the whole pod (decision 15a58e96, `pod_app_approval`).
+  // And one marked trusted (`pod_app_trust`).
+  "apps.ts": {
+    inputs: 2,
+    doors: ["tRPC apps.adminApprovePodApp", "tRPC apps.adminTrustApp"],
+  },
   // Review of 6 Nov (backend#874): the Hub twins of sensitive actions take
   // the proof of the SAME action (`action:<tRPC path>:<digest>`). Pod admin
   // calls the tRPC doors, through use-sensitive-actions.
@@ -270,9 +295,15 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "tRPC marketplace.sources.approveKeyChange",
         "tRPC proposals.approve",
         "tRPC proposals.batchApprove",
+        // Know-how's New writes a skill through the helper, asking no proof
+        // (born off where the pod asks one; turned on with a proof on its page).
+        "tRPC skills.create",
         "tRPC skills.setApproved",
         "tRPC tools.setApproved",
         "tRPC trustedIssuers.approve",
+        // An app approved for the whole pod (decision 15a58e96).
+        "tRPC apps.adminApprovePodApp",
+        "tRPC apps.adminTrustApp",
         // W3 slice 3: the mode switched off, a passkey change.
         "tRPC presence.setMode",
         "tRPC presence.authorizePasskeyChange",
@@ -293,17 +324,41 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action apiKeys.rotate",
         "action apiKeys.setGrants",
         "action apiKeys.setMachineDefaults",
+        // Access P1: what one holder can do, area by area (`access.change`).
+        "action access.change",
+        // Access P3: a refusal's request widens its existing key.
+        "action access.requests.allow",
         "action apps.setWriteMode",
+        // W3b: a pod app's access on its page (`apps.updateAccess`).
+        "action apps.updateAccess",
+        // Security › Network: a site the pod's AIs may read (`http.allow_host`).
+        "action govConfig.allowHost",
         "action governanceRules.create",
         "action governanceRules.setActionMode",
         "action governanceRules.setOwnOrganiseDefault",
+        "action governanceRules.setPodFloorDefault",
+        // The pod's mode (Optimistic / Careful, 17 Dec 2026).
+        "action governanceRules.setPodMode",
+        "action governanceRules.setPodSetting",
         "action governanceRules.setReversibleDefault",
         "action governanceRules.widenCell",
+        // Intelligence W2 (28 Nov 2026): a registered AI service turned on or off.
+        "action intelligenceRegistry.update",
         "action machines.setKeyTtl",
         "action machines.setRunsScripts",
         "action machines.setHostsServices",
         "action machines.setWakesAgents",
+        // What work a computer takes (decision a47cab7b, the Takes card).
+        "action machines.setTakes",
+        // Plan d8d386c6: trusted folders, "Update now", "Update automatically".
+        "action machines.setTrustedFolders",
+        "action machines.updateCli",
+        "action machines.setAutoUpdate",
         "action machines.setBelongsTo",
+        // An agent added to a computer from its page (lane U2, backend#1764's door).
+        "action machines.addAgent",
+        // A tool installed or changed on a computer (founder, 6 Dec 2026).
+        "action installations.request",
       ].sort()
     );
   });

@@ -45,9 +45,11 @@ import {
   skills,
   workspaces,
   workspaceMembers,
+  apiKeys,
   podMembers,
   users,
   projectMembers,
+  spaceAccess,
 } from "@synap/database/schema";
 import { searchInstructionSkills } from "../search.js";
 import { rankByTerms } from "../../../utils/term-match.js";
@@ -147,9 +149,11 @@ beforeAll(async () => {
     skills,
     workspaces,
     workspaceMembers,
+    apiKeys,
     podMembers,
     users,
     projectMembers,
+    spaceAccess,
   ] as PgTable[]) {
     await h.client!.exec(ddlFor(t));
   }
@@ -330,6 +334,21 @@ describe("S1 — rarer query words weigh more", () => {
         "Workspaces",
       ])
     );
+  });
+
+  it("French glue words ('un', 'sur', 'la', 'des') add nothing to the SQL ranking or the candidate set", async () => {
+    const plain = await searchInstructionSkills({
+      userId: RANK_USER,
+      q: "project views",
+      limit: 10,
+    });
+    const glued = await searchInstructionSkills({
+      userId: RANK_USER,
+      q: "Crée-moi un project sur la views des",
+      limit: 10,
+    });
+    expect(glued.total).toBe(plain.total);
+    expect(names(glued.rows)).toEqual(names(plain.rows));
   });
 
   it("measures rarity over the gated candidate set, not the whole table", async () => {

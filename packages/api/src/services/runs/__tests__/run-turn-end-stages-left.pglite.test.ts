@@ -20,6 +20,7 @@
  * `stage-end-ask.pglite.test.ts`, and for the same reasons.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -71,9 +72,19 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
+// A completed turn here DID its work: this suite is about what the turn end
+// does next, not about judging the turn (`run-turn-end-failed` owns
+// no_effect). Until A6 the judgement's read failed in this fixture (no
+// `events` table) and a failed read answers "applied"; with `events` stood up
+// for the questions' Waits it is pinned instead of relied on by accident.
+vi.mock("../turn-effect.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  judgeTurnEffect: async () => "applied" as const,
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
@@ -163,11 +174,15 @@ import {
   links,
   tools,
   playbookRuns,
+  proposals,
   lifecycleTransitionOutbox,
+  eventOutbox,
   sessionStageRuns,
 } from "@synap/database";
+import { accessRefusals } from "@synap/database/schema";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { type RunTurnsState } from "../run-turn-end.js";
+import { REFUSED_RUN_LEAD } from "../run-access-refusals.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IS_AGENT = "22222222-2222-4222-8222-222222222222";
@@ -248,6 +263,30 @@ async function seedRun(
     [runId, randomUUID(), sessionId, OWNER, JSON.stringify({ stages })]
   );
   return { sessionId, channelId, runId };
+}
+
+/**
+ * A gate's refusal made in the session, as `noteAccessRefusal` records it:
+ * seen at `seenAt`, by default just after now (inside the turn).
+ */
+async function refuse(
+  sessionId: string,
+  permission: string,
+  seenAt: string | null = null
+): Promise<void> {
+  await q(
+    `insert into access_refusals (id, api_key_id, user_id, permissions, permissions_key, door, count, first_seen_at, last_seen_at, last_session_id)
+     values ($1, $2, $3, $4, $5, 'POST /capabilities/run', 1, now(), coalesce($7::timestamptz, now() + interval '1 second'), $6)`,
+    [
+      randomUUID(),
+      randomUUID(),
+      IS_AGENT,
+      [permission],
+      permission,
+      sessionId,
+      seenAt,
+    ]
+  );
 }
 
 /** The IS's internal key: acting for the owner, its agent verified. */
@@ -343,9 +382,18 @@ describe("a completed turn never completes a staged run with stages left", () =>
       relations,
       sessionStageRuns,
       lifecycleTransitionOutbox,
+      // A run's ask OWES its slot_asked fact in the slot's transaction
+      // (durable-events W-a): the owe needs its outbox table.
+      eventOutbox,
+      // A gate pending on the session waits on the person (the turn end reads it).
+      proposals,
+      // What a gate refused, and in which session (0484): a refused turn stops.
+      accessRefusals,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),
@@ -499,6 +547,95 @@ describe("a completed turn never completes a staged run with stages left", () =>
     expect((await ledger(sessionId)).stops).toBe(0);
   });
 
+  // Ticket 200521 (session 48fa00c0): Produce Content stopped at Script on the
+  // script's approval, owed by the person. Before: "Automatic continuation 1
+  // of 2", "2 of 2" (3 turns, ~300k input tokens), then a second ask "Keep
+  // the run going? Continue at Script?" beside the approval.
+  const SCRIPT_APPROVAL = {
+    kind: "decision",
+    label: "Script for the Image Post",
+    owner: "human",
+    status: "pending",
+  };
+
+  it("200521: a session that waits on the person's slot is not continued and gets no second ask: the run sleeps", async () => {
+    const { sessionId, channelId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      expectedOutputs: [SCRIPT_APPROVAL],
+    });
+    for (const key of ["w-1", "w-2", "w-3"]) {
+      expect((await completeRun(sessionId, COMPLETED(key))).json).toEqual({
+        status: "left_running",
+      });
+    }
+    expect(h.triggers).toHaveLength(0);
+    const run = await runRow(runId);
+    expect(run.status).toBe("running");
+    expect(run.completed_at).toBeNull();
+    expect(h.settled).toEqual([]);
+    expect((await ledger(sessionId)).stops).toBe(0);
+    const slots = await owed(sessionId);
+    expect(slots.map((s) => s.label)).toEqual([SCRIPT_APPROVAL.label]);
+    expect(await roomPosts(channelId)).toHaveLength(0);
+    expect((await sessionRow(sessionId)).status).toBe("active");
+  });
+
+  it("200521: once the person's slot is delivered, the next completed turn with stages left is a stop again", async () => {
+    const { sessionId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      expectedOutputs: [{ ...SCRIPT_APPROVAL, status: "done" }],
+    });
+    expect((await completeRun(sessionId, COMPLETED("d-1"))).json).toEqual({
+      status: "continued",
+    });
+    expect(h.triggers).toHaveLength(1);
+  });
+
+  // Founder, 4 Dec 2026: E3 narrows to runs with nobody to wait on.
+  it("200521: an automation's run whose session waits on the person sleeps too: not continued, not ended", async () => {
+    const { sessionId, channelId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      origin: "automation",
+      expectedOutputs: [SCRIPT_APPROVAL],
+    });
+    for (const key of ["e-1", "e-2", "e-3"]) {
+      expect((await completeRun(sessionId, COMPLETED(key))).json).toEqual({
+        status: "left_running",
+      });
+    }
+    expect(h.triggers).toHaveLength(0);
+    const run = await runRow(runId);
+    expect(run.status).toBe("running");
+    expect(run.stop_reason).toBeNull();
+    expect(h.settled).toEqual([]);
+    expect((await ledger(sessionId)).stops).toBe(0);
+    expect(await roomPosts(channelId)).toHaveLength(0);
+    expect((await sessionRow(sessionId)).status).toBe("active");
+  });
+
+  it("200521: an automation's run with nothing owed keeps E3: continued twice, then ended failed, nobody asked", async () => {
+    const { sessionId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+      origin: "automation",
+      expectedOutputs: [{ ...SCRIPT_APPROVAL, status: "done" }],
+    });
+    expect((await completeRun(sessionId, COMPLETED("f-1"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await completeRun(sessionId, COMPLETED("f-2"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await completeRun(sessionId, COMPLETED("f-3"))).json).toEqual({
+      status: "stopped",
+    });
+    expect(h.triggers).toHaveLength(2);
+    expect((await runRow(runId)).status).toBe("failed");
+    // Nobody asked: no "Keep the run going" slot was added.
+    expect(
+      (await sessionRow(sessionId)).expected_outputs.map((s) => s.label)
+    ).toEqual([SCRIPT_APPROVAL.label]);
+  });
+
   it("the person answered NO to keeping it going: the completed turn completes the run (they stopped it)", async () => {
     const { sessionId, runId } = await seedRun(PRODUCE, {
       currentStage: "script",
@@ -534,5 +671,91 @@ describe("a completed turn never completes a staged run with stages left", () =>
     });
     expect((await runRow(runId)).status).toBe("completed");
     expect(h.triggers).toHaveLength(0);
+  });
+  // Root causes ed69d327 (session 76625bfe, 22 Dec 2026): every turn of
+  // "Analyze pod health" was refused at its first stage, and the run asked
+  // "Continue at Read the marks?" again and again; each Yes bought one turn
+  // and two automatic continuations into the same refusal.
+  it("ed69d327: an ATTENDED turn a gate refused, with stages left, ends access_refused: no continuation, no keep-going ask", async () => {
+    const { sessionId, channelId, runId } = await seedRun(PRODUCE);
+    await refuse(sessionId, "capability.web_search.run");
+
+    const r = await completeRun(sessionId, COMPLETED("x-1"));
+
+    expect(r).toEqual({ code: 200, json: { status: "failed" } });
+    const run = await runRow(runId);
+    expect(run.status).toBe("failed");
+    expect(run.error?.startsWith(REFUSED_RUN_LEAD)).toBe(true);
+    expect(run.error).toContain("(capability.web_search.run)");
+    expect(run.error).toContain("Allow it from the access request");
+    // No automatic continuation, and nothing filed for the person to answer.
+    expect(h.triggers).toHaveLength(0);
+    expect(await owed(sessionId)).toHaveLength(0);
+    expect(
+      (await sessionRow(sessionId)).expected_outputs.map((s) => s.label)
+    ).not.toContain("Keep the run going");
+    // The room says what to allow, once, as the pod; no agent question.
+    const posts = await roomPosts(channelId);
+    expect(posts.filter((m) => m.role === "assistant")).toHaveLength(0);
+    const notice = posts.filter(
+      (m) => m.role === "system" && m.content.startsWith(REFUSED_RUN_LEAD)
+    );
+    expect(notice).toHaveLength(1);
+  });
+
+  it("ed69d327: an attended run refused only BEFORE its last turn (allowed since) goes on as today: continued, then asked", async () => {
+    const { sessionId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+    });
+    expect((await completeRun(sessionId, COMPLETED("y-1"))).json).toEqual({
+      status: "continued",
+    });
+    // Refused during the first turn, before it ended: not the next turn's.
+    const [started] = (
+      await q<{ started_at: string }>(
+        `select started_at from playbook_runs where id = $1`,
+        [runId]
+      )
+    ).rows;
+    await refuse(
+      sessionId,
+      "capability.web_search.run",
+      new Date(started!.started_at).toISOString()
+    );
+    expect((await completeRun(sessionId, COMPLETED("y-2"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await completeRun(sessionId, COMPLETED("y-3"))).json).toEqual({
+      status: "waiting_on_you",
+    });
+    expect(h.triggers).toHaveLength(2);
+    expect((await runRow(runId)).status).toBe("waiting_on_you");
+    expect((await owed(sessionId)).map((s) => s.label)).toEqual([
+      "Keep the run going",
+    ]);
+  });
+
+  it("ed69d327: an attended run refused in ANOTHER session is not stopped by it", async () => {
+    const { sessionId } = await seedRun(PRODUCE);
+    await refuse(randomUUID(), "capability.web_search.run");
+    expect((await completeRun(sessionId, COMPLETED("z-1"))).json).toEqual({
+      status: "continued",
+    });
+    expect(h.triggers).toHaveLength(1);
+  });
+
+  it("ed69d327: a STOPPED turn (its budget) a gate refused ends access_refused too, never continued", async () => {
+    const { sessionId, runId } = await seedRun(PRODUCE);
+    await refuse(sessionId, "document.update");
+    const r = await completeRun(sessionId, {
+      outcome: "stopped",
+      reason: "turn_budget",
+      agentType: "researcher",
+      turnKey: "b-1",
+    });
+    expect(r.json).toEqual({ status: "failed" });
+    expect((await runRow(runId)).error).toContain("(document.update)");
+    expect(h.triggers).toHaveLength(0);
+    expect(await owed(sessionId)).toHaveLength(0);
   });
 });

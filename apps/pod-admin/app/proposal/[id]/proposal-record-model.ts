@@ -57,6 +57,9 @@ import {
   type PreparedContent,
 } from "../../_lib/object/content/markdown-model";
 import type { ProposalChangeInput } from "./proposal-review-model";
+import { objectTextPath } from "@synap-core/types/proposals/readings";
+import { textPairOf } from "./document-layer-model";
+import { reviewShowsImportField } from "@synap-core/types/imports";
 
 /** An object the pod resolved from an id in the payload (`objectRefs`). */
 export interface ResolvedRef {
@@ -77,6 +80,11 @@ export type RecordValue =
   | { kind: "status"; label: string; raw: string }
   | { kind: "link"; href: string; text: string }
   | { kind: "ref"; objectKind: string; id: string; name: string }
+  /**
+   * Another object, named by a bare id the pod did not resolve: still a row,
+   * so a change that only sets such a field is never drawn as nothing.
+   */
+  | { kind: "unnamed" }
   | { kind: "tags"; items: string[] }
   /** Source code, whole: never clipped (the card may fold it, never cut it). */
   | { kind: "code"; text: string; lines: number }
@@ -115,10 +123,16 @@ export interface ProposedRecord {
    * clipped field.
    */
   body?: string;
+  /**
+   * The object's own text rewritten (a rule's or a skill's instructions),
+   * both sides on the request: drawn as the text with its changes in place,
+   * never as a field (design fe9803a4 slice 1b).
+   */
+  bodyChange?: TextChange;
 }
 
-/** How many fields a card shows before "Show all N fields". */
-export const RECORD_FIELDS_SHOWN = 9;
+/** How many fields a card shows before "Show all N fields" (one cap, shared). */
+export { RECORD_FIELDS_SHOWN } from "@synap-core/types/proposals/readings";
 
 /**
  * What approving lets RUN or lets an agent READ, before anything else: a
@@ -393,6 +407,17 @@ export function codeValue(value: unknown): RecordValue | null {
   return { kind: "code", text: value, lines: value.split("\n").length };
 }
 
+/**
+ * A field that points at another object by a bare id the pod did not name
+ * (`properties.session = <uuid>`): drawn as "another item", never dropped.
+ * Dropped, a request that only sets such a field drew an empty change under
+ * Approve and Reject (review 0d30741a, must-fix 1). A machine key never gets
+ * here (`isMachineKey` skipped it above).
+ */
+function unnamedRef(value: unknown): RecordValue | null {
+  return describeValue(value).kind === "id" ? { kind: "unnamed" } : null;
+}
+
 /** The value of one side of a change, through its type. */
 function sideValue(
   key: string,
@@ -541,6 +566,8 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
   let kind = input.kind ?? null;
   const fields: RecordField[] = [];
   let body: string | undefined;
+  let bodyChange: TextChange | undefined;
+  const textPath = objectTextPath(kind, input.changes);
 
   for (const change of input.changes) {
     const isProperty = change.path.startsWith("properties.");
@@ -574,6 +601,22 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
       continue;
     }
 
+    // The object's own text (a rule's or a skill's instructions): the text
+    // itself, never a "Body" field. Whole for a create, or for an update the
+    // pod sent no before for; its changes in place when both sides are known.
+    if (change.path === textPath) {
+      const pair = textPairOf({
+        op,
+        before: change.before,
+        after: change.after,
+      });
+      if (pair) {
+        if ("change" in pair) bodyChange = pair.change;
+        else body = pair.whole;
+        continue;
+      }
+    }
+
     const def = isProperty ? defs.get(key) : undefined;
     const resolved = input.objectRefs?.[change.path];
     // Machine keys: a door when the pod resolved the object, else nothing.
@@ -588,6 +631,11 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
         : change.operation === "update"
           ? "change"
           : "add";
+    // A "change" to the same value is not a change: a playbook update listed
+    // every stage, four of seven word for word (founder, 29 Nov 2026).
+    if (fieldOp === "change" && sameValue(change.before, change.after)) {
+      continue;
+    }
     // A rewritten text reads as the whole text with its changes in place,
     // never two whole copies: a skill's code line by line, its instructions,
     // and any long text (a goal, a description, a note's body) as prose.
@@ -608,13 +656,15 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
       ? rewrite
       : fieldOp === "remove"
         ? undefined
-        : sideValue(key, change.after, def, resolved, isProperty);
+        : (sideValue(key, change.after, def, resolved, isProperty) ??
+          unnamedRef(change.after));
     const before =
       rewrite || fieldOp === "add"
         ? undefined
         : change.before === undefined && fieldOp === "change"
           ? undefined
-          : sideValue(key, change.before, def, resolved, isProperty);
+          : (sideValue(key, change.before, def, resolved, isProperty) ??
+            unnamedRef(change.before));
 
     // An empty value is not a fact: an add needs a value; a change needs one
     // real side; a removal needs the thing it removes.
@@ -640,7 +690,13 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
     });
   }
 
-  if (!title && !kind && fields.length === 0 && body === undefined) {
+  if (
+    !title &&
+    !kind &&
+    fields.length === 0 &&
+    body === undefined &&
+    bodyChange === undefined
+  ) {
     return null;
   }
   const rank = (f: RecordField) => {
@@ -655,6 +711,7 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
     op,
     fields,
     ...(body !== undefined ? { body } : {}),
+    ...(bodyChange !== undefined ? { bodyChange } : {}),
   };
 }
 
@@ -715,12 +772,16 @@ export function graphRecords(
             },
           ]
         : []),
-      ...Object.entries(properties).map(([key, value]) => ({
-        path: `properties.${key}`,
-        label: "",
-        operation: "create" as const,
-        after: value,
-      })),
+      // An import's bookkeeping (its hashes, its source ids) is never the
+      // record's content: the person reviews what the record says.
+      ...Object.entries(properties)
+        .filter(([key]) => reviewShowsImportField(key))
+        .map(([key, value]) => ({
+          path: `properties.${key}`,
+          label: "",
+          operation: "create" as const,
+          after: value,
+        })),
     ];
     const record = proposedRecord({
       changes,
@@ -757,4 +818,72 @@ export function documentReading(content: string): {
     full: prepareContent(source, "markdown"),
     hasMore: preview.truncated,
   };
+}
+
+/**
+ * A surface create that carries its body's text (a document's markdown, an
+ * HTML artifact's page), read as the object it makes: the document itself,
+ * named and kinded by the page header. Its diff listed the request's plumbing
+ * instead ("Body: document", "Spec: Content, Workspace ID", "Anchor: Job"),
+ * under a heading that repeated the title (founder, 29 Nov 2026). Null when
+ * the payload carries no text (a view, a cell): those keep the pod's diff.
+ */
+export function surfaceCreateRecord(
+  payload: unknown,
+  kind: string | null
+): ProposedRecord | null {
+  if (!payload || typeof payload !== "object") return null;
+  const { name, spec } = payload as { name?: unknown; spec?: unknown };
+  const content =
+    spec && typeof spec === "object"
+      ? (spec as { content?: unknown }).content
+      : undefined;
+  if (typeof content !== "string" || !content.trim()) return null;
+  return {
+    ref: "single",
+    title: typeof name === "string" && name.trim() ? name.trim() : null,
+    kind,
+    op: "create",
+    fields: [],
+    body: content,
+  };
+}
+
+/**
+ * A record without the fields that only point back at the object the
+ * proposal is about (`targetId`): an automation archive's "Automation ID →
+ * Generate report" named the automation a second time under its own title.
+ */
+export function withoutSelfRefs(
+  record: ProposedRecord,
+  targetId: string | null | undefined
+): ProposedRecord {
+  if (!targetId) return record;
+  const pointsHome = (v: RecordValue | null | undefined) =>
+    v?.kind === "ref" && v.id === targetId;
+  const fields = record.fields.filter(
+    (f) => !(pointsHome(f.after) || pointsHome(f.before))
+  );
+  return fields.length === record.fields.length
+    ? record
+    : { ...record, fields };
+}
+
+/** Whether an inline record has anything left to draw (fields or a body). */
+export function recordHasContent(record: ProposedRecord): boolean {
+  return (
+    record.fields.length > 0 ||
+    record.body !== undefined ||
+    record.bodyChange !== undefined
+  );
+}
+
+/** Two stored values are the same (deep, as the pod serialised them). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === undefined || b === undefined) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
 }

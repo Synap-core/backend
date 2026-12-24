@@ -44,6 +44,7 @@ import {
   chatTurns,
   workspaces,
   workspaceMembers,
+  apiKeys,
   artifacts,
   links,
   entities,
@@ -77,6 +78,7 @@ import type {
   HubHono,
   HubVariables,
 } from "../../routers/hub-protocol/rest/_shared.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -90,7 +92,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -169,6 +176,7 @@ beforeAll(async () => {
     chatTurns,
     workspaces,
     workspaceMembers,
+    apiKeys,
     artifacts,
     links,
     entities,
@@ -196,6 +204,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await h.client!.exec(
     `create schema pgboss; create table pgboss.job (id uuid primary key default gen_random_uuid(), name text, state text, data jsonb);`
   );
@@ -360,6 +370,8 @@ describe("getProjectPath", () => {
           title: "Price the plans",
           status: "active",
           statusLabel: expect.any(String),
+          // How it ended (`sessionClosedAs`): not ended.
+          closedAs: null,
         },
       ],
     });
@@ -378,6 +390,7 @@ describe("getProjectPath", () => {
           title: "Wire billing",
           status: "active",
           statusLabel: expect.any(String),
+          closedAs: null,
         },
       ],
     });
@@ -512,6 +525,10 @@ describe("getProjectPath", () => {
         draft: false,
         // No runner on these fixtures: read, and nobody waits at a terminal.
         runnerWait: { status: item.status, runnerState: null },
+        // No agent on these fixtures: read, and nobody waits to be started.
+        notRunning: false,
+        // No PR-released dependency on these fixtures: read, and none dropped.
+        droppedDependency: false,
       });
       expect(item.blockedBy).toEqual(["list-shape"]);
       kinds.add(item.nextMove.kind);

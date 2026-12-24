@@ -2,4 +2,5 @@ overview.md
 discover-and-fetch.md
 install.md
 author-and-publish.md
+connect-a-capability.md
 governance-and-catalog.md

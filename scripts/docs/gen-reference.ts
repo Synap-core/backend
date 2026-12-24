@@ -5,6 +5,11 @@
  *   docs/reference/events.json + .md      the event catalog and naming grammar
  *   docs/reference/hub-openapi.json       the Hub Protocol REST OpenAPI 3.1 spec
  *
+ * and the generated blocks inside skill files (scripts/docs/skill-blocks.mjs):
+ *
+ *   skills/surfaces/cell-authoring.md     the frame read ops and the frame
+ *   skills/surfaces/SKILL.md              contract version
+ *
  * Run from the repo root (workspace dependencies must be built first, the same
  * set CI builds in .github/actions/monorepo-setup):
  *
@@ -21,6 +26,9 @@
  *   - OpenAPI: the document `GET /api/hub/openapi.json` serves, produced by
  *     requesting that route on the imported Hono app (no server, no database:
  *     the pool connects lazily and nothing here queries it).
+ *   - Frame read ops: `CELL_BRIDGE_READ_OPS` and `CELL_BRIDGE_CONTRACT_VERSION`
+ *     from packages/types/src/cell-bridge/ (source, not dist). Only the block
+ *     between the markers is written; the rest of the skill file is kept.
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -90,8 +98,8 @@ async function emit(name: string, content: string) {
 async function mcpTools() {
   const { tools } =
     await import("../../packages/api/src/routers/mcp/tools/index.js");
-  const { ENTRY_TOOLS, TOOL_GROUPS } =
-    await import("../../packages/api/src/routers/mcp/tool-profiles.js");
+  const { entryToolNames, toolExposure, toolGroupMembers } =
+    await import("../../packages/api/src/routers/mcp/define-tool.js");
   const defs = (await tools.list()) as Array<{
     name: string;
     title?: string;
@@ -100,13 +108,9 @@ async function mcpTools() {
     inputSchema: JsonSchema;
   }>;
 
-  const groupOf = new Map<string, string>();
-  for (const name of ENTRY_TOOLS as readonly string[])
-    groupOf.set(name, "entry");
-  for (const [group, names] of Object.entries(
-    TOOL_GROUPS as Record<string, readonly string[]>
-  ))
-    for (const name of names) groupOf.set(name, group);
+  const groupOf = new Map<string, string>(
+    Object.entries(toolExposure()).map(([name, e]) => [name, e.group!])
+  );
 
   const entries = defs.map((t) => {
     const props = t.inputSchema?.properties ?? {};
@@ -132,7 +136,7 @@ async function mcpTools() {
     $comment: GENERATED_BY,
     source: [
       "packages/api/src/routers/mcp/tools/index.ts (tools.list(), no context)",
-      "packages/api/src/routers/mcp/tool-profiles.ts (ENTRY_TOOLS, TOOL_GROUPS)",
+      "packages/api/src/routers/mcp/define-tool.ts (each tool's `group`)",
     ],
     notes: {
       group:
@@ -141,8 +145,8 @@ async function mcpTools() {
         "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called.",
     },
     toolCount: entries.length,
-    entryTools: ENTRY_TOOLS,
-    groups: TOOL_GROUPS,
+    entryTools: entryToolNames(),
+    groups: toolGroupMembers(),
     tools: entries,
   };
   await emit("mcp-tools.json", JSON.stringify(json));
@@ -198,28 +202,31 @@ async function mcpTools() {
 // ── Events ──────────────────────────────────────────────────────────────────
 
 async function events() {
-  const { OperationalEventTypes, SystemEventTypes } =
+  const { getFactCatalog, OperationalEventTypes, SystemEventTypes } =
     await import("../../packages/events/src/event-types.js");
   const unified = await import("../../packages/types/src/events/unified.js");
 
-  const catalog = Object.entries(
-    OperationalEventTypes as Record<
-      string,
-      {
-        type: string;
-        label: string;
-        domain: string;
-        description: string;
-        filterKeys?: string[];
-      }
-    >
-  ).map(([key, e]) => ({
-    key,
+  // The served catalog (`getFactCatalog`): every entry, its payload as JSON
+  // Schema and its filter keys filled in, the same values tRPC and the AI read.
+  const keyOf = new Map(
+    Object.entries(
+      OperationalEventTypes as Record<string, { type: string }>
+    ).map(([key, e]) => [e.type, key])
+  );
+  const catalog = getFactCatalog().map((e) => ({
+    key: keyOf.get(e.type) ?? e.type,
     type: e.type,
     label: e.label,
     domain: e.domain,
     description: e.description,
-    filterKeys: e.filterKeys ?? [],
+    subject: e.subject,
+    source: e.source,
+    class: e.class,
+    reach: e.reach,
+    reachesMatcher: e.reachesMatcher,
+    waitable: e.waitable,
+    filterKeys: e.filterKeys,
+    payloadSchema: e.payloadSchema,
   }));
   const system = Object.entries(SystemEventTypes as Record<string, string>).map(
     ([key, type]) => ({ key, type })
@@ -240,7 +247,8 @@ async function events() {
     JSON.stringify({
       $comment: GENERATED_BY,
       source: [
-        "packages/events/src/event-types.ts (OperationalEventTypes, SystemEventTypes)",
+        "packages/events/src/event-types.ts (OperationalEventTypes via getFactCatalog, SystemEventTypes)",
+        "packages/types/src/fact-catalog (payload schemas)",
         "packages/types/src/events/unified.ts (naming grammar)",
       ],
       eventCount: catalog.length,
@@ -256,7 +264,7 @@ async function events() {
     "",
     "# Events",
     "",
-    `The pod's event catalog: the ${catalog.length} event types an automation trigger can name.`,
+    `The pod's fact catalog: the ${catalog.length} event types its doors emit or log. ${catalog.filter((e) => e.reach === "fan-out").length} reach reactions and webhooks, ${catalog.filter((e) => e.reachesMatcher).length} of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in \`events.json\`.`,
     "",
     "## Catalog",
     "",
@@ -265,12 +273,12 @@ async function events() {
   for (const d of domains) {
     md.push(`### ${d}`, "");
     md.push(
-      "| Event type | Name | Description | Filter keys |",
-      "| --- | --- | --- | --- |"
+      "| Event type | Name | Description | Subject | Reach | Waitable | Filter keys |",
+      "| --- | --- | --- | --- | --- | --- | --- |"
     );
     for (const e of catalog.filter((x) => x.domain === d))
       md.push(
-        `| \`${e.type}\` | ${cell(e.label)} | ${cell(e.description)} | ${e.filterKeys.map((k) => `\`${cell(k)}\``).join(", ")} |`
+        `| \`${e.type}\` | ${cell(e.label)} | ${cell(e.description)} | \`${e.subject.type}\`: ${cell(e.subject.id)} | ${e.reach === "fan-out" && !e.reachesMatcher ? "fan-out, no trigger" : e.reach} | ${e.waitable ? "yes" : "no"} | ${e.filterKeys.map((k) => `\`${cell(k)}\``).join(", ")} |`
       );
     md.push("");
   }
@@ -399,12 +407,38 @@ async function hubOpenApi() {
   };
 }
 
+// ── Frame read ops (a generated block inside skill files) ───────────────────
+
+async function frameReadOps() {
+  const { CELL_BRIDGE_READ_OPS } =
+    await import("../../packages/types/src/cell-bridge/read-ops.js");
+  const { CELL_BRIDGE_CONTRACT_VERSION } =
+    await import("../../packages/types/src/cell-bridge/contract-version.js");
+  const { FRAME_READ_OPS_BLOCK, renderFrameReadOps, spliceBlock } =
+    await import("./skill-blocks.mjs");
+  const inner = renderFrameReadOps({
+    ops: CELL_BRIDGE_READ_OPS,
+    version: CELL_BRIDGE_CONTRACT_VERSION,
+  });
+  for (const rel of FRAME_READ_OPS_BLOCK.files) {
+    const file = resolve(ROOT, rel);
+    const content = spliceBlock(
+      readFileSync(file, "utf8"),
+      FRAME_READ_OPS_BLOCK.name,
+      inner
+    );
+    outputs.push({ file, content });
+  }
+  return Object.keys(CELL_BRIDGE_READ_OPS).length;
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 
 const toolCount = await mcpTools();
 const eventCount = await events();
 const api = await hubOpenApi();
-const summary = `${toolCount} MCP tools, ${eventCount} events, ${api.paths} OpenAPI paths (${api.omitted} operations omitted)`;
+const opCount = await frameReadOps();
+const summary = `${toolCount} MCP tools, ${eventCount} events, ${api.paths} OpenAPI paths (${api.omitted} operations omitted), ${opCount} frame read ops`;
 
 if (CHECK) {
   const stale = outputs.filter(
@@ -424,7 +458,9 @@ if (CHECK) {
 } else {
   mkdirSync(OUT_DIR, { recursive: true });
   for (const { file, content } of outputs) writeFileSync(file, content);
-  console.log(`Wrote ${outputs.length} files to docs/reference: ${summary}.`);
+  console.log(
+    `Wrote ${outputs.length} files (docs/reference and skill blocks): ${summary}.`
+  );
 }
 // The imported API leaves timers and a lazy pool behind; nothing is pending.
 process.exit(0);

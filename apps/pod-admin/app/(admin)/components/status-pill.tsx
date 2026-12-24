@@ -17,8 +17,10 @@
  * an `icon` takes the dot's place where the state has a glyph of its own
  * (a session's Drafted mark), in the same tone.
  *
- * Status colors are NEVER decorative. If a row is healthy, omit the pill
- * — empty space reads "all good" without adding noise.
+ * Status colors are NEVER decorative. Healthy is QUIET (`quiet`): a small
+ * dot and, when there is one, its time ("2 min ago"), never a word on the
+ * face — the word is kept for assistive tech and the tooltip. A word is drawn
+ * only for the exception (Expiring, Revoked, Failing, Paused…).
  */
 
 import { Chip } from "@heroui/react";
@@ -26,11 +28,19 @@ import type { LucideIcon } from "lucide-react";
 
 export type StatusKind = "healthy" | "stale" | "down" | "unknown";
 
-interface StatusPillProps {
+/** A state as a row or header carries it. */
+export interface StatusMark {
   kind: StatusKind;
   label: string;
   /** A glyph instead of the dot. */
   icon?: LucideIcon;
+  /** Healthy: draw the dot (and `time`) only; `label` stays unseen. */
+  quiet?: boolean;
+  /** Beside a quiet dot: when it was last seen, used or synced. */
+  time?: string | null;
+}
+
+interface StatusPillProps extends StatusMark {
   className?: string;
 }
 
@@ -68,8 +78,24 @@ export function StatusPill({
   kind,
   label,
   icon: Icon,
+  quiet = false,
+  time = null,
   className,
 }: StatusPillProps) {
+  if (quiet)
+    return (
+      <span
+        data-status-quiet={kind}
+        className={`inline-flex shrink-0 items-center gap-1 ${className ?? ""}`}
+      >
+        <StatusDot kind={kind} label={label} />
+        {time ? (
+          <span className="tabular text-[11.5px] text-foreground/65">
+            {time}
+          </span>
+        ) : null}
+      </span>
+    );
   const p = palette[kind];
   return (
     <Chip
@@ -104,5 +130,30 @@ export function StatusPill({
     >
       {label}
     </Chip>
+  );
+}
+
+/**
+ * The pill's dot alone, for a dense list (Display's sidebar tree): the same
+ * tone, its words kept for assistive tech and as a tooltip.
+ */
+export function StatusDot({
+  kind,
+  label,
+}: {
+  kind: StatusKind;
+  label: string;
+}) {
+  return (
+    <span
+      title={label}
+      className="inline-flex h-3 w-3 shrink-0 items-center justify-center"
+    >
+      <span
+        aria-hidden
+        className={`inline-block h-1.5 w-1.5 rounded-full ${palette[kind].dot}`}
+      />
+      <span className="sr-only">{label}</span>
+    </span>
   );
 }

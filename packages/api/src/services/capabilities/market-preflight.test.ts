@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { summarizeMarketInstall } from "./market-preflight.js";
 
 describe("summarizeMarketInstall", () => {
-  it("capability: names the container, its tools and skills, its params and vault", () => {
+  it("capability: names the one tool and its actions (never its connection rows), its params and vault", () => {
     const s = summarizeMarketInstall("capability", {
       key: "gmail",
       name: "Gmail",
@@ -17,8 +17,7 @@ describe("summarizeMarketInstall", () => {
     expect(s.workspace).toBe("optional");
     expect(s.adds).toEqual([
       { kind: "capability", names: ["Gmail"] },
-      { kind: "tool", names: ["send", "read"] },
-      { kind: "skill", names: ["triage"] },
+      { kind: "verb", names: ["triage"] },
     ]);
     expect(s.params).toEqual([
       {

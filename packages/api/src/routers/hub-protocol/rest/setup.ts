@@ -7,6 +7,7 @@
  */
 
 import { presenceProofSchema } from "@synap-core/types/presence";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
 import { spacesCoveredWhole } from "@synap-core/types/grants";
 import {
@@ -27,13 +28,17 @@ import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { PENDING_APPROVAL_BATCH_MAX } from "@synap-core/types/external-connect";
 import {
-  AGENT_ROLE_LABEL_MAX,
   AGENT_WRITE_MODES,
   SURFACE_HARNESS_SLUGS,
-  agentRoleLabel,
+  UNKNOWN_AGENT_DUTY,
   isAgentRoleSlug,
   resolveAgentWriteMode,
+  type AgentDuty,
 } from "@synap-core/types/agents";
+import {
+  UnknownAgentDutyError,
+  resolveAgentDuty,
+} from "../../../services/agent-duties.js";
 
 import {
   db,
@@ -46,7 +51,6 @@ import {
   readReversibleDefault,
   apiKeys,
   apiKeyExternalUsers,
-  workspaces,
   workspaceMembers,
   users,
   EventRepository,
@@ -54,6 +58,7 @@ import {
   GrantRepository,
   TrustedIssuerService,
   type ApiKeyScope,
+  podAdmins,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
@@ -96,7 +101,16 @@ import {
   createAndVerifyServiceKey,
   toRegistrationTrace,
 } from "../../../services/external-registration.js";
-import { provisionSurfaceAgentKey } from "../../../services/agent-identity-service.js";
+import {
+  provisionSurfaceAgentKey,
+  wearDecidedRole,
+} from "../../../services/agent-identity-service.js";
+import {
+  AGENT_ROLE_NEEDS_NEWER_CLI,
+  askedAgentRoleOf,
+  requestAgentRole,
+  type AgentRoleAnswer,
+} from "../../../services/agent-role-request.js";
 import { mayExercisePrivilegedScopes } from "../../../services/privileged-mint.js";
 import {
   approvePendingAgentKey,
@@ -153,7 +167,9 @@ import {
  *     desktop companion runs, not an agent type at all).
  * Do not merge those lists into this one.
  *
- * The list is the harness registry's `surface` rows (`@synap-core/types/agents`);
+ * The list is the harness floor's `surface` rows (`@synap-core/types/agents`:
+ * the official agent templates); the door reads it under the installed
+ * templates' harnesses (`loadEngineAgentTypes`);
  * synap-cli `SURFACE_NAMES` is a copy that drifts (widening this allowlist is a
  * governance decision) — a CLI-only name is refused with
  * SURFACE_AGENT_TYPE_REQUIRED.
@@ -244,12 +260,11 @@ async function computePodAdminInvariant(): Promise<{
   reason: string;
 }> {
   try {
-    const podAdminWorkspace = await db.query.workspaces.findFirst({
-      where: eq(workspaces.systemSlug, "pod-admin"),
-      columns: { id: true },
-    });
+    // THE reader of the pod role (R3 W2): the live Pod Admin space and its
+    // owner first; `pod_members` is compared in shadow (drift is logged).
+    const { spaceId, admins } = await podAdmins(db);
 
-    if (!podAdminWorkspace) {
+    if (!spaceId) {
       const anyUser = await db.query.users.findFirst({
         columns: { id: true },
       });
@@ -267,19 +282,13 @@ async function computePodAdminInvariant(): Promise<{
       };
     }
 
-    const owner = await db.query.workspaceMembers.findFirst({
-      where: and(
-        eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-        inArray(workspaceMembers.role, ["owner", "admin"])
-      ),
-      columns: { userId: true },
-    });
+    const owner = admins[0];
 
     if (!owner) {
       return {
         healthy: false,
         kind: "broken_no_owner",
-        reason: `pod-admin workspace ${podAdminWorkspace.id} has no owner/admin`,
+        reason: `pod-admin workspace ${spaceId} has no owner/admin`,
       };
     }
 
@@ -780,28 +789,52 @@ export function registerSetupRoutes(app: HubHono): void {
       const refusal = await checkConnectTemplate(connectTemplate, agentType);
       if (refusal) return c.json({ error: refusal }, 400);
     }
-    // 0395 — the agent's JOB, optional: `role` a slug ("crm-worker"),
-    // `roleLabel` its name ("CRM worker"). Part of the agent's identity: the
-    // same engine with another job on the same computer and seat is another
-    // agent, with its own key, permissions and history. Omitted: the
-    // engine's plain agent, as before.
-    const role: string | null =
+    // 0395 — the agent's DUTY, optional (0469, 30 Nov 2026): `role` a slug
+    // of the pod's duty catalog ("crm-worker"); `roleLabel` the name an
+    // older CLI sent beside the slug it derived from free text ("CRM
+    // keeper" → `crm-keeper`), matched against the duties' names. NOT part
+    // of the agent's identity (0530: one agent per program per computer):
+    // the engine's agent on this computer and seat WEARS it, once its PERSON
+    // decided (`wearDecidedRole`): asked by a key, it rides on the pending
+    // connection's approval, or, for an agent already working here, on a
+    // small `agent/wear_role` request (`services/agent-role-request.ts`);
+    // asked by an operator credential, it is worn at once. The answer's
+    // `role` says which. Omitted: nothing is worn. A value the pod does not
+    // list is REFUSED with the list (D5): nothing is created from free text.
+    const askedRole: string | null =
       typeof body.role === "string" && body.role.trim()
         ? body.role.trim()
         : null;
-    if (role !== null && !isAgentRoleSlug(role)) {
+    const askedRoleLabel: string | null =
+      typeof body.roleLabel === "string" && body.roleLabel.trim()
+        ? body.roleLabel.trim()
+        : null;
+    if (askedRole !== null && !isAgentRoleSlug(askedRole)) {
       return c.json(
         {
           error:
-            "Invalid `role` — a job slug: lowercase letters, digits and dashes (e.g. crm-worker).",
+            "Invalid `role` — a duty's slug: lowercase letters, digits and dashes (e.g. reviewer).",
         },
         400
       );
     }
-    const roleLabel: string | null =
-      role && typeof body.roleLabel === "string" && body.roleLabel.trim()
-        ? body.roleLabel.trim().slice(0, AGENT_ROLE_LABEL_MAX)
+    let duty: AgentDuty | null;
+    try {
+      duty = askedRole
+        ? await resolveAgentDuty({ role: askedRole, label: askedRoleLabel })
         : null;
+    } catch (err) {
+      if (err instanceof UnknownAgentDutyError)
+        return c.json(
+          {
+            error: err.message,
+            code: UNKNOWN_AGENT_DUTY,
+            duties: err.duties.map((d) => ({ slug: d.slug, label: d.label })),
+          },
+          400
+        );
+      throw err;
+    }
     const requestedWorkspaceId: string | undefined =
       typeof body.workspaceId === "string" ? body.workspaceId : undefined;
     const linkedUserId: string | undefined =
@@ -935,9 +968,11 @@ export function registerSetupRoutes(app: HubHono): void {
       }
     }
 
-    const agentLabel = role
-      ? agentRoleLabel(role, roleLabel)
-      : agentType.charAt(0).toUpperCase() + agentType.slice(1);
+    // The engine's name from the one registry ("Claude Code", never
+    // "Claude-code"), the same the device flow names its agents with. A duty
+    // never names the agent (founder, 30 Nov 2026): it shows beside it.
+    const agentLabel = resolveServiceName(agentType);
+    const shownLabel = duty ? `${duty.label} · ${agentLabel}` : agentLabel;
 
     try {
       // ── Resolve linkedUserId (human the agent acts for) ─────────────────────
@@ -1096,9 +1131,9 @@ export function registerSetupRoutes(app: HubHono): void {
 
       // ── Find target workspace (optional — agent exists at pod level) ─────────
       // Workspace is NOT required for provisioning. The agent user and API key
-      // are pod-wide resources. Workspace membership is granted only when the
-      // caller explicitly requests a workspaceId — no silent fallback to
-      // agent-os or any-first-workspace, so the caller controls scope precisely.
+      // are pod-wide resources; the agent holds no membership (it acts through
+      // its person's). A workspaceId names the space it is set up for — no
+      // silent fallback to agent-os or any-first-workspace.
       const ws = requestedWorkspaceId
         ? await db.query.workspaces.findFirst({
             where: (w, { eq }) => eq(w.id, requestedWorkspaceId),
@@ -1112,13 +1147,10 @@ export function registerSetupRoutes(app: HubHono): void {
         );
       }
 
-      // ── A KEY adds its AI only to a space its person administers ──────────
-      // The new agent becomes an `editor` of `ws` at mint time (below), and
-      // governance judges the agent's writes on THAT membership. So a key may
-      // name only a space whose owner or admin is the key's own person, and
-      // that lies inside the key's live grant. Not a member: the same 404 as
-      // a missing space, so an id never confirms a space exists (pre-launch
-      // audit F5, 2026-10-28).
+      // ── A KEY sets its AI up only for a space its person administers ──────
+      // A key may name only a space whose owner or admin is the key's own
+      // person, and that lies inside the key's live grant. Not a member: the
+      // same 404 as a missing space, so an id never confirms a space exists.
       if (ws && authMethod === "api_key_surface") {
         const callerMembership = surfaceAgentLinkedUserId
           ? await db.query.workspaceMembers.findFirst({
@@ -1135,8 +1167,8 @@ export function registerSetupRoutes(app: HubHono): void {
             404
           );
         }
-        // The AI becomes an editor of the WHOLE space, so only a scope that
-        // covers it whole counts (`spacesCoveredWhole`): unpinned, or naming
+        // The AI is set up for the WHOLE space, so only a scope that covers
+        // it whole counts (`spacesCoveredWhole`): unpinned, or naming
         // it with no project or object pin. A pod-wide read (decision
         // e1b59d38 "B") covers none, nor does any scope pinned to projects or
         // objects (decision 51ad8d1e F3), nor the deny-all scope.
@@ -1293,7 +1325,6 @@ export function registerSetupRoutes(app: HubHono): void {
         // door (issuer JWT, PROVISIONING_TOKEN, a person's key): no computer.
         hostUserId: surfaceHostUserId,
         hostSeat: surfaceHostSeat,
-        agentRole: role,
         // OPT-IN pod-wide: forces the minted key's linkedUserId to null (governed
         // as the agent-user's own principal). Ignored when false.
         podWide,
@@ -1307,56 +1338,90 @@ export function registerSetupRoutes(app: HubHono): void {
         // an agentCommand on the row makes the renderer try to launch a local
         // terminal, which is wrong for a remote agent.
         ensureRegistryRow: authMethod === "api_key_surface",
-        agentDescription: `${agentLabel} — external agent (${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup)`,
-        keyName: `${agentLabel} Hub Key`,
-        keyDescription: `Hub Protocol auth token for ${agentLabel} agent — created via ${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup`,
+        agentDescription: `${shownLabel} — external agent (${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup)`,
+        keyName: `${shownLabel} Hub Key`,
+        keyDescription: `Hub Protocol auth token for ${shownLabel} agent — created via ${authMethod === "jwt" ? "issuer-managed" : "Pod-local"} setup`,
         hubId: jwtIssuerUrl
           ? integrationHubIdFromIssuerUrl(jwtIssuerUrl)
           : undefined,
-        // Idempotent path (Eve's workspace-membership repair): skip revoke+mint
+        // Idempotent path: skip revoke+mint
         // if a valid (non-revoked) key already exists for THIS instance.
-        idempotent: body.idempotent === true,
+        // A role asked by a key for this instance is always asked this way
+        // (0530): an agent already working here is asked to wear it, never
+        // re-keyed — an older CLI that asks without `idempotent` would
+        // otherwise file a key whose approval replaces the working one.
+        idempotent:
+          body.idempotent === true ||
+          (requireApproval && duty !== null && instanceId !== undefined),
         // A pending key revokes the agent's other live keys only once its
         // owner approves it (agent/connect), never at filing.
         pendingApproval: requireApproval,
         logger,
-        // Grant workspace membership at the SAME point it ran inline — after the
-        // agent user is resolved, before the idempotent short-circuit.
-        onAgentUserResolved: async (agentUserId) => {
-          if (ws) {
-            const existingMembership =
-              await db.query.workspaceMembers.findFirst({
-                where: and(
-                  eq(workspaceMembers.userId, agentUserId),
-                  eq(workspaceMembers.workspaceId, ws.id)
-                ),
-                columns: { id: true },
-              });
-
-            if (!existingMembership) {
-              await db.insert(workspaceMembers).values({
-                id: randomUUID(),
-                workspaceId: ws.id,
-                userId: agentUserId,
-                role: "editor",
-                invitedBy: ownerUserId ?? undefined,
-              });
-              logger.info(
-                { agentUserId, workspaceId: ws.id },
-                "setup/agent: workspace membership granted"
-              );
-            }
-          }
-        },
       });
 
       const agentUserId = provisioned.agentUserId;
+      // The role asked, given only on the person's decision (0530). An
+      // operator credential (an issuer JWT, the provisioning token, or a
+      // `setup.agent` key held for a pod admin) is that decision: worn now
+      // (its default brings its skills as the `duty` preset). A key asks:
+      // below.
+      const wornNow = async (): Promise<AgentRoleAnswer | undefined> => {
+        // Never a key's ask (tripwire `personality-writes-person-only`).
+        if (!duty || requireApproval) return undefined;
+        const worn = await wearDecidedRole({
+          agentUserId,
+          role: duty.slug,
+          logger,
+        });
+        return {
+          slug: duty.slug,
+          label: duty.label,
+          state:
+            worn === "default" || worn === "also"
+              ? "worn"
+              : worn === "already"
+                ? "already"
+                : "not_wearable",
+        };
+      };
 
       if (provisioned.alreadyValid) {
+        // An agent already working here with this instance's key: a key's
+        // role is a request its person approves, never worn by the key.
+        const roleAnswer = !duty
+          ? undefined
+          : requireApproval
+            ? await requestAgentRole({
+                agentUserId,
+                ownerUserId: agentCreatorId!,
+                duty,
+                askedBy: "computer",
+              })
+            : await wornNow();
+        // An older CLI asks a role without `idempotent` and reads an answer
+        // with no key as a server error: it is told plainly to update, and
+        // where the role it asked for waits.
+        if (roleAnswer && requireApproval && body.idempotent !== true)
+          return c.json(
+            {
+              error: `Update the Synap CLI (npm i -g @synap-core/cli): ${agentLabel} on this computer already works, so it is not connected again. ${
+                roleAnswer.state === "proposed"
+                  ? `The role was asked of it: approve it at ${roleAnswer.reviewUrl ?? "your pod's review page"}.`
+                  : roleAnswer.state === "already"
+                    ? `It already is ${roleAnswer.label ?? roleAnswer.slug}.`
+                    : `It cannot be ${roleAnswer.label ?? roleAnswer.slug}: nothing changed.`
+              }`,
+              code: AGENT_ROLE_NEEDS_NEWER_CLI,
+              agentUserId,
+              role: roleAnswer,
+            },
+            409
+          );
         return c.json({
           agentUserId,
           workspaceId: ws?.id ?? null,
           alreadyValid: true,
+          ...(roleAnswer ? { role: roleAnswer } : {}),
         });
       }
 
@@ -1449,11 +1514,14 @@ export function registerSetupRoutes(app: HubHono): void {
             keyId: apiKey.id,
             agentUserId,
             ownerUserId: resolvedLinkedUserId ?? agentCreatorId!,
-            agentName: agentLabel,
+            agentName: shownLabel,
             agentType,
             instanceId,
             expiresAt: apiKey.expiresAt ?? null,
             template: connectTemplate,
+            // The role asked rides on this approval (0530): worn when the
+            // person approves the connection, never at filing.
+            role: duty ? askedAgentRoleOf(duty) : null,
             // The computer the audit names ("requested from …"): the
             // filing key's own machine record, never this request's body.
             asPerson: asPerson ? { instanceLabel: surfaceHostSeat } : null,
@@ -1475,6 +1543,15 @@ export function registerSetupRoutes(app: HubHono): void {
           reviewUrl,
           requiresApproval: true,
           registration: registrationTrace,
+          ...(duty
+            ? {
+                role: {
+                  slug: duty.slug,
+                  label: duty.label,
+                  state: "on_approval",
+                } satisfies AgentRoleAnswer,
+              }
+            : {}),
         });
       }
 
@@ -1482,6 +1559,7 @@ export function registerSetupRoutes(app: HubHono): void {
       // provisioning token): the template applies now.
       if (connectTemplate)
         await linkAgentToTemplate(agentUserId, connectTemplate);
+      const roleAnswer = await wornNow();
 
       return c.json({
         agentUserId,
@@ -1489,6 +1567,7 @@ export function registerSetupRoutes(app: HubHono): void {
         hubApiKey: plainKey,
         keyId: apiKey.id,
         registration: registrationTrace,
+        ...(roleAnswer ? { role: roleAnswer } : {}),
       });
     } catch (err) {
       // provisionSurfaceAgentKey throws code NO_HUMAN_OWNER when creator missing

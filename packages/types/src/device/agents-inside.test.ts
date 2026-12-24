@@ -7,12 +7,15 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_SEATS_FEATURE,
+  ONE_AGENT_PER_PROGRAM_FEATURE,
   DEVICE_IN_USE_WINDOW_MS,
   POD_FEATURES,
   approveDecision,
   defaultAgentActions,
   defaultReuseId,
   deviceTitle,
+  moveLine,
+  movableFor,
   recommendRowAction,
   untouchedAgents,
   type DeviceRequest,
@@ -88,14 +91,23 @@ describe("recommendRowAction — by evidence", () => {
       })
     ).toMatchObject({ action: "add", reason: "other-seat" });
   });
-  it("a job is its own agent: the CRM worker never matches the dev worker", () => {
-    const crm = [agent({ role: "crm-worker", liveKeyLastUsedAt: null })];
+  it("a job never picks the agent (0530): the dev worker row reconnects the CRM worker's agent", () => {
+    const crm = [
+      agent({ seat: "agent", role: "crm-worker", liveKeyLastUsedAt: null }),
+    ];
     expect(
       rec({
         row: { agentType: "claude-code", role: "dev-worker" },
         agents: crm,
       })
-    ).toEqual({ action: "add", agentId: null, reason: "new" });
+    ).toEqual({ action: "reconnect", agentId: "a-crm", reason: "this-seat" });
+    // An idle seat-less agent with another job is reconnected too.
+    expect(
+      rec({
+        row: { agentType: "claude-code", role: "dev-worker" },
+        agents: [agent({ role: "crm-worker", liveKeyLastUsedAt: null })],
+      })
+    ).toEqual({ action: "reconnect", agentId: "a-crm", reason: "idle" });
   });
 });
 
@@ -244,11 +256,131 @@ describe("the page's defaults", () => {
   });
 });
 
+describe("move your agent here (no more duplicates, 29 Nov 2026)", () => {
+  const MOVABLE = {
+    rowKey: "claude-code:",
+    agentId: "a-mac",
+    name: "Claude Code",
+    agentType: "claude-code",
+    lastSeenAt: used(3_600_000),
+  };
+
+  it("an agent of yours on no computer moves here instead of a second add", () => {
+    expect(rec({ agents: [], movable: { id: "a-mac" } })).toEqual({
+      action: "move",
+      agentId: "a-mac",
+      reason: "computerless",
+    });
+    // Another OS user's agent leaves the seat-less place free: still a move.
+    expect(
+      rec({ agents: [agent({ seat: "antoine" })], movable: { id: "a-mac" } })
+    ).toMatchObject({ action: "move", reason: "computerless" });
+  });
+
+  it("never over this computer's own evidence, and never into a taken place", () => {
+    // This computer's agent idle 24 h: reconnect it, the movable stays.
+    expect(
+      rec({
+        agents: [
+          agent({ liveKeyLastUsedAt: used(DEVICE_IN_USE_WINDOW_MS + 1) }),
+        ],
+        movable: { id: "a-mac" },
+      })
+    ).toMatchObject({ action: "reconnect", agentId: "a-crm" });
+    // An agent of no OS user in use holds the place the move would take.
+    expect(rec({ movable: { id: "a-mac" } })).toEqual({
+      action: "add",
+      agentId: null,
+      reason: "in-use",
+    });
+  });
+
+  it("a new computer starts at move when a movable agent answers the row", () => {
+    const req: DeviceRequest = { ...REQUEST, movable: [MOVABLE] };
+    expect(defaultAgentActions(req, null)).toEqual([
+      {
+        rowKey: "claude-code:",
+        agentType: "claude-code",
+        role: null,
+        roleLabel: null,
+        action: "move",
+        agentId: "a-mac",
+      },
+    ]);
+    expect(moveLine(movableFor(req, "claude-code:")!)).toBe(
+      "Move your Claude Code here"
+    );
+    // Without one, add as before.
+    expect(defaultAgentActions(REQUEST, null)[0]!.action).toBe("add");
+  });
+
+  it("the decision carries the moved agent and keeps its own permission", () => {
+    const req: DeviceRequest = { ...REQUEST, movable: [MOVABLE] };
+    const decision = approveDecision(req, "abcd-efgh", {
+      agents: [],
+      actions: defaultAgentActions(req, null),
+      reuseComputerId: null,
+      computerName: "devbox",
+      agentWriteMode: "pod-default",
+    });
+    expect(decision.agentActions).toEqual([
+      {
+        agentType: "claude-code",
+        role: null,
+        roleLabel: null,
+        action: "move",
+        agentId: "a-mac",
+      },
+    ]);
+  });
+
+  it("a reused computer's title says the move", () => {
+    const req: DeviceRequest = {
+      ...REQUEST,
+      reusableComputers: [
+        {
+          ...REQUEST.reusableComputers[0]!,
+          recommended: [
+            {
+              rowKey: "claude-code:",
+              action: "move",
+              agentId: "a-mac",
+              reason: "computerless",
+            },
+          ],
+        },
+      ],
+    };
+    const actions = defaultAgentActions(req, "m-devbox");
+    expect(actions[0]).toMatchObject({ action: "move", agentId: "a-mac" });
+    expect(deviceTitle(req, "m-devbox", "devbox", actions)).toBe(
+      "Move your agent to devbox?"
+    );
+  });
+
+  it("one Mac is one computer: the hostname with .local picks it", () => {
+    const req: DeviceRequest = { ...REQUEST, hostname: "devbox.local" };
+    expect(defaultReuseId(req)).toBe("m-devbox");
+  });
+});
+
 describe("the pod's feature mark (a CLI reads it before it mints)", () => {
   it("serves agent-seats under its wire name", () => {
     // A CLI compares this literal: renaming it makes every new CLI treat
     // this pod as an older one.
     expect(AGENT_SEATS_FEATURE).toBe("agent-seats");
     expect(POD_FEATURES).toContain("agent-seats");
+  });
+
+  it("serves one-agent-per-program under its wire name (0530)", () => {
+    expect(ONE_AGENT_PER_PROGRAM_FEATURE).toBe("one-agent-per-program");
+    expect(POD_FEATURES).toContain("one-agent-per-program");
+  });
+
+  it("serves the console page marks, so an app links only to pages the pod has", () => {
+    expect(POD_FEATURES).toEqual(
+      expect.arrayContaining(["approvals-page", "approvals-limits-calibration"])
+    );
+    expect(new Set(POD_FEATURES).size).toBe(POD_FEATURES.length);
   });
 });

@@ -12,10 +12,6 @@
 
 import { z } from "zod";
 import {
-  PROJECT_TRACK_STATUSES,
-  PROJECT_TRACK_VERDICTS,
-} from "@synap/database/schema";
-import {
   advanceTrackStage,
   getTrack,
   listTracks,
@@ -33,6 +29,7 @@ import {
   type TrackView,
 } from "../../../services/tracks/tracks-service.js";
 import { pickTrackGoalInput } from "../../../services/tracks/goal-content.js";
+import { openGoalCriteriaLine } from "../../../services/tracks/goal-run-criteria.js";
 import {
   pickGoalPlacementInput,
   readGoalPlacements,
@@ -54,6 +51,7 @@ import {
   type McpHandlerMap,
 } from "./shared.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
+import { hasBlockerEdits, parseBlockerEdits } from "./blocker-args.js";
 
 const Uuid = z.string().uuid();
 
@@ -76,10 +74,6 @@ function str(v: unknown): string | undefined {
 function uuid(v: unknown): string | undefined {
   const s = str(v);
   return s && Uuid.safeParse(s).success ? s : undefined;
-}
-
-function isParams(v: unknown): v is Record<string, unknown> {
-  return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
 /** The list row an agent scans to pick a goal (`detail: 'lean'`). */
@@ -123,7 +117,7 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
   }
 }
 
-export const trackHandlers: McpHandlerMap = {
+export const trackHandlers = {
   synap_list_tracks: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.read", ctx.toolName);
     const projectId = uuid(ctx.args.projectId);
@@ -162,11 +156,6 @@ export const trackHandlers: McpHandlerMap = {
     // looked for. `lean` (default) is the row an agent scans to pick a goal,
     // as synap_list_sessions does; `full` (or `trackId`) reads it whole.
     const detail = ctx.args.detail ?? "lean";
-    if (detail !== "lean" && detail !== "full") {
-      return ok({
-        error: `Unknown detail '${String(detail)}'. Valid values: lean (default), full.`,
-      });
-    }
     const name = str(ctx.args.name)?.toLowerCase();
     return run(async () => {
       const rows = await listTracks({
@@ -218,7 +207,7 @@ export const trackHandlers: McpHandlerMap = {
         projectId,
         ...(playbookId ? { playbookId } : {}),
         ...(str(ctx.args.name) ? { name: str(ctx.args.name) } : {}),
-        ...(isParams(ctx.args.params) ? { params: ctx.args.params } : {}),
+        ...(ctx.args.params ? { params: ctx.args.params } : {}),
         ...(str(ctx.args.direction)
           ? { direction: str(ctx.args.direction) }
           : {}),
@@ -270,28 +259,14 @@ export const trackHandlers: McpHandlerMap = {
   synap_set_track_status: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
     const trackId = uuid(ctx.args.trackId);
-    const status = PROJECT_TRACK_STATUSES.find((s) => s === ctx.args.status);
-    if (!trackId || !status) {
+    // The id's uuid format is not in the schema: checked here.
+    if (!trackId) {
       return ok({
-        error: `trackId (uuid) and status (${PROJECT_TRACK_STATUSES.join(" | ")}) are required — synap_list_tracks lists the project's tracks.`,
+        error:
+          "trackId (uuid) is required — synap_list_tracks lists the project's tracks.",
       });
     }
-    const verdictArg = str(ctx.args.verdict);
-    const verdict = PROJECT_TRACK_VERDICTS.find((v) => v === verdictArg);
-    if (verdictArg && !verdict) {
-      return ok({
-        error: `verdict must be one of ${PROJECT_TRACK_VERDICTS.join(" | ")}.`,
-      });
-    }
-    const expectedArg = str(ctx.args.expectedStatus);
-    const expectedStatus = PROJECT_TRACK_STATUSES.find(
-      (s) => s === expectedArg
-    );
-    if (expectedArg && !expectedStatus) {
-      return ok({
-        error: `expectedStatus must be one of ${PROJECT_TRACK_STATUSES.join(" | ")}.`,
-      });
-    }
+    const { status, verdict, expectedStatus } = ctx.args;
     return run(async () => {
       // The verdict rule (closing needs one, impossible/replaced a reason)
       // and the expectedStatus rule are the service's, refused with words
@@ -399,10 +374,11 @@ export const trackHandlers: McpHandlerMap = {
   synap_set_track_params: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
     const trackId = uuid(ctx.args.trackId);
-    if (!trackId || !isParams(ctx.args.params)) {
+    // The id's uuid format is not in the schema: checked here.
+    if (!trackId) {
       return ok({
         error:
-          "trackId (uuid) and params (an object keyed by the declared param names) are required — synap_list_tracks returns each track's declaredParams.",
+          "trackId (uuid) is required — synap_list_tracks returns each track's declaredParams.",
       });
     }
     const params = ctx.args.params;
@@ -427,21 +403,46 @@ export const trackHandlers: McpHandlerMap = {
     const hasKpi = "kpi" in ctx.args;
     const goal = pickTrackGoalInput(ctx.args);
     const placement = pickGoalPlacementInput(ctx.args);
-    if (
-      !trackId ||
-      (!hasDirection &&
-        !hasKpi &&
-        Object.keys(goal).length === 0 &&
-        Object.keys(placement).length === 0)
-    ) {
+    // The goals THIS goal waits on (`track --blocked_by--> track`).
+    const blockers = parseBlockerEdits(ctx.args, ["track"]);
+    if ("error" in blockers) return ok(blockers);
+    const editsBlockers = hasBlockerEdits(blockers);
+    const editsFields =
+      hasDirection ||
+      hasKpi ||
+      Object.keys(goal).length > 0 ||
+      Object.keys(placement).length > 0;
+    if (!trackId || (!editsFields && !editsBlockers)) {
       return ok({
         error:
-          "trackId (uuid) and something to change are required — direction, kpi, endState, criteria, dropConditions, workKind, uncertainty, loop, parentGoalId or pillars. synap_list_tracks lists the project's tracks.",
+          "trackId (uuid) and something to change are required — direction, kpi, endState, criteria, dropConditions, workKind, uncertainty, loop, parentGoalId, pillars, addBlockedByTrackIds or removeBlockedByTrackIds. synap_list_tracks lists the project's tracks.",
       });
     }
     const direction = ctx.args.direction;
     if (hasDirection && direction !== null && typeof direction !== "string") {
       return ok({ error: "direction is one line of text, or null to clear." });
+    }
+    /** THE governed dependency door, per id (`unit-blockers.ts`). */
+    const blockerReports = async () => {
+      if (!editsBlockers) return {};
+      const { applyUnitBlockerEdits } =
+        await import("../../../services/links/unit-blockers.js");
+      const r = await applyUnitBlockerEdits({
+        from: { type: "track", id: trackId },
+        add: { entity: [], track: blockers.track.add },
+        remove: { entity: [], track: blockers.track.remove },
+        userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
+        sessionId: ctx.sessionId ?? null,
+        door: "mcp:synap_update_track",
+      });
+      return {
+        ...(r.links.length > 0 ? { blockerLinks: r.links } : {}),
+        ...(r.removals.length > 0 ? { blockerRemovals: r.removals } : {}),
+      };
+    };
+    if (!editsFields) {
+      return run(async () => ({ trackId, ...(await blockerReports()) }));
     }
     return run(async () => {
       const result = await setTrackDirection({
@@ -452,10 +453,13 @@ export const trackHandlers: McpHandlerMap = {
         ...placement,
         actor: actorOf(ctx),
       });
-      if (result.status === "proposed") return result;
+      // After the fields: a refused field edit writes no edge either.
+      const edges = await blockerReports();
+      if (result.status === "proposed") return { ...result, ...edges };
       return {
         status: result.status,
         track: await loadWrittenTrackView(result.track, ctx),
+        ...edges,
       };
     });
   },
@@ -507,7 +511,21 @@ export const trackHandlers: McpHandlerMap = {
         actor: actorOf(ctx),
       });
       const domainNote = stageDomainFallbackNote(result.domainFallback);
-      return domainNote ? { ...result, domainNote } : result;
+      // This door names no goal criterion: the open ones are said, and how.
+      const goal = await getTrack(trackId, actorOf(ctx)).catch(() => null);
+      const open = await openGoalCriteriaLine(
+        goal,
+        "session" in result ? result.session?.criteria : undefined
+      );
+      return {
+        ...result,
+        ...(domainNote ? { domainNote } : {}),
+        ...(open
+          ? {
+              goalCriteria: `This tool cannot name a goal criterion at the start. ${open}`,
+            }
+          : {}),
+      };
     });
   },
-};
+} satisfies McpHandlerMap;

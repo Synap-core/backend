@@ -10,7 +10,11 @@ import { z } from "zod";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import jwt from "jsonwebtoken";
 import { createLogger } from "@synap-core/core";
-import { authMiddleware, attachOidcCredentialToIdentity } from "@synap/auth";
+import {
+  authMiddleware,
+  attachOidcCredentialToIdentity,
+  recordBootstrapPasswordFingerprint,
+} from "@synap/auth";
 import {
   activateFederatedMember,
   assertFederatedAccessTarget,
@@ -52,10 +56,17 @@ import {
   podAudience,
   verifyIssuerJwt,
   verifyTrustedIssuerJwt,
+  grantOwnerSynapAiDefaultReach,
+  reconcileBaseDefaults,
   type VerifiedRequesterAccount,
 } from "@synap/api";
 import { configuredPodAdminBase } from "../pod-admin-config.js";
-import { readCloudSignInSettings, readCloudTrust } from "../cloud-trust.js";
+import {
+  readCloudSignInSettings,
+  readCloudTrust,
+  writeCloudTrustIfUnset,
+} from "../cloud-trust.js";
+import { probeKratosCloudMethod } from "./kratos-cloud-method.js";
 
 const logger = createLogger({ module: "federation" });
 export const federationRouter = new Hono();
@@ -194,6 +205,12 @@ const bootstrapClaimsSchema = z.object({
   type: z.literal("federated_assertion"),
   purpose: z.literal("initial-owner-bootstrap"),
   commandId: z.string().min(1).max(512),
+  /**
+   * The owner's recovery choice the pod starts with (contract b64cc9f4, Pod
+   * item 3), written only when no Cloud trust is stored. Optional: an
+   * issuer that predates it sends none and the pod keeps its default.
+   */
+  cloudTrust: z.enum(["sign_in", "sign_in_recovery"]).optional(),
 });
 
 /**
@@ -384,7 +401,10 @@ export async function backfillFederationOidcCredentials(): Promise<void> {
  * button hides, the invite page's included; the Kratos hooks refuse it anyway).
  * `reason` is present only when unavailable: `not_configured` (no usable
  * issuer setting), `issuer_not_approved` (setting present, issuer not
- * approved) or `turned_off` (the owner's switch). Nothing else is
+ * approved), `turned_off` (the owner's switch) or `sign_in_unavailable` (the
+ * settings above are all fine but this pod's Kratos does not run the Cloud
+ * method, so every submit would 404: asked of Kratos itself,
+ * `kratos-cloud-method.ts`). Nothing else is
  * exposed — no client id, no secret, no user data. The issuer URL is the public
  * OIDC issuer the browser is redirected to anyway.
  */
@@ -393,7 +413,11 @@ export type CloudSignInDiscovery = {
     available: boolean;
     provider: typeof CP_OIDC_PROVIDER;
     issuerUrl: string | null;
-    reason?: "not_configured" | "issuer_not_approved" | "turned_off";
+    reason?:
+      | "not_configured"
+      | "issuer_not_approved"
+      | "turned_off"
+      | "sign_in_unavailable";
   };
 };
 
@@ -432,6 +456,19 @@ federationRouter.get("/discovery", async (c) => {
           provider: CP_OIDC_PROVIDER,
           issuerUrl,
           reason: "turned_off",
+        },
+      } satisfies CloudSignInDiscovery);
+    }
+    // The settings say yes; Kratos has the last word. `unknown` (Kratos did
+    // not answer) keeps the settings' answer: only a Kratos that says it does
+    // not offer the provider turns the door off.
+    if ((await probeKratosCloudMethod()) === "off") {
+      return c.json({
+        cloudSignIn: {
+          available: false,
+          provider: CP_OIDC_PROVIDER,
+          issuerUrl,
+          reason: "sign_in_unavailable",
         },
       } satisfies CloudSignInDiscovery);
     }
@@ -992,9 +1029,26 @@ async function resolveOrCreateKratosIdentity(input: {
   const identity = (await created.json().catch(() => null)) as {
     id?: unknown;
   } | null;
-  return typeof identity?.id === "string"
-    ? { status: "resolved", identityId: identity.id, created: true }
-    : { status: "failed" };
+  if (typeof identity?.id !== "string") return { status: "failed" };
+  // Nobody knows the random password above: fingerprint it now so the pod
+  // never counts it as a way in until a person sets one (contract b64cc9f4,
+  // Pod item 2, `passwordNeverSet` in @synap/auth). Best-effort: without the
+  // fingerprint the identity falls back to the rule's timestamp layer.
+  try {
+    const recorded = await recordBootstrapPasswordFingerprint(identity.id);
+    if (!recorded.ok) {
+      logger.warn(
+        { kratosIdentityId: identity.id, reason: recorded.reason },
+        "Could not record the bootstrap password fingerprint"
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err, kratosIdentityId: identity.id },
+      "Could not record the bootstrap password fingerprint"
+    );
+  }
+  return { status: "resolved", identityId: identity.id, created: true };
 }
 
 /**
@@ -1986,6 +2040,34 @@ export type CloudOwnerClaimResult =
  * claim; this function establishes the Pod-side owner state for an identity
  * Kratos has just persisted (Kratos itself attached the `cp` oidc credential).
  */
+/**
+ * The owner's Synap AI starts on the default reach (Normal), so app chat works on day one. Only the owner claims
+ * (never the initial admin, never a backfill). A failure is logged; the owner sets it on "Your AI".
+ */
+async function giveOwnerSynapAiReach(ownerUserId: string): Promise<void> {
+  // Claiming the pod must NEVER fail because of the AI grant: catch everything, log, continue (the boot pass retries).
+  try {
+    const out = await grantOwnerSynapAiDefaultReach(ownerUserId);
+    if ("error" in out) throw new Error(out.error);
+  } catch (err) {
+    logger.warn(
+      { ownerUserId, error: err instanceof Error ? err.message : String(err) },
+      "Owner claimed, but the Synap AI default reach was not given; the boot pass retries, or the owner sets it on Your AI"
+    );
+  }
+}
+
+/** The space the owner's seed just made gets its defaults now (never thrown). */
+async function seedNewGeneralSpace(
+  seeded: Awaited<ReturnType<typeof seedAdminUser>>
+): Promise<void> {
+  if (!seeded.generalSpaceCreated || !seeded.workspaceId) return;
+  await reconcileBaseDefaults({
+    workspaceId: seeded.workspaceId,
+    userId: seeded.userId,
+  });
+}
+
 export async function claimPodOwnerFromCloudSignIn(input: {
   issuerUrl: string;
   issuerSubject: string;
@@ -2026,6 +2108,8 @@ export async function claimPodOwnerFromCloudSignIn(input: {
     }
     return { status: "failed", error };
   }
+  await giveOwnerSynapAiReach(seeded.userId);
+  await seedNewGeneralSpace(seeded);
   const approved = await approveBootstrapIssuer({
     issuerService,
     issuer,
@@ -2175,6 +2259,9 @@ federationRouter.post("/bootstrap", async (c) => {
     return c.json({ error: "Could not bootstrap Pod owner" }, 409);
   }
 
+  await giveOwnerSynapAiReach(seeded.userId);
+  await seedNewGeneralSpace(seeded);
+
   // Federated-native owner: attach the CP `cp` OIDC credential so the owner's
   // first "Continue with Synap Cloud" completes silently. Best-effort; the boot
   // backfill is the safety net if federation config lands after bootstrap.
@@ -2193,6 +2280,27 @@ federationRouter.post("/bootstrap", async (c) => {
     }))
   ) {
     return c.json({ error: "Could not approve bootstrap issuer" }, 409);
+  }
+
+  // The owner's recovery choice, only where none is stored (never overrides
+  // the owner; an assertion without it changes nothing). The owner is bound
+  // either way: a failed write is logged, and Security still shows and sets
+  // the choice.
+  if (claims.data.cloudTrust) {
+    try {
+      const written = await writeCloudTrustIfUnset(claims.data.cloudTrust);
+      logger.info(
+        { cloudTrust: claims.data.cloudTrust, written },
+        written
+          ? "Bootstrap set the owner's Cloud trust"
+          : "Bootstrap left the stored Cloud trust as it was"
+      );
+    } catch (err) {
+      logger.error(
+        { err, cloudTrust: claims.data.cloudTrust },
+        "Bootstrap could not write the owner's Cloud trust"
+      );
+    }
   }
 
   const access = await readPodUserAccess(seeded.userId);

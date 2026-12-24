@@ -1,6 +1,6 @@
 ## CRM Workspaces — identity, roles, deals
 
-A CRM workspace holds `person` and `company` (identity records), the `lead` and `client` ROLES those identities wear (facets, not entities), and `deal` (the sale). Understand this pattern when proposing lead captures, deal updates, or campaign membership.
+The space that moves clients holds `person` and `company` (identity records), the `lead` and `client` ROLES those identities wear (facets, not entities), and `deal` (the sale). To the person, a lead is an early stage of the client relationship, on one path. It is stored as two roles and a deal: keep writing them as below. Understand this pattern when proposing lead captures, deal updates, or campaign membership.
 
 **The model (one lifecycle per kind or role):**
 

@@ -3,13 +3,23 @@
  * What each block would catch is named on it.
  */
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   buildPodUpdatesStatus,
   DEFAULT_POD_UPDATE_SETTINGS,
+  HOST_AUTO_UPDATE_ENUMS,
+  parseHostAutoUpdate,
   parseUpdateSettingsPatch,
   projectUpdateOutcome,
+  readHostAutoUpdate,
   readLastUpdate,
+  reconcileHostUpdateSetting,
+  renderHostUpdateSetting,
   resolvePodUpdateSettings,
+  writeHostUpdateSetting,
+  type HostSettingFs,
 } from "./index.js";
 
 const ENGINE_RECORD = {
@@ -135,6 +145,7 @@ describe("buildPodUpdatesStatus — the section the CP reads", () => {
         throw new Error("db down");
       },
       readLastUpdate: async () => ({ read: "absent" }),
+      readHostAutoUpdate: async () => ({ read: "absent" }),
     });
     expect(s.settings).toBeNull();
     expect(s.settingsRead).toBe("failed");
@@ -151,6 +162,7 @@ describe("buildPodUpdatesStatus — the section the CP reads", () => {
         read: "ok",
         outcome: projectUpdateOutcome(ENGINE_RECORD)!,
       }),
+      readHostAutoUpdate: async () => ({ read: "absent" }),
     });
     expect(s.settings).toEqual({
       auto: false,
@@ -159,5 +171,356 @@ describe("buildPodUpdatesStatus — the section the CP reads", () => {
     });
     expect(s.settingsRead).toBe("ok");
     expect(s.lastUpdate.read).toBe("ok");
+  });
+});
+
+// ── The setting on the host (founder, 11 Dec 2026, options A+C) ─────────────
+
+/** An in-memory folder: what the writer leaves on "disk", and every call. */
+function memFs(initial: Record<string, string> = {}) {
+  const files = new Map(Object.entries(initial));
+  const calls: string[] = [];
+  const fs: HostSettingFs & { failWrite?: boolean; failRead?: string } = {
+    read: async (p) => {
+      calls.push(`read ${p}`);
+      if (fs.failRead)
+        throw Object.assign(new Error("x"), { code: fs.failRead });
+      const v = files.get(p);
+      if (v === undefined)
+        throw Object.assign(new Error("nope"), { code: "ENOENT" });
+      return v;
+    },
+    write: async (p, text) => {
+      calls.push(`write ${p}`);
+      if (fs.failWrite) throw Object.assign(new Error("ro"), { code: "EROFS" });
+      files.set(p, text);
+    },
+    rename: async (from, to) => {
+      calls.push(`rename ${from} ${to}`);
+      files.set(to, files.get(from)!);
+      files.delete(from);
+    },
+    unlink: async (p) => {
+      calls.push(`unlink ${p}`);
+      files.delete(p);
+    },
+  };
+  return { fs, files, calls };
+}
+const DIR = "/x/state/update-setting";
+const FILE = `${DIR}/updates.json`;
+const NOW = new Date("2026-12-11T10:00:00.000Z");
+
+describe("the host setting file — the contract the host's root reader validates", () => {
+  // Catches: a key added or renamed on one side only (the host's jq check
+  // refuses anything else, and the host would then abort every nightly run).
+  it("has exactly version, auto, channel, explicit, updatedAt", () => {
+    const f = renderHostUpdateSetting(
+      { auto: false, channel: "fast", explicit: true },
+      NOW
+    );
+    expect(Object.keys(f).sort()).toEqual(
+      ["auto", "channel", "explicit", "updatedAt", "version"].sort()
+    );
+    expect(f).toEqual({
+      version: 1,
+      auto: false,
+      channel: "fast",
+      explicit: true,
+      updatedAt: "2026-12-11T10:00:00.000Z",
+    });
+  });
+
+  // Catches: an untouched pod's default (auto:true) written as an owner's
+  // choice — the host would then turn a client pod's timer on.
+  it("a pod that never chose is written explicit:false", async () => {
+    const { fs, files } = memFs();
+    await reconcileHostUpdateSetting({
+      readSettingsRaw: async () => undefined,
+      dir: DIR,
+      fs,
+      now: NOW,
+    });
+    expect(JSON.parse(files.get(FILE)!)).toEqual({
+      version: 1,
+      auto: true,
+      channel: "stable",
+      explicit: false,
+      updatedAt: NOW.toISOString(),
+    });
+  });
+
+  // Catches: a write in place (the root reader could see half a file).
+  it("is written to a temp file in the same folder, then renamed", async () => {
+    const { fs, files, calls } = memFs();
+    await writeHostUpdateSetting(
+      { auto: true, channel: "stable", explicit: true },
+      { dir: DIR, fs, now: NOW }
+    );
+    expect(calls[0]).toMatch(
+      /^write \/x\/state\/update-setting\/\.updates\.json\..+\.tmp$/
+    );
+    expect(calls[1]).toMatch(
+      /^rename .+\.tmp \/x\/state\/update-setting\/updates\.json$/
+    );
+    expect([...files.keys()]).toEqual([FILE]);
+  });
+
+  it("a failed write throws and leaves no temp file", async () => {
+    const { fs, files } = memFs();
+    fs.failWrite = true;
+    await expect(
+      writeHostUpdateSetting(
+        { auto: true, channel: "stable", explicit: true },
+        { dir: DIR, fs }
+      )
+    ).rejects.toThrow();
+    expect(files.size).toBe(0);
+  });
+});
+
+describe("reconcileHostUpdateSetting — the self-heal of a missed write", () => {
+  const stored = { auto: false, channel: "fast", updatedAt: "y" };
+
+  // Catches: a reconcile that rewrites every 10 min (churn on the host) …
+  it("writes nothing when the file already says what the DB says", async () => {
+    const { fs, calls } = memFs({
+      [FILE]: JSON.stringify({
+        version: 1,
+        auto: false,
+        channel: "fast",
+        explicit: true,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    });
+    const r = await reconcileHostUpdateSetting({
+      readSettingsRaw: async () => stored,
+      dir: DIR,
+      fs,
+    });
+    expect(r).toBe("unchanged");
+    expect(calls.filter((c) => !c.startsWith("read"))).toEqual([]);
+  });
+
+  // … and one that never repairs a file that drifted.
+  it("rewrites a file that differs from the DB", async () => {
+    const { fs, files } = memFs({
+      [FILE]: JSON.stringify({
+        version: 1,
+        auto: true,
+        channel: "fast",
+        explicit: true,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    });
+    const r = await reconcileHostUpdateSetting({
+      readSettingsRaw: async () => stored,
+      dir: DIR,
+      fs,
+      now: NOW,
+    });
+    expect(r).toBe("written");
+    expect(JSON.parse(files.get(FILE)!)).toMatchObject({
+      auto: false,
+      channel: "fast",
+      explicit: true,
+    });
+  });
+
+  it("writes a missing or unreadable file", async () => {
+    for (const failRead of [undefined, "EACCES"]) {
+      const { fs, calls } = memFs();
+      fs.failRead = failRead;
+      expect(
+        await reconcileHostUpdateSetting({
+          readSettingsRaw: async () => stored,
+          dir: DIR,
+          fs,
+        })
+      ).toBe("written");
+      expect(calls.some((c) => c.startsWith("rename"))).toBe(true);
+    }
+  });
+
+  // Catches: a failed DB read written to the host as the default.
+  it("a failed DB read throws and writes nothing", async () => {
+    const { fs, calls } = memFs();
+    await expect(
+      reconcileHostUpdateSetting({
+        readSettingsRaw: async () => {
+          throw new Error("db down");
+        },
+        dir: DIR,
+        fs,
+      })
+    ).rejects.toThrow("db down");
+    expect(calls).toEqual([]);
+  });
+});
+
+const HOST_STATUS = {
+  version: 1,
+  checkedAt: "2026-12-11T10:02:00Z",
+  timer: "disabled",
+  effective: {
+    auto: true,
+    channel: "fast",
+    window: "03:00-05:00",
+    pinned: false,
+  },
+  source: {
+    auto: "pod",
+    channel: "pod",
+    window: "default",
+    pinned: "default",
+  },
+  operator: "absent",
+  pod: { read: "ok", auto: true, channel: "fast", explicit: true },
+};
+
+describe("readHostAutoUpdate — absent and unreadable are different facts", () => {
+  it("ENOENT ⇒ absent (no heal tick wrote it yet)", async () => {
+    expect(
+      await readHostAutoUpdate("/x", async () => {
+        throw Object.assign(new Error("nope"), { code: "ENOENT" });
+      })
+    ).toEqual({ read: "absent" });
+  });
+  // Catches: `catch { return absent }` — a broken mount reading as "nothing to show".
+  it("EACCES ⇒ unreadable, never absent", async () => {
+    expect(
+      await readHostAutoUpdate("/x", async () => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      })
+    ).toEqual({ read: "unreadable", detail: "EACCES" });
+  });
+  it("not JSON, or not a version-1 status ⇒ unreadable", async () => {
+    expect((await readHostAutoUpdate("/x", async () => "{")).read).toBe(
+      "unreadable"
+    );
+    expect(
+      (
+        await readHostAutoUpdate("/x", async () =>
+          JSON.stringify({ ...HOST_STATUS, timer: "rebooting" })
+        )
+      ).read
+    ).toBe("unreadable");
+    expect(
+      (
+        await readHostAutoUpdate("/x", async () =>
+          JSON.stringify({ ...HOST_STATUS, version: 2 })
+        )
+      ).read
+    ).toBe("unreadable");
+  });
+  it("a status ⇒ ok, with where each value came from", async () => {
+    const r = await readHostAutoUpdate("/x", async () =>
+      JSON.stringify(HOST_STATUS)
+    );
+    expect(r).toEqual({ read: "ok", ...HOST_STATUS, version: undefined });
+  });
+  it("buildPodUpdatesStatus carries it as `host`; a throwing read is unreadable", async () => {
+    const ok = await buildPodUpdatesStatus({
+      readSettingsRaw: async () => undefined,
+      readLastUpdate: async () => ({ read: "absent" }),
+      readHostAutoUpdate: () =>
+        readHostAutoUpdate("/x", async () => JSON.stringify(HOST_STATUS)),
+    });
+    expect(ok.host.read).toBe("ok");
+    const failed = await buildPodUpdatesStatus({
+      readSettingsRaw: async () => undefined,
+      readLastUpdate: async () => ({ read: "absent" }),
+      readHostAutoUpdate: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(failed.host).toEqual({ read: "unreadable", detail: "read failed" });
+  });
+});
+
+describe("state/auto-update.json — the shell writer and this reader agree", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const root = join(here, "..", "..", "..", "..");
+  const synap = readFileSync(join(root, "synap"), "utf-8");
+  /** The body of one shell function of `synap`, up to its closing brace. */
+  const fnBody = (name: string): string => {
+    const start = synap.indexOf(`\n${name}() {`);
+    expect(start, `${name} not found in synap`).toBeGreaterThan(-1);
+    const end = synap.indexOf("\n}\n", start);
+    return synap.slice(start, end);
+  };
+  const sorted = (xs: Iterable<string>) => [...new Set(xs)].sort();
+  const all = (body: string, re: RegExp) =>
+    [...body.matchAll(re)].map((m) => m[1] as string);
+
+  // Catches: either side adding (or dropping) a value the other does not
+  // know. A shell value the reader lacks makes the whole status "unreadable";
+  // a reader value the shell never writes is a dead branch on the page.
+  it("each enum equals the values the shell can write", () => {
+    const timerBody = fnBody("_ue_update_timer_state");
+    const passThrough = /^\s*([a-z|-]+)\) echo "\$st"/m.exec(timerBody);
+    expect(passThrough).not.toBeNull();
+    expect(
+      sorted([
+        ...all(timerBody, /echo ([a-z-]+)/g),
+        ...(passThrough?.[1] ?? "").split("|"),
+      ])
+    ).toEqual(sorted(HOST_AUTO_UPDATE_ENUMS.timer));
+
+    const resolver = fnBody("_ue_policy_effective");
+    expect(
+      sorted(all(resolver, /UEP_(?:AUTO|CHANNEL|WINDOW|PINNED)_SRC=([a-z]+)/g))
+    ).toEqual(sorted(HOST_AUTO_UPDATE_ENUMS.decidedBy));
+
+    const reads = fnBody("_ue_pod_setting_read") + resolver;
+    expect(sorted(all(reads, /UEP_(?:POD|OPERATOR)=([a-z]+)/g))).toEqual(
+      sorted(HOST_AUTO_UPDATE_ENUMS.fileRead)
+    );
+
+    const writer = fnBody("_ue_auto_update_status_write");
+    const ch =
+      /case "\$UEP_CHANNEL" in ([a-z|]+)\) ch="\$UEP_CHANNEL" ;; \*\) ch=([a-z]+) ;;/.exec(
+        writer
+      );
+    expect(ch).not.toBeNull();
+    expect(sorted([...(ch?.[1] ?? "").split("|"), ch?.[2] ?? ""])).toEqual(
+      sorted(HOST_AUTO_UPDATE_ENUMS.effectiveChannel)
+    );
+  });
+
+  // The same fixture is pinned on the shell side: deploy/__tests__/
+  // prune-heal.test.sh compares what heal writes (checkedAt aside) with it.
+  // Catches: a writer shape this parser refuses (the page would read
+  // "unreadable" on every host).
+  it("every status the shell writes (fixture) parses, value for value", () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        join(
+          root,
+          "deploy",
+          "__tests__",
+          "fixtures",
+          "auto-update-status.json"
+        ),
+        "utf-8"
+      )
+    ) as Record<string, Record<string, unknown>>;
+    const entries = Object.entries(fixture);
+    // The fixture spans every pod read and every source of auto.
+    expect(
+      sorted(entries.map(([, s]) => (s.pod as { read: string }).read))
+    ).toEqual(sorted(HOST_AUTO_UPDATE_ENUMS.fileRead));
+    expect(
+      sorted(entries.map(([, s]) => (s.source as { auto: string }).auto))
+    ).toEqual(["default", "operator", "pod"]);
+    for (const [name, status] of entries) {
+      const checkedAt = "2026-12-14T10:00:00Z";
+      const { version, ...rest } = status;
+      expect(version, name).toBe(1);
+      expect(parseHostAutoUpdate({ ...status, checkedAt }), name).toEqual({
+        ...rest,
+        checkedAt,
+      });
+    }
   });
 });

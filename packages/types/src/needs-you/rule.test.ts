@@ -15,6 +15,7 @@ import {
   classifyPendingProposal,
   foldNeedsYouCounts,
   isNeedsYou,
+  needsYouAgentWorking,
   needsYouHasRealAsker,
   needsYouSessionClass,
   type NeedsYouProposalFacts,
@@ -177,21 +178,41 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
     for (const status of ["closed", "failed", "cancelled"]) {
       expect(classifyOwedAsk(ask, { ...live, status }, NOW)).toBe("stopped");
     }
-    // S4: forming and scheduled have not ended (nor has an unknown status).
-    for (const status of [
-      "active",
-      "paused",
-      "stale",
-      "forming",
-      "scheduled",
-      "weird",
-    ]) {
+    // S4: scheduled has not ended (nor has an unknown status).
+    for (const status of ["active", "paused", "stale", "scheduled", "weird"]) {
       expect(classifyOwedAsk(ask, { ...live, status }, NOW)).toBe("needs_you");
     }
   });
 
+  it("P2: a PLANNED step (forming) owes nothing yet: in no list, not a fold", () => {
+    // Rules out "planned = a quiet fold" (Review later, From the system): a
+    // step a year away is not asked yet, whatever its slot is.
+    const planned = { ...live, status: "forming" };
+    expect(classifyOwedAsk(ask, planned, NOW)).toBeNull();
+    expect(
+      classifyOwedAsk(
+        { ...ask, askedBy: undefined, askCause: { kind: "gate" } },
+        planned,
+        NOW
+      )
+    ).toBeNull();
+    expect(
+      classifyOwedAsk(
+        { ...ask, askedBy: undefined, askCause: { kind: "decision" } },
+        planned,
+        NOW
+      )
+    ).toBeNull();
+    // The same ask the moment the step starts.
+    expect(classifyOwedAsk(ask, { ...planned, status: "active" }, NOW)).toBe(
+      "needs_you"
+    );
+  });
+
   // M4: closing keeps a person deliverable owed, and "Resume or close" can
-  // never clear it: it is the person's to do, so it stays in the headline.
+  // never clear it: it is the person's to do. Decision a93a7086 (founder,
+  // 8 Dec 2026): on ENDED work it is no longer the headline, it waits in
+  // Review later; on a quiet session that has not ended it stays.
   describe("a person deliverable is never Stopped", () => {
     const closed = { ...live, status: "closed" };
     const quiet = {
@@ -208,11 +229,11 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
       ["a confirm the closing agent kept owed", { keptOwedAt: ago(DAY) }],
     ])("%s on a closed or a quiet session", (_name, patch) => {
       const slot = { ...ask, ...patch };
-      expect(classifyOwedAsk(slot, closed, NOW)).toBe("needs_you");
+      expect(classifyOwedAsk(slot, closed, NOW)).toBe("review_later");
       expect(classifyOwedAsk(slot, quiet, NOW)).toBe("needs_you");
       // The same slot, one fact away: the age clause still applies.
       expect(
-        classifyOwedAsk({ ...slot, owedSince: ago(9 * DAY) }, closed, NOW)
+        classifyOwedAsk({ ...slot, owedSince: ago(9 * DAY) }, quiet, NOW)
       ).toBe("review_later");
     });
 
@@ -242,6 +263,74 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
         NOW
       )
     ).toBe("live");
+  });
+
+  // Decision a93a7086: an ask on ENDED work is never the headline. Live,
+  // 8 Dec 2026: "A pod Hub key with hub-protocol.write…", a secret provide
+  // (a commitment, which never ages) on a closed session, 41 days in the
+  // headline. Each row's twin one fact away (the session not ended) needs you.
+  describe("ended work is never the headline", () => {
+    const secret = {
+      ...ask,
+      ask: { mode: "provide", provide: { kind: "secret", name: "KEY" } },
+    };
+    it.each([
+      ["a secret provide (a commitment)", secret],
+      [
+        "stakes: commitment",
+        { ...ask, ask: { mode: "act", stakes: "commitment" } },
+      ],
+      ["a gate", { ...ask, ask: undefined, askCause: { kind: "gate" } }],
+      [
+        "a relay waiting for the tap",
+        { ...ask, ask: { mode: "act" }, pendingRelay: { text: "yes" } },
+      ],
+      ["a fresh act", { ...ask, ask: { mode: "act" } }],
+    ])("%s on a closed, failed or cancelled session", (_name, slot) => {
+      for (const status of ["closed", "failed", "cancelled"]) {
+        expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+          "review_later"
+        );
+      }
+      for (const status of ["active", "paused", "stale"]) {
+        expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+          "needs_you"
+        );
+      }
+    });
+
+    // The agent's own question (a choose, which ends with its session) on
+    // ended work stays Stopped, a relay waiting for the tap included: the
+    // Stopped arm comes first, Review later takes only what it leaves.
+    // Lead, 8 Dec 2026: an ask that blocks an OPEN PR is live work, ended
+    // session or not: it stays in the headline (and never ages).
+    it("an ask on ended work that blocks an open PR stays in the headline", () => {
+      for (const slot of [
+        { ...ask, ask: { mode: "act" } },
+        { ...ask, owedSince: ago(30 * DAY) },
+        secret,
+        ask,
+      ]) {
+        for (const status of ["closed", "failed", "cancelled"]) {
+          expect(
+            classifyOwedAsk(slot, { ...live, status, blocksOpenPr: true }, NOW)
+          ).toBe("needs_you");
+          expect(classifyOwedAsk(slot, { ...live, status }, NOW)).not.toBe(
+            "needs_you"
+          );
+        }
+      }
+    });
+
+    it("the agent's question on ended work stays Stopped, a relay too", () => {
+      for (const slot of [ask, { ...ask, pendingRelay: { text: "yes" } }]) {
+        for (const status of ["closed", "failed", "cancelled"]) {
+          expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+            "stopped"
+          );
+        }
+      }
+    });
   });
 
   it("outranks working: an agent turn on an ended session is still stopped", () => {
@@ -352,6 +441,28 @@ describe("working: an agent is on it right now", () => {
         NOW
       )
     ).toBe("live");
+  });
+
+  it("ENDED: the newest run ended, none live: its closing work inside the window is not an agent at work (finding 6a5973e9)", () => {
+    // The run worked a minute ago, then ended: the window alone says Working.
+    const ended = {
+      ...live,
+      lastAgentActivityAt: ago(60_000),
+      lastAgentWorkAt: ago(60_000),
+      runEnded: true,
+    };
+    expect(classifyOwedAsk(ask, ended, NOW)).toBe("needs_you");
+    expect(needsYouAgentWorking(ended, NOW)).toBe(false);
+    // One fact away: the run has not ended (or was not measured) → Working.
+    expect(classifyOwedAsk(ask, { ...ended, runEnded: false }, NOW)).toBe(
+      "working"
+    );
+    const { runEnded: _unmeasured, ...notMeasured } = ended;
+    expect(classifyOwedAsk(ask, notMeasured, NOW)).toBe("working");
+    // A turn in flight still is an agent at work, ended run or not.
+    expect(classifyOwedAsk(ask, { ...ended, turnInFlight: true }, NOW)).toBe(
+      "working"
+    );
   });
 
   it("the start is not the agent working", () => {
@@ -502,6 +613,65 @@ describe("blocks an open PR: never aged into Review later, never Stopped", () =>
   });
 });
 
+// Finding fee32117: five LinkedIn messages drafted on 9 Nov sat out of the
+// founder's headline for 21 days (nothing "waited" on them, their session had
+// ended, and they were past 7 days).
+describe("proposals: a message to send outside the pod is a commitment", () => {
+  const send: NeedsYouProposalFacts = {
+    status: "pending",
+    createdAt: ago(21 * DAY),
+    waits: { waits: false },
+    sessionId: "s1",
+    sessionStatus: "closed",
+    proposalType: "messaging.external.send",
+  };
+
+  it("needs you however old, whatever its session became, with nothing waiting on it", () => {
+    expect(classifyPendingProposal(send, NOW)).toBe("needs_you");
+    expect(
+      classifyPendingProposal(
+        { ...send, sessionStatus: "active", sessionClass: "working" },
+        NOW
+      )
+    ).toBe("needs_you");
+    expect(
+      classifyPendingProposal(
+        { ...send, sessionId: null, sessionStatus: null },
+        NOW
+      )
+    ).toBe("needs_you");
+  });
+
+  it("the same row of another type is not (the discriminating input)", () => {
+    expect(
+      classifyPendingProposal({ ...send, proposalType: "update" }, NOW)
+    ).toBe("changes_to_review");
+    expect(
+      classifyPendingProposal({ ...send, proposalType: undefined }, NOW)
+    ).toBe("changes_to_review");
+  });
+
+  it("a message the pod HOLDS is not the headline", () => {
+    expect(classifyPendingProposal({ ...send, held: true }, NOW)).toBe(
+      "changes_to_review"
+    );
+  });
+
+  it("Later never parks a message to send outside (report bf70fc); another type's Later holds", () => {
+    const later = new Date(NOW + DAY).toISOString();
+    expect(classifyPendingProposal({ ...send, snoozedUntil: later }, NOW)).toBe(
+      "needs_you"
+    );
+    // The discriminating input: the same Later on another type parks it.
+    expect(
+      classifyPendingProposal(
+        { ...send, proposalType: "update", snoozedUntil: later },
+        NOW
+      )
+    ).toBe("review_later");
+  });
+});
+
 describe("proposals: needs you only when something waits on it", () => {
   const base: NeedsYouProposalFacts = {
     status: "pending",
@@ -513,6 +683,21 @@ describe("proposals: needs you only when something waits on it", () => {
 
   it("a waited-on proposal on open work needs you", () => {
     expect(classifyPendingProposal(base, NOW)).toBe("needs_you");
+  });
+
+  it("HELD (it cannot apply yet, plan 8032a127 D6) ⇒ never the headline, even when a gate waits on it", () => {
+    expect(classifyPendingProposal({ ...base, held: true }, NOW)).toBe(
+      "changes_to_review"
+    );
+    expect(
+      classifyPendingProposal(
+        { ...base, held: true, waits: { waits: true, reason: "gate" } },
+        NOW
+      )
+    ).toBe("changes_to_review");
+    expect(classifyPendingProposal({ ...base, held: false }, NOW)).toBe(
+      "needs_you"
+    );
   });
 
   it("nothing waits ⇒ a change to review (bookkeeping)", () => {

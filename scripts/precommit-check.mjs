@@ -53,9 +53,9 @@ const ZERO = /^0+$/;
 const blob = (sha) => git(["cat-file", "blob", sha]).toString("utf8");
 const ext = (p) => path.extname(p).slice(1);
 
-// --raw gives both blob ids: dst = the staged (index) blob, src = HEAD's (or the rename source).
+// --raw (full ids, so a blob can be compared with another ref's) gives both blob ids: dst = the staged (index) blob, src = HEAD's (or the rename source).
 function stagedEntries() {
-  const parts = git(["diff", "--cached", "--raw", "-z", "-M", "--diff-filter=ACMR"])
+  const parts = git(["diff", "--cached", "--raw", "--no-abbrev", "-z", "-M", "--diff-filter=ACMR"])
     .toString("utf8")
     .split("\0");
   const out = [];
@@ -73,7 +73,21 @@ function stagedEntries() {
   return out;
 }
 
-const entries = stagedEntries();
+// A merge commit stages every file the other side changed, and a person authored none of
+// that: judge only the files the merge resolution itself produced, i.e. whose staged blob
+// equals NEITHER parent's version (a file identical to HEAD's is not in the diff already).
+// A file the merge deleted on one side has no MERGE_HEAD blob and is judged as before.
+function mergeResolved(entries) {
+  const head = spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+  if (head.status !== 0) return entries; // not a merge: nothing changes
+  const mergeHead = head.stdout.toString().trim();
+  return entries.filter((e) => {
+    const r = spawnSync("git", ["rev-parse", "-q", "--verify", `${mergeHead}:${e.file}`]);
+    return r.status !== 0 || r.stdout.toString().trim() !== e.dstSha;
+  });
+}
+
+const entries = mergeResolved(stagedEntries());
 const failures = [];
 const warnings = [];
 

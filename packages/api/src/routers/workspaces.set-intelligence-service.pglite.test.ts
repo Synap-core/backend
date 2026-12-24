@@ -52,14 +52,19 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: () => undefined,
+  // The door owes its fact for real (`event_outbox`); the after-commit
+  // delivery is not run.
+  dispatchOwed: async () => 0,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   workspaces,
   workspaceMembers,
+  apiKeys,
   intelligenceServices,
   syncGeneration,
+  eventOutbox,
 } from "@synap/database/schema";
 import { workspacesRouter } from "./workspaces.js";
 
@@ -99,8 +104,10 @@ beforeAll(async () => {
   for (const t of [
     workspaces,
     workspaceMembers,
+    apiKeys,
     intelligenceServices,
     syncGeneration,
+    eventOutbox,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.query(

@@ -50,10 +50,13 @@ import {
   chatTurns,
   workspaces,
   workspaceMembers,
+  apiKeys,
   channels,
   channelMembers,
   podMembers,
   projectMembers,
+  playbooks,
+  playbookRuns,
 } from "@synap/database";
 import { focusSessionsRouter } from "./focus-sessions.js";
 
@@ -116,11 +119,16 @@ describe("focusSessions.get projects the rerun door's own availability", () => {
       chatTurns,
       workspaces,
       workspaceMembers,
+      apiKeys,
       // The session read predicate's roster branch joins these (decision C).
       channels,
       channelMembers,
       podMembers,
       projectMembers,
+      // The session's work type: what its playbook, or the version its run
+      // was launched with, declares (`work-fit.ts`).
+      playbooks,
+      playbookRuns,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -137,7 +145,7 @@ describe("focusSessions.get projects the rerun door's own availability", () => {
     expect((await get(id)).rerun).toEqual({ available: true });
 
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'created', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'created', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: id })]
     );
     expect((await get(id)).rerun).toEqual({

@@ -8,6 +8,8 @@ import {
   installBlockedHint,
   tabLabel,
 } from "./catalog-model";
+import { createT } from "@synap-core/types/i18n";
+import { en, fr } from "./install-copy";
 
 afterEach(() => vi.useRealTimers());
 
@@ -15,7 +17,7 @@ describe("catalogKindLabel", () => {
   it("names each catalog kind from the registry, tool-family kinds apart", () => {
     expect(catalogKindLabel("workspace")).toBe("Space");
     expect(catalogKindLabel("automation")).toBe("Automation");
-    expect(catalogKindLabel("cell")).toBe("Card");
+    expect(catalogKindLabel("cell")).toBe("Cell");
     expect(catalogKindLabel("capability")).toBe("Capability");
     expect(catalogKindLabel("skill")).toBe("Skill");
   });
@@ -26,6 +28,10 @@ describe("countNoun", () => {
     expect(countNoun("automation", 1)).toBe("1 automation");
     expect(countNoun("automation", 3)).toBe("3 automations");
     expect(countNoun("view", 2)).toBe("2 views");
+    // A capability's actions (its verbs) are not a registry kind: their
+    // curated plural, never the singular (founder dogfood of B1: "9 action").
+    expect(countNoun("verb", 1)).toBe("1 action");
+    expect(countNoun("verb", 9)).toBe("9 actions");
   });
 });
 
@@ -117,12 +123,16 @@ describe("describeInstall", () => {
         workspaceId: "ws-1",
         created: true,
         layers: [
-          { layer: "post-workspace", status: "failed", message: "boom" },
+          {
+            layer: "post-workspace",
+            status: "failed",
+            message: "A rule could not be saved.",
+          },
         ],
       },
     });
     expect(s.tone).toBe("stale");
-    expect(s.sentence).toContain("boom");
+    expect(s.sentence).toContain("A rule could not be saved.");
     expect(s.sentence).toContain("Install again to resume.");
   });
 
@@ -158,37 +168,111 @@ describe("describeInstall", () => {
     ).toBe("Added 1 view. Updated 2 views.");
   });
 
-  it("a capability re-install says nothing new was added", () => {
+  // The pod's real capability result: `created` is the applier's ledger (an
+  // object, never a boolean) and `connection` the installed card's own. The
+  // old test fed `created: false`, a shape the pod never sends, so "Installed."
+  // with a healthy tone passed for a tool that could not run (founder dogfood,
+  // 13 Dec 2026).
+  const capability = (connection: unknown, status = "created") => ({
+    status: "installed" as const,
+    result: {
+      kind: "capability",
+      key: "github",
+      created: { container: { id: "c-1", status }, tools: [] },
+      webhooks: [],
+      ...(connection === undefined ? {} : { connection }),
+    },
+  });
+
+  it("a tool whose account is not connected is never healthy", () => {
+    const s = describeInstall(capability({ required: true, state: "missing" }));
+    expect(s.tone).toBe("stale");
+    expect(s.sentence).toBe("Installed. Not connected yet.");
+    expect(s.connection).toEqual({ required: true, state: "missing" });
+  });
+
+  it("reads healthy only when connected, or when it needs no connection", () => {
     expect(
-      describeInstall({
-        status: "installed",
-        result: { kind: "capability", key: "gmail", created: false },
-      }).sentence
-    ).toBe("Already installed — nothing new was added.");
+      describeInstall(capability({ required: true, state: "connected" }))
+    ).toMatchObject({ tone: "healthy", sentence: "Installed." });
+    expect(
+      describeInstall(capability({ required: false, state: null }))
+    ).toMatchObject({
+      tone: "healthy",
+      connection: { required: false, state: null },
+    });
+  });
+
+  it("says an expired, unavailable or unchecked connection", () => {
+    expect(
+      describeInstall(capability({ required: true, state: "expired" }))
+    ).toMatchObject({
+      tone: "stale",
+      sentence: "Installed. Needs you to reconnect.",
+    });
+    const unavailable = capability({ required: true, state: "unavailable" });
+    expect(describeInstall(unavailable).tone).toBe("stale");
+    expect(
+      describeInstall(capability({ required: true, state: "unverified" }))
+    ).toMatchObject({
+      tone: "stale",
+      sentence: "Installed. Could not check the connection.",
+    });
+  });
+
+  it("claims nothing when the pod reports no connection", () => {
+    const s = describeInstall(capability(undefined));
+    expect(s.tone).toBe("stale");
+    expect(s.connection).toBeNull();
+    expect(s.sentence).toMatch(/Could not check the connection/);
+  });
+
+  it("a tool already there says it was brought up to date, off the ledger", () => {
+    expect(
+      describeInstall(
+        capability({ required: true, state: "connected" }, "reused")
+      ).sentence
+    ).toBe("Already on your pod — the install brought it up to date.");
   });
 });
 
 describe("installBlockedHint", () => {
-  it("says why Install is disabled — first unmet condition wins", () => {
+  const t = createT("en", { en, fr });
+
+  it("says why Add is disabled — first unmet condition wins", () => {
     expect(
-      installBlockedHint({ ok: false, missing: ["Token"], unconfirmed: true })
-    ).toBe("It can't install until the problems listed above are fixed.");
+      installBlockedHint(t, {
+        ok: false,
+        missing: ["Token"],
+        unconfirmed: true,
+      })
+    ).toBe("It can't be added until the problems above are fixed.");
     expect(
-      installBlockedHint({
+      installBlockedHint(t, {
         ok: true,
         missing: ["Token", "Region"],
         unconfirmed: true,
       })
     ).toBe("Fill in Token, Region first.");
     expect(
-      installBlockedHint({ ok: true, missing: [], unconfirmed: true })
-    ).toBe("Tick each box above to confirm, then install.");
+      installBlockedHint(t, { ok: true, missing: [], unconfirmed: true })
+    ).toBe("Tick each box above, then add it.");
   });
 
-  it("is null when Install can be pressed", () => {
+  it("is null when Add can be pressed", () => {
     expect(
-      installBlockedHint({ ok: true, missing: [], unconfirmed: false })
+      installBlockedHint(t, { ok: true, missing: [], unconfirmed: false })
     ).toBeNull();
+  });
+
+  it("speaks the console's language", () => {
+    expect(
+      installBlockedHint(createT("fr", { en, fr }), {
+        ok: true,
+        missing: ["Jeton"],
+        unconfirmed: false,
+      })
+    ).toBe("Remplissez d’abord Jeton.");
   });
 });
 

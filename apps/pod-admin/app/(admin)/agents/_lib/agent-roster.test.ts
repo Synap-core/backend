@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_BINDING_ERROR_CODES } from "@synap-core/types/agents";
 import {
+  addAgentNextStep,
+  agentListMark,
+  agentOwnerKey,
+  agentOwnerOf,
   agentReviewHref,
+  agentRunsOnOf,
   agentsByCreator,
+  groupAgentsByRunsOn,
+  yourAiMark,
   agentWakeLine,
   agentWakeSource,
   agentWakeView,
@@ -47,7 +54,6 @@ describe("buildAgentRoster — status and sentence", () => {
         host: "cli:devbox-01",
       })
     );
-    expect(v.status).toEqual({ kind: "healthy", label: "Active" });
     expect(v.sentence).toBe("Seen 1d ago on devbox-01.");
     expect(v.needsReview).toBe(false);
   });
@@ -66,13 +72,11 @@ describe("buildAgentRoster — status and sentence", () => {
 
   it("seen long ago: quiet, never green", () => {
     const v = only(row({ activeKeys: 1, lastSeenAt: "2026-09-30T12:00:00Z" }));
-    expect(v.status).toEqual({ kind: "stale", label: "Quiet" });
     expect(v.sentence).toBe("Quiet — seen 12d ago.");
   });
 
   it("only key pending: needs approval, the row's action is Review", () => {
     const v = only(row({ pendingKeys: 1 }));
-    expect(v.status).toEqual({ kind: "stale", label: "Needs approval" });
     expect(v.sentence).toBe("Waiting for your approval before it can connect.");
     expect(v.needsReview).toBe(true);
   });
@@ -86,7 +90,7 @@ describe("buildAgentRoster — status and sentence", () => {
       })
     );
     expect(v.needsReview).toBe(true);
-    expect(v.status.label).toBe("Needs approval");
+    expect(agentListMark(v).exception).toBe("needs_your_ok");
     expect(v.sentence).toBe(
       "Seen 1d ago. Another key is waiting for your approval."
     );
@@ -98,7 +102,6 @@ describe("buildAgentRoster — status and sentence", () => {
 
   it("revoked keys only: disconnected, down", () => {
     const v = only(row({ revokedKeys: 2, lastSeenAt: "2026-10-09T12:00:00Z" }));
-    expect(v.status).toEqual({ kind: "down", label: "Disconnected" });
     expect(v.sentence).toBe("Disconnected — no live key. Last seen 3d ago.");
   });
 
@@ -111,7 +114,6 @@ describe("buildAgentRoster — status and sentence", () => {
 
   it("built-in agents are the pod's own", () => {
     const v = only(row({ builtIn: true, origin: "system" }));
-    expect(v.status).toEqual({ kind: "unknown", label: "Built-in" });
     expect(v.direction).toBe("house");
   });
 });
@@ -238,7 +240,7 @@ describe("hostComputerHref", () => {
   it("opens the computer it runs on; null off a computer", () => {
     expect(
       hostComputerHref(row({ hostComputer: { id: "c 1", name: "devbox" } }))
-    ).toBe("/computers/c%201");
+    ).toBe("/devices/c%201");
     expect(hostComputerHref(row({ hostComputer: null }))).toBeNull();
     expect(hostComputerHref(row({}))).toBeNull();
   });
@@ -271,7 +273,7 @@ describe("buildAgentRoster — a paused agent", () => {
         pausedAt: "2026-10-12T08:00:00Z",
       })
     );
-    expect(v.status).toEqual({ kind: "stale", label: "Paused" });
+    expect(agentListMark(v).exception).toBe("paused");
     expect(v.sentence).toBe("Paused: it takes no work. Seen 1d ago.");
   });
 
@@ -279,14 +281,14 @@ describe("buildAgentRoster — a paused agent", () => {
     const v = only(
       row({ activeKeys: 1, pendingKeys: 1, pausedAt: "2026-10-12T08:00:00Z" })
     );
-    expect(v.status.label).toBe("Needs approval");
+    expect(agentListMark(v).exception).toBe("needs_your_ok");
   });
 
   it("null pausedAt is not paused", () => {
     const v = only(
       row({ activeKeys: 1, lastSeenAt: "2026-10-11T12:00:00Z", pausedAt: null })
     );
-    expect(v.status.label).toBe("Active");
+    expect(agentListMark(v).exception).toBeNull();
     expect(v.sentence).not.toContain("Paused");
   });
 });
@@ -297,6 +299,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     label: "Claude Code",
     version: "0.26.0",
     wake: null,
+    run: null,
   };
   const read = (agents: AgentWakeRowLike[]) =>
     agentWakeSource({ isLoading: false, isError: false, data: { agents } });
@@ -306,22 +309,61 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     why,
   });
 
-  it("no computer: the reason, the fix, and the worker command with its name", () => {
+  // Lane B1: no_computer = the agent is on no computer. There is nothing to
+  // run a command on: the fix moves it onto one (its own page's Computer
+  // section, so no door from the page to itself) and hands over no command.
+  it("no computer: the reason and the fix to move it, no command", () => {
     const v = agentWakeView(
       row({}),
-      read([{ agentUserId: "a1", template: claude, wake: cant("no_computer") }])
+      read([
+        { agentUserId: "a1", template: claude, wake: cant("no_computer") },
+      ]),
+      "darwin"
     );
     expect(v).toMatchObject({
       kind: "known",
       template: "Claude Code",
-      state: "Can't wake",
+      state: "Can’t start",
       cantWake: true,
       why: "No computer",
-      command: "synap worker --agent devbox-worker",
+      setup: null,
       fixHref: null,
     });
-    expect(v.kind === "known" && v.fix).toMatch(/Run the Synap worker/);
-    expect(agentWakeLine(v)).toBe("Claude Code · Can't wake: No computer");
+    expect(v.kind === "known" && v.fix).toMatch(/Move it onto the computer/);
+    expect(agentWakeLine(v)).toBe("Claude Code · Can’t start: No computer");
+  });
+
+  // MUST 6 (audit, 10 Dec 2026): the Agents page handed a Windows computer
+  // the macOS/Linux service command. The command is its OS's, from the ONE
+  // rule the computer page reads (`setupCommandFor`).
+  it("nothing on its computer starts agents: the command for that computer's OS, and its card", () => {
+    const at = (platform: string | null) =>
+      agentWakeView(
+        row({ hostComputer: { id: "c1", name: "mac" } }),
+        read([{ agentUserId: "a1", template: claude, wake: cant("no_waker") }]),
+        platform
+      );
+    const mac = at("darwin");
+    expect(mac).toMatchObject({
+      kind: "known",
+      setup: {
+        command: "npm install -g @synap-core/cli@latest && synap waker install",
+        note: null,
+      },
+    });
+    expect(at("win32")).toMatchObject({
+      setup: { command: "npx @synap-core/cli@latest waker" },
+    });
+    expect(at("linux")).toMatchObject({
+      setup: { noteCommand: "sudo loginctl enable-linger $USER" },
+    });
+    // Its OS not known here: no guessed command; its computer's card has it.
+    expect(at(null)).toMatchObject({ setup: null });
+    // THE map (`wakeFixDoor`): its computer's Starts its agents card.
+    expect(mac.kind === "known" && mac.fixHref).toBe(
+      "/devices/c1#start-agents"
+    );
+    expect(mac.kind === "known" && mac.fix).not.toMatch(/waker/i);
   });
 
   it("computer offline: the door is its computer's page, no command", () => {
@@ -329,11 +371,12 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       row({ hostComputer: { id: "c1", name: "mac" } }),
       read([
         { agentUserId: "a1", template: claude, wake: cant("computer_offline") },
-      ])
+      ]),
+      "darwin"
     );
-    expect(v).toMatchObject({ kind: "known", command: null });
+    expect(v).toMatchObject({ kind: "known", setup: null });
     expect(v.kind === "known" && v.fixHref).toBe(
-      hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))
+      `${hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))}#start-agents`
     );
   });
 
@@ -342,8 +385,12 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       row({}),
       read([{ agentUserId: "a1", template: null, wake: cant("no_template") }])
     );
-    expect(agentWakeLine(v)).toBe("Can't wake: No agent template");
+    expect(agentWakeLine(v)).toBe("Can’t start: No agent template");
     expect(v.kind === "known" && v.fix).toMatch(/Marketplace/);
+    expect(v).toMatchObject({
+      fixHref: "/marketplace",
+      fixKind: "marketplace",
+    });
   });
 
   it("awake: the state only, no reason, no fix", () => {
@@ -362,9 +409,9 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       cantWake: false,
       why: null,
       fix: null,
-      command: null,
+      setup: null,
     });
-    expect(agentWakeLine(v)).toBe("Claude Code · Awake");
+    expect(agentWakeLine(v)).toBe("Claude Code · Ready");
   });
 
   it("a pod's own agent with no template reads its state only, never 'No agent template'", () => {
@@ -378,7 +425,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
         },
       ])
     );
-    expect(agentWakeLine(v)).toBe("Awake");
+    expect(agentWakeLine(v)).toBe("Ready");
   });
 
   it("a failed read is unavailable, never can't wake; loading or unlisted is unknown", () => {
@@ -398,5 +445,184 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       kind: "unknown",
     });
     expect(agentWakeLine({ kind: "unavailable" })).toBeNull();
+  });
+});
+
+// Variant A (founder, 10–11 Dec 2026): the list groups by how each agent
+// runs, and marks only the exception.
+describe("agentRunsOnOf / groupAgentsByRunsOn — how each agent runs", () => {
+  const read = (agents: AgentWakeRowLike[]) =>
+    agentWakeSource({ isLoading: false, isError: false, data: { agents } });
+  const runner = (id: string): AgentWakeRowLike => ({
+    agentUserId: id,
+    template: null,
+    wake: { state: "cant_wake", how: "runner", why: "no_computer" },
+  });
+
+  it("the pod's own is Managed by Synap; a person's Synap AI too", () => {
+    const none = read([]);
+    expect(agentRunsOnOf(row({ origin: "system" }), none)).toBe("managed");
+    expect(
+      agentRunsOnOf(row({ origin: "system", direction: "house" }), none)
+    ).toBe("managed");
+    expect(agentRunsOnOf(row({ isPersonalAgent: true }), none)).toBe("managed");
+  });
+
+  it("on a computer, or started through a computer's runner, is On a computer", () => {
+    expect(
+      agentRunsOnOf(row({ hostComputer: { id: "c1", name: "Mac" } }), read([]))
+    ).toBe("computer");
+    expect(agentRunsOnOf(row({ id: "t1" }), read([runner("t1")]))).toBe(
+      "computer"
+    );
+  });
+
+  it("anything else connects by itself — and so while the wake read loads or fails", () => {
+    expect(agentRunsOnOf(row({}), read([]))).toBe("self");
+    expect(agentRunsOnOf(row({}), { status: "loading" })).toBe("self");
+    expect(agentRunsOnOf(row({}), { status: "failed" })).toBe("self");
+  });
+
+  it("groups keep the roster's order", () => {
+    const views = buildAgentRoster(
+      [
+        row({ id: "m", origin: "system" }),
+        row({ id: "c", hostComputer: { id: "c1", name: "Mac" } }),
+        row({ id: "s1", name: "b" }),
+        row({ id: "s2", name: "a" }),
+      ],
+      [],
+      "u-owner",
+      rel,
+      NOW
+    );
+    const g = groupAgentsByRunsOn(views, read([]));
+    expect(g.managed.map((v) => v.row.id)).toEqual(["m"]);
+    expect(g.computer.map((v) => v.row.id)).toEqual(["c"]);
+    expect(g.self.map((v) => v.row.id)).toEqual(["s2", "s1"]);
+  });
+});
+
+describe("agentOwnerOf — who it works for", () => {
+  it("a person's Synap AI works for that person; the pod's own for the pod", () => {
+    expect(
+      agentOwnerOf(row({ isPersonalAgent: true, createdByUserId: "u-lea" }))
+    ).toEqual({ kind: "person", id: "u-lea" });
+    expect(agentOwnerOf(row({ origin: "system" }))).toEqual({ kind: "pod" });
+    expect(agentOwnerKey(row({ origin: "system" }))).toBe("pod");
+  });
+
+  it("an agent a person brought works for them; unrecorded is null, never guessed", () => {
+    expect(agentOwnerOf(row({}))).toEqual({ kind: "person", id: "u-owner" });
+    expect(agentOwnerOf(row({ createdByUserId: null }))).toBeNull();
+    expect(agentOwnerKey(row({ createdByUserId: null }))).toBeNull();
+  });
+});
+
+describe("agentListMark — the exception, not the default", () => {
+  it("a healthy agent: a dot and when it was seen, no word", () => {
+    const m = agentListMark(
+      only(row({ activeKeys: 1, lastSeenAt: "2026-10-12T11:58:00Z" }))
+    );
+    expect(m).toMatchObject({
+      tone: "success",
+      word: null,
+      seenAt: "2026-10-12T11:58:00.000Z",
+      exception: null,
+    });
+    expect(m.label).toBe("Works");
+  });
+
+  it("a waiting key: Needs your OK (outranks a pause)", () => {
+    const m = agentListMark(
+      only(
+        row({
+          activeKeys: 1,
+          pendingKeys: 1,
+          pausedAt: "2026-10-01T00:00:00Z",
+        })
+      )
+    );
+    expect(m).toMatchObject({
+      word: "Needs your OK",
+      exception: "needs_your_ok",
+      tone: "warning",
+    });
+  });
+
+  it("paused: Paused", () => {
+    const m = agentListMark(
+      only(row({ activeKeys: 1, pausedAt: "2026-10-01T00:00:00Z" }))
+    );
+    expect(m).toMatchObject({ word: "Paused", exception: "paused" });
+  });
+
+  it("no live key: Not connected — never for the pod's own, which needs none", () => {
+    const m = agentListMark(only(row({ revokedKeys: 2 })));
+    expect(m).toMatchObject({
+      word: "Not connected",
+      exception: "not_connected",
+    });
+    expect(agentListMark(only(row({ origin: "system" }))).exception).toBeNull();
+  });
+
+  // UX review r3 (13 Dec 2026): Léa's Synap AI was a bare grey dot. A
+  // person's Synap AI needs its key: with none live it says Not connected.
+  it("another person's Synap AI with no live key: Not connected, in words", () => {
+    const lea = {
+      origin: "system",
+      isPersonalAgent: true,
+      createdByUserId: "u-lea",
+    };
+    expect(agentListMark(only(row(lea)))).toMatchObject({
+      word: "Not connected",
+      exception: "not_connected",
+    });
+    expect(
+      agentListMark(only(row({ ...lea, activeKeys: 1 }))).exception
+    ).toBeNull();
+  });
+});
+
+describe("yourAiMark — the person's own Synap AI", () => {
+  it("paused, not connected, or a quiet dot", () => {
+    expect(
+      yourAiMark({ connected: true, paused: true, grants: [] })
+    ).toMatchObject({ word: "Paused", exception: "paused" });
+    expect(
+      yourAiMark({ connected: false, paused: false, grants: [] })
+    ).toMatchObject({ word: "Not connected", exception: "not_connected" });
+    expect(
+      yourAiMark({ connected: true, paused: false, grants: [] })
+    ).toMatchObject({ word: null, tone: "success", exception: null });
+  });
+});
+
+describe("addAgentNextStep — first how it runs, then one step", () => {
+  const ok = (ids: string[]) => ({
+    data: ids.map((id) => ({ id })),
+    isError: false,
+  });
+
+  it("an AI app: the connect command", () => {
+    expect(addAgentNextStep("self", ok([]))).toEqual({ kind: "connect" });
+  });
+
+  it("on a computer: the only computer's page, Devices for several, setup for none", () => {
+    expect(addAgentNextStep("computer", ok(["c1"]))).toEqual({
+      kind: "page",
+      computerId: "c1",
+    });
+    expect(addAgentNextStep("computer", ok(["c1", "c2"]))).toEqual({
+      kind: "page",
+      computerId: null,
+    });
+    expect(addAgentNextStep("computer", ok([]))).toEqual({ kind: "setup" });
+  });
+
+  it("a failed computers read goes to Devices, never a guessed 'no computer'", () => {
+    expect(
+      addAgentNextStep("computer", { data: undefined, isError: true })
+    ).toEqual({ kind: "page", computerId: null });
   });
 });

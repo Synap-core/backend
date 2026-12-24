@@ -20,15 +20,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, CardBody, Input } from "@heroui/react";
-import {
-  ShieldCheck,
-  AlertCircle,
-  KeyRound,
-  Lock,
-  RefreshCw,
-  UserPlus,
-} from "lucide-react";
+import { Button, Input } from "@heroui/react";
+import { ShieldCheck, KeyRound, Lock, RefreshCw, UserPlus } from "lucide-react";
 import {
   collectErrorMessages,
   COOKIE_SCOPE_COPY,
@@ -37,6 +30,7 @@ import {
   extractInitialValues,
   fetchSelfServiceFlow,
   FLOW_RESET_ERROR_IDS,
+  loginFlowReturnTo,
   mergeHiddenValues,
   pageForFlow,
   pauseSeconds,
@@ -56,10 +50,19 @@ import {
   withLoginHint,
   withoutFederatedSignIn,
 } from "../../lib/login-hint";
+import { flowDestination, signInHref } from "../../lib/sign-in-href";
+import { SignInCard } from "./sign-in-card";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 interface LoginFormProps {
   returnTo: string;
   initialFlowId: string | null;
+  /**
+   * The address carries a flow id but no `return` (Kratos' own redirect):
+   * the flow's `return_to` and `refresh` say where this sign-in leads.
+   */
+  destinationFromFlow?: boolean;
   /** Re-authenticate an existing session (Kratos `refresh=true`). */
   refresh?: boolean;
   /** Only a credential at this pod confirms: no Synap Cloud button. */
@@ -73,15 +76,35 @@ interface LoginFormProps {
 export function LoginForm({
   returnTo,
   initialFlowId,
+  destinationFromFlow = false,
   refresh = false,
   podCredentialOnly = false,
   serverSession,
   loginHint = null,
 }: LoginFormProps) {
   const router = useRouter();
+  // What the flow behind `?flow=` said about this sign-in, kept for that
+  // flow id only (`destinationFromFlow`).
+  const [fromFlow, setFromFlow] = useState<{
+    flowId: string;
+    returnTo: string | null;
+    refresh: boolean;
+  } | null>(null);
+  const recovered =
+    destinationFromFlow && fromFlow && fromFlow.flowId === initialFlowId
+      ? fromFlow
+      : null;
+  const destination = recovered?.returnTo ?? returnTo;
+  const isRefresh = refresh || recovered?.refresh === true;
+  // Read by the callbacks below, so learning the destination from the flow
+  // does not re-run the mount effect (which would fetch the flow again).
+  const destinationRef = useRef(destination);
+  useEffect(() => {
+    destinationRef.current = destination;
+  }, [destination]);
   const reason = podCredentialOnly
-    ? `${signInAgainReason(returnTo)} Use your password or passkey.`
-    : signInAgainReason(returnTo);
+    ? `${signInAgainReason(destination)} Use your password or passkey.`
+    : signInAgainReason(destination);
   const [flow, setFlow] = useState<KratosFlow | null>(null);
   const [flowKind, setFlowKind] = useState<SelfServiceFlowKind>("login");
   // Kratos replaces the account-linking banner with the password error after a
@@ -114,12 +137,26 @@ export function LoginForm({
     return () => clearInterval(timer);
   }, [unconfirmed]);
 
-  // `returnTo` is always a path on this origin (`lib/safe-return-to.ts`), so
-  // an in-app navigation is enough and keeps the Next.js bundle.
+  // The destination is always a path on this origin (`lib/safe-return-to.ts`,
+  // `flowDestination`), so an in-app navigation is enough and keeps the
+  // Next.js bundle.
   const goReturn = useCallback(() => {
-    router.replace(returnTo);
+    router.replace(destinationRef.current);
     router.refresh();
-  }, [returnTo, router]);
+  }, [router]);
+
+  // Where a federated round trip brings the browser back: this page for a
+  // first sign-in, the destination for a re-auth (`loginFlowReturnTo`).
+  const flowReturnTo = useCallback(
+    (asRefresh: boolean) =>
+      loginFlowReturnTo({
+        href: window.location.href,
+        origin: window.location.origin,
+        returnTo: destinationRef.current,
+        refresh: asRefresh,
+      }),
+    []
+  );
 
   // Kratos refused a new flow because this browser is already signed in.
   // Returns true when it left for `returnTo`; otherwise it explains why not.
@@ -155,10 +192,24 @@ export function LoginForm({
           }
           loaded = r.flow;
           kind = r.kind as SelfServiceFlowKind;
+          if (destinationFromFlow && !cancelled) {
+            const to = flowDestination(
+              loaded.return_to,
+              window.location.origin
+            );
+            // Before the flow renders: the callbacks read it from the ref.
+            if (to) destinationRef.current = to;
+            setFromFlow({
+              flowId: initialFlowId,
+              returnTo: to,
+              refresh: loaded.refresh === true,
+            });
+          }
         } else {
-          // Return the browser HERE after a federated (oidc) round-trip — this
-          // page's mount then detects the fresh session and routes on.
-          const r = await createLoginFlow(window.location.href, { refresh });
+          // A first sign-in returns HERE after a federated (oidc) round trip,
+          // where the server sees the session and routes on; a re-auth
+          // returns straight to the destination (`loginFlowReturnTo`).
+          const r = await createLoginFlow(flowReturnTo(refresh), { refresh });
           if (r.existingSession) {
             if (!cancelled) onExistingSession();
             return;
@@ -180,9 +231,7 @@ export function LoginForm({
         if (errors.length) setError(errors.join(" "));
       } catch (err) {
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load sign-in"
-          );
+          setError(personError(err, "Failed to load sign-in"));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -191,7 +240,17 @@ export function LoginForm({
     return () => {
       cancelled = true;
     };
-  }, [initialFlowId, loginHint, onExistingSession, refresh, router]);
+  }, [
+    initialFlowId,
+    destinationFromFlow,
+    // The destination is read through a ref: a new `return` still starts over.
+    returnTo,
+    loginHint,
+    onExistingSession,
+    refresh,
+    router,
+    flowReturnTo,
+  ]);
 
   // The browser's sign-in ended while Kratos still refuses a new flow for it:
   // ask for one with `refresh=true` (which that refusal cannot block) and
@@ -201,7 +260,7 @@ export function LoginForm({
     setError(null);
     setLoading(true);
     try {
-      const r = await createLoginFlow(window.location.href, { refresh: true });
+      const r = await createLoginFlow(flowReturnTo(true), { refresh: true });
       if (r.existingSession) {
         onExistingSession();
         return;
@@ -215,11 +274,11 @@ export function LoginForm({
       setFlowKind("login");
       setValues(withLoginHint(extractInitialValues(r.flow), r.flow, loginHint));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load sign-in");
+      setError(personError(err, "Failed to load sign-in"));
     } finally {
       setLoading(false);
     }
-  }, [loginHint, onExistingSession]);
+  }, [loginHint, onExistingSession, flowReturnTo]);
 
   const submitFlow = useCallback(
     async (submittedValues: Record<string, string>) => {
@@ -258,8 +317,8 @@ export function LoginForm({
             r.structuralError.id &&
             FLOW_RESET_ERROR_IDS.has(r.structuralError.id)
           ) {
-            const fresh = await createLoginFlow(window.location.href, {
-              refresh,
+            const fresh = await createLoginFlow(flowReturnTo(isRefresh), {
+              refresh: isRefresh,
             });
             if (fresh.existingSession) {
               onExistingSession();
@@ -277,15 +336,15 @@ export function LoginForm({
               return;
             }
           }
-          setError(r.structuralError.message ?? "Sign-in failed.");
+          setError(personError(r.structuralError, "Sign-in failed."));
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Sign-in failed");
+        setError(personError(err, "Sign-in failed"));
       } finally {
         setSubmitting(false);
       }
     },
-    [flow, goReturn, onExistingSession, refresh]
+    [flow, goReturn, onExistingSession, isRefresh, flowReturnTo]
   );
 
   const classified = useMemo<SignInState>(
@@ -310,15 +369,18 @@ export function LoginForm({
     signIn.kind === "self_registration_disabled" ||
     (flowKind === "registration" && flow !== null);
 
-  // Start over on a fresh login flow (drops `?flow=`; the mount effect re-runs).
+  // Start over on a fresh login flow (drops `?flow=`; the mount effect
+  // re-runs). A re-auth stays a re-auth: without `refresh=1` a signed-in
+  // person would be sent on without confirming it's them.
   const backToSignIn = useCallback(() => {
     setError(null);
     router.replace(
-      returnTo === "/"
-        ? "/login"
-        : `/login?return=${encodeURIComponent(returnTo)}`
+      signInHref(destination, {
+        refresh: isRefresh,
+        credential: podCredentialOnly ? "pod" : undefined,
+      })
     );
-  }, [returnTo, router]);
+  }, [destination, isRefresh, podCredentialOnly, router]);
 
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -329,135 +391,109 @@ export function LoginForm({
   );
 
   return (
-    <main className="flex min-h-screen items-center justify-center px-6 py-16">
-      <Card
-        radius="lg"
-        shadow="none"
-        className="w-full max-w-md bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10"
-      >
-        <CardBody className="flex flex-col gap-5 p-8">
-          <span
-            aria-hidden
-            className="glass-icon flex h-12 w-12 items-center justify-center self-start"
-            style={{ background: "rgba(34, 197, 94, 0.18)" }}
-          >
-            <ShieldCheck
-              className="h-5 w-5 text-foreground/85"
-              strokeWidth={2}
-            />
-          </span>
-
-          {loading ? (
-            <SignInHeader refresh={refresh} reason={reason} />
-          ) : unconfirmed ? (
-            <UnconfirmedPanel
-              failure={unconfirmed}
-              pauseLeft={pauseLeft}
-              onAction={{
-                sign_in: () => void signInAgain(),
-                continue: goReturn,
-                retry: () => window.location.reload(),
-              }}
-            />
-          ) : cookieScope ? (
-            <RefusalPanel
-              icon={<RefreshCw className="h-5 w-5" strokeWidth={2} />}
-              title={COOKIE_SCOPE_COPY.title}
-              actionLabel="Reload"
-              onAction={() => window.location.reload()}
-            >
-              <p>{COOKIE_SCOPE_COPY.body}</p>
-            </RefusalPanel>
-          ) : signIn.kind === "access_required" ? (
-            <RefusalPanel
-              icon={<Lock className="h-5 w-5" strokeWidth={2} />}
-              title="You don't have access to this pod yet."
-              onAction={backToSignIn}
-            >
-              <p>
-                The pod owner has to let you in. Open the Synap app (Relay or
-                the desktop app) and choose this pod to send a request, or ask
-                the owner to invite you.
-              </p>
-              {signIn.email ? (
-                <p className="text-foreground/65">
-                  Synap Cloud account:{" "}
-                  <span className="font-medium text-foreground/80">
-                    {signIn.email}
-                  </span>
-                </p>
-              ) : null}
-            </RefusalPanel>
-          ) : signIn.kind === "self_registration_disabled" ? (
-            <RefusalPanel
-              icon={<UserPlus className="h-5 w-5" strokeWidth={2} />}
-              title="New accounts on this pod are created by invitation or with Synap Cloud."
-              onAction={backToSignIn}
-            />
-          ) : flowKind === "registration" && flow ? (
-            // pod-admin renders no sign-up form; any other registration error
-            // keeps the plain banner with a way back.
-            <ErrorPanel
-              message={error ?? "Sign-in is unavailable."}
-              actionLabel="Back to sign-in"
-              onRetry={backToSignIn}
-            />
-          ) : (
-            <SignInHeader refresh={refresh} reason={reason} />
-          )}
-
-          {loading ? (
-            <div className="rounded-medium bg-foreground/[0.04] p-4 text-[13px] text-foreground/65">
-              Loading sign-in…
-            </div>
-          ) : stateView ? null : flow ? (
-            <FlowFields
-              flow={podCredentialOnly ? withoutFederatedSignIn(flow) : flow}
-              values={values}
-              setValues={setValues}
-              onSubmit={onSubmit}
-              onSubmitMethod={(method, name, value) => {
-                // A method trigger (federated "Continue with Synap Cloud" =
-                // oidc) must post ONLY its own method + the hidden fields
-                // (csrf_token) — never the empty identifier/password inputs, or
-                // Kratos routes to the PASSWORD method and rejects it with
-                // "identifier/password missing" (the error in the screenshot).
-                const hidden: Record<string, string> = {};
-                for (const n of flow?.ui.nodes ?? []) {
-                  const nm = n.attributes?.name;
-                  if (
-                    typeof nm === "string" &&
-                    n.attributes?.type === "hidden"
-                  ) {
-                    const v = n.attributes.value;
-                    hidden[nm] = typeof v === "string" ? v : "";
-                  }
-                }
-                void submitFlow({ ...hidden, method, [name]: value });
-              }}
-              submitting={submitting}
-              error={error}
-              linking={signIn.kind === "account_link" ? signIn : null}
-            />
-          ) : (
-            <ErrorPanel
-              message={error ?? "Sign-in is unavailable."}
-              onRetry={() => router.refresh()}
-            />
-          )}
-
-          {/* The one door to every way back in that works on this pod. */}
-          {!loading && !refresh ? (
-            <a
-              href="/recovery"
-              className="self-start rounded-sm text-[12.5px] text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              Can&apos;t sign in?
-            </a>
+    <SignInCard>
+      {loading ? (
+        <SignInHeader refresh={isRefresh} reason={reason} />
+      ) : unconfirmed ? (
+        <UnconfirmedPanel
+          failure={unconfirmed}
+          pauseLeft={pauseLeft}
+          onAction={{
+            sign_in: () => void signInAgain(),
+            continue: goReturn,
+            retry: () => window.location.reload(),
+          }}
+        />
+      ) : cookieScope ? (
+        <RefusalPanel
+          icon={<RefreshCw className="h-5 w-5" strokeWidth={2} />}
+          title={COOKIE_SCOPE_COPY.title}
+          actionLabel="Reload"
+          onAction={() => window.location.reload()}
+        >
+          <p>{COOKIE_SCOPE_COPY.body}</p>
+        </RefusalPanel>
+      ) : signIn.kind === "access_required" ? (
+        <RefusalPanel
+          icon={<Lock className="h-5 w-5" strokeWidth={2} />}
+          title="You don't have access to this pod yet."
+          onAction={backToSignIn}
+        >
+          <p>The pod owner has to let you in. Ask the owner to invite you.</p>
+          {signIn.email ? (
+            <p className="text-foreground/65">
+              Synap Cloud account:{" "}
+              <span className="font-medium text-foreground/80">
+                {signIn.email}
+              </span>
+            </p>
           ) : null}
-        </CardBody>
-      </Card>
-    </main>
+        </RefusalPanel>
+      ) : signIn.kind === "self_registration_disabled" ? (
+        <RefusalPanel
+          icon={<UserPlus className="h-5 w-5" strokeWidth={2} />}
+          title="New accounts on this pod are created by invitation or with Synap Cloud."
+          onAction={backToSignIn}
+        />
+      ) : flowKind === "registration" && flow ? (
+        // pod-admin renders no sign-up form; any other registration error
+        // keeps the plain banner with a way back.
+        <ErrorPanel
+          message={error ?? "Sign-in is unavailable."}
+          actionLabel="Back to sign-in"
+          onRetry={backToSignIn}
+        />
+      ) : (
+        <SignInHeader refresh={isRefresh} reason={reason} />
+      )}
+
+      {loading ? (
+        <div className="rounded-medium bg-foreground/[0.04] p-4 text-[13px] text-foreground/65">
+          Loading sign-in…
+        </div>
+      ) : stateView ? null : flow ? (
+        <FlowFields
+          flow={podCredentialOnly ? withoutFederatedSignIn(flow) : flow}
+          values={values}
+          setValues={setValues}
+          onSubmit={onSubmit}
+          onSubmitMethod={(method, name, value) => {
+            // A method trigger (federated "Continue with Synap Cloud" =
+            // oidc) must post ONLY its own method + the hidden fields
+            // (csrf_token) — never the empty identifier/password inputs, or
+            // Kratos routes to the PASSWORD method and rejects it with
+            // "identifier/password missing" (the error in the screenshot).
+            const hidden: Record<string, string> = {};
+            for (const n of flow?.ui.nodes ?? []) {
+              const nm = n.attributes?.name;
+              if (typeof nm === "string" && n.attributes?.type === "hidden") {
+                const v = n.attributes.value;
+                hidden[nm] = typeof v === "string" ? v : "";
+              }
+            }
+            void submitFlow({ ...hidden, method, [name]: value });
+          }}
+          submitting={submitting}
+          error={error}
+          linking={signIn.kind === "account_link" ? signIn : null}
+        />
+      ) : (
+        <ErrorPanel
+          message={error ?? "Sign-in is unavailable."}
+          onRetry={() => router.refresh()}
+        />
+      )}
+
+      {/* The one door to every way back in that works on this pod. */}
+      {!loading && !isRefresh ? (
+        <a
+          href="/recovery"
+          className="self-start rounded-sm text-[12.5px] text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          Can&apos;t sign in?
+        </a>
+      ) : null}
+    </SignInCard>
   );
 }
 
@@ -661,15 +697,7 @@ function FlowFields({
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
       {linking ? <AccountLinkNotice email={linking.email} /> : null}
-      {error ? (
-        <div
-          className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
-          role="alert"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      ) : null}
+      {error ? <ResourceRowError message={error} /> : null}
 
       {inputs.map((node, idx) => {
         const attrs = node.attributes ?? {};
@@ -779,21 +807,18 @@ function FlowFields({
 function ErrorPanel({
   message,
   onRetry,
-  actionLabel = "Try again",
+  actionLabel,
 }: {
   message: string;
   onRetry: () => void;
+  /** A way out that is not "read it again": drawn as its own button. */
   actionLabel?: string;
 }) {
+  if (!actionLabel)
+    return <ResourceRowError message={message} onRetry={onRetry} />;
   return (
     <div className="flex flex-col gap-3">
-      <div
-        className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
-        role="alert"
-      >
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>{message}</span>
-      </div>
+      <ResourceRowError message={message} />
       <Button
         size="sm"
         variant="flat"

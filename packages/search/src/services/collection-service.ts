@@ -12,6 +12,54 @@ import {
   agentsCollectionSchema,
   messagesCollectionSchema,
 } from "../collections/index.js";
+import type {
+  CollectionCreateSchema,
+  CollectionFieldSchema,
+} from "../types/index.js";
+import { markSearchIndexMissed } from "./index-missed.js";
+
+type LiveCollection = {
+  fields?: Array<{ name: string; optional?: boolean }>;
+};
+
+/**
+ * The field changes that bring a live collection up to `schema`:
+ * - a field the live collection lacks is ADDED, forced optional (Typesense
+ *   refuses a required field on a populated collection);
+ * - a field the code declares optional that the live collection still
+ *   REQUIRES is dropped and re-added optional in the same update (Typesense
+ *   alters a field that way; it re-indexes the field from the stored
+ *   documents). A pod-wide record lacks such a field: while it stays required
+ *   the import rejects that record (finding 2d40acc3, every agent).
+ * Never a drop alone, never a retype. `id` (Typesense's document key, not in
+ * the retrieved field list and not alterable) and `.*` are skipped.
+ */
+export function planFieldReconcile(
+  schema: CollectionCreateSchema,
+  live: LiveCollection
+): {
+  fields: Array<CollectionFieldSchema | { name: string; drop: true }>;
+  added: string[];
+  loosened: string[];
+} {
+  const liveByName = new Map((live.fields ?? []).map((f) => [f.name, f]));
+  const fields: Array<CollectionFieldSchema | { name: string; drop: true }> =
+    [];
+  const added: string[] = [];
+  const loosened: string[] = [];
+  for (const f of schema.fields ?? []) {
+    if (f.name === ".*" || f.name === "id") continue;
+    const liveField = liveByName.get(f.name);
+    if (!liveField) {
+      fields.push({ ...f, optional: true });
+      added.push(f.name);
+    } else if (f.optional === true && liveField.optional !== true) {
+      fields.push({ name: f.name, drop: true }, { ...f, optional: true });
+      loosened.push(f.name);
+    }
+  }
+  return { fields, added, loosened };
+}
 
 export class CollectionService {
   private schemas = [
@@ -59,40 +107,38 @@ export class CollectionService {
       // never heard of, so a schema field added in code (e.g. `searchAliases`)
       // stays silently inert on an existing pod until we add it here. We only
       // ADD missing fields (forced optional so it's safe on a populated
-      // collection); we never drop or retype. A backfill of existing docs still
-      // needs a reindex, but new/updated docs pick up the field immediately.
+      // collection) and LOOSEN a field the code made optional
+      // (`planFieldReconcile`); we never drop or retype. A backfill of existing
+      // docs still needs a reindex, but new/updated docs pick up the field
+      // immediately.
       await this.reconcileNewFields(schema, live);
     }
   }
 
-  /** Add schema fields absent from the live collection. Additive only. */
+  /**
+   * Bring the live collection's fields up to the schema in code: add the
+   * fields it lacks, and loosen a field the code made optional that the live
+   * collection still requires. Never drops a field or changes a type.
+   */
   private async reconcileNewFields(
     schema: (typeof this.schemas)[number],
-    live: { fields?: Array<{ name: string }> }
+    live: LiveCollection
   ): Promise<void> {
     const client = getTypesenseAdminClient();
-    const liveNames = new Set((live.fields ?? []).map((f) => f.name));
-    const missing = (schema.fields ?? []).filter(
-      (f) =>
-        f.name !== ".*" &&
-        // `id` is Typesense's special document key: it is NOT echoed in the
-        // retrieved `fields` list and is un-alterable, so it must never be
-        // treated as "missing" — including it makes the whole update 400.
-        f.name !== "id" &&
-        !liveNames.has(f.name)
-    );
-    if (missing.length === 0) return;
+    const plan = planFieldReconcile(schema, live);
+    if (plan.fields.length === 0) return;
 
     try {
-      await client.collections(schema.name).update({
-        // Optional forced: adding a required field to a populated collection is
-        // rejected by Typesense; every reconciled field must tolerate absence.
-        fields: missing.map((f) => ({ ...f, optional: true })),
-      });
+      await client.collections(schema.name).update({ fields: plan.fields });
       console.log(
-        `Reconciled collection ${schema.name}: added [${missing
-          .map((f) => f.name)
-          .join(", ")}]`
+        `Reconciled collection ${schema.name}: ${[
+          plan.added.length ? `added [${plan.added.join(", ")}]` : "",
+          plan.loosened.length
+            ? `made optional [${plan.loosened.join(", ")}]`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("; ")}`
       );
     } catch (updateError) {
       // Non-fatal: a failed alter must not block startup. Log loudly so the
@@ -101,7 +147,44 @@ export class CollectionService {
         `Failed to reconcile fields on ${schema.name}:`,
         updateError
       );
+      // A field still REQUIRED makes every reindex refuse the records that
+      // lack it, for good: rebuild the collection from the code's schema and
+      // mark it missed, so the catch-up reindexes it once search is ready.
+      // Search on it is empty for those minutes; never refused for good.
+      if (plan.loosened.length > 0) await this.recreateCollection(schema);
     }
+  }
+
+  /**
+   * Drop `schema`'s collection and create it again from the code's schema,
+   * then mark it missed (`searchIndexMissed`) so the catch-up refills it.
+   * The last resort when a live field cannot be altered in place.
+   */
+  private async recreateCollection(
+    schema: CollectionCreateSchema
+  ): Promise<void> {
+    const client = getTypesenseAdminClient();
+    try {
+      await client.collections(schema.name).delete();
+      await client.collections().create(schema);
+      console.warn(
+        `Recreated collection ${schema.name} from its schema; it is reindexed by the search catch-up`
+      );
+    } catch (err) {
+      console.error(`Failed to recreate collection ${schema.name}:`, err);
+    }
+    try {
+      // Marked even when the rebuild failed: the reindex then records the
+      // refusal (pod health reads it degraded), never a silent success.
+      await markSearchIndexMissed(schema.name);
+    } catch (err) {
+      console.error(`Could not mark ${schema.name} for a reindex:`, err);
+    }
+  }
+
+  /** The schemas this service creates, one per collection. */
+  collectionSchemas(): readonly CollectionCreateSchema[] {
+    return this.schemas;
   }
 
   /**

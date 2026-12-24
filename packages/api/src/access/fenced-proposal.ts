@@ -62,8 +62,13 @@ const ENTITY_UPDATE_FIELDS = new Set([
   "profileSlug",
 ]);
 
+/**
+ * Several changes are ONE plan, filed through the plan door (report dab078):
+ * a key limited to spaces files a whole plan there, each step checked where
+ * it lands, never one proposal per step here.
+ */
 export const FENCED_PROPOSAL_UNSUPPORTED =
-  "A key limited to spaces can file only an entity update here. Use the door for the change you want (POST /entities, PATCH /entities/:id, the role doors); it files the proposal for you.";
+  "A key limited to spaces can file only an entity update here. For several changes, file them as ONE plan through POST /capture/graph (MCP: synap_capture): every step inside your spaces is approved once. For one change, use its door (POST /entities, PATCH /entities/:id, the role doors); it files the proposal for you.";
 
 const refuse = (
   error: string,

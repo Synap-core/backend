@@ -25,6 +25,7 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { refusalBody } from "./_presence.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { attachCreatedDocument } from "../attach-created-document.js";
 import { preflightAttachToEntity } from "../../../services/entity-body/body-replace-guard.js";
@@ -99,6 +100,11 @@ export function registerDocumentsRoutes(app: HubHono): void {
       200: { description: "Document", schema: WireDocumentSchema },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
+      404: {
+        description:
+          "Not found. An `at` read that finds no such state says why in `code`: NO_RELEASE, RELEASE_NOT_FOUND or VERSION_NOT_FOUND",
+        schema: ErrorSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -158,6 +164,8 @@ export function registerDocumentsRoutes(app: HubHono): void {
       scope?: Record<string, unknown> | null;
       /** The automation bound to refresh it (0387, D4), or null. */
       refreshAutomationId?: string | null;
+      /** An html page's declared reads (checked by the document door). */
+      reads?: unknown;
     };
     try {
       const acting = await resolveActingContext(c, {
@@ -219,6 +227,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
         ...(body.refreshAutomationId !== undefined
           ? { refreshAutomationId: body.refreshAutomationId }
           : {}),
+        ...(body.reads !== undefined ? { reads: body.reads } : {}),
       });
       if (!body.entityId) return jsonGoverned(c, result);
       return jsonGoverned(
@@ -284,11 +293,15 @@ export function registerDocumentsRoutes(app: HubHono): void {
       if (format !== undefined && format !== "raw" && format !== "readable") {
         return c.json({ error: "format must be raw or readable" }, 400);
       }
+      // Which state to read (`latest`, `released`, a release number, a
+      // version id, a release label): only `latest` carries `revision`.
+      const at = c.req.query("at");
       const caller = await getCaller(c, { userId });
       const result = await caller.documents.getDocument({
         documentId,
         userId,
         ...(format ? { format } : {}),
+        ...(at !== undefined ? { at } : {}),
       });
       logger.info(
         {
@@ -305,10 +318,9 @@ export function registerDocumentsRoutes(app: HubHono): void {
         { err, documentId, ...documentReaderFields(c) },
         "getDocument failed"
       );
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
-      );
+      // A typed miss of an `at` read (NO_RELEASE, RELEASE_NOT_FOUND, ...)
+      // carries its `code`; any other error answers as it did.
+      return c.json(refusalBody(err), httpStatusForTrpcError(err));
     }
   });
 

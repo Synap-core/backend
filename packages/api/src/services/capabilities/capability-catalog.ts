@@ -49,6 +49,12 @@ import {
   fetchCPCapabilityTemplateByKey,
 } from "./cp-template-client.js";
 import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
+import {
+  deriveCapabilityAuth,
+  parseCredentialRef,
+  toolAuthMethods,
+  type CapabilityAuthToolSource,
+} from "@synap-core/types/capability-manifest";
 import { approvalRefusesRun } from "@synap/capability-gate";
 
 // ── Contract (matched verbatim by the CLI being built in parallel) ────────────
@@ -468,6 +474,12 @@ export interface ConnState {
    * this is what finally makes "connected" mean USABLE instead of merely listed.
    */
   reauthConnIds: Set<string>;
+  /**
+   * Whether the pod has a connection service: true when one resolved, false
+   * when none is configured, null when it faulted. Optional: a state built
+   * before it was read (tests, older callers) says nothing about it.
+   */
+  broker?: boolean | null;
 }
 
 /**
@@ -490,68 +502,125 @@ export function deriveConnection(
   hasVaultRequirement: boolean,
   conn: ConnState
 ): CapabilityCardConnection {
-  const refs = credentialRefs.filter((r): r is string => !!r);
+  // WHAT it needs is the ONE shared derivation (the control plane's card hint
+  // reads the same); this function only adds the live state. A declared
+  // vault[] counts as a key to store, whatever its entries hold.
+  const need = deriveCapabilityAuth({
+    tools: credentialRefs.map((credentialRef) => ({ credentialRef })),
+    vault: hasVaultRequirement ? [{}] : [],
+  });
 
   // Provider (nango://) takes precedence — it's the OAuth connection step.
-  for (const ref of refs) {
-    const m = /^nango:\/\/(.+)$/.exec(ref);
-    if (m) {
-      const provider = m[1];
-      const connectionId = conn.providerConn.get(provider);
-      if (connectionId) {
-        // Listed in Nango — but "connected" must mean USABLE. If the health mirror
-        // flagged this connection `needs_reauth` (dispatch saw repeated auth
-        // failures), report `expired` so the surface offers a reconnect instead of
-        // letting the next run 500 on a dead token.
-        return {
-          required: true,
-          kind: "provider",
-          provider,
-          state: conn.reauthConnIds.has(connectionId) ? "expired" : "connected",
-          account: connectionId,
-        };
-      }
-      // Only downgrade to `unavailable` when availability is KNOWN (non-null) and
-      // the provider is absent from it. Unknown → `missing`, the connectable state.
-      const unavailable = isProviderUnavailable(
-        conn.providerAvailable,
-        provider
-      );
+  if (need.kind === "provider" && need.provider) {
+    const provider = need.provider;
+    const connectionId = conn.providerConn.get(provider);
+    if (connectionId) {
+      // Listed in Nango — but "connected" must mean USABLE. If the health mirror
+      // flagged this connection `needs_reauth` (dispatch saw repeated auth
+      // failures), report `expired` so the surface offers a reconnect instead of
+      // letting the next run 500 on a dead token.
       return {
         required: true,
         kind: "provider",
         provider,
-        state: unavailable ? "unavailable" : "missing",
-        ...(conn.providerConnFault
-          ? { unverified: conn.providerConnFault }
-          : {}),
+        state: conn.reauthConnIds.has(connectionId) ? "expired" : "connected",
+        account: connectionId,
       };
     }
+    // Only downgrade to `unavailable` when availability is KNOWN (non-null) and
+    // the provider is absent from it. Unknown → `missing`, the connectable state.
+    const unavailable = isProviderUnavailable(conn.providerAvailable, provider);
+    return {
+      required: true,
+      kind: "provider",
+      provider,
+      state: unavailable ? "unavailable" : "missing",
+      ...(conn.providerConnFault ? { unverified: conn.providerConnFault } : {}),
+    };
   }
 
   // Real vault credential (vault://<id>) — state from secret-row existence.
-  for (const ref of refs) {
-    const m = /^vault:\/\/(.+)$/.exec(ref);
-    if (m) {
-      const secretId = m[1];
-      return {
-        required: true,
-        kind: "vault",
-        state: conn.vaultExists.has(secretId) ? "connected" : "missing",
-        account: secretId,
-        internal: true,
-      };
-    }
+  if (need.kind === "vault" && need.secretId !== undefined) {
+    return {
+      required: true,
+      kind: "vault",
+      state: conn.vaultExists.has(need.secretId) ? "connected" : "missing",
+      account: need.secretId,
+      internal: true,
+    };
   }
 
   // A template-local vault ref (not yet a real vault://) or a declared vault[]
   // requirement — needs a key, not yet satisfied.
-  const hasLocalVaultRef = refs.length > 0;
-  if (hasVaultRequirement || hasLocalVaultRef) {
+  if (need.kind === "vault") {
     return { required: true, kind: "vault", state: "missing" };
   }
 
+  // No key of the person's: no credential at all, or only `mcp://` tools (the
+  // capability registers its own MCP server; its key, if any, is a vault[]
+  // entry and was caught above).
   return { required: false, kind: null, state: "missing" };
+}
+
+/**
+ * Whether a tool just installed can reach its service, as an install's result
+ * says it (`market.install`, kind capability). `state` is null only when no
+ * tool needs a connection; a connection that could not be checked is
+ * `unverified`, never `connected`.
+ */
+export interface MarketInstallConnection {
+  required: boolean;
+  state: CapabilityCardConnection["state"] | "unverified" | null;
+}
+
+/**
+ * The installed card's connection (`deriveConnection`, what the Tools page
+ * draws), said as an install's result: never a second derivation. An
+ * unverified read (the broker faulted) is `unverified`, whatever the
+ * connectable default `state` holds.
+ */
+export function installConnectionOfCard(
+  connection: CapabilityCardConnection | undefined
+): MarketInstallConnection {
+  if (!connection?.required) return { required: false, state: null };
+  return {
+    required: true,
+    state: connection.unverified ? "unverified" : connection.state,
+  };
+}
+
+/**
+ * The ONE credential ref a tool's connection is judged by, from its ways to
+ * connect (most preferred first; a plain tool has one). With several: the
+ * first one already connected (a live provider connection, or an existing
+ * `vault://` key); else the first that is a key rather than an OAuth provider
+ * (the install params carry a key, so a tool that can run on one never waits
+ * on a provider); else the preferred one. Read by the install precheck, the
+ * catalog card, the review page's setup and the template proposal, so "this
+ * needs a connection" is one rule everywhere (design 26e884d9).
+ */
+export function connectionRefOf(
+  refs: ReadonlyArray<string | null | undefined>,
+  conn: Pick<ConnState, "providerConn" | "vaultExists">
+): string | null {
+  const present = refs.filter((r): r is string => !!r);
+  if (present.length <= 1) return present[0] ?? null;
+  const connected = present.find((r) => {
+    const p = parseCredentialRef(r);
+    if (p?.scheme === "nango") return conn.providerConn.has(p.target);
+    if (p?.scheme === "vault") return conn.vaultExists.has(p.target);
+    return false;
+  });
+  if (connected) return connected;
+  const key = present.find((r) => parseCredentialRef(r)?.scheme !== "nango");
+  return key ?? present[0]!;
+}
+
+/** Every way to connect a definition tool, most preferred first (one for a plain tool). */
+export function toolConnectRefs(
+  t: CapabilityAuthToolSource
+): Array<string | null> {
+  return toolAuthMethods(t).map((m) => m.credentialRef);
 }
 
 // ── Status + next action (the state machine, §3 of the north star) ────────────
@@ -596,7 +665,8 @@ export { capabilityNextAction } from "./capability-enable-link.js";
  * The ONE derivation of the user's live provider → connectionId map from the
  * broker's connection list (FIRST connection wins: the reconcile revokes the
  * connections a reconnect leaves behind, `staleConnectionIds`, so a duplicate
- * provider is a transient anomaly, not a real fork). `loadConnState` (the catalog) and both
+ * provider is a transient anomaly, not a real fork). `loadProviderConnections`
+ * (the catalog card and the agent listing `listCapabilities`) and both
  * `connectors.providers` doors (tRPC + Hub REST) read THIS projection, so
  * "which providers are connected, and to what" can never fork across surfaces.
  */
@@ -630,6 +700,63 @@ export function deriveProviderConnection(
 }
 
 /**
+ * The ONE read of "which providers does this person have connected": the
+ * broker's live connection list for `userId`, projected by
+ * {@link providerConnectionMap}. `userId` is the person whose data the caller
+ * reads (for an agent key, the person it acts for: `resolveKeyIdentity`'s
+ * `effectiveUserId`), the same id dispatch lists connections under
+ * (`resolveNangoCall`). The catalog card (`loadConnState`) and the agent
+ * listing (`listCapabilities`) both read it, so neither can answer from a
+ * second source (finding f904dfc1: the listing read persisted pointer rows and
+ * said github was not connected while the broker, the catalog and dispatch all
+ * had it). Never throws: a broker fault or a failed list is RECORDED as
+ * `providerConnFault`, never folded into "not connected"; no broker at all is
+ * a fact (`broker: false`, nothing connected).
+ */
+export async function loadProviderConnections(
+  userId: string,
+  withAvailability = false
+): Promise<
+  Pick<
+    ConnState,
+    "providerConn" | "providerAvailable" | "providerConnFault" | "broker"
+  >
+> {
+  let providerConn = new Map<string, string>();
+  let providerAvailable: Set<string> | null = null;
+  let providerConnFault: ConnState["providerConnFault"] = null;
+  const resolved = await resolveBroker("nango");
+  const broker = resolved.ok
+    ? true
+    : resolved.reason === "not-configured"
+      ? false
+      : null;
+  if (!resolved.ok) {
+    // No broker at all is a legitimate state (no connectors on this pod).
+    if (resolved.reason !== "not-configured") {
+      providerConnFault = { reason: resolved.reason, message: resolved.error };
+    }
+  } else {
+    const [listed, declared] = await Promise.all([
+      resolved.broker.listConnectionsResult(userId),
+      withAvailability
+        ? resolved.broker.listIntegrationsResult()
+        : Promise.resolve(null),
+    ]);
+    if (listed.ok) {
+      providerConn = providerConnectionMap(listed.connections);
+    } else {
+      providerConnFault = { reason: listed.reason, message: listed.error };
+    }
+    // Availability stays null unless the broker actually ANSWERED — see ConnState.
+    if (declared?.ok) {
+      providerAvailable = declaredProviders(declared.integrations);
+    }
+  }
+  return { providerConn, providerAvailable, providerConnFault, broker };
+}
+
+/**
  * Resolve the user's live provider connections and the set of existing vault
  * secrets referenced by the given refs. The catalog must always render, so a
  * broker fault does not throw — but it is RECORDED (`providerConnFault`) and
@@ -640,30 +767,8 @@ export async function loadConnState(
   userId: string,
   vaultSecretIds: string[]
 ): Promise<ConnState> {
-  let providerConn = new Map<string, string>();
-  let providerAvailable: Set<string> | null = null;
-  let providerConnFault: ConnState["providerConnFault"] = null;
-  const resolved = await resolveBroker("nango");
-  if (!resolved.ok) {
-    // No broker at all is a legitimate state (no connectors on this pod).
-    if (resolved.reason !== "not-configured") {
-      providerConnFault = { reason: resolved.reason, message: resolved.error };
-    }
-  } else {
-    const [listed, declared] = await Promise.all([
-      resolved.broker.listConnectionsResult(userId),
-      resolved.broker.listIntegrationsResult(),
-    ]);
-    if (listed.ok) {
-      providerConn = providerConnectionMap(listed.connections);
-    } else {
-      providerConnFault = { reason: listed.reason, message: listed.error };
-    }
-    // Availability stays null unless the broker actually ANSWERED — see ConnState.
-    if (declared.ok) {
-      providerAvailable = declaredProviders(declared.integrations);
-    }
-  }
+  const { providerConn, providerAvailable, providerConnFault, broker } =
+    await loadProviderConnections(userId, true);
 
   // Connection-health mirror (0229): which of this user's capability connections
   // have been marked `needs_reauth` by the dispatch auth-failure signal. Read from
@@ -735,6 +840,7 @@ export async function loadConnState(
     vaultExists,
     vaultMeta,
     reauthConnIds,
+    broker,
   };
 }
 
@@ -890,8 +996,10 @@ export async function buildCapabilityCatalog(
     )
   );
 
-  // 3. Load member tool + skill rows (the parts the cards fold in).
-  const toolRows =
+  // 3. Load member tool + skill rows (the parts the cards fold in), and in the
+  //    same read the method rows of a member that has several ways to connect
+  //    (its credentials sit there, 0491; they are not members themselves).
+  const toolAndMethodRows =
     memberToolIds.length > 0
       ? await db
           .select({
@@ -902,10 +1010,37 @@ export async function buildCapabilityCatalog(
             // The verb catalog is where `intent` is persisted (`skills` has no
             // such column) — without it the card verbs drop the routing axis.
             capabilities: tools.capabilities,
+            methodOf: tools.methodOf,
+            metadata: tools.metadata,
           })
           .from(tools)
-          .where(inArray(tools.id, memberToolIds))
+          .where(
+            or(
+              inArray(tools.id, memberToolIds),
+              inArray(tools.methodOf, memberToolIds)
+            )
+          )
       : [];
+  const memberToolIdSet = new Set(memberToolIds);
+  const toolRows = toolAndMethodRows.filter((t) => memberToolIdSet.has(t.id));
+  /** An anchor's ways to connect, most preferred first (`metadata.authMethod.rank`). */
+  const methodRefsByAnchor = new Map<string, string[]>();
+  {
+    const rankOf = (m: unknown) => {
+      const r = (m as { authMethod?: { rank?: unknown } } | null)?.authMethod
+        ?.rank;
+      return typeof r === "number" ? r : Number.MAX_SAFE_INTEGER;
+    };
+    const methodRows = toolAndMethodRows
+      .filter((t) => t.methodOf && !memberToolIdSet.has(t.id))
+      .sort((a, b) => rankOf(a.metadata) - rankOf(b.metadata));
+    for (const m of methodRows) {
+      if (!m.credentialRef) continue;
+      const list = methodRefsByAnchor.get(m.methodOf!) ?? [];
+      list.push(m.credentialRef);
+      methodRefsByAnchor.set(m.methodOf!, list);
+    }
+  }
   const skillRows =
     memberSkillIds.length > 0
       ? await db
@@ -934,7 +1069,7 @@ export async function buildCapabilityCatalog(
   // 5. Connection snapshot — gather every real vault://<id> referenced by member
   //    tools so the secret-existence check is ONE query.
   const vaultSecretIds: string[] = [];
-  for (const t of toolRows) {
+  for (const t of toolAndMethodRows) {
     const m = t.credentialRef ? /^vault:\/\/(.+)$/.exec(t.credentialRef) : null;
     if (m) vaultSecretIds.push(m[1]);
   }
@@ -988,7 +1123,13 @@ export async function buildCapabilityCatalog(
       )
       .map((l) => toolById.get(l.fromId))
       .filter((t): t is NonNullable<typeof t> => !!t);
-    const myToolRefs = myTools.map((t) => t.credentialRef ?? null);
+    // An anchor (several ways to connect) is judged by its method rows.
+    const myToolRefs = myTools.map((t) => {
+      const methodRefs = methodRefsByAnchor.get(t.id);
+      return methodRefs
+        ? connectionRefOf(methodRefs, conn)
+        : (t.credentialRef ?? null);
+    });
     // The gate's own predicate on each tool row: one that is off refuses
     // every run that calls through it (see `toolsOff`).
     const toolsOff = myTools
@@ -1107,7 +1248,9 @@ export async function buildCapabilityCatalog(
     if (installedKeys.has(tpl.key)) continue;
 
     const def = tpl.def;
-    const toolRefs = (def.tools ?? []).map((t) => t.credentialRef ?? null);
+    const toolRefs = (def.tools ?? []).map((t) =>
+      connectionRefOf(toolConnectRefs(t), conn)
+    );
     const hasVaultRequirement = (def.vault?.length ?? 0) > 0;
     const connection = deriveConnection(toolRefs, hasVaultRequirement, conn);
 

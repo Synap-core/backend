@@ -112,7 +112,11 @@ vi.mock("@synap/database", async (importOriginal) => {
           pending.push(() => {
             store.linkDeleted = true;
           });
-          return Promise.resolve();
+          // THE link door reads the removed rows back (`.returning()`); none
+          // here, so it owes no fact (its own suite: links-service).
+          return Object.assign(Promise.resolve(), {
+            returning: () => Promise.resolve([]),
+          });
         },
       }),
       __commit: () => pending.forEach((apply) => apply()),
@@ -173,14 +177,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 /** The archive doors' teardown, as `safeRevert` calls it after the commit. */
 const teardown = vi.hoisted(() => [] as string[]);
-vi.mock("../../playbooks/cron-automation.js", () => ({
-  materializePlaybookCronAutomation: vi.fn(
-    async (pb: { id: string; status: string }) => {
-      teardown.push(`cron:${pb.id}:${pb.status}`);
-      return null;
-    }
-  ),
-}));
 vi.mock("../../playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: vi.fn(
     async (input: { playbookId: string; userId: string }) => {
@@ -191,6 +187,14 @@ vi.mock("../../playbooks/playbook-activators.js", () => ({
 
 vi.mock("@synap/events", () => ({
   emitSideEffects: vi.fn(async () => undefined),
+  // The revert OWES its event in its transaction (durable-events E2, FULL).
+  oweEvent: vi.fn(async () => ({
+    id: "owed-1",
+    at: new Date(0),
+    type: "focus_session.conversion_reverted.completed",
+    duplicate: false,
+  })),
+  dispatchOwed: vi.fn(async () => 1),
 }));
 
 vi.mock("../../../lib/event-helpers.js", () => ({
@@ -262,12 +266,9 @@ describe("revertConversion — transaction", () => {
   });
 
   // Last: `db.transaction` call counts accumulate across this suite.
-  it("tears down the archived playbook's schedule and activators AFTER the commit (cdf608a8)", async () => {
+  it("retires the archived playbook's activators (its schedule among them) AFTER the commit", async () => {
     await revertConversion({ sessionId: SESSION_ID, userId: USER_ID });
-    // Both read the committed status: archived, never the draft before.
-    expect(teardown).toEqual([
-      `cron:${PLAYBOOK_ID}:archived`,
-      `activators:${PLAYBOOK_ID}:archived`,
-    ]);
+    // Reads the committed status: archived, never the draft before.
+    expect(teardown).toEqual([`activators:${PLAYBOOK_ID}:archived`]);
   });
 });

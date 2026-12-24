@@ -16,6 +16,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   // `tools` table state
@@ -53,42 +54,45 @@ vi.mock("@synap/database/schema", () => ({
   proposals: proposalsTable,
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: (table: unknown) => ({
-        where: () => ({
-          limit: async () => {
-            if (table === toolsTable) {
-              return h.existingToolRow ? [h.existingToolRow] : [];
-            }
-            if (table === capabilitiesTable) {
-              return h.existingContainerRow ? [h.existingContainerRow] : [];
-            }
-            if (table === proposalsTable) return h.pendingInstallRows;
-            return [];
-          },
-        }),
-      }),
-    })),
-    insert: vi.fn((table: unknown) => ({
-      values: (v: Record<string, unknown>) => {
-        if (table === toolsTable) h.insertedTools.push(v);
-        return {
-          onConflictDoNothing: () => ({
-            returning: async () => h.insertedToolReturns,
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: vi.fn(() => ({
+        from: (table: unknown) => ({
+          where: () => ({
+            limit: async () => {
+              if (table === toolsTable) {
+                return h.existingToolRow ? [h.existingToolRow] : [];
+              }
+              if (table === capabilitiesTable) {
+                return h.existingContainerRow ? [h.existingContainerRow] : [];
+              }
+              if (table === proposalsTable) return h.pendingInstallRows;
+              return [];
+            },
           }),
-        };
-      },
-    })),
-  },
-  eq: vi.fn((a, b) => ({ op: "eq", a, b })),
-  and: vi.fn((...c) => ({ op: "and", c })),
-  isNull: vi.fn((a) => ({ op: "isNull", a })),
-  drizzleSql: vi.fn(() => ({ op: "sql" })),
-}));
+        }),
+      })),
+      insert: vi.fn((table: unknown) => ({
+        values: (v: Record<string, unknown>) => {
+          if (table === toolsTable) h.insertedTools.push(v);
+          return {
+            onConflictDoNothing: () => ({
+              returning: async () => h.insertedToolReturns,
+            }),
+          };
+        },
+      })),
+    },
+    eq: vi.fn((a, b) => ({ op: "eq", a, b })),
+    and: vi.fn((...c) => ({ op: "and", c })),
+    isNull: vi.fn((a) => ({ op: "isNull", a })),
+    drizzleSql: vi.fn(() => ({ op: "sql" })),
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }),
 }));
 
@@ -111,7 +115,36 @@ vi.mock("../routers/capability-containers.js", () => ({
 vi.mock("../services/capabilities/cp-template-client.js", () => ({
   fetchCPCapabilityTemplate: async (key: string) =>
     h.templateByKey[key] ?? null,
+  // The official catalog list: the provider's capability is found in it by
+  // the provider its tool connects through, never by a name.
+  fetchCPCapabilityTemplates: async () =>
+    Object.entries(h.templateByKey).map(([key, definition]) => ({
+      key,
+      name: key,
+      definition,
+    })),
 }));
+
+/** A catalog capability whose one provider tool connects through `nango://<provider>`. */
+const nangoTemplate = (key: string, provider: string, viaMethods = false) => ({
+  key,
+  name: key,
+  skills: [],
+  tools: [
+    viaMethods
+      ? {
+          name: provider,
+          kind: "provider",
+          methods: [{ key: "synap_app", credentialRef: `nango://${provider}` }],
+        }
+      : {
+          name: provider,
+          kind: "provider",
+          credentialRef: `nango://${provider}`,
+          config: { providerConfigKey: provider },
+        },
+  ],
+});
 
 vi.mock("../services/capabilities/create-from-definition.js", () => ({
   createCapabilityFromDefinition: async (...args: unknown[]) => {
@@ -249,11 +282,7 @@ describe("materializeConnectorTools — bare provider tool gets a container", ()
   });
 
   it("does not run the bare-container path when a family template exists", async () => {
-    h.templateByKey["nango-google"] = {
-      key: "nango-google",
-      name: "Google",
-      skills: [],
-    };
+    h.templateByKey["nango-google"] = nangoTemplate("nango-google", "google");
     const connector = connectorFor([
       { uniqueKey: "google", displayName: "Google" },
     ]);
@@ -266,12 +295,24 @@ describe("materializeConnectorTools — bare provider tool gets a container", ()
     expect(result.applied).toEqual(["google"]);
   });
 
+  it("a GitHub connection applies the one `github` capability, never a stray container", async () => {
+    // The catalog holds `github`, no `nango-github` (design 26e884d9, B1):
+    // its tool connects through nango://github as one of its ways (methods).
+    h.templateByKey["github"] = nangoTemplate("github", "github", true);
+    const result = await materializeConnectorTools(
+      ctx,
+      connectorFor([{ uniqueKey: "github", displayName: "GitHub" }])
+    );
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(1);
+    const [def] = h.createCapabilityFromDefinitionCalls[0] as [unknown];
+    expect(def).toMatchObject({ key: "github" });
+    expect(h.createCalls).toHaveLength(0);
+    expect(h.addPartCalls).toHaveLength(0);
+    expect(result.applied).toEqual(["github"]);
+  });
+
   it("a GOVERNED apply that files proposals is pendingInstall, never 'applied'", async () => {
-    h.templateByKey["nango-google"] = {
-      key: "nango-google",
-      name: "Google",
-      skills: [],
-    };
+    h.templateByKey["nango-google"] = nangoTemplate("nango-google", "google");
     h.applyProposals = ["prop-tool", "prop-skill"];
     const result = await materializeConnectorTools(
       ctx,
@@ -284,11 +325,7 @@ describe("materializeConnectorTools — bare provider tool gets a container", ()
   });
 
   it("a poll while the install is already pending runs NO governed apply and reports the pending proposals", async () => {
-    h.templateByKey["nango-google"] = {
-      key: "nango-google",
-      name: "Google",
-      skills: [],
-    };
+    h.templateByKey["nango-google"] = nangoTemplate("nango-google", "google");
     h.pendingInstallRows = [{ id: "prop-container" }];
     const connector = connectorFor([
       { uniqueKey: "google", displayName: "Google" },
@@ -307,17 +344,42 @@ describe("materializeConnectorTools — bare provider tool gets a container", ()
   });
 
   it("an apply that installs directly reports no pendingInstall (positive control)", async () => {
-    h.templateByKey["nango-google"] = {
-      key: "nango-google",
-      name: "Google",
-      skills: [],
-    };
+    h.templateByKey["nango-google"] = nangoTemplate("nango-google", "google");
     const result = await materializeConnectorTools(
       ctx,
       connectorFor([{ uniqueKey: "google", displayName: "Google" }])
     );
     expect(result.pendingInstall).toEqual([]);
     expect(result.applied).toEqual(["google"]);
+  });
+
+  it("a Notion connection applies the catalog's `notion` capability: found by the provider its tool connects through, not by a name (finding fd4fba37)", async () => {
+    // The catalog key is `notion`; the old `nango-<provider>` guess found
+    // nothing and left a bare tool with no verbs.
+    h.templateByKey["notion"] = nangoTemplate("notion", "notion");
+    h.templateByKey["nango-google"] = nangoTemplate("nango-google", "google");
+    const result = await materializeConnectorTools(
+      ctx,
+      connectorFor([{ uniqueKey: "notion", displayName: "Notion" }])
+    );
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(1);
+    const [def] = h.createCapabilityFromDefinitionCalls[0] as [unknown];
+    expect(def).toMatchObject({ key: "notion" });
+    expect(h.createCalls).toHaveLength(0);
+    expect(result.applied).toEqual(["notion"]);
+    expect(result.unlocked.map((u) => u.provider)).toEqual(["notion"]);
+  });
+
+  it("a provider two catalog capabilities declare installs neither (never one picked by chance) and keeps the bare tool in its container", async () => {
+    h.templateByKey["canva"] = nangoTemplate("canva", "canva");
+    h.templateByKey["canva-extra"] = nangoTemplate("canva-extra", "canva");
+    const result = await materializeConnectorTools(
+      ctx,
+      connectorFor([{ uniqueKey: "canva", displayName: "Canva" }])
+    );
+    expect(h.createCapabilityFromDefinitionCalls).toHaveLength(0);
+    expect(result.applied).toEqual([]);
+    expect(h.createCalls[0]).toMatchObject({ name: "Canva" });
   });
 
   it("is non-fatal when addPart fails — the sync still reports the tool as synced", async () => {
@@ -413,9 +475,14 @@ describe("pendingInstall reaches the client's providers rows", () => {
       fileURLToPath(new URL("../routers/connectors-trpc.ts", import.meta.url)),
       "utf-8"
     );
-    const start = src.indexOf("  providers: protectedProcedure");
+    // The procedure is one line over `listProviders` (shared with
+    // `connectors.intakeOffers`): the seam is that function's body.
+    expect(src).toMatch(
+      /providers: protectedProcedure\s*\.input\(cpUrlInput\)\s*\.query\(\(\{ ctx \}\) => listProviders\(ctx\)\)/
+    );
+    const start = src.indexOf("async function listProviders(");
     expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, src.indexOf("\n    }),", start));
+    const body = src.slice(start, src.indexOf("\n}\n", start));
     expect(body).toMatch(
       /const pendingInstall = await mirrorObservedConnections\(/
     );

@@ -35,6 +35,8 @@ When the tool list or current schema doesn't express the need — **search befor
 
 Only if L2 returns empty for the real need do you climb to L3.
 
+**At a limit, the pod tells you what to search.** An answer that hits a limit (a `run_capability` verb not found, an unknown kind or profile) carries `enhance`: `{ limit: "capability" | "domain", search: { verbId: "market.search", query, kind }, install: { verbId: "market.install", proposes: true }, suggestion }`. On MCP it is the last line of the error (`enhance: {…}`); on Hub REST, a field of the error body. Run the search it names; on a fit, offer `market.install` with a `reasoning` tied to the task (a proposal the person approves: `proposed` is success, hand over the review link). Only if nothing fits, say exactly what is missing. A missing **permission** is not a limit: relay the access request the refusal carries; a person's Never (`DENIED_BY_RULE`) is never one.
+
 ### L3 — MUTATE the meta-model (proposal-gated)
 
 Extend the substrate so the need becomes expressible. Always governed — expect `"proposed"`.
@@ -49,9 +51,9 @@ Extend the substrate so the need becomes expressible. Always governed — expect
 | Domain missing                          | **Template**                | `market.search(kind:template)` → install/propose **before** freehand `create_workspace`                                |
 | Capability missing                      | Marketplace                 | `market.install` (always proposes for agents)                                                                          |
 
-**Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the four workspace-design conditions hold (`workspace-design.md`). Capture never invents a workspace — placement only routes into existing lenses.
+**Template-before-workspace (hard rule in teaching):** new operational domains start as marketplace templates when one fits. Freehand workspace creation is last resort after the space test holds (`workspace-design`). Capture never invents a workspace — placement only routes into existing lenses.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ### L4 — CRYSTALLIZE after proof
 

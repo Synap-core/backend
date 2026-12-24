@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * The never-widen floor: a verb no `auto` grant and no `auto` rule ever runs
@@ -47,11 +48,13 @@ const fakeDb = {
   }),
 };
 
-vi.mock("@synap/database", () => ({
-  getDb: async () => fakeDb,
-  eq: (a: unknown, b: unknown) => ({ a, b }),
-  getRequestGrant: () => undefined,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    getDb: async () => fakeDb,
+    eq: (a: unknown, b: unknown) => ({ a, b }),
+    getRequestGrant: () => undefined,
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveGovernanceRule: (...args: unknown[]) =>

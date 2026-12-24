@@ -58,6 +58,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   db,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   proposals,
   users,
@@ -72,6 +73,7 @@ import {
   messages,
   workspaces,
   workspaceMembers,
+  apiKeys,
   eq,
 } from "@synap/database";
 import { projectContinuationPacket } from "../continuation-packet.js";
@@ -118,6 +120,7 @@ beforeAll(async () => {
   for (const t of [
     focusSessions,
     // Slot doors owe their transition.
+    eventOutbox,
     lifecycleTransitionOutbox,
     proposals,
     users,
@@ -132,6 +135,7 @@ beforeAll(async () => {
     messages,
     workspaces,
     workspaceMembers,
+    apiKeys,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

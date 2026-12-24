@@ -6,54 +6,43 @@
  * who and where, each name a door) and its one verb, with its batch checkbox.
  * Every grouping draws its rows with it, and so do the question cards and a
  * session's "Needs you" (`RequestRowLines`).
+ *
+ * A row that stands for one request about one object (`row.objectHref`)
+ * opens on that object, the change drawn there: that is its main door
+ * (founder, 7 Dec 2026). Its decision stays one press away beside it
+ * ("Quick look", the dock), as do the batch and the inline Approve.
  */
 
+import Link from "next/link";
 import { Button, Checkbox } from "@heroui/react";
-import { ArrowUpRight, Lock, MessageSquare } from "lucide-react";
+import { Lock, MessageSquare } from "lucide-react";
 import type { Exit } from "../../../../lib/open-in";
-import {
-  externalProps,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../../lib/exit-link";
+import { externalProps } from "../../../../lib/exit-link";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { RequestRowLines } from "../../../_lib/request/request-row-lines";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
+import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
+import { NotRunningReason } from "../../../_lib/object/views/session-run";
+import { objectViewsT } from "../../../_lib/object/views/copy";
+import { RowConfirmAnswers } from "./row-confirm-answers";
 import { reviewRowView } from "./review-row-view";
 
-/**
- * An ask's "Review" when its door leads out of this page. On a phone a door
- * the mobile app cannot open becomes its web page, or no button — the line
- * beneath the list says why.
- */
+/** An ask's "Review" when its door is another page. */
 function DoorButton({ exit }: { exit: Exit }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
-  if (href === null) return null;
+  const href = exit.href;
   return (
-    <>
-      <Button
-        as="a"
-        href={href}
-        {...externalProps(href)}
-        onPress={open.onOpen}
-        size="sm"
-        variant="flat"
-        radius="md"
-        endContent={
-          placed.href !== null && placed.isDesktopLink ? (
-            <ArrowUpRight className="h-3 w-3" strokeWidth={1.75} aria-hidden />
-          ) : undefined
-        }
-      >
-        {resolveActionLabel("review", "imperative")}
-      </Button>
-      {open.offer}
-    </>
+    <Button
+      as="a"
+      href={href}
+      {...externalProps(href)}
+      size="sm"
+      variant="flat"
+      radius="md"
+    >
+      {resolveActionLabel("review", "imperative")}
+    </Button>
   );
 }
 
@@ -66,6 +55,8 @@ export function ReviewListRow({
   onOpen,
   onApprove,
   approving,
+  onAllow,
+  allowing = false,
   showPackage = false,
 }: {
   row: ReviewRow;
@@ -79,12 +70,21 @@ export function ReviewListRow({
   onOpen: () => void;
   onApprove: () => void;
   approving: boolean;
+  /** Allow an access request from the row (Access P3, `inlineAllow`). */
+  onAllow?: () => void;
+  allowing?: boolean;
 }) {
   const t = useT(REQUEST_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
+  const tv = objectViewsT();
   const view = reviewRowView(row, { showPackage });
   const exit = row.detail?.kind === "open" ? exitOf(row.detail) : null;
   const opensHere = view.action !== null && view.action.kind !== "exit";
   const isAsk = view.action?.kind === "answer";
+  // The main door leads to the object; the decision is a quick look beside it.
+  const objectHref = opensHere ? (row.objectHref ?? null) : null;
+  const stretched =
+    "text-left after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40";
   return (
     <div
       data-row-id={row.key}
@@ -125,6 +125,16 @@ export function ReviewListRow({
           what={view.what}
           holds={view.holds}
           who={view.who}
+          hero={view.hero}
+          detail={view.detail}
+          answerSlot={
+            row.detail?.kind === "ask" && view.answers.length > 0 ? (
+              <RowConfirmAnswers
+                slot={row.detail.slot}
+                answers={view.answers}
+              />
+            ) : undefined
+          }
           lead={
             view.packageLabel ? (
               <span className="font-medium text-foreground/70">
@@ -133,33 +143,81 @@ export function ReviewListRow({
             ) : undefined
           }
           trail={
-            view.repeat ? (
-              <span className="text-[12px] text-foreground/70">
-                {view.repeat}
+            view.repeat || view.hold || view.mark || view.ends ? (
+              <span
+                data-row-notes=""
+                className="text-[length:var(--synap-text-xs)] text-foreground/70"
+              >
+                {[
+                  view.repeat,
+                  // Why Approve all leaves it out: the session page's words.
+                  view.hold ? tv(`sweep.hold.${view.hold}`) : null,
+                  // Taken, marked as the session page marks it.
+                  view.mark ? tv(`sweep.hold.${view.mark}`) : null,
+                  view.ends,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             ) : undefined
           }
           titleSlot={
-            opensHere
+            objectHref
               ? (text) => (
-                  // The ROW is the button (its press area stretched over the
-                  // row); the doors and verbs inside it sit above it.
-                  <button
-                    type="button"
-                    onClick={onOpen}
-                    aria-current={active ? "true" : undefined}
-                    aria-label={t("row.openDecision", { title: text })}
-                    className="text-left after:absolute after:inset-0 after:rounded-[inherit] after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+                  // The ROW is the link to the object (stretched over it).
+                  <Link
+                    href={objectHref}
+                    data-row-object=""
+                    aria-label={t("row.openOnObject", { title: text })}
+                    className={stretched}
                   >
                     {text}
-                  </button>
+                  </Link>
                 )
-              : undefined
+              : opensHere
+                ? (text) => (
+                    // The ROW is the button (its press area stretched over the
+                    // row); the doors and verbs inside it sit above it.
+                    <button
+                      type="button"
+                      onClick={onOpen}
+                      aria-current={active ? "true" : undefined}
+                      aria-label={t("row.openDecision", { title: text })}
+                      className={stretched}
+                    >
+                      {text}
+                    </button>
+                  )
+                : undefined
           }
         />
+        {row.notRunningAgent && (
+          // Why its agent can't start, and the session page's own fix.
+          <div className="relative z-10 mt-1.5">
+            <NotRunningReason agent={row.notRunningAgent} />
+          </div>
+        )}
       </div>
-      {(view.inlineApprove || exit) && (
+      {(view.inlineApprove ||
+        (view.inlineAllow && onAllow) ||
+        exit ||
+        objectHref) && (
         <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+          {/* The same size as the row's other verbs (Approve, Review): a
+              row verb drawn smaller reads as another kind of control. */}
+          {view.inlineAllow && onAllow && (
+            <Button
+              size="sm"
+              variant="flat"
+              color="primary"
+              radius="md"
+              isLoading={allowing}
+              onPress={onAllow}
+              aria-label={ta("access.request.allowOne", { title: row.title })}
+            >
+              {ta("access.request.allow")}
+            </Button>
+          )}
           {view.inlineApprove && (
             <Button
               size="sm"
@@ -170,6 +228,19 @@ export function ReviewListRow({
               aria-label={t("row.approveOne", { title: row.title })}
             >
               {resolveActionLabel("approve", "imperative")}
+            </Button>
+          )}
+          {objectHref && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={onOpen}
+              data-row-quick-look=""
+              aria-current={active ? "true" : undefined}
+              aria-label={t("row.quickLookOne", { title: row.title })}
+            >
+              {t("row.quickLook")}
             </Button>
           )}
           {exit && <DoorButton exit={exit} />}

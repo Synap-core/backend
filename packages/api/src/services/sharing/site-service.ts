@@ -76,7 +76,7 @@ import {
 } from "@synap/database";
 import {
   entities,
-  profileWorkspaceAccess,
+  spaceAccess,
   profiles,
   projects,
   relations,
@@ -105,10 +105,7 @@ import {
   resolvePublicFields,
 } from "./exposure-policy.js";
 import { isPublicationLive, isSiteLive } from "./publication-live.js";
-import {
-  buildPublishedSnapshot,
-  latestCheckpointId,
-} from "./publish-service.js";
+import { buildPublishedSnapshot, publishPinId } from "./publish-service.js";
 import {
   resolveSiteConfig,
   SITE_PUBLISHED_AT_SORT,
@@ -364,14 +361,15 @@ async function validateConfig(
         workspaceId: profiles.workspaceId,
         profileKind: profiles.profileKind,
         entityScope: profiles.entityScope,
-        grantedTo: profileWorkspaceAccess.workspaceId,
+        grantedTo: spaceAccess.workspaceId,
       })
       .from(profiles)
       .leftJoin(
-        profileWorkspaceAccess,
+        spaceAccess,
         and(
-          eq(profileWorkspaceAccess.profileId, profiles.id),
-          eq(profileWorkspaceAccess.workspaceId, source)
+          eq(spaceAccess.objectType, "profile"),
+          eq(spaceAccess.objectId, profiles.id),
+          eq(spaceAccess.workspaceId, source)
         )
       )
       .where(eq(profiles.slug, key));
@@ -1100,7 +1098,8 @@ async function planSiteMember(
   }
   const snapshot = await buildPublishedSnapshot(database, {
     requestedKind: "entity",
-    entityId: record.id,
+    resourceType: "entity",
+    resourceId: record.id,
     workspaceId: record.workspaceId,
     documentId: record.documentId ?? null,
     fields: resolvePublicFields(settings, "entity"),
@@ -1240,7 +1239,7 @@ export async function applySitePublish(
   const skipped: SiteSkip[] = [];
   const ids: string[] = [];
   for (const m of plan.members) {
-    const pin = await latestCheckpointId(database, m.documentId);
+    const pin = await publishPinId(database, m.documentId);
     const now = new Date();
     const [live] = await database
       .select({

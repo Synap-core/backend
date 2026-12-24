@@ -11,7 +11,9 @@
  *      for it are refused — the projection would ignore them anyway, and a row
  *      that can never count is noise that burns an attempt.
  *   2. BOUNDED RETRIES. At most `MAX_NON_HUMAN_ATTEMPTS` non-human rows per
- *      criterion per session; the next is refused (`attempts_exhausted`).
+ *      criterion per session; the next is refused (`attempts_exhausted`). A
+ *      judge `unmeasured` over clipped material does not count there; it has
+ *      its own bound, `MAX_CLIPPED_JUDGE_VERDICTS` ({@link criterionAttempts}).
  *   3. ESCALATION, NOT A NEW STATUS — AND NOT MID-SESSION. When the LAST
  *      allowed non-human attempt on a REQUIRED criterion is not a pass, the
  *      row is `exhausted`: the criterion stays the AGENT's work, and the
@@ -31,9 +33,11 @@
  * cannot both read "1 attempt so far" and write a third.
  */
 
+import { oweSessionNeedsYou } from "../needs-you-raised.js";
 import {
   db,
   focusSessions,
+  getTableColumns,
   sessionEvaluations,
   and,
   asc,
@@ -44,6 +48,7 @@ import type { FocusSession } from "@synap/database";
 import {
   isCriterionRequired,
   readCriteria,
+  type ExpectedOutput,
   type SessionCriterion,
   type SlotAnswerValue,
   type SlotAsk,
@@ -51,20 +56,114 @@ import {
 import {
   CRITERION_SLOT_KIND,
   computeSessionVerdict,
+  isTerminalSessionStatus,
   latestEvaluationPerCriterion,
   resolveSessionTitle,
   type EvaluationVerdict,
   type EvaluatorKind,
   type SessionVerdict,
 } from "@synap-core/types/focus-sessions";
+import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { updateExpectedOutputsLocked } from "../delegate-output.js";
+import { fileAskList } from "../file-ask-list.js";
+import { oweSlotsAsked } from "../slot-asked-event.js";
+import type { OwedEvent } from "@synap/events";
 import { reconcileOwedSince } from "../update-session.js";
 import { normalizeExpectedLabel } from "../expected-label.js";
 import { attestExpectedOutput } from "../satisfy-expected-output.js";
 
 /** Non-human attempts allowed per criterion per session before escalation. */
 export const MAX_NON_HUMAN_ATTEMPTS = 2;
+
+/**
+ * Judge `unmeasured` verdicts given over CLIPPED material allowed per
+ * criterion before it is spent anyway (finding d294ec18). Such a verdict says
+ * the judge could not see enough of the work, not that the work misses the
+ * criterion, so it does not spend one of the {@link MAX_NON_HUMAN_ATTEMPTS}.
+ * It has its own bound so a criterion whose work never fits the material
+ * still reaches the person instead of being re-judged forever.
+ */
+export const MAX_CLIPPED_JUDGE_VERDICTS = 2;
+
+/**
+ * The `evidence` of a judge row whose material had to be cut. Written only by
+ * `evaluate.ts` on a judge verdict; read only by {@link isClippedUnmeasured}.
+ */
+export const CLIPPED_MATERIAL_EVIDENCE = { materialClipped: true } as const;
+
+/**
+ * True for a judge row that answered `unmeasured` over clipped material. Only
+ * a `judge` row counts: an agent's posted evidence lands on `evidence` rows,
+ * so it cannot claim the exemption.
+ */
+export function isClippedUnmeasured(
+  row: Pick<SessionEvaluationRow, "evaluatorKind" | "verdict" | "evidence">
+): boolean {
+  return (
+    row.evaluatorKind === "judge" &&
+    row.verdict === "unmeasured" &&
+    (row.evidence as { materialClipped?: unknown } | null)?.materialClipped ===
+      true
+  );
+}
+
+/** A judge grade given late to an old run (`BACKFILL_GRADE_EVIDENCE`, `@synap/jobs`). */
+function isBackfillGrade(row: {
+  evaluatorKind: string;
+  evidence?: unknown;
+}): boolean {
+  return (
+    row.evaluatorKind === "judge" &&
+    (row.evidence as { backfill?: unknown } | null | undefined)?.backfill ===
+      true
+  );
+}
+
+/**
+ * THE rule for how far a criterion's non-human checks have gone, read by the
+ * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
+ * also for the close door) and the escalation. `attempts` = non-human rows
+ * that count; `clipped` = judge-unmeasured rows over clipped material;
+ * `spentBy` = which bound is reached, `null` while the agent can still check;
+ * `spentAt` = the rows of the bound reached (the counted checks for
+ * `attempts`, the clipped verdicts for `clipped`), never the two added: a
+ * clipped verdict is not a failed check, so "checked N times and still not
+ * passing" counts only the counted ones. A grade given late to an old run
+ * counts for neither: nobody was working on the criterion.
+ */
+export function criterionAttempts(
+  rows: ReadonlyArray<
+    Pick<SessionEvaluationRow, "evaluatorKind" | "verdict" | "evidence">
+  >
+): {
+  attempts: number;
+  clipped: number;
+  spentBy: "attempts" | "clipped" | null;
+  spentAt: number;
+} {
+  let attempts = 0;
+  let clipped = 0;
+  for (const r of rows) {
+    if (r.evaluatorKind === "human" || isBackfillGrade(r)) continue;
+    if (isClippedUnmeasured(r)) clipped++;
+    else attempts++;
+  }
+  const spentBy =
+    attempts >= MAX_NON_HUMAN_ATTEMPTS
+      ? "attempts"
+      : clipped >= MAX_CLIPPED_JUDGE_VERDICTS
+        ? "clipped"
+        : null;
+  return {
+    attempts,
+    clipped,
+    spentBy,
+    spentAt: spentBy === "clipped" ? clipped : attempts,
+  };
+}
+
+const logger = createLogger({ module: "criterion-evaluations" });
 
 /**
  * The registry type this file produces — declared under the lowercase name
@@ -89,7 +188,20 @@ export function criterionEscalationGroupKey(sessionId: string): string {
 /** Longest criterion statement quoted in the escalation `why` (500-char cap). */
 export const CRITERION_WHY_STATEMENT_MAX = 400;
 
-export type SessionEvaluationRow = typeof sessionEvaluations.$inferSelect;
+export type SessionEvaluationRow = Omit<
+  typeof sessionEvaluations.$inferSelect,
+  "criterion"
+>;
+
+/**
+ * An evaluation as every door returns it. What it graded (`criterion`, 0571)
+ * stays out: only the goal's own reads compare it (`goal-content.ts`).
+ */
+function evaluationColumns() {
+  const { criterion: _criterion, ...columns } =
+    getTableColumns(sessionEvaluations);
+  return columns;
+}
 
 export interface RecordSessionEvaluationParams {
   sessionId: string;
@@ -120,6 +232,11 @@ export type RecordSessionEvaluationResult =
        * 3): `evaluate_session` escalates it ({@link escalateFailingCriteria}).
        */
       exhausted: boolean;
+      /**
+       * Which bound this row reached when `exhausted`: the attempts, or the
+       * judge's verdicts over clipped material ({@link criterionAttempts}).
+       */
+      exhaustedBy?: "attempts" | "clipped";
     };
 
 /** The label of the owed slot an escalated criterion files. */
@@ -167,6 +284,23 @@ export async function recordSessionEvaluation(
       )
       .for("update");
     if (!session) return { status: "not_found" as const };
+    // An old run's late grade is read again under the row lock, after the
+    // judge answered. Meanwhile the session may have joined a goal (a pass
+    // there asks the goal's judge) or been continued (a pass could advance its
+    // live step).
+    if (isBackfillGrade(params)) {
+      const moved = session.trackId
+        ? "is in a goal now"
+        : !isTerminalSessionStatus(session.status)
+          ? "was continued"
+          : null;
+      if (moved) {
+        return {
+          status: "refused" as const,
+          reason: `This session ${moved}: an old run is not graded there.`,
+        };
+      }
+    }
 
     const criterion = readCriteria(session.criteria).find(
       (c) => c.key === criterionKey
@@ -174,7 +308,11 @@ export async function recordSessionEvaluation(
     if (!criterion) return { status: "unknown_criterion" as const };
 
     const prior = await tx
-      .select({ evaluatorKind: sessionEvaluations.evaluatorKind })
+      .select({
+        evaluatorKind: sessionEvaluations.evaluatorKind,
+        verdict: sessionEvaluations.verdict,
+        evidence: sessionEvaluations.evidence,
+      })
       .from(sessionEvaluations)
       .where(
         and(
@@ -182,7 +320,7 @@ export async function recordSessionEvaluation(
           eq(sessionEvaluations.criterionKey, criterionKey)
         )
       );
-    const nonHuman = prior.filter((r) => r.evaluatorKind !== "human").length;
+    const spent = criterionAttempts(prior);
 
     let evaluatorId = params.evaluatorId ?? null;
     if (evaluatorKind === "human") {
@@ -194,8 +332,11 @@ export async function recordSessionEvaluation(
           reason: `"${criterionKey}" was already graded by a person — that verdict is final.`,
         };
       }
-      if (nonHuman >= MAX_NON_HUMAN_ATTEMPTS) {
-        return { status: "attempts_exhausted" as const, attempts: nonHuman };
+      if (spent.spentBy) {
+        return {
+          status: "attempts_exhausted" as const,
+          attempts: spent.spentAt,
+        };
       }
       if (evaluatorKind === "judge") {
         if (!evaluatorId) {
@@ -221,6 +362,8 @@ export async function recordSessionEvaluation(
         userId: session.userId,
         workspaceId: session.workspaceId,
         criterionKey,
+        // What this grade is about, as the session carries it now.
+        criterion: { statement: criterion.statement, check: criterion.check },
         attempt: prior.length + 1,
         verdict: params.verdict,
         evaluatorKind,
@@ -228,19 +371,20 @@ export async function recordSessionEvaluation(
         evidence: params.evidence ?? {},
         rationale: params.rationale ?? null,
       })
-      .returning();
+      .returning(evaluationColumns());
 
-    const exhausted =
+    const spentBy =
       evaluatorKind !== "human" &&
       params.verdict !== "pass" &&
-      nonHuman + 1 >= MAX_NON_HUMAN_ATTEMPTS &&
-      isCriterionRequired(criterion);
+      isCriterionRequired(criterion)
+        ? criterionAttempts([...prior, evaluation!]).spentBy
+        : null;
 
     return {
       status: "recorded" as const,
       evaluation: evaluation!,
       criterion,
-      exhausted,
+      spentBy,
       trackId: session.trackId ?? null,
     };
   });
@@ -274,7 +418,8 @@ export async function recordSessionEvaluation(
   return {
     status: "recorded",
     evaluation: outcome.evaluation,
-    exhausted: outcome.exhausted,
+    exhausted: outcome.spentBy !== null,
+    ...(outcome.spentBy ? { exhaustedBy: outcome.spentBy } : {}),
   };
 }
 
@@ -314,17 +459,26 @@ export async function escalateFailingCriteria(params: {
   const latest = new Map(
     latestEvaluationPerCriterion(rows).map((r) => [r.criterionKey, r.verdict])
   );
-  const escalated: Array<{ criterion: SessionCriterion; attempts: number }> =
-    [];
+  const escalated: Array<{
+    criterion: SessionCriterion;
+    attempts: number;
+    spentBy: "attempts" | "clipped";
+  }> = [];
   for (const criterion of criteria) {
     const mine = rows.filter((r) => r.criterionKey === criterion.key);
     if (mine.some((r) => r.evaluatorKind === "human")) continue;
-    const attempts = mine.filter((r) => r.evaluatorKind !== "human").length;
-    if (attempts < MAX_NON_HUMAN_ATTEMPTS) continue;
+    const { spentBy, spentAt } = criterionAttempts(mine);
+    if (!spentBy) continue;
     if (latest.get(criterion.key) === "pass") continue;
     // After any commit: the owed-slot door takes its own row lock.
-    if (await fileCriterionSlot(session.id, criterion)) {
-      escalated.push({ criterion, attempts });
+    if (
+      await fileCriterionSlot(
+        session.id,
+        criterion,
+        criterionSlotWhy(criterion, spentBy)
+      )
+    ) {
+      escalated.push({ criterion, attempts: spentAt, spentBy });
     }
   }
   const [first] = escalated;
@@ -345,6 +499,10 @@ export async function escalateFailingCriteria(params: {
         criterionStatement: first.criterion.statement,
         // What the founder is told they were checked.
         attempts: first.attempts,
+        // Which bound was reached: the registry's body says "still not
+        // passing" only for `attempts`; `clipped` means the judge saw only
+        // part of the work, not that it failed.
+        spentBy: first.spentBy,
       },
     });
   }
@@ -355,8 +513,13 @@ export async function escalateFailingCriteria(params: {
  * The news a spent criterion is in the session room while the agent still
  * works (rule 3): what failed, and that the person is not asked yet.
  */
-export function criterionExhaustedNews(criterion: SessionCriterion): string {
-  return `"${criterion.statement}" is still not passing after ${MAX_NON_HUMAN_ATTEMPTS} checks. It stays with the agent; you are asked only if it still fails when the session is evaluated.`;
+export function criterionExhaustedNews(
+  criterion: SessionCriterion,
+  spentBy: "attempts" | "clipped" = "attempts"
+): string {
+  return spentBy === "clipped"
+    ? `"${criterion.statement}" could not be measured: the AI judge saw only part of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times (it had to be cut to fit). It stays with the agent; you are asked only if it is still not passing when the session is evaluated.`
+    : `"${criterion.statement}" is still not passing after ${MAX_NON_HUMAN_ATTEMPTS} checks. It stays with the agent; you are asked only if it still fails when the session is evaluated.`;
 }
 
 /**
@@ -365,12 +528,19 @@ export function criterionExhaustedNews(criterion: SessionCriterion): string {
  * the needs-you tray. The statement is clipped so the whole sentence fits the
  * 500-char `why` ceiling the slot doors enforce.
  */
-export function criterionSlotWhy(criterion: SessionCriterion): string {
+export function criterionSlotWhy(
+  criterion: SessionCriterion,
+  spentBy: "attempts" | "clipped" = "attempts"
+): string {
   const statement =
     criterion.statement.length > CRITERION_WHY_STATEMENT_MAX
       ? `${criterion.statement.slice(0, CRITERION_WHY_STATEMENT_MAX - 1)}…`
       : criterion.statement;
-  return `Checked ${MAX_NON_HUMAN_ATTEMPTS} times and still not passing — mark "${statement}" pass or fail.`;
+  // Clipped: the judge could not see enough of the work to decide, which is
+  // not a failed check, and the person is told so.
+  return spentBy === "clipped"
+    ? `The AI judge saw only part of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times — mark "${statement}" pass or fail.`
+    : `Checked ${MAX_NON_HUMAN_ATTEMPTS} times and still not passing — mark "${statement}" pass or fail.`;
 }
 
 /**
@@ -398,38 +568,305 @@ export function criterionVerdictOf(
   return v === "pass" || v === "fail" ? v : null;
 }
 
-/** File the human-owned slot for an escalated criterion; idempotent by label. */
+/**
+ * THE GRADES DECLARED UP FRONT (work-model W5), kept in step with the
+ * session's criteria — one locked write, after every criteria write (the
+ * create, update and follow doors, and their approved proposals). The rule is
+ * {@link reconcileGradeSlots}. NEVER THROWS: it runs after the session's own
+ * write has committed, so a failure is logged and reported as `error`, never
+ * thrown over a session that exists. `outputs` is the list as written, `null`
+ * when nothing changed.
+ */
+export async function fileDeclaredGradeSlots(
+  sessionId: string,
+  opts: {
+    /**
+     * Owe the grade asks this write POSES (`focus_session.slot_asked`) in
+     * its own transaction, as this caller's: the caller delivers
+     * `askedOwed` (`dispatchOwed`). Absent: none owed.
+     */
+    asked?: { userId: string; agentUserId: string | null };
+    /**
+     * Who hands the grade cards to the person: the needs-you fact is owed in
+     * this write's transaction, and the caller delivers `needsYou`
+     * (`dispatchNeedsYou`). Absent: the person is not told.
+     */
+    handOff?: { byAgent: boolean; agentUserId?: string | null };
+  } = {}
+): Promise<{
+  filed: string[];
+  outputs: ExpectedOutput[] | null;
+  askedOwed: OwedEvent[];
+  needsYou?: OwedEvent | null;
+  error?: string;
+}> {
+  let askedOwed: OwedEvent[] = [];
+  try {
+    const session = await db.query.focusSessions.findFirst({
+      where: eq(focusSessions.id, sessionId),
+      columns: { criteria: true, userId: true, expectedOutputs: true },
+    });
+    if (!session) return { filed: [], outputs: null, askedOwed };
+    const criteria = readCriteria(session.criteria);
+    // Nothing declares a grade and no declared grade slot is left to withdraw:
+    // no evaluation read, no lock (most writes to most sessions).
+    const stored = Array.isArray(session.expectedOutputs)
+      ? (session.expectedOutputs as ExpectedOutput[])
+      : [];
+    if (!criteria.some(declaresGrade) && !stored.some(isDeclaredGradeSlot)) {
+      return { filed: [], outputs: null, askedOwed };
+    }
+    const graded = new Set(
+      (await listSessionEvaluations({ sessionId, userId: session.userId }))
+        .filter((r) => r.evaluatorKind === "human")
+        .map((r) => r.criterionKey)
+    );
+    let result: ReturnType<typeof reconcileGradeSlots> = null;
+    const { asked, handOff } = opts;
+    let needsYou: OwedEvent | null = null;
+    await updateExpectedOutputsLocked(
+      sessionId,
+      (current) => {
+        const reconciled = reconcileGradeSlots(current, criteria, graded);
+        result = reconciled;
+        return reconciled
+          ? fileAskList(current, reconciled.outputs, {
+              door: "criterion_grade",
+            })
+          : null;
+      },
+      asked || handOff
+        ? {
+            owe: async (tx, slots) => {
+              if (asked) {
+                askedOwed = await oweSlotsAsked(tx, {
+                  userId: asked.userId,
+                  sessionId,
+                  before: slots.before,
+                  after: slots.after,
+                  agentUserId: asked.agentUserId,
+                });
+              }
+              if (handOff) {
+                needsYou = await oweSessionNeedsYou(tx, {
+                  sessionId,
+                  ...handOff,
+                  reason: { kind: "slots", ...slots },
+                });
+              }
+            },
+          }
+        : {}
+    );
+    const written = result as ReturnType<typeof reconcileGradeSlots>;
+    if (!written) return { filed: [], outputs: null, askedOwed };
+    // The list as stored (the lock stamps the new slot's key).
+    const row = await db.query.focusSessions.findFirst({
+      where: eq(focusSessions.id, sessionId),
+      columns: { expectedOutputs: true },
+    });
+    return {
+      filed: written.filed,
+      needsYou,
+      outputs: Array.isArray(row?.expectedOutputs)
+        ? (row.expectedOutputs as ExpectedOutput[])
+        : written.outputs,
+      askedOwed,
+    };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    logger.warn({ err, sessionId }, "declared grade slots not reconciled");
+    return { filed: [], outputs: null, askedOwed: [], error };
+  }
+}
+
+/**
+ * A grade slot filed for a criterion declared up front: a criterion slot
+ * naming the output it checks. The escalation never stamps `outputKey`, so its
+ * slots are never this, and this rule never touches them.
+ */
+function isDeclaredGradeSlot(o: ExpectedOutput | null | undefined): boolean {
+  return (
+    o?.kind === CRITERION_SLOT_KIND &&
+    typeof o.outputKey === "string" &&
+    o.outputKey !== ""
+  );
+}
+
+/** A criterion the person grades on an output it names: one that gets a slot. */
+function declaresGrade(c: SessionCriterion): boolean {
+  return isCriterionRequired(c) && c.check.kind === "human" && !!c.outputKey;
+}
+
+/**
+ * The pure half of {@link fileDeclaredGradeSlots}: the session's slots with
+ * its declared grade slots in step with `criteria`, or `null` when nothing
+ * changes (a second run over the same criteria writes nothing). A slot is
+ * matched to its criterion by `criterionKey` (by label only for a legacy
+ * criterion slot that carries none). For a declared grade slot not yet done:
+ *   - its criterion still declares a grade (required, `human`, an output
+ *     named): the slot follows it — label, why, and the output it waits on;
+ *   - its criterion was removed, made optional, moved to a machine check, or
+ *     no longer names an output: the slot is withdrawn
+ *     (`retiredReason: "withdrawn"`), never left owed;
+ * and for every criterion that declares a grade the person has not given yet
+ * (`graded`: criterion keys with a human verdict) and that holds no live slot,
+ * a withdrawn slot of its own comes back, else a new one is filed. Done slots
+ * and the escalation's slots are left as they are.
+ */
+export function reconcileGradeSlots(
+  outputs: readonly ExpectedOutput[],
+  criteria: readonly SessionCriterion[],
+  graded: ReadonlySet<string> = new Set(),
+  now: Date = new Date()
+): { outputs: ExpectedOutput[]; filed: string[] } | null {
+  const byKey = new Map(criteria.map((c) => [c.key, c]));
+  const at = now.toISOString();
+  let changed = false;
+  const next: ExpectedOutput[] = outputs.map((o) => {
+    if (!isDeclaredGradeSlot(o) || o.status === "done") return o;
+    if (o.retiredAt != null) return o;
+    const c = o.criterionKey ? byKey.get(o.criterionKey) : undefined;
+    if (!c || !declaresGrade(c)) {
+      changed = true;
+      return { ...o, retiredAt: at, retiredReason: "withdrawn" as const };
+    }
+    const synced = syncGradeSlot(o, c);
+    if (synced !== o) changed = true;
+    return synced;
+  });
+  const filed: string[] = [];
+  for (const c of criteria) {
+    if (!declaresGrade(c) || graded.has(c.key)) continue;
+    const label = normalizeExpectedLabel(criterionSlotLabel(c));
+    const mine = (o: ExpectedOutput | null | undefined) =>
+      o?.kind === CRITERION_SLOT_KIND &&
+      (o.criterionKey
+        ? o.criterionKey === c.key
+        : normalizeExpectedLabel(o.label) === label);
+    if (next.some((o) => mine(o) && o.retiredAt == null)) continue;
+    const withdrawn = next.findIndex(
+      (o) => mine(o) && isDeclaredGradeSlot(o) && o.status !== "done"
+    );
+    if (withdrawn !== -1) {
+      const { retiredAt: _at, retiredReason: _why, ...rest } = next[withdrawn]!;
+      next[withdrawn] = syncGradeSlot({ ...rest, owedSince: at }, c);
+      filed.push(c.key);
+      continue;
+    }
+    // Never a second slot under a label another slot already holds.
+    if (next.some((o) => normalizeExpectedLabel(o?.label) === label)) continue;
+    next.push(criterionSlot(c, declaredGradeWhy(c), now));
+    filed.push(c.key);
+  }
+  return changed || filed.length > 0 ? { outputs: next, filed } : null;
+}
+
+/** A declared grade slot following its criterion; the same object when equal. */
+function syncGradeSlot(o: ExpectedOutput, c: SessionCriterion): ExpectedOutput {
+  const label = criterionSlotLabel(c);
+  const why = declaredGradeWhy(c);
+  if (
+    o.label === label &&
+    o.why === why &&
+    o.outputKey === c.outputKey &&
+    o.criterionKey === c.key
+  ) {
+    return o;
+  }
+  return { ...o, label, why, outputKey: c.outputKey, criterionKey: c.key };
+}
+
+/** WHY the person grades a criterion declared up front (statement clipped). */
+export function declaredGradeWhy(criterion: SessionCriterion): string {
+  const statement =
+    criterion.statement.length > CRITERION_WHY_STATEMENT_MAX
+      ? `${criterion.statement.slice(0, CRITERION_WHY_STATEMENT_MAX - 1)}…`
+      : criterion.statement;
+  return `You grade this one: mark "${statement}" pass or fail.`;
+}
+
+/**
+ * A criterion's human-owned grade slot. `outputKey` is stamped ONLY for a
+ * grade declared up front: an escalated criterion failed its own checks and
+ * the person is asked now, whatever its output is doing.
+ */
+function criterionSlot(
+  criterion: SessionCriterion,
+  why: string,
+  now: Date = new Date(),
+  declared = true
+): ExpectedOutput {
+  return reconcileOwedSince(
+    {
+      kind: CRITERION_SLOT_KIND,
+      label: criterionSlotLabel(criterion),
+      // WHICH criterion this slot stands for, as a machine key. The label is
+      // prose and is clipped, so a surface must never match it back to find
+      // the criterion — that would fork this file's label format into every
+      // UI. Slots filed before this field existed carry none.
+      criterionKey: criterion.key,
+      // The output a declared grade waits on (`isGradeAwaitingOutput`).
+      ...(declared && criterion.outputKey
+        ? { outputKey: criterion.outputKey }
+        : {}),
+      status: "pending",
+      owner: "human",
+      blockedReason: "decision",
+      why,
+      // HOW the person answers it — pass or fail, rendered by every surface
+      // from the generic ask. Answering it reaches THIS module's grade door
+      // (`answerSessionSlot` → `gradeCriterionAsOwner`), never a second one.
+      ask: CRITERION_SLOT_ASK,
+    },
+    now
+  );
+}
+
+/** File the human-owned slot for a criterion's grade; idempotent by label. */
 async function fileCriterionSlot(
   sessionId: string,
-  criterion: SessionCriterion
+  criterion: SessionCriterion,
+  why: string
 ): Promise<boolean> {
-  const label = criterionSlotLabel(criterion);
-  const wanted = normalizeExpectedLabel(label);
+  const wanted = normalizeExpectedLabel(criterionSlotLabel(criterion));
   return updateExpectedOutputsLocked(sessionId, (current) => {
-    if (current.some((o) => normalizeExpectedLabel(o?.label) === wanted)) {
-      return null;
-    }
-    return [
-      ...current,
-      reconcileOwedSince({
-        kind: CRITERION_SLOT_KIND,
-        label,
-        // WHICH criterion this slot stands for, as a machine key. The label is
-        // prose and is clipped, so a surface must never match it back to find
-        // the criterion — that would fork this file's label format into every
-        // UI. Slots filed before this field existed carry none.
-        criterionKey: criterion.key,
-        status: "pending",
-        owner: "human",
-        blockedReason: "decision",
-        why: criterionSlotWhy(criterion),
-        // HOW the person answers it — pass or fail, rendered by every surface
-        // from the generic ask. Answering it reaches THIS module's grade door
-        // (`answerSessionSlot` → `gradeCriterionAsOwner`), never a second one.
-        ask: CRITERION_SLOT_ASK,
-      }),
-    ];
+    const next = withEscalationSlot(current, criterion, why, wanted);
+    return next === current
+      ? null
+      : fileAskList(current, next, { door: "criterion_escalation" });
   });
+}
+
+/**
+ * The slots with the escalation's slot for `criterion` filed, or `outputs`
+ * itself when it is already there. Pure. A LIVE slot of the criterion (by
+ * `criterionKey`, else by label) means it is filed; a WITHDRAWN one comes back
+ * as itself, now the escalation's (no `outputKey`: owed at once), never
+ * leaving the required criterion with no way to be graded.
+ */
+export function withEscalationSlot(
+  outputs: readonly ExpectedOutput[],
+  criterion: SessionCriterion,
+  why: string,
+  wanted: string | undefined = normalizeExpectedLabel(
+    criterionSlotLabel(criterion)
+  ),
+  now: Date = new Date()
+): readonly ExpectedOutput[] {
+  const mine = (o: ExpectedOutput | null | undefined) =>
+    !!o &&
+    (o.kind === CRITERION_SLOT_KIND && o.criterionKey
+      ? o.criterionKey === criterion.key
+      : normalizeExpectedLabel(o.label) === wanted);
+  if (outputs.some((o) => mine(o) && o.retiredAt == null)) return outputs;
+  const withdrawn = outputs.findIndex((o) => mine(o) && o.status !== "done");
+  const slot = criterionSlot(criterion, why, now, false);
+  if (withdrawn === -1) return [...outputs, slot];
+  const was = outputs[withdrawn]!;
+  return outputs.map((o, i) =>
+    i === withdrawn ? { ...slot, ...(was.key ? { key: was.key } : {}) } : o
+  );
 }
 
 /** Every evaluation row of a session, oldest first (owner-floored). */
@@ -438,7 +875,7 @@ export async function listSessionEvaluations(params: {
   userId: string;
 }): Promise<SessionEvaluationRow[]> {
   return db
-    .select()
+    .select(evaluationColumns())
     .from(sessionEvaluations)
     .where(
       and(
@@ -507,7 +944,7 @@ export async function attachSessionVerdicts<
   const graded = rows.filter((r) => readCriteria(r.criteria).length > 0);
   if (graded.length === 0) return rows;
   const evals = await database
-    .select()
+    .select(evaluationColumns())
     .from(sessionEvaluations)
     .where(
       inArray(

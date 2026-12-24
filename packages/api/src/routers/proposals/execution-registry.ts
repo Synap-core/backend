@@ -19,6 +19,11 @@
  * behaviour — returns, events, ordering, idempotency — is identical.
  */
 
+import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
+import type {
+  ProposalLandedKind,
+  ProposalLandedRole,
+} from "@synap-core/types/proposals/landed";
 import type { ApprovalRunView } from "../../services/proposals/approval-runs.js";
 import { TRPCError } from "@trpc/server";
 import type { ProposalExecutorKey } from "@synap/governance-policy";
@@ -154,6 +159,12 @@ export interface ProposalExecutorArgs {
      * (CONFLICT / ENTITY_WEAK_DEDUP when a same-kind same-name row exists).
      */
     identityResolution?: IdentityResolutionInput;
+    /**
+     * A PATH status move only (`entity/transition` with a `path`, two moves of
+     * one AI merged at filing): approve up to this step ("Stop at Fixed").
+     * Absent ⇒ every step. Other executors ignore it.
+     */
+    stopAt?: string;
   };
   ctx: Context;
   deps: ProposalExecutorDeps;
@@ -220,6 +231,14 @@ export interface ProposalExecutorResult {
   success: boolean;
   alreadyApproved?: boolean;
   primaryId?: string;
+  /**
+   * The object kind `primaryId` names when it is not the proposal's target
+   * kind (a run's session); null when it names no object a person opens (a
+   * key, a run). Absent: the target's kind. Read by the landed stamp.
+   */
+  primaryKind?: ProposalLandedKind | null;
+  /** What approving did to `primaryId` when the verb cannot say (a define upserts). */
+  primaryRole?: ProposalLandedRole;
   created?: number;
   linked?: number;
   /**
@@ -240,6 +259,14 @@ export interface ProposalExecutorResult {
    * field exists to stop, so an entry without a reason is worse than none.
    */
   refusals?: string[];
+  /**
+   * A capture that applied PART of itself (`success: false`): how much
+   * landed, each member that could not be filed with the fix to offer first,
+   * and how many links wait on them. The request stays undecided
+   * (`approval_failed`) with the same on its record, so approving it again
+   * after a fix files the rest (`member-fixes.ts`).
+   */
+  partial?: ProposalPartialApply;
   /**
    * Relation ops of an approved composite graph that did NOT land, each with
    * the reason the create door gave. Entities are created before edges and each
@@ -296,6 +323,17 @@ export interface ProposalExecutor {
    * and enforced by tripwire `credential-doors-refuse-device-session`.
    */
   widensCredential?: true;
+  /**
+   * An ITEM PACK approval (`entity/update_pack`, `pod_hygiene/cleanup_pack`,
+   * `agent/held_writes`): it reads the reviewer's per-item dispositions and
+   * then applies the kept items. `dispatchProposalApproval` runs it under the
+   * proposal's apply lock (`withProposalApplyLock`), the one a per-item door
+   * (`rejectItem` / `restoreItem`) takes too, and hands it the dispositions of
+   * the row as they are THEN: an item left out meanwhile is not applied, and
+   * a door that comes while the approval runs waits, then finds the proposal
+   * decided. Board changes hold the same lock in `approveBoardChange`.
+   */
+  holdsItemDecisions?: true;
   execute(args: ProposalExecutorArgs): Promise<ProposalExecutorResult>;
 }
 
@@ -382,6 +420,34 @@ export function registerProposalExecutor(ref: ProposalExecutor): void {
 }
 
 /**
+ * Run an item-pack executor under the proposal's apply lock, on the
+ * dispositions the row holds once the lock is ours (the proposal the caller
+ * loaded may predate a `rejectItem`). `item-pack.js` is imported here, not at
+ * the top: this module stays free of the database for every other executor.
+ */
+async function executeUnderApplyLock(
+  executor: ProposalExecutor,
+  args: ProposalExecutorArgs
+): Promise<ProposalExecutorResult> {
+  const { withProposalApplyLock, readCurrentDispositions } =
+    await import("../../services/proposals/item-pack.js");
+  return withProposalApplyLock(args.input.proposalId, async (tx) => {
+    const dispositions = await readCurrentDispositions(
+      args.input.proposalId,
+      tx
+    );
+    const data = args.proposal.data;
+    const isObject =
+      data !== null && typeof data === "object" && !Array.isArray(data);
+    const proposal =
+      isObject && dispositions !== undefined
+        ? { ...args.proposal, data: { ...data, dispositions } }
+        : args.proposal;
+    return executor.execute({ ...args, proposal });
+  });
+}
+
+/**
  * Resolve + run the executor for ONE proposal — the shared dispatch tail that
  * BOTH approve doors (`proposals.approve` and `proposals.batchApprove`) go
  * through. It lives here rather than in proposals.ts because it is pure
@@ -431,7 +497,9 @@ export async function dispatchProposalApproval(
   if (executor.widensCredential) assertFreshAuthentication(args.ctx);
 
   try {
-    return await executor.execute(args);
+    return executor.holdsItemDecisions
+      ? await executeUnderApplyLock(executor, args)
+      : await executor.execute(args);
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     // CLASSIFY AT THROW-TIME. Every non-TRPCError used to collapse into one

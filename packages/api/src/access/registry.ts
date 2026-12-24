@@ -46,11 +46,14 @@ import {
   installations,
   installationBindings,
   hostJobs,
+  devices,
   inboundDeliveries,
   userPreferences,
   userResourceState,
   libraryGroups,
+  codeHostLandings,
   agentConfigs,
+  personalities,
   focusSessions,
   sessionEvaluations,
   sessionRunners,
@@ -61,6 +64,8 @@ import {
   views,
   resourceShares,
   events,
+  waits,
+  eventOutbox,
 } from "@synap/database/schema";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { registerVisibility } from "./visibility.js";
@@ -72,9 +77,13 @@ import {
   sessionRunnerReadableWhere,
 } from "./session-visibility.js";
 import { eventVisibleWhere } from "./event-visibility.js";
+import { personalityVisibleWhere } from "./personality-visibility.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
-import { workspaceLensWhere } from "../utils/user-visible-where.js";
+import {
+  ownerPrivateVisibleWhere,
+  workspaceLensWhere,
+} from "../utils/user-visible-where.js";
 
 // ── Workspace-scoped: visible = pod-wide (NULL) OR a workspace the user is in ──
 registerVisibility({
@@ -152,16 +161,11 @@ registerVisibility({
   rule: {
     kind: "custom",
     predicate: (access) =>
-      or(
-        and(
-          isNotNull(artifacts.workspaceId),
-          workspaceLensWhere(
-            artifacts.workspaceId,
-            access.userId,
-            access.workspaceLens
-          )
-        ),
-        and(isNull(artifacts.workspaceId), eq(artifacts.userId, access.userId))
+      ownerPrivateVisibleWhere(
+        artifacts.workspaceId,
+        artifacts.userId,
+        access.userId,
+        { lens: access.workspaceLens }
       ),
     nullWorkspaceMeans: "ownerPrivate",
   },
@@ -185,6 +189,7 @@ registerVisibility({
     kind: "workspace",
     workspaceColumn: playbooks.workspaceId,
     nullWorkspaceMeans: "podGlobalConfig",
+    sharedAs: { type: "playbook", id: playbooks.id },
   },
 });
 registerVisibility({
@@ -274,7 +279,8 @@ registerVisibility({
 //   - `workspaceOwned` floors EVERY row on `user_id`, which would hide the
 //     pod-wide and workspace bindings from everyone but whoever created them —
 //     the exact opposite failure.
-// So the scopes are ORed explicitly, one branch each, mirroring
+// So the scopes are ORed explicitly, one branch each (four since 0487 added
+// `project`), mirroring
 // `intelligenceCommands` (a discriminant column selecting between an owner
 // floor and a workspace lens). This is `custom`'s documented purpose — a NEW
 // rule kind with exactly one consumer would be the dead abstraction
@@ -316,11 +322,23 @@ registerVisibility({
               access.userId,
               access.workspaceLens
             )
+          ),
+          // A project's look (0487) is exactly as visible as its project:
+          // the `projects` rule through the FK, as `project_tracks` does.
+          and(
+            eq(rendererBindings.scopeKind, "project"),
+            inArray(
+              rendererBindings.projectId,
+              db
+                .select({ id: projects.id })
+                .from(projects)
+                .where(projectVisibleWhere(access))
+            )
           )
         )
       ),
     // A NULL workspace_id here is NEVER "unfiled personal data": it means the
-    // row is a pod or user binding, and `scope_kind` says which. The pod branch
+    // row is a pod, user or project binding, and `scope_kind` says which. The pod branch
     // is shared config; the user branch is owner-floored above.
     nullWorkspaceMeans: "podGlobalConfig",
   },
@@ -369,25 +387,32 @@ registerVisibility({
   query: () => db.query.documents,
   rule: {
     kind: "custom",
+    // A DELETED document (`deleted_at`, the governed `document/delete` and the
+    // Library's trash) is on no scoped read: the ONE floor every `scopedDb`
+    // documents read, `loadReadableDocument` first, inherits. A restore reads
+    // it straight from the database, not through this floor.
     predicate: (access) =>
-      accessScopeWhere({
-        workspaceIdColumn: documents.workspaceId,
-        entityIdColumn: documents.id,
-        ownerColumn: documents.userId,
-        userId: access.userId,
-        workspaceLens: access.workspaceLens,
-        projectLens: access.projectLens,
-        exposureRelationTypes: access.exposureRelationTypes,
-        // A document follows its entity: the body of a pod-shared entity is
-        // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
-        // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
-        // exposure branch used to test `documents.id` against exposure edges,
-        // which only ever carry ENTITY ids — it matched nothing.
-        documentFollowsEntity: true,
-        // A session's document follows its session (decision D1) — the same
-        // door rule as the `focusSessions` rule below.
-        sessionRoster: access.actor === "operator",
-      }),
+      and(
+        isNull(documents.deletedAt),
+        accessScopeWhere({
+          workspaceIdColumn: documents.workspaceId,
+          entityIdColumn: documents.id,
+          ownerColumn: documents.userId,
+          userId: access.userId,
+          workspaceLens: access.workspaceLens,
+          projectLens: access.projectLens,
+          exposureRelationTypes: access.exposureRelationTypes,
+          // A document follows its entity: the body of a pod-shared entity is
+          // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
+          // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
+          // exposure branch used to test `documents.id` against exposure edges,
+          // which only ever carry ENTITY ids — it matched nothing.
+          documentFollowsEntity: true,
+          // A session's document follows its session (decision D1) — the same
+          // door rule as the `focusSessions` rule below.
+          sessionRoster: access.actor === "operator",
+        })
+      ),
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
@@ -401,16 +426,11 @@ registerVisibility({
   rule: {
     kind: "custom",
     predicate: (access) =>
-      or(
-        and(
-          isNotNull(relations.workspaceId),
-          workspaceLensWhere(
-            relations.workspaceId,
-            access.userId,
-            access.workspaceLens
-          )
-        ),
-        and(isNull(relations.workspaceId), eq(relations.userId, access.userId))
+      ownerPrivateVisibleWhere(
+        relations.workspaceId,
+        relations.userId,
+        access.userId,
+        { lens: access.workspaceLens }
       ),
     nullWorkspaceMeans: "ownerPrivate",
   },
@@ -445,23 +465,14 @@ registerVisibility({
   rule: {
     kind: "custom",
     predicate: (access) =>
-      or(
-        and(
-          isNotNull(entityFacets.workspaceId),
-          workspaceLensWhere(
-            entityFacets.workspaceId,
-            access.userId,
-            access.workspaceLens,
-            { includeGlobals: false }
-          )
-        ),
-        and(
-          isNull(entityFacets.workspaceId),
-          or(
-            eq(entityFacets.userId, access.userId),
-            podSharedFacetGrantWhere(access.userId)
-          )
-        )
+      ownerPrivateVisibleWhere(
+        entityFacets.workspaceId,
+        entityFacets.userId,
+        access.userId,
+        {
+          lens: access.workspaceLens,
+          sharedPodWide: podSharedFacetGrantWhere(access.userId),
+        }
       ),
     nullWorkspaceMeans: "ownerPrivate",
   },
@@ -580,6 +591,32 @@ registerVisibility({
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
+// A Wait (0499, Waits plan W1) is its OWNER's: what it waits on is read under
+// that person's facts, and its effect acts for them. A NULL workspace stays
+// owner-private. Every write goes through `waits-service` (@synap/database).
+registerVisibility({
+  table: waits,
+  query: () => db.query.waits,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: waits.workspaceId,
+    userColumn: waits.userId,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// An owed event (0502, durable-events plan E2) is its PERSON's: the fact's
+// events row has the same owner. A NULL workspace stays owner-private. Every
+// write goes through `oweEvent` (@synap/events) and the outbox engine.
+registerVisibility({
+  table: eventOutbox,
+  query: () => db.query.eventOutbox,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: eventOutbox.workspaceId,
+    userColumn: eventOutbox.userId,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
 // An inbound webhook delivery (0372) is the subscription OWNER's: its body is
 // what an outside service sent to that person's source, so the floor is the
 // owner alone, whatever space the source fires into (the same floor as the
@@ -660,6 +697,40 @@ registerVisibility({
     kind: "workspaceOwned",
     workspaceColumn: hostJobs.workspaceId,
     userColumn: hostJobs.userId,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// A device (0461) is its OWNER's, within the
+// workspace lens (as an installation), AND a device marked `shared` that is
+// filed in a space is read by that space's members too ("a person sees their
+// own and the shared devices"). A NULL workspace stays owner-private: a
+// shared device that is in no space is still only its owner's. The computer
+// itself never reads through here: its report door floors on its own key.
+registerVisibility({
+  table: devices,
+  query: () => db.query.devices,
+  rule: {
+    kind: "custom",
+    predicate: (access) =>
+      or(
+        and(
+          eq(devices.ownerUserId, access.userId),
+          workspaceLensWhere(
+            devices.workspaceId,
+            access.userId,
+            access.workspaceLens
+          )
+        ),
+        and(
+          eq(devices.belongsTo, "shared"),
+          isNotNull(devices.workspaceId),
+          workspaceLensWhere(
+            devices.workspaceId,
+            access.userId,
+            access.workspaceLens
+          )
+        )
+      ),
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
@@ -863,6 +934,20 @@ registerVisibility({
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
+// Code-host landings (0574): where one person's GitHub installation brings
+// its facts. The person's own (`userId`), and only while they can still see
+// the space: a landing in a space they left reads as none, so the GitHub
+// account page asks again. Written only by `setCodeHostLanding`.
+registerVisibility({
+  table: codeHostLandings,
+  query: () => db.query.codeHostLandings,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: codeHostLandings.workspaceId,
+    userColumn: codeHostLandings.userId,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
 registerVisibility({
   table: agentConfigs,
   query: () => db.query.agentConfigs,
@@ -874,6 +959,19 @@ registerVisibility({
     workspaceColumn: agentConfigs.workspaceId,
     userColumn: agentConfigs.userId,
     nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+
+// A personality (0471, design 880e6ec7) is a pod-wide row every person may
+// wear, or a person's own. No workspace column: a personality is not filed in
+// a space. ONE predicate, `personalityVisibleWhere`, shared with the chat-turn
+// resolver (access/personality-visibility.ts).
+registerVisibility({
+  table: personalities,
+  query: () => db.query.personalities,
+  rule: {
+    kind: "custom",
+    predicate: (access) => personalityVisibleWhere(access.userId),
   },
 });
 

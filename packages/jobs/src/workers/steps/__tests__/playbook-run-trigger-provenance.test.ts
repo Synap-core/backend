@@ -37,6 +37,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 
@@ -86,7 +87,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -95,55 +97,62 @@ vi.mock("@synap-core/core", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  // The pod-wide branch answers to the event's PERSON (decision 782c862e):
-  // the event actor alone here, no person lookup consuming select results.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [id],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: () => ({}),
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(null) },
-      links: { findMany: () => Promise.resolve([]) },
-      // No subject binding — keeps the step's IDOR guard inert, which is the
-      // ordinary shape for a rule that names no entity.
-      entities: { findFirst: () => Promise.resolve(undefined) },
-    },
-    select: () => makeThenable(activeAutomationsResult),
-    // The run insert returns the run id; the claim insert returns a claim row
-    // (a non-empty array = claim won, so the matcher proceeds to enqueue).
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: (table: unknown) =>
-      makeThenable(undefined, (set) =>
-        updateCalls.push({ table, set: set as Record<string, unknown> })
-      ),
-  },
-  eq: () => ({}),
-  and: () => ({}),
-  or: () => ({}),
-  isNull: () => ({}),
-  inArray: () => ({}),
-  drizzleSql: () => ({}),
-  automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
-  automationRuns: { id: "id" },
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  workspaceMembers: {},
-  workspaces: {},
-  entities: {},
-  events: EVENTS_TABLE,
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-  verifyPermission: vi.fn(),
+// The run floor is SQL; this suite stubs the database.
+vi.mock("../../entity-query-scope.js", () => ({
+  runEntityVisibilityWhere: () => undefined,
 }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The pod-wide branch answers to the event's PERSON (decision 782c862e):
+    // the event actor alone here, no person lookup consuming select results.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [id],
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: () => ({}),
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(null) },
+        links: { findMany: () => Promise.resolve([]) },
+        // No subject binding — keeps the step's IDOR guard inert, which is the
+        // ordinary shape for a rule that names no entity.
+        entities: { findFirst: () => Promise.resolve(undefined) },
+      },
+      select: () => makeThenable(activeAutomationsResult),
+      // The run insert returns the run id; the claim insert returns a claim row
+      // (a non-empty array = claim won, so the matcher proceeds to enqueue).
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: (table: unknown) =>
+        makeThenable(undefined, (set) =>
+          updateCalls.push({ table, set: set as Record<string, unknown> })
+        ),
+    },
+    eq: () => ({}),
+    and: () => ({}),
+    or: () => ({}),
+    isNull: () => ({}),
+    inArray: () => ({}),
+    drizzleSql: () => ({}),
+    automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
+    automationRuns: { id: "id" },
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    workspaceMembers: {},
+    workspaces: {},
+    entities: {},
+    events: EVENTS_TABLE,
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+    verifyPermission: vi.fn(),
+  })
+);
 
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: vi.fn(async () => ({
     decision: "not-agent" as const,
   })),
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
 
@@ -152,7 +161,12 @@ const { handleAutomationTriggerMatch } =
   await import("../../automation-trigger-matcher.js");
 const { executePlaybookRun } = await import("../playbook-run.js");
 const { registerPlaybookRunner } = await import("../../capability-dispatch.js");
-import type { StepContext } from "../../automation-executor-types.js";
+const { runChainContextOf } =
+  await import("../../../utils/automation-start.js");
+import type {
+  ExecutionPayload,
+  StepContext,
+} from "../../automation-executor-types.js";
 
 const EVENT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SESSION_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -182,9 +196,9 @@ async function fireEvent(eventId?: string) {
     },
   } as never);
   expect(bossSend).toHaveBeenCalledTimes(1);
-  return bossSend.mock.calls[0][1] as {
-    automationContext: Record<string, unknown>;
-  };
+  // The run's chain as the executor reads it off the job (R2: the job
+  // carries a cause and its ride-alongs), through the executor's own reader.
+  return runChainContextOf(bossSend.mock.calls[0][1] as ExecutionPayload);
 }
 
 beforeEach(() => {
@@ -214,7 +228,7 @@ describe("trigger provenance — event → run → session → event", () => {
 
     // …and it rides the executor payload, which is the only way the step can
     // ever see it.
-    expect(payload.automationContext.triggerEventId).toBe(EVENT_ID);
+    expect(payload.triggerEventId).toBe(EVENT_ID);
   });
 
   it("the step hands it to the spine and back-stamps events.session_id", async () => {
@@ -226,7 +240,7 @@ describe("trigger provenance — event → run → session → event", () => {
       stepContext(),
       "ws-1",
       "user-1",
-      payload.automationContext as never
+      payload as never
     );
 
     // Forward edge: the spine receives the event id on the chain context it
@@ -251,14 +265,14 @@ describe("trigger provenance — event → run → session → event", () => {
 
     const runInsert = insertedValues.find((v) => "triggerPayload" in v);
     expect(runInsert!.triggerEventId).toBeUndefined();
-    expect(payload.automationContext.triggerEventId).toBeUndefined();
+    expect(payload.triggerEventId).toBeUndefined();
 
     await executePlaybookRun(
       { playbookId: "pb-1" },
       stepContext(),
       "ws-1",
       "user-1",
-      payload.automationContext as never
+      payload as never
     );
     expect(updateCalls.find((u) => u.table === EVENTS_TABLE)).toBeUndefined();
   });
@@ -363,16 +377,16 @@ describe("the PRODUCER half — the reactor emits the key the matcher reads", ()
     );
 
     await handleAutomationTriggerMatch({ data: sent[0] } as never);
-    const executorPayload = bossSend.mock.calls[0][1] as {
-      automationContext: Record<string, unknown>;
-    };
+    const executorPayload = runChainContextOf(
+      bossSend.mock.calls[0][1] as ExecutionPayload
+    );
 
     await executePlaybookRun(
       { playbookId: "pb-1" },
       stepContext(),
       "ws-1",
       "user-1",
-      executorPayload.automationContext as never
+      executorPayload as never
     );
 
     // 1. the run row names the event

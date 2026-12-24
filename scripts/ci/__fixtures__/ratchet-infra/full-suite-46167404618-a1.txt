@@ -1,0 +1,58 @@
+2026-11-28T17:45:38.0334316Z ##[group]Run node scripts/test-ratchet.mjs --reports="$RUNNER_TEMP/ratchet" --shards=4
+2026-11-28T17:45:38.0334985Z [36;1mnode scripts/test-ratchet.mjs --reports="$RUNNER_TEMP/ratchet" --shards=4[0m
+2026-11-28T17:45:38.0358467Z shell: /usr/bin/bash -e {0}
+2026-11-28T17:45:38.0358888Z env:
+2026-11-28T17:45:38.0359180Z   RUN_WORK: true
+2026-11-28T17:45:38.0359516Z   TEST_RATCHET_SELECT: 
+2026-11-28T17:45:38.0359833Z ##[endgroup]
+2026-11-28T17:45:38.2404431Z 
+2026-11-28T17:45:38.2405462Z ─── test ratchet ─────────────────────────────────────────────
+2026-11-28T17:45:38.2406682Z   apps/api                              73 files     0 red     751/751 tests passed
+2026-11-28T17:45:38.2407458Z   apps/pod-admin                       266 files     2 red    3357/3377 tests passed
+2026-11-28T17:45:38.2408159Z   packages/ai                            0 files     0 red       0/0 tests passed
+2026-11-28T17:45:38.2409466Z   packages/ai-embeddings                 2 files     0 red       2/2 tests passed
+2026-11-28T17:45:38.2410104Z   packages/api                        2774 files     5 red   26291/26361 tests passed
+2026-11-28T17:45:38.2410960Z   packages/api-types                     3 files     0 red      14/14 tests passed
+2026-11-28T17:45:38.2411813Z   packages/auth                          8 files     0 red      34/34 tests passed
+2026-11-28T17:45:38.2412566Z   packages/capability-gate               6 files     0 red      69/69 tests passed
+2026-11-28T17:45:38.2413361Z   packages/database                    366 files     0 red    2614/2614 tests passed
+2026-11-28T17:45:38.2414177Z   packages/events                       11 files     0 red      71/71 tests passed
+2026-11-28T17:45:38.2414707Z   packages/field-crypto                  1 files     0 red      35/35 tests passed
+2026-11-28T17:45:38.2415360Z   packages/governance-policy            33 files     0 red     548/548 tests passed
+2026-11-28T17:45:38.2416366Z   packages/hub-protocol                  1 files     0 red      18/18 tests passed
+2026-11-28T17:45:38.2417204Z   packages/hub-rest-client              10 files     0 red      75/75 tests passed
+2026-11-28T17:45:38.2417854Z   packages/intelligence-client          24 files     0 red     222/222 tests passed
+2026-11-28T17:45:38.2418413Z   packages/jobs                        185 files     2 red    1562/1563 tests passed
+2026-11-28T17:45:38.2418948Z   packages/markdown-core                26 files     0 red     423/423 tests passed
+2026-11-28T17:45:38.2419472Z   packages/playbooks                     8 files     0 red     111/111 tests passed
+2026-11-28T17:45:38.2419812Z 
+2026-11-28T17:45:38.2420134Z ✗ TEST RATCHET — 1 problem(s)
+2026-11-28T17:45:38.2420360Z 
+2026-11-28T17:45:38.2420706Z   [new-failure]
+2026-11-28T17:45:38.2421581Z       1 file(s) fail that are not in the baseline (failed twice where a retry ran). Fix them; the baseline is not a place to park new red:
+2026-11-28T17:45:38.2422275Z       packages/api/src/routers/relations.create-idempotent.test.ts
+2026-11-28T17:45:38.2422767Z         ↳ failed
+2026-11-28T17:45:38.2422940Z 
+2026-11-28T17:45:38.2423175Z   packages/realtime                     16 files     0 red     207/207 tests passed
+2026-11-28T17:45:38.2423709Z   packages/search                        6 files     0 red      33/33 tests passed
+2026-11-28T17:45:38.2424211Z   packages/shared-utils                  6 files     0 red      90/90 tests passed
+2026-11-28T17:45:38.2424736Z   packages/storage                      10 files     0 red      72/72 tests passed
+2026-11-28T17:45:38.2425274Z   packages/types                       432 files     2 red    7075/7084 tests passed
+2026-11-28T17:45:38.2425751Z   tripwires:.                           31 files     0 red     896/896 tests passed
+2026-11-28T17:45:38.2426420Z   4298 files ran, 11 red, baseline 15, 478 tripwires discovered, 4 flaky
+2026-11-28T17:45:38.2426798Z 
+2026-11-28T17:45:38.2426975Z   [flaky]
+2026-11-28T17:45:38.2428010Z       4 file(s) failed, then passed when re-run alone in the same job. Not counted; own and fix them (file a pod finding, as bf1e2ca6 did):
+2026-11-28T17:45:38.2428995Z       packages/api/src/__tripwires__/facet-visibility-call-doors.test.ts
+2026-11-28T17:45:38.2429705Z         ↳ first run: Error: STACK_TRACE_ERROR
+2026-11-28T17:45:38.2430352Z       packages/api/src/__tripwires__/widget-definitions-one-writer.test.ts
+2026-11-28T17:45:38.2431293Z         ↳ first run: Error: STACK_TRACE_ERROR
+2026-11-28T17:45:38.2431878Z       packages/api/src/access/pod-callback.tripwire.test.ts
+2026-11-28T17:45:38.2432522Z         ↳ first run: Error: STACK_TRACE_ERROR
+2026-11-28T17:45:38.2433078Z       packages/api/src/services/synap-ai-ceiling.pglite.test.ts
+2026-11-28T17:45:38.2433773Z         ↳ first run: Hook timed out in 30000ms.
+2026-11-28T17:45:38.2453444Z ##[warning]failed, then passed on the retry (not counted). First run: Error: STACK_TRACE_ERROR
+2026-11-28T17:45:38.2462176Z ##[warning]failed, then passed on the retry (not counted). First run: Error: STACK_TRACE_ERROR
+2026-11-28T17:45:38.2464679Z ##[warning]failed, then passed on the retry (not counted). First run: Error: STACK_TRACE_ERROR
+2026-11-28T17:45:38.2466965Z ##[warning]failed, then passed on the retry (not counted). First run: Hook timed out in 30000ms.
+2026-11-28T17:45:38.2471680Z ##[error]Process completed with exit code 1.

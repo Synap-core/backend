@@ -19,6 +19,8 @@ const {
   updateWhereCalls,
   expireCalls,
   actioned,
+  owed,
+  order,
 } = vi.hoisted(() => ({
   rows: { current: [] as unknown[] },
   sets: [] as Record<string, unknown>[],
@@ -27,6 +29,25 @@ const {
   updateWhereCalls: { count: 0 },
   expireCalls: [] as Array<{ input: unknown; executor: unknown }>,
   actioned: [] as string[][],
+  /** Each fact owed: the executor it was owed on, and the fact. */
+  owed: [] as Array<{ executor: unknown; fact: Record<string, unknown> }>,
+  /** owe / commit / dispatch, in the order they happened. */
+  order: [] as string[],
+}));
+
+// The outbox door: what the attach owes, on which executor, and when it is
+// delivered (the outbox itself is proven on PGlite, `orchestration-facts-owed`).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: async (executor: unknown, fact: Record<string, unknown>) => {
+    owed.push({ executor, fact });
+    order.push("owe");
+    return { id: `owed-${owed.length}`, at: new Date(), type: "t" };
+  },
+  dispatchOwed: async (o: unknown) => {
+    order.push(`dispatch:${JSON.stringify(o)}`);
+    return 1;
+  },
 }));
 
 vi.mock(
@@ -68,14 +89,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
-      transaction: vi.fn(async (cb: (t: unknown) => unknown) => cb(tx)),
+      transaction: vi.fn(async (cb: (t: unknown) => unknown) => {
+        const out = await cb(tx);
+        order.push("commit");
+        return out;
+      }),
     },
-    // Its SQL is proven on PGlite (`expire-pending-hand-offs.pglite.test.ts`);
+    // Its SQL is proven on PGlite (`retire-satisfied-proposals.hand-offs.pglite.test.ts`);
     // here: the door hands it the pair, in the locked transaction.
-    expirePendingHandOffsOfAttachedAgent: async (
-      input: unknown,
-      executor: unknown
-    ) => {
+    retireProposalsSatisfiedBy: async (input: unknown, executor: unknown) => {
       expireCalls.push({ input, executor });
       return ["handoff-1"];
     },
@@ -113,6 +135,8 @@ describe("attachSessionAgent", () => {
     rows.current = [];
     expireCalls.length = 0;
     actioned.length = 0;
+    owed.length = 0;
+    order.length = 0;
   });
 
   it("appends an agent that is not yet on the roster", async () => {
@@ -188,6 +212,7 @@ describe("attachSessionAgent", () => {
 
     expect(expireCalls).toHaveLength(1);
     expect(expireCalls[0]!.input).toEqual({
+      kind: "agent_attached",
       sessionId: SESSION,
       agentId: "agent-2",
       landedByProposalId: "approving-1",
@@ -240,6 +265,107 @@ describe("attachSessionAgent", () => {
     });
 
     expect(forMode).toEqual(["update"]);
+  });
+
+  it("OWES the hand-off in the locked transaction, and delivers it only after commit", async () => {
+    rows.current = [{ agentIds: ["agent-1"], workspaceId: "ws-1" }];
+
+    await attachSessionAgent({
+      sessionId: SESSION,
+      agentId: "agent-2",
+      userId: "user-a",
+      viaProposalId: "approving-1",
+    });
+
+    expect(owed).toHaveLength(1);
+    // The executor the hand-offs were settled on: the locked transaction.
+    expect(owed[0]!.executor).toBe(expireCalls[0]!.executor);
+    expect(owed[0]!.fact).toMatchObject({
+      subjectType: "focus_session",
+      action: "agent_handed",
+      subjectId: SESSION,
+      userId: "user-a",
+      workspaceId: "ws-1",
+      sessionId: SESSION,
+      delivery: "full",
+      data: {
+        sessionId: SESSION,
+        agentUserId: "agent-2",
+        role: null,
+        rehanded: false,
+        viaProposalId: "approving-1",
+        handedAt: expect.any(String),
+      },
+    });
+    // Owed before the commit, delivered after it: once.
+    expect(order).toEqual([
+      "owe",
+      "commit",
+      expect.stringMatching(/^dispatch:\{"id":"owed-1"/),
+    ]);
+  });
+
+  it("a hand again in ANOTHER role owes the hand-off too (rehanded)", async () => {
+    rows.current = [{ agentIds: ["agent-2"], metadata: {} }];
+
+    const result = await attachSessionAgent({
+      sessionId: SESSION,
+      agentId: "agent-2",
+      userId: "user-a",
+      role: "reviewer",
+    });
+
+    expect(result).toMatchObject({ added: false, rehanded: true });
+    expect(owed).toHaveLength(1);
+    expect(owed[0]!.fact).toMatchObject({
+      action: "agent_handed",
+      data: { agentUserId: "agent-2", role: "reviewer", rehanded: true },
+    });
+  });
+
+  it("an attach that writes nothing owes nothing", async () => {
+    rows.current = [{ agentIds: ["agent-2"] }];
+
+    await attachSessionAgent({
+      sessionId: SESSION,
+      agentId: "agent-2",
+      userId: "user-a",
+    });
+    rows.current = [];
+    await attachSessionAgent({
+      sessionId: SESSION,
+      agentId: "agent-3",
+      userId: "someone-else",
+    });
+
+    expect(owed).toEqual([]);
+    expect(order.filter((o) => o.startsWith("dispatch"))).toEqual([]);
+  });
+
+  it("in the CALLER's transaction: owed there, handed back to deliver after ITS commit, never delivered here", async () => {
+    rows.current = [{ agentIds: [] }];
+    const callerTx = (
+      (await import("@synap/database")).db as unknown as {
+        transaction: (cb: (t: unknown) => unknown) => Promise<unknown>;
+      }
+    ).transaction;
+    const afterCommit: unknown[] = [];
+
+    await callerTx(async (tx) =>
+      attachSessionAgent({
+        sessionId: SESSION,
+        agentId: "agent-1",
+        userId: "user-a",
+        tx: tx as never,
+        owedAfterCommit: afterCommit as never,
+      })
+    );
+
+    expect(owed).toHaveLength(1);
+    expect(afterCommit).toEqual([
+      { id: "owed-1", at: expect.any(Date), type: "t" },
+    ]);
+    expect(order.filter((o) => o.startsWith("dispatch"))).toEqual([]);
   });
 
   it("rejects an empty agent id rather than writing a blank roster entry", async () => {

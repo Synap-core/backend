@@ -26,6 +26,7 @@ import {
 import { resolveServiceName } from "../service-marks/index.js";
 import type { SessionPostIntent } from "./session-post.js";
 import { resolveUnitState, type UnitStateView } from "../units/state.js";
+import { LIVE_RUN_STATUSES } from "../units/run-status.js";
 import { workClockIn } from "../work-clock/index.js";
 
 /**
@@ -535,7 +536,7 @@ export interface AgentWriteModeChoice {
 const AGENT_WRITE_MODE_LABEL: Record<AgentWriteMode, string> = {
   "pod-default": "Normal",
   "create-with-undo": "Creates only",
-  "ask-first": "Ask first",
+  "ask-first": "Asks first",
 };
 
 /**
@@ -717,18 +718,6 @@ export const EXTERNAL_AGENT_STATUSES = [
 export type ExternalAgentStatus = (typeof EXTERNAL_AGENT_STATUSES)[number];
 
 /**
- * Run statuses a cancel can act on — a MIRROR of `LIVE_RUN_STATUSES`
- * (`@synap/database` utils/live-run-status.ts), which this leaf cannot import.
- * `services/agent-dispatch/__tests__/external-agent-live-mirror.test.ts` (packages/api) fails
- * when the two disagree.
- */
-export const EXTERNAL_AGENT_LIVE_RUN_STATUSES = [
-  "running",
-  "waiting_on_you",
-  "stale",
-] as const;
-
-/**
  * Consecutive failed status reads after which the task reads "Can't reach
  * <service>" instead of its last known state. One or two misses are a blip the
  * next tick usually heals; three in a row (minutes, at the poll's cadence) is
@@ -759,7 +748,7 @@ export function externalAgentCallFailedReason(p: {
   errorClass?: string | null;
   message: string;
 }): string {
-  if (p.errorClass === "transient") {
+  if (p.errorClass === "transient" || p.errorClass === "rate_limited") {
     return `${p.providerName} is busy or at its run limit right now — try again in a few minutes (${p.message})`;
   }
   return p.message;
@@ -1017,9 +1006,7 @@ export function resolveExternalAgentView(
     // proposal is the way (its run is `proposed`, never live, either way).
     cancellable:
       !pendingStart &&
-      (EXTERNAL_AGENT_LIVE_RUN_STATUSES as readonly string[]).includes(
-        agent.runStatus
-      ),
+      (LIVE_RUN_STATUSES as readonly string[]).includes(agent.runStatus),
     // The provider door is primary when the agent waits on the person — but a
     // pending start's move is the PROPOSAL, so the provider stays secondary.
     openProminent: mark.state === "needs_you" && !pendingStart,
@@ -1078,14 +1065,33 @@ export * from "./model-providers.js";
 export * from "./route-choice.js";
 // Agents inside a computer: seat + engine + role (0395).
 export * from "./seats.js";
+// What an agent is for: the duty catalog, its words and its one picker.
+export * from "./duties.js";
 // The message metadata keys only the pod writes, and the one helper that drops them.
 export * from "./server-owned-message-meta.js";
 // One agent's typed message to another session (the coordination post).
 export * from "./session-post.js";
 // Can the pod get an agent working now (the roster's `wake`), and its template.
 export * from "./wake.js";
-// The catalog kind `agent`: the pod's reading of `definition.agent` (D8).
-export * from "./agent-template.js";
+// How an agent runs (Managed by Synap · On a computer · Connects by itself).
+export * from "./runs-on.js";
+// The catalog kind `agent`: the pod's reading of `definition.agent` (D8). The
+// rule is the `@synap-core/types/agent-template` leaf; these are the names
+// this subpath exported before it.
+export {
+  AGENT_TEMPLATE_SLUG,
+  AGENT_WAKE_PARAM_TYPES,
+  parseAgentTemplateSpec,
+  type AgentWakeParamType,
+  type AgentTemplateDetect,
+  type AgentTemplateParse,
+  type AgentTemplateSpec,
+  type AgentTemplateWake,
+} from "../agent-template/index.js";
 export * from "./tool-surface.js";
 // Who runs a playbook for a person: asked once, remembered (slice 5a).
 export * from "./run-choice.js";
+// How a handed session is worked (code | work-folder), and what fits an agent.
+export * from "./work-protocol.js";
+// The CLI a computer runs: its minimum version and where an update stands.
+export * from "./cli-version.js";

@@ -5,6 +5,8 @@
  *  - the needs-you classifier then reads it as Review later for that caller,
  *    and unchanged for another reader;
  *  - it refuses a past time, a time beyond 30 days, and a decided request;
+ *  - it refuses a message to send outside, with why (report bf70fc), and
+ *    sets nothing aside;
  *  - Undo takes it back.
  *
  * The visibility check has its own tests (`proposal-visibility`); here it is
@@ -39,17 +41,22 @@ vi.mock("./proposal-waits.js", () => ({
   resolveProposalWaits: async () => new Map(),
 }));
 
-import { setRequestLater, clearRequestLater } from "./request-later.js";
+import {
+  setRequestLater,
+  clearRequestLater,
+  OUTBOUND_LATER_REFUSAL,
+} from "./request-later.js";
 import { classifyPendingProposals } from "./proposal-needs-you.js";
 
 const PENDING = "11111111-1111-4111-8111-111111111111";
 const DECIDED = "22222222-2222-4222-8222-222222222222";
+const SEND = "33333333-3333-4333-8333-333333333333";
 const NOW = new Date("2026-10-30T12:00:00.000Z");
 const HOUR = 3_600_000;
 
 beforeAll(async () => {
   await h.client!.exec(`
-    CREATE TABLE proposals (id uuid PRIMARY KEY, status text NOT NULL);
+    CREATE TABLE proposals (id uuid PRIMARY KEY, status text NOT NULL, proposal_type text);
     CREATE TABLE proposal_snoozes (
       proposal_id uuid NOT NULL REFERENCES proposals(id) ON DELETE CASCADE,
       user_id text NOT NULL,
@@ -57,8 +64,9 @@ beforeAll(async () => {
       created_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (proposal_id, user_id)
     );
-    INSERT INTO proposals (id, status) VALUES
-      ('${PENDING}', 'pending'), ('${DECIDED}', 'approved');
+    INSERT INTO proposals (id, status, proposal_type) VALUES
+      ('${PENDING}', 'pending', 'update'), ('${DECIDED}', 'approved', 'update'),
+      ('${SEND}', 'pending', 'messaging.external.send');
   `);
 });
 
@@ -97,6 +105,36 @@ describe("proposals.later — the door", () => {
     );
     expect(forAna.get(PENDING)).toBe("review_later");
     expect(forBen.get(PENDING)).toBe("changes_to_review");
+  });
+
+  it("a request the pod HOLDS (data.held) is a change to review, set aside or not: no headline card while nobody can act (plan 8032a127 D6)", async () => {
+    await setRequestLater({
+      proposalId: PENDING,
+      userId: "ana",
+      until: new Date(NOW.getTime() + 3 * HOUR),
+      now: NOW,
+    });
+    const held = {
+      ...row,
+      data: {
+        held: {
+          errorClass: "missing_field",
+          reason: "No Linkedin profile on file for Marie.",
+          at: NOW.toISOString(),
+        },
+      },
+    };
+    expect(
+      (await classifyPendingProposals([held], { userId: "ana" }, NOW)).get(
+        PENDING
+      )
+    ).toBe("changes_to_review");
+    // The same row without its hold: Ana's Later stands.
+    expect(
+      (await classifyPendingProposals([row], { userId: "ana" }, NOW)).get(
+        PENDING
+      )
+    ).toBe("review_later");
   });
 
   it("comes back on its own once the time passes", async () => {
@@ -159,6 +197,34 @@ describe("proposals.later — the door", () => {
         now: NOW,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("refuses a message to send outside, says why, and sets nothing aside (report bf70fc)", async () => {
+    await expect(
+      setRequestLater({
+        proposalId: SEND,
+        userId: "ana",
+        until: new Date(NOW.getTime() + 3 * HOUR),
+        now: NOW,
+      })
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: OUTBOUND_LATER_REFUSAL,
+    });
+    const { rows } = await h.client!.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM proposal_snoozes WHERE proposal_id = $1`,
+      [SEND]
+    );
+    expect(rows[0]!.n).toBe(0);
+    // A Later stored before the refusal existed does not park it either.
+    await h.client!.query(
+      `INSERT INTO proposal_snoozes (proposal_id, user_id, snoozed_until) VALUES ($1, 'ana', $2)`,
+      [SEND, new Date(NOW.getTime() + 3 * HOUR)]
+    );
+    const send = { ...row, id: SEND, proposalType: "messaging.external.send" };
+    expect(
+      (await classifyPendingProposals([send], { userId: "ana" }, NOW)).get(SEND)
+    ).toBe("needs_you");
   });
 
   it("refuses a decided request", async () => {

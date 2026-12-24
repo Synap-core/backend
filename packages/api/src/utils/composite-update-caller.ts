@@ -25,6 +25,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { createLogger } from "@synap-core/core";
 import {
   automations,
   entities,
@@ -35,10 +36,14 @@ import {
   views,
 } from "@synap/database";
 import type { CompositeUpdateOperation } from "@synap-core/types/proposals";
+import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
+import { PERSON_APPROVED_SKILL_EDIT } from "../services/skills/skill-edit-approval.js";
 import type { CompositeUpdateCaller } from "./materialize-composite.js";
 import type { RuleLoopCallerContext } from "./rule-loop-callers.js";
 
 type Database = RuleLoopCallerContext["database"];
+
+const logger = createLogger({ module: "composite-update-caller" });
 
 /** A door that answered "proposed" did NOT write — never counted as applied. */
 function assertWritten(result: unknown, what: string): void {
@@ -129,11 +134,11 @@ export function buildCompositeUpdateCaller(
             columns
           );
           const { skillsRouter } = await import("../routers/skills.js");
-          const caller = skillsRouter.createCaller(
-            (await callerCtx(workspaceId)) as unknown as Parameters<
-              typeof skillsRouter.createCaller
-            >[0]
-          );
+          const caller = skillsRouter.createCaller({
+            ...(await callerCtx(workspaceId)),
+            // A person approved the batch that carries this edit.
+            [PERSON_APPROVED_SKILL_EDIT]: ctx.skillAuthor.personApproved,
+          } as unknown as Parameters<typeof skillsRouter.createCaller>[0]);
           assertWritten(
             await caller.update({ id: op.skillId, ...op.patch }),
             "update_skill"
@@ -164,9 +169,11 @@ export function buildCompositeUpdateCaller(
             before.metadata as Record<string, unknown> | null
           );
           if (!existing) {
+            // A prose rule (decision D1) has no `metadata.rule` either: its
+            // words are its skill body, changed by an `update_skill` part.
             throw new TRPCError({
               code: "PRECONDITION_FAILED",
-              message: `update_rule: ${op.ruleId} is not a rule`,
+              message: `update_rule: ${op.ruleId} is not a rule-loop rule (a prose rule's words are its skill body: change them with update_skill)`,
             });
           }
           const { updateRuleGoverned } =
@@ -306,27 +313,61 @@ export function buildCompositeUpdateCaller(
               after: before as unknown as Record<string, unknown>,
             };
           }
+          // The BODY first: a new version of the entity's own body document,
+          // compare-and-set on the revision the change was planned on. A body
+          // edited since is refused here, before any field moves. Recorded so
+          // the proposal's undo puts it back; if the fields then fail, the
+          // body is put back too and the op fails whole.
+          const documentEdit = op.patch.body
+            ? await rewriteEntityBody(
+                database,
+                userId,
+                op.entityId,
+                op.patch.body
+              )
+            : undefined;
+          const { body: _body, ...fields } = op.patch;
+          if (patchedKeys(fields).length === 0) {
+            return {
+              before: before as unknown as Record<string, unknown>,
+              after: before as unknown as Record<string, unknown>,
+              ...(documentEdit ? { documentEdit } : {}),
+            };
+          }
           const { entitiesRouter } = await import("../routers/entities.js");
-          const [row] = await database
-            .select({ workspaceId: entities.workspaceId })
-            .from(entities)
-            .where(eq(entities.id, op.entityId))
-            .limit(1);
-          const caller = entitiesRouter.createCaller(
-            (await callerCtx(
-              row?.workspaceId ?? null
-            )) as unknown as Parameters<typeof entitiesRouter.createCaller>[0]
-          );
-          const result = await caller.update({
-            id: op.entityId,
-            ...(op.patch.title !== undefined ? { title: op.patch.title } : {}),
-            ...(op.patch.description !== undefined
-              ? { description: op.patch.description }
-              : {}),
-            ...(op.patch.properties ? { properties: op.patch.properties } : {}),
-            source: "system",
-          });
-          assertWritten(result, "update_entity");
+          let result: unknown;
+          try {
+            const [row] = await database
+              .select({ workspaceId: entities.workspaceId })
+              .from(entities)
+              .where(eq(entities.id, op.entityId))
+              .limit(1);
+            const caller = entitiesRouter.createCaller(
+              (await callerCtx(
+                row?.workspaceId ?? null
+              )) as unknown as Parameters<typeof entitiesRouter.createCaller>[0]
+            );
+            result = await caller.update({
+              id: op.entityId,
+              ...(op.patch.title !== undefined
+                ? { title: op.patch.title }
+                : {}),
+              ...(op.patch.description !== undefined
+                ? { description: op.patch.description }
+                : {}),
+              ...(op.patch.properties
+                ? { properties: op.patch.properties }
+                : {}),
+              source: "system",
+            });
+            assertWritten(result, "update_entity");
+          } catch (err) {
+            // The fields did not land: the body this op wrote goes back, so
+            // a failed op leaves nothing of itself behind (and nothing its
+            // record would have to name).
+            if (documentEdit) await putBodyBack(documentEdit, userId);
+            throw err;
+          }
           const written =
             (result as { written?: Record<string, unknown> }).written ??
             ((await readEntityUndoSnapshot(
@@ -342,9 +383,110 @@ export function buildCompositeUpdateCaller(
           return {
             before: before as unknown as Record<string, unknown>,
             after: written,
+            ...(documentEdit ? { documentEdit } : {}),
           };
         }
       }
     },
   };
+}
+
+/**
+ * Write an entity's body as a new version of its own body document. The
+ * proposal carrying it was already approved, so this is the approved write,
+ * not a new request: straight through the one content door (`writePatch`, as
+ * `undoDocumentEdit` writes), authored by the approving person, compare-and-set
+ * on `baseRevision` (a body edited since the change was planned is refused).
+ * The record of what it changed is built from exactly the text read and the
+ * text written, for undo (put back only while the body still holds it).
+ */
+async function rewriteEntityBody(
+  database: Database,
+  userId: string,
+  entityId: string,
+  body: { content: string; baseRevision: number }
+): Promise<DocumentEditRecord> {
+  const [row] = await database
+    .select({
+      documentId: entities.documentId,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .where(eq(entities.id, entityId))
+    .limit(1);
+  const { entityBodyDocumentIdFrom } =
+    await import("./store-entity-source-blob.js");
+  const documentId = row ? entityBodyDocumentIdFrom(row) : undefined;
+  if (!documentId) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `update_entity: entity ${entityId} has no body document to rewrite`,
+    });
+  }
+  const { loadEditableDocument } = await import("./document-edit-access.js");
+  const {
+    diagnoseForDocument,
+    loadPatchDocument,
+    readPatchDocumentContent,
+    writePatch,
+  } = await import("../services/document-patch/apply-document-patch.js");
+  const { DocumentRevisionConflictError } = await import("@synap/database");
+  // The approver must be able to edit the body: the write is theirs.
+  await loadEditableDocument(userId, documentId);
+  const doc = await loadPatchDocument(documentId);
+  if (doc.contentRevision !== body.baseRevision) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "update_entity: the body was edited since this change was planned; it was NOT changed (import again to see the difference)",
+    });
+  }
+  const before = await readPatchDocumentContent(doc);
+  try {
+    await writePatch({
+      doc,
+      base: { revision: body.baseRevision },
+      baseContent: before,
+      newContent: body.content,
+      author: { kind: "user", id: userId },
+      message: "Re-import: the file changed",
+      diagnostics: await diagnoseForDocument(body.content, doc, userId),
+      rename: null,
+    });
+  } catch (err) {
+    if (err instanceof DocumentRevisionConflictError) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "update_entity: the body changed while it was being rewritten; it was NOT changed",
+      });
+    }
+    throw err;
+  }
+  const { buildDocumentEditRecord } =
+    await import("../services/document-patch/document-edit-undo.js");
+  return buildDocumentEditRecord({
+    documentId,
+    before,
+    after: body.content,
+    rename: null,
+  });
+}
+
+/** Put a body back after the op's fields failed (best effort, logged). */
+async function putBodyBack(
+  edit: DocumentEditRecord,
+  userId: string
+): Promise<void> {
+  try {
+    const { undoDocumentEdit } =
+      await import("../services/document-patch/undo-document-edit.js");
+    await undoDocumentEdit({ edit, userId });
+  } catch (err) {
+    // The op still fails with its own error; this one is said in the log.
+    logger.error(
+      { err, documentId: edit.documentId },
+      "update_entity: the fields failed and the body could not be put back"
+    );
+  }
 }

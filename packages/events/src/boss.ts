@@ -8,6 +8,8 @@
 
 import PgBoss from "pg-boss";
 import { createLogger } from "@synap-core/core";
+import { PGBOSS_SCHEMA } from "./boss-schema.js";
+import { applyArrivalNotify } from "./job-arrival.js";
 import { parseProcessRole, pgBossProcessOptions } from "./process-role.js";
 
 const logger = createLogger({ module: "pg-boss" });
@@ -46,7 +48,7 @@ function createBoss(): PgBoss {
     throw new Error("DATABASE_URL is required for pg-boss");
   }
 
-  return new PgBoss({
+  const boss = new PgBoss({
     connectionString,
     // pg-boss 10 hands its config to `new pg.Pool(config)` (src/db.js).
     max: pgBossPoolSize(),
@@ -55,18 +57,28 @@ function createBoss(): PgBoss {
     // because the instance is built at import (`boss` below), before any boot
     // code could pass options; an invalid role throws, as the boot does.
     ...pgBossProcessOptions(parseProcessRole()),
-    schema: "pgboss",
-    // Monitoring interval for job polling (2 seconds for responsiveness)
-    monitorStateIntervalSeconds: 30,
+    schema: PGBOSS_SCHEMA,
+    // No state monitor (finding 95a2b0fb): `monitorStateIntervalSeconds` only
+    // makes pg-boss run `SELECT … FROM pgboss.job GROUP BY rollup(name),
+    // rollup(state)` (a scan of every job row, 246 ms on the live pod, 13k
+    // times since 27 Nov) to emit a `monitor-states` event nothing here
+    // listens to. Left unset, pg-boss starts no monitor (src/index.js).
+    // Polling is per worker: packages/jobs/src/workers/work-policy.ts.
     // Archive completed jobs after 7 days
     archiveCompletedAfterSeconds: 7 * 24 * 60 * 60,
-    // Delete archived jobs after 30 days
-    deleteAfterSeconds: 30 * 24 * 60 * 60,
+    // Delete archived jobs after 7 days (decision ce5fb987, 2026-11-27): at
+    // 30 days `pgboss.archive` held 1.46M rows, 1.4 GB, 31% of the pod's
+    // database, copied by every nightly backup. Nothing reads the archive.
+    // A finished job stays 7 days in `pgboss.job`, then 7 in the archive.
+    deleteAfterSeconds: 7 * 24 * 60 * 60,
     // Retry failed jobs up to 3 times
     retryLimit: 3,
     retryDelay: 5,
     retryBackoff: true,
   });
+  // Every send path of every process pushes its job's arrival (step 6, D5).
+  applyArrivalNotify(boss);
+  return boss;
 }
 
 /**

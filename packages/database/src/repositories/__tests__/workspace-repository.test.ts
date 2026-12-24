@@ -15,6 +15,8 @@ const mockDb = {
   insert: vi.fn(),
   update: vi.fn(),
   delete: vi.fn(),
+  // `delete` first reads the kinds this space installed: none here.
+  execute: vi.fn(async () => []),
   // `delete` runs the link cleanup + row delete in one transaction.
   transaction: vi.fn((fn: (tx: unknown) => unknown) => fn(mockDb)),
 } as any;
@@ -119,16 +121,7 @@ describe("WorkspaceRepository", () => {
         }),
       });
 
-      await workspaceRepo.setPrimarySurface(
-        "ws-1",
-        {
-          kind: "app",
-          appId: "crm",
-          rendererType: "external",
-          url: "https://crm.synap.live",
-        },
-        "user-1"
-      );
+      await workspaceRepo.dropPrimarySurfaceMirror("ws-1", "user-1");
 
       const event = vi.mocked(mockEventRepo.append).mock.calls[0]?.[0];
       expect(event?.data).toEqual({

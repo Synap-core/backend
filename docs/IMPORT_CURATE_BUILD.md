@@ -92,11 +92,11 @@ playbook that has run is kept and named.
 
 ## 5. Legacy analyze path (still served)
 
-`import.analyze` / `analyzeLarge` / `enqueueLargeImport` and REST
+`import.analyze` and REST
 `/import/analyze` / `/import/enqueue-corpus` are **deterministic by default**
 (D4): `aiStructure` defaults to `false`; only `true` sends content to the IS
-(deep structuring for prose, AI typing for rows). `analyzeLarge` without it is
-`analyze()`'s deterministic run. The corpus job carries the flag. A rerun
+(deep structuring for prose, AI typing for rows). The corpus job's
+`ImportOrchestrator.analyzeLarge` without it is `analyze()`'s deterministic run. The corpus job carries the flag. A rerun
 replays an import with the engine its parent recorded. The CSV column→kind
 table plan keeps its own flag (`csvTablePlan`, on).
 

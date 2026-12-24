@@ -28,6 +28,7 @@ import { externalProcedures } from "./channels/external.js";
 import { feedsProcedures } from "./channels/feeds.js";
 import { membershipProcedures } from "./channels/membership.js";
 import { answerRouteChoiceProcedure } from "./channels/route-choice.js";
+import { mentionablesProcedures } from "./channels/mentionables.js";
 
 export {
   TurnContextSchema,
@@ -95,4 +96,5 @@ export const channelsRouter = router({
   getChannelReactions: messagingProcedures.getChannelReactions,
   markChannelRead: messagingProcedures.markChannelRead,
   answerRouteChoice: answerRouteChoiceProcedure,
+  listMentionables: mentionablesProcedures.listMentionables,
 });

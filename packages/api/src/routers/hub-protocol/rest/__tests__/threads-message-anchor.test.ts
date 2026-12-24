@@ -55,7 +55,12 @@ const fakeDb: any = {
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
-  return { ...actual, db: fakeDb, emitMessageEvent: vi.fn(async () => {}) };
+  return {
+    ...actual,
+    db: fakeDb,
+    oweMessageEvent: vi.fn(async () => null),
+    dispatchMessageEvent: vi.fn(async () => {}),
+  };
 });
 vi.mock("../../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: vi.fn(async () => {}),

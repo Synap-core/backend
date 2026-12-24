@@ -39,7 +39,14 @@ export interface Automation {
   triggerType: AutomationRowTriggerType;
   triggerConfig: AutomationTriggerConfig;
   flowDefinition: FlowDefinition;
+  /** The OWNER: the person it runs for (an agent only for a humanless agent). */
   createdBy: string;
+  /** The ACTOR: the agent that authored it; null for a person's own (0442). */
+  agentUserId: string | null;
+  /** The PERSON who approved this exact definition (0466); never an agent. */
+  approvedByUserId: string | null;
+  /** The content hash of the definition they approved (0466). */
+  approvedDefinitionHash: string | null;
   version: number;
   errorMessage: string | null;
   lastRunAt: Date | null;
@@ -63,6 +70,9 @@ export interface NewAutomation {
   triggerConfig?: AutomationTriggerConfig;
   flowDefinition?: FlowDefinition;
   createdBy: string;
+  agentUserId?: string | null;
+  approvedByUserId?: string | null;
+  approvedDefinitionHash?: string | null;
   version?: number;
   errorMessage?: string | null;
   lastRunAt?: Date | null;

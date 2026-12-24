@@ -25,6 +25,7 @@ import {
   AgentIndexer,
   MessageIndexer,
 } from "../indexers/index.js";
+import type { AgentIndexRow } from "../indexers/agent-indexer.js";
 
 /**
  * Rows per Typesense import in a full reindex. Each entity/document row carries
@@ -32,6 +33,38 @@ import {
  * cut into batches rather than held whole in memory.
  */
 const REINDEX_BATCH_SIZE = 200;
+
+/**
+ * A Typesense 404 (`ObjectNotFound`): the document is not in the index. Any
+ * other failure of a delete is a real miss (finding 31554d20: deletes during
+ * the 1-3 Dec 2026 outage were swallowed as "not found" and left ghosts).
+ */
+export function isTypesenseNotFound(err: unknown): boolean {
+  const e = err as { httpStatus?: unknown; name?: unknown } | null;
+  return e?.httpStatus === 404 || e?.name === "ObjectNotFound";
+}
+
+/**
+ * One collection's full reindex. `error` set = not a clean run (its miss mark
+ * and version stamp stay). `rejected` set = the index REFUSED that many
+ * documents (`rejection`: Typesense's answer for the first): a schema or
+ * document mismatch, permanent until a deploy (index-rejected.ts). `error`
+ * without `rejected` = the run itself failed (engine down): transient.
+ */
+export interface FullReindexResult {
+  upserted: number;
+  deleted: number;
+  error?: string;
+  rejected?: number;
+  rejection?: string;
+}
+
+/** Typesense's answer for one refused import line, or undefined. */
+function rejectionMessage(line: unknown): string | undefined {
+  if (!line || typeof line !== "object") return undefined;
+  const e = (line as { error?: unknown }).error;
+  return typeof e === "string" && e ? e : undefined;
+}
 
 export class IndexingService {
   private queue: Map<string, IndexingQueueItem[]> = new Map();
@@ -44,6 +77,11 @@ export class IndexingService {
     agents: new AgentIndexer(),
     messages: new MessageIndexer(),
   };
+
+  /** The collections this service can index (and so fully reindex). */
+  indexedCollections(): string[] {
+    return Object.keys(this.indexers);
+  }
 
   /**
    * Add item to indexing queue
@@ -182,6 +220,7 @@ export class IndexingService {
 
       case "documents": {
         const docRows = await db.query.documents.findMany({
+          columns: { workingState: false },
           // A staged import item is not indexed — except a Library item, which
           // is (title-only until its light read; see fullReindex below). An
           // entity's, view's or skill's body is not indexed as a document: its
@@ -205,9 +244,7 @@ export class IndexingService {
         });
 
       case "agents":
-        return db.query.agents.findMany({
-          where: inArray(schema.agents.id, ids),
-        });
+        return this.fetchAgentRows(db, ids);
 
       case "messages":
         return this.fetchMessageRows(db, ids);
@@ -261,6 +298,36 @@ export class IndexingService {
   }
 
   /**
+   * Fetch agent rows for indexing, with their actor user's `userType` and
+   * `createdByUserId` (the owner of a person's adjunct, see AgentIndexer).
+   * Agents are pod-wide: no workspace column, and a built-in may have no
+   * user at all (LEFT JOIN). When `ids` is omitted, every agent (full
+   * reindex).
+   */
+  private async fetchAgentRows(
+    db: Awaited<ReturnType<typeof getDb>>,
+    ids?: string[]
+  ): Promise<AgentIndexRow[]> {
+    const query = db
+      .select({
+        id: schema.agents.id,
+        name: schema.agents.name,
+        slug: schema.agents.slug,
+        description: schema.agents.description,
+        ownerType: schema.agents.ownerType,
+        userId: schema.agents.userId,
+        active: schema.agents.active,
+        createdAt: schema.agents.createdAt,
+        updatedAt: schema.agents.updatedAt,
+        actorUserType: schema.users.userType,
+        actorCreatedByUserId: schema.users.createdByUserId,
+      })
+      .from(schema.agents)
+      .leftJoin(schema.users, eq(schema.users.id, schema.agents.userId));
+    return ids ? query.where(inArray(schema.agents.id, ids)) : query;
+  }
+
+  /**
    * Immediately index a single item without queuing.
    *
    * Used by the per-item search-index job handler so newly created/updated
@@ -276,8 +343,10 @@ export class IndexingService {
           .collections(item.collection)
           .documents(item.documentId)
           .delete();
-      } catch {
-        // Document may not exist in Typesense — not an error
+      } catch (err) {
+        // Not in Typesense: nothing to delete. Anything else (a wedged or
+        // down engine) throws, so the caller records the miss.
+        if (!isTypesenseNotFound(err)) throw err;
       }
       return;
     }
@@ -299,8 +368,8 @@ export class IndexingService {
           .collections(item.collection)
           .documents(item.documentId)
           .delete();
-      } catch {
-        // Not found — fine
+      } catch (err) {
+        if (!isTypesenseNotFound(err)) throw err;
       }
       return;
     }
@@ -308,10 +377,19 @@ export class IndexingService {
     const searchDocs = await indexer.toSearchDocuments(records);
     if (searchDocs.length === 0) return;
 
-    await client
+    const importResult = await client
       .collections(item.collection)
       .documents()
       .import(searchDocs, { action: "upsert" });
+    // A refused document does not throw: say so, it was silent before.
+    const refused = (importResult as unknown[]).find(
+      (r) => !(r as { success?: unknown })?.success
+    );
+    if (refused) {
+      console.error(
+        `[indexNow] ${item.collection} ${item.documentId} rejected by the index: ${rejectionMessage(refused) ?? "no reason given"}`
+      );
+    }
   }
 
   /**
@@ -323,16 +401,11 @@ export class IndexingService {
    */
   async fullReindex(
     collections?: string[]
-  ): Promise<
-    Record<string, { upserted: number; deleted: number; error?: string }>
-  > {
+  ): Promise<Record<string, FullReindexResult>> {
     const client = getTypesenseAdminClient();
     const db = await getDb();
     const targetCollections = collections ?? Object.keys(this.indexers);
-    const results: Record<
-      string,
-      { upserted: number; deleted: number; error?: string }
-    > = {};
+    const results: Record<string, FullReindexResult> = {};
 
     for (const collection of targetCollections) {
       const indexer = this.indexers[collection as keyof typeof this.indexers];
@@ -352,6 +425,7 @@ export class IndexingService {
             break;
           case "documents":
             dbRecords = await db.query.documents.findMany({
+              columns: { workingState: false },
               // A STAGED import item is not indexed until its group is built —
               // except a Library item (`importItem`): kept means findable, by
               // its title before the light read and its read text after.
@@ -366,7 +440,7 @@ export class IndexingService {
             dbRecords = await db.query.channels.findMany();
             break;
           case "agents":
-            dbRecords = await db.query.agents.findMany();
+            dbRecords = await this.fetchAgentRows(db);
             break;
           case "messages":
             dbRecords = await this.fetchMessageRows(db);
@@ -381,6 +455,7 @@ export class IndexingService {
         // WITHOUT the text an incremental index gave it.
         let upserted = 0;
         let failed = 0;
+        let firstRejection: string | undefined;
         for (let i = 0; i < dbRecords.length; i += REINDEX_BATCH_SIZE) {
           const batch = await this.withStoredBodies(
             collection,
@@ -394,10 +469,14 @@ export class IndexingService {
             .documents()
             .import(searchDocs, { action: "upsert" });
           upserted += importResult.filter((r: any) => r.success).length;
-          failed += importResult.filter((r: any) => !r.success).length;
+          const rejectedHere = importResult.filter((r: any) => !r.success);
+          failed += rejectedHere.length;
+          firstRejection ??= rejectionMessage(rejectedHere[0]);
         }
         if (failed > 0) {
-          console.error(`[fullReindex] ${failed} docs failed in ${collection}`);
+          console.error(
+            `[fullReindex] ${failed} docs rejected in ${collection}: ${firstRejection ?? "no reason given"}`
+          );
         }
 
         // 3. Delete Typesense docs that no longer exist in DB
@@ -437,7 +516,13 @@ export class IndexingService {
         results[collection] = {
           upserted,
           deleted,
-          ...(failed > 0 ? { error: `${failed} docs failed to import` } : {}),
+          ...(failed > 0
+            ? {
+                error: `${failed} docs failed to import`,
+                rejected: failed,
+                rejection: firstRejection ?? "no reason given",
+              }
+            : {}),
         };
         console.log(
           `[fullReindex] ${collection}: upserted=${upserted}, deleted=${deleted}`

@@ -33,9 +33,13 @@ import {
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
 import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
+import { resolveDependencyProfiles } from "../dependency-profiles.js";
+import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
 import {
   planTemplateApply,
+  FIRST_INSTALL_FAILED_STEP,
+  isFirstInstall,
   RESYNC_FAILED_STEP,
   type TemplateApplyAction,
 } from "./plan.js";
@@ -44,6 +48,12 @@ import { resolveTarget } from "./resolve-target.js";
 const logger = createLogger({ module: "template-apply/layer-one" });
 
 export interface LayerOneInput {
+  /**
+   * The catalog source (an added source's id) the template was installed
+   * from; omitted for the official catalog. A kind the definition borrows
+   * from a dependency the official catalog lacks is read from it.
+   */
+  catalogSource?: string;
   /** WorkspaceProposal-shaped definition (profiles, views, bento, etc.). */
   definition: WorkspaceDefinitionInput;
   /** Owning user — the space becomes member-owned by this user. */
@@ -274,9 +284,14 @@ export async function applyLayerOne(
       // A create builds the CALLER's definition, so it stamps only the
       // version the caller passed — never the catalog's, which names a body
       // this create did not apply (a door that applies the catalog body
-      // passes the catalog version itself).
+      // passes the catalog version itself). A kind the definition borrows
+      // from a dependency it `require`s resolves from that dependency's
+      // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
       const result = await createWorkspaceFromDefinition({
         definition,
+        dependencyProfiles: await resolveDependencyProfiles(definition, {
+          source: input.catalogSource,
+        }),
         userId,
         packageSlug,
         packageVersion,
@@ -289,6 +304,11 @@ export async function applyLayerOne(
         onProgress,
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
+      await applyDeclaredStartPage({
+        workspaceId: result.workspaceId,
+        startPage: result.startPage,
+        userId,
+      });
       // The universal `base` defaults at birth (boot re-converges them).
       await reconcileBaseDefaults({ workspaceId: result.workspaceId, userId });
       try {
@@ -355,6 +375,9 @@ export async function applyLayerOne(
     if (action.kind === "resume-layer1") {
       const result = await createWorkspaceFromDefinition({
         definition,
+        dependencyProfiles: await resolveDependencyProfiles(definition, {
+          source: input.catalogSource,
+        }),
         userId,
         packageSlug,
         // The resume continues the caller's definition: its version only.
@@ -367,6 +390,11 @@ export async function applyLayerOne(
         createdBy,
         onProgress,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
+      });
+      await applyDeclaredStartPage({
+        workspaceId: result.workspaceId,
+        startPage: result.startPage,
+        userId,
       });
       return {
         workspaceId: result.workspaceId,
@@ -398,9 +426,13 @@ export async function applyLayerOne(
         workspaceId,
         userId,
         definition: resyncDefinition,
+        installedByPackage: packageSlug,
+        stampNames: true,
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
+        // An update of a built space shares nothing new with it.
+        shareExisting: isFirstInstall(action),
       });
     } catch (err) {
       // The space exists: record the layer-1 failure honestly, then surface
@@ -413,7 +445,9 @@ export async function applyLayerOne(
         {
           state: "failed",
           failedLayer: 1,
-          failedStep: RESYNC_FAILED_STEP,
+          failedStep: isFirstInstall(action)
+            ? FIRST_INSTALL_FAILED_STEP
+            : RESYNC_FAILED_STEP,
           completedSteps: null,
           error: (err instanceof Error ? err.message : String(err)).slice(
             0,

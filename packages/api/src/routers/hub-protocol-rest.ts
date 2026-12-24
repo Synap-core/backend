@@ -17,10 +17,11 @@ import { createLogger } from "@synap-core/core";
 
 import { hubAuthMiddleware } from "./hub-protocol/_middleware/auth.js";
 import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-denial-code.js";
-import { idempotencyMiddleware } from "./hub-protocol/_middleware/idempotency.js";
+import { guardHubWrites } from "./hub-protocol/_middleware/guarded-write.js";
+import { limitEnhanceMiddleware } from "./hub-protocol/_middleware/limit-enhance.js";
 import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
-import { SUPERSEDES_DOORS } from "../services/proposals/supersedes-door.js";
+import { supersedesDoors } from "./mcp/define-tool.js";
 import { hubRequestGuardMiddleware } from "../middleware/hub-request-guard.js";
 import { AuthErrorEnvelopeSchema } from "./hub-protocol/rest/_codecs/auth.js";
 import { registerOpenApiStubs } from "./hub-protocol/rest/_openapi-stubs.js";
@@ -32,6 +33,7 @@ import {
   registerAgentUsersRoutes,
   registerAgentsRoutes,
   registerAuthRoutes,
+  registerOperationsRoutes,
   registerAutomationsRoutes,
   registerCapabilitiesRoutes,
   registerCapabilitiesCatalogRoutes,
@@ -84,7 +86,9 @@ import {
   registerSkillsCrudRoutes,
   registerBriefsRoutes,
   registerDesignsRoutes,
+  registerCommentsRoutes,
   registerChatRoutes,
+  registerMediaTranscribeRoutes,
   registerLibraryRoutes,
   registerToolsRoutes,
   registerTerminalRoutes,
@@ -115,6 +119,8 @@ import {
   registerDiscoverRoutes,
   registerOrientRoutes,
   registerPodConfigRoutes,
+  registerPodPurposeRoutes,
+  registerRendererBundlesRoutes,
   registerPodAdoptRoutes,
   registerFederationRoutes,
   registerKeysRoutes,
@@ -124,6 +130,9 @@ import {
   registerIntentSurfacesRoutes,
   registerGuidelinesRoutes,
   registerBrandRoutes,
+  registerSurfaceContextRoutes,
+  registerSurfacesRoutes,
+  registerFrameReadRoutes,
   registerAgentSkillsRoutes,
   registerRulesRoutes,
   registerUiRoutes,
@@ -131,6 +140,10 @@ import {
   registerRunsRoutes,
   registerBoxRunsRoutes,
   registerComputerWakesRoutes,
+  registerComputerReportRoutes,
+  registerPersonalitiesRoutes,
+  registerComputerAgentsRoutes,
+  registerAgentTemplatesRoutes,
   registerHostJobsRoutes,
   registerInstallationsRoutes,
   registerDiagnoseRoutes,
@@ -213,6 +226,12 @@ registerHealthRoutes(app);
 // grant gains `code`/`reasonCode` "GRANT_DENIED" and the refused `action`
 // (`./hub-protocol/_middleware/grant-denial-code.ts`).
 app.use("/*", grantDenialCodeMiddleware);
+// ── Limit enhance ──────────────────────────────────────────────────────────
+//
+// OUTSIDE auth too: a 4xx answering a LIMIT (no such capability or kind here)
+// gains `enhance`, the marketplace offer, so any AI grows the pod instead of
+// stopping (`./hub-protocol/_middleware/limit-enhance.ts`).
+app.use("/*", limitEnhanceMiddleware);
 app.use("/*", hubAuthMiddleware);
 
 // ── Request guard: timeout + per-key in-flight limit ───────────────────────
@@ -238,82 +257,31 @@ app.use("/*", hubRequestGuardMiddleware);
 // resolving a session for it would be a wasted round-trip.
 app.use("*", sessionMiddleware);
 
-// ── Idempotency middleware ─────────────────────────────────────────────────
+// ── Guarded writes: every write route, at registration ───────────────────
 //
-// Opt-in HTTP `Idempotency-Key` support for all hub-protocol writes. Read more
-// in `./hub-protocol/_middleware/idempotency.ts`. Summary:
-//   - Header is OPT-IN. No header => pass-through. GET/HEAD/OPTIONS => pass-through.
-//   - Cache key = (userId, idempotencyKey, sha256(body)). Same key + different
-//     body => different entry, so a buggy retry can't be served a stale 200.
-//   - 24h TTL. Only 2xx responses are cached (never 4xx/5xx).
-//   - Replays come back with `X-Idempotent-Replay: true`.
-//   - Fails OPEN on cache errors — never breaks the request.
-//
-// Skip list (E1.1 — must stay aligned with `HUB_AUTH_SKIP_PATHS` above):
-//   - `/setup/agent` returns a one-shot `hubApiKey`. With no auth running
-//     before idempotency, two operators replaying the same body + key would
-//     receive the same cached secret. NEVER cache.
-//   - `/entity-share/deliver` is authed via CP JWT (also HUB_AUTH_SKIP_PATHS) and
-//     would fall back to `userId = "anonymous"` for the cache key — same
-//     cross-tenant replay risk. NEVER cache.
-//
-// Belt & suspenders: the middleware also tests every 2xx response body
-// against `secretBodyPattern` (default covers `hubApiKey`, `apiKey`,
-// `subToken`, etc.) and skips caching when it matches.
-//
-// Mounted AFTER auth (needs `userId`) and BEFORE route slices.
-app.use(
-  "/*",
-  idempotencyMiddleware({
-    skipPaths: [
-      "/setup/agent",
-      // /setup/service returns a one-shot `serviceKey` secret — same
-      // replay-a-cached-secret hazard as /setup/agent. NEVER cache.
-      "/setup/service",
-      "/entity-share/deliver",
-      // ── Unauthenticated setup/auth-bootstrap doors ───────────────────────
-      // These fall to `userId = "anonymous"` (they are in `HUB_AUTH_SKIP_PATHS`), so
-      // the cache key is NOT partitioned by a real user — a replayed
-      // Idempotency-Key would serve one caller another caller's response.
-      // `/setup/magic-link` is the sharpest: it returns `{ token, url }` where
-      // `token` is a signed setup JWT (rest/setup.ts:1471), and the default
-      // `secretBodyPattern` matches neither `token` nor `url`, so the
-      // belt-and-suspenders body check does NOT save it either. `/mcp/redeem`
-      // returns `apiKey` and is caught by that pattern — but one layer is not
-      // a design. NEVER cache any of these.
-      "/setup/magic-link",
-      "/setup/first-admin",
-      "/setup/accept-invite",
-      "/federation/oidc-config",
-      "/mcp/redeem",
-      "/mcp/revoke",
-      // Device door: unauthenticated (userId "anonymous") and the token
-      // route returns one-shot keys — never cache either.
-      "/setup/device",
-      "/setup/device/token",
-      // Key requests: the token route returns a one-shot key — never cache.
-      // The request route returns the poll secret (`request_code`) — never
-      // cache it either.
-      "/keys/requests",
-      "/keys/requests/token",
-      // Mint/rotate return the plaintext feed URL once — never cache.
-      "/calendar/feed",
-      "/calendar/feed/rotate",
-      // Returns a fresh IS delegation token — a credential, never cached.
-      "/delegation/refresh",
-    ],
-    // secretBodyPattern uses the default — see middleware source.
-  })
-);
+// Every write route registered below runs its own handler through the one
+// write wrapper (`./hub-protocol/_middleware/guarded-write.ts`,
+// `services/write-receipts/write-requests.ts`, plan 7684aee5 A): a twin sent
+// while the first runs gets 409 IN_PROGRESS, a write still running at the end
+// of the request's budget answers 202 `pending` with an operation id, the
+// retry of a write whose answer was never delivered gets that answer, and an
+// `Idempotency-Key` header replays for 24 h. Installed BEFORE the route
+// slices (it wraps what they register). Routes that run before auth or
+// answer a one-shot secret are left out (allowlisted in
+// `__tripwires__/write-request-doors.allowlist.json`). It replaces the opt-in
+// Idempotency-Key middleware, which read the guard's 503 as the handler's
+// answer and released its claim (finding 31a0529b).
+guardHubWrites(app);
 
 // ── `supersedes` on the filing doors (plan 8032a127 D3) ────────────────────
 //
 // The routes that file the same requests as the MCP tools taking
-// `supersedes` (`SUPERSEDES_DOORS`, one table for both doors) accept it too,
+// `supersedes` (`supersedes` on each tool's definition) accept it too,
 // through the one function MCP calls (`./hub-protocol/_middleware/
-// supersedes.ts`). AFTER idempotency, so a replay serves the answer that
-// already says what became of the failed proposal; before the routes.
-for (const door of SUPERSEDES_DOORS) {
+// supersedes.ts`). A middleware, so it runs before the route's own handler,
+// inside the write wrapper's run: a replay serves the answer that already
+// says what became of the failed proposal.
+for (const door of supersedesDoors()) {
   app.use(door.route, supersedesMiddleware(door.method));
 }
 
@@ -327,6 +295,7 @@ for (const door of SUPERSEDES_DOORS) {
 registerAuthRoutes(app); // /auth/status — bearer introspection
 registerDelegationRoutes(app); // /delegation/refresh — the IS renews its per-turn delegation (D4)
 registerUsersRoutes(app); // /users/me
+registerOperationsRoutes(app); // /operations/:id — a guarded write that answered pending
 // Static `/workspaces/ensure-template` BEFORE the `/workspaces/:id` family.
 registerWorkspacesEnsureTemplateRoutes(app); // /workspaces/ensure-template (Contract B)
 registerWorkspacesRoutes(app); // /workspaces, /workspaces/:id/*, /users/:id/context
@@ -347,7 +316,8 @@ registerDocumentsRoutes(app); // /documents*
 registerProposalsRoutes(app); // /proposals*
 registerSkillsRoutes(app); // /skills/system (static doc)
 registerBriefsRoutes(app); // GET /briefs (AI Teaching Substrate composed teaching briefs)
-registerChatRoutes(app); // POST /chat/stream (an app's chat turn, bounded by its grant)
+registerChatRoutes(app); // /chat/turns (+ events, cancel: an app's durable chat turn) and /chat/stream (deprecated), bounded by its grant
+registerMediaTranscribeRoutes(app); // /media/transcribe: an app's dictation (chat.stream)
 registerLibraryRoutes(app); // /library/{add,list,search} — first-party Library doors (never agents)
 registerSkillsCrudRoutes(app); // POST/GET /skills (capability-substrate CRUD seam)
 registerToolsRoutes(app); // POST/GET /tools, GET /tools/:id (capability-substrate CRUD seam)
@@ -384,7 +354,7 @@ registerWidgetDefinitionsRoutes(app); // /widget-definitions
 registerCellsRoutes(app); // /cells, /cells/install, /cells/:typeKey
 registerRenderersRoutes(app); // /renderers/host-modules
 registerCellInstancesRoutes(app); // /cell-instances, /cell-instances/html, /cell-instances/:id*
-registerWhiteboardsRoutes(app); // /whiteboards/:viewId/placements/propose
+registerWhiteboardsRoutes(app); // /whiteboards/:viewId/{scene,placements,state}
 registerRealtimeRoutes(app); // POST /realtime/room-ticket — a pod app opens a live room (0438)
 registerMcpServersRoutes(app); // /mcp-servers
 registerAutomationsRoutes(app); // /automations*
@@ -411,6 +381,8 @@ registerManifestRoutes(app); // /manifest
 registerDiscoverRoutes(app); // /discover
 registerOrientRoutes(app); // /orient
 registerPodConfigRoutes(app); // /pod/config
+registerPodPurposeRoutes(app); // /pod/purpose — what the pod is for (R4)
+registerRendererBundlesRoutes(app); // POST /renderer-bundles/lab-preview — lab pods only (UI loop D1)
 registerPodAdoptRoutes(app); // /pod/adopt
 registerFederationRoutes(app); // /federation/oidc-config — CP→pod OIDC federation push
 registerKeysRoutes(app); // /keys/rotate-cli + key requests (/keys/templates, /keys/requests[/token], /keys/requested[/:keyId])
@@ -420,7 +392,11 @@ registerFocusSessionsRoutes(app); // /focus-sessions*
 registerIntentSurfacesRoutes(app); // /lifecycle/{board,throughput}, /attention/{needs-you,count}
 registerGuidelinesRoutes(app); // GET /guidelines?workKind= — standing guidance for a kind of block
 registerBrandRoutes(app); // GET /brand/kit — the caller's brand kit (project → workspace → pod default)
+registerSurfaceContextRoutes(app); // GET /surfaces/context — a frame's anchor, space, project, goal and brand (frame contract v3)
+registerSurfacesRoutes(app); // GET /surfaces — every surface one object carries (surfaces.forObject)
+registerFrameReadRoutes(app); // POST /frame/read — the one frame read door: declared reads enforced, run as the viewer, logged
 registerDesignsRoutes(app); // GET /designs/catalog, GET /designs/kit, POST /designs/apply (static, first), GET /designs/:id — the design door for apps
+registerCommentsRoutes(app); // POST /comments, GET /comments, POST /comments/:messageId/resolved — comments on an object, for apps (the comments service)
 registerAgentSkillsRoutes(app); // /agent-skills*
 registerRulesRoutes(app); // /rules/classify (static, FIRST), /rules (create + list), PATCH /rules/:id (edit, LAST)
 registerUiRoutes(app); // /ui/focus
@@ -428,6 +404,10 @@ registerArtifactsRoutes(app); // /artifacts*
 registerRunsRoutes(app); // /runs/:runId/capture (playbook run capture-back)
 registerBoxRunsRoutes(app); // /box-runs/lease (static first), /box-runs/:id/{heartbeat,uploads,finish} — computer + box.runner
 registerComputerWakesRoutes(app); // /computers/me/wakes — a computer's waker: its lease + which agents to wake
+registerComputerReportRoutes(app); // /computers/me/report — a computer describes itself (its device manifest)
+registerPersonalitiesRoutes(app); // /personalities, /personalities/:slug — what Synap AI can wear on a chat turn
+registerComputerAgentsRoutes(app); // /computers/me/agents/move — a computer binds a computer-less agent it runs
+registerAgentTemplatesRoutes(app); // /agent-templates(/:slug) — the installed agent templates a computer runs
 registerInstallationsRoutes(app); // /installations/request (static first), GET /installations — person/agent; governed installation/request
 registerHostJobsRoutes(app); // /host-jobs/lease (static first), /host-jobs/:id/{heartbeat,report,finish} — computer + host.runner; GET /:id/logs — the owner
 registerDiagnoseRoutes(app); // /diagnose — the THIRD door (mode from payload shape)

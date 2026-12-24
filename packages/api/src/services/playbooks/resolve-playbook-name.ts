@@ -6,18 +6,18 @@
  * name can still collide (CRM "Hygiene" vs Sales "Hygiene"); this door returns
  * candidates instead of inventing a winner.
  *
- * Used by MCP `synap_run_playbook` (playbookId OR unambiguous playbookName).
+ * Used by MCP `synap_start_session` `launch: true` (templateId OR unambiguous
+ * playbookName).
  */
 
 import {
   getDb,
   eq,
   and,
-  or,
   ne,
-  isNull,
   drizzleSql,
   playbooks,
+  usableInSpaceWhere,
 } from "@synap/database";
 import type { Playbook } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -99,10 +99,10 @@ export async function resolvePlaybookByPublicName(opts: {
         drizzleSql`lower(${playbooks.name}) = lower(${name})`,
         ne(playbooks.status, "archived"),
         opts.workspaceId
-          ? or(
-              isNull(playbooks.workspaceId),
-              eq(playbooks.workspaceId, opts.workspaceId)
-            )
+          ? usableInSpaceWhere(playbooks.workspaceId, opts.workspaceId, {
+              type: "playbook",
+              id: playbooks.id,
+            })
           : undefined
       )
     );

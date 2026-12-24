@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import { readFileSync } from "fs";
 import { join } from "path";
 
@@ -38,16 +39,22 @@ const { runnerMock, schedulerMock, entityFindFirstMock } = vi.hoisted(() => ({
   entityFindFirstMock: vi.fn(async () => undefined),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: { query: { entities: { findFirst: entityFindFirstMock } } },
-  eq: vi.fn(),
-  entities: {},
-  proposals: {},
-  ProposalStatus: { PENDING: "pending" },
-  insertPendingProposal: vi.fn(),
-  verifyPermission: vi.fn(),
-  and: vi.fn(),
+// The run floor is SQL; this suite stubs the database.
+vi.mock("../../entity-query-scope.js", () => ({
+  runEntityVisibilityWhere: () => undefined,
 }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: { query: { entities: { findFirst: entityFindFirstMock } } },
+    eq: vi.fn(),
+    entities: {},
+    proposals: {},
+    ProposalStatus: { PENDING: "pending" },
+    insertPendingProposal: vi.fn(),
+    verifyPermission: vi.fn(),
+    and: vi.fn(),
+  })
+);
 vi.mock("@synap/database/agent-governance", () => ({
   // No agent in the chain ⇒ `guardProducerEffect` is a pass-through, which is
   // the ordinary cron case this feature ships for.
@@ -55,10 +62,12 @@ vi.mock("@synap/database/agent-governance", () => ({
     decision: "not-agent" as const,
   })),
 }));
-vi.mock("@synap/governance-policy", () => ({
+vi.mock("@synap/governance-policy", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/governance-policy")>()),
   requiredPermissionFor: vi.fn(() => "write"),
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

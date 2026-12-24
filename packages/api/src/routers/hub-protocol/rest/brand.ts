@@ -17,7 +17,11 @@
  * declarations: the caller keeps Synap's own values.
  *
  *   200 `{ format, content, hash, brandWorkspaceId, brandIdentityId,
- *          projectId, resolvedVia: "project" | "default-flag" | "only-brand" }`
+ *          projectId, resolvedVia: "project" | "default-flag" | "only-brand",
+ *          card }` — `card` is the brand card agents see at session start
+ *       (`services/brand/brand-card.ts`, the same lines `synap_orient` gives),
+ *       for a project's own brand; null otherwise. The IS appends it to the
+ *       brand block of in-pod agents.
  *   404 `{ error, reason: "no-brand-space" | "no-brand-for-project" |
  *          "no-default-brand", message, brandWorkspaceId, projectId }` — a
  *       TYPED absence with a human `message`.
@@ -27,6 +31,7 @@
 import { z } from "@hono/zod-openapi";
 import { BRAND_KIT_FORMATS } from "@synap-core/types/brand-kit";
 
+import { brandCardFor } from "../../../services/brand/brand-card.js";
 import {
   exportResolvedBrandKit,
   resolveBrand,
@@ -59,6 +64,12 @@ const BrandKitResponseSchema = z.object({
   brandIdentityId: z.string(),
   projectId: z.string().nullable(),
   resolvedVia: z.enum(["project", "default-flag", "only-brand"]),
+  card: z
+    .string()
+    .nullable()
+    .describe(
+      "The brand card agents see at session start: a few lines naming the brand, its grounds and primary colour, fonts, sonic logo and where to read more. Only for a project's own brand (`resolvedVia: project`); null otherwise."
+    ),
 });
 
 const BrandKitNotFoundSchema = z.object({
@@ -138,6 +149,11 @@ export function registerBrandRoutes(app: HubHono): void {
       return c.json({
         ...exportResolvedBrandKit(kitSource, format),
         ...resolved,
+        card: await brandCardFor({
+          userId: acting.userId,
+          resolution,
+          kitSource,
+        }),
       });
     } catch (err) {
       logger.error({ err }, "brand.kit failed");

@@ -2,8 +2,9 @@
  * Agents inside a computer (plan "Computer once, agents inside" rev 3, pod
  * document 31470fd5, D1): an agent is one per (person, computer, SEAT, ENGINE,
  * ROLE). The seat is the OS user it runs as ("antoine", "agent"); the engine
- * is `agentType` (Claude Code, Codex…); the role is its job ("CRM worker"),
- * NULL for the engine's plain agent. This file is the ONE place their wire
+ * is `agentType` (Claude Code, Codex…); the role is its DUTY (a slug of the
+ * pod's duty catalog, `duties.ts`, e.g. `crm-worker`), NULL for the engine's
+ * plain agent ("General"). This file is the ONE place their wire
  * grammar and their display are decided: the pod, pod-admin, Relay and the
  * CLI read it.
  */
@@ -106,8 +107,15 @@ export function agentInComputerName(input: {
   const engine = resolveServiceName(input.agentType);
   const host = input.hostName?.trim();
   const onHost = (n: string) => (host ? `${n} on ${host}` : n);
+  // The duty's name: the catalog's (`roleLabel`); else the agent's own name
+  // only when it is the old job name (before 0469 a job renamed its agent:
+  // "CRM worker" for `crm-worker`), never an engine name a duty sits beside.
+  const legacyJobName =
+    input.name?.trim() && agentRoleSlug(input.name) === input.role
+      ? input.name
+      : null;
   const base = input.role
-    ? `${agentRoleLabel(input.role, input.roleLabel ?? input.name)} · ${onHost(engine)}`
+    ? `${agentRoleLabel(input.role, input.roleLabel || legacyJobName)} · ${onHost(engine)}`
     : onHost(input.name?.trim() || engine);
   const seat =
     input.showSeat && input.seat

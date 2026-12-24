@@ -40,15 +40,17 @@ import {
   channels,
   proposals,
   links,
-  events,
+  SUBJECT_EVENT_LEAD_MS,
   entities,
   listableEntityWhere,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
 import {
   userVisibleWhere,
   workspaceLensWhere,
 } from "../../utils/user-visible-where.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { listRuns } from "../runs/index.js";
@@ -175,7 +177,10 @@ async function loadDefinition(
     })
     .from(playbooks)
     .where(
-      and(eq(playbooks.id, id), userVisibleWhere(playbooks.workspaceId, userId))
+      and(
+        eq(playbooks.id, id),
+        scopedDb(AccessContext.from({ userId })).predicate(playbooks)
+      )
     )
     .limit(1);
   if (!row) return null;
@@ -565,37 +570,46 @@ export async function getWorkflowPlaceFeed(
   // sessions — an old long-lived workflow must not grow this into an
   // unbounded IN-list.
   const sessionRows = await db
-    .select({ id: focusSessions.id })
+    .select({ id: focusSessions.id, createdAt: focusSessions.createdAt })
     .from(focusSessions)
     .where(sessionScopeWhere(kind, id, userId, roster))
     .orderBy(desc(focusSessions.createdAt))
     .limit(SESSION_CAP);
   const sessionIds = sessionRows.map((r) => r.id);
   if (sessionIds.length === 0) return { items: [], nextCursor: null };
+  // The window opens at the OLDEST of these sessions' creation (less the lead
+  // a session's own event may predate it): none of their events is older.
+  const sessionsSince = new Date(
+    Math.min(...sessionRows.map((r) => new Date(r.createdAt).getTime())) -
+      SUBJECT_EVENT_LEAD_MS
+  );
 
   const cursor = decodeCursor(input.cursor);
-  const rows = await db
-    .select({
-      id: events.id,
-      at: events.timestamp,
-      type: events.type,
-      subjectId: events.subjectId,
-      data: events.data,
-      correlationId: events.correlationId,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, FOCUS_SESSION_SUBJECT),
-        inArray(events.subjectId, sessionIds),
-        // Keyset pagination: strictly-older than the cursor, id as tiebreak.
-        cursor
-          ? drizzleSql`(${events.timestamp} < ${cursor.ts} OR (${events.timestamp} = ${cursor.ts} AND ${events.id} < ${cursor.id}::uuid))`
-          : undefined
+  const rows = await readEvents({ since: sessionsSince }, (ev) =>
+    db
+      .select({
+        id: ev.c.id,
+        at: ev.c.timestamp,
+        type: ev.c.type,
+        subjectId: ev.c.subjectId,
+        data: ev.c.data,
+        correlationId: ev.c.correlationId,
+      })
+      .from(ev.from)
+      .where(
+        and(
+          ev.where,
+          eq(ev.c.subjectType, FOCUS_SESSION_SUBJECT),
+          inArray(ev.c.subjectId, sessionIds),
+          // Keyset pagination: strictly-older than the cursor, id as tiebreak.
+          cursor
+            ? drizzleSql`(${ev.c.timestamp} < ${cursor.ts} OR (${ev.c.timestamp} = ${cursor.ts} AND ${ev.c.id} < ${cursor.id}::uuid))`
+            : undefined
+        )
       )
-    )
-    .orderBy(desc(events.timestamp), desc(events.id))
-    .limit(limit + 1);
+      .orderBy(desc(ev.c.timestamp), desc(ev.c.id))
+      .limit(limit + 1)
+  );
 
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;

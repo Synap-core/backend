@@ -19,7 +19,15 @@ import { runWithHeldWritesApproved } from "./request-write-context.js";
  * The returned `.where()` result is made BOTH awaitable (via `.then`, so a
  * bare `await db...where(...)` resolves straight to the queued rows — what
  * `resolveGovernanceRule` does) AND `.limit()`-able (what the users/workspace
- * lookups do) so the same fake db serves every call shape in the ladder.
+ * lookups do) so the same fake db serves every call shape in the ladder. It is
+ * also `.orderBy().limit()`-able: a pod class row's read
+ * (`readPodClassDefault`, the floor switches and the optimistic pod's
+ * `@internal`) sorts by its age.
+ * Such a read comes after the rule candidates; a queue with nothing left for
+ * it reads as "no row", the switch off, as on a pod that never switched.
+ * `execute` answers the one-limit read's "is there a pod_settings table?"
+ * (`agent-limit.ts`) with no row: no table, so the pod reads as never folded
+ * and rung 1 reads the agent's stored capabilities, consuming nothing.
  *
  * This is a "given these fetched rows, does the resolver + pure engine
  * combine them correctly" unit test — it does NOT exercise the real SQL
@@ -32,12 +40,14 @@ import { runWithHeldWritesApproved } from "./request-write-context.js";
 
 function makeDb(resultsQueue: any[][]): any {
   return {
+    execute: async () => ({ rows: [] }),
     select: () => ({
       from: () => ({
         where: () => {
           const rows = resultsQueue.shift() ?? [];
           return {
             limit: async () => rows,
+            orderBy: () => ({ limit: async () => rows }),
             then: (resolve: (rows: unknown[]) => void) => resolve(rows),
           };
         },
@@ -910,5 +920,78 @@ describe("resolveAgentGovernanceDecision — no ceiling row means no daily limit
     const { db } = ladder([ceilingRow(500)], 499);
     const result = await resolveAgentGovernanceDecision({ db, ...input });
     expect(result.decision).toBe("execute");
+  });
+});
+
+/**
+ * D-c (decision document b387ca45, W1): "the stricter verdict wins a tie" is
+ * for a TOOL RUN only. A data write keeps "deny wins a tie, else the newest",
+ * which postures rely on (a later posture takes back an older grant of the
+ * same reach). Pinned on both sides, so moving the tie rule into the shared
+ * ranking (finding ac28928c) can never widen it to data writes.
+ */
+describe("a tie: newest wins a data write, the stricter verdict wins a tool run", () => {
+  const OLD = new Date("2026-01-01T00:00:00Z");
+  const NEW = new Date("2026-02-01T00:00:00Z");
+
+  it("a data write: the newer 'auto' beats the older 'propose' of the same reach", async () => {
+    const db = makeDb([
+      [
+        ruleRow({
+          principalKind: "any",
+          scopeKind: "workspace",
+          targetPattern: "entity.create",
+          verdict: "propose",
+          createdAt: OLD,
+        }),
+        ruleRow({
+          principalKind: "any",
+          scopeKind: "workspace",
+          targetPattern: "entity.create",
+          verdict: "auto",
+          createdAt: NEW,
+        }),
+      ],
+    ]);
+    const match = await resolveGovernanceRule({
+      db,
+      workspaceId: "ws-1",
+      subjectType: "entity",
+      action: "create",
+      includeAgentPrincipal: false,
+    });
+    expect(match?.verdict).toBe("auto");
+  });
+
+  it("a tool run: the older 'propose' beats the newer 'auto' of the same reach", async () => {
+    const db = makeDb([
+      [
+        ruleRow({
+          principalKind: "any",
+          scopeKind: "workspace",
+          targetKind: "capability",
+          targetPattern: "cap-1",
+          verdict: "propose",
+          createdAt: OLD,
+        }),
+        ruleRow({
+          principalKind: "any",
+          scopeKind: "workspace",
+          targetKind: "capability",
+          targetPattern: "cap-1",
+          verdict: "auto",
+          createdAt: NEW,
+        }),
+      ],
+    ]);
+    const match = await resolveGovernanceRule({
+      db,
+      workspaceId: "ws-1",
+      subjectType: "capability",
+      action: "run",
+      capabilityId: "cap-1",
+      includeAgentPrincipal: false,
+    });
+    expect(match?.verdict).toBe("propose");
   });
 });

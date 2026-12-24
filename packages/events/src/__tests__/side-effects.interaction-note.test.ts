@@ -13,6 +13,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const send = vi.fn(async (..._args: unknown[]) => "job-id");
 
 vi.mock("../boss.js", () => ({ getBoss: () => ({ send }) }));
+// No database here: the webhook reactor's subscriber check answers "none".
+vi.mock("../outbound-webhook-subscribers.js", () => ({
+  hasOutboundWebhookSubscriber: async () => false,
+}));
 
 // TOTAL mock (see side-effects.sync-origin.test.ts): side-effects.ts reads
 // `createLogger` and `config.server` from core, nothing else.

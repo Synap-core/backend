@@ -30,6 +30,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const PROPOSALS = { __table: "proposals" } as const;
 const TOOLS = { id: "tools.id", __table: "tools" } as const;
@@ -48,41 +49,54 @@ let updates: { table: unknown; values: Record<string, unknown> }[] = [];
 const whereResult = (rows: unknown[]) =>
   Object.assign(Promise.resolve(rows), { limit: async () => rows });
 
-vi.mock("@synap/database", () => ({
-  // The status door's write, against the mocked `db` below (the real module
-  // cannot load under this file's @synap-core/core mock). Its guard is pinned
-  // on PGlite by approval-postcondition.pglite.test.ts.
-  transitionProposal: (
-    executor: {
-      update: (t: unknown) => {
-        set: (v: Record<string, unknown>) => { where: (w: unknown) => unknown };
-      };
-    },
-    args: { to: string; set?: Record<string, unknown>; where: unknown }
-  ) =>
-    executor
-      .update(PROPOSALS)
-      .set({ ...(args.set ?? {}), status: args.to })
-      .where(args.where),
-  db: {
-    select: () => ({
-      from: (table: unknown) => ({
-        where: () => whereResult(table === TOOLS ? toolRows : proposalRows),
-      }),
-    }),
-    update: (table: unknown) => ({
-      set: (values: Record<string, unknown>) => {
-        updates.push({ table, values });
-        return { where: async () => undefined };
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The status door's write, against the mocked `db` below (the real module
+    // cannot load under this file's @synap-core/core mock). Its guard is pinned
+    // on PGlite by approval-postcondition.pglite.test.ts.
+    transitionProposal: (
+      executor: {
+        update: (t: unknown) => {
+          set: (v: Record<string, unknown>) => {
+            where: (w: unknown) => unknown;
+          };
+        };
       },
+      args: { to: string; set?: Record<string, unknown>; where: unknown }
+    ) =>
+      executor
+        .update(PROPOSALS)
+        .set({ ...(args.set ?? {}), status: args.to })
+        .where(args.where),
+    db: {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: () => whereResult(table === TOOLS ? toolRows : proposalRows),
+        }),
+      }),
+      update: (table: unknown) => ({
+        set: (values: Record<string, unknown>) => {
+          updates.push({ table, values });
+          return { where: async () => undefined };
+        },
+      }),
+    },
+    proposals: PROPOSALS,
+    tools: TOOLS,
+    skills: SKILLS,
+    eq: () => ({}),
+    getActingAgentUserId: () => actingAgent,
+    // The real rule with no users read (a person stands for themself).
+    ownerOfProposal: async (
+      _db: unknown,
+      p: { subjectUserId?: string | null; agentUserId?: string | null },
+      approverId: string
+    ) => ({
+      ownerId: p.subjectUserId ?? p.agentUserId ?? approverId,
+      agentUserId: p.agentUserId ?? null,
     }),
-  },
-  proposals: PROPOSALS,
-  tools: TOOLS,
-  skills: SKILLS,
-  eq: () => ({}),
-  getActingAgentUserId: () => actingAgent,
-}));
+  })
+);
 
 vi.mock("../review-authority.js", () => ({
   isAgentPrincipal: async (userId: string) => agentPrincipals.has(userId),
@@ -92,7 +106,8 @@ vi.mock("@synap/database/schema", () => ({
   ProposalStatus: { APPROVED: "approved" },
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     warn: () => undefined,
     error: () => undefined,
@@ -190,6 +205,7 @@ const declarativeSkill = (over: Record<string, unknown> = {}) => ({
 
 const run = async (opts: {
   agentUserId?: string | null;
+  subjectUserId?: string | null;
   skill?: Record<string, unknown>;
   approver?: string;
   ctx?: Record<string, unknown>;
@@ -211,6 +227,7 @@ const run = async (opts: {
       sessionId: null,
       projectId: null,
       agentUserId: opts.agentUserId ?? null,
+      subjectUserId: opts.subjectUserId ?? null,
       sourceMessageId: null,
       data: {
         data: opts.data ?? { name: "fetch_invoice", kind: "declarative" },
@@ -291,6 +308,15 @@ describe("the skill lands under the id the proposal returned (ticket 9d740153)",
       data: { id: "pre-minted-1", name: "fetch_invoice", kind: "declarative" },
     });
     expect(insertInputs[0]?.adoptId).toBe("pre-minted-1");
+  });
+
+  it("the gate runs as the approver; the person it was filed for owns it, the agent is its actor", async () => {
+    await run({ agentUserId: AGENT, subjectUserId: "person-filed-for" });
+    expect(insertInputs[0]).toMatchObject({
+      userId: APPROVER,
+      agentUserId: undefined,
+      owner: { ownerId: "person-filed-for", agentUserId: AGENT },
+    });
   });
 
   it("adopts nothing when the stored payload carries no id", async () => {

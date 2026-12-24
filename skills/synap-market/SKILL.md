@@ -36,7 +36,7 @@ the pod backend. The marketplace is that **package layer**, and the catalog
 | ------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | **workspace**             | a whole domain (profiles + views + bento + its caps/automations)                               | ✅ `createWorkspaceFromDefinitionIdempotent`                                     |
 | **capability**            | a credentialed tool pack (+ embedded skills/playbooks)                                         | ✅ `createCapabilityFromDefinition`                                              |
-| **cell**                  | a renderer — the code that draws an entity/widget                                              | ✅ `installCellFromDefinition` (needs a cache row)                               |
+| **cell**                  | a renderer — the code that draws an entity/cell                                                | ✅ `installCellFromDefinition` (needs a cache row)                               |
 | **view**                  | a saved view/layout                                                                            | ✅ `viewsRouter.create` (needs a `workspaceId`)                                  |
 | **skill**                 | agent know-how                                                                                 | ✅ `skillsRouter.create` (pod-wide if no ws)                                     |
 | **workflow / automation** | a WHEN→ACTION flow                                                                             | ✅ `automationsRouter.create` into acting ws                                     |
@@ -57,7 +57,6 @@ catalog installs all of them on every pod, an agent links to its template by its
 type (on connect, by itself when the type is clear, or after one question to the
 person), and linking attaches the template's `practices.skills`. Whether the pod
 can get an agent working is its wake (`synap_list_agents`, `agentUsers.roster`).
-Guide: pod document `645e384c-1dfb-4dca-957c-422245f2e5af` ("Connect your own agent").
 
 **Words** (template, pack, workspace/work/track/rule template) are defined once
 in the `synap` skill's `concepts` topic. In short: a template's kind is DERIVED
@@ -122,13 +121,14 @@ not the marketplace. Publish it as a package.
    template to a random file and call it "published," and don't stand up a
    local list of "known templates" — search the real catalog every time.
 
-## The four things this skill teaches
+## The five things this skill teaches
 
 | Task                                                      | Doc                         |
 | --------------------------------------------------------- | --------------------------- |
 | Search/browse/fetch a package (any kind)                  | `discover-and-fetch.md`     |
 | Install a package into a pod                              | `install.md`                |
 | Author a new template and publish it (the ONE write door) | `author-and-publish.md`     |
+| Connect a capability to a service (API key, OAuth, MCP)   | `connect-a-capability.md`   |
 | Governance rules + the one-catalog principle              | `governance-and-catalog.md` |
 
 ## Package kinds
@@ -200,6 +200,24 @@ The pod-native verb, run via MCP `run_capability` or
 - Empty result → say so plainly ("nothing matched") — never fabricate a
   package that doesn't exist. Offer to capture the gap as a note for later.
 
+### Where a capability runs
+
+Every capability entry says where it runs, and `synap_find`'s marketplace
+matches carry the same fields:
+
+- `runsOn`: `pod`, `computer`, or both.
+- For one that runs on a computer: `systems` (the operating systems it
+  installs on), `licence`, and `computers`, the person's computers, each
+  with `canInstall: true`, or `canInstall: false` and `why` not.
+
+To ask for it, call `synap_request_installation` with its `slug` as
+`capabilityKey` and `computer` set to one of `computers` (its name or id)
+with `canInstall: true`, or `"pod"` for one that runs on the pod. It files
+ONE proposal; when the pod does not have the capability yet, approving it
+adds it from the marketplace and installs it on that computer. A refusal
+names why and lists `computers` to choose again from. Read the result with
+`synap_list_installations` once the computer's worker has run it.
+
 This is the verb an agent should reach for first — it's read-only (auto-runs,
 no approval needed) and mirrors exactly what `synap market --search` shows a
 human.
@@ -233,7 +251,7 @@ Installs are **workspace-first**: a `workspace`/`template` package spins up
 automation, cell) route you to the right surface (`synap capability add`,
 etc.) rather than being force-fit into a workspace install.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. Reinstalling reuses the live space. A template is installed **once per pod**, and a space name is held by **one** active space — whoever owns it, human or agent alike: a second copy is refused (`409` — `status: "exists"` + the space to use, or `WORKSPACE_IDENTITY_CONFLICT` naming the space that holds it). There are no named copies: `--as <name>` / `instanceName` answers `400`, and a package with no `_meta.slug` (and no `--onto` target) answers `400` instead of minting a second space.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. Reinstalling reuses the live space. A template is installed **once per pod**, and a space name is held by **one** active space — whoever owns it, human or agent alike: a second copy is refused (`409` — `status: "exists"` + the space to use, or `WORKSPACE_IDENTITY_CONFLICT` naming the space that holds it). There are no named copies: `--as <name>` / `instanceName` answers `400`, and a package with no `_meta.slug` (and no `--onto` target) answers `400` instead of minting a second space.
 
 ## Pod verb — `market.install` (MCP / agent / automation)
 
@@ -253,6 +271,11 @@ never treat a non-"installed" response as failure:
   regardless of any standing grant on `market.install` itself — a grant on
   the verb governs _invoking_ it, not the provisioning it performs. Response:
   `{ status: "proposed", proposalId, reviewUrl }`.
+- **A capability that needs a key**: never put a key, token or any secret in
+  `params`. Install without it: the `capability.install` proposal asks the
+  person for each missing key on the proposal itself, with the manifest's steps
+  to get it (`obtain`), and keeps it in the vault. When the gate asks for
+  review, `market.install` files that install proposal, never a generic run.
 
 **`"proposed"` is success, not an error.** Surface `reviewUrl` to the user so
 they can approve it — don't retry, don't report it as a failure. See
@@ -260,7 +283,7 @@ they can approve it — don't retry, don't report it as a failure. See
 
 ## Project packs — a suite of workspaces, linked to a project
 
-A **project** is a cross-cutting lens over workspaces, not a package kind. A
+A **project** can use several spaces; it is not a package kind. A
 "project pack" is a **suite**: an ordinary `workspace`-category package tagged
 `suite`, whose `dependencies[]` **`require`** each constituent workspace package
 (never `compose` — re-applying must not duplicate workspaces). Installing a
@@ -327,14 +350,14 @@ Read it with MCP `synap_template_health` (or `synap templates` in a terminal).
 Each space's row says what is left to do; act on these fields, not on
 `drifted` alone (`drifted: true` means "there is a step", not "apply now"):
 
-| Field | Means | Your move |
-|---|---|---|
-| `state: "active"`, `drifted: true` | a newer version is out | the update path below |
-| `state: "awaiting-approval"` + `awaitingApproval: [ids]` | the last update filed proposals | point the person to them; **do not re-apply** |
-| `state: "partial"` / `"layer-2-not-run"` / `"failed"` | the last update did not finish | `synap templates update <slug>` finishes it |
-| `pendingDataChanges: {count, sentences, needsPodAdmin}` | the update changes existing data and waits for a **person** to agree | tell them the sentences; they run `synap templates update <slug>` themselves (a pod owner/admin when `needsPodAdmin`) |
-| `updateProposal: {id}` | an update of this space is already proposed | point the person to that proposal; **never file another** |
-| `applyWarning` | the pod's one sentence for what is left | relay it as is |
+| Field                                                    | Means                                                                | Your move                                                                                                             |
+| -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `state: "active"`, `drifted: true`                       | a newer version is out                                               | the update path below                                                                                                 |
+| `state: "awaiting-approval"` + `awaitingApproval: [ids]` | the last update filed proposals                                      | point the person to them; **do not re-apply**                                                                         |
+| `state: "partial"` / `"layer-2-not-run"` / `"failed"`    | the last update did not finish                                       | `synap templates update <slug>` finishes it                                                                           |
+| `pendingDataChanges: {count, sentences, needsPodAdmin}`  | the update changes existing data and waits for a **person** to agree | tell them the sentences; they run `synap templates update <slug>` themselves (a pod owner/admin when `needsPodAdmin`) |
+| `updateProposal: {id}`                                   | an update of this space is already proposed                          | point the person to that proposal; **never file another**                                                             |
+| `applyWarning`                                           | the pod's one sentence for what is left                              | relay it as is                                                                                                        |
 
 The update path is `synap templates update <slug>` (the person's door). Run
 with an agent key it becomes a proposal the person approves. **Agreeing to data
@@ -372,7 +395,7 @@ end (human, or an AI driving the CLI on the user's behalf — always say what yo
   market publish — it installs the AI-authored template into the user's pod, governed.
   Use it when the user wants a whole workspace set up as a reviewable proposal.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ## The loop
 
@@ -420,7 +443,7 @@ synap market publish [file] [--public|--private] [--from-workspace <id>] [--json
 
 ### Standalone non-workspace kinds (`--kind`)
 
-A lone **cell** (a renderer — the code that draws an entity/widget) or **view** can
+A lone **cell** (a renderer — the code that draws an entity/cell) or **view** can
 be authored + published on its own, same door:
 
 ```bash
@@ -448,6 +471,22 @@ validator + lossless normalization; every other kind is stored pod-native as-is 
 capability/cell/skill is NOT a WorkspaceYaml). A `category:"skill"` publish must
 carry a non-empty `definition.skill` with documentation or code — the pod refuses a
 bodiless skill at install, so the CP refuses it at publish.
+
+**A capability param a person must supply** (a key, a token): declare how to
+get it as `obtain` on the param, never as a path inside `description`:
+`{"name": "calApiKey", "label": "Cal.com API key", "type": "password",
+"required": true, "obtain": {"url": "https://app.cal.com/settings/developer/api-keys",
+"steps": ["Open Settings, then Developer, then API Keys", "Create a key and copy it"]}}`.
+At most 7 steps of at most 200 characters, and an `https` url (an `act` ask's
+bounds); a definition breaking them is refused. The install proposal shows the
+steps beside the field that takes the key.
+
+**A capability that calls an outside service** (an API key, OAuth through Nango,
+an MCP server): load `system/synap-market/connect-a-capability` first. It has the
+connection kinds, a copyable example of each, what the person must do, every
+error you will meet and the checklist before `market_publish`. From an agent
+door, `run_capability market.scaffold {slug, category: "capability", auth: "api-key"}`
+saves the API-key skeleton on the pod as a draft (no disk needed).
 
 ### Compose — ship a whole stack in one install
 
@@ -542,21 +581,21 @@ playbook, kind or automation an agent creates on a pod (`synap_create_playbook`,
 on main. A pod draft proposal mirrored into the catalog is a second copy: once the file lands, withdraw the
 proposal; the review is the catalog commit.
 
-| Field                           | Where             | Rule                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `subjectProfile.profileSlug`    | playbook          | The kind or role the process works.                                                                                                                                                                                                                                                                                                                                                                          |
-| `subjectProfile.statusProperty` | playbook          | Omit it: the pod follows the profile's declared lifecycle. If you name it, name that same property. A status worker on a role with no declared lifecycle is refused.                                                                                                                                                                                                                                         |
-| `stages[].subjectStatus`        | stage             | The IN-PROGRESS status (In Draft, Review): entering the stage moves the subject to it, through the door. Must be an **existing option** of the lifecycle — never invent one.                                                                                                                                                                                                                                 |
-| `stages[].onApproved`           | stage             | The RESULT status (Scripted, Published, sent, won): reached when the stage's work is APPROVED — its `expectedOutputs` all delivered, else the next stage's gate passing. The subject holding it means the run stands at the NEXT stage. With neither, nothing writes it: whoever finishes the stage moves the subject. Must be an **existing option**.                                                       |
-| `stages[].gate`                 | stage             | `{kind: human}` at every commitment: send to a client, sign, pay, publish, won/lost, anything irreversible. `{kind: check}` only where the stage's own criteria can be verified. A gated stage writes its status only when the gate passes. A check gate judges the stage being LEFT, so never use it to guard an irreversible status.                                                                       |
-| `stages[].onFail`               | stage             | `{toStage: <key>}` — where a rejected gate sends the run (rework loop).                                                                                                                                                                                                                                                                                                                                      |
-| `stages[].criteria`             | stage             | 2–5 binary statements; `check.kind` evidence (cheapest) · capability · judge · human.                                                                                                                                                                                                                                                                                                                        |
-| `expectedOutputs[]`             | stage or playbook | What the step must produce: `kind` + `label` + `relationToSubject` (an existing relation slug, or `none`). The UI shows what was produced from this.                                                                                                                                                                                                                                                         |
-| Slot blocker fields | session slot, not the playbook | An agent declares them on a session's outcome (`start_session` / `update_session`), not in an `expectedOutputs` entry: `blocks: {entityId?, to?}` (the thing held up, default the subject; the status it cannot reach yet, default its next), `blockerKey` (snake_case), `clearedBy` (exactly one of `{answer: true}` · `{intent}` · `{playbookId}` · `{capability}`). The thing stays in its status, marked blocked. Shapes: `asks`. |
-| `activators[]` (workers)        | playbook          | `on`: `created` · `enters_status` (+ `status`) · `count` (+ `status`, `min` ≥ 2) · `schedule` (+ `cron`, UTC) · `manual`. `size`: `per_thing` (default) · `per_moment` (count and schedule always are). `mode`: `propose` (default) · `run` only when cheap and safe. `maxPendingApprovals` (default 20) throttles. Compiled to a governed rule the owner can pause; it fires once per thing per transition. |
-| `humanOnlyStatuses`             | playbook          | Legacy: the options no stage owns. Mark a person-only option `humanOnly` on the lifecycle instead; while `statusProperty` is set, `synap catalog validate` still checks that stages and this list cover every option.                                                                                                                                                                                        |
-| `goalTemplate`                  | playbook          | Placeholders are `{paramName}`. Never `@{arg:…}` (read-only legacy).                                                                                                                                                                                                                                                                                                                                         |
-| `params`                        | playbook          | The subject is a `type: entity` param. A required param left unanswered becomes a question owed by the person, not an empty string.                                                                                                                                                                                                                                                                          |
+| Field                           | Where                          | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subjectProfile.profileSlug`    | playbook                       | The kind or role the process works.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `subjectProfile.statusProperty` | playbook                       | Omit it: the pod follows the profile's declared lifecycle. If you name it, name that same property. A status worker on a role with no declared lifecycle is refused.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `stages[].subjectStatus`        | stage                          | The IN-PROGRESS status (In Draft, Review): entering the stage moves the subject to it, through the door. Must be an **existing option** of the lifecycle — never invent one.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `stages[].onApproved`           | stage                          | The RESULT status (Scripted, Published, sent, won): reached when the stage's work is APPROVED — its `expectedOutputs` all delivered, else the next stage's gate passing. The subject holding it means the run stands at the NEXT stage. With neither, nothing writes it: whoever finishes the stage moves the subject. Must be an **existing option**.                                                                                                                                                                                                                                                              |
+| `stages[].gate`                 | stage                          | `{kind: human}` at every commitment: send to a client, sign, pay, publish, won/lost, anything irreversible. `{kind: check}` only where the stage's own criteria can be verified. A gated stage writes its status only when the gate passes. A check gate judges the stage being LEFT, so never use it to guard an irreversible status.                                                                                                                                                                                                                                                                              |
+| `stages[].onFail`               | stage                          | `{toStage: <key>}` — where a rejected gate sends the run (rework loop).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `stages[].criteria`             | stage                          | 2–5 binary statements; `check.kind` evidence (cheapest) · capability · judge · human.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `expectedOutputs[]`             | stage or playbook              | What the step must produce: `kind` + `label` + `relationToSubject` (an existing relation slug, or `none`). The UI shows what was produced from this.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Slot blocker fields             | session slot, not the playbook | An agent declares them on a session's outcome (`start_session` / `update_session`), not in an `expectedOutputs` entry: `blocks: {entityId?, to?}` (the thing held up, default the subject; the status it cannot reach yet, default its next), `blockerKey` (snake_case), `clearedBy` (exactly one of `{answer: true}` · `{intent}` · `{playbookId}` · `{capability}`). The thing stays in its status, marked blocked. Shapes: `asks`.                                                                                                                                                                               |
+| `activators[]` (workers)        | playbook                       | `on`: `created` · `enters_status` (+ `status`) · `count` (+ `status`, `min` ≥ 2) · `schedule` (+ `cron`, `timezone`) · `manual` · `run_ended` (+ `playbook`, by name; `outcome`: `done` · `not_done`): a LINK, the next playbook starts on the same subject when the owner's run of that one ends; a loop of links or steps is refused. `size`: `per_thing` (default) · `per_moment` (count and schedule always are). `mode`: `propose` (default) · `run` when cheap and safe. `maxPendingApprovals` (default 20) throttles. Compiled to an automation the owner can pause; it fires once per thing per transition. |
+| `humanOnlyStatuses`             | playbook                       | Legacy: the options no stage owns. Mark a person-only option `humanOnly` on the lifecycle instead; while `statusProperty` is set, `synap catalog validate` still checks that stages and this list cover every option.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `goalTemplate`                  | playbook                       | Placeholders are `{paramName}`. Never `@{arg:…}` (read-only legacy).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `params`                        | playbook                       | The subject is a `type: entity` param. A required param left unanswered becomes a question owed by the person, not an empty string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 Human moments use an `ask` on an owed slot: `confirm` / `choose` (one `recommended`) / `form` / `act` / `provide`
 (connection, file or secret through the vault). Never ask for a secret in a form.
@@ -570,6 +609,248 @@ A `PackageDefinition`: `_meta` (slug/name/description/icon/color/tags),
 `workspaceName`, `description`, `profiles`, `views`, `entityLinks`, optional
 `dependencies`. The scaffolded YAML and `--from-workspace` both produce this
 shape — never hand-write JSON against the raw DB row shape.
+
+---
+
+# Connect a capability: API keys, OAuth through Nango, MCP servers
+
+Read this before you author a capability that calls an outside service. It says which connection kind to pick, how to declare it, what the person must do, and what each error means. The rest of authoring (scaffold, validate, publish, compose) is `system/synap-market/author-and-publish`.
+
+**Synap hard-wires no provider (founder decision, 30 Nov 2026).** The customer connects the way they choose: a key in the pod's vault, their OWN Nango account, an MCP server, a bridge, or code. Never tell a person they must use Synap's broker.
+
+## Pick the connection kind
+
+A tool's `credentialRef` scheme IS its connection kind. The pod resolves exactly these schemes; any other fails at the first call.
+
+| Scheme         | Who holds the secret                                                                                                                   | Who can use it                                                                                                                                      | Self-hosted pod                                          | Pick it when                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `vault://`     | The pod's vault, encrypted. The person types the key at install.                                                                       | The person who installed it; the capability's own tools run with it, no second grant. With `podWide: true` on a pod-wide install: every member.     | Works: offline, no cost, no lock-in.                     | An API key, a token, anything a person can paste. **The default.**      |
+| `nango://`     | Nango, an OAuth broker, holds and refreshes the tokens. The pod holds none.                                                            | Each person connects their own account; a call uses the acting person's latest connection for that provider.                                        | Only with the pod admin's own Nango key.                 | The API needs OAuth (sign in with Google, Slack, Notion).               |
+| `mcp://`       | The MCP server; its auth header comes from a vault entry.                                                                              | Every agent, once an owner approves the server under Settings → MCP Servers.                                                                        | Works (calls go through the pod's intelligence service). | The service already speaks MCP.                                         |
+| `code-host://` | The pod holds none: the Control Plane mints a short token per call from the person's GitHub connection, verified by the Control Plane. | Each person connects GitHub in pod admin; a call uses the acting person's verified connection, narrowed to its repository (read levels for a read). | Not yet (needs a Control Plane).                         | GitHub (`code-host://github`, the only target). Never `nango://github`. |
+
+No credential at all: a know-how capability (instruction skills, `tools: []`). A bridge (Telegram, Discord) or code run on a computer is not a scheme: its token is a `vault://` key (catalog: `telegram-bridge`).
+
+Each scheme runs only some tool kinds: `vault://` → `api`, `provider`, `external`; `nango://` → `provider`, `external`; `mcp://` → `mcp`, `provider`, `external`; `code-host://` → `provider`, `external`.
+
+## A. An API key in the vault (the default)
+
+Scaffold it, then replace every `example` and `Replace:` value:
+
+`run_capability market.scaffold {slug: "acme", category: "capability", auth: "api-key"}`
+
+It saves a draft whose `definition.capability` is exactly this (derived from the catalog's `generic-apikey`):
+
+```json
+{
+  "key": "acme",
+  "name": "Acme",
+  "description": "What Acme does — replace this before publishing.",
+  "params": [
+    {
+      "name": "apiKey",
+      "label": "Acme API key",
+      "type": "password",
+      "required": true,
+      "description": "The Acme API key. Kept encrypted in the pod's vault, never in the definition.",
+      "obtain": {
+        "url": "https://example.com/settings/api-keys",
+        "steps": [
+          "Replace: open the provider's API keys page",
+          "Replace: create a key and copy it"
+        ]
+      }
+    }
+  ],
+  "vault": [
+    {
+      "ref": "apiKeySecret",
+      "name": "Acme API key",
+      "value": "{{apiKey}}",
+      "type": "api_key"
+    }
+  ],
+  "tools": [
+    {
+      "name": "acme_api",
+      "kind": "api",
+      "description": "Authenticated HTTP access to the Acme API.",
+      "credentialRef": "apiKeySecret",
+      "executor": "is-agent",
+      "config": {
+        "baseUrl": "https://api.example.com",
+        "auth": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer "
+        }
+      }
+    }
+  ],
+  "skills": [
+    {
+      "name": "acme_get",
+      "kind": "declarative",
+      "scope": "pod",
+      "description": "Reads one Acme resource. Args: { path: string } (relative, e.g. \"v1/records\").",
+      "requires": ["acme_api"],
+      "executionMode": "sync",
+      "parameters": {
+        "path": "string"
+      },
+      "metadata": {
+        "readOnly": true
+      },
+      "providerSpec": {
+        "tool": "acme_api",
+        "method": "GET",
+        "pathTemplate": "/{{path}}",
+        "paramMapping": {
+          "path": {
+            "required": true,
+            "encode": "path"
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+- `vault[].value` is ONE placeholder of a declared param (`"{{apiKey}}"`), never a key.
+- `tools[].credentialRef` names a `vault[].ref`; the pod rewrites it to `vault://<id>` at install.
+- `config.auth` is `{in: "header" | "query", name, prefix}`. Default: header `Authorization`, prefix `Bearer `. A key sent as `X-Api-Key: <key>`: `{"in": "header", "name": "X-Api-Key", "prefix": ""}`. A key in the query string: `{"in": "query", "name": "api_key"}`.
+- `config.baseUrl` is the provider's fixed public https host: the publish confirm page shows the person where the key goes.
+- The key param is `password`, `required`, has no `default`, and has `obtain` (an https `url`, 1 to 7 steps of at most 200 characters): the install form shows the steps beside the field.
+- `podWide: true` on a vault entry only for ONE shared pod key (a service account); it applies only to a pod-wide install.
+- A verb calls the tool by name (`providerSpec.tool`); the pod injects the key server-side, the agent never sees it. Mark each read `metadata.readOnly: true`, or every agent call is filed as a proposal. Only a read: a `readOnly` verb runs without asking, so the install proposal is the person's only review of it.
+
+## B. OAuth through Nango
+
+Write it by hand from this example (trimmed from the catalog's `notion`):
+
+```json
+{
+  "key": "acme-notion",
+  "name": "Acme Notion",
+  "description": "Searches Notion. PRECONDITION: a Nango integration with providerConfigKey 'notion' must exist in the Nango account this pod uses, and each person must connect their Notion account (Sources › Add a source) before install.",
+  "tools": [
+    {
+      "name": "notion",
+      "kind": "provider",
+      "description": "Notion REST API through Nango.",
+      "credentialRef": "nango://notion",
+      "executor": "is-agent",
+      "config": {
+        "providerConfigKey": "notion"
+      }
+    }
+  ],
+  "skills": [
+    {
+      "name": "notion_search",
+      "kind": "declarative",
+      "scope": "pod",
+      "description": "Searches Notion pages and databases by title. Args: { query: string }.",
+      "requires": ["notion"],
+      "executionMode": "sync",
+      "parameters": {
+        "query": "string"
+      },
+      "metadata": {
+        "readOnly": true
+      },
+      "providerSpec": {
+        "tool": "notion",
+        "method": "POST",
+        "pathTemplate": "/v1/search",
+        "headers": {
+          "Notion-Version": "2022-06-28"
+        },
+        "body": {
+          "query": "{{query}}"
+        },
+        "paramMapping": {
+          "query": {
+            "required": true
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+- `credentialRef` is `nango://<providerConfigKey>` and `config.providerConfigKey` repeats it. No `vault`, no key param.
+- **Write the precondition in the capability's `description`:** a Nango integration with that `providerConfigKey` (and the scopes the verbs need) must exist in the Nango account the pod uses, and each person connects their account BEFORE install.
+- **Bring your own Nango key.** A customer cannot add integrations to Synap's managed broker. They create the integration in their OWN Nango account, and the pod admin saves that Nango secret key in the pod's vault (Security). On a pod managed by the control plane that save is refused until the pod runs with `SYNAP_CONNECTOR_BROKER=local`: "This pod's connections are brokered by its control plane, so a local Nango key would bypass the broker. To self-host connectors instead, set SYNAP_CONNECTOR_BROKER=local on the pod." Tell the person that; never promise an integration on the managed broker.
+- No broker at all: the pod has no OAuth of its own yet. Offer an API key (A) when the service has one, or an MCP server (C).
+
+## C. An MCP server
+
+Declare `mcpServers[]` and point a tool (`kind: "mcp"`) at `mcp://<server slug>`, with `config.serverSlug` (catalog: `freellmapi`). The server's key is a vault entry: `"auth": {"credentialRef": "<vault ref>", "header": "Authorization", "prefix": "Bearer "}`. That `credentialRef` takes only a `vault[]` ref or `vault://<id>`: the install refuses `nango://` or `mcp://` there. `toolPolicy.inline` lists the reads an agent may call directly; every other tool is governed. The server lands unapproved: an owner approves it under Settings → MCP Servers.
+
+## Whose key a call uses: `authBinding` and `scopes`
+
+Both are optional fields of a `tools[]` entry.
+
+- `authBinding`: `"static"` (the default: the tool's own `credentialRef`), `"per_user"` (the acting person's own key for this capability), `"per_agent"` (the acting agent's own key) or `"per_entity"` (the run's subject entity's key, e.g. one key per client). The install stores it on the tool; after install only the owner changes it, and the change asks for approval again.
+- A `per_user`, `per_agent` or `per_entity` binding resolves a vault key at run time, so the tool's `credentialRef` must be a vault key (a `vault[]` ref or `vault://<id>`). On a `nango://` or `mcp://` tool the install refuses it: a `nango://` tool already uses the acting person's own connection.
+- `scopes`: a list of strings, the permissions the login asks for as the provider names them (e.g. `["repo", "read:user"]`). Shown to the person; nothing enforces them.
+
+## Who does what
+
+| Step              | You (the agent)                                                              | The person                                                                                                                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Author            | `market.scaffold`, edit the draft, run the checklist below                   | nothing                                                                                                                                                                                                   |
+| Publish           | `market_publish` (call 1 returns `confirm_url`)                              | opens `confirm_url` and confirms; you cannot confirm for them                                                                                                                                             |
+| Install           | `run_capability market.install {slug, kind: "capability"}`: files a proposal | approves it, and types the key in the install form, OR answers your `provide {kind: "secret"}` ask: pass the `vault://<id>` it gives you as the key param (the pod links that secret, it never copies it) |
+| Connect OAuth     | an ask `provide {kind: "connection", service}`                               | signs in to the provider through the connect link (Sources › Add a source), before install                                                                                                                |
+| Bring a Nango key | say what is needed                                                           | the pod admin saves the key in Security                                                                                                                                                                   |
+
+Never ask for a key in chat or in a `form` ask.
+
+## Errors you will see
+
+At publish (`market_publish`, the control plane), one line per problem, `<path>: <message>`; each path starts with `definition.capability.`:
+
+- `vault[i].value`: "must be one placeholder the installer fills (e.g. "{{apiKey}}"), never a value of its own."
+- `tools[i].credentialRef`: "must name an entry of definition.capability.vault (or a nango://, mcp:// or vault:// reference)."
+- `params[i].default`: "a secret param has no default: each installer types their own."
+- `tools[i].config.baseUrl`: "must be an https URL." or "must be a public host, not localhost, a local name or an IP address."
+
+At install (the pod), before anything is written. Every problem is named at once, then "Nothing was installed.":
+
+- "Capability "<key>" cannot be installed: Tool "<name>": credentialRef "<ref>" matches no vault[] entry of this capability. Use ... ; or add a vault[] entry whose ref is "<ref>". (at tools[i].credentialRef)" A typo, or a ref with no `vault[]` entry: fix the ref or add the entry. A scheme the pod cannot call ("uses the scheme "<x>://", which this pod cannot call") and an MCP server key that is not a vault key ("which this field cannot use") read the same way.
+- "Tool "<name>": authBinding "per_user" resolves a vault key per user at run time, but credentialRef "<ref>" is not a vault key. ..." Remove `authBinding`, or point `credentialRef` at a `vault[]` entry. An unknown `authBinding` value or `scopes` that is not a list of strings is refused the same way.
+- "Needs setup: <param label>." A required param (the key) is empty: get it from the person.
+- "Needs setup: connect <provider>." or "Needs setup: reconnect <provider> — its access expired or was revoked." The person has no live Nango connection for it.
+- "Needs setup: <vault name> points at a vault secret you cannot use (or that no longer exists)." The `vault://<id>` you passed is not theirs or was deleted.
+
+At the first call (the pod):
+
+- "Unsupported provider scheme. Supported: nango://, vault://, mcp://, code-host://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
+- "Tool kind "<kind>" is not executable for <scheme>://. Expected one of: ..." The tool's `kind` does not fit its scheme (table above).
+- "No connection broker is configured on this pod" No Nango key: the customer brings their own (B).
+- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/accounts/connect?service=<key>`), or "Sources › Add a source" when the pod has no public URL.
+- "Your "<key>" connection needs to be reconnected — its credential could not be refreshed (...)." The person signs in again.
+- "Vault secret "<id>" could not be resolved (missing or deleted)." The key was deleted: get a new one and run `capability.rotate_key`.
+- "Vault grant check failed: ..." An agent used a key that is not the capability's own and holds no grant for it.
+- "No credential is bound to this principal for "<tool>". Bind one in the capability's Authentication step." (or "this entity") A `per_*` tool found no key for that person, agent or entity: the person binds one.
+- "No MCP server found for "<slug>". Register it under Settings → MCP Servers first." or "MCP server "<slug>" is not approved. An owner must approve it under Settings → MCP Servers before its tools can run."
+
+## Before `market_publish`
+
+- [ ] Every `credentialRef` is a `vault[].ref`, a `nango://<providerConfigKey>`, or `mcp://<slug>` of an `mcpServers[]` entry.
+- [ ] Every tool `kind` fits its scheme.
+- [ ] A `per_user` / `per_agent` / `per_entity` `authBinding` sits only on a vault-key tool; `scopes`, when present, is a list of strings.
+- [ ] Every `vault[].value` is `{{param}}` of a declared param; that param is `password`, `required`, has no `default`, and has `obtain`.
+- [ ] Every `baseUrl` is a public https host: no localhost, no IP address.
+- [ ] No key, token or password anywhere in the definition.
+- [ ] A Nango capability names its precondition (integration key, scopes) in its `description`.
+- [ ] Every read verb, and only a read, has `metadata.readOnly: true`.
+- [ ] The `key` and the slug are your own: an official key is refused (409 `OFFICIAL_CAPABILITY_KEY_RESERVED`).
+- [ ] You told the person what they will do: confirm the publish, approve the install, type the key or sign in.
 
 ---
 

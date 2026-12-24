@@ -9,6 +9,11 @@
  * Used by the admin dashboard to visualize and interact with the system.
  */
 
+import {
+  decodeEventsWindowCursor,
+  encodeEventsWindowCursor,
+  happenedDefaultSince,
+} from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -27,10 +32,10 @@ import {
 import { testConnection } from "@synap/search";
 import { dynamicToolRegistry } from "@synap/ai";
 import { createSynapEvent } from "@synap-core/core";
-import { eventRepository, readBackupStatus } from "@synap/database";
+import { eventRepository, readBackupStatus, podAdmins } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
-import { db, eq, and, desc, sqlDrizzle } from "@synap/database";
+import { db, eq, and, desc, gte, lt, lte, sqlDrizzle } from "@synap/database";
 import {
   users,
   workspaces,
@@ -45,6 +50,7 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import crypto from "node:crypto";
 import { exec as execCb } from "node:child_process";
 import { promisify } from "node:util";
+import { windowMs } from "@synap-core/types/time";
 import { access, readFile } from "node:fs/promises";
 import {
   getDynamicCorsOrigins,
@@ -54,11 +60,23 @@ import { getTrustedIssuerSeedHealth } from "../utils/startup-health.js";
 import { disconnectAllUserConnections } from "../services/capabilities/capability-nango-sync.js";
 import { kratosAdmin } from "@synap/auth";
 import {
+  agentAddsOf,
+  closeOpenAgentAdds,
+} from "../services/host-jobs/host-jobs.js";
+import {
   listServerFaultsForCaller,
   readServerFaultForCaller,
 } from "../services/server-faults/read.js";
 
 const execAsync = promisify(execCb);
+
+/**
+ * THE audit log's read window (decision T5, the time plan c083faca: a
+ * history reads 30 days at a time, 50 rows a page, 200 at most). Every
+ * query of `listAuditLogs` covers at most this much time; a wider ask is
+ * walked window by window. One constant, for every window it reads.
+ */
+const AUDIT_LOG_WINDOW_MS = windowMs("historyReadWindow");
 
 /**
  * System Router
@@ -319,7 +337,12 @@ export const systemRouter = router({
         visibleWhere: eventVisibleWhereFor(ctx),
         eventType: input.eventType,
         userId: input.userId,
-        fromDate: input.since ? new Date(input.since) : undefined,
+        // No start given: THE default floor (a constant), never every chunk.
+        fromDate: input.since
+          ? new Date(input.since)
+          : input.userId
+            ? undefined
+            : happenedDefaultSince(),
         limit: input.limit,
       });
 
@@ -484,7 +507,15 @@ export const systemRouter = router({
         subjectId: input.subjectId,
         correlationId: input.correlationId,
         workspaceId: input.workspaceId,
-        fromDate: input.fromDate ? new Date(input.fromDate) : undefined,
+        // No start given: THE default floor (a constant), never every chunk;
+        // the total below counts the same window.
+        fromDate: input.fromDate
+          ? new Date(input.fromDate)
+          : input.userId || input.subjectId || input.correlationId
+            ? undefined
+            : happenedDefaultSince(
+                input.toDate ? new Date(input.toDate) : new Date()
+              ),
         toDate: input.toDate ? new Date(input.toDate) : undefined,
         limit: input.limit,
         offset: input.offset,
@@ -1491,6 +1522,18 @@ export const systemRouter = router({
   // Distinct from searchEvents (raw debugging tool). This endpoint filters
   // to a fixed set of audit-relevant subject types and resolves user names
   // in a single batch so the UI can render readable rows.
+  //
+  // Any `fromDate` / `toDate`, as before (none: the whole log), read in
+  // BOUNDED windows (decision T5): each query covers at most
+  // AUDIT_LOG_WINDOW_MS, a constant lower bound, so the events hypertable
+  // plans only the chunks it covers. The read walks back window by window
+  // from `toDate` (or now) until the page is filled or `fromDate` (else the
+  // log's first event) is reached. Every filter, the `completed` phase
+  // included, is SQL before the limit: a page is never cut short by rows
+  // dropped after it. Paging: `cursor` (keyset on (timestamp, id), the
+  // previous page's `nextCursor`: exact while rows are written), or the
+  // older `offset`, kept for the callers that page by it (the console's
+  // "Load more"); either crosses windows.
   // ─────────────────────────────────────────────────────────────────────
   listAuditLogs: podAdminProcedure
     .input(
@@ -1505,6 +1548,8 @@ export const systemRouter = router({
         toDate: z.string().datetime().optional(),
         limit: z.number().min(1).max(200).default(50),
         offset: z.number().min(0).default(0),
+        /** The previous page's `nextCursor`: the page right after it. */
+        cursor: z.string().max(120).optional(),
         /**
          * The approvals and changes that went through without a proof of
          * presence (report mode): only `presence.missing` events, and with
@@ -1551,36 +1596,131 @@ export const systemRouter = router({
       // that list.
       const lens = input.presenceMissing;
 
-      const events = await eventRepository.searchEvents({
-        userId: input.userId ?? undefined,
-        eventType: lens ? "presence.missing" : undefined,
-        subjectType: input.subjectType ?? undefined,
-        subjectTypes:
-          lens || input.subjectType ? undefined : AUDIT_SUBJECT_TYPES,
-        dataEquals: lens?.kind
-          ? { key: "proposalType", value: lens.kind }
-          : undefined,
-        actions,
-        workspaceId: input.workspaceId ?? undefined,
-        fromDate: input.fromDate ? new Date(input.fromDate) : undefined,
-        toDate: input.toDate ? new Date(input.toDate) : undefined,
-        limit: input.limit,
-        offset: input.offset,
-      });
+      const until = input.toDate ? new Date(input.toDate) : null;
+      const from = input.fromDate ? new Date(input.fromDate) : null;
+      const cursor = input.cursor
+        ? decodeEventsWindowCursor(input.cursor)
+        : null;
+      if (input.cursor && !cursor) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "`cursor` is not one this read gave (its `nextCursor`).",
+        });
+      }
+      if (cursor && input.offset > 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Page by `cursor` or by `offset`, not both.",
+        });
+      }
 
-      // Restrict to phase=completed so we surface only successful audit events.
-      // Action filtering is now handled by searchEvents on the backend.
-      // `presence.missing` has no phase segment: the lens keeps every row.
-      const filtered = lens
-        ? events
-        : events.filter((ev) => {
-            const parts = ev.eventType.split(".");
-            const phase = parts[parts.length - 1];
-            return phase === "completed";
-          });
+      /** One bounded window `[lo, hi)` (`hi` null: no upper bound but `toDate`). */
+      const readWindow = (lo: Date, hi: Date | null, take: number) =>
+        db
+          .select({
+            id: eventsTable.id,
+            timestamp: eventsTable.timestamp,
+            eventType: eventsTable.type,
+            subjectType: eventsTable.subjectType,
+            subjectId: eventsTable.subjectId,
+            userId: eventsTable.userId,
+            data: eventsTable.data,
+            metadata: eventsTable.metadata,
+            source: eventsTable.source,
+            correlationId: eventsTable.correlationId,
+            // The keyset position at microsecond precision (a Date keeps ms).
+            cursorAt: sqlDrizzle<string>`to_char(${eventsTable.timestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+          })
+          .from(eventsTable)
+          .where(
+            and(
+              gte(eventsTable.timestamp, lo),
+              hi ? lt(eventsTable.timestamp, hi) : undefined,
+              from ? gte(eventsTable.timestamp, from) : undefined,
+              until ? lte(eventsTable.timestamp, until) : undefined,
+              input.userId ? eq(eventsTable.userId, input.userId) : undefined,
+              // Workspace context lives in the column (0223); older rows may
+              // carry it only in `data`.
+              input.workspaceId
+                ? sqlDrizzle`COALESCE(${eventsTable.workspaceId}, ${eventsTable.data}->>'workspaceId') = ${input.workspaceId}`
+                : undefined,
+              lens ? eq(eventsTable.type, "presence.missing") : undefined,
+              input.subjectType
+                ? eq(eventsTable.subjectType, input.subjectType)
+                : lens
+                  ? undefined
+                  : inArray(eventsTable.subjectType, AUDIT_SUBJECT_TYPES),
+              lens?.kind
+                ? sqlDrizzle`${eventsTable.data}->>'proposalType' = ${lens.kind}`
+                : undefined,
+              actions && actions.length > 0
+                ? inArray(
+                    sqlDrizzle`split_part(${eventsTable.type}, '.', 2)`,
+                    actions
+                  )
+                : undefined,
+              // Only the successful audit events (the `completed` phase, the
+              // type's last segment). `presence.missing` has no phase segment:
+              // the lens keeps every row.
+              lens
+                ? undefined
+                : sqlDrizzle`(${eventsTable.type} LIKE '%.completed' OR ${eventsTable.type} = 'completed')`,
+              // Strictly older than the cursor's row, with a plain timestamp
+              // bound the index can use.
+              cursor
+                ? sqlDrizzle`${eventsTable.timestamp} <= ${cursor.at}::timestamptz AND (${eventsTable.timestamp} < ${cursor.at}::timestamptz OR ${eventsTable.id} < ${cursor.id})`
+                : undefined
+            )
+          )
+          .orderBy(desc(eventsTable.timestamp), desc(eventsTable.id))
+          .limit(take);
 
+      // The rows this page needs: the page, one more (is there a next?), and
+      // with `offset` the rows before it, newest first, window by window.
+      const need = (cursor ? 0 : input.offset) + input.limit + 1;
+      const rows: Awaited<ReturnType<typeof readWindow>> = [];
+      const top = Math.min(
+        until?.getTime() ?? Number.POSITIVE_INFINITY,
+        cursor ? Date.parse(cursor.at) + 1 : Number.POSITIVE_INFINITY
+      );
+      // Where the walk stops: `fromDate`, else the log's first event (read
+      // once, only when the first window did not fill the page).
+      let floor: number | null = from?.getTime() ?? null;
+      let hi: Date | null = Number.isFinite(top) ? new Date(top) : null;
+      let lo = new Date((hi?.getTime() ?? Date.now()) - AUDIT_LOG_WINDOW_MS);
+      for (;;) {
+        rows.push(...(await readWindow(lo, hi, need - rows.length)));
+        if (rows.length >= need) break;
+        if (floor === null) {
+          const [first] = await db
+            .select({
+              // Whole seconds, rounded down: a floor at or before that event.
+              at: sqlDrizzle<
+                string | null
+              >`to_char(min(${eventsTable.timestamp}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+            })
+            // read-guard: the log's FIRST event is the walk's floor, so this
+            // read cannot have a lower bound (any bound would be a guess that
+            // hides older rows of "the whole log"). It runs at most once per
+            // page, only when no `fromDate` was given and the first window did
+            // not fill the page; it returns one value, and every row read
+            // stays in bounded windows.
+            .from(eventsTable);
+          floor = first?.at ? Date.parse(first.at) : lo.getTime();
+        }
+        if (lo.getTime() <= floor) break;
+        hi = lo;
+        lo = new Date(lo.getTime() - AUDIT_LOG_WINDOW_MS);
+      }
+      const skipped = cursor ? rows : rows.slice(input.offset);
+      const page = skipped.slice(0, input.limit);
+      const last = page[page.length - 1];
+      const nextCursor =
+        skipped.length > input.limit && last
+          ? encodeEventsWindowCursor(last.cursorAt, last.id)
+          : null;
       // Batch-resolve actor user info so the UI can show readable names.
-      const uniqueUserIds = Array.from(new Set(filtered.map((e) => e.userId)));
+      const uniqueUserIds = Array.from(new Set(page.map((e) => e.userId)));
       const actorMap: Record<
         string,
         { id: string; email: string | null; name: string | null }
@@ -1602,7 +1742,7 @@ export const systemRouter = router({
       // Resolve workspace names for the optional "workspace" column.
       const uniqueWorkspaceIds = Array.from(
         new Set(
-          filtered
+          page
             .map((e) => (e.data as Record<string, unknown>)?.workspaceId)
             .filter((v): v is string => typeof v === "string" && v.length > 0)
         )
@@ -1619,7 +1759,7 @@ export const systemRouter = router({
       }
 
       return {
-        events: filtered.map((ev) => {
+        events: page.map((ev) => {
           const parts = ev.eventType.split(".");
           const wsId = (ev.data as Record<string, unknown>)?.workspaceId;
           return {
@@ -1632,15 +1772,22 @@ export const systemRouter = router({
             subjectId: ev.subjectId,
             userId: ev.userId,
             workspaceId: typeof wsId === "string" ? wsId : null,
-            source: ev.source,
+            // The shapes the repository read answered (`EventRecord`), so
+            // the console's types are unchanged.
+            source: ev.source as string,
             correlationId: ev.correlationId ?? null,
-            data: ev.data,
-            metadata: ev.metadata,
+            data: ev.data as Record<string, unknown>,
+            metadata: (ev.metadata ?? undefined) as
+              Record<string, unknown> | undefined,
           };
         }),
         actors: actorMap,
         workspaces: workspaceMap,
         availableSubjectTypes: AUDIT_SUBJECT_TYPES,
+        /** The `fromDate` asked, or null (the whole log, read window by window). */
+        from: from?.toISOString() ?? null,
+        /** Pass back as `cursor` for the next (older) page; null on the last. */
+        nextCursor,
       };
     }),
 
@@ -1696,40 +1843,17 @@ export const systemRouter = router({
       // Last-pod-admin guard. We only run this check when the target is
       // currently a pod admin themselves — deleting a non-admin can never
       // affect the admin headcount.
-      const podAdminWorkspace = await db.query.workspaces.findFirst({
-        where: eq(workspaces.systemSlug, "pod-admin"),
-        columns: { id: true },
-      });
-
-      if (podAdminWorkspace) {
-        const targetIsPodAdmin = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-            eq(workspaceMembers.userId, input.userId),
-            inArray(workspaceMembers.role, ["admin", "owner"])
-          ),
-          columns: { id: true },
+      // THE reader of the pod role (R3 W2): the pod's owner and admins.
+      const { admins: podAdminSeats } = await podAdmins(db);
+      if (
+        podAdminSeats.some((a) => a.userId === input.userId) &&
+        podAdminSeats.length - 1 <= 0
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Cannot delete the last pod admin. Promote another user to admin first.",
         });
-
-        if (targetIsPodAdmin) {
-          const remainingAdmins = await db
-            .select({ value: count() })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-                inArray(workspaceMembers.role, ["admin", "owner"])
-              )
-            );
-          const remaining = (remainingAdmins[0]?.value ?? 0) - 1;
-          if (remaining <= 0) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message:
-                "Cannot delete the last pod admin. Promote another user to admin first.",
-            });
-          }
-        }
       }
 
       // Connections live outside the pod database (the broker grant), so they
@@ -1756,7 +1880,7 @@ export const systemRouter = router({
 
         // 2. Agent users this human spawned. Identified via
         //    users.agent_metadata->>'createdByUserId' = <target.id>. Their
-        //    own memberships and api keys are cleaned up alongside.
+        //    api keys are cleaned up alongside.
         const childAgents = await tx
           .select({ id: users.id })
           .from(users)
@@ -1768,9 +1892,6 @@ export const systemRouter = router({
           );
         const childAgentIds = childAgents.map((row) => row.id);
         if (childAgentIds.length > 0) {
-          await tx
-            .delete(workspaceMembers)
-            .where(inArray(workspaceMembers.userId, childAgentIds));
           // Through the revoke door first: a hard DELETE alone leaves the
           // keys validating from the verification cache for up to 30s.
           await revokeApiKeys(tx, {
@@ -1781,6 +1902,12 @@ export const systemRouter = router({
           await tx
             .delete(apiKeys)
             .where(inArray(apiKeys.userId, childAgentIds));
+          // An add of these agents waiting for a computer never runs now.
+          await closeOpenAgentAdds(
+            agentAddsOf(childAgentIds),
+            "The agent was removed.",
+            tx
+          );
           await tx.delete(users).where(inArray(users.id, childAgentIds));
         }
 
@@ -1823,6 +1950,30 @@ export const systemRouter = router({
           ? "Off-host, encrypted"
           : "This host only"
         : null,
+      // The Backups page (ui-design 83f02b68 A): where the copy went, the
+      // last restore test, how often a copy runs and the newest runs. Pod
+      // admins only, so a run's reason is shown; its counts never are.
+      offsite: s.offsite,
+      health: s.status,
+      lastAttemptAt: s.lastBackup ? new Date(s.lastBackup.at) : null,
+      lastAttemptDetail:
+        s.lastBackup?.status === "ok" ? null : (s.lastBackup?.detail ?? null),
+      lastDrill: s.lastDrill
+        ? {
+            at: new Date(s.lastDrill.at),
+            status: s.lastDrill.status,
+            detail: s.lastDrill.detail,
+          }
+        : null,
+      cadenceMinutes: s.cadenceMinutes,
+      recent: s.recent.map((r) => ({
+        kind: r.kind,
+        status: r.status,
+        at: new Date(r.at),
+        sizeBytes: r.sizeBytes,
+        offsite: r.kind === "backup" ? Boolean(r.snapshotId) : null,
+        detail: r.detail,
+      })),
     };
   }),
 });

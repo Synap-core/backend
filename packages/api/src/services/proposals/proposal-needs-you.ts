@@ -29,7 +29,9 @@ import {
   inArray,
   focusSessions,
   proposalSnoozes,
+  needsYouClassSince,
   needsYouSessionClassSql,
+  sessionAgentEventClocks,
   drizzleSql,
 } from "@synap/database";
 import {
@@ -46,13 +48,24 @@ import {
   type ProposalWaitsRow,
 } from "./proposal-waits.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { sessionIdsBlockingOpenPr } from "../dev-loop/open-pr-blocking.js";
+import { cannotApplyYet } from "@synap-core/types/proposals/cannot-apply";
+import { resolveProposalAttention } from "@synap-core/types/proposals/attention";
+import {
+  sessionIdsBlockingOpenPr,
+  type OpenPrBlockingRead,
+} from "../dev-loop/open-pr-blocking.js";
 
 export interface ProposalNeedsYouRow extends ProposalWaitsRow {
   createdAt: Date | string;
 }
 
-/** id → class, for every PENDING row (a decided row has no class). */
+/**
+ * id → class, for every PENDING row (a decided row has no class), and for a
+ * failed approval the pod handed back to the AI that filed it (decision A1,
+ * `data.failure.handling`): `working`, out of the headline, read by the ONE
+ * attention rule. A failed approval the person holds keeps no class, as
+ * before (the door counts it in the headline).
+ */
 export async function classifyPendingProposals(
   rows: readonly ProposalNeedsYouRow[],
   reader: SessionReader,
@@ -63,10 +76,57 @@ export async function classifyPendingProposals(
      * its own reader floor (a page that read them once). Absent = read here.
      */
     openPrSessionIds?: ReadonlySet<string>;
+    /**
+     * The open-PR read to ask (a needs-you read's ONE shared read,
+     * `sharedOpenPrRead`). Absent = `sessionIdsBlockingOpenPr` under `reader`.
+     */
+    openPrRead?: OpenPrBlockingRead;
   } = {}
 ): Promise<Map<string, NeedsYouProposalClass>> {
   const pending = rows.filter((r) => r.status === "pending");
   const out = new Map<string, NeedsYouProposalClass>();
+  // A failed approval handed back to an AI: `working`, unless that AI's
+  // session has ended (then it is the person's again: no class, in the
+  // headline). Their statuses are read in one batch, under the reader's floor.
+  const handedBack = rows.filter(
+    (r) =>
+      r.status === "approval_failed" &&
+      resolveProposalAttention({ status: r.status, data: r.data }) === "notice"
+  );
+  const handedBackSessionIds = [
+    ...new Set(
+      handedBack
+        .map((r) => r.sessionId)
+        .filter((id): id is string => !!id && isUuid(id))
+    ),
+  ];
+  const handedBackStatus = new Map<string, string>();
+  if (handedBackSessionIds.length > 0) {
+    const found = await db
+      .select({ id: focusSessions.id, status: focusSessions.status })
+      .from(focusSessions)
+      .where(
+        and(
+          inArray(focusSessions.id, handedBackSessionIds),
+          sessionReadableWhere(reader)
+        )
+      );
+    for (const s of found) handedBackStatus.set(s.id, s.status);
+  }
+  for (const row of handedBack) {
+    const sessionStatus = row.sessionId
+      ? (handedBackStatus.get(row.sessionId) ?? null)
+      : null;
+    if (
+      resolveProposalAttention({
+        status: row.status,
+        data: row.data,
+        sessionStatus,
+      }) === "notice"
+    ) {
+      out.set(row.id, "working");
+    }
+  }
   if (pending.length === 0) return out;
   const sessionIds = [
     ...new Set(
@@ -76,16 +136,29 @@ export async function classifyPendingProposals(
     ),
   ];
   const proposalIds = pending.map((r) => r.id).filter(isUuid);
-  const [waits, sessions, snoozes] = await Promise.all([
+  // The sessions' agent events, read in ONE grouped pass and joined in: read
+  // per session they decompressed the events hypertable once each. Only the
+  // class is read, so from the Stopped cutoff on (`needsYouClassSince`): a
+  // constant time bound on the hypertable that moves no class.
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    sessionIds,
+    needsYouClassSince(now)
+  );
+  // The open-PR fact needs only the ids, so it is read beside the rest (a
+  // shared read starts once every consumer asked: asking early starts it
+  // early).
+  const [waits, sessions, snoozes, blocking] = await Promise.all([
     resolveProposalWaits(pending, reader),
     sessionIds.length > 0
       ? db
           .select({
             id: focusSessions.id,
             status: focusSessions.status,
-            sessionClass: drizzleSql<NeedsYouSessionClass>`${needsYouSessionClassSql("focus_sessions", now)}`,
+            sessionClass: drizzleSql<NeedsYouSessionClass>`${needsYouSessionClassSql("focus_sessions", now, clocks)}`,
           })
           .from(focusSessions)
+          .leftJoin(clocks.table, clocks.on)
           .where(
             and(
               inArray(focusSessions.id, sessionIds),
@@ -116,11 +189,13 @@ export async function classifyPendingProposals(
       : Promise.resolve(
           [] as Array<{ proposalId: string; snoozedUntil: Date }>
         ),
+    opts.openPrSessionIds
+      ? Promise.resolve(opts.openPrSessionIds)
+      : opts.openPrRead
+        ? opts.openPrRead(sessionIds)
+        : sessionIdsBlockingOpenPr(reader, sessionIds),
   ]);
   const sessionOf = new Map(sessions.map((s) => [s.id, s]));
-  const blocking =
-    opts.openPrSessionIds ??
-    (await sessionIdsBlockingOpenPr(reader, sessionIds));
   const snoozedUntilOf = new Map(
     snoozes.map((s) => [s.proposalId, s.snoozedUntil])
   );
@@ -137,6 +212,8 @@ export async function classifyPendingProposals(
         sessionClass: session?.sessionClass ?? null,
         snoozedUntil: snoozedUntilOf.get(row.id) ?? null,
         blocksOpenPr: sessionId !== null && blocking.has(sessionId),
+        held: cannotApplyYet({ status: row.status, data: row.data }, now)?.held,
+        proposalType: row.proposalType,
       },
       now
     );

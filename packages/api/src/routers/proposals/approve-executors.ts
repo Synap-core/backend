@@ -31,8 +31,10 @@ import { registerPropertyDefExecutors } from "./executors/property-def.js";
 import { registerFocusSessionExecutors } from "./executors/focus-session.js";
 import { registerFocusSessionOrchestrateExecutor } from "./executors/focus-session-orchestrate.js";
 import { registerDevApprovalExecutors } from "./executors/dev-approval.js";
+import { registerObservationAcceptExecutors } from "./executors/observation-accept.js";
 import { registerProjectExecutors } from "./executors/project.js";
 import { registerViewExecutors } from "./executors/view.js";
+import { registerWhiteboardExecutors } from "./executors/whiteboard.js";
 import { registerProfileExecutors } from "./executors/profile.js";
 import { registerSkillExecutors } from "./executors/skill.js";
 import { registerToolExecutors } from "./executors/tool.js";
@@ -45,6 +47,7 @@ import { registerPlaybookExecutors } from "./executors/playbook.js";
 import { registerPlaybookStageGateExecutors } from "./executors/playbook-stage-gate.js";
 import { registerTrackExecutors } from "./executors/track.js";
 import { registerLinkExecutors } from "./executors/link.js";
+import { registerSurfaceExecutors } from "./executors/surface.js";
 import { registerProjectFilingExecutors } from "./executors/project-filing.js";
 import { registerLibraryExecutors } from "./executors/library.js";
 import { registerShareExecutors } from "../../services/sharing/share-executors.js";
@@ -65,6 +68,8 @@ import { registerVaultExecutors } from "./executors/vault.js";
 import { registerWebhookExecutors } from "./executors/webhook.js";
 import { registerAppExecutors } from "./executors/app.js";
 import { registerAgentExecutors } from "./executors/agent.js";
+import { registerAgentDutyExecutors } from "./executors/agent-duty.js";
+import { registerPersonalityExecutors } from "./executors/personality.js";
 import { registerTrustedIssuerExecutors } from "./executors/trusted-issuer.js";
 import { registerCatchAllExecutor } from "./executors/catch-all.js";
 
@@ -86,8 +91,10 @@ export function registerApproveExecutors(): void {
   registerFocusSessionExecutors();
   registerFocusSessionOrchestrateExecutor();
   registerDevApprovalExecutors();
+  registerObservationAcceptExecutors();
   registerProjectExecutors();
   registerViewExecutors();
+  registerWhiteboardExecutors();
   registerProfileExecutors();
   registerSkillExecutors();
   registerToolExecutors();
@@ -100,6 +107,7 @@ export function registerApproveExecutors(): void {
   registerPlaybookStageGateExecutors();
   registerTrackExecutors();
   registerLinkExecutors();
+  registerSurfaceExecutors();
   registerProjectFilingExecutors();
   registerLibraryExecutors();
   // `share/create` (share + publish, Sites W2/W5a). Idempotent: `routers/shares.ts`
@@ -120,6 +128,8 @@ export function registerApproveExecutors(): void {
   registerWebhookExecutors();
   registerAppExecutors();
   registerAgentExecutors();
+  registerAgentDutyExecutors();
+  registerPersonalityExecutors();
   registerTrustedIssuerExecutors();
   // Wildcard catch-all — registered LAST (see module docstring).
   registerCatchAllExecutor();

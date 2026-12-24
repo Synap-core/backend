@@ -60,6 +60,9 @@ const h = vi.hoisted(() => ({
   startAnswer: null as null | Record<string, unknown>,
 }));
 
+vi.mock("../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -331,6 +334,11 @@ beforeAll(async () => {
     seen.add(name);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   expect(seen.has("session_stage_runs")).toBe(true);
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
@@ -579,6 +587,11 @@ describe("risk 2: a Synap AI turn that ends while a step is away", () => {
     await q(`update focus_sessions set current_stage = 'ship' where id = $1`, [
       sessionId,
     ]);
+    // The turn did something: a write filed in the session (`turn-effect.ts`).
+    await q(
+      `insert into proposals (id, session_id, status, agent_user_id, created_at) values ($1, $2, 'auto_approved', 'agent-synap', now())`,
+      [randomUUID(), sessionId]
+    );
     expect(await settle(sessionId)).toBe("completed");
     expect(await runStatus(sessionId)).toBe("completed");
   });

@@ -11,7 +11,9 @@
  *   (`revertable`, computed by the same planner `proposals.revert` runs) and
  *   the viewer may decide it; an applied change that cannot be undone says
  *   so instead of offering nothing.
- * - Every row is a door: the decision's own page, with its receipt.
+ * - Every row is a door: on the object it changed or made, the change drawn
+ *   there with its decided line (`proposalOpenPath`, the ONE rule, founder
+ *   7 Dec 2026); else the decision's own page, with its receipt.
  */
 
 import { describeHeldWritesProposal } from "@synap-core/types/proposals/deferred-writes";
@@ -29,9 +31,15 @@ import {
 import type { StatusKind } from "../../components/status-pill";
 import type { WorkEntry } from "@synap-core/types/work-view";
 import { decisionEntry } from "../../../_lib/timeline/timeline-model";
-import { proposalHeading } from "../../../proposal/[id]/proposal-heading";
 import {
+  proposalHeading,
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "@synap-core/types/proposals/readings";
+import {
+  proposalOpenPath,
   proposalRequesterParts,
+  type ProposalOpenFacts,
   type ProposalRequesterFacts,
 } from "@synap-core/types/proposals";
 
@@ -41,9 +49,16 @@ export interface HistoryProposal extends ProposalRequesterFacts {
   status: string;
   proposalType?: string | null;
   targetType?: string | null;
+  targetId?: string | null;
   targetName?: string | null;
+  /** The changed entity's own kind, as the pod read it. */
+  targetProfileSlug?: string | null;
+  /** The pod's resolved refs, where an id-only target finds its name. */
+  objectRefs?: unknown;
   data?: unknown;
   request?: { data?: unknown } | null;
+  /** What its approval made that the viewer may open (`proposals.list`). */
+  landed?: ProposalOpenFacts["landed"];
   workspaceName?: string | null;
   approverName?: string | null;
   reviewedAt?: Date | string | null;
@@ -89,8 +104,13 @@ export interface HistoryRow {
   decidedAt: Date | string | null;
   space: string | null;
   undo: HistoryUndo;
-  /** The decision's own page: what it changed and its receipt. */
+  /**
+   * The row's door: the object it changed or made, the change drawn there
+   * (`proposalOpenPath`); else the decision's own page and its receipt.
+   */
   href: string;
+  /** The door leads to the object, not to the decision's own page. */
+  onObject: boolean;
   /** The row as the ONE timeline entry (`entryOf`): what the list draws. */
   entry: WorkEntry;
 }
@@ -127,12 +147,24 @@ function pastTitle(p: HistoryProposal): string {
     data: payload,
   });
   if (verbRun) return verbRun.recordTitle;
+  // The object by its kind and its name ("Updated Decision “Ship Monday”"),
+  // never "Updated Job" five times (review 0d30741a).
   return buildObjectActionTitle({
     action: String(p.proposalType ?? "change"),
-    objectKind: String(p.targetType ?? ""),
-    objectName: p.targetName ? String(p.targetName) : undefined,
+    objectKind: subjectKindOf(p),
+    objectName: proposalSubjectName(p, payload) ?? undefined,
     mood: "past",
   });
+}
+
+/** The kind of object a decision was about: the one reading, never "Entity". */
+function subjectKindOf(p: HistoryProposal): string {
+  return p.targetType
+    ? proposalSubjectKind(
+        { ...p, targetType: String(p.targetType) },
+        p.request?.data ?? p.data
+      )
+    : "";
 }
 
 function whoOf(p: HistoryProposal, askedBy: string | null): ProposalWho | null {
@@ -154,20 +186,22 @@ export function historyRow(p: HistoryProposal): HistoryRow {
   const title = pastTitle(p);
   const who = whoOf(p, askedBy);
   const decidedAt = p.reviewedAt ?? p.updatedAt ?? null;
+  const objectPath = proposalOpenPath(p);
   return {
     id: p.id,
     title,
     status: p.status,
     statusLabel: resolveStatusLabel(p.status),
     tone: STATUS_TONE[p.status] ?? "unknown",
-    kindLabel: resolveObjectNoun(p.targetType),
+    kindLabel: resolveObjectNoun(subjectKindOf(p) || null),
     targetType: p.targetType ?? null,
     askedBy,
     who,
     decidedAt,
     space: p.workspaceName ?? null,
     undo: undoOf(p),
-    href: `/proposal/${encodeURIComponent(p.id)}`,
+    href: objectPath ?? `/proposal/${encodeURIComponent(p.id)}`,
+    onObject: objectPath !== null,
     entry: decisionEntry({
       id: p.id,
       status: p.status,

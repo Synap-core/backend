@@ -10,6 +10,23 @@ block (a card, a view, a chart). A `[[kind:id|label]]` marker (`inline-patterns.
 NAMES a record inline, as a chip, inside a sentence. Documents use both; chat
 replies use only markers. Never put a `:::synap-*` directive in a chat reply.
 
+### Before you write: connected, not only structured
+
+Headings and tables make a document structured; these make it connected. Check
+each before a report, a brief or notes:
+
+- **Every record is named with a marker** (`[[entity:<id>|<name>]]`), never a
+  raw id or an 8-character short id in the text.
+- **A record the reader must see** is a `:::synap-entity` card.
+- **A number you measured** is a snapshot `synap-cell` (a chart with `data` +
+  `capturedAt`, below), not a figure pasted into prose.
+- **An open choice for the person** is a `:::synap-ask` block, never a prose
+  question or a table of questions.
+- **A decision taken** is a `decision` entity: capture it first
+  (`synap_capture`), then name it with a marker using the id the receipt
+  returns. A decision written only as prose cannot be found, linked or revisited.
+- **After the write**, read `diagnostics` on the receipt and fix what it names.
+
 ### Syntax
 
 <!-- brief:start -->
@@ -84,7 +101,7 @@ Which database should the service use?
 :::
 ````
 
-On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room).
+On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room). Only `synap_create_document` (without `attachTo`) and `synap_update_document` file a question; every other door (a surface or `attachTo`, an entity body, a capture, a plan step) refuses a definition with the fix, so write the question in a document through one of those two, then attach the document where it belongs (`synap_attach_surface`, or `synap_create_document({entityId})` for an entity's body).
 
 - **Use an ask** for one real decision or one missing fact that changes what happens next: a choice between options, a go/no-go, a value only the person has. Mark exactly ONE option `recommended` when you have a view.
 - **Do not**: write the question in prose; put many asks in one document (a handful of related questions is a form, one `mode:"form"` ask; more than that is a conversation, not a document); ask something whose answer changes nothing; ask what you can read in the pod (`synap_ask`) or decide by a stated default (name the default in the prose instead).
@@ -112,7 +129,7 @@ Rules for a snapshot:
   beside it.
 - **Keep the query keys** (`profileSlug`, `groupBy`, `aggregation`, …) next to
   `data`, so "Make live" reads the same thing.
-- **`data` has the chart's shape**, which `synap_list_widgets` (surface
+- **`data` has the chart's shape**, which `synap_list_cells` (placement
   `document`) shows per chart in its example:
   - line / area / profit-loss: `[{"x":"2026-09-01","y":4}]` (x = an ISO date or a number)
   - bar / pie / funnel / radar: `[{"label":"Done","value":12}]`
@@ -131,7 +148,7 @@ Rules for a snapshot:
 A content LANGUAGE is a fenced block whose source IS the content: ` ```mermaid `
 for a diagram, ` ```math ` for a display equation (LaTeX), any other language
 for code. It has no props and no fallback, and relay and exports show its
-source. `synap_list_widgets` (surface `document`) returns these as `fences`,
+source. `synap_list_cells` (placement `document`) returns these as `fences`,
 each with its `aiHint`: read them there rather than from memory. There is no
 ` ```chart ` fence (a chart is a `synap-cell`), and inline `$…$` math is off.
 
@@ -174,12 +191,16 @@ POST /api/hub/documents
   "title": "Meeting notes — 2026-07-12",
   "type": "markdown",
   "entityId": "ent_event_kickoff",
-  "content": "# Kickoff meeting\n\n:::synap-entity{id=\"ent_event_kickoff\"}\n:::\n\n## Decisions\n- Ship the pilot by August 1\n\n## Action items\n- [ ] Draft the rollout plan"
+  "content": "# Kickoff meeting\n\n:::synap-entity{id=\"ent_event_kickoff\"}\n:::\n\n## Decisions\n- [[entity:ent_decision_pilot|Ship the pilot by August 1]]\n\n## Action items\n- [ ] Draft the rollout plan"
 }
 ```
 
 The event entity renders as a live card at the top of the notes — attendees,
-time, status stay current even if the entity changes later. `entityId` attaches
+time, status stay current even if the entity changes later. The decision was
+captured before the notes were written (`synap_capture` with one `decision`
+entity, which returned `ent_decision_pilot`), so the line under "Decisions"
+names a real record the person can open and the work can link to, not a
+sentence. `entityId` attaches
 the new document as that entity's body; the response's `attached` field reports
 the outcome (the attach is a governed entity update, so it can itself be
 `proposed`, and it is `skipped` while the document is awaiting review).

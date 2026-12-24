@@ -6,7 +6,10 @@
 import { describe, it, expect } from "vitest";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
+  mergeCriteria,
   readCriteria,
   resolveStageGate,
 } from "./index.js";
@@ -42,12 +45,25 @@ describe("readCriteria", () => {
     expect(out[0]!.statement).toBe("Typecheck passes");
   });
 
-  it("truncates at MAX_SESSION_CRITERIA", () => {
-    const many = Array.from({ length: MAX_SESSION_CRITERIA + 3 }, (_, i) => ({
+  it("truncates at MAX_STORED_SESSION_CRITERIA, the largest list a door stores", () => {
+    const many = Array.from(
+      { length: MAX_STORED_SESSION_CRITERIA + 3 },
+      (_, i) => ({ ...ok, key: `k${i}` })
+    );
+    expect(readCriteria(many)).toHaveLength(MAX_STORED_SESSION_CRITERIA);
+  });
+
+  // Findings ff3e5706, 466ea662: a playbook's 12 used to fill the session's 12,
+  // and a reader cut whatever came after — the playbook's last criteria.
+  it("keeps a full playbook's criteria AND the session's own", () => {
+    const own = [0, 1, 2].map((i) => ({ ...ok, key: `own${i}` }));
+    const playbook = Array.from({ length: MAX_SESSION_CRITERIA }, (_, i) => ({
       ...ok,
-      key: `k${i}`,
+      key: `pb${i}`,
     }));
-    expect(readCriteria(many)).toHaveLength(MAX_SESSION_CRITERIA);
+    const read = readCriteria(mergeCriteria(own as never, playbook as never));
+    expect(read).toHaveLength(MAX_SESSION_CRITERIA + 3);
+    expect(read.at(-1)!.key).toBe(`pb${MAX_SESSION_CRITERIA - 1}`);
   });
 
   it("keeps required:false and drops non-string optional fields", () => {
@@ -98,6 +114,41 @@ describe("readCriteria", () => {
     });
     expect(c).toEqual({ ...ok, outputKey: "pr-backend", stageKey: "pr" });
   });
+
+  // P8 (pathways): a measure's arguments ride on `check.params`; a reader
+  // that rebuilt the check without them would turn every measure into a
+  // capability run with no question to answer.
+  it("round-trips check.params; a non-object one is dropped, the criterion kept", () => {
+    const measured = {
+      key: "ten-meetings",
+      statement: "Ten meetings are logged",
+      check: {
+        kind: "capability",
+        capability: "measure.check",
+        params: {
+          op: "entities.list",
+          params: { profileSlug: "meeting" },
+          threshold: 10,
+          comparator: "gte",
+        },
+      },
+    };
+    const [c] = readCriteria(JSON.parse(JSON.stringify([measured])));
+    expect(c).toEqual(measured);
+    const [s] = collectPlaybookCriteria({
+      stages: [{ key: "meet", criteria: [measured] }],
+    });
+    expect(s).toEqual({ ...measured, stageKey: "meet" });
+    for (const params of ["x", 3, null, ["op"]]) {
+      const [loose] = readCriteria([
+        { ...measured, check: { ...measured.check, params } },
+      ]);
+      expect(loose!.check).toEqual({
+        kind: "capability",
+        capability: "measure.check",
+      });
+    }
+  });
 });
 
 describe("collectPlaybookCriteria", () => {
@@ -123,6 +174,80 @@ describe("collectPlaybookCriteria", () => {
 
   it("an empty playbook has no criteria", () => {
     expect(collectPlaybookCriteria({})).toEqual([]);
+  });
+
+  it("returns every criterion a playbook carries, past any cap (the merge decides)", () => {
+    const stages = Array.from({ length: 10 }, (_, s) => ({
+      key: `s${s}`,
+      criteria: [0, 1, 2].map((i) => ({ ...ok, key: `s${s}c${i}` })),
+    }));
+    expect(collectPlaybookCriteria({ stages })).toHaveLength(30);
+  });
+});
+
+describe("a criterion copied from the goal (fromGoal)", () => {
+  const goalCopy = {
+    ...ok,
+    statement: "The goal's wording",
+    required: false,
+    fromGoal: "goal-1",
+  };
+
+  it("survives the reader, and never comes from a playbook", () => {
+    expect(readCriteria([goalCopy])[0]!.fromGoal).toBe("goal-1");
+    expect(collectPlaybookCriteria({ criteria: [goalCopy] })).toEqual([
+      { ...ok, statement: "The goal's wording", required: false },
+    ]);
+  });
+
+  it("yields to the playbook's criterion under the same key, so its check is not loosened", () => {
+    const own = readCriteria([goalCopy, { ...ok, key: "mine" }]);
+    const playbook = readCriteria([ok]);
+    expect(mergeCriteria(own, playbook)).toEqual([
+      { ...ok, key: "mine" },
+      playbook[0],
+    ]);
+    // CONTROL: the session's own wording still wins.
+    const { fromGoal: _g, ...declared } = own[0]!;
+    expect(mergeCriteria([declared], playbook)).toEqual([declared]);
+  });
+});
+
+describe("criteriaOverflow", () => {
+  const list = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...ok,
+      key: `${prefix}${i}`,
+      check: { kind: "judge" as const },
+    }));
+
+  it("a playbook's 12 and 12 of the session's own fit", () => {
+    expect(
+      criteriaOverflow(
+        list(MAX_SESSION_CRITERIA, "own"),
+        list(MAX_SESSION_CRITERIA, "pb")
+      )
+    ).toBeNull();
+  });
+
+  it("one past the stored cap is refused, in counts", () => {
+    expect(
+      criteriaOverflow(
+        list(MAX_SESSION_CRITERIA + 1, "own"),
+        list(MAX_SESSION_CRITERIA, "pb")
+      )
+    ).toMatch(
+      /at most 24 criteria: its playbook brings 12 and it declares 13 of its own, 25 in all/
+    );
+  });
+
+  it("a key the session shares with its playbook counts once", () => {
+    expect(
+      criteriaOverflow(
+        list(MAX_SESSION_CRITERIA + 1, "k"),
+        list(MAX_SESSION_CRITERIA, "k")
+      )
+    ).toBeNull();
   });
 });
 

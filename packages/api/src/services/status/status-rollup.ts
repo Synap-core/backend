@@ -33,6 +33,7 @@ import {
   projectTracks,
   ProfileResolutionService,
   relations,
+  uuidFromTextSql,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import type { SQL } from "drizzle-orm";
@@ -201,7 +202,7 @@ function goalSessions(goalIds: string[]): SQL {
       FROM ${focusSessions} WHERE ${filed}
     UNION
     SELECT ${focusSessions.id}::text AS id, ${links.toId} AS key, ${focusSessions.status} AS status
-      FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id}::text = ${links.fromId}
+      FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}
      WHERE ${serving}`;
 }
 
@@ -389,7 +390,7 @@ export async function readGoalGroupWork(
          AND ${links.toType} = 'session'
     )
     SELECT DISTINCT ${focusSessions.id}::text AS id, 'all' AS key
-      FROM lineage JOIN ${focusSessions} ON ${focusSessions.id}::text = lineage.id
+      FROM lineage JOIN ${focusSessions} ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`lineage.id`)}
      WHERE ${workAndTrackedRunsWhere()}`;
   const [counted, moved] = await Promise.all([
     db.execute(
@@ -869,7 +870,7 @@ export async function readScopeMoves(input: {
  * `links-type-ssot` tripwire's typed-reader scan.
  */
 function goalAdvancesWhere(workspaceId: string): SQL {
-  return drizzleSql`${projectTracks.id}::text IN (SELECT ${links.fromId} FROM ${links} WHERE ${and(
+  return drizzleSql`${projectTracks.id} IN (SELECT ${uuidFromTextSql(drizzleSql`${links.fromId}`)} FROM ${links} WHERE ${and(
     eq(links.linkType, "advances"),
     eq(links.fromType, "track"),
     eq(links.toType, "workspace"),

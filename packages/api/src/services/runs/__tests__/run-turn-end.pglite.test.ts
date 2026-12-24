@@ -16,6 +16,7 @@
  * channel visibility predicate (its own suite).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -65,9 +66,19 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
+// A completed turn here DID its work: this suite is about what the turn end
+// does next, not about judging the turn (`run-turn-end-failed` owns
+// no_effect). Until A6 the judgement's read failed in this fixture (no
+// `events` table) and a failed read answers "applied"; with `events` stood up
+// for the questions' Waits it is pinned instead of relied on by accident.
+vi.mock("../turn-effect.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  judgeTurnEffect: async () => "applied" as const,
+}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => undefined,
@@ -146,6 +157,7 @@ import {
   tools,
   playbookRuns,
   lifecycleTransitionOutbox,
+  eventOutbox,
   proposals,
   automationRuns,
   sessionStageRuns,
@@ -317,9 +329,14 @@ describe("complete-run settles the run from how the IS turn ended (B8)", () => {
       // Who works each step (0422): a completed turn reads it (risk 2).
       sessionStageRuns,
       lifecycleTransitionOutbox,
+      // A run's ask OWES its slot_asked fact in the slot's transaction
+      // (durable-events W-a): the owe needs its outbox table.
+      eventOutbox,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),

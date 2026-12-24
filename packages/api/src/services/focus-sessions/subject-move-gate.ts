@@ -61,7 +61,7 @@ import {
   type PlaybookStage,
 } from "@synap/playbooks";
 import { loadSessionProcess } from "@synap/jobs/utils/session-process.js";
-import { FOLLOWING_SESSION_STATUSES } from "@synap/jobs/utils/following-sessions.js";
+import { IN_FLIGHT_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { refuseAgentGateBypass } from "./gate-bypass-floor.js";
 import {
   advanceSessionStage,
@@ -115,7 +115,7 @@ export async function planSubjectMoveGates(input: {
     .where(
       and(
         eq(focusSessions.subjectEntityId, input.entityId),
-        inArray(focusSessions.status, [...FOLLOWING_SESSION_STATUSES]),
+        inArray(focusSessions.status, [...IN_FLIGHT_SESSION_STATUSES]),
         isNotNull(focusSessions.playbookId)
       )
     );
@@ -206,10 +206,18 @@ export async function enterGatedStages(input: {
       const then = res.onFail
         ? ` The session went back to stage "${res.onFail.toStage}".`
         : " The session waits until the check passes.";
+      // A check whose AI judge could not run did not FAIL: it holds, and its
+      // reason says why and how the owner moves it on. Calling it "did not
+      // pass" told the agent the work was judged wanting when nothing was
+      // judged at all.
+      const verdict =
+        res.check.notJudged && res.check.reason
+          ? `whose check holds: ${res.check.reason}`
+          : `whose check did not pass (${res.check.failing.join(", ")}).`;
       held ??= {
         kind: "held",
         sessionId: session.id,
-        reason: `Moving ${input.property} to "${input.to}" enters stage "${name}", whose check did not pass (${res.check.failing.join(", ")}). The status was not moved.${then}`,
+        reason: `Moving ${input.property} to "${input.to}" enters stage "${name}", ${verdict} The status was not moved.${then}`,
       };
     }
   }

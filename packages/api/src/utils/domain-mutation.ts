@@ -38,6 +38,7 @@ import { auditLog, type AuditLogOpts } from "./audit-log.js";
 import { emitSideEffects, type SideEffectPayload } from "@synap/events";
 import { isConnectionSyncProposal, type EventRecord } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { chainCauseOf } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "domain-mutation" });
 
@@ -152,6 +153,14 @@ export interface DomainMutationOpts {
    * governance-critical appends whose success gates downstream state.
    */
   throwOnError?: boolean;
+  /**
+   * The fact was also OWED in the write's transaction (`oweEvent`,
+   * durable-events plan E2, shadow): its id and time. The log row takes them,
+   * so the owed delivery adopts it and appends nothing more (`events` is keyed
+   * on (id, timestamp)), and the fan-out names the fact as durable so the
+   * matcher fires once whichever emit arrives first.
+   */
+  owed?: { id: string; at: Date };
 }
 
 /**
@@ -177,7 +186,12 @@ export async function recordDomainMutation(
     source: opts.source,
     data: opts.logData ?? opts.data,
     throwOnError: opts.throwOnError,
+    ...(opts.owed ? { id: opts.owed.id, timestamp: opts.owed.at } : {}),
   });
+
+  // The chain leaves as THE cause record (reactions plan R2); the caller's
+  // option keeps its older names.
+  const cause = chainCauseOf({ automationContext: opts.automationContext });
 
   // Fire-and-forget fan-out. The origin lookup runs INSIDE the chain: it must
   // resolve before the matcher job is enqueued, but the caller never waits on it.
@@ -205,9 +219,10 @@ export async function recordDomainMutation(
         // `resolveAutomationEventFingerprintId` reads, so a unique id there would
         // give every event a unique fingerprint and silently disable the
         // exactly-once claim. See `SideEffectPayload.eventId`.
-        eventId: record?.id ?? null,
+        eventId: opts.owed?.id ?? record?.id ?? null,
+        ...(opts.owed ? { durable: true } : {}),
         sessionId: opts.sessionId ?? null,
-        automationContext: opts.automationContext,
+        ...(cause ? { cause } : {}),
         ...(origin ? { origin } : {}),
         data: opts.data,
       })

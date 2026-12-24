@@ -7,9 +7,10 @@
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import { sql } from "@synap/database";
+import { readPodEmbeddingModel, sql } from "@synap/database";
 import { intelligenceHubClient } from "../../clients/intelligence-hub.js";
 import { config } from "@synap-core/core";
+import { SEARCH_COLLECTIONS, indexCollection } from "./search-collections.js";
 import { withoutUnlistableEntityHits } from "../../services/retrieval/listable-search-hits.js";
 import { withinGrantSearchHits } from "../../services/retrieval/grant-bounded-search-hits.js";
 
@@ -26,18 +27,7 @@ export const searchRouter = router({
         userId: z.string(),
         query: z.string().min(1).max(500),
         workspaceId: z.string().optional(),
-        collections: z
-          .array(
-            z.enum([
-              "entities",
-              "documents",
-              "views",
-              "projects",
-              "chat_threads",
-              "agents",
-            ])
-          )
-          .optional(),
+        collections: z.array(z.enum(SEARCH_COLLECTIONS)).optional(),
         limit: z.number().min(1).max(100).default(20),
         page: z.number().min(1).default(1),
       })
@@ -53,7 +43,7 @@ export const searchRouter = router({
         // userId (that let any hub-read key read another user's whole index).
         userId: ctx.userId as string,
         workspaceId: input.workspaceId,
-        collections: input.collections,
+        collections: input.collections?.map(indexCollection),
         limit: input.limit,
         page: input.page,
       });
@@ -75,14 +65,7 @@ export const searchRouter = router({
     .input(
       z.object({
         userId: z.string(),
-        collection: z.enum([
-          "entities",
-          "documents",
-          "views",
-          "projects",
-          "chat_threads",
-          "agents",
-        ]),
+        collection: z.enum(SEARCH_COLLECTIONS),
         query: z.string().min(1).max(500),
         workspaceId: z.string().optional(),
         limit: z.number().min(1).max(100).default(20),
@@ -93,7 +76,7 @@ export const searchRouter = router({
       const { searchService } = await import("@synap/search");
 
       const response = await searchService.searchCollection(
-        input.collection,
+        indexCollection(input.collection),
         input.query,
         {
           // SECURITY: search by the AUTHENTICATED owner, never the request's
@@ -246,7 +229,10 @@ export const searchRouter = router({
       // 1. Generate embedding for query
       let embedding: number[];
       try {
-        embedding = await intelligenceHubClient.generateEmbedding(input.query);
+        embedding = await intelligenceHubClient.generateEmbedding(
+          input.query,
+          await readPodEmbeddingModel()
+        );
       } catch (error) {
         console.error("Failed to generate embedding:", error);
         // Return empty results if embedding fails

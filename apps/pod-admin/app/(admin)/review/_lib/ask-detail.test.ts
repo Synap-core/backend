@@ -257,10 +257,49 @@ describe("askView — one control per mode", () => {
     });
   });
 
+  it("choose: a risky option keeps its caution (it was dropped before)", () => {
+    const c = askView(
+      slot({
+        mode: "choose",
+        options: [
+          { label: "Safe", recommended: true },
+          { label: "Risky", caution: "Needs a sign-in" },
+        ],
+      })
+    ).control;
+    if (c.mode !== "choose") throw new Error("choose");
+    expect(c.options.map((o) => o.caution)).toEqual([
+      undefined,
+      "Needs a sign-in",
+    ]);
+  });
+
+  it("choose: the list unless the ask opts into one recommendation that fits", () => {
+    const presentationOf = (ask: Ask) => {
+      const c = askView(slot(ask)).control;
+      return c.mode === "choose" ? c.presentation : null;
+    };
+    expect(presentationOf(choose)).toBe("list");
+    expect(presentationOf({ ...choose, presentation: "recommendation" })).toBe(
+      "recommendation"
+    );
+    // Opted in, but nothing is recommended: the list (wrong rule: the flag alone).
+    expect(
+      presentationOf({
+        mode: "choose",
+        presentation: "recommendation",
+        options: [{ label: "A" }, { label: "B" }],
+      })
+    ).toBe("list");
+  });
+
   it("form: a control per field, constraints kept, credential fields dropped", () => {
-    const c = askView(slot(form)).control;
+    const view = askView(slot(form));
+    const c = view.control;
     if (c.mode !== "form") throw new Error("form");
-    expect(c.title).toBe("Billing details");
+    // The form's title is the card's heading, said once (plan 25a50ba4 L2).
+    expect(view.heading).toBe("Billing details");
+    expect(c).not.toHaveProperty("title");
     expect(c.fields.map((f) => [f.key, f.control, f.inputType])).toEqual([
       ["email", "text", "email"],
       ["seats", "number", "text"],
@@ -405,6 +444,31 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     expect(
       answerCall(open, { type: "choose", key: OTHER_KEY, other: " " }).ok
     ).toBe(false);
+  });
+
+  it("form: a field opens with the value the pod already knows", () => {
+    const s = slot({
+      mode: "form",
+      form: {
+        fields: [
+          { key: "angle", label: "Angle", type: "text", required: true },
+          { key: "takes", label: "Takes", type: "number", initial: 2 },
+          { key: "dry", label: "Dry run", type: "boolean", initial: true },
+        ],
+      },
+    });
+    const view = askView(s).control;
+    if (view.mode !== "form") throw new Error("form");
+    const draft = initialFormDraft(view.fields);
+    expect(draft).toEqual({ angle: "", takes: "2", dry: true });
+    const built = answerCall(s, {
+      type: "form",
+      draft: { ...draft, angle: "calm" },
+    });
+    expect(built.ok && built.call.value).toEqual({
+      type: "form",
+      values: { angle: "calm", takes: 2, dry: true },
+    });
   });
 
   it("form: field hints first, then the values the pod receives", () => {

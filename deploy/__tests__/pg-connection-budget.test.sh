@@ -37,10 +37,25 @@
 #      service passes it the SAME variable the `-c max_connections` reads, with
 #      the same shipped default; TS_TUNE_MEMORY reads POSTGRES_TUNE_MEMORY; and
 #      NO_TS_TUNE is not set (it would drop the sizing in silence).
-#   H. the postgres command sets no parameter but max_connections: a `-c` there
+#   H. the postgres command sets no parameter but PG_COMMAND_PARAMS
+#      (max_connections, shared_preload_libraries, and
+#      pg_stat_statements.track_planning: a statistic, no memory and no plan
+#      change, so it may reach every pod on its next update; and
+#      pg_stat_statements.max: ~8 MB of shared memory at 20000, a statistic's
+#      capacity, not the pod's sizing): a `-c` there
 #      changes every RUNNING pod on its next update, while sizing must change
 #      a pod only at initdb or through `synap tune-postgres` (the opt-in).
 #      A new `-c` is a decision: add it to PG_COMMAND_PARAMS with its reason.
+#   J. the postgres command sets pg_stat_statements.track_planning=on.
+#   K. the postgres command sets pg_stat_statements.max to at least 20000
+#      (the default 5000 was full on the founder's pod, 17 Dec 2026).
+#   I. the postgres command preloads `pg_stat_statements` (without it no pod
+#      can say which query costs: a read of the view fails) AND keeps
+#      `timescaledb`, since `-c shared_preload_libraries` replaces the list the
+#      image's postgresql.conf sets (only `timescaledb`, measured 2026-11-26).
+#      NOT covered: a later image whose postgresql.conf preloads more; the
+#      `-c` list would drop it (compare `SHOW shared_preload_libraries` on a
+#      fresh cluster of that image).
 #   Non-vacuity: the known consumers are all found, and the ${...} resolver
 #   still reads a literal sample.
 #
@@ -160,7 +175,13 @@ for i, c in enumerate(cmd):
         pg_max = int(m.group(1))
 
 # G. the initdb tune sizes for the real connection ceiling and the pod's memory share
-PG_COMMAND_PARAMS = {"max_connections"}  # H: each one changes running pods on update
+# H: each one changes running pods on update, on purpose:
+#   max_connections — the pools' worst case must fit (D);
+#   shared_preload_libraries — pg_stat_statements on every pod (I); it sizes
+#     nothing but its own fixed table (pg_stat_statements.max, K).
+#   pg_stat_statements.max — how many statements it keeps (K): ~0.4 KB of
+#     shared memory each, ~8 MB at 20000, not the pod's sizing.
+PG_COMMAND_PARAMS = {"max_connections", "shared_preload_libraries", "pg_stat_statements.track_planning", "pg_stat_statements.max"}
 raw_env = pg.get("environment") or {}
 raw_cmd = pg.get("command") or []
 raw_cmd = raw_cmd if isinstance(raw_cmd, list) else str(raw_cmd).split()
@@ -177,6 +198,29 @@ for i, c in enumerate(cmd):
         if param not in PG_COMMAND_PARAMS:
             fails.append(f"H: postgres command sets -c {c}: it would change every running pod on its next update (size at initdb, or opt in with synap tune-postgres)")
 
+# I. pg_stat_statements is preloaded, and timescaledb is still preloaded
+preload = [c.split("=", 1)[1] for i, c in enumerate(cmd)
+           if i > 0 and cmd[i - 1] == "-c" and c.startswith("shared_preload_libraries=")]
+libs = [l.strip() for l in (preload[-1].split(",") if preload else []) if l.strip()]
+if "pg_stat_statements" not in libs:
+    fails.append(f"I: postgres command does not preload pg_stat_statements (-c shared_preload_libraries={','.join(libs) or '<absent>'}): a read of pg_stat_statements fails, no pod can say which query costs")
+if preload and "timescaledb" not in libs:
+    fails.append(f"I: postgres command sets -c shared_preload_libraries={','.join(libs)} without timescaledb: it replaces the image's list, and TimescaleDB would not load")
+
+# J. planning time is counted (plan D6): without it, a statement's planning
+#    appears in no pg_stat_statements total.
+if "pg_stat_statements.track_planning=on" not in [c for i, c in enumerate(cmd) if i > 0 and cmd[i - 1] == "-c"]:
+    fails.append("J: postgres command does not set -c pg_stat_statements.track_planning=on: planning time stays invisible in pg_stat_statements")
+
+# K. pg_stat_statements keeps enough statements to measure the rare ones: at
+#    the default 5000 the founder's pod evicted ~5% of them 763 times in 10
+#    days, and an hourly statement was gone before a window closed.
+PGSS_MAX_FLOOR = 20000
+pgss_max = [c.split("=", 1)[1] for i, c in enumerate(cmd)
+            if i > 0 and cmd[i - 1] == "-c" and c.startswith("pg_stat_statements.max=")]
+if not pgss_max or not pgss_max[-1].isdigit() or int(pgss_max[-1]) < PGSS_MAX_FLOOR:
+    fails.append(f"K: postgres command sets pg_stat_statements.max={pgss_max[-1] if pgss_max else '<absent: 5000>'}, under {PGSS_MAX_FLOOR}: the table fills and evicts the rare statements before they can be measured")
+
 total = sum(n for _, _, n in rows)
 print(f"  budget (shipped defaults) vs postgres max_connections={pg_max}:")
 for name, what, n in rows:
@@ -190,6 +234,7 @@ for f in fails:
 if not fails:
     print(f"  ✓ {len(consumers)} Postgres consumers, every pool capped, worst case {total} < max_connections {pg_max}")
     print(f"  ✓ sizing: the initdb tune reads TS_TUNE_MAX_CONNS={raw_env.get('TS_TUNE_MAX_CONNS')} (= -c max_connections) and TS_TUNE_MEMORY; the command sets only {sorted(PG_COMMAND_PARAMS)}")
+    print(f"  ✓ preload: {','.join(libs)} (pg_stat_statements readable, timescaledb kept)")
 known = {"backend", "backend-canary", "backend-worker", "realtime", "backend-migrate", "kratos", "kratos-migrate", "postgres-backup"}
 nv = known <= consumers and "postgres" in svcs
 print(("  ✓ " if nv else "  ✗ ") + f"non-vacuity: consumers {sorted(consumers)} (must include {sorted(known)})")

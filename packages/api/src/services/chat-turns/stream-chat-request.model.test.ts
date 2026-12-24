@@ -4,7 +4,8 @@
  *    overrides (prompt append, tools, steps) kept: the request's overrides replace what the IS would read itself;
  *  - a model the pod has not enabled (a disabled provider's, or one nobody lists) is a 400 and NO turn is reserved,
  *    nothing is sent to the IS;
- *  - no `model` = the IS body carries no `agentOverrides` and the overrides are not even read (today's behaviour);
+ *  - no `model` = the person's stored overrides ride as they are (their model: person > space > pod default, W3);
+ *    a failed read omits them and the turn still runs (the IS reads them itself), never sent as "no overrides";
  *  - a failed read of the person's overrides refuses the turn (503) instead of sending "no overrides".
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +18,7 @@ const spies = vi.hoisted(() => {
     target: vi.fn(),
     overrides: vi.fn(),
     fetch: vi.fn(),
+    personality: vi.fn(),
   };
 });
 
@@ -76,6 +78,10 @@ vi.mock("./enabled-models.js", async (importOriginal) => {
   };
 });
 
+vi.mock("../personalities/personalities.js", () => ({
+  resolveTurnPersonalityForDoor: (...a: unknown[]) => spies.personality(...a),
+}));
+
 const { handleChatStream } = await import("./stream-chat-request.js");
 
 const PERSON_OVERRIDES = {
@@ -108,6 +114,9 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ ok: true, workspaceId: "ws", channelId: "ch" });
   spies.overrides.mockReset().mockResolvedValue(PERSON_OVERRIDES);
+  spies.personality
+    .mockReset()
+    .mockResolvedValue({ ok: true, personality: null });
   spies.fetch
     .mockReset()
     .mockImplementation(
@@ -167,19 +176,82 @@ describe("POST chat/stream with a model", () => {
 });
 
 describe("POST chat/stream without a model", () => {
-  it("the IS body is unchanged: no agentOverrides, overrides not read", async () => {
+  const BASE_BODY = {
+    query: "hello",
+    threadId: "ch",
+    userId: "person",
+    // The turn acts as the person's personal AI (decision 6b45c6c3).
+    agentUserId: "synap-ai",
+    workspaceId: "ws",
+    agentType: "meta",
+    stream: true,
+  };
+
+  it("the person's stored overrides reach the IS as they are (their model included)", async () => {
     const res = await post({});
     expect(res.status).toBe(200);
     expect(sentBody()).toEqual({
-      query: "hello",
-      threadId: "ch",
+      ...BASE_BODY,
+      agentOverrides: PERSON_OVERRIDES,
+    });
+    expect(spies.overrides).toHaveBeenCalledWith({
       userId: "person",
-      // The turn acts as the person's personal AI (decision 6b45c6c3).
-      agentUserId: "synap-ai",
       workspaceId: "ws",
       agentType: "meta",
-      stream: true,
     });
-    expect(spies.overrides).not.toHaveBeenCalled();
   });
+
+  it("no override row: the IS is told there is none (null)", async () => {
+    spies.overrides.mockResolvedValue(null);
+    await post({});
+    expect(sentBody()).toEqual({ ...BASE_BODY, agentOverrides: null });
+  });
+
+  it("a failed read is omitted, never sent as 'no overrides': the turn still runs", async () => {
+    spies.overrides.mockResolvedValue(undefined);
+    const res = await post({});
+    expect(res.status).toBe(200);
+    expect(sentBody()).toEqual(BASE_BODY);
+  });
+});
+
+// The personality the turn wears (design 880e6ec7 §4): resolved BEFORE a turn
+// is reserved, sent whole next to agentOverrides.
+describe("POST chat/stream with a personality", () => {
+  const CRITIC = {
+    slug: "critic",
+    name: "Critic",
+    instructions: "Pressure-test every idea.",
+    skills: ["risk-review"],
+    contextRefs: [],
+    toolEmphasis: [],
+    modelTier: "advanced",
+  };
+
+  it("the resolved personality reaches the IS body, read for this person, channel and space", async () => {
+    spies.personality.mockResolvedValue({ ok: true, personality: CRITIC });
+    const res = await post({ personality: "critic" });
+    expect(res.status).toBe(200);
+    expect(spies.personality).toHaveBeenCalledWith(
+      { userId: "person", pick: "critic", channelId: "ch", workspaceId: "ws" },
+      expect.any(Function)
+    );
+    expect(sentBody().personality).toEqual(CRITIC);
+    expect(sentBody().agentOverrides).toEqual(PERSON_OVERRIDES);
+  });
+
+  it.each([
+    [400, 'No personality "nope" is available to you'],
+    [503, "Could not read the personality for this turn"],
+  ])(
+    "a %s: no turn reserved, nothing sent to the IS",
+    async (status, error) => {
+      spies.personality.mockResolvedValue({ ok: false, status, error });
+      const res = await post({ personality: "nope" });
+      expect(res.status).toBe(status);
+      expect((await res.json()).error).toBe(error);
+      expect(spies.begin).not.toHaveBeenCalled();
+      expect(spies.fetch).not.toHaveBeenCalled();
+    }
+  );
 });

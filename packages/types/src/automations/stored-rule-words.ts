@@ -182,18 +182,48 @@ function serviceOf(
   return null;
 }
 
+/** A raw token (`notification`, `dev.pr_merged`): a stored label that is not words. */
+const MACHINE_TOKEN = /^[a-z][a-z0-9]*([_.:-][a-z0-9]+)*$/;
+
+/**
+ * A label stored on a step, when it is words a person wrote ("A pull request
+ * merged"), else null: a raw token ("entity_create", "dev.pr_merged") is not
+ * words. The one test every reader of a stored step label applies.
+ */
+export function storedLabelWords(label: unknown): string | null {
+  const text = typeof label === "string" ? label.trim() : "";
+  return text && !MACHINE_TOKEN.test(text) ? text : null;
+}
+
+/**
+ * The trigger step's own stored label, when it is words: what the author
+ * called the moment the automation starts. Null when the flow has no
+ * trigger step or its label is a token.
+ */
+export function storedTriggerLabel(flow: unknown): string | null {
+  const trigger = flowNodes(flow).find((n) => n.type === "trigger");
+  return storedLabelWords(trigger?.data?.label);
+}
+
 /**
  * WHEN words for a stored trigger. Schedules read through `cronWords`; a
- * trigger this renderer cannot phrase falls back to `fallback` (the shared
- * prose) rather than a raw token.
+ * first-party event through the event wording. A trigger this rule has no
+ * words for (an outside fact such as `dev.pr_merged`, a trigger type it does
+ * not know) reads as the trigger step's own label when it is words
+ * (`triggerLabel`, see `storedTriggerLabel`), then `fallback` (the shared
+ * prose), and only then a humanized token. A schedule or a first-party event
+ * never reads its stored label: the words follow the trigger as it is now,
+ * never a label an edit left behind.
  */
 export function ruleWhenWords(
   triggerType: string,
   triggerConfig: Record<string, unknown> | null | undefined,
-  fallback?: string | null
+  fallback?: string | null,
+  triggerLabel?: string | null
 ): RuleWhenWords {
   const config = triggerConfig ?? {};
   const none = { noun: null, service: null, watches: [], onlyIf: [] };
+  const authored = storedLabelWords(triggerLabel);
   if (triggerType === "manual") return { text: "When you run it", ...none };
   if (triggerType === "webhook")
     return { text: "When a webhook arrives", ...none };
@@ -202,10 +232,18 @@ export function ruleWhenWords(
       (typeof config.expression === "string" && config.expression) ||
       (typeof config.cron === "string" && config.cron) ||
       "";
-    return { text: cronWords(expr) ?? "On a custom schedule", ...none };
+    const timezone =
+      typeof config.timezone === "string" ? config.timezone : undefined;
+    return {
+      text: cronWords(expr, timezone) ?? "On a custom schedule",
+      ...none,
+    };
   }
   if (triggerType !== "event") {
-    return { text: fallback?.trim() || humanizeToken(triggerType), ...none };
+    return {
+      text: authored ?? (fallback?.trim() || humanizeToken(triggerType)),
+      ...none,
+    };
   }
 
   const pattern =
@@ -220,9 +258,11 @@ export function ruleWhenWords(
   // An observation (`dev.commit`) is phase-less and names its own fact.
   if (!firstParty) {
     return {
-      text: pattern
-        ? `${humanizeToken(pattern.replace(/\./g, "_"))} is recorded`
-        : "An event happens",
+      text:
+        authored ??
+        (pattern
+          ? `${humanizeToken(pattern.replace(/\./g, "_"))} is recorded`
+          : "An event happens"),
       noun: null,
       service,
       watches: [],

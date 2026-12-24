@@ -27,6 +27,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { CapabilityDefinitionSchema } from "../routers/hub-protocol/rest/capabilities.js";
+import { capabilityAuthProblems } from "@synap-core/types/capability-manifest";
 
 // From packages/api/src/__tripwires__ up to the monorepo root (Code/synap).
 const REPO_ROOT = join(import.meta.dirname, "../../../../..");
@@ -101,7 +102,47 @@ describe("shipped capability templates are appliable", () => {
       ).toEqual([]);
       expect(result.success).toBe(true);
     });
+
+    // The install refuses a credentialRef the runtime cannot call (lane A1,
+    // audit ac781d9c): every shipped manifest must pass that rule UNCHANGED,
+    // or the check would break a live capability.
+    it(`${rel} passes the install's auth check`, () => {
+      const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+        spec?: Parameters<typeof capabilityAuthProblems>[0];
+      };
+      expect(capabilityAuthProblems(manifest.spec ?? {})).toEqual([]);
+    });
   }
+
+  it("the auth check is non-vacuous: the corpus carries credentialRefs of every kind", () => {
+    // A corpus with no refs (or a field renamed under the scan) passes the
+    // per-file check above trivially. Count what it actually looked at.
+    const kinds = new Set<string>();
+    let refs = 0;
+    for (const file of TEMPLATE_FILES) {
+      const spec = (
+        JSON.parse(readFileSync(file, "utf8")) as {
+          spec?: { tools?: Array<{ credentialRef?: unknown }> };
+        }
+      ).spec;
+      for (const t of spec?.tools ?? []) {
+        if (typeof t.credentialRef !== "string") continue;
+        refs++;
+        kinds.add(/^([a-z]+):\/\//.exec(t.credentialRef)?.[1] ?? "vault[] ref");
+      }
+    }
+    expect(refs).toBeGreaterThanOrEqual(20);
+    expect([...kinds]).toEqual(
+      expect.arrayContaining(["mcp", "nango", "vault[] ref"])
+    );
+    // And the check can still see a wrong one (self-check on a literal sample).
+    expect(
+      capabilityAuthProblems({
+        vault: [{ ref: "apiKeySecret" }],
+        tools: [{ name: "t", credentialRef: "apiKeySecrt" }],
+      })
+    ).toHaveLength(1);
+  });
 });
 
 /**

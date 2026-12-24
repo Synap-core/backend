@@ -7,7 +7,7 @@
  * a reader does not pull the account-recovery dependencies in. A failed read
  * THROWS; an absent or unknown value is the default.
  */
-import { getDb } from "@synap/database";
+import { and, drizzleSql, eq, getDb } from "@synap/database";
 import { podSettings } from "@synap/database/schema";
 import {
   DEFAULT_CLOUD_TRUST,
@@ -48,4 +48,53 @@ export async function readCloudSignInSettings(): Promise<{
     federationIssuer:
       typeof issuer === "string" && issuer.trim() ? issuer : null,
   };
+}
+
+/**
+ * The bootstrap's recovery choice (contract b64cc9f4, Pod item 3): the
+ * issuer's `initial-owner-bootstrap` assertion may carry `cloudTrust`; it is
+ * written ONLY when the pod has no Cloud trust stored yet, so it never
+ * overrides the owner's own choice (and a retried bootstrap after the owner
+ * changed it changes nothing). The guard is in the UPDATE itself. Returns
+ * whether it wrote. A failed write THROWS.
+ */
+export async function writeCloudTrustIfUnset(
+  mode: CloudTrustMode,
+  now: Date = new Date()
+): Promise<boolean> {
+  const db = await getDb();
+  const value = JSON.stringify({
+    cloudTrust: mode,
+    updatedAt: now.toISOString(),
+  });
+  const [existing] = await db
+    .select({ id: podSettings.id })
+    .from(podSettings)
+    .orderBy(podSettings.createdAt)
+    .limit(1);
+  if (!existing) {
+    await db
+      .insert(podSettings)
+      .values({ settings: { accountRecovery: JSON.parse(value) } });
+    return true;
+  }
+  const written = await db
+    .update(podSettings)
+    .set({
+      settings: drizzleSql`jsonb_set(
+        coalesce(${podSettings.settings}, '{}'::jsonb),
+        '{accountRecovery}',
+        coalesce(${podSettings.settings} -> 'accountRecovery', '{}'::jsonb) || ${value}::jsonb,
+        true
+      )`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(podSettings.id, existing.id),
+        drizzleSql`(${podSettings.settings} -> 'accountRecovery' ->> 'cloudTrust') is null`
+      )
+    )
+    .returning({ id: podSettings.id });
+  return written.length > 0;
 }

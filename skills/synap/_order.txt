@@ -4,6 +4,8 @@ concepts.md
 work-model.md
 escalation-ladder.md
 from-intent.md
+backbone.md
+event-backbone.md
 mental-model.md
 quick-reference.md
 lenses.md
@@ -21,6 +23,7 @@ creative-loop.md
 graph-gardening.md
 next-action.md
 reading.md
+libraries.md
 multi-entity-capture.md
 worked-examples.md
 crm.md
@@ -30,10 +33,10 @@ inline-patterns.md
 focus-sessions.md
 automations.md
 diagnostics.md
+pod-health.md
 workspace-design.md
 workspace-edges.md
 more.md
-viewframe-cells.md
 authentication.md
 response-style.md
 recap.md
@@ -44,3 +47,4 @@ processes.md
 mcp-remote-servers.md
 hand-off.md
 asks.md
+layers.md

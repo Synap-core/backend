@@ -6,8 +6,11 @@
  * (`resolveBoardLens`), same grouping (`groupThingsByStatus`), same windows,
  * stuck rule, unclassified column, `workedBy` and card faces. Never a copy.
  */
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { drizzleSql } from "@synap/database";
+import { entities } from "@synap/database/schema";
 import {
   isTerminalLifecycleCategory,
   UNCLASSIFIED_STATUS,
@@ -25,6 +28,7 @@ import {
   stuckAfterDaysOf,
   stuckForDays,
 } from "./status-groups.js";
+import { escapeLikePattern } from "../../utils/like-pattern.js";
 import { loadWorkedBy } from "./worked-by.js";
 
 /** W17: below this many LIVE things a pipeline defaults to a list. */
@@ -56,7 +60,9 @@ export const boardInput = z.object({
   ...boardLensInput,
   /** done/lost columns count what entered them within the last N days. */
   window: z
-    .object({ days: z.number().int().min(1).max(366) })
+    .object({
+      days: z.number().int().min(1).max(TIME_READ_CAPS.dated.narrowedDays),
+    })
     .default({ days: 30 }),
   /** Items per column (capped list; the count is always exact). */
   firstN: z.number().int().min(0).max(50).default(10),
@@ -81,6 +87,13 @@ export const boardInput = z.object({
    * field. Opt-in, ONE batched read for the page (`loadCardFaces`).
    */
   card: z.boolean().optional(),
+  /**
+   * The host's search (frame contract 54): a literal text match on title or
+   * preview, ANDed onto the board's own conditions ONCE, so every column
+   * count, stuck count, column page and the total cover the same narrowed
+   * rows. It narrows; it never replaces a condition or widens the lens.
+   */
+  search: z.string().trim().min(1).max(200).optional(),
 });
 
 export type BoardInput = z.output<typeof boardInput>;
@@ -104,8 +117,19 @@ export async function readBoard(
   /** The lens the caller already resolved for this input (no second read). */
   resolved?: BoardLens
 ): Promise<LifecycleBoardWire> {
-  const { projectId, lifecycle, conditions, subject } =
-    resolved ?? (await resolveBoardLens(input, ctx));
+  const lens = resolved ?? (await resolveBoardLens(input, ctx));
+  const { projectId, lifecycle, subject } = lens;
+  // The search joins the lens conditions HERE, once: grouping, counts, stuck
+  // counts, the column page and `total` below all read this one list.
+  const searchLike = input.search
+    ? `%${escapeLikePattern(input.search)}%`
+    : null;
+  const conditions = searchLike
+    ? [
+        ...lens.conditions,
+        drizzleSql`(${entities.title} ILIKE ${searchLike} OR ${entities.preview} ILIKE ${searchLike})`,
+      ]
+    : lens.conditions;
 
   const since = new Date(Date.now() - input.window.days * 86_400_000);
   const terminalKeys = lifecycle.options

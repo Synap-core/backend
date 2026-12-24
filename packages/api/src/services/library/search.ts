@@ -66,8 +66,8 @@ export async function searchLibrary(args: {
    * by the owner predicate like every other row.
    */
   readTextIds?: readonly string[];
-  /** Narrow to a project's runs (the Library's own lens). */
-  lens?: { projectId?: string };
+  /** Narrow to a space and/or a project's runs (the Library's own lens). */
+  lens?: { workspaceId?: string; projectId?: string };
   /** The person's doors ask for the rows' reader bit (one lookup per page). */
   readerAvailability?: LibraryReaderAvailability;
 }): Promise<LibrarySearchResult> {
@@ -131,7 +131,7 @@ export async function searchLibraryWithReadText(args: {
   userId: string;
   q: string;
   limit: number;
-  lens?: { projectId?: string };
+  lens?: { workspaceId?: string; projectId?: string };
   lookup?: LibraryReadTextLookup;
   readerAvailability?: LibraryReaderAvailability;
 }): Promise<LibrarySearchResult & { readTextSearch: "ok" | "down" }> {

@@ -14,6 +14,8 @@ export interface AddProjectMemberInput {
   role: "owner" | "editor" | "viewer" | "guest";
   /** The link a guest membership was redeemed through (0276). */
   grantedViaShareId?: string;
+  /** Who invited them (a project invite's sender, 0529). */
+  invitedBy?: string;
 }
 
 export interface RemoveProjectMemberInput {
@@ -46,6 +48,7 @@ export class ProjectMemberRepository {
         userId: input.userId,
         role: input.role,
         grantedViaShareId: input.grantedViaShareId ?? null,
+        ...(input.invitedBy ? { invitedBy: input.invitedBy } : {}),
       })
       .returning();
 

@@ -20,6 +20,7 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { inviteExpiry } from "./helpers";
+import { personError } from "../../../_lib/person-error";
 
 export function PendingInvitesSection() {
   const invitesQuery = trpc.workspaces.listInvites.useQuery(
@@ -43,7 +44,7 @@ export function PendingInvitesSection() {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
         title: "Revoke failed",
-        description: e.message,
+        description: personError(e),
         color: "danger",
       });
     },
@@ -90,13 +91,17 @@ export function PendingInvitesSection() {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
         title: "Couldn't make a new link",
-        description: e.message,
+        description: personError(e),
         color: "danger",
       });
     },
   });
 
-  const pending = invitesQuery.data ?? [];
+  // A change of owner (role `owner`) is the owner's, shown with the pod
+  // admins ("Change the owner"), never as an ordinary invite here.
+  const pending = (invitesQuery.data ?? []).filter(
+    (inv) => inv.role !== "owner"
+  );
 
   if (!invitesQuery.isLoading && !isAuthRedirecting && pending.length === 0)
     return null;
@@ -116,7 +121,10 @@ export function PendingInvitesSection() {
       {invitesQuery.isLoading || isAuthRedirecting ? (
         <ResourceRowSkeleton count={1} />
       ) : invitesQuery.isError ? (
-        <ResourceRowError message="Couldn't load pending invites." />
+        <ResourceRowError
+          message="Couldn't load pending invites."
+          onRetry={() => void invitesQuery.refetch()}
+        />
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {pending.map((inv) => (

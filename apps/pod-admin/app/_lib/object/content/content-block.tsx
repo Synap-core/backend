@@ -3,16 +3,17 @@
 /**
  * Content on an object page, read-only: a titled section holding a body drawn
  * by the one renderer (`markdown-view`, loaded on demand), and — when only
- * part of it is drawn — the way to the rest in the app.
+ * part of it is drawn — how much of it is shown.
  */
 
 import dynamic from "next/dynamic";
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import type { DocumentContent } from "./document-model";
 import { EmbedHostContext, type EmbedHost } from "./embed-context";
-import { HtmlPageSection } from "./html-frame";
+import { HtmlPageBody, HtmlPageSection } from "./html-frame";
+import type { FitSize } from "./fit-height";
 import { useCellInstance } from "./use-cell-instance";
 import { useEmbedAsk } from "./use-embed-ask";
 import { useEmbedCell } from "./use-embed-cell";
@@ -73,42 +74,33 @@ export function ContentBody({
   }
 }
 
-/** "Showing about 40% of this" + the app link, under a cut body. */
-function TruncatedNote({
-  shownPercent,
-  openInApp,
-}: {
-  shownPercent: number;
-  openInApp?: ReactNode;
-}) {
+/** "Showing about 40% of this", under a cut body. */
+function TruncatedNote({ shownPercent }: { shownPercent: number }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-foreground/[0.06] pt-2">
       <p className="text-[12.5px] text-foreground/65">
-        Showing about {shownPercent}% of this. Open in app for the rest.
+        Showing about {shownPercent}% of this.
       </p>
-      {openInApp}
     </div>
   );
 }
 
 /**
- * One titled section of content. `openInApp` is the object's own app link,
- * shown when the body is cut.
+ * One titled section of content; a cut body says how much is shown. With no
+ * `title` the body stands bare: it IS the
+ * page's body (the `/open` document page, whose bar names it).
  */
 export function ContentBlock({
   title,
   prepared,
-  openInApp,
   measure,
 }: {
-  title: string;
+  title?: string;
   prepared: PreparedContent;
-  openInApp?: ReactNode;
   measure?: ContentMeasure;
 }) {
   // Embeds read a record, a cell or a cell instance, and references look up
-  // what an id names, on the viewer's own floor; embeds offer the object's
-  // own "Open in app" (`embed-view`).
+  // what an id names, on the viewer's own floor.
   const host = useMemo<EmbedHost>(
     () => ({
       useEntity: useEmbedEntity,
@@ -116,22 +108,60 @@ export function ContentBlock({
       useCellInstance,
       useAsk: useEmbedAsk,
       useObjectRef,
-      openInApp,
     }),
-    [openInApp]
+    []
   );
-  return (
-    <SectionCard variant="flat" title={title}>
+  const body = (
+    <>
       <EmbedHostContext.Provider value={host}>
         <ContentBody prepared={prepared} measure={measure} />
       </EmbedHostContext.Provider>
       {prepared.truncated && (
-        <TruncatedNote
-          shownPercent={prepared.shownPercent}
-          openInApp={openInApp}
-        />
+        <TruncatedNote shownPercent={prepared.shownPercent} />
       )}
+    </>
+  );
+  if (title === undefined) {
+    return <div className="flex flex-col gap-3">{body}</div>;
+  }
+  return (
+    <SectionCard variant="flat" title={title}>
+      {body}
     </SectionCard>
+  );
+}
+
+/** How a document page shows its body: read (the default) or its stored source. */
+export type DocumentMode = "read" | "source";
+
+/**
+ * The stored source a document page can switch to, or null when reading it
+ * IS its source (plain text, code) or there is none to show (empty, a file,
+ * a link, a failed read): then the page offers no switch.
+ */
+export function documentSource(
+  content: DocumentContent | null
+): PreparedContent | null {
+  if (content?.kind === "page") return content.source;
+  if (content?.kind === "content" && content.prepared.format === "markdown") {
+    return { ...content.prepared, format: "source" };
+  }
+  return null;
+}
+
+/** A document's stored source, escaped, with the way to the rest when cut. */
+export function DocumentSourceBody({
+  prepared,
+}: {
+  prepared: PreparedContent;
+}) {
+  return (
+    <div className="flex flex-col gap-3" data-document-source="">
+      <ContentBody prepared={prepared} />
+      {prepared.truncated && (
+        <TruncatedNote shownPercent={prepared.shownPercent} />
+      )}
+    </div>
   );
 }
 
@@ -141,23 +171,63 @@ export function ContentBlock({
  * its retry, when the page can ask again). `hidden` says so in one line —
  * the page around it is the title card. A stored HTML page RUNS, in its
  * isolated frame (`html-frame`), its source a toggle away.
+ *
+ * With no `title` the body stands BARE: it is the document's own page
+ * (`/open/document`, founder 4 Dec 2026). No section, no "Content" row, no
+ * Full size or Page / Source in it: a stored page runs full size, filling
+ * the window under the page's bar, and the page's bar holds the Read ·
+ * Source switch (`onShowSource` is how a page that cannot run asks for it).
  */
 export function DocumentContentSection({
   title,
   content,
-  openInApp,
   measure,
   onRetry,
+  onShowSource,
+  frameTitle,
+  fit,
 }: {
-  title: string;
+  /** The section's title; omit for the bare body of the document's own page. */
+  title?: string;
+  /** Bare only: the running page's accessible name (the document's title). */
+  frameTitle?: string;
   /** `null` while it loads. */
   content: DocumentContent | null;
-  openInApp?: ReactNode;
   measure?: ContentMeasure;
   /** Read it again — offered in the failed state. */
   onRetry?: () => void;
+  /** Bare only: show the source (the page's switch), from a page that cannot run. */
+  onShowSource?: () => void;
+  /** Titled only: a page's frame takes its page's height (`HtmlFrame`'s `fit`). */
+  fit?: boolean | FitSize;
 }) {
-  if (content?.kind === "page") {
+  if (content?.kind === "page" && title === undefined) {
+    return (
+      <HtmlPageBody
+        view="page"
+        fill
+        html={content.html}
+        bytes={content.bytes}
+        tooLarge={content.tooLarge}
+        workspaceId={content.workspaceId}
+        title={frameTitle ?? ""}
+        onShowSource={onShowSource}
+        anchor={
+          content.documentId
+            ? { kind: "document", id: content.documentId }
+            : null
+        }
+        // The stored page IS the document it is anchored to: its reads go to
+        // the frame read door as that page.
+        surface={
+          content.documentId
+            ? { kind: "document", id: content.documentId }
+            : null
+        }
+      />
+    );
+  }
+  if (content?.kind === "page" && title !== undefined) {
     return (
       <HtmlPageSection
         title={title}
@@ -165,16 +235,19 @@ export function DocumentContentSection({
         bytes={content.bytes}
         tooLarge={content.tooLarge}
         workspaceId={content.workspaceId}
+        fit={fit}
+        anchor={
+          content.documentId
+            ? { kind: "document", id: content.documentId }
+            : null
+        }
         source={content.source}
         sourceBody={(prepared) => (
           <ContentBody prepared={prepared} measure={measure} />
         )}
         footer={(view) =>
           view === "source" && content.source.truncated ? (
-            <TruncatedNote
-              shownPercent={content.source.shownPercent}
-              openInApp={openInApp}
-            />
+            <TruncatedNote shownPercent={content.source.shownPercent} />
           ) : null
         }
       />
@@ -185,23 +258,25 @@ export function DocumentContentSection({
       <ContentBlock
         title={title}
         prepared={content.prepared}
-        openInApp={openInApp}
         measure={measure}
       />
     );
   }
+  const state =
+    content === null ? (
+      <ContentSkeleton />
+    ) : content.kind === "error" && onRetry ? (
+      <ResourceRowError
+        message="The content couldn’t be loaded."
+        onRetry={onRetry}
+      />
+    ) : (
+      <ContentNote content={content} />
+    );
+  if (title === undefined) return state;
   return (
     <SectionCard variant="flat" title={title}>
-      {content === null ? (
-        <ContentSkeleton />
-      ) : content.kind === "error" && onRetry ? (
-        <ResourceRowError
-          message="The content couldn’t be loaded."
-          onRetry={onRetry}
-        />
-      ) : (
-        <ContentNote content={content} />
-      )}
+      {state}
     </SectionCard>
   );
 }
@@ -216,7 +291,7 @@ function ContentNote({ content }: { content: DocumentContent }) {
     case "signin":
       return note("Signing you in…");
     case "file":
-      return note("This is a file the Synap app opens.");
+      return note("This is a file. Pod admin does not show its content here.");
     case "empty":
       return note("Nothing written here yet.");
     case "error":

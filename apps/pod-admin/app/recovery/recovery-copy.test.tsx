@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToString } from "react-dom/server";
 import {
+  RECOVERY_CLOUD_FIRST_COPY,
   RECOVERY_NO_DOORS_COPY,
   operatorResetCommand,
 } from "@synap-core/types/account-recovery";
@@ -35,6 +36,29 @@ describe("no doors → EXPLAIN with the shared copy and a copyable message", () 
     expect(html).toContain(
       operatorResetCommand("").replace("<", "&lt;").replace(">", "&gt;")
     );
+  });
+});
+
+// Contract b64cc9f4, Pod item 6. Catches: a pod whose only way back is a
+// Synap Cloud sign-in still leading with the server command.
+describe("no doors but Synap Cloud sign-in works → it leads, the command waits", () => {
+  const html = renderToString(<NoDoors cloudSignIn />);
+  it("leads with Continue with Synap Cloud, then a password in Security", () => {
+    expect(html).toContain(RECOVERY_CLOUD_FIRST_COPY.title);
+    expect(html).toContain(RECOVERY_CLOUD_FIRST_COPY.action);
+    expect(html.indexOf(RECOVERY_CLOUD_FIRST_COPY.action)).toBeLessThan(
+      html.indexOf("<details")
+    );
+  });
+  it("puts the server command only under the quiet disclosure", () => {
+    const [before, inside] = html.split("<details");
+    expect(inside).toContain(RECOVERY_CLOUD_FIRST_COPY.operatorDisclosure);
+    expect(inside).toContain("Copy reset command");
+    expect(before).not.toContain("Copy reset command");
+    expect(before).not.toContain(RECOVERY_NO_DOORS_COPY.title);
+  });
+  it("one page heading: the operator block steps down to h2", () => {
+    expect(html.match(/<h1/g)).toHaveLength(1);
   });
 });
 

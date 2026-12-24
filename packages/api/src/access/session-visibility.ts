@@ -50,7 +50,7 @@ import {
   eq,
   inArray,
   isNotNull,
-  notInArray,
+  notExists,
   or,
   sql,
   type AnyColumn,
@@ -296,10 +296,24 @@ export function rosterReadFor(ctx: {
  * the session. Returns a NARROWING conjunct for a `documents` read: true for
  * every document that is not the designated document of a session `reader`
  * may not read. Composes with the document's own rule by AND — it never
- * widens. Uncorrelated for the same alias reason as `rosterSessionIds`.
+ * widens.
  *
- * Both `IS NOT NULL` filters are load-bearing: `x NOT IN (…, NULL)` is NULL,
- * which would silently hide EVERY document.
+ * CORRELATED on the document id (`NOT EXISTS … ref_id = <document>.id`), not
+ * `id NOT IN (every unreadable session document)`. The uncorrelated set has to
+ * be built in full on every read, however few rows it filters: Postgres hashed
+ * the ~2.7k session-document artifacts against all 56k sessions (each tested
+ * for readability, the roster join included) to filter TWO title rows: ~330 ms
+ * of a 335 ms read, the pod's top statements (live, 22 Dec 2026, by-id title
+ * reads of 1–8 documents, ~55 min of DB time since 7 Dec). Correlated, the
+ * planner probes `idx_artifacts_session_ref_id` (0567) per candidate row for a
+ * few ids and still hashes the whole set once for a long list. Rows are
+ * identical: the old set held no NULL (`ref_id IS NOT NULL`) and the document
+ * id is a NOT NULL key, so `id NOT IN S` and "no row of S equals id" agree.
+ *
+ * The outer reference sits inside a builder subquery, which a relational
+ * query does not re-alias. That is safe here (unlike `rosterSessionIds`)
+ * because every caller passes the real `documents.id` and the relational root
+ * alias of `documents` is its own name (`from "documents" "documents"`).
  */
 export function sessionDocumentReadableWhere(
   documentIdColumn: AnyColumn,
@@ -307,23 +321,32 @@ export function sessionDocumentReadableWhere(
 ): SQL {
   // `artifacts.ref_id` is TEXT (it names any renderable kind); the uuid id is
   // cast to compare, the same direction the artifact rows were written.
-  return notInArray(
-    sql`${documentIdColumn}::text`,
+  return notExists(
     qb
-      .select({ id: artifacts.refId })
+      .select({ one: sql`1` })
       .from(artifacts)
       .where(
         and(
+          eq(artifacts.refId, sql`${documentIdColumn}::text`),
           eq(artifacts.kind, "document"),
           sql`${artifacts.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
           isNotNull(artifacts.refId),
           isNotNull(artifacts.sessionId),
-          notInArray(
-            artifacts.sessionId,
+          // Correlated by key, not `NOT IN (every readable session)`: the
+          // uncorrelated form hashed all readable sessions (56k on the
+          // founder's pod) on each documents read. The reference is to
+          // `artifacts`, never the outer table, so the alias issue above does
+          // not apply.
+          notExists(
             qb
-              .select({ id: focusSessions.id })
+              .select({ one: sql`1` })
               .from(focusSessions)
-              .where(sessionReadableWhere(reader))
+              .where(
+                and(
+                  eq(focusSessions.id, artifacts.sessionId),
+                  sessionReadableWhere(reader)
+                )
+              )
           )
         )
       )

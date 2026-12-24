@@ -15,6 +15,7 @@ import { and, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { proposals } from "../schema/proposals.js";
 import { focusSessions, FocusSessionStatus } from "../schema/focus-sessions.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 import { links } from "../schema/links.js";
 import { automationRuns, automationStepRuns } from "../schema/automations.js";
 import { events } from "../schema/events.js";
@@ -134,7 +135,10 @@ export async function listWorkerTargetsInFlight(
     .select({ toId: links.toId })
     .from(links)
     // `links.from_id` is text (polymorphic), `focus_sessions.id` a uuid.
-    .innerJoin(focusSessions, sql`${links.fromId} = ${focusSessions.id}::text`)
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, uuidFromTextSql(sql`${links.fromId}`))
+    )
     .where(
       and(
         eq(links.fromType, "session"),
@@ -263,6 +267,8 @@ export interface HeldWorkerRun {
   triggerPayload: Record<string, unknown>;
   /** The agent that produced the held trigger, carried to the release. */
   producerAgentUserId: string | null;
+  /** The agent that asked for the held run (0466), carried to the release. */
+  requestedByAgentUserId: string | null;
 }
 
 /** The step-output marker of a held fire (`steps/playbook-run.ts`, jobs). */
@@ -289,6 +295,9 @@ export async function listHeldWorkerRuns(
       producer: sql<
         string | null
       >`${automationStepRuns.output}->>'producerAgentUserId'`,
+      requestedBy: sql<
+        string | null
+      >`${automationStepRuns.output}->>'requestedByAgentUserId'`,
     })
     .from(automationStepRuns)
     .innerJoin(automationRuns, eq(automationRuns.id, automationStepRuns.runId))
@@ -314,5 +323,6 @@ export async function listHeldWorkerRuns(
     triggerEventId: r.triggerEventId ?? null,
     triggerPayload: (r.triggerPayload ?? {}) as Record<string, unknown>,
     producerAgentUserId: r.producer ?? null,
+    requestedByAgentUserId: r.requestedBy ?? null,
   }));
 }

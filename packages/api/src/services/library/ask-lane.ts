@@ -135,6 +135,8 @@ export async function searchLibraryForAsk(
     query: string;
     limit: number;
     projectId?: string | null;
+    /** The caller's space lens: only items kept in that space. */
+    workspaceId?: string | null;
   },
   deps: AskLibraryDeps = {}
 ): Promise<AskLibraryLane> {
@@ -150,7 +152,14 @@ export async function searchLibraryForAsk(
     userId: args.userId,
     q: args.query,
     limit,
-    ...(args.projectId ? { lens: { projectId: args.projectId } } : {}),
+    ...(args.projectId || args.workspaceId
+      ? {
+          lens: {
+            ...(args.projectId ? { projectId: args.projectId } : {}),
+            ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
+          },
+        }
+      : {}),
   });
   const readText = deps.readText ?? defaultReadText;
   // Which hits fetch their read text: read, the summary does not already hold

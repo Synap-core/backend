@@ -48,9 +48,11 @@ import {
   lifecycleTransitionOutbox,
   playbookRuns,
   proposals,
+  waits,
 } from "@synap/database/schema";
 import { db, setRunStatus } from "@synap/database";
 import {
+  REACTION_FACT_DEDUP_SECONDS,
   REACTIONS_QUEUE,
   RECEIPT_REACTIONS_DELAY_S,
   handleReactions,
@@ -168,6 +170,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
+    waits,
     playbookRuns,
     proposals,
   ]) {
@@ -196,7 +200,11 @@ describe("the reactor", () => {
     expect(boss.send).toHaveBeenCalledWith(
       REACTIONS_QUEUE,
       { transitionId: "t-9" },
-      { singletonKey: "reaction:t-9" }
+      // One job per move: a bare key dedups nothing on a standard queue.
+      {
+        singletonKey: "reaction:t-9",
+        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+      }
     );
     // A move no rule listens to (a run back to running), or not a move at
     // all: no job.
@@ -211,6 +219,41 @@ describe("the reactor", () => {
     ).toBe(false);
     expect(
       reactionsReactor.match!({ ...payload, subjectType: "track" } as never)
+    ).toBe(false);
+  });
+
+  it("a thing's own close queues a job (recurring items); a role's close or a move between closed options does not", () => {
+    const close = {
+      subjectType: "entity",
+      action: "transition",
+      subjectId: "e1",
+      userId: "u1",
+      eventId: "t-7",
+      data: {
+        transitionId: "t-7",
+        to: "done",
+        category: "done",
+        fromCategory: "active",
+        role: null,
+      },
+    };
+    expect(reactionsReactor.match!(close as never)).toBe(true);
+    expect(
+      reactionsReactor.match!({
+        ...close,
+        data: { ...close.data, role: "client" },
+      } as never)
+    ).toBe(false);
+    expect(
+      reactionsReactor.match!({
+        ...close,
+        data: {
+          ...close.data,
+          to: "dropped",
+          category: "lost",
+          fromCategory: "done",
+        },
+      } as never)
     ).toBe(false);
   });
 });
@@ -533,6 +576,7 @@ describe("a receipt born auto_approved (its insert owes no move)", () => {
         { bornProposalId: id },
         {
           singletonKey: `reaction:born:${id}`,
+          singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
           startAfter: RECEIPT_REACTIONS_DELAY_S,
         },
       ],

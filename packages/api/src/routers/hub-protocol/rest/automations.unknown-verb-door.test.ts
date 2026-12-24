@@ -40,6 +40,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
   return {
     ...actual,
+    // The owner door's users read is not this suite's subject (the journey
+    // tests run the real one): the writer stands for itself.
+    ownerAndActor: async (
+      _db: unknown,
+      ownerId: string,
+      agentUserId?: string | null
+    ) => ({ ownerId, agentUserId: agentUserId ?? null }),
     getDb: vi.fn(async () => ({
       select: vi.fn(() => readChain),
       query: { automations: { findFirst: vi.fn(async () => null) } },
@@ -196,7 +203,7 @@ async function mcpCreate(verbId: string) {
       name: "Daily digest",
       triggerType: "manual",
       flowDefinition: flowCalling(verbId),
-      metadata: { dataContract: DATA_CONTRACT },
+      metadata: { dataContract: DATA_CONTRACT as never },
     },
     userId: USER,
     apiKeyScopes: ["mcp.write"],

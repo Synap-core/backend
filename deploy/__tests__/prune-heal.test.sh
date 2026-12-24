@@ -25,6 +25,9 @@
 #       /health probe, the backend's last `event loop blocked` line, never a
 #       key id or a secret-looking value) and gives a STUCK backend
 #       SYNAP_HEAL_STUCK_GRACE_TICKS more ticks; a dead one restarts at once
+#   (e3) heal runs the same pruner unasked once a day (disk hygiene), only
+#       with the update lock free, recorded as a pod.clean event; 0 = off;
+#       under SYNAP_DISK_LOW_MB free it runs early, at most every 30 min
 #   + pre-update dumps (newest 2 + every dump an update record names), the unattended update path
 #     (request contract, policy, window, enforce), units install/status/remove,
 #     `synap clean` scoped to this pod, and a static no-global-prune scan.
@@ -101,7 +104,8 @@ case "$1" in
     esac; exit 0 ;;
   image)
     [ "$2" = inspect ] || exit 0
-    if [ "$3" != -f ]; then [ -n "$(ref_id "$4")" ]; exit $?; fi
+    # (2026-12-22: was "$4": `docker image inspect <ref>` never found a cached image)
+    if [ "$3" != -f ]; then [ -n "$(ref_id "$3")" ]; exit $?; fi
     id="$(ref_id "$5")"; [ -n "$id" ] || exit 1
     case "$4" in
       "{{.Id}}") echo "$id" ;;
@@ -158,10 +162,22 @@ cat > "$TMP/bin/cosign" <<'C'
 #!/usr/bin/env bash
 echo "error: none of the expected identities matched" >&2; exit 1
 C
+# Stateful per pod: $FAKE/unit-<name> holds enabled|disabled|masked (default
+# disabled); enable/disable [--now] change it, a masked unit refuses both.
 cat > "$TMP/bin/systemctl" <<'S'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/systemctl_log"
-case "$1" in is-enabled) echo disabled; exit 1 ;; is-active) echo inactive; exit 3 ;; esac
+ust() { cat "$FAKE/unit-$1" 2>/dev/null || echo disabled; }
+case "$1" in
+  is-enabled) s="$(ust "$2")"; echo "$s"; [ "$s" = enabled ] && exit 0; exit 1 ;;
+  is-active) echo inactive; exit 3 ;;
+  enable|disable)
+    v="$1"; shift; [ "${1:-}" = --now ] && shift
+    for u in "$@"; do
+      [ "$(ust "$u")" = masked ] && { echo "Failed to $v unit: Unit file $u is masked." >&2; exit 1; }
+      echo "${v}d" > "$FAKE/unit-$u"
+    done ;;
+esac
 exit 0
 S
 chmod +x "$TMP/bin/"*
@@ -180,7 +196,8 @@ images_json() { # <digest-char> — every compose key pinned by digest
 manifest() { # <id> <digest-char>
   jq -n --arg id "$1" --argjson images "$(images_json "$2")" --arg sha "$(printf 'b%.0s' $(seq 1 40))" --arg compose "sha256:$(D64 e)" \
     '{schema:1, id:$id, channel:"fast", gitSha:$sha, createdAt:"2026-10-04T00:00:00Z", images:$images,
-      migrations:{last:"0012_new.sql", count:12}, composeSha:$compose, envSchemaVersion:null, minFrom:null, bundle:null}'
+      migrations:{last:"0012_new.sql", count:12}, composeSha:$compose, envSchemaVersion:null, minFrom:null, bundle:null}
+      | .imageSizes = (.images | with_entries({key: .value, value: 1000000}))'   # 1 MB each: the disk need stays small unless a test says otherwise
 }
 
 # setup <name> — a pod (release R2 current, R1 previous) beside an `eve` stack
@@ -296,6 +313,68 @@ setup norecord; rm -f "$DEPLOY/state/current-release.json"
 run_synap clean images
 ! grep -q "^rmi" "$FAKE/log" && ok "(b) no release record: no image is removed" || bad "norecord: $(grep '^rmi' "$FAKE/log")"
 
+# ═══ 1b. the disk need is computed per release (sillage, 21 Dec 2026) ═════════
+# A fixed 2 GB floor passed, then the pull brought a multi-GB timescaledb digest and
+# died "no space left on device". The need is what THIS release will pull.
+need_of() { sed -n 's/.*this update needs \([0-9][0-9]*\) MB.*/\1/p' "$S/out" | head -1; }
+third_ref() { manifest x 3 | jq -r '[.images[] | select(test("^ghcr.io/synap-core/") | not)][0]'; }
+BIG="$(third_ref)"
+publish_big() { # <id> <bytes|none> — a release whose third-party image weighs <bytes> in the registry
+  mkdir -p "$TMP/rel/$1"
+  manifest "$1" 3 | jq --arg r "$BIG" --arg b "$2" 'if $b == "none" then del(.imageSizes[$r]) else .imageSizes[$r] = ($b | tonumber) end' > "$TMP/rel/$1/release.json"
+}
+noprune() { # nothing left for the update's own prune to free: the free space is what the test sets
+  awk -F'|' '$1 ~ /^sha256:rel[12]-/ || $2 !~ /^(ghcr\.io\/synap-core|synap-)/' "$FAKE/images.tsv" | grep -v dangling-ours > "$FAKE/i" && mv "$FAKE/i" "$FAKE/images.tsv"
+}
+publish_big main-5555555 4000000000
+setup need1; noprune
+echo 8000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"   # 7.8 GB free
+SYNAP_RELEASE_VERIFY=off run_synap update --release main-5555555; rc=$?
+n="$(need_of)"
+[ "$rc" != 0 ] && [ "$(jq -r .reason "$DEPLOY/state/last-update.json")" = "not enough disk" ] && [ -n "$n" ] && [ "$n" -ge 10500 ] && [ "$n" -le 10700 ] \
+  && grep -q "${BIG%%@*} [0-9]* MB (manifest size)" "$S/out" && ! grep -q "^pull " "$FAKE/log" \
+  && ok "need: an uncached 4 GB image makes the update need ~10.5 GB (4 GB x2.5 + margin), refused BEFORE the pull; the error names what it is for" \
+  || { bad "need1: rc=$rc need=$n"; show; }
+setup need2; noprune
+echo "sha256:bigcached|${BIG%%@*}|<none>|${BIG#*@}|4000000000|0" >> "$FAKE/images.tsv"
+echo 8000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"
+SYNAP_RELEASE_VERIFY=off run_synap update --release main-5555555; rc=$?
+[ "$(jq -r .reason "$DEPLOY/state/last-update.json")" = "image pull failed" ] && ! grep -q "MB free on" "$S/out" \
+  && ok "need: the same image already present (by digest) costs 0 — the disk check passes on the floor" || { bad "need2: rc=$rc"; show; }
+publish_big main-6666666 none
+setup need3; noprune
+echo 5000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"
+SYNAP_RELEASE_VERIFY=off run_synap update --release main-6666666; rc=$?
+n="$(need_of)"
+[ "$rc" != 0 ] && [ -n "$n" ] && [ "$n" -ge 7000 ] && grep -q "${BIG%%@*} 6144 MB (size unknown, assumed)" "$S/out" \
+  && ok "need: an uncached third-party image with no known size is assumed 6 GB" || { bad "need3: rc=$rc need=$n"; show; }
+
+# ═══ 1c. this pod's OWN older third-party images are pruned too ═══════════════
+setup retire
+CURTHIRD="$(jq -r '[.images[] | select(test("^ghcr.io/synap-core/") | not)][0]' "$DEPLOY/state/current-release.json")"
+OLD3="timescale/timescaledb-ha:pg15@sha256:$(D64 7)"; USED3="caddy:2@sha256:$(D64 6)"
+{
+  echo "sha256:tsdb-old|timescale/timescaledb-ha|<none>|sha256:$(D64 7)|$(( 3 * GB ))|0"
+  echo "sha256:never-named|ghcr.io/other-stack/tool|<none>|sha256:$(D64 8)|$GB|0"
+  echo "sha256:caddy-used|caddy|<none>|sha256:$(D64 6)|$GB|0"
+  echo "sha256:cur-third|${CURTHIRD%%@*}|<none>|${CURTHIRD#*@}|$GB|0"
+} >> "$FAKE/images.tsv"
+echo "c-edge|synap-backend-caddy-1|synap-backend|caddy|False|running|sha256:caddy-used|healthy" >> "$FAKE/containers.tsv"
+printf '%s\n%s\n%s\n' "$OLD3" "$USED3" "$CURTHIRD" > "$DEPLOY/state/retired-images"
+run_synap clean images
+! img sha256:tsdb-old && ok "retired: a third-party digest an older release of this pod named is removed" || bad "retired: old third-party image kept"
+img sha256:never-named && img sha256:webui && img sha256:hermes && ok "retired: an image no release record of this pod named is kept (other stacks' images untouched)" || bad "retired: removed an unnamed image"
+img sha256:caddy-used && ok "retired: a named digest a container still uses is kept" || bad "retired: removed an image in use"
+img sha256:cur-third && ok "retired: a named digest that is in the current release is kept" || bad "retired: removed a current-release image"
+# Rotating the release records writes the dropped previous release's images down.
+setup rotate
+eval "$(awk '/^_ue_rotate_release_records\(\) \{/,/^}/' "$HERE/synap")"
+cur_before="$(jq -c . "$DEPLOY/state/current-release.json")"
+( cd "$DEPLOY" && _ue_rotate_release_records )
+[ "$(jq -c . "$DEPLOY/state/previous-release.json")" = "$cur_before" ] && [ "$(grep -c . "$DEPLOY/state/retired-images")" = "$(jq -r '.images | length' "$DEPLOY/state/previous-release.json" 2>/dev/null | head -1)" ] \
+  && grep -qF "$(jq -r '.images.SYNAP_IMAGE_BACKEND' <(manifest main-1111111 1))" "$DEPLOY/state/retired-images" \
+  && ok "retired: rotating the records keeps the dropped previous release's digests for the pruner" || bad "rotate: $(cat "$DEPLOY/state/retired-images" 2>&1 | head -3)"
+
 # ═══ 2. (d) the update prunes FIRST, then checks the disk ═════════════════════
 publish() { mkdir -p "$TMP/rel/$1"; manifest "$1" 3 > "$TMP/rel/$1/release.json"; }
 publish main-3333333
@@ -367,6 +446,53 @@ grep -q "^compose up -d --no-deps --force-recreate kratos" "$FAKE/log" && grep -
   && ok "(e) kratos recreated on the restored config, event recorded" || bad "(e) kratos not recreated: $(grep kratos "$FAKE/log")"
 : > "$FAKE/log"; run_synap heal
 ! grep -qE "^compose (up|restart).*kratos" "$FAKE/log" && ok "(e) kratos on its verified config still crash-looping: heal leaves it to Docker's backoff" || bad "(e) heal kept acting on kratos: $(grep kratos "$FAKE/log")"
+
+# ═══ 4c. daily disk hygiene on the heal tick (founder, 27 Nov 2026) ═════════
+# What `synap clean images` runs on request now also runs unasked, once a day,
+# on the first heal tick that finds the update lock free. Same pruner, so the
+# same promises (a)(b)(c) must hold when no person asked.
+hyg_ev() { grep '"kind":"pod.clean"' "$DEPLOY/state/events.jsonl" 2>/dev/null | grep '"action":"hygiene"'; }
+setup hygiene; dumps_fixture
+run_synap heal; rc=$?
+[ "$rc" = 0 ] && ! img "sha256:old-backend" && ! img "sha256:dev-old" && ! img "sha256:dangling-ours" && [ "$(cat "$FAKE/cache")" = 2000000000 ] \
+  && ok "hygiene: the first heal tick removes old release images and our dangling ones, and caps the build cache at 2 GB" || { bad "hygiene: rc=$rc images=$(cut -d'|' -f1 "$FAKE/images.tsv" | tr '\n' ' ') cache=$(cat "$FAKE/cache")"; show; }
+img "sha256:webui" && img "sha256:idle-tool" && img "sha256:dangling-unlabeled" && img "sha256:rel1-backend" && img "sha256:rel2-pod-admin" && img "sha256:dev-used" && [ ! -s "$FAKE/violations" ] \
+  && ok "hygiene: other stacks' images (used and unused), unlabeled dangling, current + previous release and in-use images kept; no global prune" || bad "hygiene: kept set wrong or violation: $(cat "$FAKE/violations")"
+dump 20261014T090000Z-auto && dump 20260901T000000Z-manual && dump 20261012T000000Z-pre-update && ! dump 20261005T000000Z-pre-update \
+  && ok "hygiene: scheduled and manual dumps untouched; pre-update dumps beyond the newest 2 (and pinned) removed" || bad "hygiene dumps: $(ls "$DEPLOY/backups/postgres" | tr '\n' ' ')"
+hyg_ev | jq -e 'select(.status == "done" and (.freedBytes | type) == "number" and .freedBytes > 0)' >/dev/null \
+  && ok "hygiene: recorded as a pod.clean event (action hygiene) with the bytes freed" || bad "hygiene: event $(hyg_ev)"
+: > "$FAKE/log"; run_synap heal
+! grep -qE "^(rmi|builder prune)" "$FAKE/log" && [ "$(hyg_ev | wc -l | tr -d ' ')" = 1 ] && ok "hygiene: at most once a day (the next tick prunes nothing)" || bad "hygiene ran twice: $(grep -E '^(rmi|builder)' "$FAKE/log" | head -3)"
+echo $(( $(date +%s) - 90000 )) > "$DEPLOY/state/heal/last-disk-hygiene"; : > "$FAKE/log"; run_synap heal
+grep -q "^builder prune -f --max-used-space 2gb" "$FAKE/log" && [ "$(hyg_ev | wc -l | tr -d ' ')" = 2 ] && ok "hygiene: runs again once a day has passed" || bad "hygiene: not re-run after 25 h"
+setup hygieneoff
+SYNAP_DISK_HYGIENE_INTERVAL_SEC=0 run_synap heal
+! grep -qE "^(rmi|builder prune)" "$FAKE/log" && img "sha256:old-backend" && ok "hygiene: SYNAP_DISK_HYGIENE_INTERVAL_SEC=0 turns it off" || bad "hygiene ran while off"
+setup hygienelock
+mkdir -p "$DEPLOY/state/update.lock.d"; echo "synap update pid=$$ since=2026-10-15T00:00:00Z" > "$DEPLOY/state/update.lock.d/owner"
+run_synap heal; rc=$?
+[ "$rc" = 0 ] && ! grep -qE "^(rmi|builder prune)" "$FAKE/log" && [ ! -e "$DEPLOY/state/heal/last-disk-hygiene" ] && [ -d "$DEPLOY/state/update.lock.d" ] \
+  && ok "hygiene: the update lock is held (an update may be building): nothing pruned, no stamp, the holder's lock left alone" || { bad "hygiene under a held lock: rc=$rc"; show; }
+rm -rf "$DEPLOY/state/update.lock.d"; run_synap heal
+! img "sha256:old-backend" && [ -s "$DEPLOY/state/heal/last-disk-hygiene" ] && [ ! -d "$DEPLOY/state/update.lock.d" ] \
+  && ok "hygiene: lock free on a later tick: it runs and releases its lock" || { bad "hygiene: did not run once the lock was free"; show; }
+
+# LOW DISK runs it early (finding 31554d20: a full disk wedged search for two
+# days): under SYNAP_DISK_LOW_MB free, at most every SYNAP_DISK_LOW_HYGIENE_SEC.
+setup hygienelow
+mkdir -p "$DEPLOY/state/heal"; echo $(( $(date +%s) - 3600 )) > "$DEPLOY/state/heal/last-disk-hygiene"   # daily run 1 h ago
+echo 4000000 > "$FAKE/free_kb"                                                                            # ~3.8 GB free
+run_synap heal; rc=$?
+[ "$rc" = 0 ] && grep -q "^builder prune -f --max-used-space 2gb" "$FAKE/log" && ! img "sha256:old-backend" \
+  && hyg_ev | jq -e 'select(.detail | test("low disk: [0-9]+ MB free"))' >/dev/null \
+  && ok "hygiene: under SYNAP_DISK_LOW_MB free it runs before the day is out, and the event says low disk" || { bad "hygiene low disk: rc=$rc ev=$(hyg_ev)"; show; }
+: > "$FAKE/log"; echo 4000000 > "$FAKE/free_kb"; run_synap heal
+! grep -qE "^(rmi|builder prune)" "$FAKE/log" && ok "hygiene: low disk again right after: waits SYNAP_DISK_LOW_HYGIENE_SEC (no prune every tick)" || bad "hygiene low disk ran on every tick"
+setup hygienenotlow
+mkdir -p "$DEPLOY/state/heal"; echo $(( $(date +%s) - 3600 )) > "$DEPLOY/state/heal/last-disk-hygiene"
+run_synap heal
+! grep -qE "^(rmi|builder prune)" "$FAKE/log" && img "sha256:old-backend" && ok "hygiene: enough free disk (10 GB): still once a day" || bad "hygiene ran early with enough disk"
 
 # ═══ 4b. heal records WHY, and gives a stuck backend more time (G7a) ═════════
 # The fake answers heal's questions once $FAKE/why exists: the container id
@@ -508,8 +634,11 @@ en="$(grep '^enable --now synap-heal.timer ' "$FAKE/systemctl_log" | head -1)"; 
 for p in $paths; do [[ " $en " == *" $p "* ]] || miss="$miss $p"; done
 [ -n "$en" ] && [ "$(echo "$paths" | grep -c .)" -ge 3 ] && [ -z "$miss" ] && ! grep -q "enable.*synap-update.timer" "$FAKE/systemctl_log" \
   && ok "units: the heal timer and every request path ($(echo $paths)) enabled; the update TIMER left off" || bad "systemctl (missing:$miss): $(cat "$FAKE/systemctl_log")"
-: > "$FAKE/systemctl_log"; SYSD_RUN="$TMP/run-systemd" run_synap units install --enable-auto-update
+: > "$FAKE/systemctl_log"; echo '{"window": "01:00-02:00", "pinned": false}' > "$DEPLOY/state/update-policy.json"
+SYSD_RUN="$TMP/run-systemd" run_synap units install --enable-auto-update
 grep -q "enable --now synap-update.timer" "$FAKE/systemctl_log" && ok "units: --enable-auto-update opts in" || { bad "auto-update not enabled: $(cat "$FAKE/systemctl_log")"; show; }
+jq -e '. == {window: "01:00-02:00", pinned: false, auto: true}' "$DEPLOY/state/update-policy.json" >/dev/null && [ ! -e "$DEPLOY/state/update-policy.json.tmp" ] \
+  && ok "units: --enable-auto-update writes auto:true into update-policy.json (other keys kept), so heal agrees" || bad "units: policy after --enable-auto-update: $(cat "$DEPLOY/state/update-policy.json")"
 sed -i.x 's#SYNAP_DEPLOY_DIR=.*#SYNAP_DEPLOY_DIR=/srv/other/deploy#' "$U/synap-heal.service"; rm -f "$U/synap-heal.service.x"
 SYSD_RUN="$TMP/run-systemd" run_synap units install; rc=$?
 [ "$rc" != 0 ] && grep -q "installed for another deploy dir" "$S/out" && ok "units: refuses to repoint another pod's units without --force" || { bad "units foreign rc=$rc"; show; }
@@ -520,6 +649,151 @@ SYSD_RUN="$TMP/run-systemd" run_synap units remove
 rmdir "$U"; run_synap units install; rc=$?
 [ "$rc" = 0 ] && grep -q "^\*/2 \* \* \* \* root SYNAP_DEPLOY_DIR=.* heal" "$S/out" && [ ! -d "$U" ] \
   && ok "units without systemd: prints the cron line, writes nothing" || { bad "no-systemd units"; show; }
+
+# ═══ 6b. heal: the update timer follows the auto-update policy ════════════════
+# Founder, 11 Dec 2026 (A+C): the pod's own setting turns synap-update.timer
+# on or off when its owner chose it (explicit). Founder, 21 Dec 2026: a pod
+# nobody configured follows the pod's default, auto ON — heal turns its
+# installed-disabled timer on (never off from the default), so an untouched
+# provisioned pod updates itself and nobody has to go on the server. The
+# operator's update-policy.json `auto` wins,
+# but from the operator's file heal only turns the timer OFF (auto:false):
+# its auto:true never turns it on (U1 fix wave default).
+# state/auto-update.json is pinned to deploy/__tests__/fixtures/
+# auto-update-status.json (checkedAt aside) for the scenarios named there; the
+# backend's parser test (apps/api/src/pod-updates/pod-updates.test.ts) parses
+# the same fixture, so the writer and the reader cannot drift apart.
+STATUS_FIXTURE="$HERE/deploy/__tests__/fixtures/auto-update-status.json"
+status_is_fixture() { # <scenario>
+  jq -e --slurpfile f "$STATUS_FIXTURE" --arg k "$1" '($f[0][$k] != null) and (del(.checkedAt) == $f[0][$k])' "$DEPLOY/state/auto-update.json" >/dev/null 2>&1; }
+status_fixture_check() { # <scenario>
+  status_is_fixture "$1" && ok "status: $1 — state/auto-update.json equals the shared fixture (checkedAt aside)" \
+    || bad "status: $1 — $(jq -c 'del(.checkedAt)' "$DEPLOY/state/auto-update.json" 2>/dev/null) is not the fixture's $(jq -c --arg k "$1" '.[$k]' "$STATUS_FIXTURE")"; }
+heal_units() { # <name> — units installed (fake systemd); the timer disabled
+  setup "$1"; mkdir -p "$TMP/run-systemd" "$TMP/units-$1"
+  SYSD_RUN="$TMP/run-systemd" run_synap units install || bad "$1: units install: $(tail -2 "$S/out")"
+  : > "$FAKE/systemctl_log"
+}
+heal_tick() { SYNAP_DISK_HYGIENE_INTERVAL_SEC=0 SYSD_RUN="$TMP/run-systemd" run_synap heal; }
+timer_calls() { grep -cE "^(enable|disable)( --now)? synap-update\.timer$" "$FAKE/systemctl_log" 2>/dev/null; }
+timer_state() { cat "$FAKE/unit-synap-update.timer" 2>/dev/null || echo disabled; }
+podset() { mkdir -p "$DEPLOY/state/update-setting"; printf '%s\n' "$1" > "$DEPLOY/state/update-setting/updates.json"; }
+podjson() { echo "{\"version\":1,\"auto\":$1,\"channel\":\"stable\",\"explicit\":$2,\"updatedAt\":\"2026-12-11T10:00:00Z\"}"; }
+units_ev() { grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" 2>/dev/null | grep -c "\"status\":\"$1\""; }
+
+heal_units timer-on; podset "$(podjson true true)"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "enable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = enabled ] \
+  && ok "timer: the owner chose auto on, timer disabled ⇒ one enable --now" || { bad "timer-on: calls=$(timer_calls) state=$(timer_state) log=$(tr '\n' ';' < "$FAKE/systemctl_log")"; show; }
+grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" | grep '"status":"auto-update-on"' | jq -e '.by == "pod"' >/dev/null \
+  && ok "timer: the change is one pod.units event, by the pod" || bad "timer-on event: $(grep pod.units "$DEPLOY/state/events.jsonl" 2>/dev/null)"
+heal_tick
+[ "$(timer_calls)" = 1 ] && [ "$(units_ev auto-update-on)" = 1 ] && ok "timer: a second tick makes no call and records nothing" || bad "timer-on tick 2: calls=$(timer_calls) events=$(units_ev auto-update-on)"
+f="$DEPLOY/state/auto-update.json"
+jq -e '.version == 1 and (.checkedAt | type) == "string" and .timer == "enabled"
+       and .effective == {auto: true, channel: "stable", window: "03:00-05:00", pinned: false}
+       and .source == {auto: "pod", channel: "pod", window: "default", pinned: "default"}
+       and .operator == "absent" and .pod == {read: "ok", auto: true, channel: "stable", explicit: true}' "$f" >/dev/null \
+  && [ -z "$(ls "$DEPLOY/state" | grep '\.tmp$')" ] \
+  && ok "status: state/auto-update.json (version 1) names the timer, the effective policy and each source; no .tmp left" || bad "status: $(cat "$f" 2>/dev/null) / $(ls "$DEPLOY/state")"
+status_fixture_check timer-on
+
+heal_units timer-off; echo enabled > "$FAKE/unit-synap-update.timer"; podset "$(podjson false true)"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "disable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = disabled ] && [ "$(units_ev auto-update-off)" = 1 ] \
+  && ok "timer: the owner chose auto off, timer enabled ⇒ one disable --now (event auto-update-off)" || { bad "timer-off: calls=$(timer_calls) state=$(timer_state)"; show; }
+
+# THE self-update root cause (menteo-fresh, 21 Dec 2026): units installed by
+# provisioning, no pod file yet (or explicit:false), timer disabled. The
+# resolver says auto on (default) and so does the pod; heal left the timer off.
+heal_units timer-nofile-disabled; echo disabled > "$FAKE/unit-synap-update.timer"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "enable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = enabled ] \
+  && grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" | grep '"status":"auto-update-on"' | jq -e '.by == "default"' >/dev/null \
+  && jq -e '.source.auto == "default" and .pod.read == "absent" and .pod.auto == null and .timer == "enabled"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: units installed, no pod setting file (default auto on), timer disabled ⇒ heal turns it on (one enable --now, event by default)" \
+  || { bad "timer-nofile-disabled: calls=$(timer_calls) state=$(timer_state) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+grep -q "decided by the pod's default (on; its owner has not chosen)" "$S/out" \
+  && ok "timer: heal says the pod's default decided" || bad "timer-nofile-disabled says: $(grep 'synap heal' "$S/out")"
+status_fixture_check timer-nofile-disabled
+heal_tick
+[ "$(timer_calls)" = 1 ] && [ "$(units_ev auto-update-on)" = 1 ] && ok "timer: default on, a second tick makes no call and records nothing" || bad "timer-nofile tick 2: calls=$(timer_calls) events=$(units_ev auto-update-on)"
+heal_units timer-nofile-enabled; echo enabled > "$FAKE/unit-synap-update.timer"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = enabled ] && [ "$(units_ev auto-update-on)$(units_ev auto-update-off)" = 00 ] \
+  && ok "timer: no pod setting file, timer enabled ⇒ untouched" || { bad "timer-nofile-enabled: calls=$(timer_calls) state=$(timer_state)"; show; }
+# A masked timer under the default is the operator's hard off: never touched.
+heal_units timer-nofile-masked; echo masked > "$FAKE/unit-synap-update.timer"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = masked ] && ok "timer: default on, timer masked ⇒ untouched" || { bad "timer-nofile-masked: calls=$(timer_calls) state=$(timer_state)"; show; }
+# heal (and units install) make the backend's folder: no test wrote it here
+[ -d "$DEPLOY/state/update-setting" ] && [ -z "$(ls -A "$DEPLOY/state/update-setting")" ] \
+  && ok "layout: heal keeps state/update-setting, the backend's folder (empty until the backend writes)" || bad "layout: no state/update-setting"
+
+# A pod whose owner never chose (explicit:false): its file's auto counts for
+# nothing, the default (on) decides — a disabled timer is turned on, an
+# enabled one is never turned off.
+for c in "disabled true enabled 1" "disabled false enabled 1" "enabled false enabled 0" "enabled true enabled 0"; do
+  set -- $c
+  heal_units "timer-unset-$1-$2"; echo "$1" > "$FAKE/unit-synap-update.timer"; podset "$(podjson "$2" false)"
+  heal_tick
+  [ "$(timer_calls)" = "$4" ] && [ "$(timer_state)" = "$3" ] \
+    && ok "timer: pod setting never chosen (explicit:false, auto $2), timer $1 ⇒ $3 ($4 call)" || { bad "timer-unset $1 $2: calls=$(timer_calls) state=$(timer_state)"; show; }
+done
+set --
+heal_units timer-invalid; echo enabled > "$FAKE/unit-synap-update.timer"; podset '{"version":1,"auto":false,"channel":"beta; x","explicit":true}'
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = enabled ] && jq -e '.pod.read == "invalid" and .pod.channel == null' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ! grep -qF 'beta' "$DEPLOY/state/auto-update.json" \
+  && ok "timer: an invalid pod file ⇒ untouched; the status says invalid and carries none of its values" || { bad "timer-invalid: calls=$(timer_calls) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+status_fixture_check timer-invalid
+# …and never turned ON from the default by an invalid file either (the
+# unattended run refuses it: an enabled timer would only record aborts).
+heal_units timer-invalid-off; echo disabled > "$FAKE/unit-synap-update.timer"; podset '{"version":1,"auto":true,"channel":"beta; x","explicit":true}'
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && jq -e '.pod.read == "invalid" and .source.auto == "default"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: an invalid pod file, timer disabled ⇒ untouched (the default does not turn it on)" || { bad "timer-invalid-off: calls=$(timer_calls) state=$(timer_state)"; show; }
+
+heal_units timer-operator; echo '{"auto": false}' > "$DEPLOY/state/update-policy.json"; podset "$(podjson true true)"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && jq -e '.source.auto == "operator" and .effective.auto == false and .operator == "ok"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: the operator's auto:false wins over the pod's chosen auto on ⇒ stays disabled" || { bad "timer-operator: calls=$(timer_calls) state=$(timer_state)"; show; }
+status_fixture_check timer-operator
+
+# The operator's file may turn the timer OFF…
+heal_units timer-op-off; echo enabled > "$FAKE/unit-synap-update.timer"; echo '{"auto": false}' > "$DEPLOY/state/update-policy.json"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "disable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = disabled ] \
+  && grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" | grep '"status":"auto-update-off"' | jq -e '.by == "operator"' >/dev/null \
+  && ok "timer: the operator's auto:false, timer enabled ⇒ one disable --now (event by the operator)" || { bad "timer-op-off: calls=$(timer_calls) state=$(timer_state) log=$(tr '\n' ';' < "$FAKE/systemctl_log")"; show; }
+# …never ON: auto:true in update-policy.json did nothing on its own before the
+# pod setting (the README-style policy), and a person who disabled the timer
+# must not get it back. With no pod file, and with the pod's own chosen auto
+# on (the operator's `auto` decides first, so the pod's does not count here).
+# (`opc`, not `c`: setup's release-image loop assigns a global `c`.)
+for opc in nopod podon; do
+  heal_units "timer-op-on-$opc"; echo '{"auto": true, "window": "03:00-05:00"}' > "$DEPLOY/state/update-policy.json"
+  want_pod=absent; [ "$opc" = podon ] && { podset "$(podjson true true)"; want_pod=ok; }
+  heal_tick
+  [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && [ "$(units_ev auto-update-on)" = 0 ] \
+    && jq -e --arg p "$want_pod" '.source.auto == "operator" and .effective.auto == true and .timer == "disabled" and .pod.read == $p' "$DEPLOY/state/auto-update.json" >/dev/null \
+    && ok "timer: the operator's auto:true never turns a disabled timer on ($opc, pod file $want_pod)" || { bad "timer-op-on-$opc: calls=$(timer_calls) state=$(timer_state) log=$(tr '\n' ';' < "$FAKE/systemctl_log") $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+done
+
+heal_units timer-masked; echo masked > "$FAKE/unit-synap-update.timer"; podset "$(podjson true true)"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = masked ] && jq -e '.timer == "masked"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: a masked timer is never touched (status: masked)" || { bad "timer-masked: calls=$(timer_calls) state=$(timer_state)"; show; }
+
+# A negative guard (heal must not act without this pod's units). Its
+# precondition is asserted, so it cannot pass on a tick that never got there:
+# the same tick read the pod's chosen auto on and wrote its status, and only
+# the missing units kept the timer off.
+setup timer-nounits; mkdir -p "$TMP/run-systemd"; podset "$(podjson true true)"; : > "$FAKE/systemctl_log"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] \
+  && jq -e '.source.auto == "pod" and .effective.auto == true and .pod.read == "ok"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: no synap-heal.timer installed for this pod ⇒ nothing, although the tick read the pod's chosen auto on" || { bad "timer-nounits: $(cat "$FAKE/systemctl_log") $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
 
 # ═══ 7. synap clean is scoped to this pod; a static scan for global prunes ════
 setup clean

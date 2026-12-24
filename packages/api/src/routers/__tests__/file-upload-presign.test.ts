@@ -73,6 +73,7 @@ vi.mock("@synap/database", async () => {
     or: vi.fn(),
     drizzleSql: vi.fn(),
     documents,
+    documentReadColumns: {},
     entities,
     proposals,
     eventRepository: {},

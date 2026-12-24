@@ -1,25 +1,24 @@
 ---
 name: synap-ui
 description: >
-  Use this skill when the user wants to BUILD interface in Synap — creating views,
-  dashboards, bento layouts, or whole workspaces over their data. Triggers:
-  "build me a dashboard for tracking X", "create a kanban for my projects",
-  "make a CRM workspace", "I want a feed view of my articles", "design a home
-  dashboard", "show my reading list as a gallery", "turn this into a
-  timeline/calendar/matrix", "generate a workspace for content creation /
-  sales / research / project management / fitness tracking", "arrange widgets
-  on my bento", "create a command / automation trigger". This skill PRESENTS
-  data — the underlying entities must already exist (use core `synap`) and
-  schema extensions happen via `synap-schema`. Always propose workspace creation
-  to the user before committing — workspaces are lenses on data, not silos,
-  and the user decides when a new lens is warranted.
+  Reference for Synap views, bento layouts and workspaces: per-view-type config
+  shapes, the cell catalog, bento recipes and layouts, generating a whole
+  workspace. Load it AFTER the `surfaces` skill has picked the body (a dashboard,
+  a board, a list, a page: `surfaces` decides), when you need the exact config:
+  "which config does a calendar view take", "lay out this bento", "arrange cells
+  on my bento", "generate a workspace for content creation / sales / research",
+  "create a command / automation trigger". This skill PRESENTS data — the
+  underlying entities must already exist (use core `synap`) and schema extensions
+  happen via `synap-schema`. Always propose workspace creation to the user before
+  committing — workspaces are lenses on data, not silos, and the user decides
+  when a new lens is warranted.
 metadata:
   synap:
     requires:
       env: [SYNAP_HUB_API_KEY, SYNAP_POD_URL]
     primaryEnv: SYNAP_HUB_API_KEY
     homepage: https://synap.live
-    capabilities: [views, bento, workspaces, widgets]
+    capabilities: [views, bento, workspaces, cells]
     os: [macos, linux, windows]
     userInvocable: false
 ---
@@ -32,11 +31,11 @@ You build the surfaces the user sees: views over their data, bento dashboards, f
 
 ## Apps are views of pod state
 
-Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from `flow.of` (tRPC `flow.of`, Hub `GET /api/hub/flow`, MCP `synap_get_flow`): the kind's lifecycle in order, the playbook stage that owns each status, the things in each with who works them and their next step. A thing's own status and what holds it up come from `statusOf` (`GET /api/hub/orient?statusOf=<id>`). Moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it. Load `rules/apps-are-views-of-pod-state` (founder, 6 Nov 2026).
+Model first, UI second. An app built on the pod never hard-codes a status, a status order, a stage or step list, or a status colour: it reads them from `flow.of` (tRPC `flow.of`, Hub `GET /api/hub/flow`, MCP `synap_get_flow`): the kind's lifecycle in order, the playbook stage that owns each status, the things in each with who works them and their next step. A thing's own status and what holds it up come from `statusOf` (`GET /api/hub/orient?statusOf=<id>`). Moving work is a pod write (status move, session or playbook action), never app-local state. For any new use case, consolidate the operation first (workspace, kinds, lifecycles, relations, linked playbooks), then draw the UI as a representation of it.
 
 ## Before you build anything
 
-Always inventory. Never hallucinate view types, widget kinds, or profiles.
+Always inventory. Never hallucinate view types, cell kinds, or profiles.
 
 ```
 GET /api/hub/manifest
@@ -53,26 +52,7 @@ GET /api/hub/views?userId={userId}&workspaceId={workspaceId}
   → [{ id, name, type, profileSlug, config }]
 ```
 
-Widget definitions are the source of truth for which cells are installed and how to configure them. **Never guess cell kinds.** If a cell doesn't appear in the registry, don't reference it (unless it's a browser-native cell from the manifest).
-
----
-
-## Four things you can build
-
-Tailored UI is pod-native first (founder, 9 Nov 2026): one of the four below, or an HTML page bound as a kind's renderer, shown on the desktop. A standalone site or app only when the person asks for one (`system/synap-app/overview`). The UI of a playbook (its pipeline, a dashboard, a board on its page) is one verb, one review: `system/synap-ui/playbook-ui`.
-
-1. **Views** — named queries + rendering config over entities of a given profile. Kanban of tasks, gallery of articles, calendar of events.
-2. **Bento dashboards** — 12-col grid compositions of cells (view-cards, entity-cards, widgets). The Home dashboard is a bento. Workspace landing pages are bentos.
-3. **Workspaces** — full lenses with profiles, views, a bento, and seed entities. The biggest building block.
-4. **New cell types** (Capability B) — AI can define entirely new rendering cells when no existing widget covers the need. Cells run in a sandboxed frame. One recipe, in `system/synap/viewframe-cells` ("Define a cell: the one recipe"): check `synap_list_widgets`, write an ES module or an HTML page (the pod picks how it is drawn), define it with `synap_create_cell`, then place it on a bento (`placeOn`) or bind it as the renderer of a kind, a capability, a playbook or a view (`synap_promote_cell_to_renderer`, the target table is in that recipe). An agent's define is a proposal: `proposed` is success.
-
-   - Leave `deps` out. The frame loads no code from the network (no CDN, no esm.sh): React and `@synap/kit` come from the host, and a cell that declares runtime `deps` is refused on web and desktop. Bundle any library into the source (`synap cell build --bundle-deps`); the same chapter lists what the frame provides and the in-frame query/mutate/shell-actions API.
-   - **"Make this my Posts dashboard"** = a cell bound to the kind's `dashboard` slot, not a new workspace:
-     1. `create_cell` a frame that reads what the kind's own page reads, through the bridge's intent reads: `lifecycle.board`, `lifecycle.throughput`, `attention.needsYou`, `attention.count`, `sessions.list` (params and shapes: `synap` skill, ViewFrame Cells → "Intent reads"). Never pre-fetch rows into the source.
-     2. `promote_cell_to_renderer({ profileSlug: "post", slot: "dashboard", cellKey })`. `dashboard` is the `entity-profile` content kind. It is governed, so `proposed` is success.
-     - On a kind with a lifecycle the cell fills the **Dashboard** tab and the Pipeline tab stays the board (its moves and card frame are the kind's). On a kind without one, the cell is the page.
-     - **A board drawn from a playbook or a pipeline reads `flow.of`**, in a cell too: `window.synap.query("flow.of", { profileSlug })` returns the kind's states in declared order, the playbook stage that owns each, and the things in each (params and shape: `synap` skill, ViewFrame Cells → "Intent reads"). An app outside the frame reads the same `flow.of` (tRPC, Hub `GET /api/hub/flow`). No status list or stage list is written by hand.
-     - A saved view can take the same slot from the app (Keep → Become renderer of… → Whole profile dashboard). Any view type renders there.
+The cell catalog (`synap_list_cells`) is the source of truth for which cells are installed and how to configure them. **Never guess cell kinds.** If a cell doesn't appear in the registry, don't reference it (unless it's a browser-native cell from the manifest).
 
 ---
 
@@ -80,11 +60,11 @@ Tailored UI is pod-native first (founder, 9 Nov 2026): one of the four below, or
 
 "Build me an app for my lead pipeline", "a UI for this process", "a dashboard for Win a deal": when the work is a playbook over a kind, call **`synap_propose_app_from_playbook { playbookId }`** (group `build`) before composing anything by hand.
 
-- It reads the facts (the playbook, the kind it works, the kind's declared lifecycle, the states its stages own) and files **ONE proposal** holding: the kind's `pipeline` view, a bento over the same kind, a generated board cell that reads `flow.of` (columns = states in declared order, headed by the stage that owns each; moves are governed `update_entity` writes), and that cell on the playbook's own page (`detail`). Nothing is created until the person approves it: `proposed` is success, pass on `reviewUrl`.
+- It reads the facts (the playbook, the kind it works, the kind's declared lifecycle, the states its stages own) and files **ONE proposal** holding: the kind's `pipeline` view, a bento over the same kind, a generated board cell that reads `flow.of` (columns = states in declared order, headed by the stage that owns each; moves are governed `update_entity` writes), that cell on the playbook's own page (`detail`), and the app's record (kind `app`, born `live`: it shows under pod admin › Apps › Made on your pod). Nothing is created until the person approves it: `proposed` is success, pass on `reviewUrl`.
 - Run it again any time: a part that exists is skipped (`alreadyExists`), a page that already shows something is never replaced (`leftOut`, with the call to do it by hand), and while the proposal is pending the same one comes back (`status: "duplicate"`).
-- Refused with the next step when a fact is missing: the playbook works no kind (`synap_update_playbook` its `subjectProfile`), or the kind declares no lifecycle (`synap_declare_lifecycle` first). Model first, UI second (`rules/apps-are-views-of-pod-state`).
+- Refused with the next step when a fact is missing: the playbook works no kind (`synap_update_playbook` its `subjectProfile`), or the kind declares no lifecycle (`synap_declare_lifecycle` first). Model first, UI second.
 
-Compose by hand only when the verb does not fit (no playbook, a kind's own card or dashboard, a view the bundle does not hold): `synap_create_view` (a `pipeline` needs `config.profileSlug`), `synap_update_view` (a bento's blocks), `synap_create_cell` + `synap_promote_cell_to_renderer` (the recipe in `system/synap/viewframe-cells`), `synap_set_start_page`.
+Compose by hand only when the verb does not fit (no playbook, a kind's own card or dashboard, a view the bundle does not hold): `synap_create_view` (a `pipeline` needs `config.profileSlug`), `synap_update_view` (a bento's blocks), `synap_create_cell` + `synap_promote_cell_to_renderer` (the recipe in `system/surfaces/cell-authoring`), `synap_set_start_page`.
 
 ---
 
@@ -146,9 +126,9 @@ The `config` shape varies by view type — kanban needs `groupByField` (a proper
 
 - Create a view → `synap_create_view`.
 - A kind's lifecycle as a board → `synap_create_view` with `type: "pipeline"` and `config: { profileSlug }`. The columns are the kind's declared statuses, never config: a kind with no lifecycle is refused, so declare it first (`synap_declare_lifecycle`).
-- Change a view after create (rename it, a bento's `config.blocks`, a kanban's grouping) → `synap_update_view` with the whole new config. Each bento block is stored as `{ id, kind: "widget", widgetType, config, pos: { x, y, w, h } }` (a recipe's `{ key, config, x, y, w, h }` is `widgetType: key`, `pos: { x, y, w, h }`). Every widget you add or change is checked against the widget catalog before anything is filed (blocks kept unchanged are not); an agent's edit is a proposal.
+- Change a view after create (rename it, a bento's `config.blocks`, a kanban's grouping) → `synap_update_view` with the whole new config. Write each bento block as `{ id, kind: "cell", cellKey, props, pos: { x, y, w, h } }` (a recipe's `{ key, config, x, y, w, h }` is `cellKey: key`, `props: config`, `pos: { x, y, w, h }`); blocks stored in the older `{ kind: "widget", widgetType, config }` spelling still read. Every cell you add or change is checked against the cell catalog before anything is filed (blocks kept unchanged are not); an agent's edit is a proposal.
 - Whiteboard shapes → `synap_update_view_content`.
-- What a space opens on → `synap_set_start_page`: a cell `synap_list_widgets` lists for that space, or a website `url` (with `podAppClientId` for a pod app).
+- What a space, a project or a goal opens on → `synap_set_start_page`: a view, a document (`documentId`), a cell `synap_list_cells` lists for that space, or a website `url` (with `podAppClientId` for a pod app; a space only).
 
 The Hub REST twins: `POST /views`, `PATCH /views/:viewId`, `POST /views/:viewId/arrange`.
 
@@ -171,12 +151,12 @@ POST /api/hub/views            // a bento is just a view with type="bento"
         "pos": { "x": 0, "y": 0, "w": 8, "h": 4 } },
       { "id": "b2", "kind": "entity", "entityId":   "<entityId>",
         "pos": { "x": 8, "y": 0, "w": 4, "h": 4 } },
-      { "id": "b3", "kind": "widget", "widgetType": "quick-access",
+      { "id": "b3", "kind": "cell", "cellKey": "quick-access",
         "pos": { "x": 0, "y": 4, "w": 6, "h": 2 },
-        "config": {} },
-      { "id": "b4", "kind": "widget", "widgetType": "stat-card",
+        "props": {} },
+      { "id": "b4", "kind": "cell", "cellKey": "stat-card",
         "pos": { "x": 6, "y": 4, "w": 6, "h": 2 },
-        "config": { "profileSlug": "note", "label": "Notes this week", "timePeriod": "week" } }
+        "props": { "profileSlug": "note", "label": "Notes this week", "timePeriod": "week" } }
     ]
   }
 }
@@ -186,9 +166,9 @@ Block kinds:
 
 - `view` — embeds a saved view by `viewId`
 - `entity` — renders an entity card for a specific `entityId`
-- `widget` — renders a catalog cell by `widgetType` (a key from `synap_list_widgets`) with `config`; `pos` places every block
+- `cell` — renders a catalog cell by `cellKey` (a key from `synap_list_cells`) with `props`; `pos` places every block. The older spelling `{kind: "widget", widgetType, config}` still reads and renders (`readLegacyBlock`, `packages/types/src/blocks/index.ts`; `BentoBlockSchema` accepts both), and stored bentos hold it, so keep it when you edit a block that has it.
 
-Full widget catalog in **`widget-catalog.md`**. Layout patterns in **`bento-recipes.md`**.
+Full cell catalog in **`widget-catalog.md`**. Layout patterns in **`bento-recipes.md`**.
 
 ---
 
@@ -246,11 +226,7 @@ The canonical flow:
 
 Before proposing a new workspace, ask: does one of the user's existing workspaces fit? A "Content" workspace and a "Writing" workspace are the same lens. Adding a view to the existing workspace is almost always better than creating a new one.
 
-Create new when:
-
-- The user explicitly asks for it ("new workspace for…")
-- The data and access patterns are genuinely orthogonal to existing workspaces
-- A different team/collaborator set makes sense
+Propose one only when the space test holds (`workspace-design`). When the person asks for one that fails it, say which space already fits, and why.
 
 Otherwise: add a view, add a bento block, add properties — don't multiply workspaces.
 
@@ -271,7 +247,7 @@ Otherwise: add a view, add a bento block, add properties — don't multiply work
      - Top: `deals pipeline` view (8 cols × 4 rows)
      - Side: `stat-card` — "Deals in pipeline: $X" (4 cols × 2 rows)
      - Side: `stat-card` — "Meetings this week: N" (4 cols × 2 rows)
-     - Bottom: `recent-activity` widget (12 cols × 3 rows)
+     - Bottom: `recent-activity` cell (12 cols × 3 rows)
 4. Show to user. Confirm.
 5. Commit via `POST /workspaces`.
 
@@ -284,16 +260,16 @@ POST /api/hub/views/{bentoViewId}/arrange
 { "userId": "{userId}", "blocks": [ /* full new blocks array */ ] }
 ```
 
-`bento.arrange` is auto-approved by default. Safe to run without hesitation when the user rearranges or adds widgets. On MCP there is no arrange tool: edit the bento with `synap_update_view` (see "Which door").
+`bento.arrange` is auto-approved by default. Safe to run without hesitation when the user rearranges or adds cells. On MCP there is no arrange tool: edit the bento with `synap_update_view` (see "Which door").
 
-Call `synap_list_widgets` first. Only place keys from that list. `stat-card` needs `profileSlug`. `view` / `view-table` need a saved `viewId`. `entity-count` is a legacy alias of `stat-card` — prefer `stat-card`.
+Call `synap_list_cells` first. Only place keys from that list. `stat-card` needs `profileSlug`. `view` / `view-table` need a saved `viewId`. `entity-count` is a legacy alias of `stat-card` — prefer `stat-card`.
 
 ---
 
 ## Common mistakes — UI generation
 
 1. **Creating a workspace without asking.** Always propose + confirm. Workspaces are too big to auto-commit.
-2. **Guessing widget kinds.** Always `GET /widget-definitions` first. A `kind` that isn't in the registry won't render.
+2. **Guessing cell kinds.** Always `synap_list_cells` (REST `GET /widget-definitions`) first. A `kind` that isn't in the registry won't render.
 3. **Reinventing views.** Check existing views first — a kanban for tasks probably exists.
 4. **Creating a new profile when UI is the real need.** Don't create `client` profile for a "contacts who are clients" view — just create a filtered view on `contact`.
 5. **Putting unrelated data in one bento.** A bento tells a story ("my week", "this project", "content pipeline"). Kitchen-sink bentos overwhelm the user.
@@ -336,7 +312,7 @@ These cell keys are registered in the browser app but may not appear in `GET /ap
 ## When you need more — UI generation
 
 - Full per-view-type `config` shapes → **`view-types.md`**
-- Complete widget/cell catalog + configSchemas → **`widget-catalog.md`**
+- Complete cell catalog + configSchemas → **`widget-catalog.md`**
 - Ready-to-reuse bento layouts for common use cases → **`bento-recipes.md`**
 - Creating the underlying data → use core **`synap`** skill
 - Extending profiles with new fields before building views → use **`synap-schema`** skill

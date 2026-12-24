@@ -4,7 +4,8 @@
  *
  * The API's surface allowlist, the reopenable-conversation list and the device
  * door's enum were three copies of one fact, and Claude Code had four slugs
- * across the repos. Backend code now reads the registry; this holds it there:
+ * across the repos. Backend code now reads the installed agent templates and
+ * this registry as their floor (`resolveHarnessFacts`); this holds it there:
  *
  *  1. `setup.ts` exports `SURFACE_AGENT_TYPES` as the registry's list;
  *  2. no backend source (derived: every .ts under `packages/*` and `apps/*`
@@ -34,9 +35,14 @@ const SKIP = new Set([
   "__tripwires__",
   "generated",
 ]);
-/** The registry itself, and the service-name registry that names the same ids. */
+/**
+ * The registry (the harness floor) itself, the official templates it is
+ * pinned to (`harness-floor.test.ts`), and the service-name registry that
+ * names the same ids.
+ */
 const OWNERS = [
   join("packages", "types", "src", "agents", "harnesses.ts"),
+  join("packages", "types", "src", "agent-template", "official-agents.ts"),
   join("packages", "types", "src", "service-marks", "index.ts"),
 ];
 

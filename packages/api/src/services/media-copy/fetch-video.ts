@@ -17,7 +17,8 @@
  *               the response, {@link VIDEO_IDLE_TIMEOUT_MS} of silence between
  *               chunks, {@link VIDEO_TOTAL_TIMEOUT_MS} overall.
  *
- * Cap: `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES` (env, bytes), default 1 GiB.
+ * Cap: the caller's `maxBytes`, else `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES`
+ * (env, bytes), default 1 GiB.
  * Never throws: every refusal is a typed reason.
  */
 
@@ -34,6 +35,8 @@ import {
   type CopiedVideoMime,
 } from "./video-sniff.js";
 
+// Since PR 3 the Library copy streams through the byte layer, whose video
+// ceiling is THE per-type table (C4): this cap only NARROWS it there.
 export const LIBRARY_MEDIA_VIDEO_MAX_BYTES_DEFAULT = 1024 * 1024 * 1024;
 export const VIDEO_HEADERS_TIMEOUT_MS = 30_000;
 export const VIDEO_IDLE_TIMEOUT_MS = 60_000;

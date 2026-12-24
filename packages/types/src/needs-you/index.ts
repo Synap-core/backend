@@ -51,6 +51,9 @@ import {
 import type { GoalConvertibleKind } from "../units/goal-entry.js";
 import { NEEDS_YOU_FOLDS, type NeedsYouFold } from "./rule.js";
 
+/** What a card must carry to exist: an answer to give or a door to open. */
+export * from "./action.js";
+
 /** `older` = occurred more than 7 days ago — stamped by the pod, never measured here. */
 export type NeedsYouAgeBucket = "recent" | "older";
 
@@ -592,11 +595,26 @@ export interface NeedsYouAccessRequest {
    * `capability`: one of the person's OWN tool connections broke (every
    * connection of that tool needs a sign-in again, `secrets.connection_state
    * = 'needs_reauth'`); the ask is to reconnect it, read for its person.
+   * `automation` / `playbook`: something a recent approval of the person's
+   * landed whose next step is theirs alone (turn it on, enable what it uses).
+   * `agent`: an AI whose key reaches more than its old limit allowed, held on
+   * that old limit until its owner or an admin sets its access (one limit per
+   * AI, founder decision 5): "Review" its access, never widened silently.
+   * `decision`: an agent's decision still `proposed`, which only the person
+   * accepts or rejects, on the decision itself (founder D1, 21 Dec 2026).
    */
-  subject: "issuer" | "application" | "api_key" | "capability";
-  /** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name). */
+  subject:
+    | "issuer"
+    | "application"
+    | "api_key"
+    | "capability"
+    | "automation"
+    | "playbook"
+    | "agent"
+    | "decision";
+  /** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
   name: string;
-  /** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection. */
+  /** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */
   from: string;
 }
 
@@ -762,7 +780,9 @@ export {
 } from "./request-story.js";
 export {
   requestRow,
+  type RequestRowAnswer,
   type RequestRowPart,
   type RequestRowView,
 } from "./request-row.js";
 export { needsYouCopy, needsYouT } from "./copy.js";
+export { distinctKeyOf } from "./attention-key.js";

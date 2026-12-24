@@ -42,10 +42,12 @@
  */
 
 import {
+  connectionRefOf,
   deriveConnection,
   extractInstallParams,
   isSecretParamName,
   loadConnState,
+  toolConnectRefs,
   type CapabilityCardConnection,
 } from "../capabilities/capability-catalog.js";
 import {
@@ -312,8 +314,11 @@ export async function resolveProposalSetups(
       if (ref) vaultIds.add(ref);
     }
     for (const tool of def.tools ?? []) {
-      const ref = vaultSecretIdOf(tool.credentialRef);
-      if (ref) vaultIds.add(ref);
+      // Every way to connect (one for a plain tool).
+      for (const credentialRef of toolConnectRefs(tool)) {
+        const ref = vaultSecretIdOf(credentialRef);
+        if (ref) vaultIds.add(ref);
+      }
     }
   }
 
@@ -363,8 +368,8 @@ export async function resolveProposalSetups(
       };
     });
 
-    const toolRefs = (def.tools ?? []).map(
-      (tool) => tool.credentialRef ?? null
+    const toolRefs = (def.tools ?? []).map((tool) =>
+      connectionRefOf(toolConnectRefs(tool), conn)
     );
     const hasVaultRequirement = (def.vault?.length ?? 0) > 0;
     const connection = deriveConnection(toolRefs, hasVaultRequirement, conn);

@@ -241,6 +241,55 @@ describe("projectAgentDocument — a file reads as stored, unparsed", () => {
   });
 });
 
+/**
+ * Ticket 6eca08: `readable` on an HTML deck returned the raw source, and the
+ * first 15,000 characters were a stylesheet and SVG defs. It now reads as the
+ * text the page shows, one paragraph per block or slide; `raw` is unchanged.
+ */
+describe("projectAgentDocument — an HTML page reads as the text it shows", () => {
+  const page = {
+    id: "h1",
+    title: "Deck",
+    type: "html",
+    mimeType: null,
+    language: null,
+    workspaceId: "ws-1",
+    contentRevision: 1,
+    currentVersion: 1,
+    scope: null,
+    refreshAutomationId: null,
+    updatedAt: "2026-10-31T00:00:00.000Z",
+    createdAt: "2026-10-31T00:00:00.000Z",
+  };
+  const raw = [
+    '<!doctype html><html lang="fr"><head><title>Deck</title>',
+    `<style>:root{--night:#1F1C18}${".x{color:red}".repeat(500)}</style>`,
+    "<script>window.deck = 1;</script></head><body>",
+    '<svg width="0" height="0"><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs></svg>',
+    '<section data-slide data-title="One"><h1>Why now</h1><p>The market <b>moved</b> &amp; we can act.</p></section>',
+    "<section data-slide><h2>Plan</h2><ul><li>First</li><li>Second</li></ul></section>",
+    "</body></html>",
+  ].join("\n");
+
+  it("readable: the visible text first, slide by slide, never the stylesheet, script or defs", () => {
+    const out = projectAgentDocument(page, raw, "readable", { items: [] });
+    const shown = [
+      "Why now",
+      "The market moved & we can act.",
+      "Plan",
+      "First",
+      "Second",
+    ];
+    expect(out.content).toBe(shown.join("\n\n"));
+    expect(out.content).not.toMatch(/<|--night|window\.deck|Deck/);
+  });
+
+  it("raw: the stored source, unchanged", () => {
+    const out = projectAgentDocument(page, raw, "raw", { items: [] });
+    expect(out.content).toBe(raw);
+  });
+});
+
 describe("readOmitsStoredBody — a read never downloads stored bytes that are not text", () => {
   // 3 Nov 2026: every read of a stored video (46-126 MB) downloaded it whole
   // and decoded it as UTF-8 before anything looked at its type.

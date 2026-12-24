@@ -74,6 +74,8 @@ export async function admitOfficialDefinition(input: {
   slug: string;
   version?: string | null;
   definition: Record<string, unknown>;
+  /** The definition's `officialContentHash`, when the caller already has it. */
+  contentHash?: string;
 }): Promise<OfficialAdmission> {
   const standing = await officialCatalogStandingNow();
   if (standing.mode === "unsigned") return { admitted: true, standing };
@@ -84,6 +86,7 @@ export async function admitOfficialDefinition(input: {
       slug: input.slug,
       version: input.version ?? null,
       definition: input.definition,
+      contentHash: input.contentHash,
       listed: await readOfficialCatalogDigest(input.kind, input.slug).catch(
         () => null
       ),
@@ -115,6 +118,7 @@ export async function assertOfficialDefinition(input: {
   slug: string;
   version?: string | null;
   definition: Record<string, unknown>;
+  contentHash?: string;
 }): Promise<void> {
   const verdict = await admitOfficialDefinition(input);
   if (verdict.admitted) return;

@@ -47,6 +47,16 @@ export async function setToolApproved(input: {
       message: `Tool ${input.toolId} not found`,
     });
   refuseFormRow(existing.metadata);
+  // A way to connect of a tool (0491) is turned on through its anchor, never
+  // alone: an approved method row would be a credentialed tool outside the
+  // anchor's governance (the dispatcher's method pick is slice M2). Turning
+  // one OFF stays allowed.
+  if (existing.methodOf && input.approved) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `"${existing.name}" is a way to connect of another tool, not a tool of its own: turn on that tool instead.`,
+    });
+  }
   if (existing.workspaceId) {
     const role = await getWorkspaceRole(input.userId, existing.workspaceId);
     if (role !== "owner") {

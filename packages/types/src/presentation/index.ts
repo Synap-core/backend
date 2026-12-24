@@ -57,6 +57,18 @@ export type PresentationMediaSource =
 
 export type PresentationMediaKind = "image" | "video" | "auto";
 
+/**
+ * What leads a kind's PAGE (its `entity-detail` slot), when it is not its
+ * fields. `attached-page`: the first HTML page attached to the record (a
+ * design's pages, a report's HTML view) is its look, run full size by the
+ * host's own isolated page frame, the fields under it. The pod answers that
+ * page as the entity's own detail look (`readEntityLooks`, the one renderer
+ * resolution's `surface` answer), so every host opens the record on it. A
+ * page attached in the record's `detail` slot still wins.
+ */
+export const PRESENTATION_DETAIL_LEADS = ["attached-page"] as const;
+export type PresentationDetailLead = (typeof PRESENTATION_DETAIL_LEADS)[number];
+
 /** Declared on a profile (catalog YAML `presentation:`), stored as `uiHints.presentation`. */
 export interface ProfilePresentation {
   family: PresentationFamily;
@@ -75,6 +87,8 @@ export interface ProfilePresentation {
   };
   /** Optional property subsets per altitude; capped by PRESENTATION_FIELD_CAPS. */
   fields?: { card?: string[]; row?: string[] };
+  /** What leads the kind's page instead of its fields (`PRESENTATION_DETAIL_LEADS`). */
+  detail?: PresentationDetailLead;
 }
 
 /**
@@ -285,6 +299,20 @@ export function parseProfilePresentation(
         outFields[alt] = list as string[];
       }
       if (outFields.card || outFields.row) out.fields = outFields;
+    }
+  }
+
+  if (value.detail !== undefined) {
+    if (
+      typeof value.detail === "string" &&
+      (PRESENTATION_DETAIL_LEADS as readonly string[]).includes(value.detail)
+    ) {
+      out.detail = value.detail as PresentationDetailLead;
+    } else {
+      issues.push({
+        path: "presentation.detail",
+        message: `must be one of ${PRESENTATION_DETAIL_LEADS.join(", ")}`,
+      });
     }
   }
 

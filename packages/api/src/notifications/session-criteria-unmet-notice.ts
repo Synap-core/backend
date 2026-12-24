@@ -1,0 +1,128 @@
+/**
+ * "It finished, and it did not meet what you asked for" — the ONE producer of
+ * `session.closed.criteria_unmet`.
+ *
+ * A DECLARED BUILT-IN RULE, not a reactor (reactions plan R5d): pod rule
+ * `builtin:ended-with-criteria-unmet-told` (`@synap/jobs` reactions) listens
+ * to a session's move into `closed` or `failed` and applies the `notify`
+ * effect (`services/reactions/notify-effect.ts`). This module is that
+ * notice's BUILDER: the words, read from the session's rows. The rule rides
+ * the session's durable close move (the transition log), where the reactor it
+ * replaces hung off the close door's fire-and-forget event.
+ *
+ * RE-DERIVED, NEVER TRUSTED. The verdict is recomputed from
+ * `loadSessionEvaluationSummary`, never read off the move: a replayed move
+ * must not be able to make the founder's phone ring, and a human grade
+ * landing between the close and the rule must not be announced as unmet. The
+ * row is the one authority.
+ *
+ * CANCELLED IS EXEMPT, on purpose (and not in the rule's WHEN). `closed` and
+ * `failed` are a session ENDING while its criteria stand — news. `cancelled`
+ * is the one exit that ends the obligation (the work was deliberately stopped
+ * and its owed slots are retired). Telling someone who just cancelled a
+ * session that it did not meet criteria they abandoned is noise, and noise in
+ * the one channel that is allowed to ring a phone is how a channel gets muted
+ * wholesale.
+ *
+ * IDEMPOTENT via the ONE door: the registry type declares a session-keyed
+ * `dedupeWindowMs` (which the notify effect requires), so
+ * `NotificationService.create()` suppresses a redelivered move itself.
+ */
+import { db, eq, focusSessions } from "@synap/database";
+import {
+  resolveSessionTitle,
+  sessionStatusesIn,
+} from "@synap-core/types/focus-sessions";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
+import { loadSessionEvaluationSummary } from "../services/focus-sessions/evaluations/record.js";
+import {
+  registerReactionNotice,
+  type ReactionNoticeBuilder,
+} from "../services/reactions/notify-effect.js";
+
+/**
+ * The registry type this notice produces — lowercase `notificationType` first,
+ * so the source-scan producer allowlist can see it. See the same note in
+ * `session-unblock-reactor.ts`. The built-in rule names the same type
+ * (`CRITERIA_UNMET_REACTION_ID`'s `do`); the two meet only through the rule,
+ * so the session-attention PGlite suite, which drives the real rule into
+ * this builder, is what fails if they drift (no test compares them directly).
+ */
+const notificationType = "session.closed.criteria_unmet" as const;
+
+export const CRITERIA_UNMET_NOTIFICATION_TYPE = notificationType;
+
+/**
+ * The terminal statuses that count as "it ended while its criteria stood".
+ * `cancelled` is absent deliberately — see the header. Read again on the row:
+ * the rule's WHEN names the same two, and a session moved on since is not
+ * announced.
+ */
+const FLAGGABLE_TERMINAL_STATUSES = new Set<string>(
+  sessionStatusesIn(["done", "lost"]).filter((s) => s !== "cancelled")
+);
+
+/** The session is the identity — one notification per session, per the founder's grouping decision. */
+export function criteriaUnmetGroupKey(sessionId: string): string {
+  return `${CRITERIA_UNMET_NOTIFICATION_TYPE}:${sessionId}`;
+}
+
+/**
+ * "2 required criteria not met" — a SENTENCE, not a label, so it is built here
+ * and not in `@synap-core/types/vocabulary` (which names domain values; see
+ * `.claude/rules/vocabulary.md` on what does not belong in it). The word
+ * "criterion/criteria" is English inflection, which is exactly why the template
+ * cannot do it: `{{…}}` interpolation has no conditionals.
+ */
+export function unmetSummary(requiredUnmet: number): string {
+  return requiredUnmet === 1
+    ? "1 required criterion not met"
+    : `${requiredUnmet} required criteria not met`;
+}
+
+/** The notice, built from the session's rows (see the header). */
+export const criteriaUnmetNotice: ReactionNoticeBuilder = async ({
+  target,
+}) => {
+  if (target.subjectType !== "focus_session") return null;
+  const [session] = await db
+    .select({
+      id: focusSessions.id,
+      title: focusSessions.title,
+      goal: focusSessions.goal,
+      status: focusSessions.status,
+      userId: focusSessions.userId,
+      workspaceId: focusSessions.workspaceId,
+      criteria: focusSessions.criteria,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, target.subjectId))
+    .limit(1);
+  if (!session || !FLAGGABLE_TERMINAL_STATUSES.has(session.status)) {
+    return null;
+  }
+  // THE DERIVATION, from `session_evaluations`.
+  const { verdict } = await loadSessionEvaluationSummary(session);
+  if (verdict.requiredUnmet === 0) return null;
+  return {
+    sourceType: "session",
+    // The session is the destination — the registry's `navigate-object`
+    // action and the push tap both read this as the object id.
+    sourceId: session.id,
+    groupKey: criteriaUnmetGroupKey(session.id),
+    data: {
+      sessionId: session.id,
+      sessionTitle: resolveSessionTitle(session),
+      // The ONE door for a lifecycle value's human name — never a local
+      // map (`.claude/rules/vocabulary.md`).
+      statusLabel: resolveStatusLabel(session.status),
+      unmetSummary: unmetSummary(verdict.requiredUnmet),
+      requiredUnmet: verdict.requiredUnmet,
+    },
+  };
+};
+
+/** Let the built-in rule send it. Called once at boot by apps/api. */
+export function registerCriteriaUnmetNotice(): void {
+  registerReactionNotice(CRITERIA_UNMET_NOTIFICATION_TYPE, criteriaUnmetNotice);
+}

@@ -357,4 +357,40 @@ describe("library keep-alive", () => {
     );
     expect(removed).toEqual([]);
   });
+
+  it("resurfaces an item kept by a run of the project (matched by key); a malformed run id matches nothing and does not throw", async () => {
+    const { resurfaceCandidates } = await import("../keep-alive.js");
+    const user = "user-run";
+    const project = randomUUID();
+    const run = randomUUID();
+    await client.query(
+      `insert into projects (id, user_id, name, status) values ($1, $2, 'Garden shed', 'active')`,
+      [project, user]
+    );
+    await client.query(
+      `insert into focus_sessions (id, user_id, project_id, status, goal, metadata, updated_at)
+       values ($1, $2, $3, 'active', 'g', '{}'::jsonb, $4::timestamptz)`,
+      [run, user, project, daysAgo(1)]
+    );
+    // Neither title names the project: only the run id can match them.
+    await item({ user, title: "Grout", keptDaysAgo: 30, runId: run });
+    await item({ user, title: "Zebra", keptDaysAgo: 30, runId: "not-a-uuid" });
+    await item({
+      user,
+      title: "Upper",
+      keptDaysAgo: 30,
+      runId: run.toUpperCase(),
+    });
+
+    const mine = (await resurfaceCandidates({ database, now: NOW })).filter(
+      (c) => c.userId === user
+    );
+    expect(mine).toEqual([
+      expect.objectContaining({
+        projectId: project,
+        count: 1,
+        titles: ["Grout"],
+      }),
+    ]);
+  });
 });

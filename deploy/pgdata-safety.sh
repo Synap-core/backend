@@ -20,7 +20,7 @@
 #      ("legacy" layout) and moves it into the volume — with a pre-move dump
 #      and a `docker commit` rescue image — then verifies row counts match.
 #   4. compose: the `postgres-backup` service runs `backup_loop` below: it
-#      dumps every database hourly to deploy/backups/postgres on the HOST
+#      dumps every database (every 6 h by default, decision D7) to deploy/backups/postgres on the HOST
 #      (outside Docker's volume store, so `prune --volumes` / `down -v` cannot
 #      reach it) and, once `synap backup init` ran, pushes an ENCRYPTED restic
 #      snapshot off the host (see "Off-host backups" further down).
@@ -42,6 +42,8 @@
 #   deploy/pgdata-safety.sh restore <dir> # restore a backup dir produced by `backup`
 #   deploy/pgdata-safety.sh init|run|loop|drill [snap]|status|restore-snapshot <snap>
 #                                         # off-host backups — see that section
+#   deploy/pgdata-safety.sh integrity     # the daily read check, now
+#   deploy/pgdata-safety.sh scan <table> [db]  # read a table row by row, name bad rows
 #
 # Callers may set COMPOSE_CMD (default `docker compose`) and must run from, or
 # set SYNAP_DEPLOY_DIR to, the deploy dir that holds docker-compose.yml.
@@ -201,6 +203,186 @@ _pgs_dump_stderr_shown() {
     ' "$1"
 }
 
+# ── Unreadable rows (finding b5cac3b8, 13 Dec 2026) ─────────────────────────
+# One bit flipped in a page of Postgres's shared memory made one events row
+# unreadable ("unknown type of jsonb container"); pg_dump failed for 9 hours
+# and every run said only "database dump failed". The disk copy was intact: a
+# restart fixed it, and an UPDATE of the row would have written the flip to
+# disk. So a failed dump now names the row, and a daily read check finds one
+# before the dump does.
+#
+# _pgs_scan_sql is the ONE scan, read by both. Static SQL: the table, the mode
+# and the limits arrive as settings (set_config from psql variables), so no
+# name is ever spliced into SQL text. It runs inside BEGIN READ ONLY and
+# writes nothing. Each row is read whole (`t::text` converts every column, so
+# a broken jsonb, text or any other value fails); a row that fails is reported
+# with its ctid and its id (read alone, which usually still works), its
+# SQLSTATE and message, as one NOTICE line each, sent to the client the moment
+# it is found (so a scan stopped by its time limit still reports what it saw).
+#   synap.scan_mode   auto: read the whole table in one statement first (one
+#                     sequential read, the daily cost) and go row by row only
+#                     when that read fails; rows: row by row at once.
+#   synap.scan_max_bad      stop after this many bad rows (20).
+#   synap.scan_budget_ms    stop the row-by-row pass after this long; the
+#                     result then says partial. statement_timeout is the
+#                     backstop above it.
+# Result line: `synap-scan result table=<t> status=ok|bad|partial|unlocated|missing
+# rows=<n> bad=<k> ms=<ms>`. unlocated = the whole read failed and no single
+# row did (the error is in the `wholeread` line before it).
+# Measured on the founder's pod (14 Dec 2026, host load ~25): the open events
+# chunk (151,571 rows, 174 MB) reads whole in 2.8 s; messages (206k, 386 MB)
+# 3.7 s; inbound_deliveries (86k, 547 MB) 25 s; automation_runs (181k,
+# 1.8 GB) 50 s.
+_pgs_scan_sql() {
+    cat <<'SQL'
+DO $synap_scan$
+DECLARE
+  name text := current_setting('synap.scan_table', true);
+  rel regclass;
+  mode text := coalesce(nullif(current_setting('synap.scan_mode', true), ''), 'auto');
+  max_bad int := coalesce(nullif(current_setting('synap.scan_max_bad', true), '')::int, 20);
+  budget interval := coalesce(nullif(current_setting('synap.scan_budget_ms', true), '')::bigint, 600000) * interval '1 millisecond';
+  t0 timestamptz := clock_timestamp();
+  whole_failed boolean := false;
+  has_id boolean;
+  stopped boolean := false;
+  r record;
+  n bigint := 0;
+  bad int := 0;
+  rid text;
+  st text;
+  msg text;
+BEGIN
+  rel := to_regclass(name);
+  IF rel IS NULL THEN
+    RAISE NOTICE 'synap-scan result table=% status=missing rows=0 bad=0 ms=0', name;
+    RETURN;
+  END IF;
+  IF mode = 'auto' THEN
+    BEGIN
+      EXECUTE format('SELECT count(*) FROM %s t WHERE length(t::text) >= 0', rel) INTO n;
+      RAISE NOTICE 'synap-scan result table=% status=ok rows=% bad=0 ms=%', rel, n,
+        round(extract(epoch FROM clock_timestamp() - t0) * 1000);
+      RETURN;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+      whole_failed := true;
+      RAISE NOTICE 'synap-scan wholeread table=% error=% %', rel, st, msg;
+    END;
+  END IF;
+  has_id := EXISTS (SELECT 1 FROM pg_attribute
+                     WHERE attrelid = rel AND attname = 'id' AND attnum > 0 AND NOT attisdropped);
+  n := 0;
+  FOR r IN EXECUTE format('SELECT ctid AS c FROM %s', rel) LOOP
+    n := n + 1;
+    BEGIN
+      EXECUTE format('SELECT length(t::text) FROM %s t WHERE t.ctid = $1', rel) USING r.c;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT;
+      bad := bad + 1;
+      rid := '-';
+      IF has_id THEN
+        BEGIN
+          EXECUTE format('SELECT id::text FROM %s WHERE ctid = $1', rel) INTO rid USING r.c;
+        EXCEPTION WHEN OTHERS THEN
+          rid := '?';
+        END;
+      END IF;
+      RAISE NOTICE 'synap-scan bad table=% ctid=% id=% error=% %', rel, r.c, coalesce(rid, '-'), st, msg;
+    END;
+    IF bad >= max_bad OR (n % 1000 = 0 AND clock_timestamp() - t0 > budget) THEN
+      stopped := true;
+      EXIT;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'synap-scan result table=% status=% rows=% bad=% ms=%', rel,
+    CASE WHEN bad > 0 THEN 'bad' WHEN stopped THEN 'partial' WHEN whole_failed THEN 'unlocated' ELSE 'ok' END,
+    n, bad, round(extract(epoch FROM clock_timestamp() - t0) * 1000);
+END
+$synap_scan$;
+SQL
+}
+
+# Scan table $3 of database $2 (container $1) for unreadable rows; mode $4
+# (auto|rows). Prints the scan's lines without their prefix (`bad …`,
+# `wholeread …`, `result …`); when psql itself fails (time limit, database
+# down) a last line `error <what psql said>`. Never writes: READ ONLY, and the
+# name only ever reaches SQL as a setting. Lowest priority in the backup
+# container ($_BK_PRIO); the scan's work is in the server, so its real bound
+# is the budget (BACKUP_SCAN_BUDGET_SECONDS, default 600) plus a 60 s
+# statement_timeout above it.
+_pgs_scan() {
+    local c="$1" db="$2" tbl="$3" mode="${4:-auto}" budget out rc
+    budget="$(_bk_cfg BACKUP_SCAN_BUDGET_SECONDS)"; budget="${budget:-600}"
+    case "$budget" in ''|*[!0-9]*) budget=600 ;; esac
+    out="$( { printf '%s\n' "BEGIN READ ONLY;" "SET LOCAL statement_timeout = '$(( budget + 60 ))s';" \
+                "SELECT set_config('synap.scan_table', :'tbl', true), set_config('synap.scan_mode', :'mode', true), set_config('synap.scan_budget_ms', :'budget_ms', true), set_config('synap.scan_max_bad', '20', true);"
+              _pgs_scan_sql
+              printf '%s\n' "COMMIT;"; } \
+            | _pgs_xi "$c" ${_BK_PRIO:-} psql -X -q -U synap -d "$db" -v ON_ERROR_STOP=1 \
+                  -v tbl="$tbl" -v mode="$mode" -v budget_ms="$(( budget * 1000 ))" -f - 2>&1 >/dev/null)"; rc=$?
+    printf '%s\n' "$out" | sed -n 's/.*synap-scan //p'
+    if [ "$rc" != 0 ]; then
+        printf 'error %s\n' "$(printf '%s\n' "$out" | grep -v 'synap-scan ' | grep -m1 -E 'ERROR|FATAL|error' | sed 's/^psql:[^ ]* //')"
+    fi
+    return 0
+}
+
+# The table a failed pg_dump names (its stderr, file $1): the schema-qualified
+# name from "Command was: COPY <name> (…" when there, else the bare name from
+# 'Dumping the contents of table "<name>" failed'. Nothing (return 1) when the
+# failure names no table, or a name outside [A-Za-z0-9_."] (it then reaches no
+# scan; it would only ever reach SQL as a setting anyway).
+_pgs_dump_failed_table() {
+    local t
+    t="$(sed -n 's/.*Command was: COPY \([^ (]*\).*/\1/p' "$1" | head -n 1)"
+    [ -n "$t" ] || t="$(sed -n 's/.*Dumping the contents of table "\([^"]*\)" failed.*/\1/p' "$1" | head -n 1)"
+    case "$t" in ''|*[!A-Za-z0-9_.\"]*) return 1 ;; esac
+    printf '%s\n' "$t"
+}
+
+# One line for backup_runs.detail and the log from a scan's lines ($1):
+# "bad rows (2): ctid (5143,7) id 19b6… [XX000 unknown type of jsonb container]; …;
+# scan ok|bad|partial… <n> rows <ms> ms". At most 20 rows (the scan stops there).
+_pgs_scan_summary() {
+    printf '%s\n' "$1" | awk '
+        /^bad / { n++; c = $0; sub(/.* ctid=/, "", c); sub(/ .*/, "", c)
+                  i = $0; sub(/.* id=/, "", i); sub(/ .*/, "", i)
+                  e = $0; sub(/.* error=/, "", e)
+                  rows = rows (rows == "" ? "" : "; ") "ctid " c " id " i " [" e "]" }
+        /^wholeread / { w = $0; sub(/.* error=/, "", w) }
+        /^result / { s = $0; sub(/.* status=/, "", s); sub(/ .*/, "", s)
+                     r = $0; sub(/.* rows=/, "", r); sub(/ .*/, "", r)
+                     m = $0; sub(/.* ms=/, "", m) }
+        /^error / { x = substr($0, 7) }
+        END {
+            out = ""
+            if (n) out = "bad rows (" n "): " rows
+            if (s == "unlocated") out = out (out == "" ? "" : "; ") "the whole table fails to read [" w "] but no single row does"
+            if (s != "") out = out (out == "" ? "" : "; ") "scan " s ", " r " rows, " m " ms"
+            if (x != "") out = out (out == "" ? "" : "; ") "scan stopped: " x
+            if (out == "") out = "scan gave no result"
+            print out
+        }'
+}
+
+# Is the scan (lines $1) clean: a result `ok` and nothing else wrong?
+_pgs_scan_clean() {
+    printf '%s\n' "$1" | grep -q '^result .* status=ok ' && ! printf '%s\n' "$1" | grep -q '^error '
+}
+
+# After pg_dump of database $2 failed with stderr file $3: name the table, scan
+# it, and print one line saying what is unreadable (for backup_runs.detail and
+# the log). Prints nothing when the failure names no table.
+_pgs_dump_explain() {
+    local c="$1" db="$2" log="$3" t err lines
+    t="$(_pgs_dump_failed_table "$log")" || return 0
+    err="$(sed -n 's/.*Error message from server: //p' "$log" | head -n 1 | tr -s ' ')"
+    _pgs_err "pg_dump of '$db' failed on table $t${err:+ ($err)}: scanning it row by row (read only)"
+    lines="$(_pgs_scan "$c" "$db" "$t" rows)"
+    printf 'table %s of %s%s: %s\n' "$t" "$db" "${err:+ [$err]}" "$(_pgs_scan_summary "$lines")"
+}
+
 # Dump every non-template database of $1 into dir $2 as <db>.dump, read each
 # dump's table of contents back (an unreadable dump is a failure), and record
 # the users|entities|api_keys fingerprint in $2/fingerprint — the number a
@@ -210,21 +392,40 @@ _pgs_dump_stderr_shown() {
 # each dump (<db>.dump.log): all of it is shown when the dump fails, and
 # without the known TimescaleDB catalog warnings when it succeeds
 # (_pgs_dump_stderr_shown). Non-zero on any failure; the caller removes $2.
+# The databases a dump covers, one per line. An aside copy left by an
+# interrupted restore is not a database of this pod.
+_pgs_dump_dbs() {
+    _pgs_psql "$1" postgres "select datname from pg_database where not datistemplate and datname <> 'postgres' and right(datname, 13) <> '__pre_restore' order by 1"
+}
+
+# $_BK_PRIO and $_BK_DUMP_TIMEOUT (set by backup_run, empty elsewhere) prefix
+# the dump and its read-back: the hourly dump runs at the lowest priority and
+# is time-bounded; a pre-update dump (pgdata_backup) runs at the normal
+# priority, since an update waits on it. A dump or read-back stopped by the
+# time limit returns 124 (the caller names it); any other failure returns 1.
 _pgs_dump_into() {
-    local c="$1" tmp="$2" db dbs
+    local c="$1" tmp="$2" db dbs r
     mkdir -p "$tmp" || return 1
     _pgs_fingerprint "$c" > "$tmp/fingerprint.before" 2>/dev/null || : > "$tmp/fingerprint.before"
-    # An aside copy left by an interrupted restore is not a database of this pod.
-    dbs="$(_pgs_psql "$c" postgres "select datname from pg_database where not datistemplate and datname <> 'postgres' and right(datname, 13) <> '__pre_restore' order by 1")" || {
+    dbs="$(_pgs_dump_dbs "$c")" || {
         _pgs_err "cannot list databases"; return 1; }
     [ -n "$dbs" ] || { _pgs_err "no databases to dump"; return 1; }
     for db in $dbs; do
-        if ! _pgs_x "$c" pg_dump -U synap -Fc "$db" > "$tmp/$db.dump" 2> "$tmp/$db.dump.log"; then
+        _pgs_x "$c" ${_BK_PRIO:-} ${_BK_DUMP_TIMEOUT:-} pg_dump -U synap -Fc "$db" > "$tmp/$db.dump" 2> "$tmp/$db.dump.log"; r=$?
+        if [ "$r" != 0 ]; then
             cat "$tmp/$db.dump.log" >&2
-            _pgs_err "pg_dump failed for '$db'"; return 1
+            case "$r" in 124|137) [ -n "${_BK_DUMP_TIMEOUT:-}" ] && { _pgs_err "pg_dump of '$db' passed its time limit and was stopped"; return 124; } ;; esac
+            _pgs_err "pg_dump failed for '$db'"
+            # Name the unreadable row (finding b5cac3b8): kept in $tmp/failure
+            # for the caller's record, and logged.
+            _pgs_dump_explain "$c" "$db" "$tmp/$db.dump.log" > "$tmp/failure"
+            [ -s "$tmp/failure" ] && _pgs_err "$(cat "$tmp/failure")"
+            return 1
         fi
         _pgs_dump_stderr_shown "$tmp/$db.dump.log" >&2
-        if ! _pgs_xi "$c" pg_restore -l < "$tmp/$db.dump" > /dev/null; then
+        _pgs_xi "$c" ${_BK_PRIO:-} ${_BK_DUMP_TIMEOUT:-} pg_restore -l < "$tmp/$db.dump" > /dev/null; r=$?
+        if [ "$r" != 0 ]; then
+            case "$r" in 124|137) [ -n "${_BK_DUMP_TIMEOUT:-}" ] && { _pgs_err "reading back the dump of '$db' passed its time limit and was stopped"; return 124; } ;; esac
             _pgs_err "dump of '$db' is unreadable"; return 1
         fi
     done
@@ -663,16 +864,28 @@ _bk_restic() {
         RESTIC_PASSWORD_FILE="${BACKUP_PASSWORD_FILE:-$(_bk_password_file)}"
         RESTIC_CACHE_DIR="$(_bk_backups_dir)/.restic-cache"
         export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR
-        for _bk_v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION \
-                     B2_ACCOUNT_ID B2_ACCOUNT_KEY RESTIC_REST_USERNAME RESTIC_REST_PASSWORD; do
-            _bk_x="$(_bk_cfg "BACKUP_$_bk_v")"
-            [ -n "$_bk_x" ] && export "$_bk_v=$_bk_x"
-        done
+        if [ -n "${_BK_TO_ID:-}" ]; then
+            # An added destination (W2b): its repository and credentials come
+            # from plan.json, never from .env; only restic's own names
+            # (_bk_plan_repo_env filters them).
+            RESTIC_REPOSITORY="$_BK_TO_REPO"
+            while IFS= read -r _bk_kv; do
+                [ -n "$_bk_kv" ] && export "${_bk_kv%%=*}=${_bk_kv#*=}"
+            done <<EOF
+$(_bk_plan_repo_env "$_BK_TO_ID")
+EOF
+        else
+            for _bk_v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION \
+                         B2_ACCOUNT_ID B2_ACCOUNT_KEY RESTIC_REST_USERNAME RESTIC_REST_PASSWORD; do
+                _bk_x="$(_bk_cfg "BACKUP_$_bk_v")"
+                [ -n "$_bk_x" ] && export "$_bk_v=$_bk_x"
+            done
+        fi
         if [ -n "$t" ]; then
-            command -v timeout >/dev/null 2>&1 && exec timeout -k 60 "$t" "$bin" "$@"
+            command -v timeout >/dev/null 2>&1 && exec ${_BK_PRIO:-} timeout -k 60 "$t" "$bin" "$@"
             _pgs_warn "no timeout(1) here: this restic run is not time-bounded"
         fi
-        exec "$bin" "$@"
+        exec ${_BK_PRIO:-} "$bin" "$@"
     )
 }
 
@@ -736,11 +949,16 @@ _bk_ensure_mc() {
 }
 
 # mc with a throwaway config dir and the pod's MinIO as alias `synapbk`.
-_bk_mc_setup() {
+# `read` (the export) uses the read-only backup user when the pod has one
+# (deploy/storage-keys.sh); `write` (a restore) needs root.
+_bk_mc_setup() { # [read|write]
     local bin user pass i
     bin="$(_bk_bin mc)"
     [ -n "$bin" ] || { _pgs_err "mc is not installed — run: synap backup init"; return 1; }
     user="$(_bk_cfg MINIO_ACCESS_KEY)"; pass="$(_bk_cfg MINIO_SECRET_KEY)"
+    if [ "${1:-write}" = read ] && [ -n "$(_bk_cfg MINIO_BACKUP_ACCESS_KEY)" ] && [ -n "$(_bk_cfg MINIO_BACKUP_SECRET_KEY)" ]; then
+        user="$(_bk_cfg MINIO_BACKUP_ACCESS_KEY)"; pass="$(_bk_cfg MINIO_BACKUP_SECRET_KEY)"
+    fi
     _BK_MC_CFG="$(mktemp -d "${TMPDIR:-/tmp}/synap-mc.XXXXXX")" || return 1
     _BK_MC="$bin"
     for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -751,14 +969,14 @@ _bk_mc_setup() {
     _pgs_err "cannot reach MinIO at ${BACKUP_MINIO_URL:-http://minio:9000}"
     rm -rf "$_BK_MC_CFG"; return 1
 }
-_bk_mc() { "$_BK_MC" --config-dir "$_BK_MC_CFG" "$@"; }
+_bk_mc() { ${_BK_PRIO:-} "$_BK_MC" --config-dir "$_BK_MC_CFG" "$@"; }
 
 # Consistent export of every bucket into $1/<bucket> through the S3 API (never
 # a copy of MinIO's live on-disk format). Incremental: unchanged objects are
 # not re-copied, deleted ones are removed from the export.
 _bk_minio_export() {
     local stage="$1" b
-    _bk_mc_setup || return 1
+    _bk_mc_setup read || return 1
     mkdir -p "$stage" || return 1
     for b in $(_bk_mc ls synapbk | awk '{print $NF}' | sed 's#/$##'); do
         _bk_mc mirror --overwrite --remove --quiet "synapbk/$b" "$stage/$b" >/dev/null \
@@ -771,7 +989,7 @@ _bk_minio_export() {
 _bk_minio_import() {
     local stage="$1" d b
     [ -d "$stage" ] || { _pgs_err "no MinIO export at $stage"; return 1; }
-    _bk_mc_setup || return 1
+    _bk_mc_setup write || return 1
     for d in "$stage"/*/; do
         [ -d "$d" ] || continue
         b="$(basename "$d")"
@@ -812,8 +1030,8 @@ _bk_lock() {
         fi
     fi
     _pgs_err "another backup run holds $l — this ${1:-backup} run is skipped"
-    # backup_runs only knows backup|drill; a skipped retention simply runs when next due.
-    [ "${1:-backup}" = retention ] && return 1
+    # A skipped retention or read check simply runs when next due.
+    case "${1:-backup}" in retention|integrity) return 1 ;; esac
     _bk_record "$(_pgs_container)" "${1:-backup}" failed "$(_bk_now)" "" "" "" "" "skipped: another backup or drill run held the lock"
     return 1
 }
@@ -857,21 +1075,123 @@ _bk_prune_good() {
     done
 }
 
+# The prefix that runs a command at the lowest CPU and disk priority this
+# container may set (finding 8e977380: the hourly full dump kept the 4-core
+# host at load 15+): `nice -n 19` (raising one's own niceness needs no
+# privilege) and `ionice -c 2 -n 7`, the lowest best-effort I/O level (left
+# out when ionice is missing or refused). Not the idle class: under BFQ an
+# idle-class reader can wait for ever on a busy disk, and the dump is now
+# time-bounded, so idle would turn a busy hour into a failed backup (ops
+# review of backend#1634). Words for an unquoted prefix; empty when neither
+# tool works.
+# Limits, said plainly: an I/O class is honoured only by the BFQ scheduler (the
+# founder's pod runs mq-deadline and none: accepted, ignored), and the reads
+# that serve pg_dump happen in the postgres server process, which no client
+# can lower. nice is what bites (pg_dump's -Fc compression, restic's hashing
+# and encryption); the skip below is what spares the server.
+_bk_prio() {
+    local p=""
+    nice -n 19 true 2>/dev/null && p="nice -n 19"
+    ionice -c 2 -n 7 true 2>/dev/null && p="${p:+$p }ionice -c 2 -n 7"
+    printf '%s' "$p"
+}
+
+# What a dump would differ by, read without dumping: per database, when its
+# statistics were last reset, how many user tables it has, and the rows ever
+# inserted, updated or deleted in them (pg_stat_user_tables), outside the
+# pgboss schema. Two equal signatures = nothing was written in between.
+# Why this signal (decision D4 109ff6c8, design ca8931c8):
+#   - the WAL position never stands still on a pod: pg-boss writes its queue
+#     every minute (MEASURED 6 Dec 2026 on the founder's pod: 1,000+ pgboss
+#     row writes in 5 minutes), so "WAL moved" would mean "always dump";
+#   - xact_commit counts read-only transactions too;
+#   - pgboss is the job queue: transient by design, and a restore never wants
+#     its old jobs. Every other schema counts, the pod's data and history alike.
+#   - a statistics reset (or a crash, which discards them) changes stats_reset
+#     or lowers the counters: the signature differs and the run dumps.
+# Blind spots, covered by the daily dump: DDL that adds or drops no table, and
+# TRUNCATE (not counted in n_tup_del). Prints nothing and fails on any read
+# error: a failed read is never "unchanged".
+_bk_write_signature() {
+    local c="$1" dbs db s out=""
+    dbs="$(_pgs_dump_dbs "$c" 2>/dev/null)" && [ -n "$dbs" ] || return 1
+    for db in $dbs; do
+        s="$(_pgs_psql "$c" "$db" "select coalesce((select stats_reset::text from pg_stat_database where datname = current_database()), '-') || '/' || count(*) || '/' || coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) from pg_stat_user_tables where schemaname <> 'pgboss'" 2>/dev/null)" && [ -n "$s" ] || return 1
+        out="$out$db=$s;"
+    done
+    printf '%s\n' "$out"
+}
+
+# Is this scheduled run needless? Only when ALL hold: the newest good dump
+# carries the same write signature ($1); it was taken today (UTC), so one dump
+# a day is kept whatever happens; no alarm and no failed push is pending; and,
+# with an off-host repository, that dump reached it (its `snapshot` file).
+# Prints that dump's directory.
+_bk_unchanged() {
+    local b last
+    b="$(_bk_backups_dir)"; last="$(_bk_good_dumps | tail -n 1)"
+    [ -n "$1" ] && [ -n "$last" ] || return 1
+    [ "$(cat "$last/writes" 2>/dev/null)" = "$1" ] || return 1
+    case "${last##*/}" in "$(date -u +%Y%m%d)"T*) ;; *) return 1 ;; esac
+    [ ! -e "$b/.alarm" ] && [ ! -e "$b/.push-failed" ] || return 1
+    [ -z "$(_bk_cfg BACKUP_REPOSITORY)" ] || [ -s "$last/snapshot" ] || return 1
+    printf '%s\n' "$last"
+}
+
+_bk_heartbeat() {
+    local url
+    url="$(_bk_cfg BACKUP_HEARTBEAT_URL)"
+    if [ -n "$url" ]; then
+        curl -fsS -m 10 --retry 2 -o /dev/null "$url" || _pgs_warn "heartbeat ping failed"
+    fi
+}
+
 # One backup cycle: dump every database, gate it on the fingerprint, publish
 # and rotate, then push it off-host when a repository is configured.
+# A SCHEDULED run whose data is unchanged since the newest good dump of today
+# (_bk_unchanged) dumps and pushes nothing: it records an `ok` run "unchanged
+# since <ts>" carrying that dump's snapshot and fingerprint, touches
+# .unchanged (the healthcheck's freshness accepts it) and pings the heartbeat.
+# A manual run (`synap backup push`) always dumps.
 # Exit: 0 ok · 1 failed · 3 SUSPECT (data drop: kept aside, nothing pruned,
 # nothing pushed, .alarm raised — a dump of an emptied pod must never rotate
 # good copies out locally NOR become the newest off-host snapshot).
 # Intentional wipe? remove state/postgres-initialized and backups/postgres/.alarm.
 backup_run() {
-    local trigger="${1:-manual}" c b ts tmp d fp users rest ents last prev suspect started rc
+    local trigger="${1:-manual}" c b ts tmp d fp users rest ents last prev suspect started rc sig="" ref since _BK_PRIO="" _BK_DUMP_TIMEOUT="" dlimit why
     c="$(_pgs_container)"; b="$(_bk_backups_dir)"
     _bk_lock backup || return 1
     started="$(_bk_now)"; ts="$(date -u +%Y%m%dT%H%M%SZ)"; tmp="$b/$ts.partial"
-    if ! _pgs_running "$c" || ! _pgs_dump_into "$c" "$tmp"; then
+    # Inside the backup container only: a host-side docker exec is not ours to lower.
+    [ "$c" = direct ] && _BK_PRIO="$(_bk_prio)"
+    # Each database's dump and its read-back are stopped after
+    # BACKUP_DUMP_TIMEOUT_SECONDS (default 1800 = 30 min; a dump of the
+    # founder's 1.1 GB pod takes about 5): TERM at the limit, KILL 60 s
+    # later. A stuck dump must not hold the backup lock and the disk for ever;
+    # it is a FAILED run with its reason, never a success.
+    dlimit="$(_bk_cfg BACKUP_DUMP_TIMEOUT_SECONDS)"; dlimit="${dlimit:-1800}"
+    if [ "$c" = direct ]; then
+        if command -v timeout >/dev/null 2>&1; then _BK_DUMP_TIMEOUT="timeout -k 60 $dlimit"
+        else _pgs_warn "no timeout(1) here: this dump is not time-bounded"; fi
+    fi
+    if _pgs_running "$c"; then sig="$(_bk_write_signature "$c")" || sig=""; fi
+    if [ "$trigger" = scheduled ] && ref="$(_bk_unchanged "$sig")"; then
+        since="$(printf '%s' "${ref##*/}" | sed -n 's/^\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)T\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)Z.*/\1-\2-\3T\4:\5:\6Z/p')"
+        printf 'unchanged since %s\n' "$since" > "$b/.unchanged"
+        _pgs_log "[backup] unchanged since $since (nothing written) — no dump, no push"
+        _bk_record "$c" backup ok "$started" "" "$(cat "$ref/snapshot" 2>/dev/null)" "$(cat "$ref/fingerprint" 2>/dev/null)" "" "unchanged since $since"
+        [ -n "$(_bk_cfg BACKUP_REPOSITORY)" ] && _bk_heartbeat
+        _bk_unlock; return 0
+    fi
+    rc=1
+    if _pgs_running "$c"; then _pgs_dump_into "$c" "$tmp"; rc=$?; fi
+    if [ "$rc" != 0 ]; then
+        why="database dump failed"
+        [ -s "$tmp/failure" ] && why="$why: $(cat "$tmp/failure")"
         rm -rf "$tmp"
-        _pgs_err "[backup] FAILED — database dump failed; previous dumps kept"
-        _bk_record "$c" backup failed "$started" "" "" "" "" "database dump failed"
+        [ "$rc" = 124 ] && why="database dump timed out after ${dlimit}s and was stopped"
+        _pgs_err "[backup] FAILED — $why; previous dumps kept"
+        _bk_record "$c" backup failed "$started" "" "" "" "" "$why"
         _bk_unlock; return 1
     fi
     fp="$(cat "$tmp/fingerprint")"
@@ -893,17 +1213,26 @@ backup_run() {
         _bk_record "$c" backup suspect "$started" "" "" "$fp" "" "$suspect"
         _bk_unlock; return 3
     fi
+    # The signature read BEFORE the dump: a write during it counts next time.
+    [ -n "$sig" ] && printf '%s\n' "$sig" > "$tmp/writes"
     d="$b/$ts-auto"
     mv "$tmp" "$d" || { _bk_unlock; return 1; }
+    rm -f "$b/.unchanged"
     _pgs_log "[backup] ok $d ($(du -sh "$d" | cut -f1), users|entities|api_keys $fp)"
     [ "${users:-0}" -gt 0 ] 2>/dev/null && { mkdir -p "$(_bk_state_dir)"; _bk_now > "$(_bk_state_dir)/postgres-initialized"; }
     rm -f "$b/.alarm"
     _bk_prune_good
+    rc=0
     if [ -z "$(_bk_cfg BACKUP_REPOSITORY)" ]; then
         _bk_record "$c" backup ok "$started" "$(( $(du -sk "$d" | cut -f1) * 1024 ))" "" "$fp" "" "local only — no off-host repository configured"
-        _bk_unlock; return 0
+    elif [ "$(_bk_plan database.offsite)" = false ]; then
+        _bk_record "$c" backup ok "$started" "$(( $(du -sk "$d" | cut -f1) * 1024 ))" "" "$fp" "" "local only — the backup plan keeps copies on this server"
+    else
+        _bk_push "$c" "$d" "$fp" "$started" "$trigger"; rc=$?
     fi
-    _bk_push "$c" "$d" "$fp" "$started" "$trigger"; rc=$?
+    # The added destinations (W2b) get the same dump, which passed the
+    # fingerprint gate above; each one's result goes to results.json.
+    _bk_push_destinations "$d" "$fp" "$trigger" || true
     _bk_unlock; return $rc
 }
 
@@ -911,7 +1240,7 @@ backup_run() {
 # ever called by backup_run with a dump that passed the fingerprint gate.
 # <trigger: scheduled|manual> becomes the snapshot's trigger: tag (retention).
 _bk_push() {
-    local c="$1" d="$2" fp="$3" started="$4" trigger="${5:-manual}" b stage out sid size url limit rc
+    local c="$1" d="$2" fp="$3" started="$4" trigger="${5:-manual}" b stage out sid size limit rc
     b="$(_bk_backups_dir)"
     case "$d" in *-SUSPECT|*.partial) _pgs_err "refusing to push $d"; return 1 ;; esac
     if [ ! -s "${BACKUP_PASSWORD_FILE:-$(_bk_password_file)}" ]; then
@@ -919,14 +1248,15 @@ _bk_push() {
     fi
     stage="$b/.minio-mirror"
     set -- "$d" "$(_bk_env_file)" "$(_bk_state_dir)"
-    if [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ]; then
+    if [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ] && _bk_files_offsite; then
         _bk_minio_export "$stage" || { _bk_push_failed "$c" "$started" "$fp" "MinIO export failed"; return 1; }
+        _BK_STAGED=1
         set -- "$@" "$stage"
     fi
     limit="$(_bk_cfg BACKUP_PUSH_TIMEOUT_SECONDS)"; limit="${limit:-1800}"
     out="$(_bk_restic --timeout="$limit" backup --json --host "$_BK_HOST" --tag synap --tag "trigger:$trigger" --tag "fp:$fp" --tag "dump:$(basename "$d")" \
         --exclude "$(_bk_state_dir)/bin" --exclude "$(_bk_state_dir)/backup" --exclude "$(_bk_kit_dir)" --exclude "$(_bk_state_dir)/update.lock" \
-        "$@")" || {
+        --exclude "$(_bk_plan_dir)" "$@")" || {
         rc=$?
         case "$rc" in
             124|137) _bk_push_failed "$c" "$started" "$fp" "restic backup timed out after ${limit}s (stuck connection?) and was stopped" ;;
@@ -938,18 +1268,246 @@ _bk_push() {
     size="$(printf '%s\n' "$out" | sed -n 's/.*"message_type": *"summary".*"total_bytes_processed": *\([0-9]*\).*/\1/p' | tail -n 1)"
     [ -n "$sid" ] || { _bk_push_failed "$c" "$started" "$fp" "restic reported no snapshot id"; return 1; }
     rm -f "$b/.push-failed"
+    # What an unchanged run later reports as still off-host (_bk_unchanged).
+    printf '%s\n' "$sid" > "$d/snapshot" 2>/dev/null || true
     _pgs_log "[backup] pushed snapshot $sid ($(_bk_repo_display))"
     _bk_record "$c" backup ok "$started" "$size" "$sid" "$fp" "" ""
-    url="$(_bk_cfg BACKUP_HEARTBEAT_URL)"
-    if [ -n "$url" ]; then
-        curl -fsS -m 10 --retry 2 -o /dev/null "$url" || _pgs_warn "heartbeat ping failed"
-    fi
+    _bk_heartbeat
     return 0
 }
 _bk_push_failed() {
     _pgs_err "[backup] PUSH FAILED: $4 (the local dump is kept)"
     echo "$4" > "$(_bk_backups_dir)/.push-failed"
     _bk_record "$1" backup failed "$2" "" "" "$3" "" "$4"
+}
+
+# ── Added destinations (W2b; design 427051bd §1.2) ───────────────────────────
+# plan.json's `repositories`: the places a pod admin added, each a restic
+# repository with its credentials (resolved by the backend, design §1.3). Each
+# gets the same snapshot as the .env repository, by its own `restic backup`
+# (one code path per repository), after the dump passed the fingerprint gate.
+# Nothing is ever pruned on an added destination yet, so "never prune without a
+# newer complete copy" holds there trivially.
+
+# One line per added repository of a valid plan: id<TAB>files<TAB>repository.
+_bk_plan_repos() {
+    local f; f="$(_bk_plan_dir)/plan.json"
+    [ -r "$f" ] && [ -n "$(_bk_plan enabled)" ] || return 0
+    python3 - "$f" <<'PY' 2>/dev/null || true
+import json, re, sys
+p = json.load(open(sys.argv[1]))
+for r in p.get("repositories") or []:
+    i, repo = r.get("id"), r.get("repository")
+    if not (isinstance(i, str) and re.fullmatch(r"d-[0-9a-f]{8}", i)):
+        continue
+    if not (isinstance(repo, str) and re.fullmatch(r"(s3|rest):\S+", repo)):
+        continue
+    print("%s\t%s\t%s" % (i, "1" if r.get("files") is True else "0", repo))
+PY
+}
+
+# The credentials of one added repository, KEY=VALUE lines, restic's own
+# names only: a plan can never set anything else in restic's environment.
+_bk_plan_repo_env() {
+    python3 - "$(_bk_plan_dir)/plan.json" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+keys = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION",
+        "RESTIC_REST_USERNAME", "RESTIC_REST_PASSWORD"}
+p = json.load(open(sys.argv[1]))
+for r in p.get("repositories") or []:
+    if r.get("id") != sys.argv[2]:
+        continue
+    for k, v in (r.get("env") or {}).items():
+        if k in keys and isinstance(v, str) and v and "\n" not in v:
+            print("%s=%s" % (k, v))
+PY
+}
+
+# One destination's last push into results.json, for Backups to say per
+# destination. state/backup-plan/ is the backend's (finding d40fbb18): the file
+# is made by mktemp in state/backup/ (root's, the same filesystem) and renamed
+# into place, never written through a link planted there.
+_bk_dest_result() { # <id> <ok|failed> <snapshot> <detail>
+    local d own tmp
+    d="$(_bk_plan_dir)"; own="$(_bk_state_dir)/backup"
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 0
+    [ -d "$own" ] && [ ! -L "$own" ] || return 0
+    tmp="$(mktemp "$own/.results.json.XXXXXX" 2>/dev/null)" || return 0
+    python3 - "$d/results.json" "$1" "$2" "$3" "$4" "$(_bk_now)" > "$tmp" 2>/dev/null <<'PY'
+import json, os, sys
+path, i, st, snap, detail, at = sys.argv[1:7]
+cur = {}
+try:
+    if not os.path.islink(path):
+        o = json.load(open(path))
+        if o.get("version") == 1 and isinstance(o.get("destinations"), dict):
+            cur = o["destinations"]
+except Exception:
+    pass
+cur[i] = {"at": at, "status": st, "snapshot": snap or None, "detail": detail or None}
+print(json.dumps({"version": 1, "destinations": cur}))
+PY
+    if [ -s "$tmp" ] && chmod 644 "$tmp" && mv -f -T "$tmp" "$d/results.json" 2>/dev/null; then :; else rm -f "$tmp"; fi
+}
+
+# What the recovery kit says (founder, 10 Dec 2026: "The kit lists every
+# destination with its credentials"): the password, the .env repository with
+# its BACKUP_* credentials when there is one, and every added destination with
+# its repository and its credentials, as plan.json carries them (resolved from
+# the vault by the backend, design §1.3). Written only into the kit.
+_bk_kit_for_destinations() { # <password file>
+    local repo v kv
+    printf '\n%s\n' "═══════════════════════ SYNAP BACKUP RECOVERY KIT ═══════════════════════"
+    printf '%s\n' "Password   : $(cat "$1")"
+    repo="$(_bk_cfg BACKUP_REPOSITORY)"
+    if [ -n "$repo" ]; then
+        printf '%s\n' "Repository : $repo"
+        for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION B2_ACCOUNT_ID B2_ACCOUNT_KEY RESTIC_REST_USERNAME RESTIC_REST_PASSWORD; do
+            kv="$(_bk_cfg "BACKUP_$v")"; [ -n "$kv" ] && printf '%s\n' "BACKUP_$v=$kv"
+        done
+    fi
+    _bk_plan_repos | while IFS="$(printf '\t')" read -r _id _files _repo; do
+        printf '%s\n' "Repository : $_repo"
+        _bk_plan_repo_env "$_id" | while IFS= read -r _kv; do
+            [ -n "$_kv" ] && printf '%s\n' "  $_kv"
+        done
+    done
+    printf '%s\n' "Restore on a fresh host: put the password in a file (umask 077), then"
+    printf '%s\n' "  RESTIC_REPOSITORY=<a repository above> <its credentials above> \\"
+    printf '%s\n' "  ./synap restore --from-snapshot latest --password-file <that file>"
+    printf '%s\n' "SAVE THIS IN TWO PLACES YOU CONTROL. It is not in the snapshots and not in"
+    printf '%s\n' "any log. Without it the backups cannot be read."
+    printf '%s\n\n' "═════════════════════════════════════════════════════════════════════════"
+}
+
+# The added destinations as the kit lists them, as one digest ("none" for
+# none): when it changes, the kit is written again and waits to be saved.
+_bk_kit_destinations_sig() {
+    python3 - "$(_bk_plan_dir)/plan.json" <<'PY' 2>/dev/null || true
+import hashlib, json, sys
+try:
+    p = json.load(open(sys.argv[1]))
+except Exception:
+    p = {}
+rs = sorted([[r.get("id"), r.get("repository"), sorted((r.get("env") or {}).items())]
+             for r in p.get("repositories") or []], key=str)
+print(hashlib.sha256(json.dumps(rs, sort_keys=True).encode()).hexdigest() if rs else "none")
+PY
+}
+
+# The whole kit, made by mktemp in state/backup/ (root's) and renamed into
+# state/kit/ (the backend's: never written through a link planted there,
+# finding d40fbb18), then given to the backend's uid like _bk_kit_layout does.
+_bk_kit_write() { # <password file>
+    local own tmp kit
+    own="$(_bk_state_dir)/backup"; kit="$(_bk_kit_file)"
+    _bk_kit_layout || return 1
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 1
+    [ -d "$own" ] && [ ! -L "$own" ] || return 1
+    tmp="$(mktemp "$own/.kit.XXXXXX" 2>/dev/null)" || return 1
+    if _bk_kit_for_destinations "$1" > "$tmp" && chmod 600 "$tmp" && mv -f -T "$tmp" "$kit" 2>/dev/null; then
+        if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$kit" 2>/dev/null || true; fi
+        return 0
+    fi
+    rm -f "$tmp"; return 1
+}
+
+# Adding or removing a destination changes what the kit must say: written
+# again, and marked pending so Backups asks to save it again. A kit already
+# saying this set of destinations is left alone (no churn).
+_bk_kit_sync() {
+    local pw stamp sig
+    pw="$(_bk_password_file)"
+    [ -s "$pw" ] && [ -n "$(_bk_plan enabled)" ] || return 0
+    stamp="$(_bk_state_dir)/backup/.kit-destinations"
+    sig="$(_bk_kit_destinations_sig)"
+    [ -n "$sig" ] || return 0
+    [ "$(cat "$stamp" 2>/dev/null || echo none)" = "$sig" ] && return 0
+    _bk_kit_write "$pw" || { _pgs_err "[backup] could not write the recovery kit for the added destinations"; return 1; }
+    printf '%s\n' "$sig" > "$stamp"
+    _bk_kit_mark pending
+    _pgs_log "[backup] the destinations changed: the recovery kit was written again and waits to be saved"
+}
+
+# A pod with no backup password yet (self-hosted, nothing off-site): the first
+# added destination creates it, and the recovery kit, marked pending so
+# Backups asks the owner to save it (W2b default A, named in the PR).
+_bk_dest_ensure_password() {
+    local pw
+    pw="$(_bk_password_file)"
+    [ -s "$pw" ] && return 0
+    _bk_ensure_restic || return 1
+    (umask 077 && mkdir -p "$(dirname "$pw")" && chmod 700 "$(dirname "$pw")" \
+        && od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$pw.new" && chmod 600 "$pw.new") \
+        || { rm -f "$pw.new"; return 1; }
+    mv "$pw.new" "$pw" || return 1
+    _bk_kit_sync
+    _pgs_log "[backup] backup password created for the added destinations; the recovery kit waits to be saved"
+}
+
+# The same snapshot to every added destination: init its repository with the
+# pod's password when it has none yet, then back up; each result recorded.
+_bk_push_destinations() { # <dump dir> <fingerprint> <trigger>
+    local d="$1" fp="$2" trigger="${3:-manual}" repos limit stage out sid
+    repos="$(_bk_plan_repos)"
+    [ -n "$repos" ] || { _bk_kit_sync || true; return 0; }
+    if ! _bk_dest_ensure_password; then
+        printf '%s\n' "$repos" | while IFS="$(printf '\t')" read -r id _f _r; do
+            _bk_dest_result "$id" failed "" "no backup password: it could not be created"
+        done
+        return 1
+    fi
+    _bk_kit_sync || true
+    limit="$(_bk_cfg BACKUP_PUSH_TIMEOUT_SECONDS)"; limit="${limit:-1800}"
+    stage="$(_bk_backups_dir)/.minio-mirror"
+    printf '%s\n' "$repos" | while IFS="$(printf '\t')" read -r id files repo; do
+        [ -n "$id" ] || continue
+        set -- "$d" "$(_bk_env_file)" "$(_bk_state_dir)"
+        if [ "$files" = 1 ] && [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ]; then
+            if [ "${_BK_STAGED:-}" != 1 ]; then
+                _bk_minio_export "$stage" || { _bk_dest_result "$id" failed "" "MinIO export failed"; continue; }
+                _BK_STAGED=1
+            fi
+            set -- "$@" "$stage"
+        fi
+        if ! (_BK_TO_ID="$id"; _BK_TO_REPO="$repo"; _bk_restic cat config >/dev/null 2>&1) \
+            && ! (_BK_TO_ID="$id"; _BK_TO_REPO="$repo"; _bk_restic init >/dev/null 2>&1); then
+            _pgs_err "[backup] $id: could not open or create its repository"
+            _bk_dest_result "$id" failed "" "could not open or create the repository"
+            continue
+        fi
+        out="$(_BK_TO_ID="$id"; _BK_TO_REPO="$repo"; _bk_restic --timeout="$limit" backup --json --host "$_BK_HOST" \
+            --tag synap --tag "trigger:$trigger" --tag "fp:$fp" --tag "dump:$(basename "$d")" \
+            --exclude "$(_bk_state_dir)/bin" --exclude "$(_bk_state_dir)/backup" --exclude "$(_bk_kit_dir)" \
+            --exclude "$(_bk_state_dir)/update.lock" --exclude "$(_bk_plan_dir)" "$@")" || {
+            _pgs_err "[backup] $id: restic backup failed"
+            _bk_dest_result "$id" failed "" "restic backup failed"
+            continue
+        }
+        sid="$(printf '%s\n' "$out" | sed -n 's/.*"message_type": *"summary".*"snapshot_id": *"\([0-9a-f]*\)".*/\1/p' | tail -n 1)"
+        if [ -n "$sid" ]; then
+            _pgs_log "[backup] $id: pushed snapshot $sid"
+            _bk_dest_result "$id" ok "$sid" ""
+        else
+            _bk_dest_result "$id" failed "" "restic reported no snapshot id"
+        fi
+    done
+    return 0
+}
+
+# The wait between two cycles, in steps of at most 30 s: returns 0 at once when
+# the backend asked for a copy now (run-now.json, "Make the first copy", W2b),
+# which it removes (never reads: the backend owns that dir), 1 when the time
+# is up.
+_bk_wait() { # <seconds>
+    local left="$1" step f
+    f="$(_bk_plan_dir)/run-now.json"
+    while [ "$left" -gt 0 ]; do
+        if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; return 0; fi
+        step=30; [ "$left" -lt 30 ] && step="$left"
+        sleep "$step"; left=$((left - step))
+    done
+    return 1
 }
 
 # Run a command as the postgres OS user (postgres refuses to run as root; the
@@ -960,14 +1518,124 @@ _bk_as_pg() {
     else "$@"; fi
 }
 
+# The files half of the drill (finding f3bc4d22: the drill restored the
+# database and never one stored file). A bounded random sample of the objects
+# in snapshot <sid>'s MinIO export is restored ONE AT A TIME into <scratch>,
+# its size checked against the snapshot's listing, its sha256 compared with
+# the bytes live MinIO serves for the same key, then deleted. Read-only on
+# MinIO: alias, ls, cat and stat only — the drill never writes to a bucket.
+# Bounded: BACKUP_DRILL_FILE_SAMPLE objects (20, at most 200; 0 = skip), each
+# at most BACKUP_DRILL_FILE_MAX_BYTES (16 MiB; larger ones are never picked),
+# each restore and read stopped after BACKUP_DRILL_FILE_TIMEOUT_SECONDS (300).
+# An object deleted since the snapshot is "gone", one rewritten after it is
+# "changed": neither is red, but a sample with nothing left to compare is.
+# Prints one line (what was checked, or why it is red). 0 green · 1 red.
+# <sid> <scratch dir> <snapshot time>
+_bk_drill_files() {
+    local sid="$1" dir="$2" stime="$3" n max limit tab total size path rel got mod
+    local checked=0 ok=0 gone=0 changed=0 bytes=0 red="" bounded=""
+    n="$(_bk_cfg BACKUP_DRILL_FILE_SAMPLE)"; n="${n:-20}"
+    max="$(_bk_cfg BACKUP_DRILL_FILE_MAX_BYTES)"; max="${max:-16777216}"
+    limit="$(_bk_cfg BACKUP_DRILL_FILE_TIMEOUT_SECONDS)"; limit="${limit:-300}"
+    [ "$n" -ge 0 ] 2>/dev/null || n=20
+    [ "$n" -le 200 ] || n=200
+    [ "$n" -gt 0 ] || { echo "files: not checked (BACKUP_DRILL_FILE_SAMPLE=0)"; return 0; }
+    command -v timeout >/dev/null 2>&1 && bounded="timeout -k 10 $limit"
+    mkdir -p "$dir" || { echo "files: no scratch dir"; return 1; }
+    if ! _bk_restic --timeout="$limit" ls --json --recursive "$sid" "$_BK_CT_BACKUPS/.minio-mirror" > "$dir/ls.json" 2>/dev/null; then
+        echo "files: could not list the snapshot's MinIO export"; return 1
+    fi
+    # One "total <n>" line, then "<size><TAB><path>" for the sample. A path
+    # with a control character is never picked (one record per line).
+    python3 -c '
+import json, random, sys
+n, mx = int(sys.argv[1]), int(sys.argv[2])
+total, cands = 0, []
+for line in open(sys.argv[3], encoding="utf-8", errors="replace"):
+    try:
+        o = json.loads(line)
+    except ValueError:
+        continue
+    if not isinstance(o, dict) or o.get("type") != "file":
+        continue
+    p = o.get("path")
+    if not isinstance(p, str) or "/.minio-mirror/" not in p:
+        continue
+    total += 1
+    s = o.get("size", 0)
+    if isinstance(s, int) and 0 <= s <= mx and all(" " <= c != "\x7f" for c in p):
+        cands.append((s, p))
+print("total %d" % total)
+for s, p in random.sample(cands, min(n, len(cands))):
+    print("%d\t%s" % (s, p))
+' "$n" "$max" "$dir/ls.json" > "$dir/sample" 2>/dev/null || { echo "files: could not read the snapshot's listing"; return 1; }
+    rm -f "$dir/ls.json"
+    total="$(sed -n 's/^total //p' "$dir/sample")"
+    _bk_mc_setup >/dev/null 2>&1 || { echo "files: cannot reach MinIO to compare the restored files"; return 1; }
+    if [ "${total:-0}" -eq 0 ]; then
+        # An empty export is fine only when MinIO is empty too.
+        if [ -n "$(_bk_mc ls --recursive synapbk 2>/dev/null | head -n 1)" ]; then
+            red="files: the snapshot holds no MinIO export, yet MinIO has objects"
+        fi
+        rm -rf "$_BK_MC_CFG"
+        [ -n "$red" ] && { echo "$red"; return 1; }
+        echo "files: none to check (MinIO is empty)"; return 0
+    fi
+    tab="$(printf '\t')"
+    while IFS="$tab" read -r size path; do
+        case "$size" in total*|'') continue ;; esac
+        rel="${path#*/.minio-mirror/}"
+        checked=$((checked + 1))
+        if ! _bk_restic --timeout="$limit" dump "$sid" "$path" > "$dir/one" 2>/dev/null </dev/null; then
+            red="files: $rel could not be restored from snapshot $sid"; break
+        fi
+        got="$(wc -c < "$dir/one" | tr -d ' ')"
+        if [ "$got" != "$size" ]; then
+            red="files: $rel restored as $got bytes, the snapshot lists $size"; break
+        fi
+        if ! $bounded "$_BK_MC" --config-dir "$_BK_MC_CFG" cat "synapbk/$rel" > "$dir/live" 2>/dev/null </dev/null; then
+            gone=$((gone + 1))
+        elif [ "$(_bk_sha256 "$dir/one")" = "$(_bk_sha256 "$dir/live")" ]; then
+            ok=$((ok + 1)); bytes=$((bytes + got))
+        else
+            mod="$(_bk_mc stat --json "synapbk/$rel" 2>/dev/null </dev/null | sed -n 's/.*"lastModified": *"\([^"]*\)".*/\1/p' | head -n 1)"
+            if [ -n "$mod" ] && [ -n "$stime" ] && _bk_iso_after "$mod" "$stime"; then
+                changed=$((changed + 1))
+            else
+                red="files: $rel restored from snapshot $sid differs from MinIO's copy"; break
+            fi
+        fi
+        rm -f "$dir/one" "$dir/live"
+    done < "$dir/sample"
+    rm -f "$dir/one" "$dir/live" "$dir/sample"
+    rm -rf "$_BK_MC_CFG"
+    [ -n "$red" ] && { echo "$red"; return 1; }
+    if [ "$checked" -gt 0 ] && [ "$ok" -eq 0 ]; then
+        echo "files: none of the $checked sampled objects could be compared with MinIO ($gone gone, $changed changed)"; return 1
+    fi
+    echo "files: $ok of $checked sampled objects restored and match MinIO ($bytes bytes; $gone gone, $changed changed since; $total in the export)"
+}
+
+# <a> <b>: is ISO time a later than b? (fractions dropped; Z or an offset).
+_bk_iso_after() {
+    python3 -c '
+import datetime, re, sys
+def t(s):
+    return datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", s.strip()).replace("Z", "+00:00"))
+sys.exit(0 if t(sys.argv[1]) > t(sys.argv[2]) else 1)
+' "$1" "$2" 2>/dev/null
+}
+
 # Restore snapshot $1 (default latest) into a THROWAWAY cluster — a scratch
 # data dir in a temp path with its own socket and port, never the live
 # postgres — and compare its users|entities|api_keys with the fingerprint
-# recorded in the snapshot when it was taken. RED (exit 1) on: snapshot
-# unreadable, restore failure (a corrupt pack fails restic's hash check), no
-# dump or fingerprint inside, scratch postgres not starting, or a mismatch.
+# recorded in the snapshot when it was taken; then restore a sample of its
+# stored files and compare them with live MinIO (_bk_drill_files). RED (exit
+# 1) on: snapshot unreadable, restore failure (a corrupt pack fails restic's
+# hash check), no dump or fingerprint inside, scratch postgres not starting,
+# a mismatch, or a sampled file that does not restore or does not match.
 backup_drill() {
-    local snap="${1:-latest}" c started work meta sid dname d expected got detail pgbin f db port=55432
+    local snap="${1:-latest}" c started work meta sid dname d expected got detail pgbin f db port=55432 stime files=""
     c="$(_pgs_container)"; started="$(_bk_now)"
     work="$(mktemp -d "${TMPDIR:-/tmp}/synap-drill.XXXXXX")" || return 1
     detail=""; expected=""; got=""; sid=""
@@ -976,6 +1644,7 @@ backup_drill() {
     # The dump this snapshot carries is named in its `dump:` tag (set by
     # _bk_push) — located by name, so the check does not depend on paths.
     dname="$(printf '%s\n' "$meta" | sed -n 's/.*"dump:\([^"]*\)".*/\1/p' | head -n 1)"
+    stime="$(printf '%s\n' "$meta" | sed -n 's/.*"time": *"\([^"]*\)".*/\1/p' | head -n 1)"
     if [ -z "$sid" ]; then
         detail="snapshot '$snap' not found or repository unreadable"
     elif ! _bk_restic restore "$sid" --target "$work/r" --exclude .minio-mirror >/dev/null; then
@@ -1009,6 +1678,11 @@ backup_drill() {
             fi
         fi
     fi
+    # The stored files, when this pod backs MinIO up (as _bk_push does).
+    if [ -z "$detail" ] && [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ]; then
+        rm -rf "$work/r"
+        files="$(_bk_drill_files "$sid" "$work/files" "$stime")" || detail="$files"
+    fi
     rm -rf "$work"
     _bk_now > "$(_bk_backups_dir)/.last-drill" 2>/dev/null || true
     if [ -n "$detail" ]; then
@@ -1018,15 +1692,16 @@ backup_drill() {
         return 1
     fi
     rm -f "$(_bk_backups_dir)/.drill-failed"
-    _pgs_log "[drill] GREEN: snapshot $sid restores to $got (as recorded)"
-    _bk_record "$c" drill ok "$started" "" "$sid" "$expected" "$got" ""
+    _pgs_log "[drill] GREEN: snapshot $sid restores to $got (as recorded)${files:+; $files}"
+    _bk_record "$c" drill ok "$started" "" "$sid" "$expected" "$got" "$files"
     return 0
 }
 
 _bk_drill_due() {
-    local f
+    local f i
     f="$(_bk_backups_dir)/.last-drill"
-    [ ! -e "$f" ] || [ -n "$(find "$f" -mmin +$(( ${BACKUP_DRILL_INTERVAL_SECONDS:-604800} / 60 )) 2>/dev/null)" ]
+    i="$(_bk_plan drill.everySeconds)"; i="${i:-${BACKUP_DRILL_INTERVAL_SECONDS:-604800}}"
+    [ ! -e "$f" ] || [ -n "$(find "$f" -mmin +$(( i / 60 )) 2>/dev/null)" ]
 }
 
 # Retention is opt-in per pod (BACKUP_RETENTION=true in .env) and runs at most
@@ -1138,19 +1813,227 @@ PY
 }
 
 # The compose `postgres-backup` service runs this.
+# ── The backup plan (W2a; design 427051bd §1.3) ──────────────────────────────
+# state/backup-plan/ is shared with the backend (a nested rw mount there, our
+# ./state mount here, owned by the backend's uid):
+#   base.json  written HERE every cycle: the off-host places .env gives (never
+#              a secret: the repository URL without user:password);
+#   plan.json  written by the backend when a pod admin saves Backups › Settings:
+#              on/off, how often, off-host or not (null: not known, .env
+#              rules; finding cfb51850), how often to drill.
+# A backup must run when the backend is down, so this loop reads the file, never
+# the backend. No plan.json, or one that is not a valid version 1: .env rules,
+# exactly as before.
+_bk_plan_dir() { echo "$(_bk_state_dir)/backup-plan"; }
+
+# One value of a valid plan.json (<dotted.key>), booleans as true/false, or
+# nothing when there is no valid plan.
+_bk_plan() {
+    local f; f="$(_bk_plan_dir)/plan.json"
+    [ -r "$f" ] || return 0
+    python3 - "$f" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    p = json.load(open(sys.argv[1]))
+    b = lambda v: isinstance(v, bool)
+    bn = lambda v: v is None or isinstance(v, bool)
+    n = lambda v, lo: isinstance(v, int) and not isinstance(v, bool) and v >= lo
+    d, f, r = p["database"], p["files"], p["drill"]
+    if not (p.get("version") == 1 and b(p["enabled"]) and b(d["enabled"]) and bn(d["offsite"])
+            and n(d["everySeconds"], 60) and b(f["enabled"]) and bn(f["offsite"])
+            and n(r["everySeconds"], 3600)):
+        sys.exit(0)
+    v = p
+    for k in sys.argv[2].split("."):
+        v = v[k]
+except Exception:
+    sys.exit(0)
+if v is not None:
+    print(("true" if v else "false") if isinstance(v, bool) else v)
+PY
+}
+
+# The plan stops scheduled backups: backups off, or the database off (files
+# ride the database run). Prints why.
+_bk_plan_paused() {
+    [ "$(_bk_plan enabled)" = false ] && { echo "backups are off"; return 0; }
+    [ "$(_bk_plan database.enabled)" = false ] && { echo "database copies are off"; return 0; }
+    return 1
+}
+
+# The plan keeps copies on this server only (no push), or the repository is
+# not configured at all.
+_bk_offsite_off() {
+    [ -z "$(_bk_cfg BACKUP_REPOSITORY)" ] || [ "$(_bk_plan database.offsite)" = false ]
+}
+
+# Files go off-host with the push unless the plan turned them off.
+_bk_files_offsite() {
+    [ "$(_bk_plan files.enabled)" != false ] && [ "$(_bk_plan files.offsite)" != false ]
+}
+
+# base.json: what this host can copy to. `synap` is Synap's vault: the control
+# plane's b2 delivery, known by a registered pod (_bk_auto_init_due's rule) OR
+# by the vault's own layout, b2:<bucket>:pods/<pod uuid> (ensureBackupVault's
+# per-pod prefix). A pod the control plane provisioned has no
+# state/registration.json, and its vault read as "your repository" (finding
+# af6237e1). Any other repository is the person's own.
+#
+# This runs as root, and the backend owns state/backup-plan/ (finding
+# d40fbb18): a temp file there could be swapped for a symlink and written
+# through. So the file is made in state/backup/ (root's, 0700, the same
+# filesystem: the ./state mount), by mktemp (O_EXCL, a fresh name), and
+# renamed into place: rename(2) replaces whatever stands at base.json, a
+# planted symlink included, and never writes through it.
+_bk_plan_base_write() {
+    local d own tmp repo kind=repository
+    d="$(_bk_plan_dir)"; own="$(_bk_state_dir)/backup"
+    mkdir -p "$d" 2>/dev/null || return 0
+    chmod 755 "$d" 2>/dev/null || true
+    if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$d" 2>/dev/null || true; fi
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 0
+    [ -d "$own" ] && [ ! -L "$own" ] || return 0
+    tmp="$(mktemp "$own/.base.json.XXXXXX" 2>/dev/null)" || return 0
+    repo="$(_bk_cfg BACKUP_REPOSITORY)"
+    if printf '%s' "$repo" | grep -Eq '^b2:[^:]+:pods/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?$'; then
+        kind=synap
+    else
+        case "$repo" in b2:*) [ -e "$(_bk_state_dir)/registration.json" ] && kind=synap ;; esac
+    fi
+    python3 -c '
+import json, sys
+dest = [{"id": "offsite", "kind": sys.argv[2], "display": sys.argv[3]}] if sys.argv[4] else []
+print(json.dumps({"version": 1, "sampledAt": sys.argv[1], "destinations": dest}))
+' "$(_bk_now)" "$kind" "$(_bk_repo_display)" "$repo" > "$tmp" 2>/dev/null \
+        && chmod 644 "$tmp" && mv -f -T "$tmp" "$d/base.json" 2>/dev/null \
+        || rm -f "$tmp"
+}
+
+# What the local backup copies take on disk, for pod admin's Storage page
+# (design 427051bd, ui-design 2b7e9075): the dumps, the files' staging copy
+# (.minio-mirror) and restic's cache, measured once a cycle by the loop that
+# writes them (the heal sampler never walks a directory), at idle priority.
+# Written whole (tmp + rename) to backups/postgres/.usage.json, which the
+# backend reads through its read-only deploy mount. A dump size it cannot
+# measure leaves the last file as it was: never a 0 for "not measured".
+_bk_du() { # <dir> [du options…] → its bytes; an absent dir is 0; nothing when du fails
+    _bk_du_d="$1"; shift
+    [ -d "$_bk_du_d" ] || { echo 0; return 0; }
+    nice -n 19 du -sb "$@" "$_bk_du_d" 2>/dev/null | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
+}
+_bk_write_usage() {
+    local b dumps mirror cache tmp
+    b="$(_bk_backups_dir)"
+    [ -d "$b" ] || return 0
+    dumps="$(_bk_du "$b" --exclude=.minio-mirror --exclude=.restic-cache)"
+    [ -n "$dumps" ] || return 0
+    mirror="$(_bk_du "$b/.minio-mirror")"
+    cache="$(_bk_du "$b/.restic-cache")"
+    tmp="$b/.usage.json.tmp"
+    printf '{"version":1,"sampledAt":"%s","dumpsBytes":%s,"mirrorBytes":%s,"cacheBytes":%s}\n' \
+        "$(_bk_now)" "$dumps" "${mirror:-null}" "${cache:-null}" > "$tmp" && mv -f "$tmp" "$b/.usage.json"
+}
+
+# ── The daily read check (finding b5cac3b8) ─────────────────────────────────
+# A page that goes bad in memory is found by the next read of it: the hourly
+# dump found the 13 Dec flip six hours later, and then only said it failed.
+# Once a day (BACKUP_INTEGRITY_INTERVAL_SECONDS, default 86400) this reads,
+# whole, the tables a flip is most likely to hit and most costly to lose: the
+# open (uncompressed) chunk of the events hypertable, the newest one, and the
+# 3 largest tables with a json or jsonb column (pgboss, the transient job
+# queue, and TimescaleDB's own tables left out). Each is one sequential read;
+# only a table that fails is scanned row by row (_pgs_scan_sql). Measured on
+# the founder's pod, 14 Dec 2026, host load ~25: about 82 s for the four
+# tables (automation_runs 50 s, inbound_deliveries 25 s, messages 3.7 s,
+# events chunk 2.8 s), so once a day, never hourly.
+# Records a backup_runs row, kind `integrity`: ok, or failed with the bad rows
+# (table, ctid, id, error) in detail. A failed check makes the pod's backup
+# status `failed` (readBackupStatus), the reading pod health marks critical,
+# until a later check passes. A check that could not finish is failed too: an
+# unread table is not a clean one.
+# What to do with a bad row: compare the page on disk with what Postgres
+# returns BEFORE any UPDATE; if the disk copy is intact, restart Postgres (an
+# UPDATE writes the flipped in-memory page to disk).
+_bk_integrity_targets() {
+    local c="$1"
+    if [ "$(_pgs_psql "$c" synap "select to_regclass('timescaledb_information.chunks') is not null and to_regclass('public.events') is not null" 2>/dev/null)" = t ]; then
+        _pgs_psql "$c" synap "select format('%I.%I', chunk_schema, chunk_name) from timescaledb_information.chunks where hypertable_schema = 'public' and hypertable_name = 'events' and not is_compressed order by range_end desc limit 1" || return 1
+    fi
+    _pgs_psql "$c" synap "select format('%I.%I', n.nspname, c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema', 'pgboss') and n.nspname not like '\_timescaledb%' and n.nspname not like 'timescaledb%' and exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.atttypid in ('jsonb'::regtype, 'json'::regtype)) order by pg_table_size(c.oid) desc limit 3"
+}
+
+_bk_integrity_due() {
+    local f s
+    s="$(_bk_cfg BACKUP_INTEGRITY_INTERVAL_SECONDS)"
+    case "$s" in ''|*[!0-9]*) s=86400 ;; esac
+    f="$(_bk_backups_dir)/.last-integrity"
+    [ ! -e "$f" ] || [ -n "$(find "$f" -mmin +$(( s / 60 )) 2>/dev/null)" ]
+}
+
+backup_integrity() {
+    local c started targets t lines bad="" good="" st=ok _BK_PRIO=""
+    c="$(_pgs_container)"; started="$(_bk_now)"
+    touch "$(_bk_backups_dir)/.last-integrity" 2>/dev/null || true
+    if ! _pgs_running "$c"; then
+        _pgs_err "[integrity] postgres is not running — no read check"
+        _bk_record "$c" integrity failed "$started" "" "" "" "" "read check could not run: postgres is not running"
+        return 1
+    fi
+    [ "$c" = direct ] && _BK_PRIO="$(_bk_prio)"
+    if ! targets="$(_bk_integrity_targets "$c")" || [ -z "$targets" ]; then
+        _pgs_err "[integrity] could not list the tables to read"
+        _bk_record "$c" integrity failed "$started" "" "" "" "" "read check could not run: the tables to read could not be listed"
+        return 1
+    fi
+    for t in $targets; do
+        lines="$(_pgs_scan "$c" synap "$t" auto)"
+        if _pgs_scan_clean "$lines"; then
+            good="$good${good:+, }$t ($(printf '%s\n' "$lines" | sed -n 's/^result .* rows=\([0-9]*\) .* ms=\([0-9]*\)$/\1 rows, \2 ms/p'))"
+        else
+            st=failed; bad="$bad${bad:+ | }table $t: $(_pgs_scan_summary "$lines")"
+        fi
+    done
+    if [ "$st" = ok ]; then
+        _pgs_log "[integrity] every row reads: $good"
+        _bk_record "$c" integrity ok "$started" "" "" "" "" "every row reads: $good"
+        return 0
+    fi
+    _pgs_err "[integrity] UNREADABLE ROWS — $bad. Before any UPDATE, compare the page on disk with what Postgres returns; if the disk copy is intact, restart Postgres, then read again: pgdata-safety.sh integrity."
+    _bk_record "$c" integrity failed "$started" "" "" "" "" "unreadable rows: $bad"
+    return 1
+}
+
 backup_loop() {
     mkdir -p "$(_bk_backups_dir)" "$(_bk_state_dir)"
     # A mkdir lock left by this service's previous life (killed mid-run) is
     # not held by anyone now; flock needs no such cleanup.
     _bk_lock_flock || rm -rf "$(_bk_backups_dir)/.backup.lock"
+    local every why cycle=scheduled
     while :; do
         _bk_kit_layout || true
+        _bk_plan_base_write || true
         if _bk_auto_init_due; then backup_init --non-interactive || true; fi
-        if backup_run scheduled && [ -n "$(_bk_cfg BACKUP_REPOSITORY)" ]; then
-            if _bk_drill_due; then _bk_lock drill && { backup_drill latest; _bk_unlock; }; fi
-            if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
+        every="$(_bk_plan database.everySeconds)"; every="${every:-${BACKUP_INTERVAL_SECONDS:-21600}}"
+        # The healthcheck's clock: two of these without a dump is unhealthy.
+        printf '%s\n' "$every" > "$(_bk_backups_dir)/.interval" 2>/dev/null || true
+        if why="$(_bk_plan_paused)"; then
+            # The person's choice (decision D2), not a failure: no dump, and a
+            # marker the healthcheck accepts as fresh.
+            _pgs_log "[backup] paused by the backup plan: $why"
+            : > "$(_bk_backups_dir)/.paused"
+        else
+            rm -f "$(_bk_backups_dir)/.paused"
+            # A copy asked for now (run-now) always dumps (`manual`), so a new
+            # destination gets its first copy even when nothing changed.
+            if backup_run "$cycle" && ! _bk_offsite_off; then
+                if _bk_drill_due; then _bk_lock drill && { backup_drill latest; _bk_unlock; }; fi
+                if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
+            fi
         fi
-        sleep "${BACKUP_INTERVAL_SECONDS:-3600}"
+        # The daily read check runs whatever the plan says: it copies nothing.
+        if _bk_integrity_due; then _bk_lock integrity && { backup_integrity; _bk_unlock; }; fi
+        _bk_write_usage || true
+        if _bk_wait "$every"; then cycle=manual; else cycle=scheduled; fi
     done
 }
 
@@ -1332,6 +2215,7 @@ backup_status() {
     last="$(_bk_good_dumps | tail -n 1)"
     if [ -n "$last" ]; then printf '%s\n' "Latest local dump   : $(basename "$last") ($(cat "$last/fingerprint" 2>/dev/null))"
     else printf '%s\n' "Latest local dump   : none"; fi
+    [ -e "$b/.unchanged" ] && printf '%s\n' "Last scheduled run  : $(cat "$b/.unchanged") (no dump needed)"
     for m in alarm push-failed drill-failed retention-failed; do
         [ -e "$b/.$m" ] && printf '%s\n' "ALERT $m : $(cat "$b/.$m")"
     done
@@ -1442,9 +2326,11 @@ if [ -n "$_pgs_main" ]; then
         loop)    backup_loop ;;
         drill)   _bk_lock drill || exit 1; backup_drill "${2:-latest}"; _r=$?; _bk_unlock; exit $_r ;;
         retention) _bk_lock retention || exit 1; backup_retention "${2:-}"; _r=$?; _bk_unlock; exit $_r ;;
+        integrity) _bk_lock integrity || exit 1; backup_integrity; _r=$?; _bk_unlock; exit $_r ;;
+        scan)    _pgs_scan "$(_pgs_container)" "${3:-synap}" "${2:?usage: pgdata-safety.sh scan <table> [db]}" rows ;;
         status)  backup_status ;;
         minio-import) _bk_minio_import "${2:?usage: pgdata-safety.sh minio-import <dir>}" ;;
         restore-snapshot) backup_restore_snapshot "${2:-}" ;;
-        *) echo "usage: $0 layout|guard|backup [label]|restore <dir>|init [--non-interactive]|run|loop|drill [snap]|retention [--dry-run]|status|restore-snapshot <snap>" >&2; exit 2 ;;
+        *) echo "usage: $0 layout|guard|backup [label]|restore <dir>|init [--non-interactive]|run|loop|drill [snap]|retention [--dry-run]|integrity|scan <table> [db]|status|restore-snapshot <snap>" >&2; exit 2 ;;
     esac
 fi

@@ -50,15 +50,9 @@ describe("(a) channel.bind is never auto-approved", () => {
     expect(v.verdict).toBe("propose");
   });
 
-  it("stays a proposal even if a workspace's autoApproveFor omits it", () => {
-    // A workspace that opted a DIFFERENT set into autoApproveFor still proposes
-    // channel.bind — the only way to auto-approve it is to name it explicitly.
-    const v = decideAgentPolicy({
-      subjectType: "channel",
-      action: "bind",
-      autoApproveFor: ["entity.create", "entity.update", "relation.create"],
-    });
-    expect(v.verdict).toBe("propose");
+  it("a list that names other writes does not cover it", () => {
+    // A list (a workspace's mirrored rules) naming a DIFFERENT set does not
+    // match channel.bind — the only way to auto-approve it is to name it.
     expect(isAutoApproved("channel.bind", ["entity.create"])).toBe(false);
   });
 

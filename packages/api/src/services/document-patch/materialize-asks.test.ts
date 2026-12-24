@@ -64,8 +64,8 @@ vi.mock("./ask-slots.js", () => ({
 
 import { readEmbed } from "@synap-core/markdown-core/embeds";
 import { parseMarkdown } from "@synap-core/markdown-core/processor";
+import { holdsAskDefinition } from "@synap/database";
 import {
-  holdsAskDefinition,
   materializeAskDefinitions,
   materializeAskDefinitionsInOps,
   opsHoldAskDefinition,
@@ -207,16 +207,17 @@ describe("planAskDefinitions", () => {
     expect(!r.ok && r.message).toMatch(/beginning of a line/);
   });
 
-  it("a ```json-x fence is not the props block the renderer reads: no definition", () => {
-    expect(planAskDefinitions([DB.replace("```json", "```json-x")])).toEqual({
+  it("a ```json-x fence is not the props block the renderer reads: no definition, and a block that names no question is refused", () => {
+    const r = planAskDefinitions([DB.replace("```json", "```json-x")]);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.message).toMatch(/names no question/);
+  });
+
+  it("a definition inside an HTML comment is not an ask (the reader draws nothing there): no plan, no refusal", () => {
+    expect(planAskDefinitions([`<!--\n${DB}\n-->`])).toEqual({
       ok: true,
       plans: [],
     });
-  });
-
-  it("a definition inside an HTML comment is refused (the renderer hides it)", () => {
-    const r = planAskDefinitions([`<!--\n${DB}\n-->`]);
-    expect(!r.ok && r.message).toMatch(/HTML comment/);
   });
 });
 

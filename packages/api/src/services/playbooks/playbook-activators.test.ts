@@ -202,6 +202,13 @@ vi.mock("../rules/update.js", () => ({
     }
   ),
 }));
+// Whether a rule's automation is still as compiled (real rows:
+// `rules/index.ts`); the module's own three-way stays real.
+const compiled = vi.hoisted(() => ({ asCompiled: true }));
+vi.mock("../rules/template-rules.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ruleRunsAsCompiled: async () => compiled.asCompiled,
+}));
 vi.mock("../rules/lineage.js", () => ({
   readRuleAutomationIds: async (ruleId: string) => {
     const r = store.rules.find((x) => x.id === ruleId);
@@ -965,7 +972,14 @@ describe("stage workers (work model L4)", () => {
   });
 
   /** What `workers.enable` writes for a project: the worker namespace. */
-  async function enableForProject(projectId: string) {
+  const enableForProject = (projectId: string) =>
+    enableFor({ projectId }, { projectId });
+  const enableForSession = (sessionId: string) =>
+    enableFor({ projectId: null, parentSessionId: sessionId }, { sessionId });
+  async function enableFor(
+    scope: { projectId: string | null; parentSessionId?: string },
+    filing: { projectId?: string; sessionId?: string }
+  ) {
     const decl = activatorRuleDecl({
       activator: TWO[1] as never,
       playbookId: PB,
@@ -973,18 +987,22 @@ describe("stage workers (work model L4)", () => {
       profileSlug: "post",
       statusProperty: "post-status",
       subject: { profileKind: "kind", lifecycleProperty: null },
-      scope: { projectId },
+      scope,
     }) as { key: string; intent: string; sentence: unknown };
     await createRuleGoverned({
       userId: "user-1",
       intent: decl.intent,
-      scope: { kind: "workspace", workspaceId: "ws-1", projectId },
+      scope: {
+        kind: "workspace",
+        workspaceId: "ws-1",
+        ...(scope.projectId ? { projectId: scope.projectId } : {}),
+      },
       sentence: decl.sentence,
       seed: {
         template: workerSeedTemplate(PB),
         key: workerEnablementKey({
           activatorKey: "enters_status:published",
-          projectId,
+          ...filing,
         }),
         hash: templateRuleHash(decl),
       },
@@ -1053,6 +1071,78 @@ describe("stage workers (work model L4)", () => {
       reason: "disabled by a person — left off",
     });
     expect((rule.metadata.rule as Row).draft).toBe(true);
+  });
+
+  describe.each([
+    ["project", () => enableForProject("proj-1"), "@project:proj-1"],
+    ["session", () => enableForSession("sess-1"), "@session:sess-1"],
+  ])("a %s enablement at a pod start", (_scope, enable, suffix) => {
+    const start = () =>
+      applyPlaybookActivators({
+        playbookId: PB,
+        userId: "user-1",
+        atStart: true,
+      });
+    /** What the pass said of the enablement, and whether it wrote its rule. */
+    const outcomeOf = async (
+      pass: () => ReturnType<typeof run>,
+      id: string
+    ) => {
+      vi.mocked(updateRuleGoverned).mockClear();
+      vi.mocked(createRuleGoverned).mockClear();
+      const { outcomes } = await pass();
+      // Never a second rule beside the one it reports on.
+      expect(createRuleGoverned).not.toHaveBeenCalled();
+      return {
+        status: outcomes.find(
+          (o) => o.key === `enters_status:published${suffix}`
+        )?.status,
+        written: vi
+          .mocked(updateRuleGoverned)
+          .mock.calls.some(([c]) => c.ruleId === id),
+      };
+    };
+    beforeEach(() => {
+      compiled.asCompiled = true;
+    });
+
+    it("one this module had switched off is not switched back on", async () => {
+      setPlaybook(TWO);
+      await run();
+      const rule = await enable();
+      setPlaybook([TWO[0]]);
+      await run();
+      expect((rule.metadata.rule as Row).draft).toBe(true);
+
+      setPlaybook(TWO);
+      expect(await outcomeOf(start, rule.id)).toEqual({
+        status: "held",
+        written: false,
+      });
+      expect((rule.metadata.rule as Row).draft).toBe(true);
+      expect(await outcomeOf(run, rule.id)).toEqual({
+        status: "reactivated",
+        written: true,
+      });
+    });
+
+    it("one whose automation a person deleted or changed is not recompiled; an untouched one is", async () => {
+      setPlaybook(TWO);
+      await run();
+      const rule = await enable();
+      setPlaybook([TWO[0], { ...TWO[1], mode: "propose" }]);
+
+      compiled.asCompiled = false;
+      expect(await outcomeOf(start, rule.id)).toEqual({
+        status: "held",
+        written: false,
+      });
+      compiled.asCompiled = true;
+      expect(await outcomeOf(start, rule.id)).toEqual({
+        status: "updated",
+        written: true,
+      });
+    });
   });
 });
 
@@ -1198,7 +1288,7 @@ describe("D4: rules compiled before the worker spec re-converge once", () => {
     const a = installV1(TWO[0]!);
     const b = installV1(TWO[1]!);
     remember({ [a.key]: { ruleId: a.id }, [b.key]: { ruleId: b.id } });
-    expect(ACTIVATOR_COMPILE_VERSION).toBe(2);
+    expect(ACTIVATOR_COMPILE_VERSION).toBe(3);
 
     const first = await run();
     expect(first.outcomes.map((o) => o.status)).toEqual(["updated", "updated"]);
@@ -1208,7 +1298,7 @@ describe("D4: rules compiled before the worker spec re-converge once", () => {
       };
       expect(rule.sentence.actions[0]!.config.__worker).toBeDefined();
     }
-    expect(memory().compileVersion).toBe(2);
+    expect(memory().compileVersion).toBe(3);
     expect(createRuleGoverned).not.toHaveBeenCalled();
 
     vi.mocked(updateRuleGoverned).mockClear();
@@ -1443,5 +1533,51 @@ describe("a LINK: when a run of another playbook ends", () => {
     expect(scoped).toMatchObject({
       error: expect.stringContaining("space-wide"),
     });
+  });
+});
+
+describe("a pod start never starts anything", () => {
+  const start = () =>
+    applyPlaybookActivators({
+      playbookId: PB,
+      userId: "user-1",
+      atStart: true,
+    });
+  beforeEach(() => {
+    compiled.asCompiled = true;
+  });
+
+  it("a declared trigger with no rule yet is held; the next accepted pass creates it", async () => {
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    const held = await start();
+    expect(held.outcomes.map((o) => o.status)).toEqual(["held"]);
+    expect(createRuleGoverned).not.toHaveBeenCalled();
+
+    expect((await run()).outcomes.map((o) => o.status)).toEqual(["created"]);
+  });
+
+  it("a rule this module had switched off is not switched back on", async () => {
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    await run();
+    setPlaybook([]);
+    await run();
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    vi.mocked(updateRuleGoverned).mockClear();
+    expect((await start()).outcomes.map((o) => o.status)).toEqual(["held"]);
+    expect(updateRuleGoverned).not.toHaveBeenCalled();
+    expect((await run()).outcomes.map((o) => o.status)).toEqual([
+      "reactivated",
+    ]);
+  });
+
+  it("recompiles an untouched rule, not one whose automation a person deleted or changed", async () => {
+    setPlaybook([{ on: "created", mode: "propose" }]);
+    await run();
+    setPlaybook([{ on: "created", mode: "run" }]);
+    compiled.asCompiled = false;
+    expect((await start()).outcomes.map((o) => o.status)).toEqual(["held"]);
+    expect(updateRuleGoverned).not.toHaveBeenCalled();
+    compiled.asCompiled = true;
+    expect((await start()).outcomes.map((o) => o.status)).toEqual(["updated"]);
   });
 });

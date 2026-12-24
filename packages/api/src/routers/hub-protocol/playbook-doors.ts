@@ -2,7 +2,7 @@
  * The ONE list / create / run door for playbooks, shared by every agent surface.
  *
  * MCP `synap_list_playbooks` / `synap_create_playbook` / `synap_update_playbook`
- * / `synap_run_playbook` and Hub REST `GET /playbooks`, `POST /playbooks`,
+ * / `synap_start_session` `launch: true` and Hub REST `GET /playbooks`, `POST /playbooks`,
  * `POST /playbooks/:id/run` all call these (Hub `PATCH /playbooks/:id` reaches
  * the same `playbooks.update` through the hub router). The logic that used to live inline in the MCP handler — name
  * resolution on the user floor, the run write-home ladder, the create defaults —
@@ -97,6 +97,8 @@ export async function createPlaybookDoor(
     name: unknown;
     goalTemplate: unknown;
     description?: string;
+    /** WHY this write, shown to the reviewer of a proposal (governance gate). */
+    reasoning?: string;
     stages?: PlaybookStageInput[];
     status?: PlaybookStatus;
     /**
@@ -140,6 +142,8 @@ export async function createPlaybookDoor(
     runner?: PlaybookDefinition["runner"];
     /** The tools every step needs (`requiresSchema`, validated by `playbooks.create`). */
     requires?: PlaybookDefinition["requires"];
+    /** Its declared work type, code or work-folder (validated by `playbooks.create`). */
+    work?: PlaybookDefinition["work"];
     /** What a run may use, "only these" (`playbookToolsSchema`, validated by `playbooks.create`). */
     tools?: PlaybookDefinition["tools"];
     /**
@@ -171,6 +175,7 @@ export async function createPlaybookDoor(
     name: input.name,
     goalTemplate: input.goalTemplate,
     description: input.description,
+    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     // `playbooks.create` validates these with `playbookStagesSchema` (category
     // required, keys unique); this only types the untyped input.
     stages: input.stages,
@@ -192,6 +197,7 @@ export async function createPlaybookDoor(
     ...(input.guidance !== undefined ? { guidance: input.guidance } : {}),
     ...(input.runner !== undefined ? { runner: input.runner } : {}),
     ...(input.requires !== undefined ? { requires: input.requires } : {}),
+    ...(input.work !== undefined ? { work: input.work } : {}),
     ...(input.tools !== undefined ? { tools: input.tools } : {}),
     ...(input.triggers !== undefined
       ? { metadata: { triggers: input.triggers } }
@@ -269,11 +275,15 @@ export async function runPlaybookDoor(
     trackId?: string;
     /** The stage of that track (0274); absent ⇒ its current stage. */
     trackStage?: string;
+    /** Which of that goal's criteria the run works on (`playbooks.run`, checked there). */
+    goalCriterionKeys?: string[];
     /**
      * Hand the run to this agent (`RunPlaybookInput.handToAgentId`). Refused
      * by name by `playbooks.run` when nobody could take it; never a fallback.
      */
     handToAgentId?: string;
+    /** With `handToAgentId`: the role it wears (`playbooks.run` `role`, checked there). */
+    role?: string;
     /**
      * Explicit parent session (overrides the caller's bound session) and, with
      * it, the detour line that makes the parent wait on the run.
@@ -300,10 +310,15 @@ export async function runPlaybookDoor(
      */
     trial?: { guidanceOverride: Record<string, string> };
     /**
-     * Start a second run although one is live on the subject (`playbooks.run`
-     * `startAnother`); otherwise the live run comes back as `already_running`.
+     * Start a second run although one is live on the subject, or with no
+     * subject on the same goal criteria (`playbooks.run` `startAnother`); otherwise the live run comes back as `already_running`.
      */
     startAnother?: boolean;
+    /**
+     * An agent's run stays the person's draft (`playbooks.run` `draft`), even
+     * one that would start at once.
+     */
+    draft?: boolean;
     /** Provenance label of the door (`mcp`, `hub-rest`). */
     source: string;
   }
@@ -316,7 +331,7 @@ export async function runPlaybookDoor(
     return {
       kind: "invalid",
       error:
-        "playbookId or playbookName (or name) is required — discover via synap_list_playbooks",
+        "templateId (playbookId on the old name synap_run_playbook) or playbookName is required — discover via synap_list_playbooks",
     };
   }
 
@@ -417,7 +432,11 @@ export async function runPlaybookDoor(
     ...(input.trackId && input.trackStage
       ? { trackStage: input.trackStage }
       : {}),
+    ...(input.goalCriterionKeys?.length
+      ? { goalCriterionKeys: input.goalCriterionKeys }
+      : {}),
     ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
+    ...(input.role ? { role: input.role } : {}),
     ...(input.runOn ? { runOn: input.runOn } : {}),
     ...(input.runner !== undefined
       ? {
@@ -436,6 +455,7 @@ export async function runPlaybookDoor(
     ...(input.remember ? { remember: true } : {}),
     ...(input.trial ? { trial: input.trial } : {}),
     ...(input.startAnother ? { startAnother: true } : {}),
+    ...(input.draft ? { draft: true } : {}),
     source: input.source,
     reasoning: input.reasoning,
     agentUserId: identity.agentUserId,

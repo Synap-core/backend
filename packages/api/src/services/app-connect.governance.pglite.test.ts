@@ -25,7 +25,7 @@
  *    resolved as the human.
  */
 
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   db: null as unknown,
+  /** The apply a lab pod runs at filing (`completeProposalApproval`), recorded. */
+  completed: [] as Array<Record<string, any>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -72,6 +74,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// The lab pod's apply-at-filing is spied; nothing else here reaches it.
+vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    completeProposalApproval: async (args: Record<string, any>) => {
+      h.completed.push(args);
+      return { success: true };
+    },
+  };
+});
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
 // The filing door's insert runs on the postgres-js client this harness has not;
 // the row it files (the payload under test) lands in PGlite unchanged.
@@ -260,14 +273,14 @@ const createPerson = (
 };
 
 describe("an app is governed like an agent (founder decision 2)", () => {
-  it("the app has its OWN ask-first agent user, a member of exactly the approved workspace", async () => {
+  it("the app has its OWN ask-first agent user, holding no space seat (it acts through its owner)", async () => {
     const members = (
       await q<{ workspace_id: string; role: string }>(
         `select workspace_id, role from workspace_members where user_id = $1`,
         [appAgent]
       )
     ).rows;
-    expect(members).toEqual([{ workspace_id: SALES, role: "editor" }]);
+    expect(members).toEqual([]);
     const rules = (
       await q<{ verdict: string }>(
         `select verdict from governance_rules where agent_user_id = $1 and revoked_at is null`,
@@ -523,7 +536,7 @@ describe("an app is governed like an agent (founder decision 2)", () => {
  * issueKey derives reach" is the narrowing: before the fix the key kept A+B.
  */
 describe("a re-approval re-derives the live key and the app's agent", () => {
-  it("approve A+B, issue key, re-approve C ⇒ grant == C, memberships == C", async () => {
+  it("approve A+B, issue key, re-approve C ⇒ grant == C, no agent seat ever", async () => {
     const OPS = randomUUID();
     await q(
       `insert into workspaces (id, name, owner_id) values ($1, 'Ops', $2)`,
@@ -562,7 +575,7 @@ describe("a re-approval re-derives the live key and the app's agent", () => {
       }));
     };
     expect(await scopesOf()).toHaveLength(2);
-    expect(await membershipsOf()).toHaveLength(2);
+    expect(await membershipsOf()).toEqual([]);
 
     // The owner approves a NEW request for C through the real executor.
     const proposalId = randomUUID();
@@ -608,9 +621,7 @@ describe("a re-approval re-derives the live key and the app's agent", () => {
     expect(await scopesOf()).toEqual([
       { permissions: ["entity.task.create"], workspaceIds: [OPS] },
     ]);
-    expect(await membershipsOf()).toEqual([
-      { workspace_id: OPS, role: "editor" },
-    ]);
+    expect(await membershipsOf()).toEqual([]);
     const [live] = (
       await q<{ is_active: boolean }>(
         `select is_active from api_keys where id = $1`,
@@ -796,5 +807,55 @@ describe("an app approval can only narrow what was asked", () => {
     await expect(
       fileAndRevise("asked-rewritten", { requests: wide, asked: wide })
     ).rejects.toThrow(/asked/);
+  });
+});
+
+/**
+ * LAB POD (UI loop D1): `requestAccess` files its proposal directly (never the
+ * gate ladder), so the lab rule applies here: on a lab pod the request is
+ * applied at filing, as the owner, and the row says `lab-pod`; elsewhere it
+ * stays pending, untouched.
+ */
+describe("requestAccess on a lab pod applies at filing", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    h.completed.length = 0;
+  });
+
+  const file = async (name: string) => {
+    const repo = new AppRepository(h.db as never);
+    const app = await repo.register({ ownerUserId: OWNER, name });
+    return requestAccess({
+      publicId: app.publicId,
+      ownerUserId: OWNER,
+      requests: [{ permission: "entity.note", workspaceId: SALES }],
+    });
+  };
+
+  it("a non-lab pod only files: nothing is applied, no lab mark", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    const out = await file("lab-off");
+    expect(out.applied).toBeUndefined();
+    expect(h.completed).toHaveLength(0);
+    const row = (
+      await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [out.proposalId]
+      )
+    ).rows[0]!;
+    expect(row.data.labPod).toBeUndefined();
+  });
+
+  it("a lab pod applies the filed request as the owner and marks it lab-pod", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const out = await file("lab-on");
+    expect(out.applied).toBe(true);
+    expect(h.completed).toHaveLength(1);
+    expect(h.completed[0]).toMatchObject({
+      userId: OWNER,
+      input: { proposalId: out.proposalId },
+    });
+    expect(h.completed[0]!.proposal.id).toBe(out.proposalId);
+    expect(h.completed[0]!.proposal.data.labPod).toEqual({ reason: "lab-pod" });
   });
 });

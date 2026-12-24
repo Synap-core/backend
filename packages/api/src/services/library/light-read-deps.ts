@@ -4,7 +4,7 @@
  * IS (extraction, transcript, summary), storage, the budget and the index.
  */
 
-import type { db as DbType } from "@synap/database";
+import { personTimeZone, type db as DbType } from "@synap/database";
 import type { UrlRead, UrlReaderOffer } from "@synap-core/types/url-read";
 import type { ReadUrlOptions } from "../capabilities/url-readers.js";
 import type { CopyLibraryItemMediaResult } from "../media-copy/copy-library-item-media.js";
@@ -41,7 +41,7 @@ export interface LightReadDeps {
     filename?: string;
     title: string;
   }): Promise<{ text?: string; degraded?: boolean; summary?: string } | null>;
-  /** IS transcript. `null` = the IS failed (retry); `{ok:false}` = cannot be transcribed. */
+  /** Transcript, by the pod's engines. `null` = they failed (retry); `{ok:false}` = cannot be transcribed. */
   transcribe(input: {
     content: string;
     mimeType: string;
@@ -68,6 +68,11 @@ export interface LightReadDeps {
    * absent = nobody is told (tests).
    */
   notify?(input: { userId: string; itemId: string; metadata?: unknown }): void;
+  /**
+   * The owner's IANA zone (`personTimeZone`): "today" in the summary prompt
+   * and for the date chips is THEIR day, never UTC's. Absent = UTC (tests).
+   */
+  timeZone?(): Promise<string>;
   now(): Date;
 }
 
@@ -86,14 +91,15 @@ export function defaultLightReadDeps(args: {
   userId: string;
   workspaceId: string | null;
 }): LightReadDeps {
+  const serviceContext = {
+    userId: args.userId,
+    workspaceId: args.workspaceId ?? undefined,
+    capability: "default" as const,
+  };
   const client = async () => {
     const { resolveIntelligenceService } =
       await import("../../utils/intelligence-routing.js");
-    const { client: c } = await resolveIntelligenceService({
-      userId: args.userId,
-      workspaceId: args.workspaceId ?? undefined,
-      capability: "default",
-    });
+    const { client: c } = await resolveIntelligenceService(serviceContext);
     return c;
   };
   return {
@@ -174,10 +180,10 @@ export function defaultLightReadDeps(args: {
       };
     },
     async transcribe(input) {
-      const c = await client();
-      const got = await c.transcribe(input);
+      const { transcribeSpeech } = await import("../dictation/route.js");
+      const got = await transcribeSpeech(serviceContext, input);
       if (got.ok) return { ok: true, text: got.text };
-      // The IS answered: a route/provider that cannot do it is final; a
+      // An engine answered: a route/provider that cannot do it is final; a
       // transport-ish answer is retried by the sweep.
       return got.status >= 500 || got.status === 429 ? null : { ok: false };
     },
@@ -219,6 +225,7 @@ export function defaultLightReadDeps(args: {
           emitLibraryItemUpdated({ ...input, what: "read" })
       );
     },
+    timeZone: () => personTimeZone(args.database, args.userId),
     now: () => new Date(),
   };
 }

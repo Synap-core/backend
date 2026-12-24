@@ -21,11 +21,19 @@ import {
 
 describe("agent wake state words", () => {
   it.each([
-    ["awake", "Awake"],
-    ["can_wake", "Can wake"],
-    ["cant_wake", "Can't wake"],
+    ["awake", "Ready"],
+    ["can_wake", "Can start"],
+    ["cant_wake", "Can’t start"],
   ])("%s → %s", (state, words) => {
     expect(resolveAgentWakeStateLabel(state)).toBe(words);
+  });
+
+  it.each([
+    ["awake", "Prêt"],
+    ["can_wake", "Peut démarrer"],
+    ["cant_wake", "Ne peut pas démarrer"],
+  ])("%s → %s in French", (state, words) => {
+    expect(resolveAgentWakeStateLabel(state, "fr")).toBe(words);
   });
 
   it("covers exactly the declared states", () => {
@@ -60,7 +68,8 @@ describe("agent wake refusal words", () => {
     ["no_computer", "No computer"],
     ["no_waker", "Nothing can start it yet"],
     ["computer_offline", "Computer offline"],
-    ["wakes_off", "Waking is off"],
+    ["cli_outdated", "Synap out of date"],
+    ["wakes_off", "Starting agents is off"],
   ])("%s → %s", (why, words) => {
     expect(resolveAgentWakeRefusalLabel(why)).toBe(words);
   });
@@ -81,9 +90,10 @@ describe("agent wake refusal fixes", () => {
 
   it.each([
     ["no_template", /Marketplace's Agents tab/],
-    ["no_computer", /Run the Synap worker/],
-    ["no_waker", /Run the Synap worker/],
+    ["no_computer", /Move it onto the computer/],
+    ["no_waker", /Set that computer up to start its agents/],
     ["computer_offline", /Turn it on/],
+    ["cli_outdated", /Update Synap on that computer/],
     ["paused", /Resume it/],
   ])("%s says what to do", (why, words) => {
     expect(resolveAgentWakeRefusalFix(why)).toMatch(words);
@@ -95,6 +105,22 @@ describe("agent wake refusal fixes", () => {
   });
 });
 
+// Founder decision e324f1be: an agent STARTS. No sleep metaphor and no
+// machinery ("waker", "réveil", "protocol") in any word a person reads.
+describe("no machinery in the wake words, in any language", () => {
+  const MACHINERY = /wak|woken|réveil|protocol|protocole|host job/i;
+  it.each(["en", "fr"] as const)("%s", (locale) => {
+    const words = [
+      ...AGENT_WAKE_STATES.map((s) => resolveAgentWakeStateLabel(s, locale)),
+      ...AGENT_WAKE_REFUSALS.map((w) =>
+        resolveAgentWakeRefusalLabel(w, locale)
+      ),
+      ...AGENT_WAKE_REFUSALS.map((w) => resolveAgentWakeRefusalFix(w, locale)),
+    ];
+    for (const w of words) expect(w).not.toMatch(MACHINERY);
+  });
+});
+
 describe("unknown or absent tokens", () => {
   it("humanize, never leak the raw token; absent is empty", () => {
     expect(resolveAgentWakeStateLabel("half_awake")).toBe("Half awake");
@@ -103,5 +129,37 @@ describe("unknown or absent tokens", () => {
     expect(resolveAgentWakeStateLabel(null)).toBe("");
     expect(resolveAgentWakeHowLabel(undefined)).toBe("");
     expect(resolveAgentWakeRefusalLabel("")).toBe("");
+  });
+});
+
+// Rules out: a wake refusal read in English on a French surface (pod admin's
+// "Who runs it"), and a French row missing for a reason.
+describe("agent wake refusal words, in French", () => {
+  it("the label and the fix come from the catalog", () => {
+    expect(resolveAgentWakeRefusalLabel("computer_offline", "fr")).toBe(
+      "Ordinateur hors ligne"
+    );
+    expect(resolveAgentWakeRefusalFix("paused", "fr")).toBe(
+      "Il est en pause. Reprenez-le pour qu’il accepte de nouveau du travail."
+    );
+  });
+
+  it("every reason has its French label and fix", () => {
+    for (const why of AGENT_WAKE_REFUSALS) {
+      expect(resolveAgentWakeRefusalLabel(why, "fr")).not.toBe(
+        AGENT_WAKE_REFUSAL_LABELS[why]
+      );
+      expect(resolveAgentWakeRefusalFix(why, "fr")).not.toBe(
+        AGENT_WAKE_REFUSAL_FIXES[why]
+      );
+    }
+  });
+
+  it("English is unchanged, an unknown reason still humanizes", () => {
+    expect(resolveAgentWakeRefusalLabel("paused", "en")).toBe("Paused");
+    expect(resolveAgentWakeRefusalLabel("some_new_reason", "fr")).toBe(
+      "Some new reason"
+    );
+    expect(resolveAgentWakeRefusalFix("some_new_reason", "fr")).toBeNull();
   });
 });

@@ -97,9 +97,10 @@ const listPath = (path: string) => path.replace(/\[\d+\]/g, "[]");
  */
 export function fitReply<T extends Record<string, unknown>>(
   data: T,
-  opts: { budget?: number; how?: string } = {}
+  opts: { budget?: number; how?: string; protect?: readonly string[] } = {}
 ): T & { fit?: FitNotice } {
   const budget = opts.budget ?? FIT_BUDGET_CHARS;
+  const protect = new Set(opts.protect ?? []);
   if (replyJson(data).length <= budget) return data;
   const root = { v: copy(data) };
   const omitted: Record<string, number> = {};
@@ -112,6 +113,8 @@ export function fitReply<T extends Record<string, unknown>>(
     let best: { slot: Slot; size: number; kind: "list" | "text" } | null = null;
     for (const slot of slots(root)) {
       if (!slot.path) continue;
+      // A protected top-level key is never cut (orient's `start`).
+      if (protect.has(slot.path.split(/[.[]/)[0]!)) continue;
       const v = slot.get();
       const text = textOf(v);
       const kind =
@@ -159,5 +162,33 @@ export function fitReply<T extends Record<string, unknown>>(
         opts.how ??
         "This reply was fitted under the reply cap: each list named in `omitted` kept its first items, each string in `clipped` its start. Read one object by its id for the rest.",
     },
+  };
+}
+
+/**
+ * A keyset-paged list reply (`nextCursor`) fitted under the cap WITHOUT losing
+ * rows (report 93d28c99: `synap_list_playbooks` kept the door's `nextCursor`,
+ * which sits after the page's LAST row, so every row the fit dropped from the
+ * end of the page was skipped). The rows left out are the page's tail; the
+ * cursor is rebuilt from the last row SHOWN (`cursorAfter(row)` over the full
+ * `rows`, parallel to the list `key` of `reply`), so the next call resumes at
+ * the first row left out. Uncut: the reply (and its cursor) is as it was.
+ */
+export function fitCursorPage<T extends Record<string, unknown>>(
+  reply: T,
+  key: string,
+  rows: readonly unknown[],
+  cursorAfter: (row: unknown) => string
+): T & { fit?: FitNotice; hasMore?: boolean } {
+  const fitted = fitReply(reply, {
+    how: "This reply was fitted under the reply cap: the rows left out are on the next page (call again with `cursor: nextCursor`); `omitted` names each list that kept its first items, `clipped` each string that kept its start.",
+  });
+  const list = fitted[key];
+  if (!Array.isArray(list) || list.length >= rows.length || list.length === 0)
+    return fitted;
+  return {
+    ...fitted,
+    hasMore: true,
+    nextCursor: cursorAfter(rows[list.length - 1]),
   };
 }

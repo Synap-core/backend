@@ -586,6 +586,62 @@ export function decisionOf(
 }
 
 /**
+ * A version as a person may read it, or null: a content fingerprint
+ * (`h-1a2b3c`) names nothing to them, so it is never shown.
+ */
+export function readableVersion(version: string | null): string | null {
+  return version && !/^h-[0-9a-f]+$/i.test(version) ? version : null;
+}
+
+/**
+ * Does this update have anything to say before its review: the catalog's
+ * notes, fields that changed, a capability's actions? A space's template has
+ * none of them, so its first step was an empty box.
+ */
+export function hasNews(
+  plan: Pick<PackageUpdatePlan, "notes" | "counts" | "actions">
+): boolean {
+  return (
+    (plan.notes?.length ?? 0) > 0 ||
+    plan.actions !== undefined ||
+    stateCounts(plan.counts).length > 0
+  );
+}
+
+/** The rows whose content the update writes over a person's edit. */
+const REPLACED_ROWS = [
+  "updatePreview.automationsReplaced",
+  "updatePreview.choicesChanged",
+];
+
+/**
+ * What the page may promise about a person's edits. The pod lists what the
+ * update writes over: automations, and the labels of a field's choices. A
+ * space it could not read has no list to point to.
+ */
+export function editsOf(
+  plan: Pick<PackageUpdatePlan, "spaces">
+): "kept" | "replaced" | "unread" {
+  const paths = (plan.spaces ?? []).flatMap((s) =>
+    s.changes.map((c) => c.path)
+  );
+  if (paths.includes("updatePreview.unread")) return "unread";
+  return paths.some((p) => REPLACED_ROWS.includes(p)) ? "replaced" : "kept";
+}
+
+/** The boxes ticked when the page opens: only what nobody changed. */
+export function initialAccepted(
+  plan: Pick<PackageUpdatePlan, "spaces">
+): ReadonlySet<string> {
+  return new Set(
+    (plan.spaces ?? [])
+      .flatMap((s) => s.choices ?? [])
+      .filter((c) => c.suggested)
+      .map((c) => c.id)
+  );
+}
+
+/**
  * The apply door's input for what the page shows chosen. Every both-changed
  * field carries its choice; the others take the pod's default (`updates` →
  * the catalog's, `yours` stays).
@@ -593,7 +649,7 @@ export function decisionOf(
 export function applyInput(
   plan: Pick<
     PackageUpdatePlan,
-    "slug" | "latestVersion" | "rows" | "dataChanges"
+    "slug" | "latestVersion" | "rows" | "dataChanges" | "spaces"
   >,
   chosen: Readonly<Record<string, ChoiceId>>,
   edits: Readonly<Record<string, string>>,
@@ -607,6 +663,7 @@ export function applyInput(
       choice === "edit" ? { value: edits[key] ?? editStart(field) } : choice;
   }
   const consentable = consentableDataChanges(plan);
+  const spaces = plan.spaces ?? [];
   return {
     slug: plan.slug,
     expectedVersion: plan.latestVersion ?? "",
@@ -617,6 +674,15 @@ export function applyInput(
           acceptDataChanges: consentable
             .filter((c) => accepted.has(c.id))
             .map((c) => c.id),
+        }
+      : {}),
+    // Only when every space's boxes were shown: a list says the person chose.
+    ...(spaces.length > 0 && spaces.every((s) => s.choices)
+      ? {
+          acceptItems: spaces
+            .flatMap((s) => s.choices ?? [])
+            .map((c) => c.id)
+            .filter((id) => accepted.has(id)),
         }
       : {}),
   };
@@ -655,10 +721,24 @@ export function updateFailureOf(error: unknown): UpdateFailure {
  * other failure.
  */
 export function catalogDefinitionRefusalOf(error: unknown): string | null {
+  const data = (error as { data?: { reasonCode?: unknown } } | null)?.data;
+  return data?.reasonCode === "INVALID_CATALOG_DEFINITION"
+    ? typedRefusalWhyOf(error)
+    : null;
+}
+
+/**
+ * The pod's own sentence for a TYPED refusal (it carries a `reasonCode`):
+ * the one place that reads it, so every update surface (the review page, the
+ * Renderers card) shows the same reason the same way. `null` for an untyped
+ * failure: its message is a log line, not words for a person.
+ */
+export function typedRefusalWhyOf(error: unknown): string | null {
   if (!error || typeof error !== "object") return null;
   const data = (error as { data?: { reasonCode?: unknown } }).data;
   const message = (error as { message?: unknown }).message;
-  return data?.reasonCode === "INVALID_CATALOG_DEFINITION" &&
+  return typeof data?.reasonCode === "string" &&
+    data.reasonCode.length > 0 &&
     typeof message === "string" &&
     message.length > 0
     ? message

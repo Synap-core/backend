@@ -34,7 +34,7 @@ export function registerViewsRoutes(app: HubHono): void {
     tags: ["Views"],
     summary: "List views",
     description:
-      "Returns the user's views in a workspace, optionally filtered by view type or profile.",
+      "Returns the views the caller can see (not only their own: a co-worker's view in a shared space and a view exposed to one of their projects too), optionally narrowed by workspace, project, view type or profile.",
     request: {
       query: ListViewsQuerySchema,
     },
@@ -86,9 +86,9 @@ export function registerViewsRoutes(app: HubHono): void {
     method: "post",
     path: "/views/{viewId}/arrange",
     tags: ["Views"],
-    summary: "Reorder/arrange widgets in a bento view",
+    summary: "Reorder/arrange cells in a bento view",
     description:
-      "Replaces the widget arrangement for a bento-type view. Widget IDs must reference existing cell instances in the view.",
+      "Replaces the cell arrangement for a bento-type view. Cell IDs must reference existing cell instances in the view.",
     request: {
       params: z.object({ viewId: z.string() }),
       body: ArrangeViewRequestSchema,
@@ -103,7 +103,7 @@ export function registerViewsRoutes(app: HubHono): void {
   });
 
   /**
-   * GET /views?userId=...&workspaceId=...&type=...&profileId=...
+   * GET /views?userId=...&workspaceId=...&projectId=...&type=...&profileId=...
    */
   app.get("/views", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
@@ -132,8 +132,14 @@ export function registerViewsRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         type: c.req.query("type"),
         profileId: c.req.query("profileId"),
+        projectId: c.req.query("projectId") || undefined,
+        withHidden: true,
       });
-      return c.json(result);
+      if (Array.isArray(result)) return c.json(result);
+      // The body stays the list; what was left out is said beside it.
+      if (result.hiddenByExtensions > 0)
+        c.header("X-Synap-Hidden-Views", String(result.hiddenByExtensions));
+      return c.json(result.views);
     } catch (err) {
       logger.error({ err }, "listViews failed");
       return c.json(

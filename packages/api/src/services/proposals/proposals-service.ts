@@ -35,6 +35,7 @@ import { withCellContentFingerprint } from "../cells/cell-content-fingerprint.js
 import { TRPCError } from "@trpc/server";
 import { assertReviewedRevision } from "../../utils/reviewed-revision.js";
 import {
+  COMPOSITE_OPERATION_KINDS,
   isCompositeProposalData,
   isNestedEnvelope,
 } from "@synap-core/types/proposals";
@@ -252,7 +253,55 @@ export async function countPendingProposals(
 export type ProposalRevisionPatch = {
   kind: "inner" | "envelope";
   fields: Record<string, unknown>;
+  /**
+   * Text replacements in a long text field (a cell's source), so a revise
+   * need not resend the whole text (ticket e1d590e1). Resolved into `fields`
+   * before any check: {@link applyTextEdits}.
+   */
+  textEdits?: ReadonlyArray<{ field: string; find: string; replace: string }>;
 };
+
+/**
+ * Turn a patch's `textEdits` into whole field values, read from the patch's
+ * own `fields` when it sets the field, else from the stored level the patch
+ * writes to. Each `find` must occur EXACTLY once, else nothing is revised and
+ * the error names it (an ambiguous edit is a guess). Every later check sees a
+ * plain `fields` patch.
+ */
+export function applyTextEdits(
+  envelope: Record<string, unknown>,
+  patch: ProposalRevisionPatch
+): ProposalRevisionPatch {
+  if (!patch.textEdits?.length) return patch;
+  const bad = (message: string) =>
+    new TRPCError({ code: "BAD_REQUEST", message });
+  const stored = patchedLevel(envelope, patch);
+  const fields = { ...patch.fields };
+  for (const { field, find, replace } of patch.textEdits) {
+    const current = Object.hasOwn(fields, field)
+      ? fields[field]
+      : stored[field];
+    if (typeof current !== "string") {
+      throw bad(
+        `textEdits: \`${field}\` is not a text field of this proposal.`
+      );
+    }
+    const at = find === "" ? -1 : current.indexOf(find);
+    if (at === -1) {
+      throw bad(
+        `textEdits: \`${field}\` does not contain ${JSON.stringify(find.slice(0, 80))}. Nothing was revised.`
+      );
+    }
+    if (current.indexOf(find, at + 1) !== -1) {
+      throw bad(
+        `textEdits: ${JSON.stringify(find.slice(0, 80))} occurs more than once in \`${field}\`; include more of the text around it. Nothing was revised.`
+      );
+    }
+    fields[field] =
+      current.slice(0, at) + replace + current.slice(at + find.length);
+  }
+  return { kind: patch.kind, fields };
+}
 
 /**
  * Envelope keys that are SYSTEM-authored and therefore never patchable by a
@@ -318,7 +367,78 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "receipt",
     "data",
   ],
+  // `installation/request` (the row's type is `request` on target
+  // `installation`; looked up as `installation.request`, see
+  // `typeProtectedKey`): an agent's ask for a tool on one of the person's
+  // computers. WHAT is installed where, at which version and definition,
+  // from which catalog entry, with which settings over which base, is what
+  // the person approves; the author agent may reword its reasoning, never
+  // move the card after it was written (review of PR #1592). `data` is
+  // pinned too: a wholesale replacement of the ask could DROP a key (the
+  // `definition` an update is held to) where a per-key check sees nothing.
+  // `capability.install` (finding 15f4851e): WHICH package, from which
+  // source and listing, and where its install reaches (`installReach`,
+  // stamped when it was filed) decide who may approve it (the install rung)
+  // and what approving installs. A revise may change its settings
+  // (`params`, the setup repair), never repoint it at another package or
+  // widen what it reaches. The card's words (`name`, `description`: the
+  // catalog row's, stamped when it was filed, `marketInstallCardWords`) are
+  // pinned too: the card ("Install the Finance space") must keep naming the
+  // package it installs.
+  "capability.install": [
+    "slug",
+    "kind",
+    "source",
+    "version",
+    "listingSha256",
+    "installReach",
+    "name",
+    "description",
+    "addsTo",
+    "suite",
+  ],
+  "installation.request": [
+    "data",
+    "settingsAsked",
+    "settingsBase",
+    "settings",
+    "action",
+    "version",
+    "computerId",
+    "id",
+    "capabilityKey",
+    "kind",
+    "definition",
+    "catalog",
+  ],
+  // An agent's personality ask (decision 689e87e9): WHICH personality it
+  // writes (its row, slug and scope) and, for an edit or an archive, what it
+  // held when filed (`__before`, the side the person compares against) are
+  // pinned; the author agent may still revise the text it proposes.
+  "personality.create": ["slug", "scope"],
+  "personality.update": ["id", "slug", "scope", "__before"],
+  "personality.archive": ["id", "slug", "scope", "__before"],
 };
+
+/**
+ * The `PROTECTED_FIELDS_BY_TYPE` key of a proposal: its type as stored, else
+ * `<targetType>.<type>` (the gate stores the bare verb, `request`, with the
+ * subject in `targetType`).
+ */
+export function typeProtectedKey(
+  proposalType: string | null | undefined,
+  envelope: Record<string, unknown>
+): string | undefined {
+  if (!proposalType) return undefined;
+  if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
+  const qualified =
+    typeof envelope.targetType === "string"
+      ? `${envelope.targetType}.${proposalType}`
+      : null;
+  return qualified && PROTECTED_FIELDS_BY_TYPE[qualified]
+    ? qualified
+    : undefined;
+}
 
 /** Why a type's pinned field is refused, said to the caller that touched it. */
 const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
@@ -326,6 +446,16 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names who the message goes to and through which account; the person approves that. Withdraw it and file a new one to write to someone else.",
   "inbound_source.connect":
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
+  "installation.request":
+    "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
+  "capability.install":
+    "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  "personality.create":
+    "it names which personality the person approves making. Withdraw it and propose the other one.",
+  "personality.update":
+    "it names which personality the edit changes and what it held when proposed. Withdraw it and propose the edit again.",
+  "personality.archive":
+    "it names which personality is archived and what it held when proposed. Withdraw it and propose the archive again.",
 };
 
 /**
@@ -374,6 +504,10 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // could add one would widen a scope the person never saw.
   "requiredToolIds",
   "requiredToolNames",
+  // `__editBase` — the base a governed edit was filed on (`edit-base.ts`):
+  // its approval writes only if the touched fields still hold it. A revise
+  // that could clear it would re-arm the lost update (finding 3e98af1b).
+  "__editBase",
   // `asPerson` / `instanceLabel` (W3): a request the CLI filed AS THE PERSON
   // needs a proof of presence in every mode, and the audit names the computer
   // it came from. A revise that could clear `asPerson` would drop that proof
@@ -381,6 +515,17 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // computer's name on the approval.
   "asPerson",
   "instanceLabel",
+  // `askLife` (A7, #1888 review f) — the question lives a session-update door
+  // VETTED when it filed the patch (`vetAskResolvesWhen`): server-only. The
+  // approval stamps them (`stampAskLife`), and a stamp carrying `resolvedBy`
+  // RETIRES the question it names. A revise that could set it would let an
+  // agent retire any open question of the person's on approval, with a
+  // receipt it invented.
+  "askLife",
+  // `keptByPerson`: a person reopened this request after the reconciler closed
+  // it (`proposals.reopen`), so no sweep ends it again. A revise that could
+  // plant it would exempt an agent's own request from every sweep.
+  "keptByPerson",
 ] as const;
 
 /**
@@ -545,6 +690,12 @@ const PROTECTED_FIELD_REASON: Record<
     "it records that the request was filed as the person, which requires a proof of presence to approve",
   instanceLabel:
     "it names the computer the request came from, stamped from that computer's own key",
+  askLife:
+    "it is the question lives the door vetted when it filed the update (server-only); file the update again to change them",
+  keptByPerson:
+    "it records that a person reopened the request, not reviewable content",
+  __editBase:
+    "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
 
 export interface ComputeRevisedEnvelopeParams {
@@ -641,11 +792,14 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   revision: ProposalRevision;
 } {
   const { envelope, summary, reasoning, actorId } = params;
-  const taken = params.patch
-    ? takeParameterEdits(params.patch.fields)
+  const edited = params.patch
+    ? applyTextEdits(envelope, params.patch)
+    : undefined;
+  const taken = edited
+    ? takeParameterEdits(edited.fields)
     : { rest: undefined, edits: null };
-  const patch: ProposalRevisionPatch | undefined = params.patch
-    ? { ...params.patch, fields: taken.rest ?? params.patch.fields }
+  const patch: ProposalRevisionPatch | undefined = edited
+    ? { ...edited, fields: taken.rest ?? edited.fields }
     : undefined;
 
   // ── System-authored provenance is not reviewer-editable ─────────────────
@@ -670,9 +824,8 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   }
   // A proposal type's own pinned fields: WHO a message goes to is what the
   // person approves, so a revise may change the words, never the recipient.
-  const typeProtected = params.proposalType
-    ? PROTECTED_FIELDS_BY_TYPE[params.proposalType]
-    : undefined;
+  const typeKey = typeProtectedKey(params.proposalType, envelope);
+  const typeProtected = typeKey ? PROTECTED_FIELDS_BY_TYPE[typeKey] : undefined;
   const typeField =
     patch && typeProtected
       ? patchAltersProtectedField(patch, envelope, typeProtected)
@@ -688,7 +841,7 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   if (typeField ?? summaryField) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[params.proposalType!]}`,
+      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[typeKey!]}`,
     });
   }
   // A skill's `kind` is what every review labels it (code, instruction), so
@@ -1070,6 +1223,9 @@ export async function mergeProposalRevision(
               targetType: existing.targetType,
               targetId: existing.targetId,
               sessionId: existing.sessionId,
+              // The install rung reads it (finding 15f4851e): without it the
+              // revise bar of an install was the owner rung's.
+              proposalType: existing.proposalType,
             },
             roster: params.roster ?? false,
             userId: params.actorId,
@@ -1167,6 +1323,16 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
+    if (existing.targetType === "project" && patch) {
+      const { keepHiddenParent } =
+        await import("../projects/project-parent.js");
+      await keepHiddenParent({
+        before: existing.data,
+        after: merged as Record<string, unknown>,
+        actorId: params.actorId,
+        reader: tx,
+      });
+    }
     // The stamp `computeRevisedEnvelope` derived knows no row; stamped again
     // here against the row this approval writes, at the scope it now targets
     // (a revision may re-target it, or rename the cell it writes), read in
@@ -1184,7 +1350,7 @@ export async function mergeProposalRevision(
     }
 
     // A revision that changes the PAYLOAD was checked before the lock by
-    // what its approval will run (`REVISED_PAYLOAD_VALIDATORS`); refused here,
+    // the one check its filing ran (`checkRevisedPayload`); refused here,
     // after authority and the PENDING check, so a refusal is never an
     // existence oracle. Judged against the row as read then: a payload that
     // moved in between is refused rather than stored unchecked.
@@ -1338,7 +1504,7 @@ function revisionRefusedMessage(status: string): string {
  * so reopening it is safe — unless a step could NOT be undone. Then part of it
  * is live and approving it again would apply that part twice.
  */
-function assertReopenable(data: unknown): void {
+export function assertReopenable(data: unknown): void {
   const planFailure = (data as { planFailure?: unknown } | null)
     ?.planFailure as
     { compensation?: { notCompensated?: unknown[] } } | undefined;
@@ -1351,11 +1517,16 @@ function assertReopenable(data: unknown): void {
   }
 }
 
-/** The envelope without the last attempt's failure record. */
+/**
+ * The envelope without the last attempt's failure record, nor the person's
+ * approval kept for a run without them (`auto-apply-failed.ts`): a new
+ * version needs a new approval.
+ */
 function withoutFailureRecord(data: unknown): Record<string, unknown> {
   const {
     failure: _failure,
     planFailure: _planFailure,
+    autoApply: _autoApply,
     ...rest
   } = (data ?? {}) as Record<string, unknown>;
   return rest;
@@ -1369,52 +1540,46 @@ function failureSummaryOf(data: unknown): string | null {
 }
 
 /**
- * Per-target validators for a revised PAYLOAD, keyed `targetType/changeType`
- * — the same key the approve executors register under. Each runs what that
- * executor's replay will run, so a revision it would fail is refused at revise
- * time (BAD_REQUEST, nothing changed) on all three revise doors, instead of
+ * A revised PAYLOAD is judged by the ONE check its filing ran
+ * (`proposalCannotApply`, `can-apply.ts`, keyed like the approve executors):
+ * what that kind's approval would refuse is refused at revise time
+ * (BAD_REQUEST, nothing changed) on all three revise doors, instead of
  * landing as an approval failure. Revise itself stays generic: no
  * target-specific tool or field list, only this hook. Composite `operations`
  * have their own pre-lock preflight (`validateRevisedOperations`).
  */
-const REVISED_PAYLOAD_VALIDATORS: Record<
-  string,
-  (payload: Record<string, unknown>) => Promise<void>
-> = {
-  "playbook/create": async (payload) =>
-    (await import("../../routers/playbooks.js")).assertRevisedPlaybookPayload(
-      "create",
-      payload
-    ),
-  "playbook/update": async (payload) =>
-    (await import("../../routers/playbooks.js")).assertRevisedPlaybookPayload(
-      "update",
-      payload
-    ),
-  // A revised shell command is judged by the same policy the Hub door files
-  // it under (audit F1): otherwise a revise is a way around the denylist.
-  "command/execute": async (payload) => {
-    const { commandPolicyRefusal } = await import("@synap/governance-policy");
-    const refusal = commandPolicyRefusal(payload.command);
-    if (refusal) throw new Error(refusal);
-  },
-};
-
 async function checkRevisedPayload(
   params: MergeProposalRevisionParams
 ): Promise<{ base: string; problem: string | null } | null> {
   if (!params.patch) return null;
   const [row] = await db
-    .select({ data: proposals.data })
+    .select({
+      data: proposals.data,
+      targetType: proposals.targetType,
+      targetId: proposals.targetId,
+      proposalType: proposals.proposalType,
+      workspaceId: proposals.workspaceId,
+      subjectUserId: proposals.subjectUserId,
+      agentUserId: proposals.agentUserId,
+      sessionId: proposals.sessionId,
+    })
     .from(proposals)
     .where(eq(proposals.id, params.proposalId))
     .limit(1);
   // Absent row: the locked read answers NOT_FOUND.
   if (!row) return null;
   const before = (row.data ?? {}) as Record<string, unknown>;
-  const validate =
-    REVISED_PAYLOAD_VALIDATORS[`${before.targetType}/${before.changeType}`];
-  if (!validate) return null;
+  // The kind as the request envelope names it (what the approve executors
+  // replay), else as the row's columns do (a flat payload: capability.run).
+  const targetType =
+    typeof before.targetType === "string" ? before.targetType : row.targetType;
+  const proposalType =
+    typeof before.changeType === "string"
+      ? before.changeType
+      : row.proposalType;
+  const { proposalCannotApply, isCheckedProposalKind } =
+    await import("./can-apply.js");
+  if (!isCheckedProposalKind(targetType, proposalType)) return null;
   let merged: Record<string, unknown>;
   try {
     ({ merged } = computeRevisedEnvelope({
@@ -1440,17 +1605,23 @@ async function checkRevisedPayload(
   if (JSON.stringify(payloadOf(before)) === JSON.stringify(payload)) {
     return null;
   }
-  try {
-    await validate(payload);
-    return { base, problem: null };
-  } catch (err) {
-    return {
-      base,
-      problem:
-        `Revision refused — the revised ${String(before.targetType)} cannot apply, so nothing was changed (the proposal stays pending as it was): ` +
-        (err instanceof Error ? err.message : String(err)),
-    };
-  }
+  const refusal = await proposalCannotApply({
+    targetType,
+    targetId: row.targetId,
+    proposalType,
+    data: merged,
+    userId: row.subjectUserId ?? params.actorId ?? "",
+    workspaceId: row.workspaceId ?? null,
+    agentUserId: row.agentUserId ?? null,
+    sessionId: row.sessionId ?? null,
+  });
+  return {
+    base,
+    problem: refusal
+      ? `Revision refused — the revised ${targetType} cannot apply, so nothing was changed (the proposal stays pending as it was): ` +
+        refusal.message
+      : null,
+  };
 }
 
 /**
@@ -1485,7 +1656,7 @@ async function validateRevisedOperations(
   if (!isCompositeProposalData(candidate as never)) {
     return {
       problems: [
-        "`operations` must be a non-empty array of recognized composite operations (create_entity, create_relation, create_skill, create_automation, create_rule, create_playbook, create_view, create_project, create_session, create_document, create_link, update_skill, update_automation, update_rule, update_playbook, update_view, update_entity)",
+        `\`operations\` must be a non-empty array of recognized composite operations (${COMPOSITE_OPERATION_KINDS.join(", ")})`,
       ],
       operations: revised,
     };

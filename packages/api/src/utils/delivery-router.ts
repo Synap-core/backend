@@ -51,7 +51,7 @@ import type {
   WorkspaceSettings,
   SignalDeliveryRule,
   SignalSurface,
-  SurfaceTarget,
+  ChannelTarget,
   DeliveryPreferences,
 } from "@synap/database/schema";
 import {
@@ -63,6 +63,8 @@ import { sendExternalMessage } from "../connectors/external-dispatch.js";
 import { resolveExternalChannel } from "../services/connectors/inbound-recorder.js";
 import { ensureAgentThread, getAgentIdBySlug } from "./personal-channel.js";
 import { emitChatEvent } from "./chat-realtime-broadcast.js";
+import { dispatchOwed } from "@synap/events";
+import { oweNudgePosted } from "./nudge-fact.js";
 
 const logger = createLogger({ module: "delivery-router" });
 
@@ -107,16 +109,24 @@ export interface RouteSignalInput {
    * Format: { provider: "discord", channelRef: "<snowflake>" }
    */
   externalOverride?: { provider: string; channelRef: string };
+  /**
+   * Owe `ai.nudge.posted` for each message a surface writes (feed, chat), in
+   * that message's own transaction. A surface that writes none (notification,
+   * external) leaves it to the caller (`factOwed` tells which wrote one).
+   */
+  oweNudge?: boolean;
 }
 
 /** A surface kind a result can report against (includes `external`). */
-export type SurfaceKind = SurfaceTarget["kind"];
+export type SurfaceKind = ChannelTarget["kind"];
 
 export interface SurfaceResult {
   surface: SurfaceKind;
   success: boolean;
   reason?: string;
   messageId?: string;
+  /** `oweNudge`: the message this surface wrote owed its fact in its transaction. */
+  factOwed?: boolean;
 }
 
 export interface RouteSignalResult {
@@ -183,6 +193,7 @@ async function deliverToFeed(
       // record. Creating both keeps AI insights reachable after a socket event
       // or Space change without inventing a second message store.
       createNotification: true,
+      oweNudge: input.oweNudge === true,
     },
   });
 
@@ -192,12 +203,16 @@ async function deliverToFeed(
     success: result.success,
     reason: feedDelivery?.error,
     messageId: feedDelivery?.id,
+    ...(feedDelivery?.factOwed ? { factOwed: true } : {}),
   };
 }
 
 async function deliverToChat(
   input: RouteSignalInput & { proactiveType: ProactiveMessageType }
 ): Promise<SurfaceResult> {
+  // Set once the message (and its fact) COMMITTED: a failing realtime push
+  // after it never un-posts it.
+  let committed: { messageId: string; factOwed: boolean } | null = null;
   try {
     const { userId, content, proactiveType, metadata } = input;
     const orchestratorId = await getAgentIdBySlug("orchestrator");
@@ -213,18 +228,34 @@ async function deliverToChat(
       deliveredViaChatSurface: true,
     };
 
-    await db.insert(messages).values({
-      id: messageId,
-      channelId: channel.id,
-      role: MessageRole.ASSISTANT,
-      authorType: MessageAuthorType.BOT,
-      messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
-      content: content.trim(),
-      userId,
-      previousHash: "",
-      hash,
-      metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+    // The message and (when asked) its `ai.nudge.posted` commit together: a
+    // fact that cannot be owed rolls the message back.
+    const owedNudge = await db.transaction(async (tx) => {
+      await tx.insert(messages).values({
+        id: messageId,
+        channelId: channel.id,
+        role: MessageRole.ASSISTANT,
+        authorType: MessageAuthorType.BOT,
+        messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
+        content: content.trim(),
+        userId,
+        previousHash: "",
+        hash,
+        metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+      });
+      return input.oweNudge
+        ? oweNudgePosted(tx, {
+            messageId,
+            channelId: channel.id,
+            userId,
+            workspaceId: input.workspaceId,
+            proactiveType,
+            content,
+          })
+        : null;
     });
+    committed = { messageId, factOwed: owedNudge !== null };
+    if (owedNudge) await dispatchOwed(owedNudge);
 
     emitChatEvent({
       event: EventNames.CHAT_MESSAGE,
@@ -248,8 +279,21 @@ async function deliverToChat(
       userId,
     });
 
-    return { surface: "chat", success: true, messageId };
+    return {
+      surface: "chat",
+      success: true,
+      messageId,
+      ...(owedNudge ? { factOwed: true } : {}),
+    };
   } catch (err) {
+    if (committed) {
+      return {
+        surface: "chat",
+        success: true,
+        messageId: committed.messageId,
+        ...(committed.factOwed ? { factOwed: true } : {}),
+      };
+    }
     return {
       surface: "chat",
       success: false,
@@ -296,7 +340,7 @@ async function deliverToNotification(
  */
 async function deliverToExternal(
   input: RouteSignalInput & { proactiveType: ProactiveMessageType },
-  target: SurfaceTarget
+  target: ChannelTarget
 ): Promise<SurfaceResult> {
   // Per-call override wins over the workspace-level target (enables per-playbook routing).
   const provider = input.externalOverride?.provider ?? target.provider;
@@ -417,7 +461,7 @@ type ResolvedInput = RouteSignalInput & { proactiveType: ProactiveMessageType };
  */
 const SURFACE_HANDLERS: Record<
   string,
-  (input: ResolvedInput, target: SurfaceTarget) => Promise<SurfaceResult>
+  (input: ResolvedInput, target: ChannelTarget) => Promise<SurfaceResult>
 > = {
   feed: (input) => deliverToFeed(input),
   chat: (input) => deliverToChat(input),
@@ -426,9 +470,9 @@ const SURFACE_HANDLERS: Record<
 };
 
 /** Normalize a configured surface (bare string or structured) to a target. */
-function toSurfaceTarget(
-  surface: SignalSurface | SurfaceTarget
-): SurfaceTarget {
+function toChannelTarget(
+  surface: SignalSurface | ChannelTarget
+): ChannelTarget {
   return typeof surface === "string" ? { kind: surface } : surface;
 }
 
@@ -451,7 +495,7 @@ export async function routeSignal(
     const rule = resolveRule(domain, prefs);
 
     // Normalize bare-string and structured surfaces to a common target shape.
-    const targets = rule.surfaces.map(toSurfaceTarget);
+    const targets = rule.surfaces.map(toChannelTarget);
 
     // suppress is a complete no-op
     if (targets.some((t) => t.kind === "suppress")) {

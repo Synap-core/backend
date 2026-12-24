@@ -50,7 +50,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("../services/links/links-service.js", () => ({
+// PARTIAL: the unlink side goes through THE link door (`commitLinkWrite`,
+// `deleteLinks`), which these DB-free tests never reach.
+vi.mock("../services/links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLink: createLinkMock,
   getLinksFor: getLinksForMock,
   createLinks: vi.fn(),

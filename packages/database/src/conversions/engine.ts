@@ -40,6 +40,7 @@ import type {
   RenameProfileOp,
   FoldBookingDealIntoLeadOp,
   RekindByStatusOp,
+  FoldAnchorsIntoAttachmentsOp,
   MergeIntoScope,
 } from "./manifest.js";
 import {
@@ -52,6 +53,12 @@ import {
   reservedProfileSlugs,
 } from "../utils/reserved-profile-slugs.js";
 import { selectProjectTwins } from "../utils/project-twins.js";
+import {
+  CELL_BRIDGE_DECLARED_MAX,
+  isCellBridgeReadOp,
+  readsNamedInSource,
+  type CellBridgeDeclaredReads,
+} from "@synap-core/types/cell-bridge";
 import {
   lifecycleProjectionQueries,
   type LifecycleProjectionScope,
@@ -205,6 +212,14 @@ export interface OpCounts {
   projectTwinsRetired?: number;
   /** retireProjectTwins: their `entity_vectors` (semantic search) rows dropped. */
   entityVectorsDropped?: number;
+  /** foldAnchorsIntoAttachments: `attaches` links written. */
+  attachmentsCreated?: number;
+  /** foldAnchorsIntoAttachments: cell instances made for a cell-by-key look. */
+  cellInstancesCreated?: number;
+  /** foldAnchorsIntoAttachments: legacy anchors left as they are (no space for a cell, a view's own binding, a dangling id). */
+  anchorsKept?: number;
+  /** declareCellReads: cells that declared nothing given a declaration. */
+  cellReadsDeclared?: number;
 }
 
 export type OpStatus =
@@ -333,6 +348,11 @@ export const CONVERSION_BOOT_SEVERITY: Record<
   rekindByStatus: "fatal",
   // One transaction; until it lands the twins stay as readable as today.
   retireProjectTwins: "advisory",
+  // Additive (links + cell instances); the legacy anchors stay readable.
+  foldAnchorsIntoAttachments: "advisory",
+  // Until it lands an unfilled cell reads nothing (the door refuses it);
+  // the next boot runs it again.
+  declareCellReads: "advisory",
   // Derivation only: an unfilled column reads as "no status yet"; the declare
   // door and the next boot fill it.
   projectLifecycleColumns: "advisory",
@@ -725,6 +745,10 @@ async function applyOp(
       return applyHeal(tx, "lifecycleListsHealed", dropStaleLifecycleLists);
     case "retireProjectTwins":
       return applyRetireProjectTwins(tx, op.opKey);
+    case "foldAnchorsIntoAttachments":
+      return applyFoldAnchorsIntoAttachments(tx, op);
+    case "declareCellReads":
+      return applyDeclareCellReads(tx);
     case "keep":
     case "extractNonEntity":
       return {}; // Ledger-recorded no-op.
@@ -3248,7 +3272,9 @@ export async function computeCounts(
     }
     case "fillFacetInitialStatus":
     case "dropStaleLifecycleLists":
-    case "retireProjectTwins": {
+    case "retireProjectTwins":
+    case "foldAnchorsIntoAttachments":
+    case "declareCellReads": {
       // Dry run DERIVED from the apply: the same statements, rolled back.
       try {
         await sql.begin(async (tx) => {
@@ -3317,6 +3343,723 @@ async function applyRetireProjectTwins(
   `;
   if (off.count) counts.profilesDeactivated = off.count;
   return counts;
+}
+
+// ─── declareCellReads ────────────────────────────────────────────────────────
+
+/**
+ * declareCellReads (see DeclareCellReadsOp). One read of the rows, one
+ * grouped read of the log for their keys, one write per row.
+ */
+async function applyDeclareCellReads(tx: Sql): Promise<OpCounts> {
+  const rows = await tx<
+    Array<{
+      id: string;
+      type_key: string;
+      workspace_id: string | null;
+      renderer_source: string | null;
+    }>
+  >`
+    SELECT id, type_key, workspace_id, renderer_source
+    FROM widget_definitions
+    WHERE reads IS NULL AND renderer_type IN ('frame', 'iframe')
+  `;
+  if (rows.length === 0) return {};
+  const keys = [...new Set(rows.map((r) => r.type_key))];
+  // What each was answered while it declared nothing, per key and lens. The
+  // log keeps 30 days (`frame-read-log-retention`).
+  const seen = await tx<
+    Array<{ surface_key: string; workspace_id: string | null; ops: string[] }>
+  >`
+    SELECT surface_key, workspace_id, array_agg(DISTINCT op) AS ops
+    FROM frame_read_log
+    WHERE surface_kind = 'cell'
+      AND surface_key = ANY(${keys}::text[])
+      AND allowed AND NOT declared
+    GROUP BY surface_key, workspace_id
+  `;
+  let declared = 0;
+  for (const row of rows) {
+    const logged = seen
+      .filter(
+        (s) =>
+          s.surface_key === row.type_key &&
+          // A space's own row read in its space; a pod-wide one in any lens.
+          (row.workspace_id === null || s.workspace_id === row.workspace_id)
+      )
+      .flatMap((s) => s.ops)
+      .filter(isCellBridgeReadOp);
+    const reads = cellReadsDeclaration(logged, row.renderer_source ?? "");
+    const r = await tx`
+      UPDATE widget_definitions
+      SET reads = ${JSON.stringify(reads)}::jsonb
+      WHERE id = ${row.id}::uuid AND reads IS NULL
+    `;
+    declared += r.count ?? 0;
+  }
+  return declared ? { cellReadsDeclared: declared } : {};
+}
+
+/**
+ * The declaration a cell that declared nothing is given: the ops it was
+ * answered (first: a read it makes is never the one cut) and the read ops
+ * its source names, each once, at most `CELL_BRIDGE_DECLARED_MAX`, sorted.
+ */
+export function cellReadsDeclaration(
+  logged: readonly string[],
+  source: string
+): CellBridgeDeclaredReads {
+  const ops = [
+    ...new Set([
+      ...logged.filter(isCellBridgeReadOp),
+      ...readsNamedInSource(source).map((entry) => entry.op),
+    ]),
+  ].slice(0, CELL_BRIDGE_DECLARED_MAX);
+  return ops.sort().map((op) => ({ op }));
+}
+
+// ─── foldAnchorsIntoAttachments ──────────────────────────────────────────────
+
+/**
+ * Run one parameter-free statement through the TAGGED-template door every
+ * `Sql` here supports (postgres.js and the PGlite shims alike), as
+ * `applyProjectLifecycleColumns` does: never `sql.unsafe`.
+ */
+async function runStatement<T>(tx: Sql, text: string): Promise<T[]> {
+  const strings = Object.assign([text], { raw: [text] });
+  const rows = await tx(strings as unknown as TemplateStringsArray);
+  return rows as unknown as T[];
+}
+
+/**
+ * Where the next attachment on an anchor goes: after the ones it carries.
+ * `n` = the rank of this row among the rows written for that anchor now.
+ */
+const NEXT_POSITION = (fromType: string, fromIdSql: string) =>
+  `(SELECT count(*)::int FROM links lp WHERE lp.from_type = '${fromType}' AND lp.from_id = ${fromIdSql} AND lp.link_type = 'attaches')`;
+
+/**
+ * foldAnchorsIntoAttachments (see FoldAnchorsIntoAttachmentsOp). Each source
+ * is one statement pair: what can move, written as `attaches` links (and, for
+ * a cell-by-key look, a cell instance first); what cannot, counted.
+ */
+async function applyFoldAnchorsIntoAttachments(
+  tx: Sql,
+  op: FoldAnchorsIntoAttachmentsOp
+): Promise<OpCounts> {
+  const counts: OpCounts = {};
+  // `slot` is a SQL expression (a literal `'detail'`, or a column).
+  const meta = (slot: string | null, extra = "") =>
+    `jsonb_build_object('position', ${NEXT_POSITION("__FROM__", "__ID__")} + s.rank${slot ? `, 'slot', ${slot}` : ""}, 'migratedFrom', '${op.source}'${extra})`;
+  const tally = (created: number, cells: number, kept: number) => {
+    if (created) counts.attachmentsCreated = created;
+    if (cells) counts.cellInstancesCreated = cells;
+    if (kept) counts.anchorsKept = kept;
+  };
+  switch (op.source) {
+    case "entity-renderer": {
+      // A `{kind:'cell'}` override on a live entity in a space, not yet moved.
+      const src = `
+        SELECT e.id::text AS anchor_id, e.workspace_id, e.user_id,
+               e.system_data->'renderer' AS r, gen_random_uuid() AS cell_id,
+               0 AS rank
+        FROM entities e
+        WHERE e.deleted_at IS NULL
+          AND e.system_data->'renderer'->>'kind' = 'cell'
+          AND coalesce(e.system_data->'renderer'->>'cellKey', '') <> ''
+          AND e.workspace_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM links l
+            WHERE l.from_type = 'entity' AND l.from_id = e.id::text
+              AND l.link_type = 'attaches' AND l.metadata->>'migratedFrom' = '${op.source}')`;
+      const rows = await runStatement<{ cells: number; edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (${src}),
+        cells AS (
+          INSERT INTO cell_instances (id, workspace_id, user_id, cell_type, config, created_by_kind, trust_level)
+          SELECT s.cell_id, s.workspace_id, s.user_id, s.r->>'cellKey',
+                 CASE WHEN jsonb_typeof(s.r->'props') = 'object' THEN s.r->'props' ELSE '{}'::jsonb END,
+                 'system', 'trusted'
+          FROM s
+          RETURNING id
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, 'entity', s.anchor_id, 'cell_instance', s.cell_id::text, 'attaches',
+                 ${meta("'detail'").replace("__FROM__", "entity").replace("__ID__", "s.anchor_id")}, s.user_id
+          FROM s JOIN cells c ON c.id = s.cell_id
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT (SELECT count(*)::int FROM cells) AS cells,
+               (SELECT count(*)::int FROM edges) AS edges
+      `
+      );
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT count(*)::int AS n FROM entities e
+        WHERE e.deleted_at IS NULL
+          AND e.system_data->'renderer'->>'kind' = 'cell'
+          AND coalesce(e.system_data->'renderer'->>'cellKey', '') <> ''
+          AND e.workspace_id IS NULL
+      `
+      );
+      tally(rows[0]?.edges ?? 0, rows[0]?.cells ?? 0, kept[0]?.n ?? 0);
+      return counts;
+    }
+    case "renderer-binding": {
+      // A playbook's own look (per-object binding). A cell needs a space: the
+      // binding's, else the playbook's.
+      const src = `
+        SELECT b.id::text AS binding_id, b.subject_id AS anchor_id,
+               CASE b.content_kind WHEN 'entity-card' THEN 'card'
+                 WHEN 'entity-profile' THEN 'dashboard'
+                 WHEN 'collection' THEN 'list' ELSE 'detail' END AS slot,
+               coalesce(b.workspace_id, p.workspace_id) AS workspace_id,
+               b.created_by AS user_id, b.ref AS r,
+               gen_random_uuid() AS cell_id, 0 AS rank
+        FROM renderer_bindings b
+        JOIN playbooks p ON p.id::text = b.subject_id
+        WHERE b.subject_kind = 'playbook' AND b.subject_id IS NOT NULL
+          AND b.revoked_at IS NULL AND b.surface = 'app'
+          AND NOT EXISTS (
+            SELECT 1 FROM links l
+            WHERE l.from_type = 'playbook' AND l.from_id = b.subject_id
+              AND l.link_type = 'attaches' AND l.metadata->>'bindingId' = b.id::text)`;
+      const cellRows = await runStatement<{ cells: number; edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT * FROM (${src}) x
+          WHERE x.r->>'kind' = 'cell' AND coalesce(x.r->>'cellKey', '') <> ''
+            AND x.workspace_id IS NOT NULL
+        ),
+        cells AS (
+          INSERT INTO cell_instances (id, workspace_id, user_id, cell_type, config, created_by_kind, trust_level)
+          SELECT s.cell_id, s.workspace_id, s.user_id, s.r->>'cellKey',
+                 CASE WHEN jsonb_typeof(s.r->'props') = 'object' THEN s.r->'props' ELSE '{}'::jsonb END,
+                 'system', 'trusted'
+          FROM s
+          RETURNING id
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, 'playbook', s.anchor_id, 'cell_instance', s.cell_id::text, 'attaches',
+                 ${meta("s.slot", ", 'bindingId', s.binding_id").replace("__FROM__", "playbook").replace("__ID__", "s.anchor_id")}, s.user_id
+          FROM s JOIN cells c ON c.id = s.cell_id
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT (SELECT count(*)::int FROM cells) AS cells,
+               (SELECT count(*)::int FROM edges) AS edges
+      `
+      );
+      const viewRows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT x.*, x.r->>'viewId' AS view_id FROM (${src}) x
+          WHERE x.r->>'kind' = 'view'
+            AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = x.r->>'viewId')
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, 'playbook', s.anchor_id, 'view', s.view_id, 'attaches',
+                 ${meta("s.slot", ", 'bindingId', s.binding_id").replace("__FROM__", "playbook").replace("__ID__", "s.anchor_id")}, s.user_id
+          FROM s
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      // Left as they are, counted: a VIEW's own binding (a view is not an
+      // anchor kind), a cell look with no space, any other ref kind.
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT count(*)::int AS n FROM renderer_bindings b
+        LEFT JOIN playbooks p ON p.id::text = b.subject_id
+        WHERE b.subject_id IS NOT NULL AND b.revoked_at IS NULL
+          AND b.subject_kind IN ('playbook', 'view')
+          AND NOT (
+            b.subject_kind = 'playbook' AND p.id IS NOT NULL AND b.surface = 'app' AND (
+              (b.ref->>'kind' = 'cell' AND coalesce(b.ref->>'cellKey', '') <> ''
+                AND coalesce(b.workspace_id, p.workspace_id) IS NOT NULL)
+              OR (b.ref->>'kind' = 'view'
+                AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = b.ref->>'viewId'))
+            )
+          )
+      `
+      );
+      tally(
+        (cellRows[0]?.edges ?? 0) + (viewRows[0]?.edges ?? 0),
+        cellRows[0]?.cells ?? 0,
+        kept[0]?.n ?? 0
+      );
+      return counts;
+    }
+    case "entity-bento": {
+      const rows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT e.id::text AS anchor_id, e.workspace_id, e.user_id,
+                 v.id::text AS view_id, 0 AS rank
+          FROM entities e
+          JOIN views v ON v.id::text = e.system_data->>'bentoViewId'
+          WHERE e.deleted_at IS NULL
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, 'entity', s.anchor_id, 'view', s.view_id, 'attaches',
+                 ${meta(null).replace("__FROM__", "entity").replace("__ID__", "s.anchor_id")}, s.user_id
+          FROM s
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT count(*)::int AS n FROM entities e
+        WHERE e.deleted_at IS NULL
+          AND coalesce(e.system_data->>'bentoViewId', '') <> ''
+          AND NOT EXISTS (SELECT 1 FROM views v WHERE v.id::text = e.system_data->>'bentoViewId')
+      `
+      );
+      tally(rows[0]?.edges ?? 0, 0, kept[0]?.n ?? 0);
+      return counts;
+    }
+    case "scope-home": {
+      // A space's or a project's Home into its ONE store, the surface
+      // attached in its `detail` slot (lane H3, design "Home: one door").
+      // Precedence, per scope: a LIVE attached Home already there wins
+      // (nothing is written); else the scope's own home binding (a shared
+      // scope: workspace, then project, then pod; newest first); else the
+      // space's start page mirror (`settings.layout.primarySurface`). Only a
+      // USABLE pointer counts at every rung: an attachment whose view,
+      // document or cell instance still exists; a binding or mirror naming a
+      // view that exists or an active cell (`widget_definitions`) — a dangling
+      // pointer never shadows a good one and is never "the Home". A cell
+      // becomes a cell instance in the scope's space; a view is attached as
+      // itself (an edge it already had on the scope, a pinned board, MOVES
+      // into the slot). Every live home binding row is then REVOKED (kept,
+      // never deleted: no resolution reads it), and each scope that had one
+      // gets ONE `home.migrated` event naming what it kept and every row
+      // dropped. Not moved, counted under `anchorsKept`: a website or app
+      // pointer, a dangling one, a cell with no space, a kind-wide home row.
+      // The mirror stays for the desktop app.
+      // An attachment whose target still exists (alias `l`). A key compared
+      // with another COLUMN is a join choice (rule read-performance).
+      const LIVE_TARGET = `(
+          (l.to_type = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = l.to_id))
+          OR (l.to_type = 'document' AND EXISTS (SELECT 1 FROM documents d WHERE d.id::text = l.to_id AND d.deleted_at IS NULL))
+          OR (l.to_type = 'cell_instance' AND EXISTS (SELECT 1 FROM cell_instances c WHERE c.id::text = l.to_id)))`;
+      // The VALUE is cast, not the key, so the probe uses the primary key
+      // (read-patterns: key-cast-to-text; the SQL form of uuidFromTextSql).
+      const UUID_TEXT =
+        "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
+      const usable = (r: string) => `(
+          (${r}->>'kind' = 'view' AND EXISTS (SELECT 1 FROM views v
+            WHERE v.id = (CASE WHEN (${r}->>'viewId') ~ ${UUID_TEXT} THEN (${r}->>'viewId')::uuid END)))
+          OR (${r}->>'kind' = 'cell' AND coalesce(${r}->>'cellKey', '') <> ''
+              AND EXISTS (SELECT 1 FROM widget_definitions wd
+                          WHERE wd.type_key = ${r}->>'cellKey' AND wd.is_active)))`;
+      const perScopeBinding = (
+        b: string
+      ) => `${b}.subject_kind IN ('workspace', 'project')
+            AND ${b}.subject_id IS NOT NULL AND ${b}.content_kind = 'entity-detail'
+            AND ${b}.surface = 'app' AND ${b}.revoked_at IS NULL`;
+      // The space a workspace row names, or NULL for an id that is no uuid
+      // (never cast unguarded: one such row would abort the conversion).
+      const subjectSpace = (b: string) =>
+        `(CASE WHEN ${b}.subject_id ~ ${UUID_TEXT} THEN ${b}.subject_id::uuid END)`;
+      // A row the reader READ as the space's Home: a space's Home resolved in
+      // that space, so a workspace-scope row of another space never answered
+      // (the retired `bindingLensFor`); a workspace row whose id is no uuid
+      // names no space. Such a row is never promoted to a Home.
+      const wasRead = (b: string) => `(${b}.subject_kind <> 'workspace'
+            OR (${subjectSpace(b)} IS NOT NULL
+                AND (${b}.scope_kind::text <> 'workspace'
+                     OR ${b}.workspace_id = ${subjectSpace(b)})))`;
+      await runStatement(
+        tx,
+        `
+        CREATE TEMP TABLE _scope_home_pick ON COMMIT DROP AS
+        WITH has_home AS (
+          SELECT DISTINCT l.from_type AS anchor_kind, l.from_id AS anchor_id
+          FROM links l
+          WHERE l.link_type = 'attaches' AND l.from_type IN ('workspace', 'project')
+            AND l.metadata->>'slot' = 'detail' AND ${LIVE_TARGET}
+        ),
+        bound AS (
+          SELECT DISTINCT ON (b.subject_kind, b.subject_id)
+                 b.subject_kind AS anchor_kind, b.subject_id AS anchor_id,
+                 b.ref AS r, 'binding'::text AS src, b.id::text AS binding_id,
+                 CASE WHEN b.subject_kind = 'workspace' THEN ${subjectSpace("b")}
+                      ELSE coalesce(b.workspace_id, p.workspace_id) END AS workspace_id,
+                 b.created_by AS user_id
+          FROM renderer_bindings b
+          LEFT JOIN projects p ON b.subject_kind = 'project' AND p.id::text = b.subject_id
+          WHERE ${perScopeBinding("b")} AND b.scope_kind::text <> 'user'
+            AND ${wasRead("b")} AND ${usable("b.ref")}
+          ORDER BY b.subject_kind, b.subject_id,
+                   CASE b.scope_kind::text WHEN 'workspace' THEN 0 WHEN 'project' THEN 1 ELSE 2 END,
+                   b.created_at DESC
+        ),
+        mirror AS (
+          SELECT 'workspace'::text AS anchor_kind, w.id::text AS anchor_id,
+                 w.settings->'layout'->'primarySurface' AS r, 'start-page'::text AS src,
+                 NULL::text AS binding_id, w.id AS workspace_id, w.owner_id AS user_id
+          FROM workspaces w
+          WHERE ${usable("w.settings->'layout'->'primarySurface'")}
+        ),
+        candidates AS (
+          SELECT * FROM bound
+          UNION ALL
+          SELECT m.* FROM mirror m
+          WHERE NOT EXISTS (
+            SELECT 1 FROM bound b2
+            WHERE b2.anchor_kind = m.anchor_kind AND b2.anchor_id = m.anchor_id)
+        )
+        SELECT c.*, gen_random_uuid() AS cell_id
+        FROM candidates c
+        WHERE NOT EXISTS (
+          SELECT 1 FROM has_home h
+          WHERE h.anchor_kind = c.anchor_kind AND h.anchor_id = c.anchor_id)
+      `
+      );
+      // Counted BEFORE the bindings are revoked: what is not moved.
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT
+          (SELECT count(*)::int FROM _scope_home_pick x
+           WHERE x.r->>'kind' = 'cell' AND x.workspace_id IS NULL)
+          + (SELECT count(*)::int FROM renderer_bindings b
+             WHERE ${perScopeBinding("b")} AND b.scope_kind::text <> 'user'
+               AND (NOT ${wasRead("b")} OR NOT ${usable("b.ref")}))
+          + (SELECT count(*)::int FROM workspaces w
+             WHERE w.settings->'layout'->'primarySurface' IS NOT NULL
+               AND jsonb_typeof(w.settings->'layout'->'primarySurface') = 'object'
+               AND NOT ${usable("w.settings->'layout'->'primarySurface'")})
+          + (SELECT count(*)::int FROM renderer_bindings b
+             WHERE b.subject_kind IN ('workspace', 'project') AND b.subject_id IS NULL
+               AND b.content_kind = 'entity-detail' AND b.revoked_at IS NULL) AS n
+      `
+      );
+      const homeMeta = `jsonb_build_object(
+          'position', (SELECT count(*)::int FROM links lp
+                       WHERE lp.from_type = s.anchor_kind AND lp.from_id = s.anchor_id
+                         AND lp.link_type = 'attaches'),
+          'slot', 'detail', 'migratedFrom', '${op.source}', 'homeFrom', s.src)`;
+      const cellRows = await runStatement<{ cells: number; edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT * FROM _scope_home_pick x
+          WHERE x.r->>'kind' = 'cell' AND x.workspace_id IS NOT NULL
+        ),
+        cells AS (
+          INSERT INTO cell_instances (id, workspace_id, user_id, cell_type, config, created_by_kind, trust_level)
+          SELECT s.cell_id, s.workspace_id, s.user_id, s.r->>'cellKey',
+                 CASE WHEN jsonb_typeof(s.r->'props') = 'object' THEN s.r->'props' ELSE '{}'::jsonb END,
+                 'system', 'trusted'
+          FROM s
+          RETURNING id
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, s.anchor_kind, s.anchor_id, 'cell_instance', s.cell_id::text, 'attaches',
+                 ${homeMeta}, s.user_id
+          FROM s JOIN cells c ON c.id = s.cell_id
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT (SELECT count(*)::int FROM cells) AS cells,
+               (SELECT count(*)::int FROM edges) AS edges
+      `
+      );
+      const viewRows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT x.*, x.r->>'viewId' AS view_id FROM _scope_home_pick x
+          WHERE x.r->>'kind' = 'view'
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, s.anchor_kind, s.anchor_id, 'view', s.view_id, 'attaches',
+                 ${homeMeta}, s.user_id
+          FROM s
+          ON CONFLICT (from_type, from_id, to_type, to_id, link_type)
+            WHERE state = 'active' DO UPDATE
+            SET metadata = (links.metadata - 'slot') || jsonb_build_object(
+              'slot', 'detail', 'migratedFrom', '${op.source}',
+              'homeFrom', EXCLUDED.metadata->>'homeFrom')
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      // One event per scope whose home binding rows are dropped: what it
+      // keeps as its Home now, and every pointer revoked (restorable by hand).
+      await runStatement(
+        tx,
+        `
+        INSERT INTO events (type, subject_id, subject_type, data, user_id, source)
+        SELECT 'home.migrated', b.subject_id, b.subject_kind,
+               jsonb_build_object(
+                 'opKey', '${op.opKey}',
+                 'kept', (SELECT jsonb_build_object('type', l.to_type, 'id', l.to_id,
+                                                    'from', coalesce(l.metadata->>'homeFrom', 'attached'))
+                          FROM links l
+                          WHERE l.link_type = 'attaches' AND l.from_type = b.subject_kind
+                            AND l.from_id = b.subject_id AND l.metadata->>'slot' = 'detail'
+                            AND ${LIVE_TARGET}
+                          ORDER BY l.created_at LIMIT 1),
+                 'dropped', jsonb_agg(jsonb_build_object(
+                   'source', 'binding', 'bindingId', b.id::text,
+                   'scope', b.scope_kind::text, 'ref', b.ref) ORDER BY b.created_at)),
+               'system', 'conversion'
+        FROM renderer_bindings b
+        WHERE ${perScopeBinding("b")}
+        GROUP BY b.subject_kind, b.subject_id
+      `
+      );
+      await runStatement(
+        tx,
+        `UPDATE renderer_bindings b SET revoked_at = now() WHERE ${perScopeBinding("b")}`
+      );
+      await runStatement(tx, `DROP TABLE IF EXISTS _scope_home_pick`);
+      tally(
+        (cellRows[0]?.edges ?? 0) + (viewRows[0]?.edges ?? 0),
+        cellRows[0]?.cells ?? 0,
+        kept[0]?.n ?? 0
+      );
+      return counts;
+    }
+    case "scope-home-link": {
+      // A space's or a project's start page that is a WEBSITE or an APP, into
+      // its ONE Home store as a LINK DOCUMENT (founder, 9 Dec 2026; the pair of
+      // `scope-home`, which counted these and left them). Only a scope with NO
+      // live Home attached (an attachment in its `detail` slot whose target
+      // still exists: the same existence check as `scope-home`) is touched, so
+      // a Home someone chose is never replaced, and a second run finds the
+      // Home it wrote and does nothing. The mirror is read, never changed.
+      //   SPACE, the mirror `settings.layout.primarySurface`:
+      //     url             -> the address is the url;
+      //     app, external   -> the app's url, with appId and rendererType;
+      //     app, native     -> `synap://app/<appId>`, with appId and rendererType.
+      //   PROJECT, what `scope-home` REVOKED without moving (a `url` or
+      //   `external-app` home binding, named in that op's `home.migrated`
+      //   event): the newest such pointer by scope (workspace, project, pod),
+      //   as the url or the external app it was. Read from the event, so a
+      //   binding a person revoked by hand is never brought back.
+      // An address must be an http(s) URL with no credentials (the rule of
+      // `webUrlSchema`, which every write door applies); a pointer with no
+      // usable address (a url with none or a bad one, an app with no id, an
+      // external app with no good url) is not moved and is COUNTED.
+      const LIVE_HOME_TARGET = `(
+          (l.to_type = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = l.to_id))
+          OR (l.to_type = 'document' AND EXISTS (SELECT 1 FROM documents d WHERE d.id::text = l.to_id AND d.deleted_at IS NULL))
+          OR (l.to_type = 'cell_instance' AND EXISTS (SELECT 1 FROM cell_instances c WHERE c.id::text = l.to_id)))`;
+      const MIRROR = "w.settings->'layout'->'primarySurface'";
+      // An http(s) URL with no `user:pass@` in its authority and no blank.
+      const goodUrl = (
+        u: string
+      ) => `(coalesce(${u}, '') ~* '^https?://[^/?#[:space:]]'
+          AND ${u} !~* '^https?://[^/?#]*@' AND ${u} !~ '[[:space:]]')`;
+      // The shape of a movable website / app pointer, on `r` (a mirror, or a
+      // binding normalised to the same shape).
+      const movable = (r: string) => `(
+          (${r}->>'kind' = 'url' AND ${goodUrl(`${r}->>'url'`)})
+          OR (${r}->>'kind' = 'app' AND coalesce(${r}->>'appId', '') <> ''
+              AND ((${r}->>'rendererType' = 'external' AND ${goodUrl(`${r}->>'url'`)})
+                   OR coalesce(${r}->>'rendererType', 'native') <> 'external')))`;
+      const UUID_TEXT =
+        "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
+      // A revoked project pointer, from `scope-home`'s own events, as the
+      // mirror shape: a `url` binding is a url; an `external-app` an external app.
+      const DROPPED_REF = `(CASE d.item->'ref'->>'kind'
+            WHEN 'url' THEN jsonb_build_object('kind', 'url',
+                 'url', d.item->'ref'->>'url', 'title', d.item->'ref'->>'title')
+            WHEN 'external-app' THEN jsonb_build_object('kind', 'app',
+                 'rendererType', 'external', 'appId', d.item->'ref'->>'appId',
+                 'url', d.item->'ref'->>'url', 'title', d.item->'ref'->>'title')
+          END)`;
+      const DROPPED = `
+        SELECT ev.subject_id AS project_id, d.ord, d.item->>'scope' AS scope, ${DROPPED_REF} AS r
+        FROM events ev
+        CROSS JOIN LATERAL jsonb_array_elements(
+          CASE WHEN jsonb_typeof(ev.data->'dropped') = 'array' THEN ev.data->'dropped' ELSE '[]'::jsonb END
+        ) WITH ORDINALITY AS d(item, ord)
+        WHERE ev.type = 'home.migrated' AND ev.subject_type = 'project'
+          AND ev.timestamp > timestamptz '2000-01-01'
+          AND ev.data->>'opKey' = 'h3.surfaces.scope-home'
+          AND d.item->>'source' = 'binding' AND d.item->>'scope' IS DISTINCT FROM 'user'
+          AND d.item->'ref'->>'kind' IN ('url', 'external-app')`;
+      await runStatement(
+        tx,
+        `
+        CREATE TEMP TABLE _home_link_pick ON COMMIT DROP AS
+        WITH has_home AS (
+          SELECT DISTINCT l.from_type AS anchor_kind, l.from_id AS anchor_id
+          FROM links l
+          WHERE l.link_type = 'attaches' AND l.from_type IN ('workspace', 'project')
+            AND l.metadata->>'slot' = 'detail' AND ${LIVE_HOME_TARGET}
+        ),
+        dropped AS (${DROPPED}),
+        proj AS (
+          SELECT DISTINCT ON (dr.project_id)
+                 'project'::text AS anchor_kind, dr.project_id AS anchor_id,
+                 p.workspace_id, p.user_id, dr.r, 'binding'::text AS src
+          FROM dropped dr
+          JOIN projects p ON p.id = (CASE WHEN dr.project_id ~ ${UUID_TEXT} THEN dr.project_id::uuid END)
+          WHERE ${movable("dr.r")}
+          ORDER BY dr.project_id,
+                   CASE dr.scope WHEN 'workspace' THEN 0 WHEN 'project' THEN 1 ELSE 2 END,
+                   dr.ord DESC
+        ),
+        space AS (
+          SELECT 'workspace'::text AS anchor_kind, w.id::text AS anchor_id,
+                 w.id AS workspace_id, w.owner_id AS user_id,
+                 ${MIRROR} AS r, 'start-page'::text AS src
+          FROM workspaces w
+          WHERE jsonb_typeof(${MIRROR}) = 'object' AND ${movable(MIRROR)}
+        ),
+        candidates AS (SELECT * FROM space UNION ALL SELECT * FROM proj)
+        SELECT c.*, gen_random_uuid() AS doc_id,
+               CASE WHEN c.r->>'kind' = 'app'
+                         AND coalesce(c.r->>'rendererType', 'native') <> 'external'
+                    THEN 'synap://app/' || (c.r->>'appId')
+                    ELSE c.r->>'url' END AS link_url
+        FROM candidates c
+        WHERE NOT EXISTS (SELECT 1 FROM has_home h
+                          WHERE h.anchor_kind = c.anchor_kind AND h.anchor_id = c.anchor_id)
+      `
+      );
+      // What is not moved, counted before anything is written: a space mirror
+      // that is a url or an app and not movable, and a project with a revoked
+      // url / external-app pointer, none of them movable, that has no live Home.
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT
+          (SELECT count(*)::int FROM workspaces w
+           WHERE jsonb_typeof(${MIRROR}) = 'object'
+             AND ${MIRROR}->>'kind' IN ('url', 'app')
+             AND NOT ${movable(MIRROR)})
+          + (SELECT count(DISTINCT dr.project_id)::int FROM (${DROPPED}) dr
+             WHERE NOT ${movable("dr.r")}
+               AND NOT EXISTS (SELECT 1 FROM _home_link_pick x
+                               WHERE x.anchor_kind = 'project' AND x.anchor_id = dr.project_id)
+               AND NOT EXISTS (SELECT 1 FROM links l
+                               WHERE l.link_type = 'attaches' AND l.from_type = 'project'
+                                 AND l.from_id = dr.project_id
+                                 AND l.metadata->>'slot' = 'detail' AND ${LIVE_HOME_TARGET})) AS n
+      `
+      );
+      const rows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (SELECT * FROM _home_link_pick),
+        docs AS (
+          INSERT INTO documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
+          SELECT s.doc_id, s.user_id, s.workspace_id,
+                 coalesce(nullif(btrim(s.r->>'title'), ''), nullif(s.r->>'appId', ''), s.link_url),
+                 'markdown', s.link_url, NULL, 0, NULL,
+                 jsonb_strip_nulls(jsonb_build_object(
+                   'external', true, 'homeLink', true,
+                   'homeAnchor', jsonb_build_object('kind', s.anchor_kind, 'id', s.anchor_id),
+                   'podAppClientId', nullif(s.r->'podApp'->>'clientId', ''),
+                   'appId', nullif(s.r->>'appId', ''),
+                   'rendererType', CASE WHEN s.r->>'kind' = 'app'
+                     THEN CASE WHEN s.r->>'rendererType' = 'external' THEN 'external' ELSE 'native' END END))
+          FROM s
+          RETURNING id
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, s.anchor_kind, s.anchor_id, 'document', s.doc_id::text, 'attaches',
+                 jsonb_build_object(
+                   'position', (SELECT count(*)::int FROM links lp
+                                WHERE lp.from_type = s.anchor_kind AND lp.from_id = s.anchor_id
+                                  AND lp.link_type = 'attaches'),
+                   'slot', 'detail', 'migratedFrom', '${op.source}', 'homeFrom', s.src),
+                 s.user_id
+          FROM s JOIN docs d ON d.id = s.doc_id
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      // ONE event per moved scope, naming the pointer it read.
+      await runStatement(
+        tx,
+        `
+        INSERT INTO events (type, subject_id, subject_type, data, user_id, source)
+        SELECT 'home.migrated', s.anchor_id, s.anchor_kind,
+               jsonb_build_object(
+                 'opKey', '${op.opKey}',
+                 'kept', jsonb_build_object('type', 'document', 'id', s.doc_id::text, 'from', s.src),
+                 'mirror', jsonb_build_object('source', s.src, 'ref', s.r)),
+               'system', 'conversion'
+        FROM _home_link_pick s
+      `
+      );
+      await runStatement(tx, `DROP TABLE IF EXISTS _home_link_pick`);
+      tally(rows[0]?.edges ?? 0, 0, kept[0]?.n ?? 0);
+      return counts;
+    }
+    case "cell-relation": {
+      const rows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT DISTINCT ON (r.target_entity_id, r.source_cell_id)
+                 r.target_entity_id::text AS anchor_id, e.workspace_id,
+                 r.user_id, r.source_cell_id::text AS cell_id,
+                 (row_number() OVER (PARTITION BY r.target_entity_id ORDER BY r.created_at, r.source_cell_id) - 1) AS rank
+          FROM relations r
+          JOIN entities e ON e.id = r.target_entity_id AND e.deleted_at IS NULL
+          JOIN cell_instances c ON c.id = r.source_cell_id
+          WHERE r.source_kind = 'cell' AND r.source_cell_id IS NOT NULL
+            AND r.target_entity_id IS NOT NULL
+          ORDER BY r.target_entity_id, r.source_cell_id, r.created_at
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, 'entity', s.anchor_id, 'cell_instance', s.cell_id, 'attaches',
+                 ${meta(null).replace("__FROM__", "entity").replace("__ID__", "s.anchor_id")}, s.user_id
+          FROM s
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT count(*)::int AS n FROM relations r
+        WHERE r.source_kind = 'cell' AND r.source_cell_id IS NOT NULL
+          AND (
+            NOT EXISTS (SELECT 1 FROM cell_instances c WHERE c.id = r.source_cell_id)
+            OR NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = r.target_entity_id AND e.deleted_at IS NULL)
+          )
+      `
+      );
+      tally(rows[0]?.edges ?? 0, 0, kept[0]?.n ?? 0);
+      return counts;
+    }
+  }
 }
 
 /** Run one lifecycle heal and report its row count under `key`. */

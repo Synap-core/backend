@@ -61,6 +61,11 @@ vi.mock("../services/signals/access-requests.js", async (orig) => ({
 // (`needs-you-folds.tripwire.test.ts`, `permission-sessions.pglite.test.ts`);
 // none here (this file creates no session_runners table).
 vi.mock("../services/signals/permission-sessions.js", () => ({
+  // 0497: the population read the router calls (terminal waits + nobody runs).
+  listSessionsWaitingOnYouToRun: async () => ({
+    sessions: [],
+    truncated: false,
+  }),
   listSessionsWaitingForPermission: async () => ({
     sessions: [],
     truncated: false,
@@ -68,6 +73,16 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 }));
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
+}));
+// What recent approvals landed that needs the person: pinned by its own
+// PGlite suite (`landed-needs.pglite.test.ts`); none here.
+vi.mock("../services/signals/landed-needs.js", () => ({
+  listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
+}));
+// An agent's proposed decisions, the same half's other read: pinned by their
+// own PGlite suite (`proposed-decisions.pglite.test.ts`); none here.
+vi.mock("../services/signals/proposed-decisions.js", () => ({
+  listProposedDecisionsPerson: async () => ({ rows: [], truncated: false }),
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -111,7 +126,7 @@ const ctxOf = (userId: string) =>
 async function invite(o: {
   email: string;
   workspaceId: string | null;
-  type?: "workspace" | "pod";
+  type?: "workspace" | "pod" | "project";
   token: string;
   expiresInHours: number;
 }) {
@@ -164,6 +179,15 @@ beforeAll(async () => {
     workspaceId: RESEARCH,
     token: "tok-gone",
     expiresInHours: -1,
+  });
+  // A record shared with me by email (a project invite, 0529) — no row: it is
+  // not an invite to a space, and it reaches me by its email and link.
+  await invite({
+    email: "me@x.io",
+    workspaceId: null,
+    type: "project",
+    token: "tok-shared-doc",
+    expiresInHours: 168,
   });
   // Someone else's — no row.
   await invite({

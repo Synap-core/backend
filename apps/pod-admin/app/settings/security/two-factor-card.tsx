@@ -31,10 +31,12 @@ import { PresenceDeclined } from "../../_lib/presence/presence-model";
 import { useConfirmTotp } from "../../_lib/presence/use-factor-doors";
 import { en, fr } from "./two-factor-copy";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
+import { signInHref } from "../../../lib/sign-in-href";
+import { actionLook } from "../../_lib/keep-access/quiet-action";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 const CATALOGS = { en, fr };
-
-const REAUTH_HREF = `/login?refresh=1&return=${encodeURIComponent(`/settings/security#${TWO_FACTOR_ANCHOR}`)}`;
 
 interface Refusal {
   message: string;
@@ -45,12 +47,20 @@ interface Refusal {
 function refusalOf(err: unknown): Refusal {
   const data = (err as { data?: { reasonCode?: unknown } | null } | null)?.data;
   return {
-    message: err instanceof Error && err.message ? err.message : "",
+    message: personError(err, ""),
     reauth: data?.reasonCode === "STEP_UP_REQUIRED",
   };
 }
 
-export function TwoFactorCard() {
+export function TwoFactorCard({
+  returnTo,
+  quiet,
+}: {
+  /** Actions drawn flat, not filled (inside "Keep your access"). */
+  quiet?: boolean;
+  /** Where "Sign in again" brings the person back (`WaysInSection`). */
+  returnTo: string;
+}) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const app = trpc.presence.totp.get.useQuery(undefined, { retry: false });
@@ -140,19 +150,10 @@ export function TwoFactorCard() {
         {app.isLoading ? (
           <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : app.isError ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-[12.5px] text-status-down">
-              {t("totp.loadFailed")}
-            </p>
-            <Button
-              size="sm"
-              variant="flat"
-              radius="md"
-              onPress={() => void app.refetch()}
-            >
-              {t("totp.retry")}
-            </Button>
-          </div>
+          <ResourceRowError
+            message={t("totp.loadFailed")}
+            onRetry={() => void app.refetch()}
+          />
         ) : (
           <div className="flex flex-col gap-3">
             {inUse ? (
@@ -225,7 +226,7 @@ export function TwoFactorCard() {
                     }}
                   />
                   <Button
-                    color="primary"
+                    {...actionLook(quiet)}
                     radius="md"
                     isLoading={confirming}
                     isDisabled={!/^\d{6}$/.test(code.replace(/\s+/g, ""))}
@@ -250,7 +251,7 @@ export function TwoFactorCard() {
             ) : (
               <Button
                 className="self-start"
-                color="primary"
+                {...actionLook(quiet)}
                 radius="md"
                 isLoading={begin.isPending}
                 onPress={() => void start()}
@@ -267,7 +268,7 @@ export function TwoFactorCard() {
                 {refused.reauth && (
                   <Button
                     as="a"
-                    href={REAUTH_HREF}
+                    href={signInHref(returnTo, { refresh: true })}
                     size="sm"
                     variant="flat"
                     radius="md"

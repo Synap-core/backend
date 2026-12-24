@@ -3,19 +3,23 @@
  * not, why" (plan v2, pod document 66d229dc, §3), and the one seam that names
  * an agent's template.
  *
- * Read ONLY by the hand-off roster (`readAgentsForHandoff`, `agentUsers.roster`),
- * which already holds every input: reach + binding health, paused, the
- * runner's served stamp (`nobodyRuns`), the computer. Surfaces draw the
- * result; none re-derives it.
+ * The wake rule (`deriveAgentWake`) is called ONLY by the hand-off roster's
+ * one row derivation (`agents-for-handoff.ts`: `readAgentsForHandoff`,
+ * `agentUsers.roster`, and `readAgentWakes` for a few agents), which already
+ * holds every input: reach + binding health, paused, the runner's served
+ * stamp (`nobodyRuns`), the computer. Surfaces draw the result; none
+ * re-derives it. The template seam (`resolveAgentTemplate`) is also read by
+ * the work fit (`work-fit.ts`) and the tried stamp (`agent-templates/tried.ts`).
  */
 
 import { resolveHarness } from "@synap-core/types/agents";
+import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 import type { InstalledAgentTemplate } from "../agent-templates/installed.js";
 import type {
-  AgentHarnessSlug,
   AgentReach,
   AgentTemplateRef,
   AgentWake,
+  WorkProtocol,
 } from "@synap-core/types/agents";
 
 /**
@@ -25,15 +29,13 @@ import type {
 export interface ResolvedAgentTemplate extends AgentTemplateRef {
   /** The template carries a `wake` block: a runner could start it. */
   wakes: boolean;
+  /**
+   * The work it accepts (`accepts`, decision a47cab7b); `null` = every
+   * protocol (none declared, or built in). Read by the hand-off's work fit
+   * (`work-fit.ts`), never served on the roster.
+   */
+  accepts: readonly WorkProtocol[] | null;
 }
-
-/**
- * The harnesses whose BUILT-IN template carries a `wake` block (plan v2 §2.1:
- * Claude Code `claude -p`, Codex `codex exec`). Read only on the fallback
- * below, for a pod whose catalog has not installed the agent's template yet.
- */
-const WAKEABLE_HARNESSES: ReadonlySet<AgentHarnessSlug> =
-  new Set<AgentHarnessSlug>(["claude-code", "codex"]);
 
 /** The agent as the template seam reads it. */
 export interface AgentTemplateSubject {
@@ -47,9 +49,10 @@ export interface AgentTemplateSubject {
  *   1. its link (`users.agent_template_slug`) to an INSTALLED template;
  *   2. the installed template whose `harness` is its type (an agent the
  *      self-healing pass has not linked yet);
- *   3. the built-in harness registry row (`AGENT_HARNESSES`), `version: null`
- *      = built in, for a pod whose catalog has not installed it yet (the
- *      official ones are installed by the catalog, founder decision D8).
+ *   3. the harness floor (`AGENT_HARNESSES`), `version: null` = built in,
+ *      for a pod whose catalog has not installed it yet (the official ones
+ *      are installed by the catalog, founder decision D8): its wake and run
+ *      are the official template's, as the catalog publishes it.
  * `version` is the catalog version the template was installed at; `wakes` =
  * the template carries a `wake` block. `null` = no template names it.
  * Pure: the caller reads the installed templates once
@@ -65,6 +68,9 @@ export function resolveAgentTemplate(
     version: t.version,
     wakes: t.wakes,
     wake: t.wake,
+    run: t.run,
+    accepts: t.accepts,
+    official: t.official,
   });
   if (agent.templateSlug) {
     const linked = installed.find((t) => t.slug === agent.templateSlug);
@@ -76,23 +82,33 @@ export function resolveAgentTemplate(
   }
   const harness = resolveHarness(agent.agentType);
   if (!harness) return null;
+  const official = officialAgentTemplateOf(harness.slug)?.spec;
+  const wake = official?.wake ?? null;
   return {
     slug: harness.slug,
     label: harness.label,
     version: null,
-    wakes: WAKEABLE_HARNESSES.has(harness.slug as AgentHarnessSlug),
-    // Built in: the pod holds no wake block to serve (a runner falls back to its own catalog copy).
-    wake: null,
+    wakes: wake != null,
+    wake,
+    run: official?.run ?? null,
+    accepts: official?.accepts ?? null,
+    // Built in: the official template's own wake and run.
+    official: true,
   };
 }
 
 /**
- * What can start agents on a computer: its runner, online or not, and the
- * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
+ * What can start agents on a computer: its runner, online or not, the CLI
+ * version it said and the computer's "Wakes agents" switch. `null` = nothing
+ * on it can start agents.
  */
 export interface ComputerWaker {
   online: boolean;
   wakesAgents: boolean;
+  /** The CLI version its last poll said; `null` = it said none. */
+  version: string | null;
+  /** That version is below the pod's minimum; an unknown one is not (`cliVersionBelow`). */
+  outdated: boolean;
 }
 
 export interface AgentWakeInput {
@@ -106,6 +122,7 @@ export interface AgentWakeInput {
    */
   nobodyRuns: boolean | null;
   template: ResolvedAgentTemplate | null;
+  /** It has a HOST computer (`users.host_user_id`); a key's label is not one. */
   onComputer: boolean;
   waker: ComputerWaker | null;
 }
@@ -119,11 +136,12 @@ export interface AgentWakeInput {
  *   5. pull, a runner served it in the window  → awake
  *   6. pull, no template                       → cant_wake, no_template
  *   7. pull, template cannot start it          → cant_wake, no_template_wake
- *   8. pull, no computer                       → cant_wake, no_computer
+ *   8. pull, no host computer                  → cant_wake, no_computer
  *   9. nothing on its computer starts agents   → cant_wake, no_waker
  *  10. its runner is offline                   → cant_wake, computer_offline
- *  11. its "Wakes agents" switch is off        → cant_wake, wakes_off
- *  12. otherwise                               → can_wake, runner
+ *  11. its runner's CLI is below the minimum   → cant_wake, cli_outdated
+ *  12. its "Wakes agents" switch is off        → cant_wake, wakes_off
+ *  13. otherwise                               → can_wake, runner
  * A key used recently is NOT awake: an interactive conversation on the same
  * identity takes no handed work (`agent-presence.ts`); only the runner's own
  * stamp says something runs it.
@@ -157,6 +175,7 @@ export function deriveAgentWake(i: AgentWakeInput): AgentWake {
   if (!i.onComputer) return cant("no_computer");
   if (!i.waker) return cant("no_waker");
   if (!i.waker.online) return cant("computer_offline");
+  if (i.waker.outdated) return cant("cli_outdated");
   if (!i.waker.wakesAgents) return cant("wakes_off");
   return { state: "can_wake", how, why: null };
 }

@@ -29,6 +29,11 @@ import { DeviceCreateBody as CreateBody } from "./device-body.js";
 import { toPodAdminOrigin } from "../../../utils/pod-admin-origin.js";
 import { loadEngineAgentTypes } from "../../../services/agent-templates/installed.js";
 import {
+  UnknownAgentDutyError,
+  resolveAgentDuty,
+} from "../../../services/agent-duties.js";
+import { UNKNOWN_AGENT_DUTY } from "@synap-core/types/agents";
+import {
   DEVICE_MAX_AGENTS,
   collectDeviceToken,
   createDeviceRequest,
@@ -141,6 +146,38 @@ export function registerDeviceRoutes(app: HubHono): void {
           400
         );
     }
+    // Only a duty this pod lists rides a row (0469): the slug, or the name
+    // an older CLI sent beside the slug it derived from `--as` free text.
+    // Anything else is refused with the list (D5); nothing is created.
+    let rows = parsed.data.rows;
+    if (rows?.some((r) => r.role)) {
+      try {
+        rows = await Promise.all(
+          rows.map(async (r) => {
+            const duty = r.role
+              ? await resolveAgentDuty({ role: r.role, label: r.roleLabel })
+              : null;
+            return {
+              ...r,
+              role: duty?.slug ?? null,
+              roleLabel: duty?.label ?? null,
+            };
+          })
+        );
+      } catch (err) {
+        if (err instanceof UnknownAgentDutyError)
+          return c.json(
+            {
+              error: "invalid_request",
+              error_description: err.message,
+              code: UNKNOWN_AGENT_DUTY,
+              duties: err.duties.map((d) => ({ slug: d.slug, label: d.label })),
+            },
+            400
+          );
+        throw err;
+      }
+    }
     const origin = process.env.PUBLIC_URL || new URL(c.req.url).origin;
     try {
       const res = await createDeviceRequest({
@@ -151,14 +188,12 @@ export function registerDeviceRoutes(app: HubHono): void {
         seat: parsed.data.seat ?? null,
         seatId: parsed.data.seatId ?? null,
         // An engine named in `agents` but in no row keeps its plain row.
-        ...(parsed.data.rows?.length
+        ...(rows?.length
           ? {
               rows: [
-                ...parsed.data.rows,
+                ...rows,
                 ...(parsed.data.agents ?? [])
-                  .filter(
-                    (a) => !parsed.data.rows!.some((r) => r.agentType === a)
-                  )
+                  .filter((a) => !rows!.some((r) => r.agentType === a))
                   .map((agentType) => ({ agentType })),
               ].slice(0, DEVICE_MAX_AGENTS),
             }

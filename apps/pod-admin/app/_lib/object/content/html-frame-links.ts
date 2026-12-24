@@ -13,10 +13,44 @@ import {
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
+  type FrameExternalLink,
   type FrameLinkAction,
 } from "@synap-core/types/cell-bridge";
-import { publicPodUrl } from "../../../../lib/public-pod-url";
+import { podUrl } from "../../../../lib/pod-address";
+import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
+import { roomOfPath } from "../../beside/beside-model";
+import type { FrameOwnGoal } from "../../lens/frame-own-goal";
+import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+
+/**
+ * The kinds that are not records of a kind page but have the console's own
+ * list page: a frame naming one opens that page. `playbook`: the Engine
+ * river's line "101 more processes are started by hand, not by an automation" opens Processes
+ * (founder, 18 Dec 2026: "Automations only + one line").
+ */
+const KIND_CONSOLE_PAGES: Readonly<Record<string, "processes">> = {
+  playbook: "processes",
+};
+
+/**
+ * The console page a frame's open names: a kind's own page by its slug
+ * (`FRAME_OPEN_SLUG_KINDS`, frame contract 39: `/kinds/<slug>`, the address
+ * the Kinds pages use, or the console's own list page for a kind that has
+ * one, `KIND_CONSOLE_PAGES`), else the object's page (`objectPage`). The
+ * slug was checked by `parseFrameOpen`.
+ */
+export function frameOpenPage(kind: string, id: string): string | null {
+  if (kind === "kind") {
+    const page = Object.hasOwn(KIND_CONSOLE_PAGES, id)
+      ? KIND_CONSOLE_PAGES[id]
+      : undefined;
+    return page
+      ? navHref(page)
+      : `${navHref("kinds")}/${encodeURIComponent(id)}`;
+  }
+  return objectPage(kind, id);
+}
 
 /** What the host knows and can do; the browser's own is `browserFrameLinkEnv`. */
 export interface FrameLinkEnv {
@@ -28,6 +62,39 @@ export interface FrameLinkEnv {
   here: (href: string) => void;
   /** A new tab, opened `noopener`. */
   newTab: (href: string) => void;
+  /**
+   * Another site: ask the reader first, showing `link.host`, and open
+   * `link.href` (origin and path only) in a new tab only on their yes
+   * (security review H2: a page that read the viewer's data must not carry
+   * it out through a link). The console's own confirmation, never the page's.
+   */
+  confirmExternal: (link: FrameExternalLink) => void;
+  /**
+   * Open the object beside the page instead (the beside panel,
+   * `app/_lib/beside`): true when it did, false when it does not open
+   * beside (switched off, a narrow window, a kind that opens as a page).
+   * Absent outside a beside host: the page opens, as before.
+   */
+  beside?: (kind: string, id: string) => boolean;
+  /**
+   * The project the placing page sits in: a goal a cell opens then opens
+   * inside it (`projectGoalHref`), the project's sidebar kept. Absent
+   * outside a project: the object's own page.
+   */
+  project?: string | null;
+  /**
+   * The goal this frame is the Home of: its own link goes to its Progress
+   * instead of opening the same Home again. Absent for any other frame.
+   */
+  ownGoal?: FrameOwnGoal | null;
+}
+
+/** An open the console answered by showing the object beside the page. */
+export interface FrameOpenBeside {
+  action: "beside";
+  kind: string;
+  id: string;
+  href: string;
 }
 
 /**
@@ -40,7 +107,7 @@ export function handleFrameLink(
   event: { source: unknown; data: unknown },
   frameWindow: unknown,
   env: FrameLinkEnv
-): FrameLinkAction | null {
+): FrameLinkAction | FrameOpenBeside | null {
   if (!frameWindow || event.source !== frameWindow) return null;
   const nav = parseFrameNavigate(event.data);
   if (!nav) return null;
@@ -48,30 +115,80 @@ export function handleFrameLink(
     ownOrigins: env.ownOrigins(),
     activated: env.activated(),
   });
-  if (action.action === "here") env.here(action.href);
-  else if (action.action === "newTab") env.newTab(action.href);
+  const own = env.ownGoal;
+  if (
+    own &&
+    (action.action === "here" || action.action === "newTab") &&
+    isGoalPage(action.href, own.goalId)
+  ) {
+    if (!nav.newTab) {
+      own.toProgress();
+      return action;
+    }
+    // On the console's own address: the pod's `/open` keeps no `?tab=`.
+    const to = new URL(action.href);
+    const progress = new URL(to.pathname, env.ownOrigins()[0] ?? to.origin);
+    progress.searchParams.set("tab", "progress");
+    env.newTab(progress.toString());
+    return { ...action, href: progress.toString() };
+  }
+  if (action.action === "here") {
+    // A room's page (a conversation) opens beside first, as every console
+    // door does (`roomOfPath`, founder 19 Dec 2026): a cell's plain
+    // `<a href="/open/channel/<id>">` is the same door as
+    // `window.synap.open("channel", id)`.
+    const room = roomOfPath(action.href);
+    if (room && env.beside?.(room.kind, room.id)) {
+      return {
+        action: "beside",
+        kind: room.kind,
+        id: room.id,
+        href: action.href,
+      };
+    }
+    env.here(action.href);
+  } else if (action.action === "newTab") env.newTab(action.href);
+  else if (action.action === "external")
+    env.confirmExternal({ href: action.href, host: action.host });
   return action;
 }
 
 /**
  * The "open this" intent (`window.synap.open(kind, id)`, `parseFrameOpen`):
- * the object's console page (`objectPage`, the one door content links use),
- * in the reader's own tab. Like a console link, it never opens while the
- * browser says the reader did not act. Null when it is not an open message
- * from THIS frame, or when the console has no page for it.
+ * beside the page when the host can (`env.beside`), else the object's
+ * console page (`objectPage`, the one door content links use) in the
+ * reader's own tab. The page names WHAT, the console decides WHERE. Like a
+ * console link, it never opens while the browser says the reader did not
+ * act. Null when it is not an open message from THIS frame, or when the
+ * console has no page for it.
  */
 export function handleFrameOpen(
   event: { source: unknown; data: unknown },
   frameWindow: unknown,
   env: FrameLinkEnv
-): FrameLinkAction | null {
+): FrameLinkAction | FrameOpenBeside | null {
   if (!frameWindow || event.source !== frameWindow) return null;
   const open = parseFrameOpen(event.data);
   if (!open) return null;
-  const href = objectPage(open.surface.objectKind, open.surface.objectId);
+  const href =
+    env.project && open.surface.objectKind === "track"
+      ? projectGoalHref(env.project, open.surface.objectId)
+      : frameOpenPage(open.surface.objectKind, open.surface.objectId);
   if (!href) return null;
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };
+  }
+  const { objectKind, objectId } = open.surface;
+  if (
+    env.ownGoal &&
+    objectKind === "track" &&
+    objectId.toLowerCase() === env.ownGoal.goalId.toLowerCase()
+  ) {
+    env.ownGoal.toProgress();
+    return { action: "here", href };
+  }
+  if (env.beside?.(objectKind, objectId)) {
+    return { action: "beside", kind: objectKind, id: objectId, href };
   }
   env.here(href);
   return { action: "here", href };
@@ -79,15 +196,22 @@ export function handleFrameOpen(
 
 type UserActivation = { isActive: boolean };
 
-/** The browser's own environment for `handleFrameLink`. */
-export function browserFrameLinkEnv(): FrameLinkEnv {
+/**
+ * The browser's own environment for `handleFrameLink`. `confirmExternal` is
+ * the host's question to the reader (`useFrameLinkDoor` shows it); its yes
+ * calls `env.newTab`, a click of its own, so the browser lets the tab open.
+ */
+export function browserFrameLinkEnv(
+  confirmExternal: (link: FrameExternalLink) => void
+): FrameLinkEnv {
   return {
+    confirmExternal,
     ownOrigins: () => {
       const origins = [window.location.origin];
       try {
         // Unset or malformed in a console with no pod address: only its own
         // origin is then ours, which is the safe reading.
-        origins.push(new URL(publicPodUrl()).origin);
+        origins.push(new URL(podUrl()).origin);
       } catch {
         /* the console's own origin alone */
       }

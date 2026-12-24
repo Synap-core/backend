@@ -20,7 +20,7 @@
  *     6. Your Synap Cloud account — "Link Synap Cloud" (`/link-cloud`), for
  *        a member who joined another way. OMITTED when Cloud sign-in is not
  *        wired here or the owner turned it off.
- *     7. Signed-in devices — your other sessions; "Sign out other devices".
+ *     7. Your sign-ins — your other sessions; "Sign out everywhere else".
  *     8. Synap Cloud — what Cloud may do here (owner only; OMITTED when Cloud
  *        sign-in is not wired on this pod).
  *
@@ -75,7 +75,7 @@ import {
   recoveryCodesFile,
   type RecoveryCall,
 } from "../../../lib/account-recovery";
-import { publicPodUrl } from "../../../lib/public-pod-url";
+import { podUrlOrNull } from "../../../lib/pod-address";
 import { initialFieldValues, KratosFields } from "../../_lib/kratos-fields";
 import { PasskeysCard } from "../../_lib/passkeys/passkeys-card";
 import { CopyButton, errorDetail } from "../../_lib/copy-button";
@@ -86,8 +86,12 @@ import { TwoFactorCard } from "./two-factor-card";
 import { WaysInHeader } from "../../_lib/presence/ways-in/ways-in-header";
 import { DeviceKeysCard } from "../../_lib/presence/ways-in/device-keys-card";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
+import { signInHref } from "../../../lib/sign-in-href";
+import { actionLook } from "../../_lib/keep-access/quiet-action";
+import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
-const REAUTH_HREF = `/login?refresh=1&return=${encodeURIComponent("/settings/security")}`;
+const SECURITY_PATH = "/settings/security";
 /** Kratos v1.3.1 `text.NewRecoverySuccessful` (InfoSelfServiceSettingsRecoverySuccessful). */
 const KRATOS_RECOVERY_SUCCESSFUL = 1060001;
 const PASSWORD_GROUPS = ["password"] as const;
@@ -118,7 +122,7 @@ export function SecurityView({
   email: string | null;
 }) {
   const { status, setStatus, loadStatus } =
-    useAccountRecoveryStatus("/settings/security");
+    useAccountRecoveryStatus(SECURITY_PATH);
   const [recovered, setRecovered] = useState(false);
 
   const s = status.kind === "ready" ? status.data : null;
@@ -168,15 +172,17 @@ export function SecurityView({
               <h2 className="text-[15px] font-semibold text-foreground">
                 Signing in
               </h2>
-              <PasswordCard
-                initialFlowId={initialFlowId}
-                onRecovered={onRecovered}
-                focus={recovered}
-              />
+              <div id="password" className="scroll-mt-6">
+                <PasswordCard
+                  initialFlowId={initialFlowId}
+                  onRecovered={onRecovered}
+                  focus={recovered}
+                />
+              </div>
               {s && s.cloud.available && s.cloud.trust !== "off" ? (
                 <LinkCloudCard />
               ) : null}
-              <DevicesCard />
+              <SignInsCard />
               {s && s.cloud.available ? (
                 <CloudTrustCard
                   status={s}
@@ -187,7 +193,7 @@ export function SecurityView({
           ) : (
             <WaysInSection
               key="ways-in"
-              returnTo="/settings/security"
+              returnTo={SECURITY_PATH}
               status={status}
               onCodesChanged={loadStatus}
               email={email}
@@ -228,7 +234,7 @@ export function useAccountRecoveryStatus(returnTo: string) {
     setStatus({ kind: "loading" });
     const r = await recoveryApi.status();
     if (!r.ok && r.status === 401) {
-      window.location.assign(`/login?return=${encodeURIComponent(returnTo)}`);
+      window.location.assign(signInHref(returnTo));
       return;
     }
     setStatus(
@@ -247,14 +253,19 @@ export function useAccountRecoveryStatus(returnTo: string) {
  * "Ways to confirm it's you": the count, then each way with its own Add and
  * Remove. The person's Security page and the onboarding step
  * (`/start/access`) draw this same section; `returnTo` is where a sign-in
- * brings them back.
+ * brings them back, from EVERY card in it (each to its own anchor).
  */
 export function WaysInSection({
   returnTo,
   status,
   onCodesChanged,
   email,
+  quiet,
+  headingLevel,
 }: {
+  /** Actions drawn flat, not filled (inside "Keep your access"). */
+  quiet?: boolean;
+  headingLevel?: "h2" | "h3";
   returnTo: string;
   status: Load<AccountRecoveryStatus>;
   onCodesChanged: () => Promise<void>;
@@ -262,14 +273,19 @@ export function WaysInSection({
 }) {
   return (
     <section className="flex flex-col gap-5">
-      <WaysInHeader />
-      <PasskeysCard returnTo={`${returnTo}#passkeys`} />
+      <WaysInHeader headingLevel={headingLevel} />
+      <PasskeysCard returnTo={`${returnTo}#passkeys`} quiet={quiet} />
       <DeviceKeysCard />
-      <TwoFactorCard />
+      <TwoFactorCard
+        returnTo={`${returnTo}#${TWO_FACTOR_ANCHOR}`}
+        quiet={quiet}
+      />
       <RecoveryCodesCard
+        returnTo={`${returnTo}#${RECOVERY_CODES_ANCHOR}`}
         status={status}
         onChanged={onCodesChanged}
         email={email}
+        quiet={quiet}
       />
     </section>
   );
@@ -285,24 +301,21 @@ function LoadFailed({
   onRetry: () => void;
 }) {
   return (
-    <div className="flex flex-col items-start gap-2">
-      <p className="flex items-start gap-2 text-[12.5px] text-status-down">
-        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        {message}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-          Retry
-        </Button>
-        {detail ? (
+    <ResourceRowError
+      message={message}
+      hint={
+        detail ? (
           <CopyButton text={detail} label="Copy details" variant="light" />
-        ) : null}
-      </div>
-    </div>
+        ) : undefined
+      }
+      onRetry={onRetry}
+    />
   );
 }
 
 type RefusalView = { error: string; detail?: string };
+
+const RECOVERY_CODES_ANCHOR = "recovery-codes";
 
 /** One fixed sentence per refusal code — the pod's own message is detail only. */
 function refusalSentence(error: string): string {
@@ -322,8 +335,15 @@ function refusalSentence(error: string): string {
   }
 }
 
-/** A refusal the reader can act on: sign in again, or (Cloud-only) use the pod's own sign-in. */
-function Refusal({ error, detail }: RefusalView) {
+/**
+ * A refusal the reader can act on: sign in again, or (Cloud-only) use the
+ * pod's own sign-in, then come back to `returnTo`.
+ */
+function Refusal({
+  error,
+  detail,
+  returnTo,
+}: RefusalView & { returnTo: string }) {
   const reauth =
     error === "reauth_required" || error === "cloud_session_not_allowed";
   return (
@@ -339,7 +359,7 @@ function Refusal({ error, detail }: RefusalView) {
         {reauth ? (
           <Button
             as="a"
-            href={REAUTH_HREF}
+            href={signInHref(returnTo, { refresh: true })}
             size="sm"
             variant="flat"
             radius="md"
@@ -364,10 +384,15 @@ function refusalOf(r: RecoveryCall<unknown>): RefusalView | null {
 // ─── 1. Recovery codes ───────────────────────────────────────────────────
 
 function RecoveryCodesCard({
+  returnTo,
   status,
   onChanged,
   email,
+  quiet,
 }: {
+  quiet?: boolean;
+  /** Where "Sign in again" brings the person back. */
+  returnTo: string;
   status: Load<AccountRecoveryStatus>;
   onChanged: () => Promise<void>;
   email: string | null;
@@ -414,7 +439,7 @@ function RecoveryCodesCard({
   const mark = codes ? recoveryCodesMark(codes) : null;
 
   return (
-    <div id="recovery-codes">
+    <div id={RECOVERY_CODES_ANCHOR}>
       <SectionCard
         title="Recovery codes"
         hint="One-time codes that get you back in without email, Synap Cloud or the server, and confirm it’s you when an approval needs you in person"
@@ -436,6 +461,7 @@ function RecoveryCodesCard({
           <CodesReveal
             codes={fresh}
             email={email}
+            quiet={quiet}
             onDone={() => {
               setFresh(null);
               void onChanged();
@@ -443,7 +469,7 @@ function RecoveryCodesCard({
           />
         ) : (
           <div className="flex flex-col items-start gap-3">
-            {refusal ? <Refusal {...refusal} /> : null}
+            {refusal ? <Refusal {...refusal} returnTo={returnTo} /> : null}
             {codes?.set ? (
               <Button
                 size="sm"
@@ -456,7 +482,7 @@ function RecoveryCodesCard({
               </Button>
             ) : (
               <Button
-                color="primary"
+                {...actionLook(quiet)}
                 radius="md"
                 size="md"
                 startContent={<KeyRound className="h-4 w-4" />}
@@ -491,14 +517,16 @@ function CodesReveal({
   codes,
   email,
   onDone,
+  quiet,
 }: {
+  quiet?: boolean;
   codes: GeneratedRecoveryCodes;
   email: string | null;
   onDone: () => void;
 }) {
   const file = recoveryCodesFile({
     codes: codes.codes,
-    podUrl: publicPodUrl() ?? window.location.origin,
+    podUrl: podUrlOrNull() ?? window.location.origin,
     email,
     createdAt: codes.createdAt,
   });
@@ -556,7 +584,7 @@ function CodesReveal({
         </Button>
         <Button
           size="sm"
-          color="primary"
+          {...actionLook(quiet)}
           radius="md"
           className="ml-auto"
           onPress={onDone}
@@ -616,10 +644,7 @@ function PasswordCard({
       }
       const r = await createBrowserFlow("settings");
       if ("flow" in r) show(r.flow);
-      else
-        window.location.assign(
-          `/login?return=${encodeURIComponent("/settings/security")}`
-        );
+      else window.location.assign(signInHref(SECURITY_PATH));
     } catch (err) {
       setLoad({ kind: "failed", detail: errorDetail(err) });
     }
@@ -673,7 +698,9 @@ function PasswordCard({
         </p>
       ) : (
         <div className="flex flex-col gap-3">
-          {needsReauth ? <Refusal error="reauth_required" /> : null}
+          {needsReauth ? (
+            <Refusal error="reauth_required" returnTo={SECURITY_PATH} />
+          ) : null}
           <KratosFields
             flow={load.flow}
             groups={PASSWORD_GROUPS}
@@ -691,7 +718,7 @@ function PasswordCard({
   );
 }
 
-// ─── 4. Devices ──────────────────────────────────────────────────────────
+// ─── 4. Sign-ins ─────────────────────────────────────────────────────────
 
 /**
  * Link this pod account to a Synap Cloud account: then the person can sign in
@@ -720,7 +747,7 @@ function LinkCloudCard() {
   );
 }
 
-function DevicesCard() {
+function SignInsCard() {
   const [load, setLoad] = useState<Load<number>>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
 
@@ -742,18 +769,21 @@ function DevicesCard() {
     try {
       const n = await revokeOtherSessions();
       addToast({
-        title: n === 1 ? "Signed out 1 device" : `Signed out ${n} devices`,
+        title:
+          n === 1
+            ? "Signed out 1 other sign-in"
+            : `Signed out ${n} other sign-ins`,
         color: "default",
       });
       await refresh();
     } catch (err) {
       // The sentence only; the detail is for the console, not the toast.
       console.warn(
-        "[security] sign out other devices failed:",
+        "[security] sign out everywhere else failed:",
         errorDetail(err)
       );
       addToast({
-        title: "Couldn't sign out other devices. Try again.",
+        title: "Couldn't sign out everywhere else. Try again.",
         color: "danger",
       });
     } finally {
@@ -763,14 +793,14 @@ function DevicesCard() {
 
   return (
     <SectionCard
-      title="Signed-in devices"
+      title="Your sign-ins"
       hint="Browsers and apps signed in to your account"
     >
       {load.kind === "loading" ? (
         <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
       ) : load.kind === "failed" ? (
         <LoadFailed
-          message="Couldn't list your devices."
+          message="Couldn't list your sign-ins."
           detail={load.detail}
           onRetry={() => void refresh()}
         />
@@ -779,8 +809,8 @@ function DevicesCard() {
           <Laptop className="h-4 w-4 text-foreground/50" />
           <span className="flex-1 text-[13px] text-foreground/80">
             {load.data === 0
-              ? "Only this device"
-              : `This device and ${load.data} other${load.data === 1 ? "" : "s"}`}
+              ? "Only here"
+              : `Here and ${load.data} other sign-in${load.data === 1 ? "" : "s"}`}
           </span>
           {load.data > 0 ? (
             <Button
@@ -790,7 +820,7 @@ function DevicesCard() {
               isLoading={busy}
               onPress={() => void signOutOthers()}
             >
-              Sign out other devices
+              Sign out everywhere else
             </Button>
           ) : null}
         </div>
@@ -844,7 +874,7 @@ function CloudTrustCard({
     >
       {status.cloud.canEdit ? (
         <div className="flex flex-col gap-3">
-          {refusal ? <Refusal {...refusal} /> : null}
+          {refusal ? <Refusal {...refusal} returnTo={SECURITY_PATH} /> : null}
           <RadioGroup
             aria-label="Synap Cloud access"
             value={current}

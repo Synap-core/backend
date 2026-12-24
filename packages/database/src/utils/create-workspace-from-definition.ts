@@ -15,15 +15,22 @@ import { EventRepository } from "../repositories/event-repository.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { WorkspaceMemberRepository } from "../repositories/workspace-member-repository.js";
 import { templateStateSettings, writeTemplateState } from "./template-state.js";
+import { VIEW_NAME_STAMP_KEY } from "./template-item-name.js";
+import { kindNameStamps } from "./template-names.js";
 import {
   ProfileRepository,
   declaredProfilePresentation,
   setProfilePresentation,
 } from "../repositories/profile-repository.js";
-import { type ProfileScope } from "../schema/profiles.js";
+import { ProfileScope } from "../schema/profiles.js";
 import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { SYSTEM_PROFILE_SLUGS } from "./ensure-system-profiles.js";
 import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
+import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
+import {
+  applyTemplatePropertyRoles,
+  emptyTemplatePropertyRolesReport,
+} from "./apply-template-property-roles.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
   declareLifecycle,
@@ -48,6 +55,7 @@ import { ProfileRelationRepository } from "../repositories/profile-relation-repo
 import { entityTemplates } from "../schema/entity-templates.js";
 import type {
   WorkspaceLayoutConfig,
+  WorkspacePrimarySurface,
   WorkspaceSettings,
 } from "../schema/workspaces.js";
 import { createLogger } from "@synap-core/core";
@@ -60,67 +68,6 @@ import {
 } from "./template-documents.js";
 
 const logger = createLogger({ module: "create-workspace-from-definition" });
-
-// ─── Helpers for auto-generated profile bento views ──────────────────────────
-
-/** Convert kebab-case icon name to PascalCase for bento widget ICON_MAP lookup */
-function kebabToPascalCase(str: string): string {
-  return str
-    .split("-")
-    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
-    .join("");
-}
-
-/**
- * Build the default bento block set for a profile dashboard.
- * Layout: section-header (row 0) → stat-card count (row 2) → view-table (row 5)
- */
-export function buildDefaultProfileBentoBlocks(profile: {
-  slug: string;
-  displayName: string;
-  icon?: string;
-  color?: string;
-  /** The profile row's stored `plural` — data, preferred over the fallback label. */
-  plural?: string | null;
-}): Array<Record<string, unknown>> {
-  const color = profile.color ?? "#6366F1";
-  const icon = profile.icon ? kebabToPascalCase(profile.icon) : "Database";
-  const slug = profile.slug;
-  return [
-    {
-      id: `${slug}-header`,
-      kind: "widget",
-      widgetType: "section-header",
-      pos: { x: 0, y: 0, w: 12, h: 2 },
-      config: { title: profile.displayName, icon, profileSlug: slug, color },
-    },
-    {
-      id: `${slug}-count`,
-      kind: "widget",
-      widgetType: "stat-card",
-      pos: { x: 0, y: 2, w: 3, h: 3 },
-      config: {
-        // The row's stored `plural` when it has one. The fallback is the legacy
-        // hand-built label, kept until a founder decision (types dep on
-        // @synap/database vs render-time plural in synap-app) — never a new pluralizer.
-        label: profile.plural
-          ? `Total ${profile.plural}`
-          : `Total ${profile.displayName}s`,
-        aggregation: "count",
-        profileSlug: slug,
-        icon,
-        color,
-      },
-    },
-    {
-      id: `${slug}-table`,
-      kind: "widget",
-      widgetType: "view-table",
-      pos: { x: 0, y: 5, w: 12, h: 9 },
-      config: { profileSlug: slug },
-    },
-  ];
-}
 
 /**
  * The definition shape (`WorkspaceDefinitionInput` and the automation / command
@@ -185,6 +132,119 @@ export interface CreateFromDefinitionOptions {
    * from the DB) and execution continues from the first incomplete step.
    */
   resumeFrom?: ResumeState;
+  /**
+   * Profiles the definition's workspace dependencies declare (transitively),
+   * from their templates — see `withDependencyProfileReferences`. A slug the
+   * definition references but does not declare resolves when one of them
+   * declares it POD-WIDE (`scope: shared`): the publish rule for a `require`d
+   * base (`collectBaseProfileSlugs`). Absent ⇒ declared + system slugs only.
+   */
+  dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
+}
+
+/** One profile as a dependency's template declares it. */
+export type DependencyProfileDeclaration = NonNullable<
+  WorkspaceDefinitionInput["profiles"]
+>[number];
+
+/**
+ * Add a REFERENCE declaration for each slug the definition references (view
+ * scope, seed, entityLink) without declaring it, when one of its dependencies
+ * declares that slug pod-wide: `{ slug, displayName, scope, entityScope,
+ * profileKind, properties: [] }`, the dependency's identity with no body. It
+ * is exactly what a template author writes by hand for a kind it borrows
+ * (crm's `audience`), so the create loop resolves it through the ONE dedup
+ * door (`resolveProfileForApply`: the dependency's live row reused and granted
+ * to the new space — shared kinds are grant-gated) and its links land in
+ * `profileMap` like any declared slug. Widening the cross-reference check
+ * alone would turn the 422 into a link step that cannot find the profile.
+ *
+ * Only a POD-WIDE declaration crosses: a `require`d base is its own workspace,
+ * and a kind private to it (`scope: workspace`) is unreachable from another
+ * space (the publish rule's `podWideOnly`). A slug no dependency declares
+ * pod-wide is left alone, and still refused.
+ */
+export function withDependencyProfileReferences(
+  def: WorkspaceDefinitionInput,
+  dependencyProfiles: ReadonlyArray<DependencyProfileDeclaration> = []
+): WorkspaceDefinitionInput {
+  if (dependencyProfiles.length === 0) return def;
+  const references: DependencyProfileDeclaration[] = [];
+  for (const slug of unresolvedProfileReferences(def)) {
+    const declared = dependencyProfiles.find(
+      (p) =>
+        p.slug === slug &&
+        normalizeProfileScope(p.scope) === ProfileScope.SHARED
+    );
+    if (!declared) continue;
+    references.push({
+      slug,
+      displayName: declared.displayName || slug,
+      scope: declared.scope,
+      ...(declared.entityScope ? { entityScope: declared.entityScope } : {}),
+      ...(declared.profileKind ? { profileKind: declared.profileKind } : {}),
+      properties: [],
+    });
+  }
+  if (references.length === 0) return def;
+  return { ...def, profiles: [...(def.profiles ?? []), ...references] };
+}
+
+/**
+ * Slugs the definition references (view scopes, seeds, entityLinks) that are
+ * neither declared in it nor system profiles — the ones the cross-reference
+ * check would refuse unless something outside the definition resolves them.
+ */
+export function unresolvedProfileReferences(
+  def: WorkspaceDefinitionInput
+): string[] {
+  // A definition the schema refuses borrows nothing: its arrays cannot be
+  // read, and the schema check reports it (this runs before that check).
+  if (!WorkspaceDefinitionSchema.safeParse(def).success) return [];
+  const declared = new Set((def.profiles ?? []).map((p) => p.slug));
+  return [...referencedProfileSlugs(withSeedAlias(def))].filter(
+    (s) => !declared.has(s) && !SYSTEM_PROFILE_SLUGS.has(s)
+  );
+}
+
+/**
+ * The SYSTEM profiles the definition references (view scope, seed, entityLink)
+ * without declaring them, resolved to their rows BEFORE the workspace row is
+ * written (Synap report c2ba1917). The cross-reference check and the preflight
+ * both treat a system slug as resolved ("every pod seeds it"), but the create
+ * loop fills `profileMap` from the declared profiles only, so the official
+ * `operations` (company, person, deal), `finance` (company, person) and
+ * `content-os` (file) threw "Profile slug 'company' was not found in
+ * profileMap after profile creation — this is a bug" at the relations step,
+ * after writing an empty space. Read through the same lens the reconcile
+ * resolves an undeclared slug with (`getBySlug(s)ForWorkspace`: a system row is
+ * visible from every workspace). A system slug the pod does not carry is a
+ * failure HERE, before any write — never a half-built space.
+ */
+async function resolveUndeclaredSystemProfiles(
+  def: WorkspaceDefinitionInput,
+  workspaceId: string,
+  label: string
+): Promise<Record<string, string>> {
+  const declared = new Set((def.profiles ?? []).map((p) => p.slug));
+  const slugs = [...referencedProfileSlugs(def)].filter(
+    (s) => !declared.has(s) && SYSTEM_PROFILE_SLUGS.has(s)
+  );
+  if (slugs.length === 0) return {};
+  const found = await new ProfileRepository(
+    await getDb()
+  ).getBySlugsForWorkspace(slugs, workspaceId);
+  const missing = slugs.filter((s) => !found.has(s));
+  if (missing.length > 0) {
+    throw new Error(
+      `Definition validation failed for '${label}': system profile${missing.length > 1 ? "s" : ""} ${missing
+        .map((s) => `'${s}'`)
+        .join(
+          ", "
+        )} not found on this pod (seeded at boot by ensureSystemProfiles)`
+    );
+  }
+  return Object.fromEntries(slugs.map((s) => [s, found.get(s)!.id]));
 }
 
 // ─── Definition validation ────────────────────────────────────────────────────
@@ -381,6 +441,13 @@ export interface CreateFromDefinitionResult {
    * "active" only when layer 2 converged. The space is left "pending" until then.
    */
   pendingVersionStamp?: string;
+  /**
+   * The start page the definition declares, resolved (a view name to its id),
+   * or null when it declares none. NOT written to `settings.layout`: the api
+   * caller makes it the space's Home through the one store (`setScopeHome`).
+   * Absent when the definition has no `primarySurface` key.
+   */
+  startPage?: WorkspacePrimarySurface | null;
 }
 
 /**
@@ -491,6 +558,28 @@ export interface WorkspacePreflightReport {
 export interface PreflightComposeTarget {
   workspaceId?: string;
   baseProfileSlugs?: Iterable<string>;
+  /**
+   * The base the dependency step will CREATE from its template (not installed
+   * yet: the bottom of the compose chain). The apply builds it through the
+   * create door, whose cross-reference check refuses it with a 422; the
+   * preflight runs that same check on it (with the base's own
+   * `dependencyProfiles`), so an ok:true can no longer precede that refusal.
+   */
+  baseDefinition?: {
+    label: string;
+    definition: WorkspaceDefinitionInput;
+    dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
+  };
+}
+
+/** Some templates use `seedEntities` instead of `suggestedEntities`. */
+function withSeedAlias(
+  def: WorkspaceDefinitionInput
+): WorkspaceDefinitionInput {
+  return {
+    ...def,
+    suggestedEntities: def.suggestedEntities ?? def.seedEntities,
+  };
 }
 
 /** Every profile slug a definition REFERENCES (view scopes, seeds, entityLinks). */
@@ -514,16 +603,21 @@ export async function preflightWorkspaceFromDefinition(opts: {
   userId: string;
   /** Set when the apply COMPOSES (see `PreflightComposeTarget`). */
   composeTarget?: PreflightComposeTarget;
+  /**
+   * The create door's `dependencyProfiles`. Ignored on a compose apply: it
+   * reconciles onto the base and resolves an undeclared slug through that
+   * workspace's lens only (`PreflightComposeTarget`).
+   */
+  dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
 }): Promise<WorkspacePreflightReport> {
   const { userId } = opts;
   const { randomUUID } = await import("crypto");
 
-  // Same field-alias normalization the create door applies.
-  const definition: WorkspaceDefinitionInput = {
-    ...opts.definition,
-    suggestedEntities:
-      opts.definition.suggestedEntities ?? opts.definition.seedEntities,
-  };
+  // Same normalization the create door applies (aliases, then references).
+  const definition = withDependencyProfileReferences(
+    withSeedAlias(opts.definition),
+    opts.composeTarget ? [] : opts.dependencyProfiles
+  );
 
   const report: WorkspacePreflightReport = {
     dryRun: true,
@@ -573,7 +667,19 @@ export async function preflightWorkspaceFromDefinition(opts: {
     }
   }
 
-  const crossRef = collectCrossRefErrors(definition, externallyResolved);
+  const base = opts.composeTarget?.baseDefinition;
+  const crossRef = [
+    ...collectCrossRefErrors(definition, externallyResolved),
+    // The compose base's create, checked as the create door checks it.
+    ...(base
+      ? collectCrossRefErrors(
+          withDependencyProfileReferences(
+            withSeedAlias(base.definition),
+            base.dependencyProfiles
+          )
+        ).map((e) => `Compose base '${base.label}': ${e}`)
+      : []),
+  ];
   if (crossRef.length > 0) {
     report.validationErrors = crossRef;
     return report; // slugs referenced don't exist — resolution would double-report
@@ -683,12 +789,13 @@ export async function createWorkspaceFromDefinition(
   const { randomUUID } = await import("crypto");
 
   // ── Normalize definition: resolve field aliases ───────────────────────────────
-  // Some templates use `seedEntities` instead of `suggestedEntities` — merge them.
-  const definition: WorkspaceDefinitionInput = {
-    ...opts.definition,
-    suggestedEntities:
-      opts.definition.suggestedEntities ?? opts.definition.seedEntities,
-  };
+  // Some templates use `seedEntities` instead of `suggestedEntities` — merge
+  // them. Then the kinds borrowed from dependencies become reference
+  // declarations (`withDependencyProfileReferences`), before validation.
+  const definition = withDependencyProfileReferences(
+    withSeedAlias(opts.definition),
+    opts.dependencyProfiles
+  );
 
   // ── Validate before touching the DB ─────────────────────────────────────────
   const templateLabel = templateName ?? packageSlug ?? "unnamed";
@@ -699,6 +806,12 @@ export async function createWorkspaceFromDefinition(
 
   const isResume = !!resumeFrom;
   const workspaceId = isResume ? resumeFrom!.workspaceId : randomUUID();
+  // Before the first write: the system kinds linked without being declared.
+  const undeclaredSystemProfiles = await resolveUndeclaredSystemProfiles(
+    definition,
+    workspaceId,
+    templateLabel
+  );
   /** Steps that already completed in a previous run (resume only). */
   const priorSteps = new Set(isResume ? resumeFrom!.completedSteps : []);
   const stepDone = (step: string) => priorSteps.has(step);
@@ -740,7 +853,9 @@ export async function createWorkspaceFromDefinition(
     settings.onboarding =
       definition.onboarding as WorkspaceSettings["onboarding"];
   }
-  if (definition.workspaceVisibility) {
+  // Only for the row this call inserts. A resume finds a space that exists: who
+  // can see it is no longer the template's to say.
+  if (definition.workspaceVisibility && !stepDone("workspace")) {
     settings.workspaceVisibility = definition.workspaceVisibility;
   }
   if (definition.workspaceCapabilities) {
@@ -769,8 +884,9 @@ export async function createWorkspaceFromDefinition(
   }
 
   // Auto-generate sidebarItems from profiles when the template doesn't specify them.
-  // Each profile gets one sidebar tab pointing to its auto-created bento view (named
-  // after profile.displayName). Templates can override this by providing sidebarItems.
+  // Each profile gets one sidebar tab to its kind (`kind: "profile"`); no bento is
+  // made for it (founder, 7 Dec 2026). Templates can override this by providing
+  // sidebarItems.
   if (
     !(definition.layoutConfig as Record<string, unknown> | undefined)
       ?.sidebarItems &&
@@ -797,11 +913,6 @@ export async function createWorkspaceFromDefinition(
   if (systemSlug) settings.systemSlug = systemSlug;
   if (opts.workspaceType) settings.workspaceType = opts.workspaceType;
   if (opts.linkedAgentId) settings.linkedAgentId = opts.linkedAgentId;
-  // Agent workspaces invert the normal hierarchy: the AI agent is owner
-  // (creative authority) and the human is admin (irreversibility guard).
-  if (opts.workspaceType === "agent") {
-    settings.governanceMode = "agent-owned";
-  }
 
   // 1. Create workspace
   const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
@@ -818,6 +929,16 @@ export async function createWorkspaceFromDefinition(
               slug: packageSlug ?? null,
               state: "building",
               completedSteps: [],
+              // Named by its template (not by the person installing it).
+              ...(packageSlug &&
+              definition.workspaceName &&
+              (workspaceName ?? definition.workspaceName) ===
+                definition.workspaceName
+                ? {
+                    nameFromTemplate: definition.workspaceName,
+                    builtByTemplate: true as const,
+                  }
+                : {}),
             },
             provisioningStartedAt
           ),
@@ -917,7 +1038,6 @@ export async function createWorkspaceFromDefinition(
    */
   async function rebuildStateFromDb(): Promise<{
     profileMap: Record<string, string>;
-    profileHintsMap: Record<string, { icon?: string; color?: string }>;
     profileIds: string[];
     viewMap: Record<string, string>;
     viewIds: string[];
@@ -931,20 +1051,9 @@ export async function createWorkspaceFromDefinition(
       workspaceId
     );
     const profileMap_: Record<string, string> = {};
-    const profileHintsMap_: Record<
-      string,
-      { icon?: string; color?: string; plural?: string | null }
-    > = {};
     const profileIds_: string[] = [];
     for (const p of existingProfiles) {
       profileMap_[p.slug] = p.id;
-      profileHintsMap_[p.slug] = {
-        icon: (p.uiHints as Record<string, unknown> | null)?.icon as
-          string | undefined,
-        color: (p.uiHints as Record<string, unknown> | null)?.color as
-          string | undefined,
-        plural: p.plural,
-      };
       profileIds_.push(p.id);
     }
 
@@ -978,7 +1087,6 @@ export async function createWorkspaceFromDefinition(
 
     return {
       profileMap: profileMap_,
-      profileHintsMap: profileHintsMap_,
       profileIds: profileIds_,
       viewMap: viewMap_,
       viewIds: viewIds_,
@@ -1011,13 +1119,10 @@ export async function createWorkspaceFromDefinition(
   }
   onProgress?.("member", 15, "Member ready");
 
-  // 3. Create profiles and collect slug → id mapping
-  const profileMap: Record<string, string> = {};
-  /** Resolved icon/color per slug — used later for auto-generated bento blocks. */
-  const profileHintsMap: Record<
-    string,
-    { icon?: string; color?: string; plural?: string | null }
-  > = {};
+  // 3. Create profiles and collect slug → id mapping. The system kinds the
+  // definition links without declaring are in it from the start (read above);
+  // the loop below adds the declared ones.
+  const profileMap: Record<string, string> = { ...undeclaredSystemProfiles };
   const profileRepo = new ProfileRepository(dbConn);
   const propDefRepo = new PropertyDefRepository(dbConn);
   const profilePropRepo = new ProfilePropertyRepository(dbConn);
@@ -1026,7 +1131,6 @@ export async function createWorkspaceFromDefinition(
     // Resume path: rebuild profileMap from existing accessible profiles
     const rebuilt = await rebuildStateFromDb();
     Object.assign(profileMap, rebuilt.profileMap);
-    Object.assign(profileHintsMap, rebuilt.profileHintsMap);
     profileIds.push(...rebuilt.profileIds);
     onProgress?.("profiles", 25, "Profiles restored");
   } else {
@@ -1056,6 +1160,7 @@ export async function createWorkspaceFromDefinition(
           inputType: pd.uiHints?.inputType,
           placeholder: pd.uiHints?.placeholder,
           enumValues: pd.constraints?.enum,
+          role: pd.role,
           constraints: pd.constraints,
         }));
       // The lifecycle's options are authored ONCE, on the profile; fold them
@@ -1162,6 +1267,7 @@ export async function createWorkspaceFromDefinition(
               icon: resolvedIcon,
               color: resolvedColor,
               description: resolvedDescription,
+              ...kindNameStamps(profile.displayName, packageSlug),
             },
             // NOT the raw declared `scope`: the resolver downgrades it to
             // `workspace` on a deferred promotion, because a `shared` create
@@ -1169,7 +1275,7 @@ export async function createWorkspaceFromDefinition(
             // promotion impossible in the first place.
             scope: resolution!.createScope as ProfileScope,
             // Template-declared entity visibility. `undefined` ⇒ repo default
-            // `"workspace"` (unchanged for templates that don't declare it).
+            // (`resolveEntityScope`): `"pod"` for a kind, `"workspace"` for a role.
             entityScope: profile.entityScope,
             workspaceId,
             userId,
@@ -1198,11 +1304,6 @@ export async function createWorkspaceFromDefinition(
       }
 
       profileMap[profile.slug] = created!.id;
-      profileHintsMap[profile.slug] = {
-        icon: resolvedIcon,
-        color: resolvedColor,
-        plural: created!.plural,
-      };
       profileIds.push(created!.id);
 
       // Presentation (how the kind's entities are drawn): converge
@@ -1261,11 +1362,44 @@ export async function createWorkspaceFromDefinition(
       //                               already carries workspace scope via
       //                               profile.workspace_id.
       const overlayWorkspaceId = profileIsReused ? workspaceId : null;
+      // The lifecycle property of a reused profile follows the same rule as
+      // the re-sync (`reconcileWorkspaceFromDefinition`): a kind holds ONE
+      // lifecycle designation pod-wide, so when the profile ALREADY declares
+      // a def of that slug as its lifecycle (another space's overlay), it is
+      // reused and no second overlay is linked (two overlays of one slug is
+      // what `declareLifecycle` refused, leaving the kind with no lifecycle).
+      // Otherwise this space's overlay is created, as above; never a pod-wide
+      // base def. Per-space lifecycles are the deferred C9 lens.
+      const reusedLifecycleSlug =
+        profileIsReused && profile.lifecycle
+          ? profile.lifecycle.property
+          : null;
+      let reusedLifecycleDeclared = false;
+      if (reusedLifecycleSlug && !existingPropSlugs.has(reusedLifecycleSlug)) {
+        try {
+          const declared = (
+            await profilePropRepo.getByProfile(created!.id)
+          ).filter((l) => l.isLifecycle);
+          const defs = await propDefRepo.getManyByIds(
+            declared.map((l) => l.propertyDefId)
+          );
+          reusedLifecycleDeclared = [...defs.values()].some(
+            (d) => d.slug === reusedLifecycleSlug && d.profileId === created!.id
+          );
+        } catch (err) {
+          await handleStepError(
+            `profiles[${profile.slug}].existingProperties`,
+            err
+          );
+        }
+      }
 
       for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
         const prop = resolvedProperties![i];
         // For reused profiles, skip properties that already exist
         if (profileIsReused && existingPropSlugs.has(prop.slug)) continue;
+        if (prop.slug === reusedLifecycleSlug && reusedLifecycleDeclared)
+          continue;
         try {
           // Merge targetProfileSlug into constraints for entity_id properties,
           // and fold the `enumValues` authoring spelling into `constraints.enum`.
@@ -1318,6 +1452,7 @@ export async function createWorkspaceFromDefinition(
           profileId: created!.id,
           propertySlug: profile.lifecycle.property,
           keepExisting: profileIsReused,
+          workspaceId,
         });
         if (declared.status === "refused" && profileIsReused) {
           logger.warn(
@@ -1330,6 +1465,34 @@ export async function createWorkspaceFromDefinition(
             new LifecycleDeclarationError(declared.reason)
           );
         }
+      }
+      // The fields' ROLES (founder decision D1), after the lifecycle so a
+      // `status` field is already it. Fill-only on a reused profile; a
+      // refusal is logged, never fatal (the reconcile reports it).
+      const roles = emptyTemplatePropertyRolesReport();
+      try {
+        await applyTemplatePropertyRoles(
+          dbConn,
+          {
+            profileId: created!.id,
+            profileSlug: profile.slug,
+            properties: resolvedProperties ?? [],
+            lifecycleProperty: profile.lifecycle?.property ?? null,
+            keepExisting: profileIsReused,
+          },
+          roles
+        );
+      } catch (err) {
+        logger.warn(
+          { slug: profile.slug, err },
+          "Property roles not applied — reconcile will retry"
+        );
+      }
+      if (roles.refused.length > 0 || roles.kept.length > 0) {
+        logger.warn(
+          { slug: profile.slug, refused: roles.refused, kept: roles.kept },
+          "Some template property roles were not applied"
+        );
       }
     }
     completedSteps.push("profiles");
@@ -1370,8 +1533,9 @@ export async function createWorkspaceFromDefinition(
       const sourceProfileId = profileMap[link.sourceProfileSlug];
       const targetProfileId = profileMap[link.targetProfileSlug];
       if (!sourceProfileId || !targetProfileId) {
-        // Validation already caught missing slugs; this handles slugs that resolved
-        // to system profiles not yet in profileMap (shouldn't happen post-validation).
+        // Validation caught unknown slugs and the undeclared system kinds were
+        // resolved before the workspace row; a slug still missing here is a
+        // declared profile the loop skipped (a profileKind conflict).
         await handleStepError(
           `relations[${link.sourceProfileSlug}->${link.targetProfileSlug}]`,
           new Error(
@@ -1406,6 +1570,26 @@ export async function createWorkspaceFromDefinition(
   }
   onProgress?.("relations", 35, "Relationships configured");
 
+  // 5b. Property relations — after the relation defs above. A property's
+  // declared `relation` becomes its `relation_def_id`, so the property sync
+  // links each new value. OUTSIDE `stepDone` like 4b (idempotent, also on
+  // resume). A slug declared only in `relationDefs` is not created by this
+  // door: refused here, resolved by the next reconcile.
+  // See `resolve-property-relation-defs.ts`.
+  const propertyRelations = await resolvePropertyRelationDefs({
+    definition,
+    workspaceId,
+    profileMap,
+    propDefRepo,
+    relDefRepo,
+  });
+  if (propertyRelations.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: propertyRelations.refused },
+      "property relations refused — those properties link nothing"
+    );
+  }
+
   // 6. Create display templates
   if (!stepDone("templates")) {
     for (const tmpl of definition.displayTemplates ?? []) {
@@ -1438,6 +1622,11 @@ export async function createWorkspaceFromDefinition(
     .filter((v) => v.name.length > 0);
 
   const viewRepo = new ViewRepository(dbConn, eventRepo);
+  /** Who installed a view, and the name the template gave it. */
+  const viewStamps = (name: string) =>
+    packageSlug
+      ? { installedByPackage: packageSlug, [VIEW_NAME_STAMP_KEY]: name }
+      : {};
   const flowViews: Array<(typeof normalizedViews)[number]> = [];
   const bentoViews: Array<(typeof normalizedViews)[number]> = [];
   const viewMap: Record<string, string> = {};
@@ -1505,6 +1694,7 @@ export async function createWorkspaceFromDefinition(
               ? scopeProfileIds
               : undefined,
             config: mergedConfig,
+            metadata: viewStamps(view.name),
             workspaceId,
             userId,
           },
@@ -1522,7 +1712,7 @@ export async function createWorkspaceFromDefinition(
     onProgress?.("views", 55, "Views created");
   }
 
-  // 6b. Create bento views (explicit from template + auto-generated for remaining profiles).
+  // 6b. Create the bento views the template declares.
   //
   // Explicit bento views (from definition.views with type="bento") are processed first.
   // Their config.blocks may contain { kind:"view", viewName:"..." } entries — these are
@@ -1531,7 +1721,8 @@ export async function createWorkspaceFromDefinition(
   // workspace.settings.profileBentoViewIds (not on the profile row) so system/shared
   // profiles can have different bento views per workspace.
   //
-  // Any profile without an explicit bento view gets a default 3-block layout.
+  // A profile the template gives no bento gets none (founder, 7 Dec 2026): its
+  // look is made on purpose later, as a surface.
   const profileBentoViewIds: Record<string, string> = {};
   /** Resolve view-name references in a bento block list using the viewMap. */
   function resolveBentoBlocks(
@@ -1569,8 +1760,6 @@ export async function createWorkspaceFromDefinition(
     onProgress?.("bento", 65, "Dashboards restored");
   } else {
     // Process explicit bento views from the template
-    const profilesWithExplicitBento = new Set<string>();
-
     for (const view of bentoViews) {
       const scopeProfileSlug =
         view.scopeProfileSlug ??
@@ -1603,9 +1792,12 @@ export async function createWorkspaceFromDefinition(
             };
 
       const isProfileBento = !!scopeProfileSlug;
-      const metadata = isProfileBento
-        ? { isProfileBento: true, profileSlug: scopeProfileSlug }
-        : undefined;
+      const metadata = {
+        ...(isProfileBento
+          ? { isProfileBento: true, profileSlug: scopeProfileSlug }
+          : {}),
+        ...viewStamps(view.name),
+      };
 
       let viewResult;
       try {
@@ -1631,44 +1823,10 @@ export async function createWorkspaceFromDefinition(
       if (view.slug) viewMap[view.slug] = viewResult!.id;
       viewIds.push(viewResult!.id);
       if (scopeProfileSlug) {
-        profilesWithExplicitBento.add(scopeProfileSlug);
         profileBentoViewIds[scopeProfileSlug] = viewResult!.id;
       }
     }
 
-    // Auto-create default bento for profiles without an explicit one
-    for (const profile of definition.profiles ?? []) {
-      if (profilesWithExplicitBento.has(profile.slug)) continue;
-      const scopeProfileId = profileMap[profile.slug];
-      const hints = profileHintsMap[profile.slug] ?? {};
-      const blocks = buildDefaultProfileBentoBlocks({
-        ...profile,
-        icon: hints.icon,
-        color: hints.color,
-        plural: hints.plural,
-      });
-
-      let viewResult;
-      try {
-        viewResult = await viewRepo.create(
-          {
-            name: profile.displayName,
-            type: "bento",
-            scopeProfileIds: scopeProfileId ? [scopeProfileId] : undefined,
-            config: { layout: "bento", blocks },
-            metadata: { isProfileBento: true, profileSlug: profile.slug },
-            workspaceId,
-            userId,
-          },
-          userId
-        );
-      } catch (err) {
-        await handleStepError(`bento[auto:${profile.slug}]`, err);
-      }
-      viewMap[profile.displayName] = viewResult!.id;
-      profileBentoViewIds[profile.slug] = viewResult!.id;
-      viewIds.push(viewResult!.id);
-    }
     completedSteps.push("bento");
     onProgress?.("bento", 65, "Dashboards built");
   }
@@ -1903,6 +2061,7 @@ export async function createWorkspaceFromDefinition(
               ? scopeProfileIds
               : undefined,
             config,
+            metadata: viewStamps(view.name),
             workspaceId,
             userId,
           },
@@ -1993,6 +2152,11 @@ export async function createWorkspaceFromDefinition(
   // Definitions store human-readable viewName; the Browser sidebar expects viewId
   // to navigate. Without this patch, clicking a sidebar view does nothing.
   let resolvedLayout: WorkspaceLayoutConfig | undefined = settings.layout;
+  // The start page the template DECLARES, resolved against the views that now
+  // exist. It is NOT written into `settings.layout` (the retired mirror): it
+  // is handed back as `startPage` and the api caller makes it the space's Home
+  // through the one store (`setScopeHome`; this package cannot import the api).
+  let startPage: WorkspacePrimarySurface | null | undefined;
   if (
     definition.layoutConfig &&
     Object.prototype.hasOwnProperty.call(
@@ -2011,19 +2175,14 @@ export async function createWorkspaceFromDefinition(
         ...(typeof config.slug === "string" ? { slug: config.slug } : {}),
       };
     });
-    let primarySurface: WorkspaceLayoutConfig["primarySurface"];
     try {
-      primarySurface = resolveWorkspacePrimarySurface(
+      startPage = resolveWorkspacePrimarySurface(
         definition.layoutConfig.primarySurface ?? null,
         candidates
       );
     } catch (err) {
       await handleStepError("layout.primarySurface", err);
     }
-    resolvedLayout = {
-      ...(resolvedLayout ?? {}),
-      primarySurface: primarySurface!,
-    };
   }
   if (settings.layout?.sidebarItems?.length) {
     const patchedItems = settings.layout.sidebarItems.map((item) => {
@@ -2131,5 +2290,6 @@ export async function createWorkspaceFromDefinition(
     viewIds,
     entityIds,
     ...(packageVersion ? { pendingVersionStamp: packageVersion } : {}),
+    ...(startPage !== undefined ? { startPage } : {}),
   };
 }

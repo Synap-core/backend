@@ -15,14 +15,11 @@
 
 import { Button, addToast } from "@heroui/react";
 import { GitBranch } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import Link from "next/link";
+import { useEffect } from "react";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import {
-  formatRelative,
-  formatTimestamp,
-  humanizeBytes,
-} from "../../../lib/format";
+import { formatRelative } from "../../../lib/format";
 import { PageHeader, PageShell } from "../components/page-header";
 import {
   ResourceRow,
@@ -32,14 +29,15 @@ import {
 } from "../components/resource-row";
 import { SectionCard } from "../components/section-card";
 import { StatusPill } from "../components/status-pill";
+import { BackupOverviewView } from "./_lib/backup-overview-view";
 import {
-  backupVerdict,
   directionWords,
   peerHasError,
   peerVerdict,
   syncSummary,
   type SyncPeerLike,
 } from "./_lib/backup-model";
+import { personError } from "../../_lib/person-error";
 
 const relative = (d: Date | string) => formatRelative(d);
 
@@ -48,7 +46,17 @@ export default function BackupsPage() {
     <PageShell>
       <PageHeader
         title="Backups"
-        description="Whether this pod's data is backed up, and in sync with the other pods it pairs with."
+        description="What is copied, where it goes, whether it restores, and the pods this one syncs with."
+        actions={
+          <Button
+            as={Link}
+            href="/backups/settings"
+            size="sm"
+            variant="bordered"
+          >
+            Settings
+          </Button>
+        }
       />
       <div className="flex flex-col gap-4">
         <BackupsCard />
@@ -60,85 +68,40 @@ export default function BackupsPage() {
 
 // ─── Backups ────────────────────────────────────────────────────────
 
-function Fact({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
-      <dt className="shrink-0 text-[12px] text-foreground/65 sm:w-36">
-        {label}
-      </dt>
-      <dd className="min-w-0 break-words text-[12.5px] text-foreground">
-        {value}
-      </dd>
-    </div>
-  );
-}
-
 function BackupsCard() {
   const q = trpc.system.getBackupStatus.useQuery(undefined, {
     staleTime: 60_000,
   });
+  // The destination's name (the one Settings uses). A failed plan read only
+  // costs the name: the overview then says "Off this machine".
+  const plan = trpc.backups.getPlan.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const place = plan.data?.base?.destinations[0];
   useEffect(() => {
     if (q.isError) redirectToLoginIfUnauthorized(q.error);
   }, [q.isError, q.error]);
 
-  return (
-    <SectionCard title="Backups" hint="Copies of the pod's database">
-      {q.isLoading ? (
-        <ResourceRowSkeleton count={1} />
-      ) : q.isError || !q.data ? (
+  if (q.isLoading) {
+    return (
+      <SectionCard title="Where copies go">
+        <ResourceRowSkeleton count={3} />
+      </SectionCard>
+    );
+  }
+  if (q.isError || !q.data) {
+    // A failed read is the failure with Retry, never "no backups".
+    return (
+      <SectionCard title="Where copies go">
         <ResourceRowError
           message="Couldn't read the backup ledger."
           onRetry={() => void q.refetch()}
         />
-      ) : (
-        <BackupFacts data={q.data} />
-      )}
-    </SectionCard>
-  );
-}
-
-function BackupFacts({
-  data,
-}: {
-  data: {
-    status: "ok" | "stale" | "never" | "error";
-    lastBackupAt: Date | string | null;
-    sizeBytes: number | null;
-    location: string | null;
-  };
-}) {
-  const v = backupVerdict(data.status, data.lastBackupAt, relative);
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start gap-3">
-        <StatusPill kind={v.kind} label={v.label} />
-        <p className="min-w-0 flex-1 text-[13px] text-foreground">
-          {v.sentence}
-        </p>
-      </div>
-      {data.status === "never" ? (
-        <p className="text-[12.5px] text-foreground/65">
-          Backups are run by the machine hosting the pod. Configure them with
-          your hosting provider.
-        </p>
-      ) : (
-        <dl className="flex flex-col gap-2">
-          <Fact
-            label="Last good backup"
-            value={
-              data.lastBackupAt
-                ? `${formatTimestamp(data.lastBackupAt)} (${relative(data.lastBackupAt)})`
-                : "None yet"
-            }
-          />
-          {data.sizeBytes != null && (
-            <Fact label="Size" value={humanizeBytes(data.sizeBytes)} />
-          )}
-          {data.location && <Fact label="Kept" value={data.location} />}
-        </dl>
-      )}
-    </div>
-  );
+      </SectionCard>
+    );
+  }
+  return <BackupOverviewView data={q.data} place={place} />;
 }
 
 // ─── Sync ───────────────────────────────────────────────────────────
@@ -170,7 +133,7 @@ function SyncCard() {
           onRetry={() => void q.refetch()}
         />
       ) : peers.length === 0 ? (
-        <ResourceRowEmpty message="This pod is standalone — it syncs with no other pod." />
+        <ResourceRowEmpty message="This pod is standalone: it syncs with no other pod." />
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {peers.map((p) => (
@@ -197,7 +160,7 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Couldn't reset this peer",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -235,7 +198,7 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
               isLoading={reset.isPending}
               onPress={() => reset.mutate({ id: peer.id })}
             >
-              Retry
+              Try again
             </Button>
           ) : undefined
         }
@@ -243,9 +206,13 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
       <div className="flex flex-col gap-1.5 px-3 pb-3 sm:pl-10">
         <p className="text-[11.5px] text-foreground/65">{details}</p>
         {lastError && (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-status-down/[0.06] px-2.5 py-2 font-mono text-[11px] text-foreground/85 ring-1 ring-inset ring-status-down/20">
-            {lastError}
-          </pre>
+          <details className="text-[11.5px] text-foreground/65">
+            <summary className="cursor-pointer">Details</summary>
+            {/* raw-detail: the sync worker's own error, behind Details */}
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] px-2.5 py-2 font-mono text-[11px] text-foreground/85">
+              {lastError}
+            </pre>
+          </details>
         )}
       </div>
     </div>

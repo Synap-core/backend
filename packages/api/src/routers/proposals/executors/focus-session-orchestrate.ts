@@ -44,6 +44,13 @@ export function registerFocusSessionOrchestrateExecutor(): void {
           ownerId: userId,
           agentId,
           agentName: str(data.agentName),
+          // The orchestrator session runs no playbook (`applyOrchestration`)
+          // and names no code deliverable: general work.
+          session: {
+            playbookId: null,
+            playbookWork: null,
+            declaresCode: false,
+          },
         });
         if (refused) {
           throw new TRPCError({ code: "BAD_REQUEST", message: refused });

@@ -96,7 +96,7 @@ describe("podAdminTarget", () => {
 });
 
 describe("podAdminBrowserUrl (the bounce page's 'View in browser')", () => {
-  it.each(["proposal", "entity", "view", "automation", "session"])(
+  it.each(["proposal", "entity", "view", "automation", "session", "project"])(
     "%s → its pod-admin page",
     (type) => {
       expect(podAdminBrowserUrl(type, ID, ADMIN)).toBe(
@@ -112,7 +112,7 @@ describe("podAdminBrowserUrl (the bounce page's 'View in browser')", () => {
       `${ADMIN}/open/${ID}`
     );
     expect(podAdminBrowserUrl(undefined, "proposals", ADMIN)).toBeUndefined();
-    expect(podAdminBrowserUrl("project", ID, ADMIN)).toBeUndefined();
+    expect(podAdminBrowserUrl("workspace", ID, ADMIN)).toBeUndefined();
   });
 
   it("no pod-admin → no escape link", () => {
@@ -309,13 +309,13 @@ describe("dispatchOpen — a run keeps its ?flowType=", () => {
     ).toEqual({ action: "redirect", url: `${ADMIN}/open/entity/${ID}` });
     expect(
       dispatchOpen({
-        type: "project",
+        type: "workspace",
         id: ID,
         userAgent: HUMAN,
         adminBase: ADMIN,
         flowType: "playbook",
       })
-    ).toEqual({ action: "bounce", deep: `synap://open/project/${ID}` });
+    ).toEqual({ action: "bounce", deep: `synap://open/workspace/${ID}` });
   });
 
   it("the bounce page's browser link keeps it too", () => {
@@ -441,7 +441,9 @@ describe("dispatchOpen", () => {
     });
   });
 
-  it("project + human + admin → bounce (not 302)", () => {
+  // Lane G2 (decision 544dfb81): a project's link opens its page in pod
+  // admin, on its Home. A phone and an unfurler still bounce to the app.
+  it("project + human + admin → 302 to its pod-admin page", () => {
     expect(
       dispatchOpen({
         type: "project",
@@ -450,8 +452,33 @@ describe("dispatchOpen", () => {
         adminBase: ADMIN,
       })
     ).toEqual({
+      action: "redirect",
+      url: `${ADMIN}/open/project/${ID}`,
+    });
+  });
+
+  it("project + unfurler or phone → bounce to synap://open/project/<id>", () => {
+    for (const opts of [
+      { userAgent: DISCORDBOT },
+      { userAgent: HUMAN, client: OPEN_CLIENT_MOBILE },
+    ]) {
+      expect(
+        dispatchOpen({ type: "project", id: ID, adminBase: ADMIN, ...opts })
+      ).toEqual({ action: "bounce", deep: `synap://open/project/${ID}` });
+    }
+  });
+
+  it("workspace + human + admin → bounce (not 302)", () => {
+    expect(
+      dispatchOpen({
+        type: "workspace",
+        id: ID,
+        userAgent: HUMAN,
+        adminBase: ADMIN,
+      })
+    ).toEqual({
       action: "bounce",
-      deep: `synap://open/project/${ID}`,
+      deep: `synap://open/workspace/${ID}`,
     });
   });
 
@@ -713,5 +740,61 @@ describe("packageUpdateOpenTarget — template updates' links", () => {
     expect((TYPED_OPEN_KINDS as readonly string[]).includes("update")).toBe(
       false
     );
+  });
+});
+
+describe("dispatchOpen — ?surface= (an object opened on one attached surface)", () => {
+  const SURFACE = "11111111-2222-4333-8444-555555555555";
+
+  it("keeps the surface on the 302 to pod-admin", () => {
+    expect(
+      dispatchOpen({
+        type: "entity",
+        id: ID,
+        userAgent: HUMAN,
+        adminBase: ADMIN,
+        surface: SURFACE,
+      })
+    ).toEqual({
+      action: "redirect",
+      url: `${ADMIN}/open/entity/${ID}?surface=${SURFACE}`,
+    });
+  });
+
+  it("keeps it on the bounce to the app (a phone link)", () => {
+    expect(
+      dispatchOpen({
+        type: "project",
+        id: ID,
+        userAgent: HUMAN,
+        adminBase: ADMIN,
+        client: OPEN_CLIENT_MOBILE,
+        surface: SURFACE,
+      })
+    ).toEqual({
+      action: "bounce",
+      deep: `synap://open/project/${ID}?surface=${SURFACE}`,
+    });
+  });
+
+  it("drops a surface that is not one uuid, and one on an untyped link", () => {
+    expect(
+      dispatchOpen({
+        type: "entity",
+        id: ID,
+        userAgent: HUMAN,
+        adminBase: ADMIN,
+        surface: `${SURFACE}&evil=1`,
+      })
+    ).toEqual({ action: "redirect", url: `${ADMIN}/open/entity/${ID}` });
+    expect(
+      dispatchOpen({
+        type: undefined,
+        id: ID,
+        userAgent: DISCORDBOT,
+        adminBase: ADMIN,
+        surface: SURFACE,
+      })
+    ).toEqual({ action: "bounce", deep: `synap://open/${ID}` });
   });
 });

@@ -382,6 +382,49 @@ describe("design.apply writes through the governed entity door", () => {
   });
 });
 
+describe("design.apply answers with the design's real link", () => {
+  // The address an agent hands a person is the pod's own public link, which
+  // sends a signed-in person to pod admin: never a Design app or devbox host
+  // (an agent once handed out the devbox address a skill had taught it).
+  it("applied, revised and created each carry `${PUBLIC_URL}/open/<designId>`", async () => {
+    const before = process.env.PUBLIC_URL;
+    process.env.PUBLIC_URL = "https://pod.example.com/";
+    try {
+      const applied = await applyDesign(ctx, {
+        designId: "d1",
+        baseUpdatedAt: UPDATED,
+        ops: [addText],
+      });
+      expect(applied).toMatchObject({
+        status: "applied",
+        link: "https://pod.example.com/open/d1",
+      });
+
+      h.designRows = [design({ "design-status": "approved" })];
+      const revised = await applyDesign(ctx, {
+        designId: "d1",
+        baseUpdatedAt: UPDATED,
+        ops: [addText],
+      });
+      expect(revised).toMatchObject({
+        status: "revised",
+        link: "https://pod.example.com/open/new-design",
+      });
+
+      const created = await applyDesign(ctx, {
+        ops: [{ op: "create_design", title: "Settings" }],
+      });
+      expect(created).toMatchObject({
+        status: "created",
+        link: "https://pod.example.com/open/new-design",
+      });
+    } finally {
+      if (before === undefined) delete process.env.PUBLIC_URL;
+      else process.env.PUBLIC_URL = before;
+    }
+  });
+});
+
 describe("no catalog installed: an error, never an empty catalog", () => {
   it("design.catalog and design.apply refuse, naming how to install it; design.read still reads, and says so", async () => {
     h.catalogRows = [];
@@ -403,6 +446,37 @@ describe("no catalog installed: an error, never an empty catalog", () => {
       id: "d1",
       updatedAt: UPDATED,
       editable: { editable: true },
+    });
+  });
+
+  it("design.catalog: the summary and chosen blocks both carry the hash; the summary has no select options", async () => {
+    const summary = await designCatalog("owner-1", null, {
+      detail: "summary",
+    });
+    expect(summary).toMatchObject({
+      kitId: "synap",
+      hash: "h-1",
+      detail: "summary",
+      components: { SpatialButton: { variant: "select" } },
+      layout: { Section: { children: "slot" }, Text: { text: "text" } },
+    });
+    expect(JSON.stringify(summary.components)).not.toContain("primary");
+    const chosen = await designCatalog("owner-1", null, {
+      detail: "summary",
+      components: ["SpatialButton", "Missing"],
+    });
+    expect(chosen).toMatchObject({
+      hash: "h-1",
+      detail: "full",
+      components: { SpatialButton: CATALOG.components.SpatialButton },
+      layout: {},
+      unknown: ["Missing"],
+    });
+    // Called with no view (the Hub route's default): the full catalog.
+    expect(await designCatalog("owner-1")).toMatchObject({
+      detail: "full",
+      components: CATALOG.components,
+      layout: CATALOG.layout,
     });
   });
 

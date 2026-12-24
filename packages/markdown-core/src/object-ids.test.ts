@@ -238,10 +238,11 @@ describe("referenceView — the one rule for drawing a reference", () => {
     ).toMatchObject({ text: "<task>", opens: null });
   });
 
-  it("a marker: label, else the name, else its kind's noun, always on its kind's page", () => {
-    expect(referenceView(doc, "the plan", ready, noun)).toMatchObject({
+  it("a marker: label, else the name, else its kind's noun, on its kind's page until the lookup answers", () => {
+    expect(
+      referenceView(doc, "the plan", { state: "loading" }, noun)
+    ).toMatchObject({
       text: "the plan",
-      identityKind: "task",
       opens: { kind: "document", id: ID },
     });
     expect(referenceView(doc, "", ready, noun)).toMatchObject({
@@ -270,5 +271,81 @@ describe("referenceView — the one rule for drawing a reference", () => {
     expect(
       referenceView(doc, "the plan", { state: "failed" }, noun)
     ).toMatchObject({ text: "the plan", failed: false, pending: false });
+  });
+
+  // A document linked as `[[entity:<documentId>|Q3 plan]]` opened the entity
+  // page, which said "entity not found": the lookup had already said the id
+  // is a document.
+  it("a typed marker opens what the lookup says the id IS, keeping its own label", () => {
+    const entity = { markerKind: "entity", id: ID };
+    const isDocument: ReferenceRead = {
+      state: "ready",
+      type: "document",
+      name: "Quarterly plan",
+      openable: true,
+    };
+    expect(referenceView(entity, "Q3 plan", isDocument, noun)).toEqual({
+      kind: "chip",
+      text: "Q3 plan",
+      identityKind: "document",
+      opens: { kind: "document", id: ID },
+      pending: false,
+      failed: false,
+    });
+    expect(referenceView(doc, "the plan", ready, noun)).toMatchObject({
+      text: "the plan",
+      identityKind: "task",
+      opens: { kind: "entity", id: ID },
+    });
+    // The lookup knows it but it has no page: the written kind stays.
+    expect(
+      referenceView(entity, "", { ...isDocument, openable: false }, noun)
+    ).toMatchObject({
+      text: "Quarterly plan",
+      opens: { kind: "entity", id: ID },
+    });
+  });
+
+  it("a type-less marker `[[<id>|Ana]]`: its label until named, then the real name, the label as fallback", () => {
+    for (const read of [
+      { state: "unresolved" },
+      { state: "loading" },
+      { state: "unknown" },
+    ] as ReferenceRead[]) {
+      expect(referenceView(bare, " Ana ", read, noun)).toEqual({
+        kind: "text",
+        text: "Ana",
+        failed: false,
+      });
+    }
+    expect(referenceView(bare, "Ana", { state: "failed" }, noun)).toEqual({
+      kind: "text",
+      text: "Ana",
+      failed: true,
+    });
+    expect(referenceView(bare, "Ana", ready, noun)).toEqual({
+      kind: "chip",
+      text: "Migrate the billing worker",
+      identityKind: "task",
+      opens: { kind: "entity", id: ID },
+      pending: false,
+      failed: false,
+    });
+    expect(
+      referenceView(bare, "Ana", { ...ready, name: null }, noun)
+    ).toMatchObject({ text: "Ana" });
+  });
+});
+
+describe("a type-less marker is the marker's, not a bare id", () => {
+  it("its id is never linked as prose, and the render rewrite makes it an object:// reference with its words", () => {
+    const md = `See [[${ID}|Ana]] and [[${ID2}]].`;
+    expect(findObjectIds(md)).toEqual([]);
+    expect(refs(md)).toEqual([]);
+    expect(texts(md)).toBe(md);
+    expect(refs(resolvePatternMarkers(md))).toEqual([
+      { url: `object://${ID}`, words: 1 },
+      { url: `object://${ID2}`, words: 0 },
+    ]);
   });
 });

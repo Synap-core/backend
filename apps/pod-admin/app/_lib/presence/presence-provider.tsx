@@ -70,7 +70,7 @@ import {
   type PresenceRefusalCode,
 } from "@synap-core/types/presence";
 import { trpc } from "../../../lib/trpc";
-import { isUuid } from "../../../lib/format";
+import { isUuid, readableError } from "../../../lib/format";
 import {
   PasskeyCancelled,
   getPasskeyAssertion,
@@ -84,7 +84,7 @@ import {
   type PasskeyRoute,
 } from "../../../lib/passkey";
 import { CopyButton } from "../copy-button";
-import { proposalHeading } from "../../proposal/[id]/proposal-heading";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { PASSKEYS_PATH } from "../../settings/security/passkeys-path";
 import { presenceT } from "./copy";
 import { failedPromptWord, presenceDialogView } from "./dialog-model";
@@ -366,7 +366,8 @@ function PresenceDialog({
       // A failed read is not "no passkey": it says so, and keeps Try again.
       setPhase(current, {
         kind: "read-failed",
-        detail: err instanceof Error && err.message ? err.message : null,
+        detail:
+          err instanceof Error ? (readableError(err.message) ?? null) : null,
       });
     }
   };
@@ -482,7 +483,10 @@ function PresenceDialog({
         : phase,
     passkeySupported: isPasskeyAssertionSupported(),
     progress,
-    inBrowserOnly: doing !== null,
+    // A set of approvals (one Approve all) is signed here: Relay approves
+    // one request at a time.
+    inBrowserOnly:
+      doing !== null || (ask !== null && "approvalSet" in ask.subject),
     addPasskeyOpened: ours && opened.addPasskey,
     typed: challenge ? canType(challenge) : false,
     codeMode,

@@ -13,15 +13,34 @@
  * nothing; an agent with no live key acts through the pod itself and is bound
  * by its ceiling alone.
  *
+ * Every holder also reads per AREA (`./access-areas.ts`, Access in pod admin
+ * P1): None / See / Change / Full in Records, Content, …, each with the
+ * source it comes from (its key, its agent limits, its computer's limit, the
+ * app's ask, a role), and every line names its source too. A computer, a
+ * device (read as its computer) and a member are holders as well (founder
+ * decision 4 of 29 Nov 2026: a device shows its computer's access).
+ *
  * Copy says "can read / change / approve" and "spaces" — never grant, scope or
- * permission. Pure: no I/O.
+ * permission. Every word of the sentence is a vocabulary message
+ * (`vocabulary.access.*`): `locale` words it for its reader (Access in pod
+ * admin P4: the pod words each viewer's reading in their language); absent,
+ * the ambient catalog locale, English byte-identical. Pure: no I/O.
  */
 
 import type { AppConnectRequestLike } from "../proposals/intent.js";
+import type { Locale } from "../i18n/locale.js";
+import { catalogLocaleOf, sentences } from "../vocabulary/translate.js";
+import {
+  areaLevels,
+  type AccessLayer,
+  type AccessSource,
+  type AreaAccess,
+} from "./access-areas.js";
 import {
   resolveObjectNoun,
   resolveSpacesLabel,
   resolveStatusLabel,
+  sentenceCaseLabel,
 } from "../vocabulary/index.js";
 import {
   accessModelOfParts,
@@ -43,6 +62,8 @@ import {
 } from "./agent.js";
 import {
   GRANT_SUBJECT_CATALOG,
+  grantQualifierLabel,
+  grantSubjectLabel,
   isQualifiedGrantSubject,
   type GrantSubjectSpec,
 } from "./catalog.js";
@@ -59,19 +80,28 @@ import {
 } from "./reach.js";
 import {
   describeKeyAccess,
-  KEY_ACCESS_ENDED_SENTENCE,
-  KEY_ACCESS_UNGRANTED_SENTENCE,
   summarizeGrant,
+  type GrantSummary,
   type KeyAccess,
   type KeyAccessGrant,
   type KeyAccessLine,
 } from "./summary.js";
 
-/** Who holds the access: decides what a grant with no space means (`parsePlace`). */
-export type HolderKind = PlaceHolder;
+/**
+ * Who holds the access. A computer (its machine user), a device (read as its
+ * computer) and a member read a grant with no space the way a key does.
+ */
+export type HolderKind = PlaceHolder | "computer" | "device" | "member";
+
+/** What a grant with no space means for this holder (`parsePlace`). */
+export function placeHolderOf(kind: HolderKind): PlaceHolder {
+  return kind === "app" || kind === "agent" ? kind : "key";
+}
 
 export interface HolderKeyInput {
   readonly id: string;
+  /** The key's name, for its source ("key: claude-code@Mac"). */
+  readonly name?: string;
   readonly access: KeyAccess;
   readonly grants: readonly KeyAccessGrant[];
   readonly expiresAt: Date | string | null;
@@ -82,6 +112,13 @@ export interface HolderKeyInput {
 export interface HolderAccessInput {
   readonly kind: HolderKind;
   readonly name: string;
+  /** The holder's id: the default source of its limits names it. */
+  readonly id?: string;
+  /**
+   * Where its limits come from (each area and line says it). Default: an
+   * agent's own limits, a key's or a computer's own key, an app's ask.
+   */
+  readonly source?: AccessSource;
   /** The ceiling. agent: users.agent_metadata.capabilities; app/key: live grant set. */
   readonly limits:
     | {
@@ -95,6 +132,16 @@ export interface HolderAccessInput {
       };
   /** Agent only: its keys narrow further (grant ∩ capabilities). */
   readonly keys?: readonly HolderKeyInput[];
+  /**
+   * A hosted agent (or its key): its computer's limit, the live grants of the
+   * computer's own keys. It narrows everything above, and an area it holds
+   * below the holder's own sources says so (`AreaAccess.clippedBy`).
+   * Absent/null = no computer above it.
+   */
+  readonly ceiling?: {
+    readonly source: AccessSource;
+    readonly grants: readonly KeyAccessGrant[];
+  } | null;
   /** An open connect request (app/connect, agent/connect). */
   readonly pending?: {
     readonly proposalId: string;
@@ -115,6 +162,11 @@ export interface HolderAccessInput {
   readonly workspaceNames?: Readonly<Record<string, string>>;
   readonly kindNames?: Readonly<Record<string, string>>;
   readonly now?: number;
+  /**
+   * The reader's language: the sentence, the tier values and the places are
+   * worded in it. Absent = the ambient catalog locale.
+   */
+  readonly locale?: Locale;
 }
 
 export interface HolderAccess {
@@ -143,7 +195,12 @@ export interface HolderAccess {
     readonly approve: readonly TierPlace[];
   };
   /** Per grant (key/app: describeKeyAccess lines; agent: its ceiling). Empty once ended. */
-  readonly lines: readonly KeyAccessLine[];
+  readonly lines: readonly HolderLine[];
+  /**
+   * Per area: None / See / Change / Full, where, and from which source
+   * (`areaLevels`). Every area is listed, None included; all None once ended.
+   */
+  readonly areas: readonly AreaAccess[];
   readonly where: {
     readonly anywhere: boolean;
     readonly spaces: readonly { id: string; name: string }[];
@@ -168,7 +225,27 @@ export interface HolderAccess {
   readonly draft: GrantDraft | null;
 }
 
+/** One line of what it may do, and the source it comes from. */
+export interface HolderLine extends KeyAccessLine {
+  readonly source: AccessSource | null;
+}
+
 type Gate = (req: GrantRequest) => boolean;
+
+/** The source a holder's limits come from when the caller names none. */
+function defaultSource(input: HolderAccessInput): AccessSource {
+  const id = input.id ?? "";
+  switch (input.kind) {
+    case "agent":
+      return { kind: "limits", id, name: input.name };
+    case "app":
+      return { kind: "app", id, name: input.name };
+    case "member":
+      return { kind: "role", role: "member", id: null, name: input.name };
+    default:
+      return { kind: "key", id, name: input.name };
+  }
+}
 
 function toDate(v: Date | string | null | undefined): Date | null {
   if (v === null || v === undefined) return null;
@@ -244,16 +321,41 @@ export function holderPostureOf(
   };
 }
 
+/**
+ * A summary's rows named in the reader's language (the pod's own kind names
+ * stay as written): the model's tier labels read them.
+ */
+function relabeled(
+  summary: GrantSummary,
+  locale: Locale,
+  kindNames: Readonly<Record<string, string>> | undefined
+): GrantSummary {
+  return {
+    ...summary,
+    rows: summary.rows.map((r) => ({
+      ...r,
+      label:
+        r.kind === null || r.kind === "*"
+          ? grantSubjectLabel(r.subject, locale)
+          : grantQualifierLabel(r.subject, r.kind, kindNames?.[r.kind], locale),
+    })),
+  };
+}
+
 export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
   const now = input.now ?? Date.now();
+  const t = sentences(catalogLocaleOf(input.locale));
   const { limits } = input;
+  const holder = placeHolderOf(input.kind);
+  const limitsSource = input.source ?? defaultSource(input);
   const catalog: readonly GrantSubjectSpec[] =
     input.kind === "agent" ? AGENT_GRANT_CATALOG : GRANT_SUBJECT_CATALOG;
   const summaryOpts = { kindNames: input.kindNames };
 
   // ── the ceiling, as parts (a gate and its place) ────────────────────────
   let ceilingParts: AccessPart[];
-  let lines: readonly KeyAccessLine[];
+  let lines: readonly HolderLine[];
+  let limitsLayer: AccessLayer;
   let draft: GrantDraft | null;
   let accessEnded = false;
   if (limits.source === "capabilities") {
@@ -277,8 +379,14 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
           alwaysAllowed: AGENT_ALWAYS_ALLOWED,
           expiresAt: input.expiresAt ?? null,
         }),
+        source: limitsSource,
       },
     ];
+    limitsLayer = {
+      source: limitsSource,
+      scopes: [{ permissions: d.permissions }],
+      alwaysAllowed: AGENT_ALWAYS_ALLOWED,
+    };
     draft = d;
   } else {
     // A never-granted holder touches nothing (P5); it is not "ended" — it
@@ -289,9 +397,10 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
     ceilingParts = grants.map((g) => ({
       can: (req) => permissionsMatch(g.permissions, req),
       full: isFullAccess(g),
-      place: parsePlace(g, input.kind),
+      place: parsePlace(g, holder),
     }));
-    lines = described.lines;
+    lines = described.lines.map((l) => ({ ...l, source: limitsSource }));
+    limitsLayer = { source: limitsSource, scopes: grants };
     if (grants.length === 1) {
       const { expiresAt: _expiresAt, ...one } = grants[0];
       draft = one;
@@ -310,7 +419,7 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
       ? ceilingParts
       : ceilingParts.flatMap((c) =>
           keyGrants.flatMap((g) => {
-            const place = meetPlaces(c.place, parsePlace(g, input.kind));
+            const place = meetPlaces(c.place, parsePlace(g, holder));
             if (place === null) return [];
             return [
               {
@@ -322,10 +431,45 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
             ];
           })
         );
-  const keyLines = liveKeys.flatMap(
-    (k) => describeKeyAccess(k, summaryOpts).lines
+  // A computer's limit narrows what is left (a hosted agent never exceeds
+  // its computer, MACHINE-IDENTITY-PLAN §2c).
+  const ceilingGrants = input.ceiling?.grants ?? [];
+  const bounded: AccessPart[] = !input.ceiling
+    ? parts
+    : parts.flatMap((p) =>
+        ceilingGrants.flatMap((g) => {
+          const place = meetPlaces(p.place, parsePlace(g, holder));
+          if (place === null) return [];
+          return [
+            {
+              can: (req: GrantRequest) =>
+                p.can(req) && permissionsMatch(g.permissions, req),
+              full: p.full && isFullAccess(g),
+              place,
+            },
+          ];
+        })
+      );
+  const keySource = (k: HolderKeyInput): AccessSource => ({
+    kind: "key",
+    id: k.id,
+    name: k.name ?? input.name,
+  });
+  const keyLines: HolderLine[] = liveKeys.flatMap((k) =>
+    describeKeyAccess(k, summaryOpts).lines.map((l) => ({
+      ...l,
+      source: keySource(k),
+    }))
   );
-  const can: Gate = (req) => parts.some((p) => p.can(req));
+  const layers: AccessLayer[] = [limitsLayer];
+  if (liveKeys.length > 0)
+    layers.push({
+      source: keySource(liveKeys[0]!),
+      scopes: liveKeys.flatMap((k) =>
+        k.grants.map((g) => ({ ...g, source: keySource(k) }))
+      ),
+    });
+  const can: Gate = (req) => bounded.some((p) => p.can(req));
 
   // ── ended ───────────────────────────────────────────────────────────────
   const expiresAt = toDate(input.expiresAt);
@@ -347,18 +491,25 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
     posture = {
       mode: input.posture.mode,
       where:
-        ids.length === 0 ? null : resolveSpacesLabel(ids, input.workspaceNames),
+        ids.length === 0
+          ? null
+          : resolveSpacesLabel(ids, input.workspaceNames, input.locale),
     };
-  } else posture = input.kind === "key" ? null : "unread";
+  } else
+    posture = input.kind === "agent" || input.kind === "app" ? "unread" : null;
 
   if (ended)
     return {
       state: "ended",
-      sentence: KEY_ACCESS_ENDED_SENTENCE,
+      sentence: t("vocabulary.access.ended"),
       tiers: { read: HOLDER_NOTHING, change: null, approve: null },
       places: { read: [], change: [], approve: [] },
       danger: { full: false, approves: false, deletes: false },
       lines: [],
+      areas: areaLevels({
+        holder,
+        layers: [{ source: limitsSource, scopes: [] }],
+      }),
       where: { anywhere: false, spaces: [], projectIds: [] },
       lifetime,
       posture,
@@ -367,15 +518,26 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
     };
 
   // ── the model: per tier, what and where ─────────────────────────────────
-  const summaries = [...lines, ...keyLines].map((l) => l.summary);
-  const model = accessModelOfParts(parts, { summaries, catalog });
+  const summaries = [...lines, ...keyLines].map((l) =>
+    input.locale
+      ? relabeled(l.summary, input.locale, input.kindNames)
+      : l.summary
+  );
+  const model = accessModelOfParts(bounded, { summaries, catalog });
   const candidates = candidateRows(summaries);
   // The tier VALUES ("Can read  Notes and people") read the whole holder.
   const whole = tierReachOf(can, model.state === "full", candidates, catalog);
   const full = model.state === "full";
-  const value = (t: readonly string[] | "all" | null) =>
-    t === "all" ? HOLDER_EVERYTHING : tierValue(t);
-  const read = value(whole.read) ?? HOLDER_NOTHING;
+  // "Everything" / "Nothing" in the reader's language when one is named.
+  const everything = input.locale
+    ? sentenceCaseLabel(t("vocabulary.access.everything"))
+    : HOLDER_EVERYTHING;
+  const nothingWord = input.locale
+    ? sentenceCaseLabel(t("vocabulary.access.nothing"))
+    : HOLDER_NOTHING;
+  const value = (tier: readonly string[] | "all" | null) =>
+    tier === "all" ? everything : tierValue(tier, input.locale);
+  const read = value(whole.read) ?? nothingWord;
   const change = value(whole.change);
   const approve = value(whole.approve);
   const deletes = full || candidates.some((r) => can(rowRequest(r, "delete")));
@@ -415,22 +577,34 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
   const state: HolderAccess["state"] = model.state;
 
   // ── the sentence ────────────────────────────────────────────────────────
-  const described = describeAccess(model, { names });
+  const described = describeAccess(model, { names, locale: input.locale });
   const what =
     state === "nothing" &&
     limits.source === "grants" &&
     limits.access === "ungranted"
-      ? `${KEY_ACCESS_UNGRANTED_SENTENCE}.`
+      ? t("vocabulary.access.ungranted")
       : described.sentence;
   const sentenceParts = [what];
   if (posture && posture !== "unread" && state !== "nothing") {
-    const scope = posture.where === null ? "" : ` in ${posture.where}`;
+    const where = posture.where;
     sentenceParts.push(
       posture.mode === "ask"
-        ? `Asks you first${scope}.`
-        : `Acts without asking${scope}.`
+        ? where === null
+          ? t("vocabulary.access.asksFirst")
+          : t("vocabulary.access.asksFirstIn", { where })
+        : where === null
+          ? t("vocabulary.access.acts")
+          : t("vocabulary.access.actsIn", { where })
     );
   }
+
+  const areas = areaLevels({
+    holder,
+    layers,
+    ceiling: input.ceiling
+      ? { source: input.ceiling.source, scopes: ceilingGrants }
+      : null,
+  });
 
   return {
     state,
@@ -439,6 +613,7 @@ export function resolveHolderAccess(input: HolderAccessInput): HolderAccess {
     places: described.tiers,
     danger: { full, approves: approve !== null, deletes },
     lines,
+    areas,
     where: { anywhere, spaces, projectIds: [...projects] },
     lifetime,
     posture,

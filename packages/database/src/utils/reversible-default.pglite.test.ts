@@ -63,6 +63,7 @@ beforeAll(async () => {
     CREATE TYPE governance_target AS ENUM ('action','profile','capability','connection');
     CREATE TYPE governance_verdict AS ENUM ('auto','propose','deny');
     CREATE TABLE governance_rules (
+      posture text, -- 0536
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       principal_kind governance_principal NOT NULL,
       agent_user_id text,
@@ -378,6 +379,49 @@ describe("a move into done/lost under the pod default", () => {
     expect(await decideMove(true)).toMatchObject({
       decision: "propose",
       reasonCode: "LIFECYCLE_TERMINAL",
+    });
+  });
+});
+
+/**
+ * Finding 6dada149: a decision is born `accepted` (done), so the create floor
+ * asks for every one an agent captures, and the card said "Closes it". Through
+ * the REAL resolver: a row born final gets its own reason with the same
+ * verdict, and the text capture door's forced batch carries its member's
+ * reason instead of SCOPE_IDENTITY_CHANGE.
+ */
+describe("a row born final through the resolver", () => {
+  const decideCreate = (extra: Record<string, unknown>) =>
+    resolveAgentGovernanceDecision({
+      db,
+      agentUserId: STRICT_AGENT,
+      workspaceId: null,
+      subjectType: "entity",
+      action: "create",
+      preferAgentMetadataAutoApproveFor: true,
+      ...extra,
+    });
+
+  it("a create born done proposes BORN_FINAL, not LIFECYCLE_TERMINAL", async () => {
+    await pg.exec(MIGRATION);
+    expect(
+      await decideCreate({
+        lifecycleMove: { intoTerminal: true, humanOnly: false, born: true },
+      })
+    ).toMatchObject({ decision: "propose", reasonCode: "BORN_FINAL" });
+  });
+
+  it("a batch forced for that member names it; forced alone stays SCOPE_IDENTITY_CHANGE", async () => {
+    await pg.exec(MIGRATION);
+    expect(
+      await decideCreate({
+        forcePropose: true,
+        forcedForMemberReason: "BORN_FINAL",
+      })
+    ).toMatchObject({ decision: "propose", reasonCode: "BORN_FINAL" });
+    expect(await decideCreate({ forcePropose: true })).toMatchObject({
+      decision: "propose",
+      reasonCode: "SCOPE_IDENTITY_CHANGE",
     });
   });
 });

@@ -12,14 +12,15 @@
  *      (`@synap-core/types/vocabulary`): aligned (the registry label IS the user
  *      word), derived (template nouns), a destination or Inbox-filter word
  *      (`resolveDestinationLabel` / `resolveNeedsYouBucketLabel`, founder 2A/3A),
- *      or no-row (with the reason). The heading set is
+ *      a goal work-kind word (`resolveTrackWorkKindLabel`), or no-row (with
+ *      the reason). The heading set is
  *      DERIVED from the file, so a new concept joins by existing and fails until
  *      it is classified.
  *   2. The glossary reaches the doors: `_teaching.json` (alwaysOn — without an
  *      entry `ensureSystemSkills` defaults it to alwaysOn:false and it never
  *      reaches the IS prompt), `_order.txt`, and the assembled `SKILL.md`.
- *   3. Retired phrasings are ABSENT from every skill file, the IS prompt
- *      sections, the CLI source and the team docs.
+ *   3. Retired phrasings are ABSENT from every skill file, the MCP prompts and
+ *      tool texts, the IS prompt sections, the CLI source and the team docs.
  *   4. The files that used to define the words POINT at `concepts` instead.
  *
  * WHAT IT CANNOT SEE, stated rather than implied:
@@ -43,6 +44,7 @@ import {
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveTemplateNoun,
+  resolveTrackWorkKindLabel,
 } from "@synap-core/types/vocabulary";
 import { describe, expect, it } from "vitest";
 
@@ -64,10 +66,15 @@ const ALIGNED: Record<string, string> = {
   Pack: "pack",
   // D2 (founder, 2026-10-31): an automation is an Automation; "Rule" is a skill rule.
   Automation: "automation",
-  // D3 (founder, 2026-10-31): the made UI block is a Card, a saved arrangement a View.
-  Card: "cell",
+  // The made UI block is a Cell (founder, 23 Nov 2026: one word for users and
+  // agents; it replaced D3's "Card"), a saved arrangement a View.
+  Cell: "cell",
   View: "view",
   "Connected app": "application",
+  // The label a person's screen shows for a run of work and for a method. AIs
+  // say session and playbook, the tools' words.
+  Job: "session",
+  Process: "playbook",
 };
 /**
  * The word is the vocabulary's backend-only NOUN for a token no registry kind
@@ -107,12 +114,17 @@ const INBOX_FILTER: Record<string, "question" | "routine" | "broken"> = {
   "Routine changes": "routine",
   Broken: "broken",
 };
+/**
+ * A goal's kind of work (`TRACK_WORK_KINDS`): the word IS
+ * `resolveTrackWorkKindLabel(key)`. Pathway (P6, 23 Nov 2026): a one-off long
+ * plan is a lens over a goal of this kind, its sessions and decisions, never
+ * an object kind of its own.
+ */
+const WORK_KIND: Record<string, string> = {
+  Pathway: "pathway",
+};
 /** No registry row carries this word, and why. */
 const NO_ROW: Record<string, string> = {
-  // D1 (founder, 2026-11-16): a playbook is a Process ("Template" now names
-  // only a space template).
-  Process: "derived — resolveTemplateNoun(scope), checked below",
-  Work: "no noun by design; the action is 'Start work'",
   Approvals: "governance rules are not an object kind in the registry",
   "To review":
     "list-header COPY over the `proposal` kind (vocabulary.md: copy is not vocabulary)",
@@ -156,6 +168,7 @@ describe("tripwire: concepts.md is classified against the vocabulary", () => {
       ...Object.keys(ALIGNED_PLURAL),
       ...Object.keys(DESTINATION),
       ...Object.keys(INBOX_FILTER),
+      ...Object.keys(WORK_KIND),
       ...Object.keys(NO_ROW),
     ]);
     expect(headings.filter((h) => !classified.has(h))).toEqual([]);
@@ -189,6 +202,12 @@ describe("tripwire: concepts.md is classified against the vocabulary", () => {
     }
     for (const [word, key] of Object.entries(INBOX_FILTER)) {
       expect(resolveNeedsYouBucketLabel(key), `${word} ↔ ${key}`).toBe(word);
+    }
+  });
+
+  it("work-kind words ARE the vocabulary's goal work-kind label", () => {
+    for (const [word, key] of Object.entries(WORK_KIND)) {
+      expect(resolveTrackWorkKindLabel(key), `${word} ↔ ${key}`).toBe(word);
     }
   });
 
@@ -257,6 +276,13 @@ const SIBLING_FILES = [
   ...filesUnder(join(MONOREPO, "synap-cli/src"), /\.ts$/),
 ].filter((p) => existsSync(p));
 
+/** This repo's own MCP texts: an agent reads them before any skill. */
+const MCP_TEXTS = [
+  "prompts/index.ts",
+  "tools/index.ts",
+  "entry-instructions.ts",
+].map((f) => resolve(HERE, "../routers/mcp", f));
+
 describe("tripwire: retired concept phrasings are gone", () => {
   const skillFiles = filesUnder(SKILLS_DIR, /\.md$/);
 
@@ -287,13 +313,15 @@ describe("tripwire: retired concept phrasings are gone", () => {
     );
   });
 
-  it("no skill, IS prompt, CLI or team doc carries a retired phrasing", () => {
-    const offenders = [...skillFiles, ...SIBLING_FILES].flatMap((f) => {
-      const text = flat(f);
-      return RETIRED.filter((re) => re.test(text)).map(
-        (re) => `${relative(MONOREPO, f)}: ${re}`
-      );
-    });
+  it("no skill, MCP text, IS prompt, CLI or team doc carries a retired phrasing", () => {
+    const offenders = [...skillFiles, ...MCP_TEXTS, ...SIBLING_FILES].flatMap(
+      (f) => {
+        const text = flat(f);
+        return RETIRED.filter((re) => re.test(text)).map(
+          (re) => `${relative(MONOREPO, f)}: ${re}`
+        );
+      }
+    );
     expect(
       offenders,
       "Concept words are defined once in skills/synap/concepts.md — point there instead."

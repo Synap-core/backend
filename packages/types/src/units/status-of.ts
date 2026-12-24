@@ -34,6 +34,11 @@
 
 import type { ActivityActor } from "../activity/index.js";
 import type { RecordedHold } from "../lifecycle/hold.js";
+import type {
+  RunEndLabelKey,
+  SessionLiveEnd,
+  SessionLiveState,
+} from "../run-activity/live.js";
 import type { LifecycleCategory } from "../lifecycle/option.js";
 import type { StatusSignal } from "../lifecycle/signal.js";
 import type { UnitState, UnitTone } from "./state.js";
@@ -495,6 +500,10 @@ export interface StatusOfWorkNextMove {
   proposalId?: string;
   sessionId?: string;
   url?: string;
+  /** A `step` move: the status its next step moves the thing to. */
+  to?: string;
+  /** A `step` move only a person may take (`humanOnly`): the reader takes it in place. */
+  personOnly?: boolean;
 }
 
 /**
@@ -596,9 +605,21 @@ export interface StatusOfWorkItem {
   /** Its CURRENT hold, when it stands paused under one. */
   hold?: RecordedHold | StatusOfWorkUnavailable;
   holder: StatusOfWorkHolder | StatusOfWorkUnavailable;
-  /** Is an agent working on it now (the 5-minute rule). */
+  /**
+   * Is an agent working on it now (the 5-minute rule; `ended` = its newest
+   * run ended and none is live, how in `ended`: `sessionLiveState`).
+   */
   live:
-    | { status: "ok"; state: "working" | "idle"; lastActivityAt: string | null }
+    | {
+        status: "ok";
+        state: SessionLiveState;
+        lastActivityAt: string | null;
+        /**
+         * How the newest run ended, when `state` is `ended`; its words by key
+         * (`labelKey`, `resolveStatusLabel`). Absent = an older pod.
+         */
+        ended?: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
+      }
     | StatusOfWorkUnavailable;
   /** It ended before its last stage; `null` otherwise. */
   stopped: StatusOfWorkStopped | null;

@@ -91,6 +91,10 @@ function makeDb() {
         },
       };
     },
+    // The run birth's owner read: no users row, so the writer owns it.
+    select: () => ({
+      from: () => ({ where: () => ({ limit: async () => [] }) }),
+    }),
     update() {
       // `.set().where()` is awaited on its own in one place and chained into
       // `.returning()` in another, so `where` must be BOTH a thenable and a
@@ -116,6 +120,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    // The owner door's users read is not this suite's subject (the journey
+    // tests run the real one): the writer stands for itself.
+    ownerAndActor: async (
+      _db: unknown,
+      ownerId: string,
+      agentUserId?: string | null
+    ) => ({ ownerId, agentUserId: agentUserId ?? null }),
     getDb: async () => db,
     // The run status door is pinned on PGlite (run-status.pglite.test.ts); here
     // a recorded result is the run as moved.
@@ -156,6 +167,13 @@ vi.mock("../focus-sessions/session-conversion.js", () => ({
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   logEvent: async () => undefined,
+}));
+
+// The session's declared work type is read through the join (work-fit.ts),
+// which this fake db does not model.
+vi.mock("../agent-dispatch/work-fit.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readSessionWork: vi.fn(async () => "work-folder"),
 }));
 
 const executorRun = vi.fn(async (_ctx: { goal: string }) => ({

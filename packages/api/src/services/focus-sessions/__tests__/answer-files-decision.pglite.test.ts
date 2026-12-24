@@ -6,6 +6,7 @@
  * stamped, that a re-answer UPDATES, and that a failure never loses the
  * answer and is never silent).
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -32,6 +33,9 @@ const h = vi.hoisted(() => ({
   updates: [] as Array<{ id: string; properties: Record<string, unknown> }>,
   links: [] as Array<Record<string, unknown>>,
   failCreate: false,
+}));
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
 }));
 vi.mock("../../decisions/decision-entity-door.js", () => ({
   createDecisionEntity: async (
@@ -119,6 +123,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   entities,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
 import { answerExpectedOutput } from "../answer-slot.js";
@@ -189,9 +194,16 @@ const pick = (sessionId: string, value: string, label: string) =>
 
 describe("answer → decision (W2)", () => {
   beforeAll(async () => {
-    for (const t of [lifecycleTransitionOutbox, focusSessions, entities]) {
+    for (const t of [
+      eventOutbox,
+      lifecycleTransitionOutbox,
+      focusSessions,
+      entities,
+    ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {

@@ -26,13 +26,80 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { RELATIONS_LIST_MAX_SOURCE_IDS } from "../../list-door-limits.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
+import {
+  endOf,
+  loadReadableEnds,
+} from "../../../services/links/relation-ends.js";
+
+/** A comma-separated id set of GET /relations (`sourceIds`, `targetIds`). */
+const CommaIdSetSchema = z
+  .string()
+  .optional()
+  .transform((raw) =>
+    raw === undefined
+      ? undefined
+      : [
+          ...new Set(
+            raw
+              .split(",")
+              .map((id) => id.trim())
+              .filter(Boolean)
+          ),
+        ]
+  )
+  .pipe(
+    z
+      .array(z.string().uuid())
+      .min(1)
+      .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+      .optional()
+  );
 
 /** `limit` / `offset` of GET /relations; absent keeps the tRPC defaults. */
 const ListRelationsPageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
+  // Comma-separated: the edges of a page of rows in one call.
+  sourceIds: CommaIdSetSchema,
+  // Comma-separated: their incoming edges (with `sourceIds`, either side).
+  targetIds: CommaIdSetSchema,
+  includeEnds: z.enum(["true", "false"]).optional(),
 });
+
+/**
+ * `includeEnds=true`: each edge row gains `ends: { source, target }`, each
+ * `{ id, title, kind }` when the caller may read that entity by itself and
+ * `{ id }` alone when it may not (`loadReadableEnds`: the `GET /entities/{id}`
+ * floor, the key's grant ANDed). One read for the whole page. A cell end (no
+ * entity id) is `null`.
+ */
+async function withEnds(
+  userId: string,
+  rows: ReadonlyArray<Record<string, unknown>>
+): Promise<Array<Record<string, unknown>>> {
+  const idOf = (v: unknown) => (typeof v === "string" && v ? v : null);
+  const readable = await loadReadableEnds(
+    userId,
+    rows.flatMap((r) =>
+      [idOf(r.sourceEntityId), idOf(r.targetEntityId)].filter(
+        (id): id is string => id !== null
+      )
+    )
+  );
+  return rows.map((r) => {
+    const source = idOf(r.sourceEntityId);
+    const target = idOf(r.targetEntityId);
+    return {
+      ...r,
+      ends: {
+        source: source ? endOf(source, readable) : null,
+        target: target ? endOf(target, readable) : null,
+      },
+    };
+  });
+}
 
 export function registerRelationsRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -42,7 +109,7 @@ export function registerRelationsRoutes(app: HubHono): void {
     tags: ["Relations"],
     summary: "List relations",
     description:
-      "Without `entityId`, returns `{ relations }`: relation rows in the workspace (or pod-wide when no workspace is given), optionally filtered by `type`. With `entityId`, returns `{ entities, configLinks }`: that entity's neighbours on either side of an edge, not relation rows (use `/entities/{id}/connections` when you need each edge's type and direction).",
+      "Without `entityId`, returns `{ relations }`: relation rows in the workspace (or pod-wide when no workspace is given), optionally filtered by `type`, narrowed to the edges leaving `sourceIds` and/or reaching `targetIds`; `includeEnds=true` names each edge's two ends (`ends`). With `entityId`, returns `{ entities, configLinks }`: that entity's neighbours on either side of an edge, not relation rows (use `/entities/{id}/connections` when you need each edge's type and direction).",
     request: {
       query: ListRelationsQuerySchema,
     },
@@ -118,6 +185,9 @@ export function registerRelationsRoutes(app: HubHono): void {
     const page = ListRelationsPageSchema.safeParse({
       limit: c.req.query("limit"),
       offset: c.req.query("offset"),
+      sourceIds: c.req.query("sourceIds"),
+      targetIds: c.req.query("targetIds"),
+      includeEnds: c.req.query("includeEnds"),
     });
     if (!page.success) {
       return c.json(
@@ -125,7 +195,38 @@ export function registerRelationsRoutes(app: HubHono): void {
         400
       );
     }
-    const { limit, offset } = page.data;
+    const { limit, offset, sourceIds, targetIds } = page.data;
+    const includeEnds = page.data.includeEnds === "true";
+    // With `entityId` the answer is that entity's neighbours (entities, which
+    // already carry their titles), not edge rows: nothing to annotate.
+    if (includeEnds && entityId) {
+      return c.json(
+        {
+          error:
+            "includeEnds annotates the edge list; drop entityId to use it (an entityId read already answers the neighbouring entities)",
+        },
+        400
+      );
+    }
+    // Annotated after the page is final, so a row not returned costs nothing.
+    const answer = async (result: unknown) => {
+      if (
+        !includeEnds ||
+        !result ||
+        typeof result !== "object" ||
+        !Array.isArray((result as { relations?: unknown }).relations)
+      ) {
+        return c.json(result as Record<string, unknown>);
+      }
+      const rows = (result as { relations: Array<Record<string, unknown>> })
+        .relations;
+      return c.json({
+        ...(result as Record<string, unknown>),
+        relations: await withEnds(userId, rows),
+      });
+    };
+    // Opt-in history (round 2): live stays the default.
+    const includeReleased = c.req.query("includeReleased") === "true";
     try {
       // No workspace lens → pod-wide user floor (all accessible workspaces +
       // pod-wide globals). A provided workspaceId narrows to that workspace,
@@ -137,10 +238,13 @@ export function registerRelationsRoutes(app: HubHono): void {
           userId,
           entityId,
           type,
+          ...(sourceIds ? { sourceIds } : {}),
+          ...(targetIds ? { targetIds } : {}),
           limit,
           offset,
+          includeReleased,
         });
-        return c.json(result);
+        return answer(result);
       }
       const caller = await getCaller(c, { userId, workspaceId });
       const result = await caller.relations.listRelations({
@@ -148,10 +252,13 @@ export function registerRelationsRoutes(app: HubHono): void {
         workspaceId,
         entityId,
         type,
+        ...(sourceIds ? { sourceIds } : {}),
+        ...(targetIds ? { targetIds } : {}),
         limit,
         offset,
+        includeReleased,
       });
-      return c.json(result);
+      return answer(result);
     } catch (err) {
       logger.error({ err }, "listRelations failed");
       return c.json(

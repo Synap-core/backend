@@ -7,9 +7,10 @@ description: >
   component", "implement this ui-design", "why does this screen feel off",
   "what should this page show". It holds the composition principles, the
   design system (real components, tokens, labels, named motion) and the
-  design-to-code loop (ui-design entity, three variants, critique, human
-  approval, implement, compare). For views, bento dashboards and workspaces
-  over pod data, pair it with synap-ui.
+  design loop (explore a new screen as an HTML page on the pod and hand out
+  the link the pod returns, critique, human approval, implement from real
+  components, compare). For views, bento dashboards and workspaces over pod
+  data, pair it with synap-ui.
 metadata:
   synap:
     requires:

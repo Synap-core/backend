@@ -52,7 +52,6 @@ export default function ServerErrorPage() {
   if (query.isLoading) return FRAME.loading(t("noun.fault"));
   const fault = query.data;
   const wording = {
-    inApp: false,
     notFound: t("fail.notFound"),
   } as const;
   const fail = loadFailure(query.error, t("fail.noun"), wording);
@@ -61,7 +60,6 @@ export default function ServerErrorPage() {
       kind: "server_error",
       id: errorId,
       failure: fail ?? couldNotLoad(t("fail.noun"), wording),
-      openIn: false,
     });
   }
 

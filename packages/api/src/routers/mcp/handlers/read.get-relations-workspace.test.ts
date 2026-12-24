@@ -63,8 +63,11 @@ function makeCtx(overrides: Partial<McpToolContext> = {}): McpToolContext {
 describe("synap_get_relations — workspace resolution", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    listRelations.mockResolvedValue([]);
-    listRelationsPodWide.mockResolvedValue({ entities: [], configLinks: [] });
+    // The neighbours read, and the edge-list read (asked with `sourceIds`).
+    const answer = (input: Record<string, unknown>) =>
+      input.sourceIds ? { relations: [] } : { entities: [], configLinks: [] };
+    listRelations.mockImplementation(async (input) => answer(input));
+    listRelationsPodWide.mockImplementation(async (input) => answer(input));
   });
 
   it("scopes to the entity's OWN workspace when none is given (not ids[0])", async () => {
@@ -95,6 +98,7 @@ describe("synap_get_relations — workspace resolution", () => {
       userId: "user-1",
       entityId: "entity-1",
       limit: 50, // the schema's stated default page
+      includeReleased: false, // released links stay out unless asked for
     });
     expect(listRelations).not.toHaveBeenCalled();
     expect(getUserMemberWorkspaceIds).not.toHaveBeenCalled();
@@ -120,5 +124,34 @@ describe("synap_get_relations — workspace resolution", () => {
     if (!block || block.type !== "text") throw new Error("expected text");
     const payload = JSON.parse(block.text) as Record<string, unknown>;
     expect(payload.note).toBeUndefined();
+  });
+
+  it("asks the edge list for this entity on BOTH ends, and a failed edge read fails the answer (never neighbours that read as 'no typed edges')", async () => {
+    listRelations.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.sourceIds) throw new Error("edge read failed");
+      return { entities: [], configLinks: [] };
+    });
+    await expect(
+      readHandlers.synap_get_relations!(
+        makeCtx({ args: { entityId: "entity-1", workspaceId: "ws-explicit" } })
+      )
+    ).rejects.toThrow("edge read failed");
+    expect(listRelations).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "ws-explicit",
+        sourceIds: ["entity-1"],
+        targetIds: ["entity-1"],
+        limit: 50,
+      })
+    );
+  });
+
+  it("an edge answer with no `relations` is a loud error, not an empty list", async () => {
+    listRelations.mockResolvedValue({ entities: [], configLinks: [] });
+    await expect(
+      readHandlers.synap_get_relations!(
+        makeCtx({ args: { entityId: "entity-1", workspaceId: "ws-explicit" } })
+      )
+    ).rejects.toThrow(/without `relations`/);
   });
 });

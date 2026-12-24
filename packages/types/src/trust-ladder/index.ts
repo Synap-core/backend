@@ -197,6 +197,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   CRITERIA_CHANGE: "floor",
   POSSIBLE_DUPLICATE: "floor",
   DESTRUCTIVE_HARD_FLOOR: "floor",
+  // Rung 2.52: an act type the pod cannot take back (send outside, pay,
+  // publish, delete for good); no rule reaches it.
+  IRREVERSIBLE_ACT: "floor",
   UNTRUSTED_ORIGIN: "floor",
   DAILY_WRITE_CEILING: "floor",
   USER_OBSERVATION_INFERENCE: "floor",
@@ -210,6 +213,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // the ladder offers); a class/glob/profile-wide `auto` rule does not reach it.
   HUMAN_ONLY_STATUS: "floor",
   LIFECYCLE_TERMINAL: "below",
+  // The same rung (2.85) for a row BORN done/lost: a rule naming the create
+  // (or attach) reaches it exactly as it reaches a move.
+  BORN_FINAL: "below",
   // A session birth that would reopen a done/lost thing: decided ABOVE 2.8,
   // the person confirms every one (finding 2d84febb).
   LIFECYCLE_REOPEN: "floor",
@@ -220,6 +226,18 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   // on a person's computer it changes nothing. The code alone cannot tell
   // which, so it is never offered (fail closed).
   HOST_ASKS_FIRST: "ambiguous",
+  // Rung 2.1 (the confused-deputy guard): a person's automation set off by an
+  // AI's change always asks, above the rules (finding 1ea9774b).
+  AGENT_SET_OFF_AUTOMATION: "floor",
+  // Rung 2.1: an agent withdrawing a step that waits on the person always
+  // asks, above the rules.
+  WITHDRAWS_PERSONS_ASK: "floor",
+  // Rung 2.1: an agent releasing a blocker that is not its own (a person's,
+  // a PR-armed one, or on a session it is not on) always asks, above the rules.
+  RELEASES_BLOCKER_NOT_ITS_OWN: "floor",
+  // Rung 2.1: an agent changing what an approved skill or rule says, runs or
+  // reaches always asks, above the rules.
+  APPROVED_SKILL_EDIT: "floor",
 } as const satisfies Record<string, "floor" | "rule" | "below" | "ambiguous">;
 
 export type GovernanceReasonRuleReach =
@@ -625,3 +643,6 @@ export function earnedStreak(
     since: oldest === null ? null : new Date(oldest).toISOString(),
   };
 }
+
+// ─── Always (pod admin's sheet; the desktop app and Relay next) ────────────
+export * from "./always-rules.js";

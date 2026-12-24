@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
     verify: vi.fn(),
     enqueue: vi.fn(),
     reconcile: vi.fn(),
+    refreshScopes: vi.fn(),
     /** Successive registry reads; the last entry repeats. */
     rowReads: [] as Array<Array<{ id: string }>>,
   };
@@ -31,6 +32,7 @@ vi.mock("@synap/api", () => ({
   verifyCpJwtWithTrust: h.verify,
   enqueueConnectionSync: h.enqueue,
   reconcileLiveConnections: h.reconcile,
+  refreshPokedConnectionScopes: h.refreshScopes,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -77,6 +79,7 @@ beforeEach(() => {
   h.verify.mockResolvedValue(CLAIMS);
   h.enqueue.mockResolvedValue(undefined);
   h.reconcile.mockResolvedValue({ ok: true, capabilities: 1, superseded: [] });
+  h.refreshScopes.mockResolvedValue({ status: "stored", scopes: ["repo"] });
 });
 
 describe("POST /sync-trigger", () => {
@@ -189,6 +192,51 @@ describe("POST /sync-trigger", () => {
     h.enqueue.mockRejectedValue(new Error("pg-boss not started"));
     const res = await post({ token: "t" });
     expect(res.status).toBe(503);
+  });
+
+  describe("what the connection may reach (granted scopes)", () => {
+    it("a (re)connection poke re-reads the scopes of the poked user's row", async () => {
+      h.verify.mockResolvedValue({ ...CLAIMS, reason: "connect" });
+      const res = await post({ token: "t" });
+      expect(res.status).toBe(202);
+      expect(h.refreshScopes).toHaveBeenCalledWith({
+        registryConnectionId: "secrets-row-1",
+        userId: "user-1",
+        providerConfigKey: "google",
+        brokerConnectionId: "nango-conn-abc",
+      });
+    });
+
+    it("a token that names no reason re-reads them too", async () => {
+      const { reason: _omitted, ...noReason } = CLAIMS;
+      h.verify.mockResolvedValue(noReason);
+      await post({ token: "t" });
+      expect(h.refreshScopes).toHaveBeenCalledTimes(1);
+    });
+
+    it("a sync poke does not read them (a grant does not change on a sync)", async () => {
+      await post({ token: "t" });
+      expect(h.refreshScopes).not.toHaveBeenCalled();
+    });
+
+    it("a row mirrored by this poke is not read twice (the mirror read it)", async () => {
+      h.verify.mockResolvedValue({ ...CLAIMS, reason: "connect" });
+      h.rowReads = [[], [{ id: "secrets-row-2" }]];
+      const res = await post({ token: "t" });
+      expect(res.status).toBe(202);
+      expect(h.refreshScopes).not.toHaveBeenCalled();
+    });
+
+    it("a failed scope read never fails the poke", async () => {
+      h.verify.mockResolvedValue({ ...CLAIMS, reason: "connect" });
+      h.refreshScopes.mockResolvedValue({
+        status: "failed",
+        reason: "unreachable",
+      });
+      const res = await post({ token: "t" });
+      expect(res.status).toBe(202);
+      expect(h.enqueue).toHaveBeenCalled();
+    });
   });
 
   it("refuses without a PUBLIC_URL audience", async () => {

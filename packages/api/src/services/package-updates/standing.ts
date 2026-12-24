@@ -12,7 +12,8 @@
  * whole-package update. None of them compares versions itself.
  *
  * Cheap: local reads only (the workspaces, the capability containers, the
- * source-linked rows, `cp_catalog_cache`). The field-by-field comparison of a
+ * source-linked rows, `cp_catalog_cache`, the renderer bundles and what the
+ * after-sync pass last read from the control plane about them). The field-by-field comparison of a
  * view/skill/automation package (one definition fetch per package) is the
  * plan's (`plan.ts`), run only for the packages this says have an update.
  *
@@ -22,10 +23,13 @@
 
 import {
   db,
+  eq,
   workspaces,
   capabilities,
   readTemplateState,
 } from "@synap/database";
+import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
+import { rendererBundles } from "@synap/database/schema";
 import {
   contentHashVersion,
   packageHasUpdate,
@@ -39,6 +43,9 @@ import {
   loadInstalledStandaloneRows,
   type InstalledStandaloneRow,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
+import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.js";
+import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
+import { templateGuessOf } from "../template-apply/template-guess.js";
 import {
   readOverlayLedger,
   resolveTemplateCatalog,
@@ -62,6 +69,15 @@ export interface InstalledPackage extends PackageStanding {
 /** The reason a package is not compared, for a person. */
 const NOT_STAMPED =
   "Installed without a version stamp, so it cannot be compared with the catalog.";
+/** A space or an extension: its differences are read without a version. */
+const SPACE_NOT_STAMPED =
+  "Its version was never recorded. Review what the template would bring: accepting records it.";
+const SEVERAL_TEMPLATES =
+  "More than one template could have made this space, so the pod cannot tell which one updates it.";
+const TEMPLATE_ELSEWHERE =
+  "Another space uses this template or looks like it, so no update is offered here.";
+const SWITCHED_OFF =
+  "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
   "Its last update did not finish: updating it again finishes it.";
@@ -94,6 +110,14 @@ function verdict(
 
 /** Fold one more installation of a package into its standing. */
 function merge(into: InstalledPackage, next: InstalledPackage): void {
+  // Switched off on one space says nothing about a space where it is on.
+  if (next.off) return;
+  if (into.off) {
+    delete into.off;
+    delete into.reason;
+    Object.assign(into, next);
+    return;
+  }
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
@@ -115,6 +139,20 @@ function key(kind: InstalledPackageKind, slug: string): string {
   return `${kind}:${slug}`;
 }
 
+/**
+ * A space's verdict. With no recorded version nothing can be compared by
+ * version, but the update's page reads the space itself: it is offered.
+ */
+function spaceVerdict(
+  installedVersion: string | null,
+  latestVersion: string | null,
+  whyNoLatest: string
+): Pick<PackageStanding, "hasUpdate" | "reason"> {
+  return latestVersion && !installedVersion
+    ? { hasUpdate: true, reason: SPACE_NOT_STAMPED }
+    : verdict(installedVersion, latestVersion, whyNoLatest);
+}
+
 /** Spaces: each one's template and the overlay packs composed onto it. */
 async function workspacePackages(): Promise<InstalledPackage[]> {
   const rows = await db
@@ -123,13 +161,16 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       name: workspaces.name,
       settings: workspaces.settings,
       packageSlug: workspaces.packageSlug,
+      provisioningProposalId: workspaces.provisioningProposalId,
       archivedAt: workspaces.archivedAt,
     })
     .from(workspaces);
   // An archived space is frozen: no pass converges it, nothing updates it.
   const active = rows.filter((w) => w.archivedAt == null);
   const slugs = active.flatMap((w) =>
-    templateSlugsOf(w.settings).concat(w.packageSlug ? [w.packageSlug] : [])
+    templateSlugsOf(w.settings).concat(
+      w.packageSlug ?? templateGuessOf(w)?.slug ?? []
+    )
   );
   if (slugs.length === 0) return [];
   const catalog = await resolveTemplateCatalog(slugs);
@@ -140,10 +181,40 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
     ])
   );
 
+  const stateOf = (w: (typeof active)[number]) =>
+    readTemplateState(w.settings, { packageSlug: w.packageSlug });
+  // One template, one space: every space that has it or looks like it.
+  const claims = active.map(
+    (w) => stateOf(w)?.slug ?? templateGuessOf(w)?.slug
+  );
   const out: InstalledPackage[] = [];
   for (const w of active) {
-    const state = readTemplateState(w.settings, { packageSlug: w.packageSlug });
-    const slug = state?.slug ?? null;
+    const state = stateOf(w);
+    const guess = templateGuessOf(w);
+    const latestLegacy = guess && catalog.latestBySlug.get(guess.slug);
+    if (guess && latestLegacy) {
+      const legacy = guess.slug;
+      const reason = guess.several
+        ? SEVERAL_TEMPLATES
+        : claims.filter((c) => c === legacy).length > 1
+          ? TEMPLATE_ELSEWHERE
+          : null;
+      out.push({
+        slug: legacy,
+        kind: "workspace",
+        name: w.name,
+        installedVersion: null,
+        latestVersion: latestLegacy,
+        ...(reason
+          ? { hasUpdate: null, reason }
+          : spaceVerdict(null, latestLegacy, NOT_IN_CATALOG)),
+        // An update must not reach a space nobody can name the template of.
+        workspaceIds: reason ? [] : [w.id],
+        containerIds: [],
+        rows: [],
+      });
+    }
+    const slug = guess ? null : (state?.slug ?? null);
     if (slug) {
       const health = templateHealthFor(
         slug,
@@ -158,7 +229,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         !packageHasUpdate(health.installedVersion, health.latestVersion);
       const v = unfinished
         ? { hasUpdate: true, reason: UNFINISHED }
-        : verdict(
+        : spaceVerdict(
             health.installedVersion,
             health.latestVersion,
             lifecycleReason(health.lifecycle, health.replacedBy)
@@ -177,6 +248,22 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       });
     }
     for (const overlay of readOverlayLedger(w.settings)) {
+      if (overlay.off) {
+        out.push({
+          slug: overlay.slug,
+          kind: "workspace",
+          name: names.get(overlay.slug) ?? overlay.slug,
+          installedVersion: overlay.version,
+          latestVersion: catalog.latestBySlug.get(overlay.slug) ?? null,
+          hasUpdate: false,
+          off: true,
+          reason: SWITCHED_OFF,
+          workspaceIds: [], // an apply must not reach this space
+          containerIds: [],
+          rows: [],
+        });
+        continue;
+      }
       const health = templateHealthFor(
         overlay.slug,
         overlay.version,
@@ -189,7 +276,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...verdict(
+        ...spaceVerdict(
           health.installedVersion,
           health.latestVersion,
           lifecycleReason(health.lifecycle, health.replacedBy)
@@ -304,6 +391,45 @@ async function standalonePackages(): Promise<InstalledPackage[]> {
   return out;
 }
 
+/** Never read from the control plane yet: the after-sync pass has not run. */
+const RENDERERS_NOT_READ =
+  "This pod has not read its control plane's renderers yet: it does every 10 minutes.";
+
+/**
+ * Every installed renderer pack from Synap's control plane (the after-sync
+ * pass reads each one, decision d69849d3): the installed version against the
+ * newest one the pass read. A pass that was refused leaves the last version
+ * it read, else says why there is none.
+ */
+async function rendererBundlePackages(): Promise<InstalledPackage[]> {
+  const rows = await db
+    .select({ slug: rendererBundles.slug, version: rendererBundles.version })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.source, OFFICIAL_SOURCE_ID))
+    .orderBy(rendererBundles.slug);
+  if (rows.length === 0) return [];
+  const latest = await readRendererBundleLatest();
+  return rows.map((row) => {
+    const read = latest.get(row.slug);
+    const latestVersion = read?.latestVersion ?? null;
+    return {
+      slug: row.slug,
+      kind: "renderer-bundle" as const,
+      name: rendererBundleName(row.slug),
+      installedVersion: row.version,
+      latestVersion,
+      ...verdict(
+        row.version,
+        latestVersion,
+        read?.reason ?? RENDERERS_NOT_READ
+      ),
+      workspaceIds: [],
+      containerIds: [],
+      rows: [],
+    };
+  });
+}
+
 /**
  * Every installed package with its verdict, one per slug + kind, sorted by
  * kind then slug. A failed read THROWS: a reader must never show "nothing
@@ -314,6 +440,7 @@ export async function listInstalledPackages(): Promise<InstalledPackage[]> {
     ...(await workspacePackages()),
     ...(await capabilityPackages()),
     ...(await standalonePackages()),
+    ...(await rendererBundlePackages()),
   ];
   const byKey = new Map<string, InstalledPackage>();
   for (const p of all) {
@@ -336,6 +463,7 @@ export function toStanding(p: InstalledPackage): PackageStanding {
     installedVersion: p.installedVersion,
     latestVersion: p.latestVersion,
     hasUpdate: p.hasUpdate,
+    ...(p.off ? { off: true } : {}),
     ...(p.reason ? { reason: p.reason } : {}),
   };
 }

@@ -15,7 +15,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ setStartPageDoor: vi.fn() }));
+const h = vi.hoisted(() => ({
+  setStartPageDoor: vi.fn(),
+  setProjectHome: vi.fn(),
+}));
 
 vi.mock("../../../services/workspace-ops-doors.js", async (importOriginal) => ({
   ...(await importOriginal<
@@ -24,13 +27,21 @@ vi.mock("../../../services/workspace-ops-doors.js", async (importOriginal) => ({
   setStartPageDoor: h.setStartPageDoor,
 }));
 
+vi.mock("../../../services/surfaces/project-home.js", () => ({
+  setProjectHome: h.setProjectHome,
+}));
+
 import { tools } from "../tools/index.js";
-import { TOOL_GROUPS, groupsForLoadSkillRef } from "../tool-profiles.js";
+import { groupsForLoadSkillRef } from "../tool-profiles.js";
+import { toolGroupMembers } from "../define-tool.js";
 import { buildHandlers } from "../handlers/build.js";
 import { workspaceHandlers } from "../handlers/workspace.js";
 
 const WS = "00000000-0000-4000-8000-0000000000c1";
 const VIEW = "00000000-0000-4000-8000-0000000000c2";
+const DOC = "00000000-0000-4000-8000-0000000000c3";
+const PROJECT = "00000000-0000-4000-8000-0000000000c4";
+const GOAL = "00000000-0000-4000-8000-0000000000c5";
 
 function ctx(toolName: string, args: Record<string, unknown>, extra = {}) {
   return {
@@ -48,6 +59,7 @@ function body(result: { content: Array<{ text?: string }> }) {
 }
 
 beforeEach(() => {
+  h.setProjectHome.mockReset();
   h.setStartPageDoor.mockReset();
   h.setStartPageDoor.mockResolvedValue({
     status: "proposed",
@@ -73,7 +85,7 @@ describe("the agent UI doors are listed and unlocked with the build tools", () =
   });
 
   it("both new tools sit in the build group that the synap-ui skill unlocks", () => {
-    expect(TOOL_GROUPS.build).toEqual(
+    expect(toolGroupMembers().build).toEqual(
       expect.arrayContaining(["synap_update_view", "synap_set_start_page"])
     );
     expect(groupsForLoadSkillRef("system/synap-ui/skill")).toContain("build");
@@ -137,6 +149,21 @@ describe("synap_set_start_page builds the one start-page descriptor", () => {
     });
   });
 
+  it("a view: a bento as the space's Home (finding 963f50e9)", async () => {
+    await run({ viewId: VIEW, title: "Cockpit" });
+    expect(h.setStartPageDoor.mock.calls[0]![1]).toEqual({
+      workspaceId: WS,
+      primarySurface: { kind: "view", viewId: VIEW, title: "Cockpit" },
+      reasoning: undefined,
+    });
+  });
+
+  it("refuses a view and a cell at once, without reaching the door", async () => {
+    const out = await run({ viewId: VIEW, cellKey: "generated:a" });
+    expect(body(out as never).error).toMatch(/exactly one start page/);
+    expect(h.setStartPageDoor).not.toHaveBeenCalled();
+  });
+
   it("a pod-app website", async () => {
     await run({
       url: "https://leads.example.com",
@@ -165,5 +192,105 @@ describe("synap_set_start_page builds the one start-page descriptor", () => {
     const out = await run({ cellKey: "generated:a", url: "https://a.example" });
     expect(body(out as never).error).toMatch(/exactly one start page/);
     expect(h.setStartPageDoor).not.toHaveBeenCalled();
+  });
+
+  it("a document: a markdown or HTML page as the space's Home", async () => {
+    await run({ documentId: DOC, title: "Welcome" });
+    expect(h.setStartPageDoor.mock.calls[0]![1]).toEqual({
+      workspaceId: WS,
+      primarySurface: { kind: "document", documentId: DOC, title: "Welcome" },
+      reasoning: undefined,
+    });
+  });
+
+  it("refuses a document and a view at once, without reaching the door", async () => {
+    const out = await run({ documentId: DOC, viewId: VIEW });
+    expect(body(out as never).error).toMatch(/exactly one start page/);
+    expect(h.setStartPageDoor).not.toHaveBeenCalled();
+  });
+
+  it("refuses a space and a project together, and neither", async () => {
+    const both = await run({ projectId: PROJECT, documentId: DOC });
+    expect(body(both as never).error).toMatch(/not both/);
+    const neither = await workspaceHandlers.synap_set_start_page!(
+      ctx("synap_set_start_page", { documentId: DOC })
+    );
+    expect(body(neither as never).error).toMatch(/workspaceId or projectId/);
+    expect(h.setStartPageDoor).not.toHaveBeenCalled();
+    expect(h.setProjectHome).not.toHaveBeenCalled();
+  });
+});
+
+describe("synap_set_start_page for a project goes through the surface door's Home write", () => {
+  const runProject = (args: Record<string, unknown>) =>
+    workspaceHandlers.synap_set_start_page!(
+      ctx("synap_set_start_page", { projectId: PROJECT, ...args })
+    );
+
+  it("a document becomes the project's Home; the space door is not touched", async () => {
+    h.setProjectHome.mockResolvedValue({ status: "attached", linkId: "l1" });
+    const out = await runProject({ documentId: DOC, title: "Brief" });
+    expect(body(out as never)).toMatchObject({
+      status: "attached",
+      projectId: PROJECT,
+    });
+    expect(h.setProjectHome.mock.calls[0]![1]).toEqual({
+      projectId: PROJECT,
+      keyWorkspaceId: null,
+      choice: { kind: "document", documentId: DOC, title: "Brief" },
+    });
+    expect(h.setStartPageDoor).not.toHaveBeenCalled();
+  });
+
+  it("clear takes the project's Home off", async () => {
+    h.setProjectHome.mockResolvedValue({ status: "cleared", outcomes: [] });
+    await runProject({ clear: true });
+    expect(h.setProjectHome.mock.calls[0]![1]).toEqual({
+      projectId: PROJECT,
+      keyWorkspaceId: null,
+      choice: null,
+    });
+  });
+
+  it("a cell or a website on a project is refused with the door that makes it", async () => {
+    const cell = await runProject({ cellKey: "generated:a" });
+    expect(body(cell as never).error).toMatch(/synap_promote_cell_to_renderer/);
+    const site = await runProject({ url: "https://a.example" });
+    expect(body(site as never).error).toMatch(/a space's start page/);
+    expect(h.setProjectHome).not.toHaveBeenCalled();
+  });
+
+  it("a goal takes the same write, named by trackId; never with another owner", async () => {
+    h.setProjectHome.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const runGoal = (args: Record<string, unknown>) =>
+      workspaceHandlers.synap_set_start_page!(
+        ctx("synap_set_start_page", { trackId: GOAL, ...args })
+      );
+    const out = await runGoal({ viewId: VIEW });
+    expect(body(out as never)).toMatchObject({
+      status: "proposed",
+      trackId: GOAL,
+    });
+    expect(h.setProjectHome.mock.calls[0]![1]).toEqual({
+      trackId: GOAL,
+      keyWorkspaceId: null,
+      choice: { kind: "view", viewId: VIEW },
+    });
+    const both = await runGoal({ projectId: PROJECT, viewId: VIEW });
+    expect(body(both as never).error).toMatch(/not both/);
+    const cell = await runGoal({ cellKey: "generated:a" });
+    expect(body(cell as never).error).toMatch(/target \{kind: 'track'\}/);
+    expect(h.setProjectHome).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refusal of the surface door is the tool's error, not a success", async () => {
+    h.setProjectHome.mockResolvedValue({
+      status: "refused",
+      error: "No such document",
+    });
+    const out = (await runProject({ documentId: DOC })) as {
+      isError?: boolean;
+    };
+    expect(out.isError).toBe(true);
   });
 });

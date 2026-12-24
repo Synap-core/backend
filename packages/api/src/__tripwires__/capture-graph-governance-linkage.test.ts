@@ -49,12 +49,17 @@ const read = (rel: string) => readFileSync(join(API_SRC, rel), "utf8");
 describe("capture/approval graph writes carry their governance receipt", () => {
   it("entities.create stamps the composite caller's governanceProposalId onto the event", () => {
     const src = read("routers/entities/create.ts");
-    // The `.completed` append is the row `getTemporalNeighbors` scans.
+    // The `.completed` row `getTemporalNeighbors` scans is the create's echo,
+    // appended under its receipt (durable events E-gamma): the receipt names
+    // the proposal the door binds here.
     const call = src.slice(
-      src.indexOf("await recordDomainMutation({"),
-      src.indexOf("await recordDomainMutation({") + 2600
+      src.indexOf("const factProposalId ="),
+      src.indexOf("const factProposalId =") + 2600
     );
-    expect(call).toContain("recordDomainMutation");
+    expect(call).toContain("const factProposalId =");
+    expect(call).toMatch(
+      /entityFactReceipt\(\{[\s\S]{0,400}?proposalId: factProposalId/
+    );
     expect(call).toContain("autoApprovedProposalId");
     // The fallback is what a composite caller supplies.
     expect(call).toMatch(/governanceProposalId/);
@@ -88,11 +93,20 @@ describe("capture/approval graph writes carry their governance receipt", () => {
     // (shared with the re-decide of a revised graph), declared at the END of
     // the file: its CALL in the auto-apply is the anchor, and the helper must
     // still be what runs `materializeCompositeGraph(`.
-    const materializeAt = src.indexOf("materializeAgentGraphUnderReceipt(\n");
+    //
+    // The CALL is the first `materializeAgentGraphUnderReceipt(` that is not
+    // the declaration, however the line wraps: the anchor used to be the
+    // name followed by a NEWLINE, and a call that fits on one line (wrapped
+    // in a try, 3 Dec 2026) made the declaration the first match.
+    const materializeAt = src.search(
+      /(?<!function )materializeAgentGraphUnderReceipt\(/
+    );
     expect(materializeAt).toBeGreaterThan(0);
     const helperAt = src.indexOf(
       "export async function materializeAgentGraphUnderReceipt("
     );
+    // Self-check: the anchor found a CALL, not the declaration itself.
+    expect(src.slice(materializeAt - 9, materializeAt)).not.toBe("function ");
     expect(helperAt).toBeGreaterThan(materializeAt);
     expect(
       src.indexOf("materializeCompositeGraph(\n", helperAt)

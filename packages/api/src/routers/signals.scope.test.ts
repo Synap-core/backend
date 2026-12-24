@@ -23,6 +23,7 @@ const groupsSpy = vi.fn();
 const notifListSpy = vi.fn();
 const eventsReadSpy = vi.fn();
 const owedSpy = vi.fn();
+const owedCountSpy = vi.fn();
 const reviewSpy = vi.fn();
 const activitySpy = vi.fn();
 const landedSpy = vi.fn();
@@ -46,6 +47,24 @@ vi.mock("../services/focus-sessions/owed-outputs.js", async (orig) => ({
     owedSpy(...args);
     return [];
   },
+  // THE owed number, counted in SQL (decision a93a7086): same lens as the page.
+  countNeedsYouOwed: async (...args: unknown[]) => {
+    owedCountSpy(...args);
+    return {
+      folds: {
+        needsYou: 0,
+        working: 0,
+        stopped: 0,
+        stoppedSessions: 0,
+        reviewLater: 0,
+        fromSystem: 0,
+        changesToReview: 0,
+      },
+      total: 0,
+      headline: new Set(),
+      openPrSessionIds: new Set(),
+    };
+  },
 }));
 
 const issuersSpy = vi.fn();
@@ -56,12 +75,21 @@ vi.mock("../services/signals/access-requests.js", async (orig) => ({
   listPendingIssuers: async (...args: unknown[]) => issuersSpy(...args),
   listPendingAppRequests: async (...args: unknown[]) => appRequestsSpy(...args),
   listPendingKeyRequests: async (...args: unknown[]) => keyRequestsSpy(...args),
+  // The AIs held on their old limit (one limit per AI): pinned by their own
+  // suite (`access-requests.pglite.test.ts`); none here (this file's db is a
+  // stub with no `pod_settings`).
+  listHeldAgents: async () => ({ rows: [], truncated: false }),
 }));
 const brokenConnectionsSpy = vi.fn();
 // The sessions waiting on a permission (D-R1): pinned by their own suites
 // (`needs-you-folds.tripwire.test.ts`, `permission-sessions.pglite.test.ts`);
 // none here (this file creates no session_runners table).
 vi.mock("../services/signals/permission-sessions.js", () => ({
+  // 0497: the population read the router calls (terminal waits + nobody runs).
+  listSessionsWaitingOnYouToRun: async () => ({
+    sessions: [],
+    truncated: false,
+  }),
   listSessionsWaitingForPermission: async () => ({
     sessions: [],
     truncated: false,
@@ -70,6 +98,16 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async (...args: unknown[]) =>
     brokenConnectionsSpy(...args),
+}));
+// What recent approvals landed that needs the person: pinned by its own
+// PGlite suite (`landed-needs.pglite.test.ts`); none here.
+vi.mock("../services/signals/landed-needs.js", () => ({
+  listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
+}));
+// An agent's proposed decisions, the same half's other read: pinned by their
+// own PGlite suite (`proposed-decisions.pglite.test.ts`); none here.
+vi.mock("../services/signals/proposed-decisions.js", () => ({
+  listProposedDecisionsPerson: async () => ({ rows: [], truncated: false }),
 }));
 // The viewer's open space invites: pinned by their own PGlite suite
 // (`space-invites.pglite.test.ts`); none here.
@@ -204,6 +242,9 @@ describe("signals.list — needs-you lens forwards the scope to every half", () 
     expect(owedSpy).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: S, trackId: T, needsYouLens: true })
     );
+    expect(owedCountSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: S, trackId: T })
+    );
     expect(reviewSpy).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: S, trackId: T })
     );
@@ -259,13 +300,21 @@ describe("signals.list — history lens (Happened)", () => {
     );
   });
 
-  for (const scope of [{ projectId: P }, { trackId: T }]) {
-    it(`SUPPRESSES the events half under ${Object.keys(scope)[0]} rather than returning it unnarrowed`, async () => {
-      await caller().list({ lens: "history", ...scope });
-      expect(eventsReadSpy).not.toHaveBeenCalled();
-      expect(activitySpy).toHaveBeenCalledTimes(1);
-    });
-  }
+  it("SUPPRESSES the events half under trackId rather than returning it unnarrowed", async () => {
+    await caller().list({ lens: "history", trackId: T });
+    expect(eventsReadSpy).not.toHaveBeenCalled();
+    expect(activitySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a project's events through its filed records and sessions (events.read projectId)", async () => {
+    await caller().list({ lens: "history", projectId: P });
+    expect(eventsReadSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: P })
+    );
+    expect(activitySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: P })
+    );
+  });
 
   it("passes the cursor as the ledger's and the events' exclusive upper bound", async () => {
     const cursor = "2026-10-01T00:00:00.000Z";
@@ -325,6 +374,30 @@ describe("signals.list — page lens reports failed halves per class", () => {
     expect(page!.status).toBeNull();
     expect(page!.statusUnreadable).toBe(true);
     expect(page!.happened.unreadable).toEqual([]);
+  });
+
+  it("classes: [blocking] reads no liveness, outputs or activity, and says those classes were not asked", async () => {
+    const { page } = await caller().list({
+      lens: "page",
+      classes: ["blocking"],
+    });
+    expect(activitySpy).not.toHaveBeenCalled();
+    expect(eventsReadSpy).not.toHaveBeenCalled();
+    expect(landedSpy).not.toHaveBeenCalled();
+    expect(page!.happening.notAsked).toBe(true);
+    expect(page!.produced.notAsked).toBe(true);
+    expect(page!.happened.notAsked).toBe(true);
+    // Blocking is read as ever: not marked, its needs-you number counted.
+    expect(page!.blocking.notAsked).toBeUndefined();
+    expect(owedSpy).toHaveBeenCalled();
+  });
+
+  it("without classes the page reads every class (the default is unchanged)", async () => {
+    const { page } = await caller().list({ lens: "page" });
+    expect(activitySpy).toHaveBeenCalled();
+    expect(landedSpy).toHaveBeenCalled();
+    expect(page!.happened.notAsked).toBeUndefined();
+    expect(page!.produced.notAsked).toBeUndefined();
   });
 
   it("a failed outputs read marks Produced", async () => {
@@ -541,6 +614,55 @@ describe("signals.list — a data change is a DATA line (work + data)", () => {
     );
     // …and `happenedItemOfEvent` stays the authority over what came back.
     expect(r.signals.map((s) => s.id)).toEqual(["event:c"]);
+  });
+});
+
+describe("signals.list — history lens, partial on request (time plan slice 10)", () => {
+  const event = {
+    id: "ev",
+    timestamp: new Date("2026-12-13T10:00:00.000Z"),
+    type: "entity.create.completed",
+    subjectType: "entity",
+    subjectId: "e1",
+    source: "api",
+    data: { profileSlug: "contact" },
+  };
+
+  it("one failed half: the other half's rows, the failed one named", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    eventsReadSpy.mockResolvedValue([event]);
+    const r = await caller().list({ lens: "history", partial: true });
+    expect(r.signals.map((s) => s.id)).toEqual(["event:ev"]);
+    expect(r.unreadable).toEqual(["activity"]);
+  });
+
+  it("without the flag, one failed half still fails the read", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    eventsReadSpy.mockResolvedValue([event]);
+    await expect(caller().list({ lens: "history" })).rejects.toThrow(
+      "ledger down"
+    );
+  });
+
+  it("every half failed: the read fails, never an empty page", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    eventsReadSpy.mockRejectedValue(new Error("events down"));
+    await expect(
+      caller().list({ lens: "history", partial: true })
+    ).rejects.toThrow("ledger down");
+  });
+
+  it("under a track only the ledger is read: its failure is the whole read", async () => {
+    activitySpy.mockRejectedValue(new Error("ledger down"));
+    await expect(
+      caller().list({ lens: "history", trackId: T, partial: true })
+    ).rejects.toThrow("ledger down");
+  });
+
+  it("nothing failed: no unreadable marker", async () => {
+    eventsReadSpy.mockResolvedValue([event]);
+    const r = await caller().list({ lens: "history", partial: true });
+    expect(r).not.toHaveProperty("unreadable");
   });
 });
 
@@ -800,5 +922,100 @@ describe("signals.needsYou — include context", () => {
     expect(rows.map((s) => s.id).sort()).toEqual([...all].sort());
     expect(reader).toMatchObject({ userId: "user-1", timelineItems: 6 });
     expect(r.context).toEqual(read);
+  });
+});
+
+describe("signals.needsYou — opt-in fold paging and lean rows", () => {
+  // Seven broken tools: seven distinct headline rows, newest first by age.
+  const broken = Array.from({ length: 7 }, (_, i) => ({
+    capabilityId: `cap-${i}`,
+    name: `Tool ${i}`,
+    brokenAt: new Date(Date.UTC(2026, 9, 12, 7, i)),
+  }));
+  const seed = () =>
+    brokenConnectionsSpy.mockResolvedValue({ rows: broken, truncated: false });
+
+  it("a call that sends none of fold / offset / detail is answered as it always was", async () => {
+    seed();
+    const r = await caller().needsYou();
+    expect(Object.keys(r)).toEqual(["lens", "count", "rows", "truncated"]);
+    expect(Object.keys(r.rows)).toEqual([
+      "needs_you",
+      "working",
+      "stopped",
+      "review_later",
+      "from_system",
+      "changes_to_review",
+    ]);
+    expect(r.rows.needs_you).toHaveLength(7);
+    expect("paging" in r).toBe(false);
+    // `detail: "full"` is the same answer, byte for byte.
+    expect(JSON.stringify(await caller().needsYou({ detail: "full" }))).toBe(
+      JSON.stringify(r)
+    );
+    expect(r.rows.needs_you.every((s) => s.access !== undefined)).toBe(true);
+  });
+
+  it("pages ONE fold through a queue larger than a page: right total / nextOffset, no row lost or repeated", async () => {
+    seed();
+    const whole = (await caller().needsYou()).rows.needs_you.map((s) => s.id);
+    const seen: string[] = [];
+    let offset = 0;
+    const pages: Array<{ total: number; offset: number; next?: number }> = [];
+    for (let guard = 0; guard < 10; guard++) {
+      const r = await caller().needsYou({
+        fold: "needs_you",
+        limit: 3,
+        ...(offset ? { offset } : {}),
+      });
+      expect(r.paging).toMatchObject({ fold: "needs_you", offset });
+      pages.push({
+        total: r.paging!.total,
+        offset: r.paging!.offset,
+        next: r.paging!.nextOffset,
+      });
+      expect(r.truncated).toBe(r.paging!.nextOffset !== undefined);
+      // The other folds are [], their numbers are in `count.folds`.
+      expect(r.rows.working).toEqual([]);
+      seen.push(...r.rows.needs_you.map((s) => s.id));
+      if (r.paging!.nextOffset === undefined) break;
+      offset = r.paging!.nextOffset;
+    }
+    expect(pages).toEqual([
+      { total: 7, offset: 0, next: 3 },
+      { total: 7, offset: 3, next: 6 },
+      { total: 7, offset: 6, next: undefined },
+    ]);
+    expect(seen).toEqual(whole);
+  });
+
+  it("lean keeps what a triager reads and drops the rest", async () => {
+    seed();
+    const lean = await caller().needsYou({ fold: "needs_you", detail: "lean" });
+    const full = await caller().needsYou({ fold: "needs_you" });
+    const row = lean.rows.needs_you[0]!;
+    expect(row.id).toBe(full.rows.needs_you[0]!.id);
+    expect(row.title).toBe(full.rows.needs_you[0]!.title);
+    expect("access" in row).toBe(false);
+    expect(JSON.stringify(lean).length).toBeLessThan(
+      JSON.stringify(full).length
+    );
+    // Lean without a fold: every fold, lean.
+    const all = await caller().needsYou({ detail: "lean" });
+    expect("access" in all.rows.needs_you[0]!).toBe(false);
+    expect("paging" in all).toBe(false);
+  });
+
+  it("an offset without a fold is refused, saying so; an unknown fold is refused with the valid ones", async () => {
+    seed();
+    await expect(caller().needsYou({ offset: 3 })).rejects.toThrow(
+      /pass `fold` too/
+    );
+    await expect(
+      caller().needsYou({ fold: "nonsense" as never })
+    ).rejects.toThrow(/needs_you/);
+    await expect(
+      caller().needsYou({ fold: "nonsense" as never })
+    ).rejects.toThrow(/changes_to_review/);
   });
 });

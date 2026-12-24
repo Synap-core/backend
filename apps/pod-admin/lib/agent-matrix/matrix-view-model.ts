@@ -11,17 +11,17 @@
  */
 
 import {
-  MATRIX_MARKS,
+  matrixMarkMode,
   MATRIX_VERDICTS,
   canWidenAnswer,
   type AgentMatrix,
   type MatrixAgentRow,
   type MatrixCell,
   type MatrixColumn,
-  type MatrixMark,
   type MatrixProbe,
   type MatrixProbeAnswer,
 } from "@synap-core/types/agent-matrix";
+import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import type { NextRungOutcome } from "@synap-core/types/trust-ladder";
 import {
   buildObjectActionTitle,
@@ -31,18 +31,17 @@ import {
 // ─── Marks ──────────────────────────────────────────────────────────────────
 
 export interface MarkView {
-  glyph: string;
-  tone: (typeof MATRIX_MARKS)[MatrixMark]["tone"];
-  /** The mark's words ("Acts", "Mixed"). */
+  /** The mark as the run mode the one verdict mark draws. */
+  mode: ActionRunMode | "mixed";
+  /** The mark’s words ("Goes ahead", "Mixed"). */
   label: string;
-  /** The split in words, only when it is mixed ("2 acts, 1 asks first"). */
+  /** The split in words, only when it is mixed ("2 goes ahead, 1 asks first"). */
   splitWords: string | null;
 }
 
 export function markView(cell: Pick<MatrixCell, "mark" | "split">): MarkView {
   return {
-    glyph: MATRIX_MARKS[cell.mark].glyph,
-    tone: MATRIX_MARKS[cell.mark].tone,
+    mode: matrixMarkMode(cell.mark),
     label: resolveMatrixMarkLabel(cell.mark),
     splitWords:
       cell.mark === "mixed"
@@ -228,20 +227,22 @@ export const agentRowKey = (agentUserId: string) => `agent:${agentUserId}`;
 
 /** The query param that narrows Approvals (list and grid) to one agent. */
 export const AGENT_PARAM = "agent";
-/** The query param that opens Approvals' grid (every agent, grouped). */
+/** The query param that picks Approvals' view (list, by tool, by work). */
 export const VIEW_PARAM = "view";
+/** Approvals' agent × work matrix (`?view=work`; `?view=grid` is by tool, lane W3). */
+export const WORK_VIEW = "work";
 
 /**
  * Approvals (it folded Agents & work in, decision b387ca45 D5): its list, the
- * whole grid, or one agent's row of the grid.
+ * whole agent × work matrix, or one agent's row of it.
  */
 export function agentsAndWorkHref(
   base: string,
   target: { agentUserId: string } | "grid" | null = null
 ): string {
-  if (target === "grid") return `${base}?${VIEW_PARAM}=grid`;
+  if (target === "grid") return `${base}?${VIEW_PARAM}=${WORK_VIEW}`;
   if (target)
-    return `${base}?${VIEW_PARAM}=grid&${AGENT_PARAM}=${encodeURIComponent(target.agentUserId)}`;
+    return `${base}?${VIEW_PARAM}=${WORK_VIEW}&${AGENT_PARAM}=${encodeURIComponent(target.agentUserId)}`;
   return base;
 }
 

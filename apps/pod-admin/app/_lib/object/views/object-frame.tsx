@@ -9,6 +9,13 @@
  * (`views/*`) fetches, decides and composes the `ObjectPage`; the frame only
  * says how loading, a failed read and the loaded page are presented, which
  * crumbs lead back, and where another object of a kind opens in it.
+ *
+ * A cell that IS the object's page (`presentation: page`, frame contract 37:
+ * the room, an entity drawn by its own renderer) is placed by `page`: the
+ * frame draws no object page around it (no header, facts, Advanced, linked
+ * object or fixed-height box), only its WINDOW controls overlaid on the
+ * cell's top row (`page-window.ts`), and tells the cell where it sits and
+ * how much of that row the controls take (`PageCellPlace`).
  */
 
 import type { ReactNode } from "react";
@@ -20,8 +27,19 @@ import {
 import type { LoadFailure } from "../load-failure";
 import type { ObjectCrumb } from "../object-header";
 import { ObjectPage, type ObjectPageProps } from "../object-page";
-import { OpenInAppLink } from "../open-in-app-link";
 import { objectReadsWide } from "../object-width";
+import type { PageCellPlace } from "./page-window";
+
+/** A page cell, as a view hands it to its frame. */
+export interface ObjectFramePage {
+  /** The object it is the page of (the window controls' Side panel, Share). */
+  kind: string;
+  id: string;
+  /** Its name: the frame's accessible name while the cell draws its own header. */
+  title: string;
+  /** The cell, told where it is placed (`placement`, `hostInset` in its init). */
+  cell: (place: PageCellPlace) => ReactNode;
+}
 
 export interface ObjectFrame {
   loading: (label: string) => ReactNode;
@@ -29,16 +47,22 @@ export interface ObjectFrame {
     kind: string;
     id: string;
     failure: LoadFailure;
-    /**
-     * `false` for an object the Synap app has no page for (a computer, a
-     * connected app): no "Open in app" beside the failure. Word the failure
-     * to match (`loadFailure(..., { inApp: false })`).
-     */
-    openIn?: boolean;
   }) => ReactNode;
   object: (props: ObjectPageProps) => ReactNode;
+  /**
+   * A page cell as the whole region, with only the window controls. A frame
+   * without it (the console's) is never handed one: the view draws the cell
+   * inside `object` there, as for an older bundle.
+   */
+  page?: (page: ObjectFramePage) => ReactNode;
   /** Crumbs above the title. A receiver has none; the console names its list. */
   breadcrumb?: (title: string) => ObjectCrumb[];
+  /**
+   * The address parameter an object page's tab lives in here, when it is not
+   * the page's own (`OBJECT_TAB_PARAM`): a panel beside a page must not turn
+   * that page's tab.
+   */
+  tabParam?: string;
   /** Where another object of `kind` opens in this frame ("Run again" lands there). */
   pathFor?: (kind: string, id: string) => string;
 }
@@ -50,15 +74,21 @@ export interface ObjectFrame {
  * list's width. The receiver card's twin is `openWidth`.
  */
 export function consoleWidth(
-  props: { rail?: ObjectPageProps["rail"]; header?: { kind: string } },
+  props: {
+    rail?: ObjectPageProps["rail"];
+    wide?: boolean;
+    header?: { kind: string };
+  },
   listWidth: PageWidth | undefined
 ): PageWidth | undefined {
-  return props.rail || objectReadsWide(props.header?.kind) ? "wide" : listWidth;
+  return props.rail || props.wide || objectReadsWide(props.header?.kind)
+    ? "wide"
+    : listWidth;
 }
 
 /**
  * The console's frame: the page itself, under a crumb back to `list`. A
- * self-service list (`/my-computers`) passes its `personal` column width.
+ * self-service list (`/my-devices`) passes its `personal` column width.
  */
 export function consoleFrame(list: {
   label: string;
@@ -77,7 +107,7 @@ export function consoleFrame(list: {
         <PageSkeleton rows={3} label={label} />
       </PageShell>
     ),
-    failure: ({ kind, id, failure, openIn = true }) => (
+    failure: ({ kind, failure }) => (
       <PageShell width={list.width}>
         <ObjectPage
           header={{
@@ -86,9 +116,6 @@ export function consoleFrame(list: {
             summary: failure.message,
             status: { kind: "unknown", label: failure.chip },
             breadcrumb: crumbs(failure.chip),
-            secondaryActions: openIn ? (
-              <OpenInAppLink type={kind} id={id} />
-            ) : undefined,
           }}
         />
       </PageShell>

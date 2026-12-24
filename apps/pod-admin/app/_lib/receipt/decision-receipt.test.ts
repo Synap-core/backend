@@ -84,6 +84,47 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
     expect(readApproveAnswer({ success: false }).state).toBe("failed");
     expect(readApproveAnswer({}).state).toBe("failed");
   });
+
+  // Live 3 Dec 2026: a capture of five filed one item, and the toast said
+  // "Couldn't approve this request. Nothing changed. Try again."
+  it("a capture that filed part of itself says what landed and what needs you, never “nothing changed”", () => {
+    const answer = {
+      success: false,
+      partial: {
+        filed: 4,
+        total: 5,
+        needsYou: [
+          {
+            fix: {
+              kind: "share_kind",
+              kindName: "Source",
+              spaceName: "Content OS",
+            },
+          },
+        ],
+      },
+    };
+    const r = decisionReceipt(readApproveAnswer(answer));
+    expect(r).toEqual({
+      title: "4 of 5 filed",
+      description: "1 needs you: make Source usable in Content OS",
+      tone: "default",
+      undo: false,
+    });
+    expect(words(r)).not.toMatch(/Nothing changed|Couldn’t approve/);
+    // Two items, one with no fix the pod can name: the count, and a door.
+    const two = decisionReceipt(
+      readApproveAnswer({
+        success: false,
+        partial: { filed: 1, total: 4, needsYou: [{}, {}] },
+      })
+    );
+    expect(two).toMatchObject({
+      title: "1 of 4 filed",
+      description: "2 need you: open the request to fix it.",
+    });
+    expect(words(two)).not.toMatch(BANNED);
+  });
 });
 
 describe("decisionReceipt: each outcome, its words", () => {
@@ -275,6 +316,23 @@ describe("batchApproveReceipt: per row, like the page lists them", () => {
     expect(batchApproveReceipt({ approved: 0, failed: 2 })).toMatchObject({
       title: "Nothing approved",
       tone: "danger",
+    });
+  });
+});
+
+describe("batchApproveReceipt: one line, N applied, M refused, K need your input", () => {
+  it("says the items Approve all left out for the person's input (decision d3bf0b7b)", () => {
+    const r = batchApproveReceipt({ approved: 3, failed: 1, needsInput: 2 });
+    expect(r.title).toBe("Approved 3 of 4 requests");
+    expect(r.description).toBe(
+      "1 couldn’t be approved: the reason is listed on the page. 2 need your input: they are listed on the page."
+    );
+    expect(
+      batchApproveReceipt({ approved: 2, failed: 0, needsInput: 1 })
+    ).toMatchObject({
+      title: "Approved 2 requests",
+      description: "1 needs your input: it is listed on the page.",
+      tone: "success",
     });
   });
 });

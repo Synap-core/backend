@@ -44,7 +44,15 @@ import { documentPassages } from "../schema/document-passages.js";
 import { statusWaitEpisode } from "../schema/status-wait-episode.js";
 import { agentConfigs } from "../schema/agent-configs.js";
 import { agentTemplates } from "../schema/agent-templates.js";
+import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
+import { links } from "../schema/links.js";
+import { waits } from "../schema/waits.js";
+import { eventOutbox } from "../schema/event-outbox.js";
+import { writeReceipts } from "../schema/write-receipts.js";
+import { connectionSyncState } from "../schema/connection-sync-state.js";
+import { views } from "../schema/views.js";
+import { codeHostLandings } from "../schema/code-host-landings.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -68,6 +76,54 @@ interface RequiredColumn {
  * Keep this list in sync with 0099_schema_reconciliation.sql.
  */
 export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
+  // The devices registry (0461): every computer's enrolment and every runner
+  // poll writes a row; a missing table or column fails them (logged, the
+  // poll itself still answers) and the Devices page reads nothing.
+  {
+    table: "devices",
+    column: "principal_user_id",
+    addedBy: "0461_devices.sql",
+  },
+  {
+    table: "devices",
+    column: "manifest",
+    addedBy: "0461_devices.sql",
+  },
+  {
+    table: "devices",
+    column: "last_report_at",
+    addedBy: "0461_devices.sql",
+  },
+  {
+    table: "devices",
+    column: "capability_reports",
+    addedBy: "0461_devices.sql",
+  },
+  {
+    table: "devices",
+    column: "retired_at",
+    addedBy: "0461_devices.sql",
+  },
+  {
+    table: "compute_leases",
+    column: "device_id",
+    addedBy: "0461_devices.sql",
+  },
+  {
+    table: "space_access",
+    column: "object_type",
+    addedBy: "0448_space_access.sql",
+  },
+  {
+    table: "space_access",
+    column: "object_id",
+    addedBy: "0448_space_access.sql",
+  },
+  {
+    table: "space_access",
+    column: "granted_by",
+    addedBy: "0448_space_access.sql",
+  },
   // Wave B3 provenance — tripwire on the KG core (0107). Checking 2 of the 5
   // per table is enough to confirm the migration ran (it adds all 5 together).
   //
@@ -191,6 +247,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "blocker_key",
     addedBy: "0408_wait_episode_blocker.sql",
   },
+  // Waits (0499, Waits plan W1). The one write door inserts and
+  // compare-and-sets these; without them every create or settle fails.
+  { table: "waits", column: "until_ref", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "state", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "since", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "settled_event_id", addedBy: "0499_waits.sql" },
   // A living document's scope and refresher (0387). Every document read
   // selects the row, so without them every document get and list 500s.
   {
@@ -202,6 +264,40 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "documents",
     column: "refresh_automation_id",
     addedBy: "0387_document_scope_refresher.sql",
+  },
+  // Document releases (0533, versions plan b24e4f1a). Every document read
+  // selects `documentReadColumns`, which names `released_version_id`: without
+  // it every document get and list 500s. The version history reads every
+  // `document_versions` column (`getVersionPreview` spreads the row).
+  {
+    table: "documents",
+    column: "released_version_id",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "kind",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "release_number",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "label",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "released_by",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "released_at",
+    addedBy: "0533_document_releases.sql",
   },
   // notification_preferences — per-person push categories (0289). The
   // producer reads it on every os-channel notification; missing, the push
@@ -658,6 +754,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "created_via",
     addedBy: "0225_users_created_via.sql",
   },
+  {
+    table: "users",
+    column: "timezone_chosen_at",
+    addedBy: "0518_users_timezone_chosen_at.sql",
+  },
   // widget_definitions
   {
     table: "widget_definitions",
@@ -703,6 +804,210 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "widget_definitions",
     column: "content_sha256",
     addedBy: "0396_widget_definitions_content_sha256.sql",
+  },
+  {
+    table: "widget_definitions",
+    column: "reads",
+    addedBy: "0456_frame_declared_reads.sql",
+  },
+  {
+    table: "widget_definitions",
+    column: "writes",
+    addedBy: "0456_frame_declared_reads.sql",
+  },
+  {
+    table: "widget_definitions",
+    column: "status",
+    addedBy: "0457_cell_type_lifecycle_columns.sql",
+  },
+  {
+    table: "widget_definitions",
+    column: "fallback",
+    addedBy: "0457_cell_type_lifecycle_columns.sql",
+  },
+  {
+    table: "widget_definitions",
+    column: "placements",
+    addedBy: "0457_cell_type_lifecycle_columns.sql",
+  },
+  {
+    table: "widget_definitions",
+    column: "anchor_kinds",
+    addedBy: "0457_cell_type_lifecycle_columns.sql",
+  },
+  // The frame read door writes one row per read; a missing table fails every
+  // frame read (the door logs before it answers).
+  {
+    table: "frame_read_log",
+    column: "declared",
+    addedBy: "0456_frame_declared_reads.sql",
+  },
+  // The door writes the project lens and the spaces read on every line; a
+  // missing column fails every frame read.
+  {
+    table: "frame_read_log",
+    column: "spaces_read",
+    addedBy: "0473_frame_read_log_project.sql",
+  },
+  // The door writes the frame load and the read's depth on every line; a
+  // missing column fails every frame read.
+  {
+    table: "frame_read_log",
+    column: "depth",
+    addedBy: "0513_frame_read_log_load_depth.sql",
+  },
+  // The frame read door claims a draft id here before it answers a draft's
+  // read; a missing table fails every draft read.
+  {
+    table: "frame_drafts",
+    column: "user_id",
+    addedBy: "0463_frame_drafts.sql",
+  },
+  // Access P3: every grant refusal upserts here and files the key's one
+  // request; "Refused lately" and the requests read them.
+  {
+    table: "access_refusals",
+    column: "permissions_key",
+    addedBy: "0465_access_requests.sql",
+  },
+  {
+    table: "access_requests",
+    column: "status",
+    addedBy: "0465_access_requests.sql",
+  },
+  // Personalities, slice 1: every chat turn that names or inherits one reads
+  // this table before it reaches the IS.
+  {
+    table: "personalities",
+    column: "slug",
+    addedBy: "0471_personalities.sql",
+  },
+  // Personalities, one object (0506): every door that sets an agent's duty
+  // reads a personality's write mode and worker flag; an agent's "can also
+  // be" list and the runner's `{ role }` match read agent_personalities.
+  {
+    table: "personalities",
+    column: "write_mode",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "personalities",
+    column: "worker",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "personalities",
+    column: "metadata",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  {
+    table: "agent_personalities",
+    column: "personality_id",
+    addedBy: "0506_personalities_one_object.sql",
+  },
+  // Pod health (0476): the 15-min health tick writes every due metric's
+  // reading here and diagnose `work` / `reactions` read it; a missing table
+  // fails both.
+  {
+    table: "health_snapshots",
+    column: "metric_key",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  {
+    table: "health_snapshots",
+    column: "mark",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  {
+    table: "health_snapshots",
+    column: "detail",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  // Cell versions (0480): every cell write records a version and moves the
+  // row's pointer in the same transaction; a missing table or column fails
+  // every cell write.
+  {
+    table: "widget_definitions",
+    column: "live_version",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "definition",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  // Renderer bundle soak (0481): every 10-minute update pass reads and
+  // writes the version the soak counts from; a missing column fails the pass.
+  {
+    table: "renderer_bundle_updates",
+    column: "waiting_since_version",
+    addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
+  {
+    table: "renderer_bundle_updates",
+    column: "waiting_since_published_at",
+    addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
+  // Renderer bundle release notes (0493): every update pass writes the
+  // newest version's notes; a missing column fails the pass.
+  {
+    table: "renderer_bundle_updates",
+    column: "latest_changes",
+    addedBy: "0493_renderer_bundle_latest_changes.sql",
+  },
+  // Draft cell versions (0482): every version write names whether it is a
+  // draft; a missing column fails every cell write.
+  {
+    table: "widget_definition_versions",
+    column: "draft",
+    addedBy: "0482_widget_definition_version_drafts.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "approved_from",
+    addedBy: "0482_widget_definition_version_drafts.sql",
+  },
+  // What a connection may reach (0485): the connection mirror writes and
+  // pod admin's Sources reads the granted scopes; a missing column fails both.
+  {
+    table: "secrets",
+    column: "granted_scopes",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_source",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_read_at",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  // A run that could not run (0484): its turn's end reads the refusals made
+  // in its session; a missing column fails every run turn's end.
+  {
+    table: "access_refusals",
+    column: "last_session_id",
+    addedBy: "0484_access_refusal_session.sql",
+  },
+  // Several ways to connect (0491): the capability installer writes a method
+  // row per way to connect, tied to its anchor tool; a missing column fails
+  // every install of a capability that declares methods[].
+  {
+    table: "tools",
+    column: "method_of",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "tools",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "secrets",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
   },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
@@ -771,6 +1076,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "evaluator_kind",
     addedBy: "0267_session_criteria_and_evaluations.sql",
   },
+  // What a grade graded (0571): every evaluation read and write names it.
+  {
+    table: "session_evaluations",
+    column: "criterion",
+    addedBy: "0571_session_evaluations_criterion.sql",
+  },
 
   // The ONE tools list of a playbook (0419): every playbook read selects it
   // and every run turn resolves its tools from it. `required_intents` (0291)
@@ -805,6 +1116,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "definition",
     addedBy: "0416_playbook_runner_and_versions.sql",
   },
+  // A playbook's declared work type (0501): every playbook read selects it,
+  // and every hand-off and wake reads it (`work-fit.ts`).
+  {
+    table: "playbooks",
+    column: "work",
+    addedBy: "0501_playbook_work.sql",
+  },
   // Who works each step of a run (0422): the stage runner writes a row on
   // every step entry, so its absence fails every stage advance.
   {
@@ -818,6 +1136,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_stage_runs",
     column: "fan_out",
     addedBy: "0424_session_stage_runs_fan_out.sql",
+  },
+  // Who holds a run, and its actor (0446): every run insert names them, so
+  // their absence fails every run birth.
+  {
+    table: "playbook_runs",
+    column: "holder",
+    addedBy: "0446_run_holder_and_actor.sql",
+  },
+  {
+    table: "playbook_runs",
+    column: "agent_user_id",
+    addedBy: "0446_run_holder_and_actor.sql",
   },
   // One live run per object (0427): every session insert names it, so its
   // absence fails every session birth.
@@ -858,6 +1188,20 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "home_last_seen_at",
     addedBy: "0333_user_preferences_home_last_seen.sql",
   },
+  // The person's designated orchestrator (0534). The roster selects it on
+  // every read (`orchestrator: true`), so a missing column 500s the roster.
+  {
+    table: "user_preferences",
+    column: "orchestrator_agent_id",
+    addedBy: "0534_orchestrator_pointer.sql",
+  },
+  // The person's "agents may push to GitHub" grant (0539). The github-pass
+  // door reads it on every pass, so a missing column 500s every agent push.
+  {
+    table: "user_preferences",
+    column: "agent_github_push",
+    addedBy: "0539_agent_github_push.sql",
+  },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.
   {
@@ -871,6 +1215,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "webhook_subscriptions",
     column: "direction",
     addedBy: "0362_webhook_subscriptions_direction.sql",
+  },
+  // An inbound source's vault reference (0562). The inbound door selects
+  // every column, so a missing one 401s every source's delivery.
+  {
+    table: "webhook_subscriptions",
+    column: "secret_ref",
+    addedBy: "0562_webhook_subscriptions_secret_ref.sql",
   },
   // Site collections (0336). Every publish lookup filters on `site_share_id`
   // and the site doors read `site_config`, so without them every publish and
@@ -1194,11 +1545,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "role_id",
     addedBy: "0307_grant_roles.sql",
   },
+  // A built-in role's lineage (0561): every grant read and write names it.
+  {
+    table: "grants",
+    column: "preset_id",
+    addedBy: "0562_grants_preset_id.sql",
+  },
   // Where a key made from a role is used (0363); every role read selects it.
   {
     table: "grant_roles",
     column: "uses",
     addedBy: "0363_key_requests_and_role_uses.sql",
+  },
+  // Pod-wide roles (0505): every role read filters on `scope` and the wire
+  // shape carries `created_by`.
+  {
+    table: "grant_roles",
+    column: "scope",
+    addedBy: "0505_grant_roles_pod_wide.sql",
+  },
+  {
+    table: "grant_roles",
+    column: "created_by",
+    addedBy: "0505_grant_roles_pod_wide.sql",
   },
 
   // apps — a developer's application identity (0309, App Connect v1). `public_id`
@@ -1213,6 +1582,44 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "apps",
     column: "approved_requests",
     addedBy: "0309_apps.sql",
+  },
+  // The actor column (0442, 0445): every read of these tables names it.
+  {
+    table: "automations",
+    column: "agent_user_id",
+    addedBy: "0442_owner_actor_columns.sql",
+  },
+  {
+    table: "playbooks",
+    column: "agent_user_id",
+    addedBy: "0442_owner_actor_columns.sql",
+  },
+  // The person's approval of an automation's exact flow (0466): every run
+  // reads it to decide whose rights judge its writes.
+  {
+    table: "automations",
+    column: "approved_by_user_id",
+    addedBy: "0466_automation_person_approval.sql",
+  },
+  {
+    table: "automations",
+    column: "approved_definition_hash",
+    addedBy: "0466_automation_person_approval.sql",
+  },
+  {
+    table: "tools",
+    column: "agent_user_id",
+    addedBy: "0445_owner_actor_more_tables.sql",
+  },
+  {
+    table: "capabilities",
+    column: "agent_user_id",
+    addedBy: "0445_owner_actor_more_tables.sql",
+  },
+  {
+    table: "skills",
+    column: "agent_user_id",
+    addedBy: "0445_owner_actor_more_tables.sql",
   },
   // apps.approved_access — the approval in its v2 form (0434, app permissions
   // W2). Missing means every app read and approval write would 42703.
@@ -1427,6 +1834,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "governance_rules",
     column: "principal_owner_id",
     addedBy: "0420_governance_rule_subject.sql",
+  },
+  // The posture marker (0536): every rule read selects it (a posture's
+  // `propose` never outranks a deny), so without it the resolver fails on
+  // every agent write.
+  {
+    table: "governance_rules",
+    column: "posture",
+    addedBy: "0536_governance_rules_posture.sql",
   },
   {
     table: "governance_ceilings",
@@ -1747,6 +2162,49 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "links",
     column: "link_type",
     addedBy: "0126_playbooks_capability_substrate.sql",
+  },
+  // links — history (0495). Every link insert names every column, so a pod
+  // missing one of these fails every link write; `state` is also the
+  // predicate every edge conflict clause names (`LINK_UNIQUE_EDGE_CONFLICT`).
+  {
+    table: "links",
+    column: "state",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "updated_at",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "released_at",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "released_by",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "release_reason",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "settled",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "replaced_by_link_id",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "valid_from",
+    addedBy: "0495_links_state_and_history.sql",
   },
 
   // tools / skills — per-capability approval gate (0143). Absence means a pod is
@@ -2101,6 +2559,27 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "is_lifecycle",
     addedBy: "0319_lifecycle_columns.sql",
   },
+  // The temporal role (0477). Absence 500s every effective-property read
+  // (the link is selected whole) and the window read.
+  {
+    table: "profile_properties",
+    column: "temporal_role",
+    addedBy: "0477_temporal_role.sql",
+  },
+  // The property role's semantic half (0551). Absence 500s every
+  // effective-property read (the link is selected whole).
+  {
+    table: "profile_properties",
+    column: "semantic_role",
+    addedBy: "0551_property_semantic_role.sql",
+  },
+  // The day of an all-day date (0479): the index trigger writes it on every
+  // entity write; absence fails every entity write.
+  {
+    table: "entity_property_index",
+    column: "value_day",
+    addedBy: "0479_property_index_by_database.sql",
+  },
   // The transition outbox (0324, D8). Absence means every status move fails:
   // `applyStatusMove` inserts its owed event here inside the CAS transaction.
   {
@@ -2126,10 +2605,199 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "claimed_until",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
+  // The door of a row with no inbound source (0500, the n8n inbox). Absence
+  // means every n8n item fails to store, and its door answers 500.
+  {
+    table: "inbound_deliveries",
+    column: "source",
+    addedBy: "0500_inbound_deliveries_source.sql",
+  },
   {
     table: "observation_keys",
     column: "event_id",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
+  },
+  // The claim's trust and its principal (0555, connected sources wave 1).
+  // Absence means every fact with a key fails at its claim (the door selects
+  // and writes both), and the observation door refuses the fact.
+  {
+    table: "observation_keys",
+    column: "trust",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
+    table: "observation_keys",
+    column: "legacy_key",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
+    table: "observation_key_copies",
+    column: "trust",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  // The event outbox (0502, durable-events plan E2). Absence means every door
+  // that owes its fact (`oweEvent`, in the caller's transaction) fails, and
+  // the write it belongs to rolls back with it.
+  {
+    table: "event_outbox",
+    column: "subject_key",
+    addedBy: "0502_event_outbox.sql",
+  },
+  {
+    table: "event_outbox",
+    column: "delivered",
+    addedBy: "0502_event_outbox.sql",
+  },
+  {
+    table: "event_outbox",
+    column: "claimed_until",
+    addedBy: "0502_event_outbox.sql",
+  },
+  {
+    table: "event_outbox",
+    column: "parked_at",
+    addedBy: "0502_event_outbox.sql",
+  },
+  // The events log's projections (0548, design 4bf699b6 L1). Absence means
+  // every insert into `events` fails (its triggers write them), and the
+  // release, watcher and liveness reads that join them fail.
+  {
+    table: "repo_state",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "subject_key",
+    addedBy: "0548_event_projections.sql",
+  },
+  // When each subject last entered its status (0556). Absence means every
+  // transition event's insert fails (its trigger writes it).
+  {
+    table: "subject_entered_status",
+    column: "entered_at",
+    addedBy: "0556_subject_entered_status.sql",
+  },
+  // Keyed by role and status, with the latest-move pointer (0558). Absence
+  // means every transition event's insert fails (its trigger writes them) and
+  // the status board's time in column and the touch evidence reads fail.
+  {
+    table: "subject_entered_status",
+    column: "role_key",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  {
+    table: "subject_entered_status",
+    column: "to_status",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  {
+    table: "subject_entered_status",
+    column: "move_occurred_at",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  // The needs-you agent clock's projection (0550). Absence means every insert
+  // into `events` by an agent in a session fails (its trigger writes it), and
+  // the runs feed's and liveness card's agent clock reads fail.
+  {
+    table: "session_agent_clock",
+    column: "work_at",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  // Needs-you items (0568). Nothing reads or writes it yet.
+  {
+    table: "needs_you_items",
+    column: "attention_key",
+    addedBy: "0568_needs_you_items.sql",
+  },
+  {
+    table: "needs_you_items",
+    column: "cause_key",
+    addedBy: "0569_needs_you_items_cause_key.sql",
+  },
+  // What stopped a session (0572). Absence means a run's end, a GitHub pass
+  // refusal and a push grant cannot write (each writes it in its transaction).
+  {
+    table: "session_blocks",
+    column: "block_key",
+    addedBy: "0572_session_blocks.sql",
+  },
+  // Skill and rule versions (0554). Absence means every skills read that
+  // selects `revision` and every write to `skills` (its trigger writes the
+  // version row) fails (42703 / 42P01).
+  {
+    table: "skills",
+    column: "revision",
+    addedBy: "0554_skill_versions.sql",
+  },
+  {
+    table: "skill_versions",
+    column: "content_hash",
+    addedBy: "0554_skill_versions.sql",
+  },
+  // The scheduled jobs' run ledger (0532). Absence never fails a job (the
+  // write is best-effort and logged), but the pod health tick then cannot
+  // say that a scheduled job keeps failing.
+  {
+    table: "scheduled_job_runs",
+    column: "consecutive_failures",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
+  {
+    table: "scheduled_job_runs",
+    column: "last_success_at",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
+  // Write receipts (0531): the Hub Idempotency-Key and MCP write claim.
+  // Absence means every guarded write's claim fails and runs unguarded (the
+  // store fails open), so a retried write duplicates again.
+  {
+    table: "write_receipts",
+    column: "request_hash",
+    addedBy: "0531_write_receipts.sql",
+  },
+  {
+    table: "write_receipts",
+    column: "response_body",
+    addedBy: "0531_write_receipts.sql",
+  },
+  // A timed-out write's operation (0543). Absence means every `pending`
+  // answer's record fails to write (logged), so its retry runs again.
+  {
+    table: "write_receipts",
+    column: "operation_id",
+    addedBy: "0543_write_receipts_operations.sql",
+  },
+  {
+    table: "write_receipts",
+    column: "delivered_at",
+    addedBy: "0543_write_receipts_operations.sql",
+  },
+  // Connection sync state (0547): each person's sync run state and intake
+  // rules, off the shared provider tool row. Absence means every sync run
+  // fails at its lease (42P01) and the intake-rule doors fail.
+  {
+    table: "connection_sync_state",
+    column: "state",
+    addedBy: "0547_connection_sync_state.sql",
+  },
+  {
+    table: "connection_sync_state",
+    column: "intake",
+    addedBy: "0547_connection_sync_state.sql",
+  },
+  // Code-host landings (0574): the space each of a person's GitHub
+  // installations brings its facts into. Absence means `connectors.sources`
+  // names its GitHub accounts unavailable and choosing a space fails (42P01).
+  {
+    table: "code_host_landings",
+    column: "workspace_id",
+    addedBy: "0574_code_host_landings.sql",
   },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
@@ -2167,6 +2835,76 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_runners",
     column: "provider",
     addedBy: "0389_session_runners_model.sql",
+  },
+  // How a worker's run ended (0497). Absence means every runner stamp fails
+  // (its insert names `exit_code`, logged, never fatal) and a run's end is
+  // never recorded.
+  {
+    table: "session_runners",
+    column: "exit_code",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
+  {
+    table: "session_runners",
+    column: "verdict",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
+  {
+    table: "session_runners",
+    column: "launched_by",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
+  // Why the run ended as it did (0537). Absence means every runner stamp
+  // fails (its insert names `verdict_reason`) and the runners read 42703s.
+  {
+    table: "session_runners",
+    column: "verdict_reason",
+    addedBy: "0537_session_runners_verdict_reason.sql",
+  },
+  // Why the run cannot run, as a held cannot-run code (0557). Absence means
+  // every runner stamp fails (its insert names `reason_code`).
+  {
+    table: "session_runners",
+    column: "reason_code",
+    addedBy: "0557_session_runners_reason_code.sql",
+  },
+  // The run fence (0510). Absence means every runner stamp fails (its insert
+  // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
+  // replaced run's writes are never refused.
+  {
+    table: "session_runners",
+    column: "run_epoch",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_at",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_by",
+    addedBy: "0510_session_runners_fence.sql",
+  },
+  // Who fenced a run (0538). Absence means every fence write 42703s: a
+  // person's stop, take over or reassign, a hand-off and a close all name it.
+  {
+    table: "session_runners",
+    column: "fenced_by_user_id",
+    addedBy: "0538_session_runners_fence_actor.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_by_agent_id",
+    addedBy: "0538_session_runners_fence_actor.sql",
+  },
+  // A provider's transcription model (0541). Absence means every
+  // `db.query.aiProviders` read 42703s: the provider list, the push to the
+  // IS and the chat model picker.
+  {
+    table: "ai_providers",
+    column: "transcription_model",
+    addedBy: "0541_ai_providers_transcription_model.sql",
   },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
@@ -2236,6 +2974,32 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "lease_id",
     addedBy: "0409_installations.sql",
   },
+  // Adding an agent from pod admin (0498). Absence means every host-job
+  // lease, finish and the agent's key collection would throw (42703).
+  {
+    table: "host_jobs",
+    column: "key_collected_at",
+    addedBy: "0498_host_jobs_agent_add.sql",
+  },
+  {
+    table: "host_jobs",
+    column: "collected_key_id",
+    addedBy: "0498_host_jobs_agent_add.sql",
+  },
+  // An installation's settings (0478). Absence means every installation
+  // read, request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "settings",
+    addedBy: "0478_installation_settings.sql",
+  },
+  // Where a tool's data lives (0486). Absence means every installation read,
+  // request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "locations",
+    addedBy: "0486_installation_locations.sql",
+  },
 
   // Needs (0426) — the need vocabulary. Absence means every run whose tools
   // name a need, the space binding door and the needs read would throw
@@ -2287,6 +3051,32 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "api_key_id",
     addedBy: "0438_realtime_room_tickets.sql",
   },
+  // Session room tickets (0470): pod admin's ticket for a cell's live room
+  // records its cell here; absence means every session ticket fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "for_cell",
+    addedBy: "0470_session_room_tickets.sql",
+  },
+  {
+    table: "realtime_room_tickets",
+    column: "kratos_session_id",
+    addedBy: "0470_session_room_tickets.sql",
+  },
+  // Presence tickets (0488): pod admin's ticket to its own /presence room;
+  // absence means every room ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "kind",
+    addedBy: "0488_presence_tickets.sql",
+  },
+  // A pod app's presence ticket names its one channel (0552); absence means
+  // every presence ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "channel_id",
+    addedBy: "0552_app_presence_tickets.sql",
+  },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
   // install and every host-module read would fail (42P01).
@@ -2304,6 +3094,40 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "renderer_host_modules",
     column: "sha256",
     addedBy: "0436_renderer_bundles.sql",
+  },
+  // Renderer bundle updates (0449): every install writes the digest and the
+  // kept definition, and the after-sync pass writes its state; absence means
+  // every install and every 10-minute pass would fail (42703 / 42P01).
+  {
+    table: "renderer_bundles",
+    column: "content_hash",
+    addedBy: "0449_renderer_bundle_updates.sql",
+  },
+  {
+    table: "renderer_bundle_versions",
+    column: "definition",
+    addedBy: "0449_renderer_bundle_updates.sql",
+  },
+  // The part a pod runs (0524): every install writes it and the official
+  // door reads it before falling back to the public part; absence means every
+  // install would fail (42703).
+  {
+    table: "renderer_bundles",
+    column: "part",
+    addedBy: "0524_renderer_bundles_part.sql",
+  },
+  {
+    table: "renderer_bundle_updates",
+    column: "apply_after",
+    addedBy: "0449_renderer_bundle_updates.sql",
+  },
+  // Renderer pack choices (0503): `renderers.status` reads them on every page
+  // that draws pod content, and every install and removal of a pack writes
+  // them; absence means every one of those would fail (42P01).
+  {
+    table: "renderer_pack_choices",
+    column: "content_type",
+    addedBy: "0503_renderer_packs.sql",
   },
 
   // Document passages (0358b) — a document body as recall-sized units, and
@@ -2534,6 +3358,82 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
   },
+  // The run fields a computer reads and the per-pod tried mark (0496): every
+  // agent_templates select reads them, so their absence would 500 the roster.
+  {
+    table: "agent_templates",
+    column: "mcp",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "accepts",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "run",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "requires",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "timeout_seconds",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "launch",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "reopen",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "doors",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_hash",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_at",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  // The agent's own program home (0512): every agent_templates select reads it.
+  {
+    table: "agent_templates",
+    column: "home",
+    addedBy: "0512_agent_template_home.sql",
+  },
+  // Whether a template is Synap's own (0526): the roster and the agent
+  // templates door read it, so its absence would 500 both.
+  {
+    table: "agent_templates",
+    column: "official",
+    addedBy: "0526_agent_templates_official.sql",
+  },
+  // Agent duties (0469): every door that sets a role reads the catalog.
+  {
+    table: "agent_duties",
+    column: "sentence",
+    addedBy: "0469_agent_duties.sql",
+  },
+  {
+    table: "agent_duties",
+    column: "write_mode",
+    addedBy: "0469_agent_duties.sql",
+  },
   {
     table: "automation_runs",
     column: "definition_snapshot",
@@ -2648,6 +3548,23 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "invites",
     column: "token_digest",
     addedBy: "0353_invites_token_digest.sql",
+  },
+  // A project invite (0529) names its project and the shared record: a
+  // missing column fails every invite read (the drizzle select names them).
+  {
+    table: "invites",
+    column: "project_id",
+    addedBy: "0529_invites_project.sql",
+  },
+  {
+    table: "invites",
+    column: "resource_type",
+    addedBy: "0529_invites_project.sql",
+  },
+  {
+    table: "invites",
+    column: "resource_id",
+    addedBy: "0529_invites_project.sql",
   },
   // Tracks (0272) — a METHOD running inside a project. `project_tracks` is NOT
   // in the baseline (it references `projects`, which 0151 creates), so this is
@@ -2961,6 +3878,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "surface",
     addedBy: "0299_renderer_bindings_surface.sql",
   },
+  // Renderer binding project scope (0487) — the column a project row is keyed
+  // on; the same migration adds the `project` enum value and the unique key.
+  {
+    table: "renderer_bindings",
+    column: "project_id",
+    addedBy: "0487_renderer_bindings_project_scope.sql",
+  },
   // Calendar feed tokens (0255) — the store behind the personal ICS feed. New
   // table; checking the lookup hash confirms the migration ran. Without it the
   // unauthenticated feed route errors on every poll from a subscribed calendar
@@ -3005,6 +3929,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "server_faults",
     column: "causes",
     addedBy: "0392_server_faults.sql",
+  },
+  // Perf report (0570): the 10-minute statement snapshot writes the baseline
+  // and intervals, every API process flushes MCP tool timings, and
+  // `perf.report` reads all four. Absence fails each of them (42P01).
+  {
+    table: "perf_statement_baseline",
+    column: "counters",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_intervals",
+    column: "total_exec_ms",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_interval_statements",
+    column: "exec_ms",
+    addedBy: "0570_perf_report.sql",
+  },
+  {
+    table: "perf_tool_buckets",
+    column: "max_ms",
+    addedBy: "0570_perf_report.sql",
   },
 ];
 
@@ -3099,6 +4046,9 @@ const REQUIRED_INDEX_TABLES = [
   // Agent templates (0404): the install conflicts on `agent_templates_slug_unique`
   // (ON CONFLICT DO NOTHING), which IS "one installed template per slug".
   agentTemplates,
+  // Agent duties (0469): adding a duty conflicts on `agent_duties_slug_unique`
+  // (ON CONFLICT DO NOTHING), which IS "one duty per slug on the pod".
+  agentDuties,
   // One live run per object (0427): `uniq_focus_sessions_one_live_run` IS
   // "one live run of a playbook per object and person"; without it two
   // clicks that both read "nothing live" start two runs. Every other index
@@ -3106,6 +4056,33 @@ const REQUIRED_INDEX_TABLES = [
   // baseline or a numbered migration (`migrations-0427.pglite.test.ts` checks
   // every declared name has a CREATE statement).
   focusSessions,
+  // Links (0495): `idx_links_unique_edge` IS "one active edge per pair";
+  // every idempotent link insert conflicts on it. Partial since 0535; see
+  // `LINK_UNIQUE_EDGE_CONFLICT`.
+  links,
+  // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
+  // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
+  // The partial ref, due-date and lapse indexes are what fires a Wait.
+  waits,
+  // Event outbox (0502): `event_outbox_dedupe_uq` IS "a producer's key is owed
+  // once" (the door's insert conflicts on it); the pending and per-subject
+  // partial indexes are what the claim's turn check and the sweep read.
+  eventOutbox,
+  // Write receipts (0531): `write_receipts_claim_uq` IS "one receipt per
+  // principal, door, key and request"; the claim conflicts on it. The purge
+  // reads `write_receipts_created_at_idx`.
+  writeReceipts,
+  // Connection sync state (0547): the owner reads (a disconnect's clear, a
+  // connection's feed) look rows up by `connection_sync_state_connection_idx`.
+  connectionSyncState,
+  // The board of a place (0166, per person for the pod place since 0573):
+  // `views_scoped_surface_uniq_idx` IS "one board per place, one pod board
+  // per person"; the resolver converges a racing second create on it, and
+  // without it two opens of an empty place mint twin boards.
+  views,
+  // Code-host landings (0574): `connectors.sources` and a deleted space's
+  // cascade look rows up by `code_host_landings_workspace_idx`.
+  codeHostLandings,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */
@@ -3129,6 +4106,70 @@ export async function findMissingIndexes(
     if (missing.length > 0) out.push({ table: cfg.name, missing });
   }
   return out;
+}
+
+/**
+ * The triggers on `events` that write its projections (`repo_state`,
+ * `session_activity`, `session_agent_clock`, `subject_entered_status`; design
+ * 4bf699b6 L1). Absent, every insert still succeeds and no error says so: the
+ * projections stop moving, and the release, watcher, liveness, needs-you and
+ * status reads that read them answer from stale rows.
+ * The tripwire in `schema-coherence.event-triggers.pglite.test.ts` holds this
+ * list equal to the projection triggers the migrations create.
+ */
+export const REQUIRED_EVENT_TRIGGERS: ReadonlyArray<{
+  name: string;
+  addedBy: string;
+}> = [
+  {
+    name: "trg_events_project_repo_state",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    name: "trg_events_project_session_activity",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    name: "trg_events_project_session_activity_upd",
+    addedBy: "0549_session_activity_on_back_stamp.sql",
+  },
+  {
+    name: "trg_events_project_session_agent_clock",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_update",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_delete",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_project_subject_entered_status",
+    addedBy: "0556_subject_entered_status.sql",
+  },
+  {
+    name: "trg_events_project_repo_state_restamp",
+    addedBy: "0556_subject_entered_status.sql",
+  },
+];
+
+/**
+ * Every required projection trigger missing from `events` itself. Read on
+ * the table (`tgrelid`), not by name alone: TimescaleDB copies a row trigger
+ * onto each chunk under the same name, so a name count would be fooled.
+ */
+export async function findMissingEventTriggers(
+  query: EnumQuery = sql as unknown as EnumQuery
+): Promise<Array<{ name: string; addedBy: string }>> {
+  const rows = await query<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgrelid = to_regclass('public.events')
+       AND NOT tgisinternal
+  `;
+  const present = new Set(rows.map((r) => r.tgname));
+  return REQUIRED_EVENT_TRIGGERS.filter((t) => !present.has(t.name));
 }
 
 export interface SchemaCoherenceResult {
@@ -3197,6 +4238,57 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Ownership floor (0528): a pod has exactly one owner. Without this trigger
+  // a second `owner` row in the pod-admin space is accepted silently, and
+  // "who owns this pod" has two answers (founder, 15 Dec 2026).
+  const oneOwner = await sql<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_trigger
+       WHERE tgname = 'trg_pod_admin_one_owner'
+         AND NOT tgisinternal
+    ) AS present
+  `;
+  if (!oneOwner[0]?.present) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the one-owner trigger " +
+        "'trg_pod_admin_one_owner' is missing (migration " +
+        "0528_pod_admin_one_owner.sql). A pod could get a second owner; the " +
+        "pod refuses to start."
+    );
+  }
+
+  // Index floor (0479): the database keeps entity_property_index. Without
+  // these triggers every write leaves the index stale and no error says so
+  // (dates in the time window and in indexed view filters stop moving).
+  const indexTriggers = await sql<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgname IN (${"entities_property_index_insert"}, ${"entities_property_index_update"})
+       AND NOT tgisinternal
+  `;
+  if (indexTriggers.length < 2) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the property index triggers " +
+        "'entities_property_index_insert' / 'entities_property_index_update' " +
+        "are missing (migration 0479_property_index_by_database.sql). Every " +
+        "entity write would leave entity_property_index stale; the pod refuses to start."
+    );
+  }
+
+  // Projection floor (0548, 0549, 0550, 0556, 0558): the database keeps the event log's
+  // projections. Without these triggers they stop moving and no error says so.
+  const missingEventTriggers = await findMissingEventTriggers();
+  if (missingEventTriggers.length > 0) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the event projection triggers " +
+        missingEventTriggers
+          .map((t) => `'${t.name}' (${t.addedBy})`)
+          .join(", ") +
+        " are missing on events. repo_state, session_activity, " +
+        "session_agent_clock or subject_entered_status would stop moving " +
+        "silently; the pod refuses to start."
     );
   }
 

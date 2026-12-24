@@ -37,6 +37,7 @@ import {
   countAgentWritesTodayUtc,
   resolveDailyWriteCeiling,
 } from "@synap/database/agent-governance";
+import { CEILING_DEFAULTS } from "@synap/governance-policy";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import type { Lens } from "../access/context.js";
@@ -315,8 +316,21 @@ export async function allowAgentForRestOfUtcDay(input: {
   };
 }
 
+/**
+ * The axes a person sets by hand here (pod admin, Approvals › Limits): the
+ * daily writes an agent runs on its own (opt-in, no default), and how many of
+ * an agent's read-only recipe runs may be open at once (0467, default 5). The
+ * other axes have their own doors (a worker's, an automation's, an account's).
+ */
+export const PERSON_SET_CEILING_AXES = [
+  "daily_write_count",
+  "read_recipe_open_runs",
+] as const;
+
 const CreateInputSchema = z
   .object({
+    /** Which limit; omitted = the daily write limit (the first axis). */
+    axis: z.enum(PERSON_SET_CEILING_AXES).optional(),
     principalKind: z.enum(["agent", "any", "class"]),
     agentUserId: z.string().min(1).optional(),
     /** `class` only: which class — "machine" = "for all computers". */
@@ -423,7 +437,14 @@ export const governanceCeilingsRouter = router({
         orderBy: [desc(governanceCeilings.createdAt)],
       });
 
-      return { ceilings: await mapCeilingsWithAgentLabels(rows) };
+      return {
+        ceilings: await mapCeilingsWithAgentLabels(rows),
+        // What each axis a person sets here is with no row: `null` = no limit.
+        defaults: PERSON_SET_CEILING_AXES.map((axis) => ({
+          axis,
+          value: CEILING_DEFAULTS[axis] as number | null,
+        })),
+      };
     }),
 
   /**
@@ -454,8 +475,9 @@ export const governanceCeilingsRouter = router({
     }),
 
   /**
-   * Create one ceiling — the "cap this agent's daily auto-writes" door. Only the
-   * `daily_write_count` axis exists in this slice.
+   * Create one ceiling — the "cap this agent's daily auto-writes" door, and
+   * the read-only recipe runs one agent may have open at once
+   * (`read_recipe_open_runs`, 0467). `axis` omitted = the daily write limit.
    */
   create: protectedProcedure
     .input(CreateInputSchema)
@@ -465,7 +487,7 @@ export const governanceCeilingsRouter = router({
       const [ceiling] = await db
         .insert(governanceCeilings)
         .values({
-          axis: "daily_write_count",
+          axis: input.axis ?? "daily_write_count",
           principalKind: input.principalKind,
           agentUserId:
             input.principalKind === "agent" ? input.agentUserId : null,

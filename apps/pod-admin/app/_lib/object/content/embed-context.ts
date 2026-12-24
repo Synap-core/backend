@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type ReactNode } from "react";
+import { createContext } from "react";
 import type { EmbedAskRead } from "./ask-embed-model";
 import type {
   EmbedCellInstanceRead,
@@ -11,7 +11,7 @@ import type {
 
 /**
  * What the page around a body lends its embeds: how to read a record or a
- * cell on the viewer's own floor, and the object's own "Open in app". The
+ * cell on the viewer's own floor. The
  * renderer stays a pure drawing of its source — without a provider an entity
  * card names its kind only, a cell is its chip, a reference shows its own
  * words, and nothing asks the pod (tests, a surface with no reader).
@@ -38,7 +38,6 @@ export interface EmbedHost {
    * the viewer's own floor. Without it the embed is a door to its session.
    */
   useAsk?: (sessionId: string, slot: string) => EmbedAskRead;
-  openInApp?: ReactNode;
 }
 
 export const EmbedHostContext = createContext<EmbedHost | null>(null);

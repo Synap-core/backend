@@ -1,0 +1,25 @@
+# Test files that still mock one of these packages wholesale: `<package> <path>`. Read by database-mock-wholesale.tripwire.test.ts.
+# The list may only SHRINK: spread the real module (vi.mock("<pkg>", async (importOriginal) => ({ ...(await importOriginal()), fake }))) and delete the line.
+# Never add a line to make a new wholesale mock pass.
+@synap-core/core apps/api/src/admin-event-stream.test.ts
+@synap-core/core apps/api/src/dev-cwd.test.ts
+@synap-core/core apps/api/src/local-terminal.tripwire.test.ts
+@synap-core/core apps/api/src/pod-pty.test.ts
+@synap-core/core apps/api/src/routers/federation-access-grants.test.ts
+@synap-core/core apps/api/src/routers/federation-application-connections.test.ts
+@synap-core/core apps/api/src/routers/federation-discovery.test.ts
+@synap-core/core apps/api/src/routers/provision-diagnose-key.test.ts
+@synap-core/core apps/api/src/routers/provision-status-updates.test.ts
+@synap-core/core packages/api/src/routers/oauth/routes.test.ts
+@synap-core/core packages/api/src/utils/local-shell-switch.test.ts
+@synap-core/core packages/database/src/services/entity-merge-service.test.ts
+@synap-core/core packages/database/src/services/team-person-bridge.test.ts
+@synap-core/core packages/database/src/services/user-provisioning.test.ts
+@synap-core/core packages/events/src/__tests__/lifecycle-transition.test.ts
+@synap-core/core packages/events/src/__tests__/side-effects.interaction-note.test.ts
+@synap-core/core packages/events/src/__tests__/side-effects.pod-wide-role.test.ts
+@synap-core/core packages/events/src/__tests__/side-effects.sync-origin.test.ts
+@synap-core/core packages/jobs/src/workers/__tests__/fireflies-worker.test.ts
+drizzle-orm packages/api/src/routers/hub-protocol/rest/agent-skills.governance.test.ts
+drizzle-orm packages/database/src/utils/session-spawn.test.ts
+drizzle-orm packages/database/src/utils/set-channel-branch-purpose.test.ts

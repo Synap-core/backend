@@ -40,11 +40,13 @@
  * reads exactly like one that does not exist: `type: "unknown"`.
  */
 import { z } from "zod";
+import { resumedSince } from "./hold-signal-run.js";
 import { createLogger } from "@synap-core/core";
 import {
   and,
   db,
   desc,
+  drizzleSql,
   entities,
   eq,
   focusSessions,
@@ -52,6 +54,7 @@ import {
   isLifecycleCategory,
   links,
   listHolds,
+  listSubjectMoves,
   or,
   playbookRuns,
   projectTracks,
@@ -74,7 +77,13 @@ import {
   type LifecycleOption,
   type RecordedHold,
 } from "@synap-core/types/lifecycle";
-import { isSessionWorkingNow } from "@synap-core/types/run-activity";
+import {
+  sessionLiveEnd,
+  sessionLiveState,
+  type RunEndLabelKey,
+  type SessionLiveEnd,
+  type SessionLiveState,
+} from "@synap-core/types/run-activity";
 import {
   STATUS_OF_HISTORY_MAX,
   STATUS_OF_INCLUDES,
@@ -123,7 +132,10 @@ import {
   attachNextMove,
   type PathSourceRow,
 } from "../focus-sessions/session-path-sections.js";
-import { loadSessionLiveness } from "../runs/session-liveness.js";
+import {
+  endedWithLabelKey,
+  loadSessionLiveness,
+} from "../runs/session-liveness.js";
 import {
   deriveGoalNextMove,
   deriveThingNextMove,
@@ -214,9 +226,21 @@ export interface StatusOf {
    * stands in a paused status under one (`listHolds`); absent otherwise.
    */
   hold?: RecordedHold | Unavailable;
-  /** Sessions only: is an agent working on it now (the 5-minute rule). */
+  /**
+   * Sessions only: is an agent working on it now (the 5-minute rule; `ended`
+   * = its newest run ended and none is live: `sessionLiveState`).
+   */
   live?:
-    | { status: "ok"; state: "working" | "idle"; lastActivityAt: string | null }
+    | {
+        status: "ok";
+        state: SessionLiveState;
+        lastActivityAt: string | null;
+        /**
+         * How the newest run ended, when `state` is `ended`; else null. Its
+         * words by key (`labelKey`, `resolveStatusLabel`).
+         */
+        ended?: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
+      }
     | Unavailable;
   /**
    * THE next move: a session's (`deriveNextMove`), a thing's with a declared
@@ -364,6 +388,30 @@ async function orUnavailable<T>(p: Promise<T>): Promise<T | Unavailable> {
   }
 }
 
+/**
+ * A thing's property keys (keys only, never values), selected beside its
+ * row by `statusOf` for a rule about a thing that carries one
+ * (`when.carries`). The column is spelled qualified: inside the subquery a
+ * bare name would be drizzle's single-table print (`read-patterns` rule 5).
+ */
+export function thingPropertyKeysSql() {
+  // Built on call, never at import: a builder run at module load runs inside
+  // every importer's `@synap/database` mock (a test that stubs `drizzleSql`
+  // without `identifier` then fails to import anything that reaches here).
+  return drizzleSql<
+    string[]
+  >`array(select jsonb_object_keys(coalesce(${entities}.${drizzleSql.identifier(entities.properties.name)}, '{}'::jsonb)))`;
+}
+
+/**
+ * What `statusOf` selects for a thing's property keys: the keys only when the
+ * reactions part is asked for (the one reader of them), else a null that
+ * reads no column.
+ */
+export function thingPropertyKeysSelect(wanted: boolean) {
+  return wanted ? thingPropertyKeysSql() : drizzleSql<string[] | null>`null`;
+}
+
 export async function readStatusOf(
   userId: string,
   rawIds: readonly string[],
@@ -398,6 +446,10 @@ export async function readStatusOf(
         profileId: entities.profileId,
         workspaceId: entities.workspaceId,
         createdAt: entities.createdAt,
+        // Its property keys, for a rule about a thing that carries one
+        // (`status-reactions.ts`, `when.carries`): keys only, never values,
+        // and read only when the reactions part is asked for.
+        propertyKeys: thingPropertyKeysSelect(wants("reactions")),
       })
       .from(entities)
       .where(and(inArray(entities.id, ids), thingStatusFloor(userId))),
@@ -901,18 +953,41 @@ export async function readStatusOf(
         roleHeld,
       ]);
       const out: StatusOfSignal[] = [];
+      // A hold's review claim stays the news of its pause through a re-hold
+      // (`hold-signal-run.ts`, the watcher's rule): open while the subject
+      // stands in a hold and has not left its pause since the claim.
+      const reviewed = rows.filter((r) => r.signal === "hold_review_due");
+      const moves =
+        reviewed.length > 0
+          ? await listSubjectMoves(
+              db,
+              reviewed.map((r) => ({
+                subjectType: r.subjectType,
+                subjectId: r.subjectId,
+              }))
+            )
+          : [];
       for (const l of lines) {
         const hold = holds.get(l.key) ?? roleHolds.get(l.key);
+        // One review signal per pause: the newest claim of this run.
+        let review: (typeof rows)[number] | null = null;
         for (const r of rows) {
           if (r.subjectType !== l.subjectType || r.subjectId !== l.subjectId)
             continue;
           if (!isStatusSignal(r.signal)) continue;
+          if (r.signal === "hold_review_due") {
+            if (
+              !!hold &&
+              !resumedSince(moves, l, r.raisedAt) &&
+              (!review || r.raisedAt > review.raisedAt)
+            )
+              review = r;
+            continue;
+          }
           const open =
-            r.signal === "hold_review_due"
-              ? !!hold && r.episodeKey.startsWith(`${hold.transitionId}:`)
-              : !!l.status &&
-                r.episodeKey.startsWith(`${l.status}:`) &&
-                (!l.since || r.raisedAt.getTime() >= Date.parse(l.since));
+            !!l.status &&
+            r.episodeKey.startsWith(`${l.status}:`) &&
+            (!l.since || r.raisedAt.getTime() >= Date.parse(l.since));
           if (open) {
             out.push({
               signal: r.signal,
@@ -921,6 +996,12 @@ export async function readStatusOf(
             });
           }
         }
+        if (review && isStatusSignal(review.signal))
+          out.push({
+            signal: review.signal,
+            role: l.role,
+            raisedAt: review.raisedAt.toISOString(),
+          });
       }
       return out.sort((a, b) => b.raisedAt.localeCompare(a.raisedAt));
     };
@@ -1154,6 +1235,7 @@ export async function readStatusOf(
             id: t.id,
             type: "entity" as const,
             profileId: t.profileId ?? null,
+            propertyKeys: t.propertyKeys ?? [],
           })),
           ...goals.map((g) => ({ id: g.id, type: "goal" as const })),
           ...sessions.map((x) => ({ id: x.id, type: "session" as const })),
@@ -1217,8 +1299,9 @@ async function sessionFacts(
       f
         ? {
             status: "ok",
-            state: isSessionWorkingNow(f, now) ? "working" : "idle",
+            state: sessionLiveState(f, now),
             lastActivityAt: iso(f.lastAt),
+            ended: endedWithLabelKey(sessionLiveEnd(f, now)),
           }
         : UNAVAILABLE
     );
@@ -1250,9 +1333,10 @@ type AccountRow = {
  * The `serves` edges of the asked goals and sessions, both ways, each end
  * the reader may see (a session through THE session read rule, a goal
  * through the goal visibility rule); an end it may not see is left out,
- * never named. THROWS.
+ * never named. THROWS. Also the work graph's `serves` edges
+ * (`work-graph-nodes.ts`): one reader of the edge, never two.
  */
-async function readServes(
+export async function readServes(
   userId: string,
   ids: readonly string[]
 ): Promise<Map<string, StatusOfLinks>> {

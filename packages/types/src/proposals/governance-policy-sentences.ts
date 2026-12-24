@@ -33,6 +33,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
     "This looks like something you already have or that is already waiting for review, so you decide whether to keep both.",
   DESTRUCTIVE_HARD_FLOOR:
     "This deletes, archives, purges or merges something, so it always waits for you.",
+  IRREVERSIBLE_ACT:
+    "This sends something outside your pod, publishes or deletes for good, which cannot be taken back, so no rule lets an agent do it without you.",
   GOVERNANCE_RULE: "One of your rules says to ask you first.",
   HOST_ASKS_FIRST:
     "The computer this agent runs on asks you first, so its changes wait for you.",
@@ -50,10 +52,20 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   HUMAN_ONLY_STATUS: "Only you can move this into that status.",
   LIFECYCLE_TERMINAL:
     "An agent wants to close this (done or lost), so it waits for you unless you have said otherwise.",
+  BORN_FINAL:
+    "An agent wants to add this already in a final status, such as done or accepted, so it waits for you unless you have said otherwise.",
   LIFECYCLE_REOPEN:
     "Starting this work would reopen something already done or lost, so you confirm it first.",
   AGENT_STRUCTURE_WRITE:
     "An agent wants to create or switch on a workspace, cell, playbook or automation, which changes what your pod does, so you approve it, and no rule can skip that.",
+  AGENT_SET_OFF_AUTOMATION:
+    "An AI's change set off one of your automations, so what the automation does next waits for you, and no rule can skip that.",
+  WITHDRAWS_PERSONS_ASK:
+    "An agent wants to withdraw a step that is waiting on you, so you decide.",
+  RELEASES_BLOCKER_NOT_ITS_OWN:
+    "An agent wants to stop a session waiting on something it did not set up itself (a wait you set, one set to end on its own, or one on work it is not on), so you decide.",
+  APPROVED_SKILL_EDIT:
+    "An agent wants to change a skill or rule you approved, so the approved version stays in use until you approve the change, and no rule can skip that.",
 } as const;
 
 /** A governance reason code: a key of {@link GOVERNANCE_POLICY_SENTENCES}. */
@@ -89,6 +101,8 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   CRITERIA_CHANGE: "Changes its own criteria",
   POSSIBLE_DUPLICATE: "Possible duplicate",
   DESTRUCTIVE_HARD_FLOOR: "Removes something",
+  // An act type the pod cannot take back (`@synap-core/types/act-types`).
+  IRREVERSIBLE_ACT: "Can't be taken back",
   GOVERNANCE_RULE: null,
   // Particular to THIS write: the agent's own setting would have let it act;
   // its computer's did not. The card names the computer beside the mark.
@@ -101,8 +115,23 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   AGENT_SCHEMA_DEFINITION: "New kind",
   HUMAN_ONLY_STATUS: "Only you can move it",
   LIFECYCLE_TERMINAL: "Closes it",
+  // Created (or a role attached) already done/lost/accepted: it closes
+  // nothing, so "Closes it" was false (finding 6dada149). Any kind whose
+  // born status is final, not only a decision, hence not "Already decided".
+  BORN_FINAL: "Starts as final",
   LIFECYCLE_REOPEN: "Reopens it",
   AGENT_STRUCTURE_WRITE: "Changes what your pod does",
+  // Your automation's write, run because an AI's change fired its trigger (the
+  // confused-deputy guard). It changes nothing about the record's kind, which
+  // is what the fallback "Changes its kind" said (finding 1ea9774b).
+  AGENT_SET_OFF_AUTOMATION: "Set off by an AI",
+  // An agent withdrawing a slot that waits on the person. It changes nothing
+  // about the record's kind, which the fallback said.
+  WITHDRAWS_PERSONS_ASK: "Withdraws your step",
+  // An agent letting go of a wait it did not set (a person's, a PR-armed one,
+  // or on a session it is not on). Nothing about the record's kind changes.
+  RELEASES_BLOCKER_NOT_ITS_OWN: "Releases someone else's wait",
+  APPROVED_SKILL_EDIT: "Changes an approved skill",
 };
 
 /**

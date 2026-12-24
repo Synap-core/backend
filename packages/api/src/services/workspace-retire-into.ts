@@ -10,11 +10,18 @@
  *      (`workspaces.installFromCatalog`, `workspaceCatalogRouter` — catalog-resolved, never a
  *      caller-supplied definition; one space per domain is checked first, so a
  *      space that already holds the domain is USED, never twinned);
- *   2. move the entities whose kind has a home there (`entities.moveToWorkspace`);
+ *   2. move the entities whose kind has a home there (`entities.moveToWorkspace`),
+ *      then its playbooks (each with its automations), its other automations
+ *      and its views (`moveToSpace`, the one move door);
  *   3. archive the source ONLY when nothing is left in it (`workspaces.archive`).
  *      Otherwise it stays, and the result says what remains and why.
  *
  * Nothing is ever deleted.
+ *
+ * A replacement that is an EXTENSION (it composes onto a base) goes to the
+ * space that already has it, else is added to its base space. A playbook,
+ * automation or view that space gets from the extension is not moved: it stays
+ * in the source, which is archived all the same.
  *
  * Governance: the whole move is ONE `workspace/update` request
  * (`operation: "retire_into"`, ADMIN floor ⇒ an agent always proposes). On
@@ -32,13 +39,19 @@ import {
   db,
   and,
   eq,
+  inArray,
   isNull,
-  drizzleSql,
   readTemplateState,
   getWorkspaceMembership,
   workspaces,
 } from "@synap/database";
-import { entities, profiles } from "@synap/database/schema";
+import {
+  automations,
+  entities,
+  playbooks,
+  profiles,
+  views,
+} from "@synap/database/schema";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import {
@@ -46,8 +59,22 @@ import {
   templateHealthFor,
   type TemplateLifecycle,
 } from "./template-health.js";
-import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import {
+  resolveWorkspaceTemplate,
+  type ResolvedWorkspaceTemplate,
+} from "./capabilities/resolve-workspace-template.js";
+import {
+  composeBaseSpace,
+  spaceHoldingTemplate,
+} from "./installed-template-space.js";
+import { isWorkspaceCompose } from "./preflight-compose-target.js";
+import {
+  declaredBy,
+  playbookTriggerIds,
+  readExtensionContents,
+} from "./extensions/contents.js";
 import { checkOneSpacePerDomain } from "./workspace-creation-service.js";
+import { applyMoveToSpace, type MovableObjectType } from "./move-to-space.js";
 import type { Context } from "../context.js";
 
 /** Why a retire-into cannot be planned. */
@@ -58,6 +85,8 @@ export type RetireIntoRefusalCode =
   | "NO_REPLACEMENT"
   /** The replacement's template could not be read (catalog unreachable). */
   | "TEMPLATE_UNREADABLE"
+  /** The replacement is an extension this very space is the base of. */
+  | "REPLACEMENT_IS_AN_EXTENSION_OF_THIS_SPACE"
   /**
    * The space is already archived. It EXISTS — answering "not found" here
    * dressed a refusal as absence (live 2026-10-20, `synap_retire_workspace`).
@@ -92,7 +121,10 @@ export interface RetireIntoPlan {
     /** The space the data moves into, when the pod already has one. */
     workspaceId: string | null;
     workspaceName: string | null;
-    /** `use_installed`: it exists. `install`: approval installs it first. */
+    /**
+     * `use_installed`: it is there. `install`: approval installs it first (an
+     * extension: onto `workspaceId`, its base space).
+     */
     action: "use_installed" | "install";
     /** `action === "install"`, as a flag (the CLI reads this one). */
     willInstall: boolean;
@@ -100,6 +132,10 @@ export interface RetireIntoPlan {
   /** What moves, by kind (most first). */
   moves: RetireIntoKindCount[];
   moveCount: number;
+  /** The configuration that moves with it, by object type. */
+  configMoves: RetireIntoKindCount[];
+  /** Configuration left behind because the target has its own from the replacement. */
+  configKept: RetireIntoKindCount[];
   /** What stays in the source, by kind, with the reason. */
   stays: RetireIntoKindStay[];
   stayCount: number;
@@ -116,6 +152,9 @@ export interface RetireIntoResult {
   /** Per-entity moves that became proposals (should be 0 for a human). */
   proposedMoves: number;
   failed: Array<{ entityId: string; error: string }>;
+  /** Playbooks, automations and views moved (a playbook's automations included). */
+  configMoved: number;
+  configFailed: Array<{ objectType: string; objectId: string; error: string }>;
   /** What is still in the source after the move, by kind, with the reason. */
   remaining: RetireIntoKindStay[];
   remainingCount: number;
@@ -137,6 +176,8 @@ export type RetireIntoOutcome =
 interface PlannedMove {
   plan: RetireIntoPlan;
   movableIds: string[];
+  /** Playbooks, automations and views the move leaves in the source. */
+  keptConfigIds: Set<string>;
 }
 
 function refuse(
@@ -157,25 +198,16 @@ function countByKind(kinds: string[]): RetireIntoKindCount[] {
 
 /**
  * The space that holds `slug`'s domain, when the pod has one: the identity
- * holder (an ACTIVE space whose `settings.packageSlug` is the slug — pod-wide
- * unique, 0308), else the domain twin one-space-per-domain would refuse a
- * second install for. Either way the data moves THERE, never into a new twin.
+ * holder (an ACTIVE space whose template is the slug — pod-wide unique, 0308),
+ * else the domain twin one-space-per-domain would refuse a second install for.
+ * Either way the data moves THERE, never into a new twin.
  */
 async function findTargetSpace(
   slug: string,
   userId: string
 ): Promise<{ id: string; name: string } | null> {
-  const [holder] = await db
-    .select({ id: workspaces.id, name: workspaces.name })
-    .from(workspaces)
-    .where(
-      and(
-        isNull(workspaces.archivedAt),
-        drizzleSql`${workspaces.settings}->>'packageSlug' = ${slug}`
-      )
-    )
-    .limit(1);
-  if (holder) return holder;
+  const holder = await spaceHoldingTemplate(slug);
+  if (holder && !holder.asExtension) return holder;
   const verdict = await checkOneSpacePerDomain({
     userId,
     packageSlug: slug,
@@ -188,6 +220,109 @@ async function findTargetSpace(
     };
   }
   return null;
+}
+
+/**
+ * Where an EXTENSION replacement goes: the space it is already on (switched on
+ * or off, nothing installed), else its base space, where installing adds it.
+ * It is never a domain of its own, so one-space-per-domain is not asked.
+ */
+async function findExtensionTarget(
+  slug: string,
+  baseSlug: string,
+  userId: string,
+  sourceId: string
+) {
+  const holder = await spaceHoldingTemplate(slug, sourceId);
+  if (holder) return { space: holder, install: false, off: holder.off };
+  return {
+    space: await composeBaseSpace(baseSlug, userId),
+    install: true,
+    off: false,
+  };
+}
+
+/**
+ * The source's configuration the target gets from the extension `replacedBy`:
+ * what it brought there, or, when it is not there yet, what it declares.
+ * Matched by template key (automations carry one), else by name.
+ */
+async function keptInSource(input: {
+  sourceId: string;
+  /** The space the extension is already on; null when it is about to be added. */
+  installedOn: string | null;
+  replacedBy: string;
+  template: ResolvedWorkspaceTemplate;
+}): Promise<Set<string>> {
+  const lower = (s: string) => s.toLowerCase();
+  const keysOf = (a: { name: string; metadata: unknown }) => {
+    const key = (a.metadata as { templateKey?: unknown } | null)?.templateKey;
+    return [...(typeof key === "string" ? [`key:${key}`] : []), lower(a.name)];
+  };
+  const declared = declaredBy(input.template);
+  let theirs = {
+    playbooks: declared.playbooks,
+    automations: declared.automations,
+    views: new Set([...declared.views].map(lower)),
+  };
+  if (input.installedOn) {
+    const there = await readExtensionContents({
+      workspaceId: input.installedOn,
+      slug: input.replacedBy,
+      extension: declared,
+      others: [],
+      claim: "declared",
+    });
+    const ids = there.automations.map((a) => a.id);
+    const rows = ids.length
+      ? await db
+          .select({ name: automations.name, metadata: automations.metadata })
+          .from(automations)
+          .where(inArray(automations.id, ids))
+      : [];
+    theirs = {
+      playbooks: new Set(there.playbooks.map((p) => lower(p.name))),
+      automations: new Set(rows.flatMap(keysOf)),
+      views: new Set(there.views.map((v) => lower(v.name))),
+    };
+  }
+
+  const own = {
+    playbooks: await db
+      .select({ id: playbooks.id, name: playbooks.name })
+      .from(playbooks)
+      .where(eq(playbooks.workspaceId, input.sourceId)),
+    automations: await db
+      .select({
+        id: automations.id,
+        name: automations.name,
+        metadata: automations.metadata,
+      })
+      .from(automations)
+      .where(eq(automations.workspaceId, input.sourceId)),
+    views: await db
+      .select({ id: views.id, name: views.name })
+      .from(views)
+      .where(eq(views.workspaceId, input.sourceId)),
+  };
+  const keptPlaybooks = own.playbooks.filter((p) =>
+    theirs.playbooks.has(lower(p.name))
+  );
+  const kept = new Set(keptPlaybooks.map((p) => p.id));
+  // A playbook takes its triggers with it, whether it stays or moves.
+  const staying = await playbookTriggerIds("playbookId", [...kept]);
+  const moving = await playbookTriggerIds(
+    "playbookId",
+    own.playbooks.filter((p) => !kept.has(p.id)).map((p) => p.id)
+  );
+  for (const a of own.automations) {
+    if (moving.has(a.id)) continue;
+    if (staying.has(a.id) || keysOf(a).some((k) => theirs.automations.has(k)))
+      kept.add(a.id);
+  }
+  for (const v of own.views)
+    if (theirs.views.has(lower(v.name))) kept.add(v.id);
+  return kept;
 }
 
 /**
@@ -270,7 +405,31 @@ export async function planRetireInto(input: {
     );
   }
 
-  const target = await findTargetSpace(replacedBy, input.userId);
+  const baseSlug = resolved.dependencies?.find(isWorkspaceCompose)?.slug;
+  let target: { id: string; name: string } | null;
+  let willInstall: boolean;
+  let switchedOff = false;
+  if (baseSlug) {
+    const found = await findExtensionTarget(
+      replacedBy,
+      baseSlug,
+      input.userId,
+      ws.id
+    );
+    target = found.space;
+    willInstall = found.install;
+    switchedOff = found.off;
+    if (target?.id === ws.id) {
+      return refuse(
+        "REPLACEMENT_IS_AN_EXTENSION_OF_THIS_SPACE",
+        "retired",
+        `"${replacedBy}" is added onto "${ws.name}" itself, so there is nothing to move. Add it to this space instead.`
+      );
+    }
+  } else {
+    target = await findTargetSpace(replacedBy, input.userId);
+    willInstall = !target;
+  }
 
   // The kinds with a home in the target.
   const homeKinds = new Set<string>();
@@ -310,23 +469,61 @@ export async function planRetireInto(input: {
     }
   }
 
+  const keptConfigIds = baseSlug
+    ? await keptInSource({
+        sourceId: ws.id,
+        installedOn: willInstall ? null : (target?.id ?? null),
+        replacedBy,
+        template: resolved,
+      })
+    : new Set<string>();
+  const config = await configOf(ws.id);
+  const countConfig = (kept: boolean) =>
+    config
+      .map(({ objectType, ids }) => ({
+        kind: objectType,
+        count: ids.filter((id) => keptConfigIds.has(id) === kept).length,
+      }))
+      .filter((c) => c.count > 0);
+  const configMoves = countConfig(false);
+  const configKept = countConfig(true);
+  const words = (counts: RetireIntoKindCount[]) =>
+    counts
+      .map((c) => `${c.count} × ${resolveObjectNoun(c.kind).toLowerCase()}`)
+      .join(", ");
+
   const targetName = target?.name ?? replacedBy;
   const stays = countByKind(stayedKinds).map((k) => ({
     ...k,
     reason: `"${targetName}" has no place for ${resolveObjectNoun(k.kind).toLowerCase()} items.`,
   }));
   const archiveSource = stayedKinds.length === 0;
+  const items = `${movableIds.length} item${movableIds.length === 1 ? "" : "s"}`;
   const summary = [
-    target
-      ? `Move ${movableIds.length} item${movableIds.length === 1 ? "" : "s"} from "${ws.name}" into "${target.name}".`
-      : `Install "${replacedBy}", then move ${movableIds.length} item${movableIds.length === 1 ? "" : "s"} from "${ws.name}" into it.`,
-    archiveSource
-      ? `"${ws.name}" is then empty and gets archived (not deleted).`
-      : `${stayedKinds.length} item${stayedKinds.length === 1 ? "" : "s"} stay in "${ws.name}", which is kept.`,
+    !willInstall
+      ? `Move ${items} from "${ws.name}" into "${targetName}".`
+      : target
+        ? `Add "${replacedBy}" to "${target.name}", then move ${items} from "${ws.name}" into it.`
+        : `Install "${replacedBy}", then move ${items} from "${ws.name}" into it.`,
+    ...(switchedOff
+      ? [`"${replacedBy}" is switched off on "${targetName}" and stays off.`]
+      : []),
+    ...(configMoves.length ? [`Its ${words(configMoves)} move too.`] : []),
+    ...(configKept.length
+      ? [
+          `Not moved, because "${targetName}" gets its own from "${replacedBy}": ${words(configKept)}. They stay in "${ws.name}".`,
+        ]
+      : []),
+    !archiveSource
+      ? `${stayedKinds.length} item${stayedKinds.length === 1 ? "" : "s"} stay in "${ws.name}", which is kept.`
+      : configKept.length
+        ? `"${ws.name}" then gets archived (not deleted).`
+        : `"${ws.name}" is then empty and gets archived (not deleted).`,
   ].join(" ");
 
   return {
     movableIds,
+    keptConfigIds,
     plan: {
       source: { workspaceId: ws.id, workspaceName: ws.name, packageSlug },
       replacedBy,
@@ -335,11 +532,13 @@ export async function planRetireInto(input: {
         slug: replacedBy,
         workspaceId: target?.id ?? null,
         workspaceName: target?.name ?? null,
-        action: target ? "use_installed" : "install",
-        willInstall: !target,
+        action: willInstall ? "install" : "use_installed",
+        willInstall,
       },
       moves: countByKind(movedKinds),
       moveCount: movableIds.length,
+      configMoves,
+      configKept,
       stays,
       stayCount: stayedKinds.length,
       archiveSource,
@@ -359,7 +558,54 @@ export interface RetireIntoSteps {
     proposed: Array<{ entityId: string; proposalId: string }>;
     errors: Array<{ entityId: string; error: string }>;
   }>;
+  moveConfig(
+    sourceWorkspaceId: string,
+    targetWorkspaceId: string,
+    keep: ReadonlySet<string>
+  ): Promise<{
+    moved: number;
+    failed: RetireIntoResult["configFailed"];
+  }>;
   archive(workspaceId: string): Promise<{ archived: boolean }>;
+}
+
+/**
+ * The configuration homed in a space, in move order: playbooks (each takes the
+ * automations linked to it there), the automations still left, then views.
+ */
+async function configOf(
+  workspaceId: string
+): Promise<Array<{ objectType: MovableObjectType; ids: string[] }>> {
+  const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id);
+  return [
+    {
+      objectType: "playbook",
+      ids: ids(
+        await db
+          .select({ id: playbooks.id })
+          .from(playbooks)
+          .where(eq(playbooks.workspaceId, workspaceId))
+      ),
+    },
+    {
+      objectType: "automation",
+      ids: ids(
+        await db
+          .select({ id: automations.id })
+          .from(automations)
+          .where(eq(automations.workspaceId, workspaceId))
+      ),
+    },
+    {
+      objectType: "view",
+      ids: ids(
+        await db
+          .select({ id: views.id })
+          .from(views)
+          .where(eq(views.workspaceId, workspaceId))
+      ),
+    },
+  ];
 }
 
 /** The move door caps a call at 500 entities. */
@@ -399,6 +645,36 @@ export function retireIntoStepsFor(userId: string): RetireIntoSteps {
         reason: "Moved off a retired template",
       });
     },
+    async moveConfig(sourceWorkspaceId, targetWorkspaceId, keep) {
+      let moved = 0;
+      const failed: RetireIntoResult["configFailed"] = [];
+      // Read type by type: a playbook's move takes its automations along.
+      for (const objectType of ["playbook", "automation", "view"] as const) {
+        const group = (await configOf(sourceWorkspaceId)).find(
+          (g) => g.objectType === objectType
+        )!;
+        for (const objectId of group.ids) {
+          if (keep.has(objectId)) continue;
+          try {
+            const r = await applyMoveToSpace({
+              userId,
+              objectType,
+              objectId,
+              workspaceId: targetWorkspaceId,
+              movingWith: sourceWorkspaceId,
+            });
+            moved += 1 + r.carriedAutomationIds.length;
+          } catch (err) {
+            failed.push({
+              objectType,
+              objectId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      }
+      return { moved, failed };
+    },
     async archive(workspaceId) {
       const { workspacesRouter } = await import("../routers/workspaces.js");
       const res = await workspacesRouter
@@ -437,11 +713,11 @@ export async function applyRetireInto(
       cause: { code: planned.code },
     });
   }
-  const { plan, movableIds } = planned;
+  const { plan, movableIds, keptConfigIds } = planned;
 
   let targetWorkspaceId = plan.target.workspaceId;
   let installed = false;
-  if (!targetWorkspaceId) {
+  if (plan.target.willInstall || !targetWorkspaceId) {
     targetWorkspaceId = await steps.install(plan.replacedBy);
     installed = true;
   }
@@ -459,8 +735,17 @@ export async function applyRetireInto(
     failed.push(...r.errors);
   }
 
+  const config = await steps.moveConfig(
+    plan.source.workspaceId,
+    targetWorkspaceId,
+    keptConfigIds
+  );
+
   // Archive ONLY an empty source — read after the move, never from the plan.
   const left = await remainingKinds(plan.source.workspaceId);
+  const configLeft = (await configOf(plan.source.workspaceId))
+    .map((g) => ({ ...g, ids: g.ids.filter((id) => !keptConfigIds.has(id)) }))
+    .filter((g) => g.ids.length > 0);
   const plannedStay = new Map(plan.stays.map((k) => [k.kind, k.reason]));
   const remaining = countByKind(left).map((k) => ({
     ...k,
@@ -468,16 +753,29 @@ export async function applyRetireInto(
       plannedStay.get(k.kind) ??
       `${k.count === 1 ? "It" : "They"} could not be moved.`,
   }));
+  const empty = left.length === 0 && configLeft.length === 0;
   let archived = false;
-  if (left.length === 0) {
+  if (empty) {
     archived = (await steps.archive(plan.source.workspaceId)).archived;
   }
-  const keptBecause =
-    left.length === 0
-      ? archived
-        ? null
-        : "Archiving the space needs its owner or a pod admin."
-      : remaining.map((k) => `${k.count} × ${k.kind}: ${k.reason}`).join(" ");
+  const keptBecause = empty
+    ? archived
+      ? null
+      : "Archiving the space needs its owner or a pod admin."
+    : [
+        ...remaining.map((k) => `${k.count} × ${k.kind}: ${k.reason}`),
+        ...configLeft.map(
+          (g) =>
+            `${g.ids.length} × ${resolveObjectNoun(g.objectType).toLowerCase()} still here${
+              config.failed.some((f) => f.objectType === g.objectType)
+                ? `: ${config.failed
+                    .filter((f) => f.objectType === g.objectType)
+                    .map((f) => f.error)
+                    .join(" ")}`
+                : "."
+            }`
+        ),
+      ].join(" ");
 
   return {
     plan,
@@ -487,6 +785,8 @@ export async function applyRetireInto(
       moved,
       proposedMoves,
       failed,
+      configMoved: config.moved,
+      configFailed: config.failed,
       remaining,
       remainingCount: left.length,
       archived,

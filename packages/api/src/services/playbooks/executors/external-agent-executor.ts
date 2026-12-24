@@ -8,12 +8,12 @@
  * `config.agentBinding`), whose `start` verb runs through `executeCapability`
  * — governed, and attributed to the AGENT user.
  *
- * ── Which agent (the contract order, never a silent default) ────────────────
- *   1. the run param `agentUserId` (or the same param answered onto the
- *      session's `metadata.params` through the "choose an agent" slot);
- *   2. the session roster's dispatchable agent (reach `'dispatch'`);
- *   3. THE dispatchable agent, when exactly one exists on the pod;
- *   4. otherwise the run FAILS and the person owes ONE slot, "Choose an
+ * ── Which agent (never a silent default) ────────────────────────────────────
+ *   1. the run param `agentUserId`: the agent the run choice named
+ *      (`resolveRunChoice`, whose last rungs are the roster, the assignment
+ *      and the single bound agent), or the same param answered onto the
+ *      session's `metadata.params` through the "choose an agent" slot;
+ *   2. otherwise the run FAILS and the person owes ONE slot, "Choose an
  *      agent", whose ask lists the dispatchable agents. Answering it writes
  *      `agentUserId` into the session's params; the next run uses it.
  *
@@ -40,6 +40,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.4).
  */
 
+import type { OwedEvent } from "@synap/events";
 import type {
   Executor,
   ExpectedOutput,
@@ -52,7 +53,6 @@ import type { PlaybookRunExternalAgent } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
   db,
-  entities,
   focusSessions,
   playbooks,
   users,
@@ -65,7 +65,6 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
-import { isLikelyUUID } from "@synap-core/types/proposals";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { externalAgentCallFailedReason } from "@synap-core/types/agents";
 import {
@@ -73,7 +72,7 @@ import {
   resolveAgentBinding,
   type AgentBinding,
 } from "../../agent-dispatch/agent-binding.js";
-import { route } from "../../agent-dispatch/route.js";
+import { ownedCandidates, route } from "../../agent-dispatch/route.js";
 import {
   asOptionalString,
   agentDisplayName,
@@ -90,9 +89,13 @@ import {
   renderPlaybookMethod,
 } from "../playbook-method.js";
 import { paramOwedSlots } from "../../focus-sessions/param-slots.js";
+import { fileAskList } from "../../focus-sessions/file-ask-list.js";
 import { normalizeExpectedLabel } from "../../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../../focus-sessions/delegate-output.js";
-import { notifySessionNeedsYou } from "../../focus-sessions/notify-needs-you.js";
+import {
+  dispatchNeedsYou,
+  oweSessionNeedsYou,
+} from "../../focus-sessions/needs-you-raised.js";
 import { attachSessionAgent } from "../../focus-sessions/attach-session-agent.js";
 import { openTypedLink, podPublicOrigin } from "../../../utils/deep-links.js";
 
@@ -135,19 +138,6 @@ async function loadSession(sessionId: string): Promise<SessionRow | null> {
     projectId: row.projectId ?? null,
     workspaceId: row.workspaceId ?? null,
   };
-}
-
-/** The kind (profile row) of the run's subject, for the assignment rung. */
-async function subjectProfileId(
-  subjectId: string | undefined
-): Promise<string | null> {
-  if (!subjectId || !isLikelyUUID(subjectId)) return null;
-  const [row] = await db
-    .select({ profileId: entities.profileId })
-    .from(entities)
-    .where(eq(entities.id, subjectId))
-    .limit(1);
-  return row?.profileId ?? null;
 }
 
 /** The agent's own door key, by REFERENCE (id + prefix) — never the secret. */
@@ -229,36 +219,44 @@ async function oweChooseAgentSlot(p: {
     kind: PARAM_SLOT_KIND,
     ask,
   };
-  let before: ExpectedOutput[] = [];
-  let after: ExpectedOutput[] = [];
-  await updateExpectedOutputsLocked(p.session.id, (current) => {
-    // Merged by label: a second failed run never files the question twice.
-    const owed = current.some(
-      (o) =>
-        normalizeExpectedLabel(o?.label) ===
-          normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL) && o.status !== "done"
-    );
-    if (owed) return null;
-    before = current;
-    after = [
-      ...current.filter(
+  // A headless run hands the person a question: owed with its write.
+  let needsYou: OwedEvent | null = null;
+  await updateExpectedOutputsLocked(
+    p.session.id,
+    (current) => {
+      // Merged by label: a second failed run never files the question twice.
+      const owed = current.some(
         (o) =>
-          normalizeExpectedLabel(o?.label) !==
-          normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL)
-      ),
-      chooseSlot,
-    ];
-    return after;
-  });
-  if (after.length > 0) {
-    // A headless run handed the person a question — tell them.
-    await notifySessionNeedsYou({
-      sessionId: p.session.id,
-      byAgent: true,
-      recipientUserId: p.session.userId,
-      reason: { kind: "slots", before, after },
-    });
-  }
+          normalizeExpectedLabel(o?.label) ===
+            normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL) &&
+          o.status !== "done"
+      );
+      if (owed) return null;
+      return fileAskList(
+        current,
+        [
+          ...current.filter(
+            (o) =>
+              normalizeExpectedLabel(o?.label) !==
+              normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL)
+          ),
+          chooseSlot,
+        ],
+        { door: "external_agent_param" }
+      );
+    },
+    {
+      owe: async (tx, slots) => {
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId: p.session.id,
+          byAgent: true,
+          recipientUserId: p.session.userId,
+          reason: { kind: "slots", ...slots },
+        });
+      },
+    }
+  );
+  await dispatchNeedsYou(needsYou);
 }
 
 async function playbookNameOf(playbookId: string | undefined): Promise<string> {
@@ -280,6 +278,32 @@ export function defaultRunBranch(sessionId: string): string {
   return `synap/${sessionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)}`;
 }
 
+const nonBlank = (v: unknown): string[] =>
+  typeof v === "string"
+    ? v.trim()
+      ? [v.trim()]
+      : []
+    : Array.isArray(v)
+      ? v
+          .filter((x): x is string => typeof x === "string" && x.trim() !== "")
+          .map((x) => x.trim())
+      : [];
+
+/**
+ * The repositories and branch a run's params name: `repos` (a list, or one
+ * name) wins over `repo`; blank names are no names.
+ */
+function repoParams(params: Record<string, unknown>): {
+  repos: string[];
+  branch: string | null;
+} {
+  const many = nonBlank(params.repos);
+  return {
+    repos: many.length > 0 ? many : nonBlank(params.repo),
+    branch: nonBlank(params.branch)[0] ?? null,
+  };
+}
+
 /**
  * The repos and branch a run carries. Two DIFFERENT fields, because they mean
  * different things to the provider:
@@ -296,14 +320,9 @@ function repoInputs(
   sessionId: string
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  const repos = Array.isArray(params.repos)
-    ? params.repos.filter((r): r is string => typeof r === "string")
-    : asOptionalString(params.repo)
-      ? [asOptionalString(params.repo)!]
-      : [];
+  const { repos, branch } = repoParams(params);
   if (repos.length) out.repos = repos;
-  const named = asOptionalString(params.branch);
-  if (named) out.branch = named;
+  if (branch) out.branch = branch;
   else out.workBranch = defaultRunBranch(sessionId);
   return out;
 }
@@ -345,40 +364,39 @@ export class ExternalAgentExecutor implements Executor {
       return { status: "failed", error };
     };
 
-    // 1. Which agent — THE route (`agent-dispatch/route.ts`): the param, then
-    // the roster, then the single bound one, else the person chooses.
+    // 1. Which agent — the one the run choice named (`resolveRunChoice`, on
+    // the run's input), else the one the person answered on the session.
+    // Nobody named: the person chooses among the agents bound for dispatch.
     const named = paramAgent(input, session);
-    const choice = await route({
-      ownerId,
-      accept: ["dispatch"],
-      selector: named ? { agentUserId: named } : null,
-      roster: session.agentIds,
-      // What the run is about — the assignment rung (W1b).
-      targets: {
-        playbook: ctx.playbookId ?? null,
-        profile: await subjectProfileId(ctx.subjectId),
-        project: session.projectId,
-        workspace: session.workspaceId ?? ctx.workspaceId ?? null,
-      },
-      pool: "owned",
-    });
-    if (choice.kind === "refused") {
-      return fail(
-        `${await agentDisplayName(choice.agentUserId)} is not one of your agents bound for dispatch — bind it to its provider, or choose another agent`,
-        "invalid-agent"
-      );
-    }
-    if (choice.kind === "choose") {
+    if (!named) {
+      const candidates = await ownedCandidates({
+        ownerId,
+        accept: ["dispatch"],
+      });
       await oweChooseAgentSlot({
         session,
-        candidates: choice.candidates,
+        candidates,
         playbookName: await playbookNameOf(ctx.playbookId),
       });
       return fail(
-        choice.candidates.length === 0
+        candidates.length === 0
           ? "no agent is bound for dispatch — bind one, then run this again"
-          : "several agents can take this work — choose one in the session, then run this again",
+          : candidates.length === 1
+            ? "the run named no agent — choose yours in the session, then run this again"
+            : "several agents can take this work — choose one in the session, then run this again",
         "choose-agent"
+      );
+    }
+    const choice = await route({
+      ownerId,
+      accept: ["dispatch"],
+      selector: { agentUserId: named },
+      pool: "owned",
+    });
+    if (choice.kind !== "routed") {
+      return fail(
+        `${await agentDisplayName(named)} is not one of your agents bound for dispatch — bind it to its provider, or choose another agent`,
+        "invalid-agent"
       );
     }
     const agentUserId = choice.agentUserId;

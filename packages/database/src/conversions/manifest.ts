@@ -41,7 +41,9 @@ export type ConversionOp =
   | DropStaleLifecycleListsOp
   | FoldBookingDealIntoLeadOp
   | RekindByStatusOp
-  | RetireProjectTwinsOp;
+  | RetireProjectTwinsOp
+  | FoldAnchorsIntoAttachmentsOp
+  | DeclareCellReadsOp;
 
 interface BaseOp {
   /** Stable, globally-unique key. Recorded in `_conversions`; never reused. */
@@ -739,6 +741,96 @@ export interface DropStaleLifecycleListsOp extends BaseOp {
  */
 export interface RetireProjectTwinsOp extends BaseOp {
   op: "retireProjectTwins";
+}
+
+/**
+ * The stores that anchored UI to ONE object before the `attaches` link.
+ * Each is copied onto `links <anchor> --attaches-->
+ * <surface>`, the one store of the `attached` relation:
+ *   - `entity-renderer`  `entities.system_data.renderer` (a `{kind:'cell'}`
+ *                        override, `entities.setEntityRenderer`) → a new
+ *                        `cell_instances` row in the entity's space, attached
+ *                        in slot `detail`;
+ *   - `renderer-binding` a per-OBJECT `renderer_bindings` row of a playbook
+ *                        (`subject_id` set, not revoked) → a cell (a new
+ *                        instance in the playbook's space) or the bound view,
+ *                        attached in slot `detail`;
+ *   - `entity-bento`     `entities.system_data.bentoViewId` → that view;
+ *   - `cell-relation`    `relations` `cell --references--> entity`
+ *                        (`cellInstances.link`) → that cell instance.
+ *   - `scope-home`       a space's or a project's Home (lane H3, design
+ *                        "Home: one door"): the scope's home binding row
+ *                        (`renderer_bindings`, subject_kind workspace |
+ *                        project), else the space's start page mirror
+ *                        (`settings.layout.primarySurface`), unless a Home
+ *                        is already attached in its `detail` slot → that
+ *                        cell (a new instance) or view, attached in slot
+ *                        `detail`. The one source that is not purely
+ *                        additive: the home binding rows are REVOKED
+ *                        (`revoked_at`, kept, never deleted) because no
+ *                        reader may answer a Home from them any more, and
+ *                        each scope gets a `home.migrated` event naming
+ *                        every row dropped. The mirror stays.
+ *   - `scope-home-link`  a space's start page that is a WEBSITE or an APP
+ *                        (`settings.layout.primarySurface` kind url | app),
+ *                        which `scope-home` counted and left, for a space
+ *                        with no live Home attached, AND a project's `url`
+ *                        or `external-app` home binding that `scope-home`
+ *                        revoked without moving (read from that op's
+ *                        `home.migrated` event, so a binding revoked by
+ *                        anything else is never brought back), for a
+ *                        project with no live Home → a LINK DOCUMENT (a
+ *                        reference document: address in `storage_url`, no
+ *                        bytes; a native app under `synap://app/<appId>`)
+ *                        attached in slot `detail`, with `podAppClientId` /
+ *                        `appId` / `rendererType` kept in its metadata, and
+ *                        ONE `home.migrated` event per scope naming the
+ *                        pointer it read. Only an http(s) address with no
+ *                        credentials is moved (the rule of `webUrlSchema`);
+ *                        anything else is counted as kept. The mirror stays
+ *                        (no longer written by any door; the desktop app
+ *                        reads the attached Home instead).
+ */
+export const ATTACHMENT_FOLD_SOURCES = [
+  "entity-renderer",
+  "renderer-binding",
+  "entity-bento",
+  "cell-relation",
+  "scope-home",
+  "scope-home-link",
+] as const;
+export type AttachmentFoldSource = (typeof ATTACHMENT_FOLD_SOURCES)[number];
+
+/**
+ * Copy one legacy anchor store onto `attaches` links (see
+ * {@link ATTACHMENT_FOLD_SOURCES}). ADDITIVE and idempotent: the legacy value
+ * stays where it is (clients that still read it keep drawing it until they
+ * read `attached`), the edge is written on its unique index, and an anchor
+ * that already carries an attachment from this source is skipped. A source
+ * row that cannot become an attachment is left as it is and COUNTED, never
+ * dropped: an override on an entity with no space (a cell lives in a space),
+ * a per-object binding of a VIEW (a view is not an anchor kind), a pointer to
+ * a view or cell that no longer exists.
+ */
+export interface FoldAnchorsIntoAttachmentsOp extends BaseOp {
+  op: "foldAnchorsIntoAttachments";
+  source: AttachmentFoldSource;
+}
+
+/**
+ * Give every framed cell that declares no reads a declaration (finding
+ * e8258461): the frame read door refuses every read of a cell that declares
+ * nothing, so a row written before each cell write stored one would go
+ * blank. Its declaration is the read ops its source names
+ * (`readsNamedInSource`, what a cell write that states none stores) UNION
+ * the ops its frame was answered while it declared nothing (`frame_read_log`
+ * `allowed AND NOT declared`, the last 30 days the log keeps): no live cell
+ * loses a read it makes. A `frame` or `iframe` row only; a row that already
+ * declares (even `[]`) is left as it is. Idempotent: a filled row is no
+ * longer NULL.
+ */
+export interface DeclareCellReadsOp extends BaseOp {
+  op: "declareCellReads";
 }
 
 /** A versioned manifest — the ordered list the engine walks. */
@@ -2421,6 +2513,50 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
       op: "retireProjectTwins",
       opKey: "pt1.projects.retire-project-twins",
     },
+    // ─── Attached surfaces ──────────────────────────────────────────────────
+    // Every legacy per-object UI anchor becomes an `attaches` link; the legacy
+    // value stays readable (see FoldAnchorsIntoAttachmentsOp).
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "p3.surfaces.entity-renderer",
+      source: "entity-renderer",
+    },
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "p3.surfaces.renderer-binding",
+      source: "renderer-binding",
+    },
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "p3.surfaces.entity-bento",
+      source: "entity-bento",
+    },
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "p3.surfaces.cell-relation",
+      source: "cell-relation",
+    },
+    // ONE Home store (lane H3, founder 8 Dec 2026, design "Home: one door"):
+    // every space's and project's Home into its `detail` slot.
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "h3.surfaces.scope-home",
+      source: "scope-home",
+    },
+    // A website or app start page becomes a link-document Home (founder,
+    // 9 Dec 2026): what `scope-home` counted and left.
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "h3.surfaces.scope-home-link",
+      source: "scope-home-link",
+    },
+    // A cell that declares nothing reads nothing (finding e8258461, lane
+    // door-security, 17 Dec 2026): the cells written before declare what
+    // their source names and what they were seen reading.
+    {
+      op: "declareCellReads",
+      opKey: "d1.surfaces.cell-reads",
+    },
   ],
 };
 
@@ -2451,6 +2587,8 @@ export const CONVERSION_OP_TYPES = [
   "foldBookingDealIntoLead",
   "rekindByStatus",
   "retireProjectTwins",
+  "foldAnchorsIntoAttachments",
+  "declareCellReads",
 ] as const satisfies ReadonlyArray<ConversionOp["op"]>;
 
 export type ConversionOpType = (typeof CONVERSION_OP_TYPES)[number];
@@ -2745,6 +2883,17 @@ export function validateManifest(manifest: ConversionManifest): void {
         break; // no parameters: every declared lifecycle
       case "retireProjectTwins":
         break; // no parameters: the one twin predicate
+      case "declareCellReads":
+        break; // no parameters: every framed cell that declares nothing
+      case "foldAnchorsIntoAttachments":
+        if (
+          !(ATTACHMENT_FOLD_SOURCES as readonly string[]).includes(op.source)
+        ) {
+          throw new Error(
+            `Conversion manifest: foldAnchorsIntoAttachments '${op.opKey}' has invalid source '${op.source}' (supported: ${ATTACHMENT_FOLD_SOURCES.join(", ")})`
+          );
+        }
+        break;
       case "renameProfile":
         requireSlug(op.opKey, op.slug);
         requireSlug(op.opKey, op.toSlug, "toSlug");

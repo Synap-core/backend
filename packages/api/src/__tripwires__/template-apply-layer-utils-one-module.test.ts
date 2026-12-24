@@ -64,6 +64,8 @@ const CLASSIFIED: Record<string, string> = {
     "D20 boot pass for overlay packs: layer 1 + playbooks, records versions through finishBootConvergence",
   "packages/api/src/routers/workspaces/definition-engine.ts":
     "D16 dryRun: a preview READ (reconcile with dryRun: true) behind `if (input.dryRun)` — writes nothing",
+  "packages/api/src/services/package-updates/space-update-preview.ts":
+    "the per-space update card: a preview READ (reconcile with dryRun: true, always) of what layer 1 would add; the update itself is filed through proposeTemplateApply and applied by applyTemplate on approval — writes nothing",
   "packages/api/src/services/package-dependency-resolver.ts":
     "dependency resolution: composes overlay/pack dependencies onto their base; layer 2 + finish go through the module's applyCatalogLayerTwo",
   "packages/api/src/services/workspace-materialization-service.ts":

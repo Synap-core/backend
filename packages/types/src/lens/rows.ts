@@ -42,11 +42,17 @@ import {
 import type { NeedsYouFacts } from "../units/needs-you.js";
 import type { SessionLiveFacts } from "../run-activity/live.js";
 import { isTerminalSessionStatus } from "../focus-sessions/statuses.js";
-import { FATE_COPY, type ProposalFate } from "../proposals/fate.js";
+import {
+  FATE_COPY,
+  agesOutUnanswered,
+  isOutboundSendProposal,
+  type ProposalFate,
+} from "../proposals/fate.js";
 import { ageSpan, shortDate } from "./age.js";
 import {
   askCardSlotOf,
   askCardView,
+  ASK_CONFIRM_KEYS,
   type Ask,
   type AskCardPendingRelay,
   type AskCardAsker,
@@ -115,6 +121,37 @@ export interface LensRowCause {
   door: LensDoor | null;
 }
 
+/** The goal a row's session serves (`LensRow.goal`): its id and name. */
+export interface LensRowGoal {
+  id: string;
+  name: string;
+}
+
+/**
+ * The picture a row leads with (`LensRow.hero`, the pod's `Signal.hero`): an
+ * ask's hand-back `show[0]`, named for the reader, with the preview's facts
+ * (the stored media type, the document holding the bytes).
+ */
+export interface LensRowHero {
+  kind: "entity" | "document";
+  id: string;
+  title?: string;
+  media: {
+    mimeType: string | null;
+    documentId: string | null;
+    documentType?: string;
+  };
+}
+
+/** One answer of a confirm ask, as a row's button draws it. */
+export interface LensRowAnswer {
+  /** `yes` / `no` (`ASK_CONFIRM_KEYS`). */
+  key: string;
+  label: string;
+  recommended: boolean;
+  tone: "positive" | "neutral";
+}
+
 export interface LensRow {
   /** Stable React key. */
   key: string;
@@ -132,6 +169,13 @@ export interface LensRow {
    * grey prose in the reason slot). Absent = none.
    */
   detail?: string | null;
+  /**
+   * The two answers of a CONFIRM ask, with the ask's own words ("Yes, ship
+   * it" / "No, wait"): a row draws them as its yes / no buttons, so the
+   * person answers without opening it. Absent = not a confirm ask (a choose,
+   * a form, a secret and the rest answer on their own page).
+   */
+  answers?: LensRowAnswer[];
   /**
    * WHAT MOVES when the person answers — an owed slot's "Unblocks …" line
    * (decision E; the pod's `Signal.unblocks`, `effectiveSlotUnblocks`).
@@ -161,6 +205,13 @@ export interface LensRow {
   repeat: string | null;
   /** Provenance. Pass through `visibleSource(row, scope)` before drawing it. */
   source: LensSource | null;
+  /**
+   * The GOAL (track) the row's session serves (the pod's `Signal.goal`):
+   * what the question is for, drawn as a door to the goal. Absent = none.
+   */
+  goal?: LensRowGoal | null;
+  /** The picture the row leads with (the pod's `Signal.hero`). Absent = none. */
+  hero?: LensRowHero | null;
   /**
    * WHO asked — the one agent that filed it ("from Scout"), drawn as a door
    * to the agent's page. Absent / null = unknown, several, or a person.
@@ -279,6 +330,10 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   subjectKind?: string | null;
   /** `owed-slot`: what the answer unblocks (`Signal.unblocks`). */
   unblocks?: string | null;
+  /** The goal (track) the row's session serves (`Signal.goal`). */
+  goal?: LensRowGoal | null;
+  /** `owed-slot`: the picture its ask shows (`Signal.hero`). */
+  hero?: LensRowHero | null;
   /** `owed-slot`: the thing the ask holds up (`Signal.blocks`). */
   blocks?: NeedsYouBlocks | null;
   title: string;
@@ -413,8 +468,11 @@ export function proposalFateLine(
     }
     case "dies_with_session":
       return FATE_COPY.endsWithSession;
-    case "until_decided":
-      return FATE_COPY.untilDecided;
+    case "until_decided": {
+      // An ageing request is never "until you decide": it ends on a date.
+      const ends = fate.endsAt ? shortDate(fate.endsAt) : null;
+      return ends ? FATE_COPY.endsOn(ends) : FATE_COPY.untilDecided;
+    }
     case "review_later": {
       const since = shortDate(fate.since);
       return since ? FATE_COPY.reviewLaterSince(since) : FATE_COPY.reviewLater;
@@ -425,18 +483,43 @@ export function proposalFateLine(
 /**
  * The "If you ignore it" sentence: what silence DOES, where
  * {@link proposalFateLine} names where the item stands. Review later says
- * the row is out of the count and stays; `objectWork` still waiting says it
- * leaves the count after the Review later clock (`proposalClass` is the
- * display row's, the class the fate rule reads). Every other fate's line
- * already is its consequence.
+ * the row is out of the count and ends unanswered (or only that it is out of
+ * the count, when nothing ends it); `objectWork` still waiting
+ * says it leaves the count after the Review later clock and then ends
+ * (`proposalClass` is the display row's, the class the fate rule reads), a
+ * message to send outside says only that it ends (it never leaves the count),
+ * and a gate keeps its line (it never ends unanswered: `agesOutUnanswered`).
+ * Every other fate's line already is its consequence.
  */
 export function proposalFateConsequence(
   fate: ProposalFate,
-  opts: { proposalClass?: string | null; now?: number } = {}
+  opts: {
+    proposalClass?: string | null;
+    /** The display row's type: a message to send outside, or a gate. */
+    proposalType?: string | null;
+    /** Something waits on it: it never ends unanswered. */
+    waits?: boolean | null;
+    now?: number;
+  } = {}
 ): string {
-  if (fate.kind === "review_later") return FATE_COPY.reviewLaterIfIgnored;
-  if (fate.kind === "until_decided" && opts.proposalClass === "objectWork") {
-    return FATE_COPY.leavesCountIfIgnored;
+  // It ends when the server stamped its end (the end clock,
+  // `unansweredEndsAt`), or, from a door that stamps none, when its class ages.
+  const ends =
+    (fate.kind === "review_later" || fate.kind === "until_decided") &&
+    (fate.endsAt != null ||
+      agesOutUnanswered({
+        proposalClass: opts.proposalClass,
+        proposalType: opts.proposalType,
+        waits: opts.waits,
+      }));
+  if (fate.kind === "review_later")
+    return ends
+      ? FATE_COPY.reviewLaterIfIgnored
+      : FATE_COPY.reviewLaterKeptIfIgnored;
+  if (fate.kind === "until_decided" && ends) {
+    return isOutboundSendProposal(opts.proposalType)
+      ? FATE_COPY.endsIfIgnored
+      : FATE_COPY.leavesCountIfIgnored;
   }
   return proposalFateLine(fate, opts.now);
 }
@@ -627,6 +710,23 @@ function itemShape(
   }
 }
 
+/** A row's goal, when the pod named one with an id and a name. */
+function goalOf(s: LensNeedsYouSignal): LensRowGoal | null {
+  const g = s.goal;
+  return g?.id && g.name?.trim() ? { id: g.id, name: g.name.trim() } : null;
+}
+
+/** A session card's goal: the first of its items that names one. */
+function sessionGoalOf(
+  items: readonly LensNeedsYouSignal[]
+): LensRowGoal | null {
+  for (const s of items) {
+    const g = goalOf(s);
+    if (g) return g;
+  }
+  return null;
+}
+
 /**
  * The row's named asker. An owed ask's is the card's (`askCardView`), and it
  * opens the session it asked in; anything else keeps the agent's page.
@@ -649,6 +749,15 @@ function rowAsker(
       ? { door: { kind: "session", id: asker.sessionId } }
       : {}),
   };
+}
+
+/** A confirm ask's two answers (yes and no), never a choose's options. */
+function isConfirmAnswers(answers: readonly { key: string }[]): boolean {
+  return (
+    answers.length === 2 &&
+    answers[0]?.key === ASK_CONFIRM_KEYS.yes &&
+    answers[1]?.key === ASK_CONFIRM_KEYS.no
+  );
 }
 
 /**
@@ -701,6 +810,16 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
       // An owed slot's title and detail are the ask card's (`askCardView`):
       // the question once, and its `why` only when it adds.
       ...(card?.context ? { detail: card.context } : {}),
+      ...(card && isConfirmAnswers(card.answers)
+        ? {
+            answers: card.answers.map((a) => ({
+              key: a.key,
+              label: a.label,
+              recommended: a.recommended,
+              tone: a.tone,
+            })),
+          }
+        : {}),
       ...(s.kind === "owed-slot" && s.unblocks?.trim()
         ? { unblocks: s.unblocks.trim() }
         : {}),
@@ -715,6 +834,8 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
             label: row.session.title ?? "",
           }
         : null,
+      ...(goalOf(s) ? { goal: goalOf(s) } : {}),
+      ...(s.hero?.id ? { hero: s.hero } : {}),
       ...(by ? { by } : {}),
       ...(cause ? { cause } : {}),
       occurredAt: iso(s.occurredAt),
@@ -768,6 +889,12 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
     repeat: null,
     // The card IS the session: its own source would repeat its title.
     source: null,
+    // Its items share its session, so its goal.
+    ...(sessionGoalOf(row.items) ? { goal: sessionGoalOf(row.items) } : {}),
+    // The picture of its first ask that shows one, as the session's card.
+    ...(row.items.find((s) => s.hero?.id)?.hero
+      ? { hero: row.items.find((s) => s.hero?.id)!.hero }
+      : {}),
     occurredAt: iso(row.newestAt),
     // The card stands for several asks of one session and opens it: its one
     // verb is "Review N" — never a lead item's Approve / Answer, which the

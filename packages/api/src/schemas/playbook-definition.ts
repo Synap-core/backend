@@ -27,6 +27,8 @@
 
 import { z } from "zod";
 import { AskSchema } from "@synap-core/types/ask";
+import { FORMER_NAMES_MAX } from "@synap/database";
+import { goalTemplateProblems } from "./goal-template.js";
 import {
   podLocalGuidanceProblem,
   validateGuidanceList,
@@ -47,6 +49,7 @@ import {
   unknownIntents,
 } from "@synap-core/types/capability-intents";
 import { looksLikeNeedRef, needRefProblem } from "@synap-core/types/needs";
+import { WORK_PROTOCOLS } from "@synap-core/types/agents";
 import {
   playbookStagesSchema,
   relationTypeSlugSchema,
@@ -367,6 +370,9 @@ export const playbookGuidanceSchema = z
     }
   });
 
+/** A playbook's declared work type (`work`): one of `WORK_PROTOCOLS`. */
+export const playbookWorkSchema = z.enum(WORK_PROTOCOLS);
+
 export const playbookDefinitionSchema = z.object({
   name: z.string().min(1).max(500),
   description: z.string().optional(),
@@ -424,6 +430,14 @@ export const playbookDefinitionSchema = z.object({
   runner: playbookRunnerSchema.nullable().optional(),
   /** The tools every step of it needs, by capability key — see `PlaybookStage.requires`. */
   requires: requiresSchema.optional(),
+  /**
+   * The WORK TYPE a run of it is (decision 6b4012f0, `playbooks.work`):
+   * `code` (a git worktree, a branch) or `work-folder` (a folder of pod data,
+   * no git). DECLARED, never inferred: a hand-off is matched against it and a
+   * computer's worker launches the run with it. Absent on a create ⇒
+   * `work-folder` (the column default); on an update ⇒ left as it is.
+   */
+  work: playbookWorkSchema.optional(),
 });
 
 /** A parsed playbook definition (output side — defaults applied by the door). */
@@ -447,6 +461,25 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     grants: z.array(z.string()).optional(),
     status: playbookStatusSchema.default("active"),
     executor: playbookExecutorSchema.default("is-agent"),
+    /**
+     * What this playbook is known by in its template, whatever its name: an
+     * app finds the installed one by `metadata.marketSource` `{packageSlug,
+     * key}`. Never change or reuse one.
+     */
+    key: z
+      .string()
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+      .max(80)
+      .optional(),
+    /**
+     * Names this template gave the playbook before: how a rename finds the
+     * installed one (`template-item-name.ts`, @synap/database).
+     */
+    formerNames: z
+      .array(z.string().trim().min(1).max(500))
+      .min(1)
+      .max(FORMER_NAMES_MAX)
+      .optional(),
   })
   .superRefine((def, ctx) => {
     // A package travels to other pods: an agent id or a playbook id names
@@ -454,6 +487,10 @@ export const packagePlaybookDefinitionSchema = playbookDefinitionSchema
     // that is a playbook is not carried by a package yet. Nor is a guidance
     // `entity:<id>` ref or a dedicated record.
     refusePodLocalPlaybookRefs(def, ctx);
+    // `metadata.goal` makes it a goal template (schemas/goal-template.ts).
+    for (const p of goalTemplateProblems(def)) {
+      ctx.addIssue({ code: "custom", path: p.path, message: p.message });
+    }
     if (runnerNamesAgentId(def.runner)) {
       ctx.addIssue({
         code: "custom",

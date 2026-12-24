@@ -13,6 +13,7 @@
  *   entity/update     ({ id, toWorkspaceId }) → entitiesRouter.moveToWorkspace
  *                                          (before R8a an approved move moved nothing)
  *   profile/grant_access                 → profilesRouter.grantAccess
+ *   workspace/update  (move_in | share)  → applyMoveToSpace / applyShareWithSpace
  *
  * Routers are mocked at the module seam; the procedures themselves are pinned
  * in `workspaces.archive-governed.pglite.test.ts`.
@@ -28,6 +29,10 @@ const h = vi.hoisted(() => ({
   entUpdate: vi.fn(),
   grant: vi.fn(),
   materialize: vi.fn(),
+  applyMove: vi.fn(),
+  applyShare: vi.fn(),
+  setIgnore: vi.fn(),
+  setIcon: vi.fn(),
   membership: { role: "owner" } as { role: string } | null,
   proposalStatus: "pending",
   updates: [] as unknown[],
@@ -58,6 +63,13 @@ vi.mock("../../profiles.js", () => ({
     },
   },
 }));
+vi.mock("../../../services/move-to-space.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/move-to-space.js")
+  >()),
+  applyMoveToSpace: (...a: unknown[]) => h.applyMove(...a),
+  applyShareWithSpace: (...a: unknown[]) => h.applyShare(...a),
+}));
 vi.mock("../../../services/workspace-materialization-service.js", () => {
   class E extends Error {}
   return {
@@ -72,6 +84,16 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    getDb: async () => ({}),
+    eventRepository: {},
+    WorkspaceRepository: class {
+      setHealthIgnore(...a: unknown[]) {
+        return h.setIgnore(...a);
+      }
+      setIdentityIcon(...a: unknown[]) {
+        return h.setIcon(...a);
+      }
+    },
     getWorkspaceMembership: async () => h.membership,
     db: {
       // The proposal door's one statement (`WITH … UPDATE`).
@@ -81,7 +103,13 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
       select: () => ({
         from: () => ({
-          where: async () => [{ status: h.proposalStatus }],
+          where: () =>
+            Object.assign(Promise.resolve([{ status: h.proposalStatus }]), {
+              // `assertEntityTargetLive` (`entity/update` reads its record
+              // first): the record is live. Its refusal is pinned on PGlite
+              // in `can-apply.pglite.test.ts`.
+              limit: async () => [{ id: "entity-live", deletedAt: null }],
+            }),
         }),
       }),
       update: () => ({
@@ -156,6 +184,10 @@ beforeEach(() => {
     h.entUpdate,
     h.grant,
     h.materialize,
+    h.applyMove,
+    h.applyShare,
+    h.setIgnore,
+    h.setIcon,
   ])
     fn.mockReset();
   h.ctxs = [];
@@ -287,6 +319,172 @@ describe("profile/grant_access", () => {
         targetWorkspaceId: WS_TO,
       })
     ).rejects.toThrow(/No workspace access/);
+    expect(h.updates).toHaveLength(0);
+  });
+});
+
+describe("workspace/update — a move into the space, a share with it", () => {
+  const PLAYBOOK = "99999999-9999-4999-8999-999999999999";
+
+  it("move_in replays the move as the approver, into the proposal's space, then approves", async () => {
+    h.applyMove.mockResolvedValue({ status: "moved" });
+    const res = await run("workspace/update", {
+      id: WS,
+      operation: "move_in",
+      objectType: "playbook",
+      objectId: PLAYBOOK,
+    });
+    expect(h.applyMove).toHaveBeenCalledWith({
+      userId: APPROVER,
+      objectType: "playbook",
+      objectId: PLAYBOOK,
+      workspaceId: WS,
+    });
+    expect(res).toMatchObject({ success: true, primaryId: PLAYBOOK });
+    expect(h.updates).toHaveLength(1);
+  });
+
+  it("share (and its revoke) replays the share as the approver, then approves", async () => {
+    h.applyShare.mockResolvedValue({ status: "unshared" });
+    await run("workspace/update", {
+      id: WS,
+      operation: "share",
+      objectType: "skill",
+      objectId: PLAYBOOK,
+      revoke: true,
+    });
+    expect(h.applyShare).toHaveBeenCalledWith({
+      userId: APPROVER,
+      objectType: "skill",
+      objectId: PLAYBOOK,
+      workspaceId: WS,
+      revoke: true,
+    });
+    expect(h.updates).toHaveLength(1);
+  });
+
+  it("an approver the floor refuses (cannot write the source) leaves it pending", async () => {
+    h.applyMove.mockRejectedValue(
+      Object.assign(new Error("You cannot change the playbook"), {
+        code: "FORBIDDEN",
+      })
+    );
+    await expect(
+      run("workspace/update", {
+        id: WS,
+        operation: "move_in",
+        objectType: "playbook",
+        objectId: PLAYBOOK,
+      })
+    ).rejects.toThrow(/cannot change/);
+    expect(h.updates).toHaveLength(0);
+  });
+
+  it.each([
+    ["move_in", "skill"],
+    ["share", "automation"],
+    ["move_in", undefined],
+  ] as const)(
+    "%s naming %s is refused, nothing applied or approved",
+    async (operation, objectType) => {
+      await expect(
+        run("workspace/update", {
+          id: WS,
+          operation,
+          objectType,
+          objectId: PLAYBOOK,
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(h.applyMove).not.toHaveBeenCalled();
+      expect(h.applyShare).not.toHaveBeenCalled();
+      expect(h.updates).toHaveLength(0);
+    }
+  );
+});
+
+describe("workspace/update — set_health_ignore", () => {
+  it("records the trimmed key and reason through the ONE writer, as the approver", async () => {
+    const res = await run("workspace/update", {
+      id: WS,
+      operation: "set_health_ignore",
+      key: " relation-as-property:deal.owner ",
+      reason: " global property def ",
+    });
+    expect(h.setIgnore).toHaveBeenCalledWith(
+      WS,
+      "relation-as-property:deal.owner",
+      "global property def",
+      APPROVER
+    );
+    expect(res).toMatchObject({ success: true, primaryId: WS });
+    expect(h.updates).toHaveLength(1);
+  });
+
+  it("reason null is the removal", async () => {
+    await run("workspace/update", {
+      id: WS,
+      operation: "set_health_ignore",
+      key: "always-on-skills",
+      reason: null,
+    });
+    expect(h.setIgnore).toHaveBeenCalledWith(
+      WS,
+      "always-on-skills",
+      null,
+      APPROVER
+    );
+  });
+
+  it.each([
+    ["a key the health check cannot produce", { key: "bogus", reason: "x" }],
+    ["a missing reason (never read as a removal)", { key: "always-on-skills" }],
+    [
+      "a blank reason",
+      { key: "relation-as-property:deal.owner", reason: "   " },
+    ],
+  ])("%s is refused and nothing is written or approved", async (_n, body) => {
+    await expect(
+      run("workspace/update", {
+        id: WS,
+        operation: "set_health_ignore",
+        ...body,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.setIgnore).not.toHaveBeenCalled();
+    expect(h.updates).toHaveLength(0);
+  });
+});
+
+describe("workspace/update — set_identity_icon", () => {
+  it("sets the icon through the ONE writer, as the approver; null clears it", async () => {
+    const res = await run("workspace/update", {
+      id: WS,
+      operation: "set_identity_icon",
+      icon: "glyph:rocket",
+    });
+    expect(h.setIcon).toHaveBeenCalledWith(WS, "glyph:rocket", APPROVER);
+    expect(res).toMatchObject({ success: true, primaryId: WS });
+    await run("workspace/update", {
+      id: WS,
+      operation: "set_identity_icon",
+      icon: null,
+    });
+    expect(h.setIcon).toHaveBeenLastCalledWith(WS, null, APPROVER);
+  });
+
+  it.each([
+    ["a word", { icon: "rocket" }],
+    ["a missing icon (never read as a clear)", {}],
+  ])("%s is refused and nothing is written or approved", async (_n, body) => {
+    h.updates.length = 0;
+    await expect(
+      run("workspace/update", {
+        id: WS,
+        operation: "set_identity_icon",
+        ...body,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.setIcon).not.toHaveBeenCalled();
     expect(h.updates).toHaveLength(0);
   });
 });

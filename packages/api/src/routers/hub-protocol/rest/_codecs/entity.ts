@@ -74,6 +74,26 @@ export const WireFacetRowSchema = z
   .openapi("EntityFacetRow");
 export type WireFacetRow = z.infer<typeof WireFacetRowSchema>;
 
+/**
+ * `GET /entities/{id}`: the entity wire shape plus the role facets it wears,
+ * each with its overlay values (finding fee32117). The ONE read of one record
+ * carries what the record IS in each role (a lead's `leadStage`,
+ * `nextAction`), lean: the facet row, never its role's property schema
+ * (`GET /entities/{id}/facets` has that). Before, an agent's read of a lead
+ * showed no `leadStage`: the values sat only behind the facets door, whose
+ * rows carry every property definition of each role (26 KB for one person
+ * with three roles) and came last in the agent's read, so the IS's 40 KB
+ * tool-result cap cut them off.
+ */
+export const WireEntityDetailSchema = WireEntitySchema.extend({
+  facets: z
+    .array(WireFacetRowSchema)
+    .describe(
+      "Each role facet the entity wears that the caller may see, with its overlay values (e.g. a lead's `leadStage`). Empty when it wears none."
+    ),
+}).openapi("EntityDetail");
+export type WireEntityDetail = z.infer<typeof WireEntityDetailSchema>;
+
 /** One `file` a listed row links (`row --references--> file`) — enough to draw it. */
 export const WireMediaRefSchema = z
   .object({
@@ -101,10 +121,42 @@ export const WireWorkspaceRefSchema = z
 export type WireWorkspaceRef = z.infer<typeof WireWorkspaceRefSchema>;
 
 /**
+ * One link of a listed row (`includeRelations=true`): the edge, its direction
+ * from the row, and the other end, named only when the caller may read it.
+ */
+export const WireRowLinkSchema = z
+  .object({
+    id: z
+      .string()
+      .describe(
+        "The edge id (`DELETE /relations/{id}` takes it, a dependency's included)."
+      ),
+    type: z.string().describe("The relation type slug."),
+    direction: z
+      .enum(["outgoing", "incoming"])
+      .describe(
+        "`outgoing` = this row is the edge's source; `incoming` = its target."
+      ),
+    other: z
+      .object({
+        id: z.string(),
+        title: z.string().nullable().optional(),
+        kind: z.string().optional(),
+      })
+      .describe(
+        "The other end: `{ id, title, kind }` when you may read it, `{ id }` alone when you may not."
+      ),
+    createdAt: z.string(),
+  })
+  .openapi("EntityRowLink");
+export type WireRowLink = z.infer<typeof WireRowLinkSchema>;
+
+/**
  * A `GET /entities` row: the entity wire shape, plus its role facets when the
  * caller asked `includeFacets=true` and the row wears at least one, its
- * linked files when it asked `includeMedia=true` and the row links one, and
- * its space when it asked `includeWorkspace=true`.
+ * linked files when it asked `includeMedia=true` and the row links one, its
+ * space when it asked `includeWorkspace=true`, and its links when it asked
+ * `includeRelations=true`.
  */
 export const WireListedEntitySchema = WireEntitySchema.extend({
   facetSlugs: z
@@ -129,6 +181,18 @@ export const WireListedEntitySchema = WireEntitySchema.extend({
     .optional()
     .describe(
       "With `includeWorkspace=true`: the space the row lives in, `{ id, name }`; `null` for a pod-wide row (no space). Absent without `includeWorkspace`, or when the row's space no longer exists."
+    ),
+  relations: z
+    .array(WireRowLinkSchema)
+    .optional()
+    .describe(
+      "With `includeRelations=true`: the row's links, both directions, newest first, capped (see `includeRelations`); `[]` when it has none. Absent otherwise."
+    ),
+  relationsTruncated: z
+    .literal(true)
+    .optional()
+    .describe(
+      "With `includeRelations=true`: present when the row has more links than `relations` carries."
     ),
 }).openapi("ListedEntity");
 export type WireListedEntity = z.infer<typeof WireListedEntitySchema>;
@@ -376,7 +440,7 @@ export const CreateEntityResponseSchema = z
       .string()
       .optional()
       .describe(
-        'Present when status is "proposed". "join" for a workspace-join gate, else "<subject>.<action>" (e.g. "entity.create").'
+        'Present when status is "proposed". "held_writes" for a write held past the daily limit, else "<subject>.<action>" (e.g. "entity.create").'
       ),
     reviewUrl: z
       .string()
@@ -388,12 +452,14 @@ export const CreateEntityResponseSchema = z
       .literal(true)
       .optional()
       .describe(
-        'Workspace-join gate only (proposalType "join"): this write was KEPT on the join request and is replayed for you once the join is approved — do not resend it.'
+        'Held writes only (proposalType "held_writes"): this write was KEPT on today\'s held-writes pack and is replayed for you once it is approved — do not resend it.'
       ),
     ref: z
       .string()
       .optional()
-      .describe("With `deferred`: the kept write's ref on the join proposal."),
+      .describe(
+        "With `deferred`: the kept write's ref on the held-writes pack."
+      ),
     facets: z
       .array(
         z.object({
@@ -486,12 +552,14 @@ export const UpdateEntityResponseSchema = z
       .literal(true)
       .optional()
       .describe(
-        'Workspace-join gate only (proposalType "join"): this write was KEPT on the join request and is replayed for you once the join is approved — do not resend it.'
+        'Held writes only (proposalType "held_writes"): this write was KEPT on today\'s held-writes pack and is replayed for you once it is approved — do not resend it.'
       ),
     ref: z
       .string()
       .optional()
-      .describe("With `deferred`: the kept write's ref on the join proposal."),
+      .describe(
+        "With `deferred`: the kept write's ref on the held-writes pack."
+      ),
     // ── APPLIED answer (C5): what landed, never just "Entity updated" ──
     entityId: z.string().optional(),
     title: z

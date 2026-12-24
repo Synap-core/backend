@@ -17,7 +17,7 @@
  */
 
 import { PROFILED_SUBJECTS } from "../trust-ladder/index.js";
-import type { UnitTone } from "../units/state.js";
+import type { ActionRunMode } from "../governance-rules/index.js";
 
 /** What one probe would do: act, ask a person, or not at all. */
 export type MatrixVerdict = "auto" | "ask" | "off";
@@ -31,17 +31,12 @@ export const MATRIX_VERDICTS = [
 ] as const satisfies ReadonlyArray<MatrixVerdict>;
 
 /**
- * Each mark as a MARK (ui-composition §1) — the glyph the founder chose and a
- * tone token (`@synap-core/types/units`), the same on every surface that draws
- * the matrix. The words are the vocabulary's (`resolveMatrixMarkLabel`), never
- * here. Keyed by `MatrixMark`: a new mark stops the build until it has one.
+ * A matrix mark as the run mode it says (`off` = never), so the matrix, the
+ * lists and a tool's page draw one verdict mark with one word.
  */
-export const MATRIX_MARKS = {
-  auto: { glyph: "✓", tone: "success" },
-  ask: { glyph: "?", tone: "warning" },
-  off: { glyph: "—", tone: "textMuted" },
-  mixed: { glyph: "◐", tone: "info" },
-} as const satisfies Record<MatrixMark, { glyph: string; tone: UnitTone }>;
+export function matrixMarkMode(mark: MatrixMark): ActionRunMode | "mixed" {
+  return mark === "off" ? "never" : mark;
+}
 
 /** The resolver's outcome → the matrix verdict (one mapping). */
 export function matrixVerdictOf(
@@ -100,12 +95,17 @@ export const GOVERNANCE_RUNGS = [
   "admin-actions",
   "force-propose",
   "project-filing",
+  "agent-set-off-automation",
+  "withdraws-persons-ask",
+  "releases-blocker-not-its-own",
+  "approved-skill-edit",
   "criteria-change",
   "possible-duplicate",
   "pod-admin-schema-change",
   "agent-schema-definition",
   "agent-structure-write",
   "destructive-actions-hard-floor",
+  "irreversible-act",
   "user-observation-inference",
   "per-capability-governance",
   "agent-owned-workspace-destructive",
@@ -117,6 +117,7 @@ export const GOVERNANCE_RUNGS = [
   "arbitrary-execution",
   "human-only-status",
   "lifecycle-terminal",
+  "born-final",
   "lifecycle-reopen",
   "host-asks-first",
 ] as const;
@@ -135,6 +136,7 @@ export const RULE_WIDENABLE_RUNGS = [
   "default",
   "writes-require-proposal",
   "lifecycle-terminal",
+  "born-final",
 ] as const satisfies ReadonlyArray<GovernanceRung>;
 
 /**

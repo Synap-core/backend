@@ -22,11 +22,13 @@
 import {
   ASK_COPY,
   actView,
+  askNextTimeView,
   answerProvenanceMark,
   askCardSlotOf,
   askCardView,
   askFingerprint,
   askOptionForChip,
+  chooseRecommendation,
   chooseTakesOwnAnswer,
   isRefusedAskField,
   relayRecordedAnswer,
@@ -39,6 +41,7 @@ import {
   type AskCause,
   type AskAnswerValue,
   type AskLookedAtKind,
+  type AskNextTimeView,
   type AskProvideKind,
   type AskProvideRef,
   type DynamicFormField,
@@ -180,7 +183,7 @@ export interface LookedAtItem {
 /** A choose option, as the card derives it (`AskCardAnswer`). */
 export type ChooseOptionView = Pick<
   AskCardAnswer,
-  "key" | "label" | "description" | "recommended"
+  "key" | "label" | "description" | "recommended" | "caution"
 >;
 
 /** The control a form field becomes. */
@@ -199,6 +202,8 @@ export interface FormFieldView {
   min: number | null;
   max: number | null;
   pattern: string | null;
+  /** The value it opens with (`DynamicFormField.initial`). */
+  initial?: string | boolean;
 }
 
 export type AskControlView =
@@ -210,14 +215,25 @@ export type AskControlView =
       /** The agent's recommended option, pre-selected; else nothing. */
       initialKey: string | null;
       allowOther: boolean;
+      /**
+       * `recommendation`: the ask opted in and it fits (`chooseRecommendation`):
+       * the recommended option (`initialKey`) leads as the one primary action,
+       * the others fold. `list`: the radio list.
+       */
+      presentation: "list" | "recommendation";
     }
   | {
       mode: "form";
-      title: string | null;
       note: string | null;
       fields: FormFieldView[];
     }
-  | { mode: "act"; url: string | null; steps: string[] }
+  | {
+      mode: "act";
+      url: string | null;
+      steps: string[];
+      /** How it could be automated next time, when the agent said. */
+      nextTime?: AskNextTimeView;
+    }
   | {
       mode: "provide";
       kind: AskProvideKind;
@@ -282,6 +298,12 @@ function fieldView(f: DynamicFormField): FormFieldView {
     min: f.constraints?.min ?? null,
     max: f.constraints?.max ?? null,
     pattern: f.constraints?.pattern ?? null,
+    ...(f.initial === undefined
+      ? {}
+      : {
+          initial:
+            control === "switch" ? f.initial === true : String(f.initial),
+        }),
   };
 }
 
@@ -304,11 +326,13 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
       return { mode: "confirm", answers: card.answers };
     case "choose": {
       const options = card.answers.map(
-        ({ key, label, description, recommended }) => ({
+        ({ key, label, description, recommended, caution }) => ({
           key,
           label,
           description,
           recommended,
+          // A risky option keeps its caution, so the control can mark it.
+          ...(caution ? { caution } : {}),
         })
       );
       return {
@@ -317,12 +341,13 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
         initialKey: options.find((o) => o.recommended)?.key ?? null,
         // The pod's rule, not the flag alone: open unless closed.
         allowOther: chooseTakesOwnAnswer(ask),
+        presentation: chooseRecommendation(ask) ? "recommendation" : "list",
       };
     }
     case "form":
       return {
         mode: "form",
-        title: ask.form.title?.trim() || null,
+        // Its title is the card's heading (`askCardView`), said once.
         note: ask.form.note?.trim() || null,
         // The parse already dropped credential fields; a form is never where a
         // secret is typed, so the console drops any that slipped through too.
@@ -332,7 +357,13 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
       };
     case "act": {
       const act = actView(ask);
-      return { mode: "act", url: act?.url ?? null, steps: act?.steps ?? [] };
+      const nextTime = askNextTimeView(ask);
+      return {
+        mode: "act",
+        url: act?.url ?? null,
+        steps: act?.steps ?? [],
+        ...(nextTime ? { nextTime } : {}),
+      };
     }
     case "provide":
       return {
@@ -381,10 +412,13 @@ export function askView(slot: AskSlot, now: number = Date.now()): AskView {
 /** What the form holds while it is being filled. */
 export type FormDraft = Record<string, string | boolean>;
 
-/** Every field at its empty value (a switch starts off). */
+/** Every field at the value it opens with, else empty (a switch starts off). */
 export function initialFormDraft(fields: readonly FormFieldView[]): FormDraft {
   return Object.fromEntries(
-    fields.map((f) => [f.key, f.control === "switch" ? false : ""])
+    fields.map((f) => [
+      f.key,
+      f.initial ?? (f.control === "switch" ? false : ""),
+    ])
   );
 }
 

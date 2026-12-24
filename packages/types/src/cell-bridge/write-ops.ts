@@ -23,6 +23,7 @@
  */
 
 import { isUuid } from "../property-render/structured-value.js";
+import type { CellBridgeErrorCode } from "./error-codes.js";
 import { CELL_BRIDGE_WRITE_REFUSED } from "./protocol.js";
 
 /**
@@ -36,9 +37,12 @@ export const CELL_BRIDGE_WRITE_OPS = {
     properties: "object",
     title: "string",
   },
+  // A rename (`title`), a change of fields (`properties`), or both: at
+  // least one of them (`CELL_BRIDGE_WRITE_ONE_OF`).
   update_entity: {
     id: "uuid!",
-    properties: "object!",
+    title: "string",
+    properties: "object",
     expectedStatus: "string|null",
   },
   delete_entity: { id: "uuid!" },
@@ -47,17 +51,131 @@ export const CELL_BRIDGE_WRITE_OPS = {
     targetEntityId: "uuid!",
     type: "slug64!",
   },
+  // ONE action a block offers the person in place (frame contract 23,
+  // `@synap-core/types/actions`). `action` names a row of the closed table
+  // `BLOCK_ACTIONS`, which names the ONE door the host sends it to;
+  // `subjectId` is the object it acts on; `input` is checked against that
+  // action's own rule by the host (`pickBlockActionInput`); `fingerprint` is
+  // what the person was shown, the door's freshness check. A person-gesture
+  // op (`CELL_BRIDGE_PERSON_WRITE_OPS`): only a frame its host lets act
+  // (`CellFrameHostOptions.acts`) sends it.
+  act: {
+    action: "slug64!",
+    subjectId: "uuid!",
+    input: "object!",
+    fingerprint: "string!",
+  },
+  // RUNS (frame contract 24: the command bar's quick-run). Each goes to the
+  // ONE door that runs it for a person, stamped with the frame's identity:
+  // `playbooks.run` (its launch choice is `resolveRunChoice`, its gate
+  // `checkPermissionOrPropose` with the view as issuer) and
+  // `capabilities.execute` (`executeCapability`, its gate the capability
+  // gate's UNTRUSTED_VIEW floor). An untrusted cell's run is a proposal, and
+  // the answer says so (`proposed`). `params`: the playbook's declared params
+  // by name; the capability's arguments.
+  run_playbook: { playbookId: "uuid!", params: "object" },
+  run_capability: { verbId: "string!", params: "object" },
+  // THE PALETTE BRAIN's writes (frame contract 39, wave 6f5b924c: what the
+  // browser's palette does when nothing matched, and its AI commands). Each
+  // goes to the ONE door the browser calls, stamped with the frame's
+  // identity, its trust resolved by the pod (`resolveViewTrust`), never the
+  // frame's claim:
+  //   start_session → focusSessions.create (`goal`, in the host's space and
+  //     project): an untrusted cell's start is a proposal;
+  //   create_rule   → skills.createRule (`text` is the rule's words; `scope`
+  //     one of `CREATE_RULE_FRAME_SCOPES`, `createRuleFrameScope`, its space
+  //     the host's): an untrusted cell's rule, like an agent's, is a
+  //     proposal;
+  //   run_command   → intelligence.runCommand (`argumentValues`: the
+  //     command's inputs by name, text only, `commandArgumentValues`),
+  //     answered `{ threadId }`: only a trusted cell runs a command (a run
+  //     has no review to wait in), an untrusted one is refused.
+  start_session: { goal: "text!" },
+  create_rule: { text: "text!", scope: "string" },
+  run_command: { commandId: "uuid!", argumentValues: "object" },
+  // A FILE ATTACHED in a room (frame contract 50, `room-doors.ts`): the
+  // person's own upload, sent by the frame as its name, type and bytes
+  // (base64, at most `CELL_BRIDGE_MAX_ATTACH_BYTES`); the host stores it
+  // through the pod's ONE upload door (`POST /api/files/upload`, the
+  // person's session) in its own space and answers the file's id, which the
+  // send carries (`attachmentEntityIds`). A person-gesture op
+  // (`CELL_BRIDGE_PERSON_WRITE_OPS`): only a frame its host lets act sends it.
+  attach_file: { fileName: "string!", mimeType: "string!", data: "base64!" },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
-type FieldRule =
+
+/** The op a block's action is sent as (`act`). */
+export const CELL_BRIDGE_ACT_OP = "act" as const satisfies CellBridgeWriteOp;
+
+/**
+ * Write ops that act AS THE PERSON at a door with no view trust to resolve
+ * (an answer is the person's own gesture, never a proposal): declared only
+ * by a renderer bundle from Synap (`parseDeclaredWrites`), and sent only
+ * from a frame its host lets act (`CellFrameHostOptions.acts`).
+ */
+export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
+  new Set<CellBridgeWriteOp>([CELL_BRIDGE_ACT_OP, "attach_file"]);
+
+/** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
+export function isCellBridgePersonWriteOp(op: unknown): boolean {
+  return (CELL_BRIDGE_PERSON_WRITE_OPS as ReadonlySet<unknown>).has(op);
+}
+
+/**
+ * May a host let this cell's frame act (`CellFrameHostOptions.acts`)? Only
+ * when its stored row (`widget_definitions`, as `widgetDefinitions.get`
+ * answers it) declares `act` AND is still as a person installed it
+ * (`trustLevel: "installed"`): only a renderer bundle from Synap may store
+ * `act` (`parseDeclaredWrites`, the bundle install's source check), and any
+ * other write over that row demotes it (`defineCell`), so code changed by
+ * another door never acts.
+ */
+export function cellMayAct(row: unknown): boolean {
+  if (!row || typeof row !== "object") return false;
+  const { writes, trustLevel } = row as {
+    writes?: unknown;
+    trustLevel?: unknown;
+  };
+  return (
+    trustLevel === "installed" &&
+    Array.isArray(writes) &&
+    writes.some(
+      (w) =>
+        !!w &&
+        typeof w === "object" &&
+        (w as { op?: unknown }).op === CELL_BRIDGE_ACT_OP
+    )
+  );
+}
+
+/**
+ * Ops that need AT LEAST ONE of these optional fields: an update that names
+ * nothing to change is refused, never sent as an empty write.
+ */
+export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
+  Partial<Record<CellBridgeWriteOp, readonly string[]>>
+> = {
+  update_entity: ["title", "properties"],
+};
+/**
+ * A field's rule. `!` = required. `text` a longer text (an answer's words,
+ * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
+ * characters. `base64!` a file's bytes as base64 (frame contract 50), at
+ * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters.
+ */
+export type CellBridgeFieldRule =
   | "string!"
   | "string"
+  | "text"
+  | "text!"
   | "uuid!"
   | "slug64!"
   | "object"
   | "object!"
-  | "string|null";
+  | "string|null"
+  | "base64!";
+type FieldRule = CellBridgeFieldRule;
 
 /** Every allowed write op, in table order. */
 export const CELL_BRIDGE_WRITE_OP_NAMES = Object.freeze(
@@ -73,33 +191,47 @@ export type CellBridgeJsonValue =
   | CellBridgeJsonValue[]
   | { [key: string]: CellBridgeJsonValue };
 
-type ValueOf<R extends FieldRule> = R extends "object" | "object!"
+/** The value a field of this rule holds once checked. */
+export type CellBridgeFieldValue<R extends FieldRule> = R extends
+  "object" | "object!"
   ? Record<string, CellBridgeJsonValue>
   : R extends "string|null"
     ? string | null
     : string;
 /** A field spec's payload type: required fields as such, the rest optional. */
-type PayloadOf<S> = {
-  -readonly [K in keyof S as S[K] extends `${string}!` ? K : never]: ValueOf<
-    S[K] & FieldRule
-  >;
+export type CellBridgeFieldsOf<S> = {
+  -readonly [
+    K in keyof S as S[K] extends `${string}!` ? K : never
+  ]: CellBridgeFieldValue<S[K] & FieldRule>;
 } & {
-  -readonly [K in keyof S as S[K] extends `${string}!` ? never : K]?: ValueOf<
-    S[K] & FieldRule
-  >;
+  -readonly [
+    K in keyof S as S[K] extends `${string}!` ? never : K
+  ]?: CellBridgeFieldValue<S[K] & FieldRule>;
 };
 
 /** The checked payload of one write op. */
-export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> = PayloadOf<
-  (typeof CELL_BRIDGE_WRITE_OPS)[Op]
->;
+export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
+  CellBridgeFieldsOf<(typeof CELL_BRIDGE_WRITE_OPS)[Op]>;
 
-/** What the pod answered a frame's write. Never "applied" before it was. */
+/**
+ * What the pod answered a frame's write. Never "applied" before it was.
+ * For a run (`run_playbook`, `run_capability`) `approved` means it STARTED
+ * (`data`: `{ sessionId, runId }` for a playbook, `{ result }` for a
+ * capability) and `proposed` that it waits for the person. Frame contract
+ * 39: `start_session` answers `{ sessionId }` (`deduped: true` when an open
+ * session of the same goal was there), `create_rule` `{ ruleId }`,
+ * `run_command` `{ threadId, runId }`.
+ */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
   data?: unknown;
   proposalId?: string;
   error?: string;
+  /**
+   * A denial the door TYPED (`error-codes.ts`, frame contract 36): carried
+   * to the frame beside `error`. Absent: any other failure.
+   */
+  code?: CellBridgeErrorCode;
 };
 
 /** `properties`: at most this many keys. */
@@ -108,6 +240,18 @@ export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
 /** A string field: at most this many characters. */
 export const CELL_BRIDGE_MAX_WRITE_STRING = 500;
+/** A `text` field (an answer's words): at most this many characters. */
+export const CELL_BRIDGE_MAX_WRITE_TEXT = 4000;
+/**
+ * The largest file a frame attaches (bytes): the pod's buffered upload cap
+ * (`FILE_BUFFERED_MAX_BYTES`, `@synap-core/types/capability-media`, 10 MB;
+ * a test pins the two equal). A larger file is refused in the frame.
+ */
+export const CELL_BRIDGE_MAX_ATTACH_BYTES = 10 * 1024 * 1024;
+/** A `base64!` field: at most the base64 of the largest attachment. */
+export const CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS =
+  Math.ceil(CELL_BRIDGE_MAX_ATTACH_BYTES / 3) * 4;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const MAX_DEPTH = 12;
 
 const SLUG64 = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
@@ -162,25 +306,26 @@ function jsonProblem(
 }
 
 function checkProperties(
-  value: unknown
+  value: unknown,
+  field: string
 ):
   | { ok: true; value: Record<string, CellBridgeJsonValue> }
   | { ok: false; error: string } {
   if (!isPlainObject(value))
-    return { ok: false, error: "properties must be an object." };
+    return { ok: false, error: `${field} must be an object.` };
   const keys = Object.keys(value);
   if (keys.length > CELL_BRIDGE_MAX_PROPERTY_KEYS)
     return {
       ok: false,
-      error: `properties has ${keys.length} keys; at most ${CELL_BRIDGE_MAX_PROPERTY_KEYS}.`,
+      error: `${field} has ${keys.length} keys; at most ${CELL_BRIDGE_MAX_PROPERTY_KEYS}.`,
     };
-  const problem = jsonProblem(value, "properties", 0);
+  const problem = jsonProblem(value, field, 0);
   if (problem) return { ok: false, error: problem };
   const json = JSON.stringify(value);
   if (json.length > CELL_BRIDGE_MAX_PROPERTIES_CHARS)
     return {
       ok: false,
-      error: `properties is too large (${json.length} characters; at most ${CELL_BRIDGE_MAX_PROPERTIES_CHARS}).`,
+      error: `${field} is too large (${json.length} characters; at most ${CELL_BRIDGE_MAX_PROPERTIES_CHARS}).`,
     };
   return {
     ok: true,
@@ -189,33 +334,30 @@ function checkProperties(
 }
 
 /**
- * The frame's payload narrowed to the op's own fields and checked, or why it
- * is refused. Unknown fields (the lens, `viewContext`, `source`, `trusted`)
- * are dropped; a field that breaks its rule refuses the whole write, never a
- * partial one.
+ * `given` narrowed to the fields of `rules` and checked, or why it is
+ * refused. `name` is what a refusal calls the whole (an op, an action's
+ * slug). Unknown fields are dropped; a field that breaks its rule refuses the
+ * whole, never a part; `oneOf` names optional fields of which at least one
+ * must be given. The ONE checker of the bridge's field rules: the write table
+ * and a block action's input (`@synap-core/types/actions`) both use it.
  */
-export function pickBridgeWritePayload<Op extends CellBridgeWriteOp>(
-  op: Op,
-  payload: unknown
-):
-  | { ok: true; payload: CellBridgeWritePayload<Op> }
-  | { ok: false; error: string } {
-  if (!isCellBridgeWriteOp(op))
-    return { ok: false, error: cellBridgeUnknownWrite(String(op)) };
+export function pickBridgeFields(
+  name: string,
+  rules: Readonly<Record<string, CellBridgeFieldRule>>,
+  payload: unknown,
+  oneOf?: readonly string[]
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
-    return { ok: false, error: `"${op}" needs a payload object.` };
+    return { ok: false, error: `"${name}" needs a payload object.` };
   const given = payload as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  const rules = CELL_BRIDGE_WRITE_OPS[op] as Readonly<
-    Record<string, FieldRule>
-  >;
   for (const [field, rule] of Object.entries(rules)) {
     const present =
       Object.prototype.hasOwnProperty.call(given, field) &&
       given[field] !== undefined;
     if (!present) {
       if (rule.endsWith("!"))
-        return { ok: false, error: `"${op}" needs ${field}.` };
+        return { ok: false, error: `"${name}" needs ${field}.` };
       continue;
     }
     const value = given[field];
@@ -246,6 +388,19 @@ export function pickBridgeWritePayload<Op extends CellBridgeWriteOp>(
           };
         out[field] = value;
         break;
+      case "text":
+      case "text!":
+        if (
+          typeof value !== "string" ||
+          value.length === 0 ||
+          value.length > CELL_BRIDGE_MAX_WRITE_TEXT
+        )
+          return {
+            ok: false,
+            error: `${field} must be text of 1 to ${CELL_BRIDGE_MAX_WRITE_TEXT} characters.`,
+          };
+        out[field] = value;
+        break;
       case "string|null":
         if (
           value !== null &&
@@ -255,16 +410,59 @@ export function pickBridgeWritePayload<Op extends CellBridgeWriteOp>(
           return { ok: false, error: `${field} must be text or null.` };
         out[field] = value;
         break;
+      case "base64!":
+        if (
+          typeof value !== "string" ||
+          value.length === 0 ||
+          value.length > CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS ||
+          value.length % 4 !== 0 ||
+          !BASE64.test(value)
+        )
+          return {
+            ok: false,
+            error: `${field} must be a file's bytes as base64, at most ${CELL_BRIDGE_MAX_ATTACH_BYTES} bytes.`,
+          };
+        out[field] = value;
+        break;
       case "object":
       case "object!": {
-        const checked = checkProperties(value);
+        const checked = checkProperties(value, field);
         if (!checked.ok) return checked;
         out[field] = checked.value;
         break;
       }
     }
   }
-  return { ok: true, payload: out as unknown as CellBridgeWritePayload<Op> };
+  if (oneOf && !oneOf.some((field) => out[field] !== undefined))
+    return { ok: false, error: `"${name}" needs ${oneOf.join(" or ")}.` };
+  return { ok: true, value: out };
+}
+
+/**
+ * The frame's payload narrowed to the op's own fields and checked, or why it
+ * is refused. Unknown fields (the lens, `viewContext`, `source`, `trusted`)
+ * are dropped; a field that breaks its rule refuses the whole write, never a
+ * partial one.
+ */
+export function pickBridgeWritePayload<Op extends CellBridgeWriteOp>(
+  op: Op,
+  payload: unknown
+):
+  | { ok: true; payload: CellBridgeWritePayload<Op> }
+  | { ok: false; error: string } {
+  if (!isCellBridgeWriteOp(op))
+    return { ok: false, error: cellBridgeUnknownWrite(String(op)) };
+  const picked = pickBridgeFields(
+    op,
+    CELL_BRIDGE_WRITE_OPS[op] as Readonly<Record<string, FieldRule>>,
+    payload,
+    CELL_BRIDGE_WRITE_ONE_OF[op]
+  );
+  if (!picked.ok) return picked;
+  return {
+    ok: true,
+    payload: picked.value as unknown as CellBridgeWritePayload<Op>,
+  };
 }
 
 /** What a module frame without a type reads when it asks for a change. */
@@ -288,4 +486,95 @@ export function cellBridgeWriteRefusal(
   if (!isCellBridgeWriteOp(op)) return cellBridgeUnknownWrite(op);
   if (!frame.identity.typeKey) return CELL_BRIDGE_WRITE_NEEDS_TYPE;
   return null;
+}
+
+// ── The palette brain's writes (frame contract 39) ──────────────────────────
+
+/**
+ * The scopes a frame's rule may name (`create_rule` `scope`): the pod (every
+ * space), the host's space, or the person alone. The frame names the KIND
+ * only: the space is always the host's (`createRuleFrameScope`).
+ */
+export const CREATE_RULE_FRAME_SCOPES = ["pod", "workspace", "user"] as const;
+export type CreateRuleFrameScopeKind =
+  (typeof CREATE_RULE_FRAME_SCOPES)[number];
+
+/** What a frame reads when it names a space rule on a page in no space. */
+export const CREATE_RULE_NEEDS_SPACE =
+  "A rule for this space needs a page in a space: open one, or make it a rule for the pod.";
+
+/**
+ * The scope `skills.createRule` is sent for a frame's rule: the kind the
+ * frame named (absent: the host's space when the page is in one, else the
+ * pod, as the browser's composer does), with the HOST's space for a space
+ * rule. A kind outside `CREATE_RULE_FRAME_SCOPES`, or a space rule on a page
+ * in no space, is refused, never sent somewhere else.
+ */
+export function createRuleFrameScope(
+  scope: string | undefined,
+  lens: { workspaceId: string | null }
+):
+  | {
+      ok: true;
+      scope:
+        | { kind: "pod" }
+        | { kind: "user" }
+        | { kind: "workspace"; workspaceId: string };
+    }
+  | { ok: false; error: string } {
+  const kind = scope ?? (lens.workspaceId ? "workspace" : "pod");
+  if (!(CREATE_RULE_FRAME_SCOPES as readonly string[]).includes(kind)) {
+    return {
+      ok: false,
+      error: `scope must be one of ${CREATE_RULE_FRAME_SCOPES.join(", ")}.`,
+    };
+  }
+  if (kind === "workspace") {
+    return lens.workspaceId
+      ? {
+          ok: true,
+          scope: { kind: "workspace", workspaceId: lens.workspaceId },
+        }
+      : { ok: false, error: CREATE_RULE_NEEDS_SPACE };
+  }
+  return { ok: true, scope: { kind: kind as "pod" | "user" } };
+}
+
+/**
+ * The reason `focusSessions.create` gives a start it sent for review
+ * (`data.reasonCode`, with `data.pendingProposalId`): the door throws on a
+ * proposed start (its answer is a session), so a frame host's
+ * `start_session` reads this to answer `proposed` with the request, never a
+ * denial.
+ */
+export const SESSION_START_PROPOSED = "SESSION_START_PROPOSED" as const;
+
+/** At most this many inputs one `run_command` carries. */
+export const RUN_COMMAND_MAX_ARGUMENTS = 50;
+
+/**
+ * A `run_command`'s `argumentValues` as `intelligence.runCommand` takes them
+ * (`Record<string, string>`): each input by its name, its value text. A
+ * value that is not text is refused, never turned into one.
+ */
+export function commandArgumentValues(
+  values: Record<string, CellBridgeJsonValue> | undefined
+): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
+  const out: Record<string, string> = {};
+  const entries = Object.entries(values ?? {});
+  if (entries.length > RUN_COMMAND_MAX_ARGUMENTS) {
+    return {
+      ok: false,
+      error: `argumentValues has ${entries.length} inputs; at most ${RUN_COMMAND_MAX_ARGUMENTS}.`,
+    };
+  }
+  for (const [name, value] of entries) {
+    if (typeof value !== "string" || value.length > CELL_BRIDGE_MAX_WRITE_TEXT)
+      return {
+        ok: false,
+        error: `argumentValues.${name} must be text of at most ${CELL_BRIDGE_MAX_WRITE_TEXT} characters.`,
+      };
+    out[name] = value;
+  }
+  return { ok: true, values: out };
 }

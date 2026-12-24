@@ -12,6 +12,9 @@
  *                           agent claims it, a produced object or its `ref`
  *                           proves it — `satisfyClaimsByEvidence`); by the
  *                           person when `owner: "human"`.
+ *                           `outputKey` names the output it checks (work-model
+ *                           W1: THE pairing of a criterion with an output),
+ *                           the same field and alphabet as the criteria alias.
  *   + `verify` judge/capability/human, or evidence with an `evidenceKey`, on a
  *     deliverable → ALSO a criterion under the same key that NAMES the slot
  *     (`outputKey`). The projection folds a slot and the criteria naming it
@@ -66,6 +69,24 @@ export const outcomeDeclarationSchema = z
         capability: z.string().min(1).max(200).optional(),
         evidenceKey: z.string().min(1).max(80).optional(),
         hint: z.string().max(1000).optional(),
+        /**
+         * kind=capability: the verb's arguments, carried onto the criterion's
+         * `check.params` and validated there (`sessionCriterionSchema`).
+         */
+        params: z.record(z.string(), z.unknown()).optional(),
+      })
+      .optional(),
+    /**
+     * kind "fact" only: the key of the output this criterion checks — THE
+     * pairing (`criteriaByOutput`, work-model W1/W4), stored on the criterion
+     * as the criteria alias stores it (`sessionCriterionSchema.outputKey`, the
+     * same alphabet). A deliverable's own criterion already names itself.
+     */
+    outputKey: z
+      .string()
+      .regex(DECLARED_SLOT_KEY_RE, {
+        message:
+          "outputKey must be an output key (a lowercase slug: a-z, 0-9, -)",
       })
       .optional(),
     required: z.boolean().optional(),
@@ -74,13 +95,33 @@ export const outcomeDeclarationSchema = z
     why: z.string().max(500).optional(),
     // The same wire shapes the slot doors parse — one schema per field.
     unblocks: expectedOutputWireSchema.shape.unblocks,
+    subjectKey: expectedOutputWireSchema.shape.subjectKey,
     ref: expectedOutputWireSchema.shape.ref,
     ask: expectedOutputWireSchema.shape.ask,
+    // A question's `resolvesWhen` (A7), beside its `ask`: the current field
+    // takes it as the deprecated `expectedOutputs` did (round 2). Vetted by
+    // the update door like every slot list (`vetSlotListResolvesWhen`).
+    resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen,
     blocks: expectedOutputWireSchema.shape.blocks,
     blockerKey: expectedOutputWireSchema.shape.blockerKey,
     clearedBy: expectedOutputWireSchema.shape.clearedBy,
   })
-  .strict();
+  .strict()
+  .superRefine((o, ctx) => {
+    // A deliverable checked beyond its evidence gets a criterion naming
+    // ITSELF; another output key there would pair it with something else.
+    if (
+      o.outputKey !== undefined &&
+      (o.kind ?? "").toLowerCase() !== FACT_OUTCOME_KIND
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          'outputKey goes on a kind: "fact" outcome (the output a checked statement checks); a deliverable is checked as itself',
+        path: ["outputKey"],
+      });
+    }
+  });
 
 export type OutcomeDeclaration = z.infer<typeof outcomeDeclarationSchema>;
 
@@ -126,6 +167,7 @@ function criterionOf(
       ...(verify.capability ? { capability: verify.capability } : {}),
       ...(verify.evidenceKey ? { evidenceKey: verify.evidenceKey } : {}),
       ...(verify.hint ? { hint: verify.hint } : {}),
+      ...(verify.params ? { params: verify.params } : {}),
     },
   };
 }
@@ -140,8 +182,10 @@ function slotOf(o: OutcomeDeclaration): ExpectedOutput {
     ...(o.blockedReason ? { blockedReason: o.blockedReason } : {}),
     ...(o.why ? { why: o.why } : {}),
     ...(o.unblocks ? { unblocks: o.unblocks } : {}),
+    ...(o.subjectKey ? { subjectKey: o.subjectKey } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.ask ? { ask: o.ask } : {}),
+    ...(o.resolvesWhen ? { resolvesWhen: o.resolvesWhen } : {}),
     ...(o.blocks ? { blocks: o.blocks } : {}),
     ...(o.blockerKey ? { blockerKey: o.blockerKey } : {}),
     ...(o.clearedBy ? { clearedBy: o.clearedBy } : {}),
@@ -166,6 +210,7 @@ const SLOT_ONLY_FIELDS = [
   "why",
   "unblocks",
   "ask",
+  "resolvesWhen",
   "ref",
   "blocks",
   "blockerKey",
@@ -214,7 +259,9 @@ function splitDeclared(outcomes: readonly OutcomeDeclaration[]): {
   const criteria: SessionCriterion[] = [];
   for (const o of outcomes) {
     if ((o.kind ?? "").toLowerCase() === FACT_OUTCOME_KIND) {
-      criteria.push(criterionOf(o));
+      criteria.push(
+        criterionOf(o, o.outputKey ? { outputKey: o.outputKey } : undefined)
+      );
       continue;
     }
     expectedOutputs.push(slotOf(o));

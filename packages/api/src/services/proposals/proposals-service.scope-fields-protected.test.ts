@@ -50,6 +50,7 @@ describe("computeRevisedEnvelope — the approved scope is not revisable", () =>
       ["00000000-0000-4000-8000-000000000000"],
     ],
     ["requiredToolNames", skillProposal, ["stripe_api"]],
+    ["keptByPerson", skillProposal, { by: "u", at: "x", waitId: "w" }],
   ] as const)("refuses an inner patch of %s", (key, envelope, value) => {
     expect(() =>
       computeRevisedEnvelope({

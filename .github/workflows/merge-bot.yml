@@ -5,7 +5,10 @@ name: Merge bot
 # queue, and gives the PRs that went red only because main was red ONE fresh
 # CI run once main is green again: it merges main into such a PR's branch
 # (GitHub's update-branch, at the head it judged), or toggles draft -> ready
-# when the branch already holds main. It never merges a PR, never bypasses,
+# when the branch already holds main. On sweeps it also keeps stale PRs from
+# rotting: one update-branch for a stale red PR behind main, one comment on a
+# stale conflicting PR or a stale draft (closing it only when the repository
+# variable STALE_DRAFT_CLOSE is `true`), bounded per pass. It never merges a PR, never bypasses,
 # never pushes or rebases (GitHub writes the update's merge commit). Rules,
 # and why a plain re-run would not do:
 # scripts/ci/merge-bot.mjs; tripwire: scripts/ci/merge-bot.tripwire.test.ts.
@@ -108,6 +111,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/merge-bot.mjs
+            scripts/ci/queue-verdict.mjs
             scripts/ci/release-gate-wait.mjs
             scripts/layout/hold.mjs
             scripts/layout/layout.mjs
@@ -123,7 +127,7 @@ jobs:
         id: reader-token
         if: ${{ vars.SYNAP_READER_APP_ID != '' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           private-key: ${{ secrets.SYNAP_READER_APP_KEY }}
@@ -142,7 +146,7 @@ jobs:
         id: bot-token
         if: ${{ env.MERGE_BOT_CONFIGURED == 'true' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.SYNAP_MERGE_BOT_APP_ID }}
           private-key: ${{ secrets.SYNAP_MERGE_BOT_KEY }}
@@ -157,4 +161,10 @@ jobs:
           MERGE_BOT_TOKEN: ${{ steps.bot-token.outputs.token }}
           LAYOUT_TOKEN: ${{ steps.reader-token.outputs.token }}
           MERGE_BOT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          # The stale-PR sweep (F) closes a draft idle 48 h only when the
+          # repository variable STALE_DRAFT_CLOSE is `true` (default: it
+          # comments only). Its writes need nothing more than the app token
+          # already has (update-branch: contents; comments, close: pull
+          # requests); the queued-run count reads with `actions: read`.
+          STALE_DRAFT_CLOSE: ${{ vars.STALE_DRAFT_CLOSE }}
         run: node scripts/ci/merge-bot.mjs

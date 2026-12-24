@@ -1,0 +1,12 @@
+# Test files that still mock @synap/database wholesale. Read by database-mock-wholesale.tripwire.test.ts.
+# One repo-relative path per line. The list may only SHRINK: convert a file to databaseMock() (@synap/database/testing) and delete its line.
+# Never add a line to make a new wholesale mock pass.
+apps/api/src/cors-origin.test.ts
+apps/api/src/dev-cwd.test.ts
+apps/api/src/local-terminal.tripwire.test.ts
+apps/api/src/routers/federation-access-grants.test.ts
+apps/api/src/routers/federation-application-connections.test.ts
+apps/api/src/routers/federation-discovery.test.ts
+apps/api/src/routers/provision-diagnose-key.test.ts
+apps/api/src/routers/provision-status-updates.test.ts
+packages/api/src/routers/hub-protocol/rest/agent-skills.governance.test.ts

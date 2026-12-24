@@ -116,6 +116,14 @@ export interface ProposalFailureSiblings {
     steps: unknown;
     compensation: unknown;
   };
+  /**
+   * `auto-apply-failed.ts` — the person's approval kept for a run without
+   * them (who, when, which revision, their own approve input, how many
+   * retries). Carries no thrown text at all, so there is nothing to redact;
+   * shown like the request's own data. Named by the revise door, which drops
+   * it with the failure (`withoutFailureRecord`).
+   */
+  autoApply?: unknown;
 }
 
 /** Sibling keys that are shown to the user, having been redacted at write. */
@@ -123,6 +131,8 @@ export const REDACTED_AT_WRITE_SIBLINGS = [
   "materializationError",
   "materialized",
   "planFailure",
+  // No thrown text in it: see `ProposalFailureSiblings.autoApply`.
+  "autoApply",
 ] as const satisfies ReadonlyArray<keyof ProposalFailureSiblings>;
 
 /** Sibling keys stripped outright. Empty today — kept so a future one must land somewhere. */

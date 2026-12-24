@@ -111,6 +111,31 @@ export function useSetKeyGrants(
   );
 }
 
+/** `access.change` (Access P1): what one holder can do, area by area. */
+export function useChangeAccess(
+  defaults?: ActionHandlers<typeof trpc.access.change.useMutation>
+) {
+  return useSensitiveAction(
+    "access.change",
+    trpc.access.change.useMutation(),
+    defaults
+  );
+}
+
+/**
+ * `access.requests.allow` (Access P3): a refusal's request widens its
+ * EXISTING key ("Allow", or "Allow less…" with area levels).
+ */
+export function useAllowAccessRequest(
+  defaults?: ActionHandlers<typeof trpc.access.requests.allow.useMutation>
+) {
+  return useSensitiveAction(
+    "access.requests.allow",
+    trpc.access.requests.allow.useMutation(),
+    defaults
+  );
+}
+
 export function useConnectIntegration(
   defaults?: ActionHandlers<typeof trpc.apiKeys.connectIntegration.useMutation>
 ) {
@@ -154,6 +179,17 @@ export function useSetAppWriteMode(
   );
 }
 
+/** `apps.updateAccess` (W3d): a pod app's access, narrowed or widened within its ask. */
+export function useUpdateAppAccess(
+  defaults?: ActionHandlers<typeof trpc.apps.updateAccess.useMutation>
+) {
+  return useSensitiveAction(
+    "apps.updateAccess",
+    trpc.apps.updateAccess.useMutation(),
+    defaults
+  );
+}
+
 export function useSetMachineKeyTtl(
   defaults?: ActionHandlers<typeof trpc.machines.setKeyTtl.useMutation>
 ) {
@@ -185,13 +221,72 @@ export function useSetMachineHostsServices(
   );
 }
 
-/** "Wakes agents": the pod may count on this computer's waker (plan v2 slice 4). */
+/**
+ * Install or update a tool on one of the person's computers (decision
+ * 8023c577), with its settings: a sensitive action (founder, 6 Dec 2026).
+ * Checking or removing one is `installations.maintain`, everyday.
+ */
+export function useRequestInstallation(
+  defaults?: ActionHandlers<typeof trpc.installations.request.useMutation>
+) {
+  return useSensitiveAction(
+    "installations.request",
+    trpc.installations.request.useMutation(),
+    defaults
+  );
+}
+
+/** "Starts its agents": the pod may count on this computer to start its agents (plan v2 slice 4). */
 export function useSetMachineWakesAgents(
   defaults?: ActionHandlers<typeof trpc.machines.setWakesAgents.useMutation>
 ) {
   return useSensitiveAction(
     "machines.setWakesAgents",
     trpc.machines.setWakesAgents.useMutation(),
+    defaults
+  );
+}
+
+/** "Takes": the work this computer takes, by work protocol (decision a47cab7b). */
+export function useSetMachineTakes(
+  defaults?: ActionHandlers<typeof trpc.machines.setTakes.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.setTakes",
+    trpc.machines.setTakes.useMutation(),
+    defaults
+  );
+}
+
+/** The folders whose project settings this computer's runs load (plan d8d386c6 §3). */
+export function useSetMachineTrustedFolders(
+  defaults?: ActionHandlers<typeof trpc.machines.setTrustedFolders.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.setTrustedFolders",
+    trpc.machines.setTrustedFolders.useMutation(),
+    defaults
+  );
+}
+
+/** "Update now": update the Synap CLI on this computer (plan d8d386c6 §2). */
+export function useUpdateMachineCli(
+  defaults?: ActionHandlers<typeof trpc.machines.updateCli.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.updateCli",
+    trpc.machines.updateCli.useMutation(),
+    defaults
+  );
+}
+
+/** "Update automatically": the computer updates its CLI when the pod needs a newer one. */
+export function useSetMachineAutoUpdate(
+  defaults?: ActionHandlers<typeof trpc.machines.setAutoUpdate.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.setAutoUpdate",
+    trpc.machines.setAutoUpdate.useMutation(),
     defaults
   );
 }
@@ -203,6 +298,17 @@ export function useSetMachineBelongsTo(
   return useSensitiveAction(
     "machines.setBelongsTo",
     trpc.machines.setBelongsTo.useMutation(),
+    defaults
+  );
+}
+
+/** Add an agent from a template to this computer (backend#1764): the click is the approval. */
+export function useAddAgentToComputer(
+  defaults?: ActionHandlers<typeof trpc.machines.addAgent.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.addAgent",
+    trpc.machines.addAgent.useMutation(),
     defaults
   );
 }
@@ -268,6 +374,43 @@ export function useSetOwnOrganiseDefault(
   );
 }
 
+/** A pod floor family's switch (`@agent-defines-kinds`, `@agent-builds-structure`). */
+export function useSetPodFloorDefault(
+  defaults?: ActionHandlers<
+    typeof trpc.governanceRules.setPodFloorDefault.useMutation
+  >
+) {
+  return useSensitiveAction(
+    "governanceRules.setPodFloorDefault",
+    trpc.governanceRules.setPodFloorDefault.useMutation(),
+    defaults
+  );
+}
+
+/** The pod's mode (Optimistic / Careful): every switch it is made of at once. */
+export function useSetPodMode(
+  defaults?: ActionHandlers<typeof trpc.governanceRules.setPodMode.useMutation>
+) {
+  return useSensitiveAction(
+    "governanceRules.setPodMode",
+    trpc.governanceRules.setPodMode.useMutation(),
+    defaults
+  );
+}
+
+/** One of the pod's governance number settings. */
+export function useSetPodSetting(
+  defaults?: ActionHandlers<
+    typeof trpc.governanceRules.setPodSetting.useMutation
+  >
+) {
+  return useSensitiveAction(
+    "governanceRules.setPodSetting",
+    trpc.governanceRules.setPodSetting.useMutation(),
+    defaults
+  );
+}
+
 /** How a tool action runs for every AI (on its own / asks first / never). */
 export function useSetActionMode(
   defaults?: ActionHandlers<
@@ -277,6 +420,33 @@ export function useSetActionMode(
   return useSensitiveAction(
     "governanceRules.setActionMode",
     trpc.governanceRules.setActionMode.useMutation(),
+    defaults
+  );
+}
+
+/**
+ * A host the pod's AIs may read open data from (`http.get_json`'s list):
+ * runs `http.allow_host` as the person (Security › Network).
+ */
+export function useAllowHost(
+  defaults?: ActionHandlers<typeof trpc.govConfig.allowHost.useMutation>
+) {
+  return useSensitiveAction(
+    "govConfig.allowHost",
+    trpc.govConfig.allowHost.useMutation(),
+    defaults
+  );
+}
+
+// ── AI services ─────────────────────────────────────────────────────────
+
+/** Turn a registered AI service on or off (Intelligence › its page). */
+export function useUpdateIntelligenceService(
+  defaults?: ActionHandlers<typeof trpc.intelligenceRegistry.update.useMutation>
+) {
+  return useSensitiveAction(
+    "intelligenceRegistry.update",
+    trpc.intelligenceRegistry.update.useMutation(),
     defaults
   );
 }

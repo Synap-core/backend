@@ -51,6 +51,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     and: vi.fn(),
     entities: {},
     documents: { id: "id" },
+    documentReadColumns: {},
     workspaceMembers: { workspaceId: "w", userId: "u" },
     eventRepository: {},
     EntityBodyService: class {

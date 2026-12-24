@@ -38,6 +38,7 @@ import {
   redactSecretValues,
   SECRET_TYPE_FIELDS,
 } from "../vault/index.js";
+import { isIsoInstant } from "../lifecycle/hold.js";
 import { isHttpUrl } from "../navigation/index.js";
 import { resolveServiceName } from "../service-marks/index.js";
 import {
@@ -65,11 +66,19 @@ export const ASK_LIMITS = {
   /** A follow-up offers 2 to this many options. */
   followUpOptionsMax: 4,
   answerTextMaxChars: 2000,
+  /**
+   * A relayed quote, whole. Over `answerTextMaxChars` it is kept as a
+   * document (`quoteDocumentId`) and the answer holds its start (ticket
+   * 2771d2bc: a spoken review of ~4,000 characters).
+   */
+  relayQuoteMaxChars: 50_000,
   /** JSON-serialized form values, in UTF-8 bytes. */
   formValuesMaxBytes: 8 * 1024,
   formFieldsMax: 20,
   stepsMax: 7,
   stepMaxChars: 200,
+  /** An act's "next time" line: how the pod could do it without the person. */
+  nextTimeMaxChars: 200,
   urlMaxChars: 2000,
   /** A provide(connection)'s service id, a provide(secret)'s name. */
   provideNameMaxChars: 120,
@@ -81,8 +90,14 @@ export const ASK_LIMITS = {
   /** "What I looked at" — the objects the agent read before asking. */
   lookedAtMax: 8,
   lookedAtIdMaxChars: 200,
+  /** The hand-back's "what I did" — one line (decision 79eb0b7b, D1). */
+  didMaxChars: 200,
+  /** The hand-back's "look at this": 1 to this many refs, the first is the picture. */
+  showMax: 3,
   /** "What it unblocks" — one line on a human-owned slot (decision E). */
   unblocksMaxChars: 200,
+  /** The asker's own "why" on a human-owned slot. */
+  whyMaxChars: 500,
   /** "What the answer does" — one line on the ticket (`consequence`). */
   consequenceMaxChars: 200,
   /** The asker's own handle for one ticket (`dedupeKey`). */
@@ -266,6 +281,8 @@ export const DynamicFormFieldSchema = z.object({
     .optional(),
   required: z.boolean().optional(),
   help: z.string().optional(),
+  /** The value the field opens with: already known, the person may change it. */
+  initial: z.union([z.string().max(2_000), z.number(), z.boolean()]).optional(),
 });
 export type DynamicFormField = z.infer<typeof DynamicFormFieldSchema>;
 
@@ -652,6 +669,65 @@ const lookedAtField = {
   risk: z.enum(ASK_RISK_LEVELS).optional(),
 };
 
+// ─── The hand-back (decision 79eb0b7b, D1) ─────────────────────────────────
+
+/**
+ * When an agent stops for the person, its hand-back is a SHAPE of the ask it
+ * files, never a second door (decision a93a7086, "one question door"): two
+ * fields beside the question.
+ *   `did`  — one line, what the agent did ("Drew the seven states at 34 px").
+ *   `show` — 1 to {@link ASK_LIMITS.showMax} objects the person should LOOK AT
+ *            before answering, the first is the picture the card leads with
+ *            (a still image, a page; a Lottie or a GLB opens its own page,
+ *            D3). Not `lookedAt`: that is what the agent READ, provenance;
+ *            `show` is what the PERSON is shown.
+ * `show` refs are `{kind, id}` only, floored against the writer like
+ * `lookedAt` (`findUnreachableOutputRefs`: a ref the asker cannot see is
+ * refused) and named for the reader on the owed read (`looked-at.ts`).
+ */
+const handBackFields = {
+  did: z.string().trim().min(1).max(ASK_LIMITS.didMaxChars).optional(),
+  /** 1 to {@link ASK_LIMITS.showMax}; more is REFUSED, never clipped. */
+  show: z.array(AskLookedAtRefSchema).min(1).max(ASK_LIMITS.showMax).optional(),
+};
+
+/** What {@link askHandBack} reads off an ask (`R`: the read adds a `title`). */
+export interface AskHandBack<R extends AskLookedAtRef = AskLookedAtRef> {
+  did: string | null;
+  show: R[];
+}
+
+/** The hand-back an ask carries: `null` when it carries neither field. */
+export function askHandBack<R extends AskLookedAtRef>(
+  ask: { did?: string | null; show?: readonly R[] | null } | null | undefined
+): AskHandBack<R> | null {
+  const did = typeof ask?.did === "string" ? ask.did.trim() : "";
+  const show = ask?.show ? ask.show.slice(0, ASK_LIMITS.showMax) : [];
+  if (!did && show.length === 0) return null;
+  return { did: did || null, show };
+}
+
+// ─── Next time (act) ────────────────────────────────────────────────────────
+
+/**
+ * What an `act` gives back (founder, 22 Dec 2026: "it should always also give
+ * something: how to make it automated next time"): one line naming what would
+ * let the pod do it without the person (a capability, an automation, a grant,
+ * a playbook step), and, when the agent already filed that change, the pending
+ * proposal it is. Only a proposal is pointed at: this field creates nothing,
+ * and approving stays on the proposal's own page.
+ *
+ * Strict, so a misnamed key is refused, never dropped. The pod does not check
+ * that the reader can open the proposal: its page applies its own access.
+ */
+export const AskNextTimeSchema = z
+  .object({
+    line: z.string().trim().min(1).max(ASK_LIMITS.nextTimeMaxChars),
+    proposalId: z.string().uuid().optional(),
+  })
+  .strict();
+export type AskNextTime = z.infer<typeof AskNextTimeSchema>;
+
 // ─── Stakes ─────────────────────────────────────────────────────────────────
 
 /**
@@ -677,33 +753,30 @@ const stakesField = {
 // ─── The ticket: urgency, deadline, consequence, dedupe ──────────────────────
 
 /**
- * The asker's HINT of how soon (founder, 2026-11-04, research 353be97e §4.1):
- *   `today`    — the default (absent reads `today`): no lowering;
- *   `whenever` — no hurry: the ask ranks lower (P2 at most).
- * A hint only: the pod derives the priority from facts (`needsYouPriority`,
- * `../needs-you/priority.ts`), and `urgency` can only LOWER it, never raise it.
- * There is no louder value on purpose: "it matters within the hour" is
- * `answerBy`, a fact. The priority RANKS the feed, and an ask due within the
- * hour (P0) is the one ask push that breaks through Focus
- * (`pushInterruptionLevel`, `../push/index.ts`).
+ * The asker's HINT of how soon, and the question's SEVERITY TIER (founder,
+ * 2026-11-04, research 353be97e §4.1; tiers: plan b4e8769a P9, approved
+ * 8 Dec 2026, decision 7ee679af). Loudest first:
+ *   `now`      — it blocks the agent's work now. The one tier meant to
+ *                interrupt once the batching lands (P9: the others arrive in
+ *                a few set batches per day). TODAY it ranks like `today`:
+ *                nothing reads it yet, so it raises nothing;
+ *   `today`    — decide today: the default (absent reads `today`), no lowering;
+ *   `whenever` — FYI, no hurry: the ask ranks lower (P2 at most).
+ * One field, not a second "severity" beside it: the tier IS how soon, and two
+ * fields would let an ask say `now` and `whenever` at once.
+ *
+ * Still a hint: the pod derives the priority from facts (`needsYouPriority`,
+ * `../needs-you/priority.ts`), and `urgency` only LOWERS it there. "It matters
+ * within the hour" stays `answerBy`, a fact. The priority RANKS the feed, and
+ * an ask due within the hour (P0) is the one ask push that breaks through
+ * Focus (`pushInterruptionLevel`, `../push/index.ts`).
  */
-export const ASK_URGENCIES = ["today", "whenever"] as const;
+export const ASK_URGENCIES = ["now", "today", "whenever"] as const;
 export type AskUrgency = (typeof ASK_URGENCIES)[number];
 
-/**
- * An ISO-8601 instant WITH its offset (`2026-11-05T17:00:00Z`,
- * `…+01:00`): a deadline with no zone is a different moment on every device.
- */
-const ISO_INSTANT =
-  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$/;
-
-/** True for an ISO-8601 instant with an offset that names a real moment. */
+/** True for an ISO-8601 instant with an offset that names a real moment (the one shape: `isIsoInstant`, `../lifecycle/hold`). */
 export function isAskInstant(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    ISO_INSTANT.test(value) &&
-    !Number.isNaN(Date.parse(value))
-  );
+  return isIsoInstant(value);
 }
 
 /**
@@ -737,7 +810,7 @@ const ticketFields = {
     .enum(ASK_URGENCIES)
     .optional()
     .describe(
-      "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+      "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
     ),
   answerBy: z
     .string()
@@ -854,6 +927,16 @@ export const AskConfirmAnswerSchema = z.object({
 });
 export type AskConfirmAnswer = z.infer<typeof AskConfirmAnswerSchema>;
 
+/**
+ * How a choose may ask to be drawn, beyond the plain list.
+ *   `recommendation` — the ONE recommended option leads as the primary action,
+ *                      its consequence and caution beside it; the other
+ *                      options fold under one disclosure. For an asker that
+ *                      has a clear best answer and wants a one-tap yes.
+ */
+export const ASK_CHOOSE_PRESENTATIONS = ["recommendation"] as const;
+export type AskChoosePresentation = (typeof ASK_CHOOSE_PRESENTATIONS)[number];
+
 const AskModesSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("confirm"),
@@ -861,6 +944,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
     yes: AskConfirmAnswerSchema.optional(),
     no: AskConfirmAnswerSchema.optional(),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -881,7 +965,14 @@ const AskModesSchema = z.discriminatedUnion("mode", [
      * whose answer code reads as a value (a typed playbook param).
      */
     allowOther: z.boolean().optional(),
+    /**
+     * How a host draws the choice ({@link ASK_CHOOSE_PRESENTATIONS}). Absent:
+     * the plain list, the recommended option pre-selected. Opt-in, and only
+     * honoured where it fits (`chooseRecommendation`, `./card.ts`).
+     */
+    presentation: z.enum(ASK_CHOOSE_PRESENTATIONS).optional(),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -894,6 +985,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
         "a form ask needs at least one answerable field (credential fields are dropped — ask for a secret with mode 'provide', kind 'secret')",
     }),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -905,7 +997,9 @@ const AskModesSchema = z.discriminatedUnion("mode", [
       .array(z.string().min(1).max(ASK_LIMITS.stepMaxChars))
       .max(ASK_LIMITS.stepsMax)
       .optional(),
+    nextTime: AskNextTimeSchema.optional(),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -913,6 +1007,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
     mode: z.literal("provide"),
     provide: AskProvideSchema,
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -1030,6 +1125,11 @@ export const AnswerProvenanceSchema = z.object({
   relaySurface: z.string().min(1).max(RELAY_SURFACE_MAX_CHARS).optional(),
   /** The person's own words, verbatim — never the agent's paraphrase. */
   quote: z.string().max(ASK_LIMITS.answerTextMaxChars).optional(),
+  /**
+   * The document holding `quote` whole, when the words were longer than
+   * `answerTextMaxChars`: `quote` is then their start.
+   */
+  quoteDocumentId: z.string().uuid().optional(),
   /** ISO, server clock: the person confirmed a relayed answer. */
   confirmedAt: z.string().optional(),
 });
@@ -1080,6 +1180,8 @@ export const PendingRelayedAnswerSchema = z.object({
   relayedBy: z.string().min(1),
   relaySurface: z.string().min(1).max(RELAY_SURFACE_MAX_CHARS).optional(),
   quote: z.string().max(ASK_LIMITS.answerTextMaxChars).optional(),
+  /** See `AnswerProvenanceSchema.quoteDocumentId`. */
+  quoteDocumentId: z.string().uuid().optional(),
   /** ISO, server clock. */
   relayedAt: z.string(),
 });
@@ -1651,10 +1753,13 @@ function canonicalJson(value: unknown): string {
  * `lookedAt` is OUTSIDE the fingerprint: it is provenance, not the question.
  * The owed read resolves each ref's `title` into it for the viewer, so a client
  * fingerprinting the ask it READ would otherwise never match the stored one.
+ * The hand-back (`did`, `show`) is outside for the same two reasons: it is
+ * what the agent did and what to look at, not the question, and `show` is
+ * named for the viewer the same way.
  */
 export function askFingerprint(ask: Ask | null | undefined): string {
   if (!ask) return "none";
-  const { lookedAt: _provenance, ...question } = ask;
+  const { lookedAt: _provenance, did: _did, show: _show, ...question } = ask;
   const text = canonicalJson(question);
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -1714,6 +1819,7 @@ export {
   PLAYBOOK_PARAM_FIELD_TYPE,
   playbookParamFieldType,
   playbookParamAsk,
+  playbookParamField,
   type PlaybookParamTypeName,
   type PlaybookParamLike,
 } from "./param.js";
@@ -1762,6 +1868,8 @@ export {
   askSwipeAnswer,
   type AskSwipeInput,
   actView,
+  askNextTimeView,
+  type AskNextTimeView,
   askRecommendationOutcome,
   answerProvenanceMark,
   ASK_MODES_ENDING_WITH_SESSION,
@@ -1773,6 +1881,18 @@ export {
   effectiveAskCause,
   effectiveSlotUnblocks,
   ASK_UNBLOCKS_DEFAULT,
+  ASK_TEMPLATE_TEXTS,
+  isAskTemplateText,
+  describeResolvesWhen,
+  describeAskClosed,
+  askClosedLine,
+  askClosedRoomLine,
+  requestEndsLine,
+  askLapsedRoomLine,
+  askNotAskedAgainRoomLine,
+  askNotAskedOnFileRoomLine,
+  askNotAskedLine,
+  type AskClosedReceipt,
   stripAskVerbPrefix,
   askTextRestates,
   stripLeadingRestatement,
@@ -1803,8 +1923,35 @@ export {
   type AskRowRegion,
   type AskRowRegionOptions,
   type AskOptionChip,
+  chooseRecommendation,
+  type ChooseRecommendation,
   type ActView,
 } from "./card.js";
+
+/**
+ * The question's own life as slot fields (subject key, resolvesWhen, lapse,
+ * the two receipts) — see `./slot-fields.ts`. The envelope built on them is
+ * `@synap-core/types/ask/envelope`, never re-exported here (`./envelope.ts`).
+ */
+export {
+  ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_SUBJECT_KEY_PATTERN,
+  ASK_ON_LAPSE,
+  RESOLVES_WHEN_MOVES_MAX_CHARS,
+  AskSubjectKeySchema,
+  AskResolvesWhenSchema,
+  AskLapsesAtSchema,
+  AskOnLapseSchema,
+  AskResolvedBySchema,
+  AskMergedIntoSchema,
+  askCauseKeyOf,
+  isAskSubjectKey,
+  normalizeAskSubjectKey,
+  type AskResolvesWhen,
+  type AskOnLapse,
+  type AskResolvedBy,
+  type AskMergedInto,
+} from "./slot-fields.js";
 
 /** A room post's marker and its one reader — see `./room-post.ts`. */
 export {
@@ -1829,7 +1976,10 @@ export {
   ASK_EMBED_HIDDEN_CODES,
   askCardReceipt,
   askEmbedRead,
+  askSlotAnswer,
+  type AskSlotAnswer,
   askEmbedRef,
+  askEmbedUnfiled,
   findAskSlot,
   receiptStands,
   type AskCardEvent,

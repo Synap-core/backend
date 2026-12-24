@@ -18,6 +18,10 @@
  *     reader may read that session — `sessionReadableWhere`, the one session
  *     read rule.
  *
+ *  3. PROJECT floor. An event about a sub-project's link to its parent names
+ *     both projects: it is visible only to a reader who can see each one that
+ *     still exists ({@link eventProjectLinkFloor}), its own author included.
+ *
  * There is no admin branch. Owning a workspace grants that workspace's events,
  * never the pod's. A pod admin's audit of apps and computers is its own narrow
  * rule (`adminAuditEventWhere`), read only by a pod-admin door.
@@ -27,17 +31,33 @@
  * make the whole read throw.
  */
 
-import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  not,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   events,
   focusSessions,
+  projects,
   users,
   workspaces,
 } from "@synap/database/schema";
+import { uuidFromTextSql } from "@synap/database";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { AccessContext } from "./context.js";
+import { grantReadPredicate } from "./grant-read.js";
+import { projectVisibleWhere } from "./project-visibility.js";
 import { rosterReadFor, sessionReadableWhere } from "./session-visibility.js";
 
 type WorkspaceLens = string | string[] | null | undefined;
@@ -65,7 +85,22 @@ export interface EventReader {
   lens?: WorkspaceLens;
 }
 
-export function eventVisibleWhere(reader: EventReader): SQL {
+/**
+ * What a READ narrows to, when the floor can use it. `sessionId`: the read
+ * asks ONE session's events (`events.search` / `events.window` with a
+ * `sessionId`). The floor then requires `session_id = sessionId` itself and
+ * checks that one session's readability once, instead of a per-row probe
+ * that the planner turns into a hash of every session the reader may read
+ * (54,943 for the founder: ~65-105 ms of a 274-327 ms read, finding 0e616b68).
+ */
+export interface EventFloorNarrowing {
+  sessionId?: string;
+}
+
+export function eventVisibleWhere(
+  reader: EventReader,
+  narrowing: EventFloorNarrowing = {}
+): SQL {
   const { userId, lens } = reader;
   const ws = eventWorkspaceExpr;
 
@@ -81,7 +116,11 @@ export function eventVisibleWhere(reader: EventReader): SQL {
     inArray(ws, visibleWorkspaceIds)
   )!;
 
-  const floor = and(workspaceFloor, eventSessionFloor(reader))!;
+  const floor = and(
+    workspaceFloor,
+    eventSessionFloor(reader, narrowing),
+    eventProjectLinkFloor(userId)
+  )!;
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
     return floor;
   }
@@ -90,28 +129,95 @@ export function eventVisibleWhere(reader: EventReader): SQL {
 }
 
 /**
+ * The PROJECT floor: an event about a `project → project` link, only when the
+ * reader may see each project it names that still exists, under the calling
+ * key's grant too (a key limited to the sub-project never reads its parent's
+ * id). Every other event passes on its own columns, with no probe.
+ */
+function eventProjectLinkFloor(userId: string): SQL {
+  const seen = and(
+    projectVisibleWhere(AccessContext.operator({ userId })),
+    grantReadPredicate(projects, userId)
+  );
+  const hiddenEnd = (id: SQL) =>
+    exists(
+      qb
+        .select({ one: sql`1` })
+        .from(projects)
+        .where(
+          and(eq(projects.id, uuidFromTextSql(id)), sql`(${seen}) IS NOT TRUE`)
+        )
+    );
+  return or(
+    sql`${events.subjectType} IS DISTINCT FROM 'link'`,
+    sql`${events.data}->>'fromType' IS DISTINCT FROM 'project'`,
+    sql`${events.data}->>'toType' IS DISTINCT FROM 'project'`,
+    not(
+      or(
+        hiddenEnd(sql`${events.data}->>'fromId'`),
+        hiddenEnd(sql`${events.data}->>'toId'`)
+      )!
+    )
+  )!;
+}
+
+/**
  * The SESSION floor on its own: an event about a focus session,
  * or recorded inside one, only when the reader may read that session.
+ *
+ * Each branch is an EXISTS probe of the ONE session the event names, by
+ * primary key, correlated to the event row. Never `IN (SELECT id FROM
+ * focus_sessions WHERE <readable>)`: inside an OR, Postgres turns that into a
+ * hashed SubPlan that reads EVERY session the reader may read on every
+ * statement (18,615 for the founder, 5,867 buffers each): 29% of all database
+ * time on the live pod (finding 3647bbd9, 27 Nov-3 Dec 2026). The EXISTS form
+ * leaves the planner both plans (a probe per row, or one hash for a broad
+ * scan) and reads one session per probe. Same rule, same rows.
+ *
+ * `events.subject_id` is TEXT: the uuid it spells is compared with the key
+ * (`uuidFromTextSql`), never the key cast to text, so the probe stays on the
+ * primary-key index, and a subject id that is not a uuid matches no session
+ * (as `id::text = subject_id` did) instead of throwing.
+ *
+ * The probe refers to the OUTER `events` row by the table's own name, so the
+ * outer read must not alias `events` (no door does; the relational builder's
+ * alias for it is `events`, the schema key, which is the same name).
  */
-export function eventSessionFloor(reader: {
-  userId: string;
-  roster: boolean;
-}): SQL {
-  const readableSessionIds = qb
-    .select({ id: focusSessions.id })
-    .from(focusSessions)
-    .where(sessionReadableWhere(reader));
-  const readableSessionIdsText = qb
-    .select({ id: sql<string>`${focusSessions.id}::text`.as("id") })
-    .from(focusSessions)
-    .where(sessionReadableWhere(reader));
+export function eventSessionFloor(
+  reader: {
+    userId: string;
+    roster: boolean;
+  },
+  narrowing: EventFloorNarrowing = {}
+): SQL {
+  const readable = sessionReadableWhere(reader);
+  const readableSession = (sessionId: AnyColumn | SQL) =>
+    exists(
+      qb
+        .select({ one: sql`1` })
+        .from(focusSessions)
+        .where(and(eq(focusSessions.id, sessionId), readable))
+    );
   // `IS DISTINCT FROM`, not `<>`: a NULL subject type is not a session event.
+  const aboutSession = or(
+    sql`${events.subjectType} IS DISTINCT FROM 'focus_session'`,
+    readableSession(uuidFromTextSql(sql`${events.subjectId}`))
+  )!;
+  // ONE session asked: every row the floor admits is inside it, so "inside no
+  // session, or inside a readable one" is that session's readability, a
+  // check of a CONSTANT (an InitPlan, run once per statement). Same rule,
+  // same rows; the narrowing is part of the floor, so it holds whatever the
+  // caller's other filters are.
+  if (narrowing.sessionId !== undefined) {
+    return and(
+      aboutSession,
+      eq(events.sessionId, narrowing.sessionId),
+      readableSession(sql`${narrowing.sessionId}::uuid`)
+    )!;
+  }
   return and(
-    or(
-      sql`${events.subjectType} IS DISTINCT FROM 'focus_session'`,
-      inArray(events.subjectId, readableSessionIdsText)
-    ),
-    or(isNull(events.sessionId), inArray(events.sessionId, readableSessionIds))
+    aboutSession,
+    or(isNull(events.sessionId), readableSession(events.sessionId))
   )!;
 }
 
@@ -160,13 +266,19 @@ export function adminAuditEventWhere(reader: {
  * The floor for an event DOOR (tRPC / Hub), from its request context: the
  * caller's own user, with the session roster honoured only for a human door.
  */
-export function eventVisibleWhereFor(ctx: {
-  userId?: string | null;
-  agentUserId?: string | null;
-  isHubProtocol?: boolean;
-}): SQL {
-  return eventVisibleWhere({
-    userId: requireUserId(ctx.userId),
-    roster: rosterReadFor(ctx),
-  });
+export function eventVisibleWhereFor(
+  ctx: {
+    userId?: string | null;
+    agentUserId?: string | null;
+    isHubProtocol?: boolean;
+  },
+  narrowing: EventFloorNarrowing = {}
+): SQL {
+  return eventVisibleWhere(
+    {
+      userId: requireUserId(ctx.userId),
+      roster: rosterReadFor(ctx),
+    },
+    narrowing
+  );
 }

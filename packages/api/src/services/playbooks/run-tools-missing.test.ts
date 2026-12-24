@@ -7,10 +7,12 @@
 import { describe, it, expect } from "vitest";
 import {
   findRunToolsMissing,
+  offeredNotAllowedSentence,
   refuseRunMissingTools,
   runToolsSaveWarnings,
   type RunToolsPlaybook,
 } from "./run-tools-missing.js";
+import { SYNAP_CORE_DEFINITION } from "../capabilities/ensure-synap-core.js";
 
 const registry = {
   index: new Map([
@@ -209,6 +211,29 @@ describe("runToolsSaveWarnings", () => {
     ).toEqual([]);
   });
 
+  it("says a stageless playbook's declared tools are offered, never allowed", async () => {
+    const stageless = playbook(["github.pr_checks"], [], { stages: [] });
+    const w = await runToolsSaveWarnings(
+      { playbook: stageless, ...lens },
+      deps
+    );
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/has no steps, so a run works on the 6 read tools/);
+    expect(w[0]).toMatch(/offered to the run, never allowed by it/);
+    expect(w[0]).toContain("github.pr_checks");
+  });
+
+  it("says nothing of the kind when it has steps, or declares only run tools", () => {
+    expect(
+      offeredNotAllowedSentence(
+        playbook(["github.pr_checks"], ["github.pr_checks"])
+      )
+    ).toBeNull();
+    expect(
+      offeredNotAllowedSentence(playbook(["get_session"], [], { stages: [] }))
+    ).toBeNull();
+  });
+
   it("says the check could not run when the registry cannot be read", async () => {
     const w = await runToolsSaveWarnings(
       { playbook: playbook(["fireflies"], ["fireflies"]), ...lens },
@@ -299,5 +324,77 @@ describe("findRunToolsMissing — a step's need (0426)", () => {
     expect(
       r.status === "ok" && r.missing[0]?.reasons?.["need:code-host"]
     ).toMatch(/was removed/);
+  });
+});
+
+/**
+ * Pod health W2 lane G (finding 4cf42221): the playbook "Analyze pod health"
+ * named `synap_diagnose`, which a run on the pod's AI cannot use. Its step
+ * names the system verb `pod_health.read_section` instead. The registry here
+ * is Synap Core AS SHIPPED (`SYNAP_CORE_DEFINITION`), each skill a verb whose
+ * id is the skill name (`buildSkillVerb` in capability-registry.ts; the real
+ * reader is driven in builtin-skill-intent-reachability.pglite.test.ts), so a
+ * verb missing from the shipped definition fails here.
+ */
+describe("a step naming pod_health.read_section (Analyze pod health)", () => {
+  const core = {
+    index: new Map() as never,
+    capabilities: [
+      {
+        id: "cap-synap-core",
+        name: SYNAP_CORE_DEFINITION.name,
+        verbs: [],
+      },
+      ...SYNAP_CORE_DEFINITION.skills.map((s) => ({
+        id: `skill-${s.name}`,
+        name: s.name,
+        verbs: [{ id: s.name }],
+      })),
+    ],
+  };
+  const coreDeps = { readRegistry: async () => core };
+  const analyze = (tool: string): RunToolsPlaybook => ({
+    name: "Analyze pod health",
+    executor: "is-agent",
+    tools: ["get_session", tool],
+    stages: [
+      { key: "read", name: "Read the marks", tools: [tool] },
+      { key: "done", name: "Done" },
+    ],
+  });
+
+  it("passes the run-start check: Synap Core serves the verb", async () => {
+    const r = await findRunToolsMissing(
+      { playbook: analyze("pod_health.read_section"), ...lens },
+      coreDeps
+    );
+    expect(r).toEqual({ status: "ok", missing: [] });
+    await expect(
+      refuseRunMissingTools(
+        {
+          playbook: analyze("pod_health.read_section"),
+          ...lens,
+          handedToAgent: false,
+          executor: "is-agent",
+        },
+        coreDeps
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it("CONTROL: the same step naming synap_diagnose is refused, as lane D saw", async () => {
+    await expect(
+      refuseRunMissingTools(
+        {
+          playbook: analyze("synap_diagnose"),
+          ...lens,
+          handedToAgent: false,
+          executor: "is-agent",
+        },
+        coreDeps
+      )
+    ).rejects.toThrow(
+      /A run of "Analyze pod health" on this pod's AI cannot start: its step "Read the marks" needs synap_diagnose/
+    );
   });
 });

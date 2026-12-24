@@ -59,6 +59,7 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import type { SQL } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import {
   GOAL_LOOP_WINDOW_DAYS,
@@ -77,6 +78,7 @@ import {
   goalOwnerToAsk,
   loadGoalRuns,
   readEndState,
+  readAskedCriteria,
   readGoalCriteria,
   type GoalCriterion,
 } from "./goal-content.js";
@@ -84,6 +86,7 @@ import {
   loadGoalJudge,
   loadGoalWorkerAgent,
 } from "./track-participant-store.js";
+import { asRunCriterion } from "./goal-run-criteria.js";
 import {
   GOAL_LOOP_AUTHOR,
   createFocusSession,
@@ -142,32 +145,25 @@ export function goalNextRunBrief(input: {
 }
 
 /**
- * A goal criterion as a run carries it: the session shape, no judge's
- * decision, marked `about: "method"` — it checks the goal through this run,
- * not one of the run's outputs, so it hangs on none and any `outputKey` the
- * goal named is dropped (work-model W4; the schema refuses method + output).
+ * The proposals a loop beside a goal filed (the goal loop, the pathway
+ * re-plan): still pending, and in the budget window. Narrowed by the indexed
+ * author column first (`idx_proposals_created_by`: only that loop's own
+ * rows), then by the goal its payload names (`loopOf`, F5).
  */
-export function asRunCriterion(c: GoalCriterion): SessionCriterion {
-  const { acceptance: _decided, outputKey: _output, ...criterion } = c;
-  return { ...criterion, about: "method" };
-}
-
-/**
- * The proposals this goal's loop filed: still pending, and in the window.
- * Narrowed by the indexed author column first (`idx_proposals_created_by`:
- * only the loop's own rows), then by the goal in their payload (F5).
- */
-async function loopProposalCounts(
-  goalId: string
-): Promise<{ pending: number; recent: number }> {
-  const loopOf = drizzleSql`${proposals.data}->'data'->>'goalLoopOf'`;
+export async function loopProposalCounts(input: {
+  author: `system:${string}`;
+  goalId: string;
+  /** The payload path that names the goal (the loop's own key). */
+  loopOf: SQL;
+}): Promise<{ pending: number; recent: number }> {
+  const { author, goalId, loopOf } = input;
   const recentSql = drizzleSql<boolean>`${proposals.createdAt} > now() - (${GOAL_LOOP_WINDOW_DAYS}::int * interval '1 day')`;
   const rows = await db
     .select({ status: proposals.status, recent: recentSql })
     .from(proposals)
     .where(
       and(
-        eq(proposals.createdBy, GOAL_LOOP_AUTHOR),
+        eq(proposals.createdBy, author),
         drizzleSql`${loopOf} = ${goalId}`,
         or(eq(proposals.status, ProposalStatus.PENDING), recentSql)
       )
@@ -204,8 +200,15 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
     loadGoalWorkerAgent(track),
   ]);
   const runs = runsOf.get(track.id) ?? [];
-  const states = deriveGoalCriteria(criteria, runs, { judgeId });
-  const counts = await loopProposalCounts(track.id);
+  const states = deriveGoalCriteria(readAskedCriteria(track.criteria), runs, {
+    judgeId,
+    operation: track.workKind === "operation",
+  });
+  const counts = await loopProposalCounts({
+    author: GOAL_LOOP_AUTHOR,
+    goalId: track.id,
+    loopOf: drizzleSql`${proposals.data}->'data'->>'goalLoopOf'`,
+  });
   const decision = decideGoalNextRun({
     loop,
     category: trackStatusCategory(track.status),
@@ -248,7 +251,14 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
       endState: readEndState(track.endState),
       unmet: carried,
     }),
-    criteria: carried.map(asRunCriterion),
+    // By the SAME key, as any start that names them, but required as the goal
+    // has them, with a playbook too: this run exists to pass them. Optional,
+    // it could close with one never checked, and the loop would never see it
+    // fail twice.
+    criteria: carried.map((c) => ({
+      ...asRunCriterion(c, track.id),
+      required: c.required !== false,
+    })),
     // WHO works it and HOW (plan v5 T2): the goal's agent delegate is on the
     // proposed run's roster, so approving the run hands it to that agent (the
     // devbox worker picks up what is handed to it); the goal's method
@@ -388,7 +398,8 @@ export async function askOwnerLoopStopped(
 export const GOAL_LOOP_SWEEP_PAGE = 200;
 
 /**
- * The hourly re-check (the focus-session reaper's tick): every ACTIVE goal
+ * The hourly re-check (the focus-session reaper's tick), then the pathway
+ * re-plan's (`sweepPathwayReplans`): every ACTIVE goal
  * whose loop is on and that has criteria — an open run is `runGoalLoop`'s
  * own hold (`run_open`, the shared terminal-status rule), never re-spelled
  * here. Pages through them by id (code-core F5): ordered by `updated_at` and
@@ -435,5 +446,14 @@ export async function sweepGoalLoops(
     if (page.length < pageSize) break;
     after = page[page.length - 1]!.id;
   }
-  return { checked, proposed, failed };
+  // The pathway re-plan rides the same tick (P9): its net for an end no
+  // event reached, and for a revision its budget or a pending one held.
+  // Lazy: it imports this module (the shared count), never the reverse.
+  const { sweepPathwayReplans } = await import("./pathway-replan.js");
+  const pathways = await sweepPathwayReplans({ pageSize });
+  return {
+    checked: checked + pathways.checked,
+    proposed: proposed + pathways.proposed,
+    failed: failed + pathways.failed,
+  };
 }

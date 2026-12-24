@@ -68,6 +68,21 @@ export type ProposalStatus =
  * Stores all pending update requests (proposals) for any entity type.
  * This effectively "pauses" an event until it is validated.
  */
+/**
+ * The APPLIED proposals that can land an automation or a playbook: the rows
+ * the needs-you "turn it on" read scans (api `signals/landed-needs.ts`), and
+ * the predicate of the partial index `idx_proposals_landable_applied`
+ * (migration 0519). LITERAL SQL on purpose: Postgres uses a partial index
+ * only when the query's own WHERE proves the index predicate, and a bound
+ * parameter proves nothing in a generic plan (postgres.js prepares
+ * statements). The read puts exactly this text in its WHERE; the migration
+ * and the baseline carry the same text (`landed-needs-index.pglite.test.ts`
+ * checks both, and that the real statement's generic plan uses the index).
+ * Measured (founder's pod, 14 Dec 2026): 3,388 such rows of 95,644; 178 in
+ * the last 7 days.
+ */
+export const LANDABLE_APPLIED_PREDICATE = `"status" IN ('approved', 'auto_approved') AND ("target_type" IN ('automation', 'playbook') OR ("data" -> 'materialized') ?| ARRAY['automationIds', 'playbookIds'] OR ("data" -> 'landed') @> '[{"kind":"automation"}]'::jsonb OR ("data" -> 'landed') @> '[{"kind":"playbook"}]'::jsonb)`;
+
 export const proposals = pgTable(
   "proposals",
   {
@@ -304,7 +319,7 @@ export const proposals = pgTable(
     correlationIdIdx: index("proposals_correlation_id_idx").on(
       table.correlationId
     ),
-    sessionIdIdx: index("proposals_session_id_idx").on(table.sessionId),
+    sessionIdIdx: index("idx_proposals_session_id").on(table.sessionId),
     projectIdIdx: index("proposals_project_id_idx").on(table.projectId),
     stepRunIdIdx: index("idx_proposals_step_run_id").on(table.stepRunId),
     // At-most-one PENDING proposal per normalized change, GLOBAL across agents
@@ -322,6 +337,18 @@ export const proposals = pgTable(
     // A channel's PROPOSED messages (0393): the pending
     // `messaging.external.send` proposals filed for it (`data.channelId`),
     // read by GET /channels/:id/proposed-messages. Pairs with the SQL there.
+    // Pending requests by filing time (0490): the expiry sweep's bound
+    // (api `expire-lapsed-proposals.ts`, the class lapse and the unanswered
+    // requests of plan W5).
+    pendingCreatedIdx: index("idx_proposals_pending_created_at")
+      .on(table.createdAt)
+      .where(sql`${table.status} = 'pending'`),
+    // The applied rows that can land an automation or a playbook, newest
+    // update first (0519): the needs-you landed read's window
+    // (`LANDABLE_APPLIED_PREDICATE`).
+    landableAppliedIdx: index("idx_proposals_landable_applied")
+      .on(table.updatedAt.desc())
+      .where(sql.raw(LANDABLE_APPLIED_PREDICATE)),
     messageChannelIdx: index("proposals_msg_channel_idx")
       .on(sql`(${table.data} ->> 'channelId')`)
       .where(

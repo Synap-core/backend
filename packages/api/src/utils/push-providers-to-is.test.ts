@@ -1,18 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   endpoint: { endpoint: "http://is.test", apiKey: "pod-key" },
   rows: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { aiProviders: { findMany: vi.fn(async () => h.rows) } },
-  },
-  resolveDefaultIntelligenceEndpoint: vi.fn(async () => h.endpoint),
-  resolveServiceKey: (k: string) => k,
-}));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { aiProviders: { findMany: vi.fn(async () => h.rows) } },
+    },
+    resolveDefaultIntelligenceEndpoint: vi.fn(async () => h.endpoint),
+    resolveServiceKey: (k: string) => k,
+  })
+);
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
@@ -42,6 +46,7 @@ beforeEach(() => {
       rateLimit: null,
       extraBody: null,
       systemPromptPrefix: null,
+      transcriptionModel: null,
     },
   ];
 });
@@ -56,6 +61,27 @@ describe("pushProvidersToIS", () => {
     expect(init.headers.Authorization).toBe("Bearer pod-key");
     expect(init.headers["X-Admin-Key"]).toBeUndefined();
     expect(JSON.parse(init.body).providers[0].id).toBe("p1");
+  });
+
+  it("carries a provider's transcriptionModel, and omits it when unset or blank", async () => {
+    // The IS rejects an empty string and falls back to its per-id default
+    // only when the field is ABSENT, so NULL and blank are never sent.
+    h.rows = [
+      { ...h.rows[0], providerId: "groq", transcriptionModel: " whisper-x " },
+      { ...h.rows[0], providerId: "unset", transcriptionModel: null },
+      { ...h.rows[0], providerId: "blank", transcriptionModel: "  " },
+    ];
+    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+    await pushProvidersToIS();
+    const { providers } = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(providers[0]).toMatchObject({
+      id: "groq",
+      transcriptionModel: "whisper-x",
+    });
+    expect(providers[1].id).toBe("unset");
+    expect(providers[1]).not.toHaveProperty("transcriptionModel");
+    expect(providers[2].id).toBe("blank");
+    expect(providers[2]).not.toHaveProperty("transcriptionModel");
   });
 
   it("throws a typed error on a non-2xx answer", async () => {

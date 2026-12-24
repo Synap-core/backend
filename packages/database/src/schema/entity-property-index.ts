@@ -5,7 +5,10 @@
  * This is a projection/index, NOT the source of truth.
  * Source of truth is entities.properties JSONB column.
  *
- * Only indexes properties that are marked as "indexed" in the profile.
+ * Written ONLY by the database (migration 0479): a trigger on `entities`
+ * re-derives an entity's rows through `synap_index_entity` on every write.
+ * Which properties: `synap_property_is_indexed` (mirrored by
+ * `isIndexedProperty`, services/property-index-service.ts).
  */
 
 import {
@@ -15,6 +18,7 @@ import {
   numeric,
   boolean,
   timestamp,
+  date,
   jsonb,
   primaryKey,
   index,
@@ -39,6 +43,9 @@ export const entityPropertyIndex = pgTable(
     valueNum: numeric("value_num"), // For number
     valueBool: boolean("value_bool"), // For boolean
     valueTs: timestamp("value_ts", { mode: "date", withTimezone: true }), // For date
+    // The DAY of an all-day date (a stored value with no time part), so a
+    // window read in a person's zone places it on its own day. Migration 0479.
+    valueDay: date("value_day", { mode: "string" }),
     valueEntityId: uuid("value_entity_id"), // For entity_id (as UUID)
     valueJsonb: jsonb("value_jsonb"), // For array, object
   },

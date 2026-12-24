@@ -24,20 +24,39 @@
  * not one (`lib/kratos.ts` `SessionCheck`).
  *
  * Public exemptions: `/login`, `/forbidden`, `/api/*`, `/_next/*`,
- * static files.
+ * static files, and the published copy page `/d/<token>` (matched, then let
+ * through: `lib/public-copy.ts`).
  *
  * Runtime: explicitly Node.js so we can do server-to-server fetches
  * against the pod's private Kratos host without Edge runtime quirks.
  */
 
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  FRAME_ANCESTORS_ENV,
+  FRAME_CSP_ENV,
+  frameAncestorsRule,
+  frameCspHeaders,
+  frameCspMode,
+  isSheetRequest,
+} from "./lib/frame-csp";
 import { gateAnswers } from "./lib/gate-cache";
 import {
+  PUBLIC_COPY_RESPONSE_HEADERS,
+  PUBLIC_PAGE_COPY,
+  PUBLIC_PAGE_HEADER,
+  isPublicCopyPath,
+  withoutPodHeaders,
+} from "./lib/public-copy";
+import {
+  CONSOLE_OPERATIONS_HEADER,
   CONSOLE_ROLE_HEADER,
+  isMatcherExcluded,
   isMemberConsolePath,
   isSelfService,
   type ConsoleRole,
 } from "./lib/route-policy";
+import { signInHref } from "./lib/sign-in-href";
 
 export const config = {
   // Match every page request EXCEPT the public exemptions. Must stay a
@@ -54,10 +73,71 @@ export const config = {
      * - /recovery — "Can't sign in?" is read by someone who is signed out
      */
     "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|login|recovery|forbidden|setup|invite).*)",
+    // The public PAGES above, matched again for the frame policy only: they
+    // pass through ungated (`proxy` below). A document loaded without the
+    // policy keeps it missing on every page the reader then reaches by a
+    // client-side move (sign-in ends with `router.replace(returnTo)`), so
+    // every page document carries it. `lib/frame-csp.test.ts` pins this list.
+    "/((?:login|recovery|forbidden|setup|invite).*)",
   ],
 };
 
 export async function proxy(req: NextRequest) {
+  // A public page: never gated, only given the frame policy, and none of
+  // the headers only the proxy sets (identity, role, the public-page mark)
+  // reaches it from a client.
+  if (isMatcherExcluded(req.nextUrl.pathname)) {
+    return withFrameCsp(
+      NextResponse.next({
+        request: { headers: withoutPodHeaders(req.headers) },
+      }),
+      req
+    );
+  }
+  // A published copy (`/d/<token>`): never gated, never indexed, and its
+  // layout told to mount nothing that reads the pod (`lib/public-copy.ts`).
+  if (isPublicCopyPath(req.nextUrl.pathname)) {
+    return withFrameCsp(publicCopyPage(req), req);
+  }
+  return withFrameCsp(await gate(req), req);
+}
+
+/**
+ * The public copy page passes ungated. Its request carries the public-page
+ * mark (set here) and no other header only the proxy sets (every `x-pod-*`
+ * a client sent is deleted, derived from the prefix: identity, role, and any
+ * header the gate sets later); its response carries noindex, no-referrer,
+ * no-store.
+ */
+function publicCopyPage(req: NextRequest): NextResponse {
+  const requestHeaders = withoutPodHeaders(req.headers);
+  requestHeaders.set(PUBLIC_PAGE_HEADER, PUBLIC_PAGE_COPY);
+  const res = NextResponse.next({ request: { headers: requestHeaders } });
+  for (const [name, value] of Object.entries(PUBLIC_COPY_RESPONSE_HEADERS)) {
+    res.headers.set(name, value);
+  }
+  return res;
+}
+
+/**
+ * The console's frame policy on every response the proxy answers
+ * (`lib/frame-csp.ts`: what it stops, who may frame a page, the settings).
+ * Read per request, so `POD_ADMIN_FRAME_CSP` and `POD_ADMIN_FRAME_ANCESTORS`
+ * apply on a restart, never a rebuild.
+ */
+function withFrameCsp(res: NextResponse, req: NextRequest): NextResponse {
+  const sheet = isSheetRequest(req.nextUrl.pathname, req.nextUrl.searchParams);
+  for (const header of frameCspHeaders(
+    frameCspMode(process.env[FRAME_CSP_ENV]),
+    sheet,
+    frameAncestorsRule(process.env[FRAME_ANCESTORS_ENV])
+  )) {
+    res.headers.set(header.name, header.value);
+  }
+  return res;
+}
+
+async function gate(req: NextRequest): Promise<NextResponse> {
   const currentUrl = req.nextUrl.pathname + req.nextUrl.search;
   const path = req.nextUrl.pathname;
 
@@ -98,23 +178,26 @@ export async function proxy(req: NextRequest) {
   const { session } = answers;
   if (session.state === "unavailable") return podUnavailable();
   if (session.state === "none") {
-    const loginUrl = new URL(
-      `/login?return=${encodeURIComponent(currentUrl)}`,
-      req.url
-    );
+    const loginUrl = new URL(signInHref(currentUrl), req.url);
     return NextResponse.redirect(loginUrl);
   }
   const { identity } = session;
 
   // ── 2. pod_admin role ─────────────────────────────────────────────
+  // The probe's answer is the GATE (may they open admin pages?). The console
+  // they are SHOWN can be smaller: the pod owner sees the member console
+  // until they turn operations on (founder, 15 Dec 2026), yet keeps the
+  // admin gate, so a link to an operations page still opens for them.
   let role: ConsoleRole | null = null;
+  let operations: string | null = null;
   if (needsRole) {
     const answer = answers.role;
     if (answer === null || answer === "unavailable") return podUnavailable();
     if (answer === "member" && !isMemberConsolePath(path)) {
       return NextResponse.redirect(new URL("/forbidden", req.url));
     }
-    role = answer;
+    role = answers.shown?.role ?? answer;
+    operations = answers.shown?.operations ?? null;
   }
 
   // Pass identity to downstream pages via request headers — useful for
@@ -131,6 +214,12 @@ export async function proxy(req: NextRequest) {
   // proxy asked the pod.
   requestHeaders.delete(CONSOLE_ROLE_HEADER);
   if (role) requestHeaders.set(CONSOLE_ROLE_HEADER, role);
+  // The owner's own "Show pod operations" choice, for their account menu:
+  // the same never-forwarded rule.
+  requestHeaders.delete(CONSOLE_OPERATIONS_HEADER);
+  if (operations) requestHeaders.set(CONSOLE_OPERATIONS_HEADER, operations);
+  // Only the proxy marks a public copy page; a gated page never carries it.
+  requestHeaders.delete(PUBLIC_PAGE_HEADER);
 
   return NextResponse.next({ request: { headers: requestHeaders } });
 }

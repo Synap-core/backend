@@ -205,7 +205,12 @@ function loneRun() {
 }
 
 describe("test-ratchet --select: the PR selection, judged as CI judges it", () => {
-  const small = planOf([...tripwires, ...EXTRA]);
+  // The judge's cases need ONE shard: say so with the budget, never by the
+  // repo's tripwire count staying under one shard's worth (it grows with
+  // every PR that adds a tripwire; at 360 s it went to 2 on 7 Dec 2026).
+  const small = planOf([...tripwires, ...EXTRA], {
+    budgetSeconds: 1e9,
+  });
   const large = planOf([...tripwires, ...EXTRA], { budgetSeconds: 60 });
 
   it("the scan is not vacuous", () => {
@@ -442,7 +447,7 @@ describe("test-ratchet --select: the PR selection, judged as CI judges it", () =
 
 describe("test-ratchet shards: planning a PR selection", () => {
   it("1 shard when small, more when large, never above the cap", () => {
-    expect(planOf(tripwires).shards).toBe(1);
+    expect(planOf(EXTRA).shards).toBe(1);
     // The whole api suite at a 60 s budget would want ~45 shards: the cap holds.
     const many = planOf(
       [...tripwires, ...Object.keys(plan.api).map((f) => `packages/api/${f}`)],

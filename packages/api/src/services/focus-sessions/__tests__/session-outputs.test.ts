@@ -504,6 +504,7 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
     blockedReason: "credential",
     why: "The Stripe restricted key for the live account",
     unblocks: "Live payments start",
+    unblocksTarget: { output: "deploy" },
     blocks: { entityId: "55555555-5555-4555-8555-555555555555", to: "live" },
     blockerKey: "no_live_key",
     clearedBy: { answer: true },
@@ -511,6 +512,7 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
     ask: { mode: "confirm", prompt: "Use the live account?" },
     owedSince: "2026-09-08T09:00:00.000Z",
     criterionKey: "no-stale",
+    outputKey: "the-dossier",
     paramName: "channel",
     status: "done",
     claimedDone: true,
@@ -559,6 +561,21 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
     askCause: { kind: "run" },
     keptOwedAt: "2026-09-08T17:00:00.000Z",
     laterUntil: "2026-09-08T18:00:00.000Z",
+    subjectKey: "deploy-target:eu",
+    resolvesWhen: { moves: "pr:synap-core/backend#1694" },
+    lapsesAt: "2026-09-22T09:00:00.000Z",
+    onLapse: "recommended",
+    resolvedBy: {
+      ref: "pr:synap-core/backend#1694",
+      eventId: "88888888-8888-4888-8888-888888888888",
+      at: "2026-09-10T09:00:00.000Z",
+    },
+    mergedInto: {
+      sessionId: "99999999-9999-4999-8999-999999999999",
+      key: "stripe-account",
+    },
+    parkedAt: "2026-09-02T09:00:00.000Z",
+    foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
   };
 
   it("carries EVERY declared field onto the matched output", () => {

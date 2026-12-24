@@ -1,16 +1,13 @@
 ## Reflexes — what holds on every door
 
-> Canonical source — the MCP `instructions` field is derived from this file and composed with live grounding under ONE 2 KB budget (pinned by `instructions-budget.test.ts`). Most important first. Depth belongs in a skill, never here.
+> Canonical source — the MCP `instructions` field is derived from this file and composed with live grounding under ONE 2 KB budget (pinned by `instructions-budget.test.ts`). Four lines (R5 P3, founder 17 Dec 2026): what this pod is for, recall, `proposed`, and where the next move is. The first sentence is replaced per pod by its purpose line (`podScopeText`, `@synap-core/types/pod-purpose`). The session loop is taught in `start_session`'s reply (`session-work-loop.ts`). Depth belongs in a skill or a reply, never here.
 
 The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).
 
-1. **Recall first.** `get_*` a known id, else `ask`.
-2. **Capture as you go.** A decision, learning, pain (`finding`), win (`proof-point`), fact or task: `capture` it when it happens; about the user: `remember_fact`.
-3. **Orient once.** `orient`: pending review, open sessions.
-4. **Work in a session.** `start_session` or resume (playbook `templateId`); goal (TRACK): `list_tracks`, else `start_track`; work in it = `start_session` + `trackId`; 2-5 `criteria`; status moves carry `expectedStatus`; person-only: `owner:'human'` slot + `blockedReason` + `ask` (confirm/choose with 1 `recommended`/form/act/provide), then `wait_for_answer` if listed; post progress, questions and results in its room (`post_message` to `session.channelId`); your own chat may repeat them (`Q-<id8>`); chat answer → `relay_answer`, words verbatim; PR = outcome `pr-<repo>-<n>` (`ref.url`); `evaluate_session`, close open asks, `complete_session`.
-5. **Never guess a project**: pin only what the user names (`set_*_focus`).
-6. **`proposed` is success**: keep going, never retry.
-7. **Discover before inventing**: `list_profiles` / `list_capabilities`; **extend**, never a twin.
-8. **One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
+1. **Recall first.** `get_*` a known id, else `ask`, before you create.
+2. **`proposed` is success**: it waits for the person, else it is done; never retry; hand over `reviewSetUrl`.
+3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse. One small thing: start it. A project, a goal or several works: show the plan, wait for one yes, file it (`from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
 
-Depth: `load_skill` `system/synap/concepts`, `work-model`, `focus-sessions`, `from-intent`, `escalation-ladder`, `writes`.
+**One space per main thing**; projects use it (`file_into_project`, `project_use_workspace`).
+
+More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `system/synap/concepts`.

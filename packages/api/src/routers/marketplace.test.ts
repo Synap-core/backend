@@ -3,7 +3,8 @@
  * definition resolver, the install core and the source sync are each proven
  * in their own tests; here, the procedure wiring around them:
  *   • list reads only the sources that may serve now and names each entry's
- *     source and trust;
+ *     source and trust; `intent` keeps the packages that serve it, by the
+ *     one test `findByIntent` uses;
  *   • get returns the row with its on-demand definition — never fetched for a
  *     showcase source — and a source that cannot serve is a field;
  *   • preflight discloses code / network reach and asks for the extra confirm
@@ -13,6 +14,8 @@
  *     sources that let agents propose, and never the list of sources;
  *   • install: a person installs, an agent files the proposal path, any other
  *     key is refused; a person's confirms reach the core, an agent's never do;
+ *     a person's install turns its actions on (`enableOnInstall: "all"`, from
+ *     the server context), an agent's never does;
  *   • sources.*: reading is pod-admin; every CHANGE is a signed-in person's —
  *     an agent or any key is refused before anything is read or written; a
  *     key swapped between check and confirm is never pinned; a removed id
@@ -42,6 +45,7 @@ const m = vi.hoisted(() => ({
   clear: vi.fn(),
   read: vi.fn(),
   isAdmin: vi.fn(),
+  conn: vi.fn(),
 }));
 
 // The proof-of-presence mode (W3 slice 3) is a pod setting read from the
@@ -71,6 +75,11 @@ vi.mock("../services/capabilities/marketplace-install.js", () => ({
   resolveCatalogDefinition: (...a: unknown[]) => m.resolve(...a),
   resolveInstalledFlag: async () => undefined,
   runMarketInstall: (...a: unknown[]) => m.run(...a),
+}));
+// The person's live connections (the broker read): what `connect` is judged by.
+vi.mock("../services/capabilities/capability-catalog.js", async (orig) => ({
+  ...(await orig<object>()),
+  loadConnState: (...a: unknown[]) => m.conn(...a),
 }));
 vi.mock("../services/capabilities/market-sources.js", () => ({
   listMarketSources: (...a: unknown[]) => m.views(...a),
@@ -229,6 +238,15 @@ const BLOCKED = {
 beforeEach(() => {
   for (const fn of Object.values(m)) fn.mockReset();
   m.isAdmin.mockResolvedValue(true);
+  m.conn.mockResolvedValue({
+    providerConn: new Map(),
+    providerAvailable: null,
+    providerConnFault: null,
+    vaultExists: new Set(),
+    vaultMeta: new Map(),
+    reauthConnIds: new Set(),
+    broker: null,
+  });
   m.views.mockResolvedValue([SYNAP, ACME, SHOW, BLOCKED]);
   m.counts.mockResolvedValue([
     { source: CP, count: 3 },
@@ -310,6 +328,39 @@ describe("marketplace.list", () => {
         sources: ["acme"],
       })
     );
+  });
+
+  it("intent keeps only the packages that serve it, one that declares it first", async () => {
+    m.query.mockResolvedValue([
+      // Serves it by its words only ("transcribe media" in the description).
+      {
+        ...entry("whisper-notes", "Whisper notes"),
+        description: "Notes that transcribe media you drop in.",
+      },
+      // Declares it (`provides`), and sorts last by name: the fact still leads.
+      {
+        ...entry("media-transcribe", "Zeta transcriber"),
+        definition: { provides: ["transcribe_media"] },
+      },
+      // "transcribe" alone is not the intent: never a loose hit.
+      {
+        ...entry("audio-kit", "Audio kit"),
+        description: "Record and transcribe.",
+      },
+      entry("crm", "CRM", "template"),
+    ]);
+    const out = await caller().list({ intent: "transcribe_media" });
+    expect(out.entries.map((e) => e.slug)).toEqual([
+      "media-transcribe",
+      "whisper-notes",
+    ]);
+    expect(out.total).toBe(2);
+  });
+
+  it("a blank intent filters nothing", async () => {
+    m.query.mockResolvedValue([entry("zeta", "Zeta"), entry("alpha", "Alpha")]);
+    const out = await caller().list({ intent: "  " });
+    expect(out.entries.map((e) => e.slug)).toEqual(["alpha", "zeta"]);
   });
 
   it("Synap's catalog stays listed through a signature freeze; the sources say why, once", async () => {
@@ -652,6 +703,80 @@ describe("marketplace.preflight", () => {
     });
   });
 
+  it("a capability that needs an account says how it connects BEFORE the install, and what only an admin can set up", async () => {
+    m.lookup.mockResolvedValue(entry("github", "GitHub"));
+    m.resolve.mockResolvedValue({
+      profiles: [],
+      capability: {
+        key: "github",
+        tools: [
+          {
+            name: "github",
+            methods: [
+              {
+                key: "synap_app",
+                label: "Synap's GitHub App",
+                credentialRef: "nango://github",
+                acts: "bot",
+              },
+            ],
+          },
+        ],
+        skills: [{ name: "github_pr_get", requires: ["github"] }],
+      },
+    });
+    m.conn.mockResolvedValue({
+      providerConn: new Map(),
+      providerAvailable: new Set(["notion"]),
+      providerConnFault: null,
+      vaultExists: new Set(),
+      vaultMeta: new Map(),
+      reauthConnIds: new Set(),
+      broker: true,
+    });
+    const out = await caller().preflight({
+      kind: "capability",
+      slug: "github",
+    });
+    expect(out.connect).toMatchObject({
+      recommended: "synap_app",
+      connected: false,
+      ways: [{ key: "synap_app", provider: "github", acts: "bot" }],
+    });
+    expect(out.setup).toEqual([
+      { need: "not_offered", provider: "github", who: "admin" },
+    ]);
+    // Connecting is its own step now: no "connect after install" notice.
+    expect(out.notices.join(" ")).not.toMatch(/after install/);
+
+    m.conn.mockResolvedValue({
+      providerConn: new Map([["github", "conn-1"]]),
+      providerAvailable: new Set(["github"]),
+      providerConnFault: null,
+      vaultExists: new Set(),
+      vaultMeta: new Map(),
+      reauthConnIds: new Set(),
+      broker: true,
+    });
+    const linked = await caller().preflight({
+      kind: "capability",
+      slug: "github",
+    });
+    expect(linked.connect).toMatchObject({
+      connected: true,
+      connectedWay: "synap_app",
+    });
+    expect(linked.setup).toEqual([]);
+  });
+
+  it("a package with no account to connect has no connect step", async () => {
+    m.lookup.mockResolvedValue(entry("charts/bar", "Bar", "cell"));
+    m.resolve.mockResolvedValue({ key: "bar" });
+    const out = await caller().preflight({ kind: "cell", slug: "charts/bar" });
+    expect(out.connect).toBeNull();
+    expect(out.setup).toEqual([]);
+  });
+
   it("a showcase entry has no preflight", async () => {
     m.lookup.mockResolvedValue(
       entry("crm", "CRM", "template", "show", {
@@ -686,6 +811,9 @@ describe("marketplace.install", () => {
         workspaceId: WS,
         agentUserId: null,
         acknowledge: { code: true },
+        // Their Install click is the presence: it turns the actions on
+        // (founder 13 Dec 2026, card tools-on-by-default on session 97983dfa).
+        enableOnInstall: "all",
       })
     );
   });
@@ -709,6 +837,30 @@ describe("marketplace.install", () => {
       expect.objectContaining({
         agentUserId: "agent-1",
         acknowledge: undefined,
+        // An agent's call turns nothing on, whatever it asks.
+        enableOnInstall: "none",
+      })
+    );
+  });
+
+  // Catches: Pod updates' Renderers row with no person door (before, only an
+  // agent's `market.install` could ask for Synap's renderers).
+  it("a person installs Synap's renderer bundle through the same core", async () => {
+    m.run.mockResolvedValue({
+      status: "installed",
+      result: { kind: "renderer-bundle", slug: "synap-renderers" },
+    });
+    const out = await caller().install({
+      kind: "renderer-bundle",
+      slug: "synap-renderers",
+    });
+    expect(out.status).toBe("installed");
+    expect(m.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "renderer-bundle",
+        slug: "synap-renderers",
+        userId: "user-1",
+        agentUserId: null,
       })
     );
   });

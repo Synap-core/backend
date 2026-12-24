@@ -173,7 +173,9 @@ vi.mock("./_shared.js", async (importOriginal) => {
 });
 
 const { registerPlaybooksRoutes } = await import("./playbooks.js");
-const { buildHandlers } = await import("../../mcp/handlers/build.js");
+// MCP runs a playbook with `synap_start_session` `launch: true` (its old
+// name `synap_run_playbook` maps onto it, `define-tool.ts`).
+const { sessionHandlers } = await import("../../mcp/handlers/session.js");
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "22222222-2222-4222-8222-222222222222";
@@ -291,12 +293,12 @@ describe("POST /playbooks/:id/run — the D3 preflight reaches Hub REST", () => 
     });
   });
 
-  it("MCP synap_run_playbook returns the SAME blocked shape (one door)", async () => {
+  it("MCP synap_start_session launch returns the SAME blocked shape (one door)", async () => {
     h.unenabled = [{ id: "skill-1", name: "exa_search" }];
     const rest = await post(appAs(AGENT), `/playbooks/${PB}/run`, {});
-    const mcp = await buildHandlers.synap_run_playbook!({
-      toolName: "synap_run_playbook",
-      args: { playbookId: PB },
+    const mcp = await sessionHandlers.synap_start_session!({
+      toolName: "synap_start_session",
+      args: { launch: true, templateId: PB },
       userId: USER,
       apiKeyScopes: ["mcp.write"],
       agentUserId: AGENT,
@@ -340,16 +342,20 @@ describe("POST /playbooks/:id/run — handToAgentId reaches the governed run (RE
     expect(h.gateCalls).toEqual([]);
   });
 
-  it("REST control: no handToAgentId resolves no hand-off and stores none", async () => {
+  it("REST control: no handToAgentId names no agent and stores none", async () => {
     await post(appAs(AGENT), `/playbooks/${PB}/run`, {});
-    expect(h.handOffs).toEqual([]);
+    // The one read is the safe-run check asking who the playbook's own runner
+    // picks: no agent is named to it.
+    expect(h.handOffs).toEqual([
+      { userId: USER, agentUserId: AGENT, handToAgentId: undefined },
+    ]);
     expect(h.gateCalls[0]!.data).not.toHaveProperty("handToAgentId");
   });
 
-  it("MCP synap_run_playbook carries it through the same door", async () => {
-    await buildHandlers.synap_run_playbook!({
-      toolName: "synap_run_playbook",
-      args: { playbookId: PB, handToAgentId: ` ${AGENT} ` },
+  it("MCP synap_start_session launch carries it through the same door", async () => {
+    await sessionHandlers.synap_start_session!({
+      toolName: "synap_start_session",
+      args: { launch: true, templateId: PB, handToAgentId: ` ${AGENT} ` },
       userId: USER,
       apiKeyScopes: ["mcp.write"],
       agentUserId: AGENT,
@@ -388,10 +394,10 @@ describe("POST /playbooks/:id/run — a runner chosen at Run reaches the governe
     expect(h.gateCalls).toEqual([]);
   });
 
-  it("MCP synap_run_playbook carries it through the same door", async () => {
-    await buildHandlers.synap_run_playbook!({
-      toolName: "synap_run_playbook",
-      args: { playbookId: PB, runner: { agentId: AGENT } },
+  it("MCP synap_start_session launch carries it through the same door", async () => {
+    await sessionHandlers.synap_start_session!({
+      toolName: "synap_start_session",
+      args: { launch: true, templateId: PB, runner: { agentId: AGENT } },
       userId: USER,
       apiKeyScopes: ["mcp.write"],
       agentUserId: AGENT,
@@ -490,6 +496,39 @@ describe("params + criteria reach the gate from Hub REST", () => {
     expect(h.gateCalls[0]).toMatchObject({
       data: { runner: "synap_ai", requires: ["media-ffmpeg"] },
     });
+  });
+
+  it("POST and PATCH /playbooks carry its declared work type (0501); an unknown one is refused", async () => {
+    const { status } = await post(appAs(AGENT), "/playbooks", {
+      workspaceId: WS,
+      name: "Fix a bug",
+      goalTemplate: "Fix it",
+      work: "code",
+    });
+    expect(status).toBe(202);
+    expect(h.gateCalls[0]).toMatchObject({
+      action: "create",
+      data: { work: "code" },
+    });
+    const res = await appAs(AGENT).request(`/playbooks/${PB}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ work: "work-folder" }),
+    });
+    expect(res.status).toBe(202);
+    expect(h.gateCalls[1]).toMatchObject({
+      action: "update",
+      data: { id: PB, work: "work-folder" },
+    });
+    const bad = await post(appAs(AGENT), "/playbooks", {
+      workspaceId: WS,
+      name: "Fix a bug",
+      goalTemplate: "Fix it",
+      work: "playbook",
+    });
+    expect(bad.status).toBe(400);
+    expect(String(bad.body.error)).toContain("work");
+    expect(h.gateCalls).toHaveLength(2);
   });
 
   it("POST /playbooks refuses a malformed criterion (400) — never strips it", async () => {

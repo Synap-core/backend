@@ -24,7 +24,6 @@ export const en = {
   "passkeys.link": "Approve from another device",
   "passkeys.devicesFailed":
     "Couldn’t check which devices protect your account.",
-  "passkeys.retry": "Try again",
   "passkeys.title": "Your passkeys",
   "passkeys.hint":
     "Sign in and confirm it’s you with this device’s lock, no password",
@@ -59,6 +58,16 @@ export const en = {
     "It’s your last passkey, and the pod couldn’t say whether approvals need you in person. Try again in a moment.",
   "passkeys.reauth": "This needs a recent sign-in.",
   "passkeys.reauth.action": "Sign in again",
+  /** Right after a Synap Cloud sign-in, for an account with no other way in. */
+  "passkeys.cloudStep.title": "Add a passkey for this pod",
+  "passkeys.cloudStep.lead":
+    "You signed in with Synap Cloud, your only way into this pod. A passkey lets you confirm it’s you here with this device’s lock, without Synap Cloud.",
+  "passkeys.cloudStep.notNow": "Not now",
+  "passkeys.cloudStep.checking": "Signing you in…",
+  /** On /device, when approving will ask for a way to confirm the account lacks. */
+  "passkeys.firstWay.title": "Add a passkey to approve",
+  "passkeys.firstWay.lead":
+    "This pod asks you to confirm it’s you before a computer connects, and your account has no way to do that yet. Add a passkey here, then approve. This code stays on this page.",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -80,7 +89,6 @@ export const fr: Catalog<typeof en> = {
   "passkeys.link": "Approuver depuis un autre appareil",
   "passkeys.devicesFailed":
     "Impossible de vérifier quels appareils protègent votre compte.",
-  "passkeys.retry": "Réessayer",
   "passkeys.title": "Vos clés d’accès",
   "passkeys.hint":
     "Connectez-vous et confirmez que c’est vous avec le verrouillage de cet appareil, sans mot de passe",
@@ -116,4 +124,12 @@ export const fr: Catalog<typeof en> = {
     "C’est votre dernière clé d’accès, et le pod n’a pas pu dire si les approbations demandent votre présence. Réessayez dans un instant.",
   "passkeys.reauth": "Cette action demande une connexion récente.",
   "passkeys.reauth.action": "Se reconnecter",
+  "passkeys.cloudStep.title": "Ajoutez une clé d’accès pour ce pod",
+  "passkeys.cloudStep.lead":
+    "Vous vous êtes connecté avec Synap Cloud, votre seul accès à ce pod. Une clé d’accès vous permet de confirmer que c’est bien vous ici, avec le verrouillage de cet appareil, sans Synap Cloud.",
+  "passkeys.cloudStep.notNow": "Plus tard",
+  "passkeys.cloudStep.checking": "Connexion en cours…",
+  "passkeys.firstWay.title": "Ajoutez une clé d’accès pour approuver",
+  "passkeys.firstWay.lead":
+    "Ce pod vous demande de confirmer que c’est bien vous avant qu’un ordinateur se connecte, et votre compte n’a pas encore de moyen de le faire. Ajoutez une clé d’accès ici, puis approuvez. Ce code reste sur cette page.",
 };

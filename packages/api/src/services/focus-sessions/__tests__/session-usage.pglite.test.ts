@@ -53,8 +53,10 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  apiKeys,
   podMembers,
   projectMembers,
+  spaceAccess,
 } from "@synap/database/schema";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { readSessionUsage } from "../session-usage.js";
@@ -187,6 +189,7 @@ beforeAll(async () => {
   for (const tbl of [
     workspaces,
     workspaceMembers,
+    apiKeys,
     focusSessions,
     proposals,
     events,
@@ -199,6 +202,7 @@ beforeAll(async () => {
     users,
     podMembers,
     projectMembers,
+    spaceAccess,
   ]) {
     await h.client!.exec(ddlFor(tbl as unknown as PgTable));
   }
@@ -216,8 +220,9 @@ beforeAll(async () => {
   ] as const) {
     await q(
       `insert into focus_sessions (id, user_id, goal, status, playbook_id, agent_ids, started_at, created_at, updated_at)
-       values ($1, $2, 'g', 'active', $3, $4::text[], now(), now(), now())`,
-      [id, owner, playbookId, agentIds]
+       values ($1, $2, 'g', 'active', $3, $4::text[], $5, $5, $5)`,
+      // Created before every fixture event: the events read is bounded by it.
+      [id, owner, playbookId, agentIds, t(0)]
     );
   }
   await q(
@@ -297,6 +302,14 @@ beforeAll(async () => {
     userId: OTHER_USER,
   });
 
+  // ── the events read's time bound: the session's start less one hour ──
+  // 2 h before the session began: cannot belong to it, outside the bound.
+  await runEvent({
+    skillId: SKILL_CAL,
+    sessionId: SESSION,
+    timestamp: t(-120),
+  });
+
   // ── mail.send: 1 direct + 1 refused ──
   await runEvent({ skillId: SKILL_MAIL, sessionId: SESSION, timestamp: t(3) });
   await runEvent({
@@ -330,7 +343,8 @@ describe("readSessionUsage", () => {
     const cal = u.capabilities.find((c) => c.skillId === SKILL_CAL);
     expect(cal).toMatchObject({ name: "calendar.list", verb: "verb.x" });
     // 1 approved proposal + 2 direct events. Its own event dedupes; the pending
-    // proposal, the other session's run and the other user's run do not count.
+    // proposal, the other session's run, the other user's run and the event
+    // 2 h BEFORE the session (outside the time bound) do not count.
     expect(cal!.count).toBe(3);
     expect(cal!.lastUsedAt.toISOString()).toBe(t(5));
   });

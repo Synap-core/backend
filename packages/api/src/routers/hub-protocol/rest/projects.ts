@@ -7,7 +7,10 @@
 
 import { readProjectPillarFields } from "../../../services/projects/pillar-health.js";
 import { z } from "zod";
-import { isProjectIcon } from "@synap-core/types/projects";
+import {
+  colorSlotSchema,
+  identityIconSchema,
+} from "../../../schemas/visual-identity.js";
 import {
   db,
   projects,
@@ -26,7 +29,7 @@ import {
   drizzleSql,
   listableEntityWhere,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvents, type OwedFact } from "@synap/events";
 import { storage } from "@synap/storage";
 import {
   buildDigestSummary,
@@ -46,6 +49,11 @@ import {
   type CreateProjectGovernedOutcome,
 } from "../../../services/projects/create-project.js";
 import { updateProjectGoverned } from "../../../services/projects/update-project.js";
+import {
+  lockProjectTree,
+  readProjectFamilies,
+  removeProjectParentLinks,
+} from "../../../services/projects/project-parent.js";
 import { deleteProjectGoverned } from "../../../services/projects/delete-project.js";
 import { getWorkspaceRole } from "../../../utils/workspace-role.js";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
@@ -65,11 +73,7 @@ import {
 } from "../../../utils/project-scope.js";
 
 /** One emoji or `glyph:<lucide-name>` (`isProjectIcon`); `null` clears. */
-const ProjectIconSchema = z
-  .string()
-  .refine(isProjectIcon, "icon must be one emoji or glyph:<lucide-name>")
-  .nullable()
-  .optional();
+const ProjectIconSchema = identityIconSchema.nullable().optional();
 
 const CreateProjectSchema = z.object({
   name: z.string().min(1).max(255),
@@ -88,7 +92,7 @@ const CreateProjectSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   workspaceId: z.string().uuid().optional(),
   /** Identity-palette slot (1–12) — parity with tRPC `projects.create`. */
-  colorSlot: z.number().int().min(1).max(12).nullable().optional(),
+  colorSlot: colorSlotSchema.nullable().optional(),
   /** One emoji or `glyph:<lucide-name>` (0328) — parity with tRPC. */
   icon: ProjectIconSchema,
   /**
@@ -98,6 +102,8 @@ const CreateProjectSchema = z.object({
   homeWorkspaceId: z.string().uuid().optional(),
   /** The spaces the project uses — each linked through the governed door. */
   usedWorkspaceIds: z.array(z.string().uuid()).max(50).optional(),
+  /** The project this one sits inside (parity with tRPC). */
+  parentProjectId: z.string().uuid().optional(),
   /**
    * Agent gravity evidence: existing entity ids that would belong to this
    * project. Required (≥5, caller-visible) for AGENT-initiated creates; ignored
@@ -115,7 +121,7 @@ const UpdateProjectSchema = z.object({
   /** Deadline. `null` clears it; omitted = untouched. */
   targetDate: z.coerce.date().nullable().optional(),
   /** Identity-palette slot (1–12). `null` clears it (parity with tRPC). */
-  colorSlot: z.number().int().min(1).max(12).nullable().optional(),
+  colorSlot: colorSlotSchema.nullable().optional(),
   /** The place's mark (0328). `null` clears it (parity with tRPC). */
   icon: ProjectIconSchema,
   /** SAMPLE (demo) data (0347) — parity with tRPC `projects.update`. */
@@ -130,6 +136,8 @@ const UpdateProjectSchema = z.object({
   homeWorkspaceId: z.string().uuid().optional(),
   /** The project's main goal (0423): one of its live goals; `null` clears. */
   mainGoalId: z.string().uuid().nullable().optional(),
+  /** The project this one sits inside; `null` clears (parity with tRPC). */
+  parentProjectId: z.string().uuid().nullable().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   /** Why — shown to the reviewer; never stored on the project. */
@@ -171,9 +179,16 @@ export function registerProjectsRoutes(app: HubHono): void {
       rows.map((r) => r.id),
       userId
     );
+    // Parent and sub-projects, each only when the reader can see it.
+    const families = await readProjectFamilies(
+      rows.map((r) => r.id),
+      userId
+    );
     return c.json(
       rows.map((r) => ({
         ...r,
+        parent: families.get(r.id)?.parent ?? null,
+        children: families.get(r.id)?.children ?? [],
         usedWorkspaceIds: usedByProject.get(r.id) ?? [],
       }))
     );
@@ -462,6 +477,7 @@ export function registerProjectsRoutes(app: HubHono): void {
   // Registered BEFORE /projects/:id (the `/:id/purge` literal suffix is a
   // distinct path so it resolves cleanly ahead of the dynamic catch-all).
   app.post("/projects/:id/purge", async (c) => {
+    // write-gate: ungated by design — a person's own name-confirmed teardown, never a proposal: agent credentials are refused (rejectAgentPurger) and only the creator or a workspace owner/admin passes, as POST /workspaces/:id/purge.
     const agentRefusal = rejectAgentPurger(c, "project");
     if (agentRefusal) return agentRefusal;
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -544,6 +560,8 @@ export function registerProjectsRoutes(app: HubHono): void {
 
     try {
       const result = await db.transaction(async (tx) => {
+        // 0) The project tree, before any row (the order every door takes).
+        await lockProjectTree(tx);
         // 1) belongs_to_project edges for THIS project → member entity ids.
         //    target_entity_id holds the PROJECT id; source_entity_id is the member.
         const memberRows = await tx
@@ -663,10 +681,38 @@ export function registerProjectsRoutes(app: HubHono): void {
             )
           );
 
-        // 5) Delete the project row.
+        // 5) Delete the project row, and its links to its parent and its
+        //    sub-projects (which stay, with no parent).
+        const parentLinks = await removeProjectParentLinks(tx, id, { userId });
         await tx.delete(projects).where(eq(projects.id, id));
 
+        // 6) The de-index facts of what was removed, owed with the deletes
+        //    (durable events W-d2) in ONE batched outbox insert (each is its
+        //    own subject): pod-wide rows, so no workspace.
+        const owed = await oweEvents(tx, [
+          ...deleteEntityIds.map((eid): OwedFact => ({
+            subjectType: "entity",
+            action: "delete",
+            subjectId: eid,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+          ...documentIds.map((did): OwedFact => ({
+            subjectType: "document",
+            action: "delete",
+            subjectId: did,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+        ]);
+
         return {
+          owed,
+          parentLinks,
           deleteEntityIds,
           documentIds,
           storageKeys,
@@ -686,24 +732,9 @@ export function registerProjectsRoutes(app: HubHono): void {
           logger.warn({ err, key }, "Project purge: MinIO blob delete failed");
         }
       }
-      for (const eid of result.deleteEntityIds) {
-        void emitSideEffects({
-          subjectType: "entity",
-          action: "delete",
-          subjectId: eid,
-          userId,
-          workspaceId: null,
-        });
-      }
-      for (const did of result.documentIds) {
-        void emitSideEffects({
-          subjectType: "document",
-          action: "delete",
-          subjectId: did,
-          userId,
-          workspaceId: null,
-        });
-      }
+      // De-index the removed rows: the owed facts' delivery (never throws).
+      await dispatchOwed(result.owed);
+      await result.parentLinks.afterCommit();
 
       logger.warn(
         {
@@ -762,8 +793,12 @@ export function registerProjectsRoutes(app: HubHono): void {
       usedWorkspaceIds,
       userId
     );
+    const family = (await readProjectFamilies([row.id], userId)).get(row.id);
     return c.json({
       ...row,
+      // Parent and sub-projects, each only when the reader can see it.
+      parent: family?.parent ?? null,
+      children: family?.children ?? [],
       // Additive INDEX: workspaces this project uses. Not an ACL.
       usedWorkspaceIds,
       usedWorkspaces,
@@ -903,6 +938,7 @@ export function registerProjectsRoutes(app: HubHono): void {
         icon: body.icon,
         homeWorkspaceId,
         usedWorkspaceIds,
+        parentProjectId: body.parentProjectId,
         evidenceEntityIds: body.evidenceEntityIds,
       });
     } catch (err) {

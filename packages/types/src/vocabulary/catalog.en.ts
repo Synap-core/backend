@@ -9,8 +9,10 @@
  *   stays beside it. Keys are today's tokens: `kind.<slug>.one|other`,
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
- *   `stepRunner.<kind>`, `need.<slug>`, `intent.<slug>`. A row added to a table is a key of this catalog,
- *   and `Catalog<VocabularyEn>` then refuses every translation without it;
+ *   `stepRunner.<kind>`, `stepField.<field>`, `deviceStatus.<status>`, `need.<slug>`,
+ *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`, `agentRunsOn.<value>`, `importStatus.<token>`. A row added to a table is a key of this
+ *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
+ *   without it;
  * - the SENTENCES the door used to splice by hand (titles, button labels,
  *   "Private …", "Handed to …"), written here as messages. A sentence that
  *   names a kind reads the noun bundle (`obj`, `Obj`, `objs`, `objG`, `objV`)
@@ -29,8 +31,15 @@ import type {
   StatusLabelRows,
   WaitKindLabelRows,
   StepRunnerKindLabelRows,
+  StepFieldLabelRows,
+  DeviceStatusLabelRows,
   NeedLabelRows,
   IntentLabelRows,
+  AgentWakeStateLabelRows,
+  AgentWakeRefusalLabelRows,
+  AgentWakeRefusalFixRows,
+  AgentRunsOnLabelRows,
+  ImportStatusLabelRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
 
@@ -59,8 +68,16 @@ type RunnerStateKey = `runner.${keyof RunnerStateLabelRows & string}`;
 
 type WaitKindKey = `waitKind.${keyof WaitKindLabelRows & string}`;
 type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
+type StepFieldKey = `stepField.${keyof StepFieldLabelRows & string}`;
+type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
+type AgentWakeRefusalKey =
+  | `agentWake.state.${keyof AgentWakeStateLabelRows & string}`
+  | `agentWake.refusal.${keyof AgentWakeRefusalLabelRows & string}`
+  | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
+type AgentRunsOnKey = `agentRunsOn.${keyof AgentRunsOnLabelRows & string}`;
+type ImportStatusKey = `importStatus.${keyof ImportStatusLabelRows & string}`;
 
 /**
  * The door's sentences. Each English text reproduces what the door returned
@@ -119,6 +136,21 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolveRunEndLabel`: how a session's worker run ended (status
+  // `run_<result>`), with the run's own reason (0537). Without a reason the
+  // status row (`status.run_<result>`) is the words.
+  "vocabulary.runEnded.delivered.reason": "Ended: delivered ({reason})",
+  "vocabulary.runEnded.blocked.reason": "Ended: blocked ({reason})",
+  "vocabulary.runEnded.no_result.reason": "Ended: no result ({reason})",
+  // `resolveChildActRoomLine`: the room line of a person's (or their
+  // orchestrator's) act on a session's running agent (plan 50e1ee8e W2);
+  // a reassign says `vocabulary.handedTo`.
+  "vocabulary.childAct.stopped": "Stopped by {name}",
+  "vocabulary.childAct.takenOver": "Taken over by {name}",
+  "vocabulary.childAct.someone": "someone",
+  // `resolvePlanStepOutcomeLabel`: a step of "Approve the plan" the pod
+  // answered `failed` (refused; it stays pending).
+  "vocabulary.planStep.failed": "Not approved",
   // `resolveDoNotContactRefusal`: why the send door sent nothing to a person
   // marked do not contact (founder, 2026-11-09). The reason, when the person
   // gave one, is said as written.
@@ -127,6 +159,50 @@ export const vocabularySentencesEn = {
   "vocabulary.refusal.doNotContact.reason":
     "Nothing was sent: {name} is marked do not contact ({reason}).",
   "vocabulary.refusal.doNotContact.unnamed": "this person",
+  // `resolveRouteRefusalLine`: why a NAMED agent cannot take a person's work
+  // (THE route's refusal, `route.ts`), one sentence per reason; `{who}` is
+  // the agent. `wrong_work`: the session's work protocol is not one the
+  // agent's template accepts and its computer takes (decision a47cab7b);
+  // `{work}` and `{takes}` are `vocabulary.workProtocol.*`.
+  "vocabulary.refusal.route.paused":
+    "{who} is paused: it takes no new work until a person resumes it.",
+  "vocabulary.refusal.route.not_owned":
+    "{who} does not act for the person whose work this is, so it would never pick it up.",
+  "vocabulary.refusal.route.wrong_reach":
+    "{who} is run by the pod: it answers in rooms when asked, it never picks work up.",
+  "vocabulary.refusal.route.not_member": "{who} is not in this room.",
+  "vocabulary.refusal.route.wrong_work":
+    "{who} does not take {work}: it takes {takes} only.",
+  "vocabulary.refusal.route.wrong_work.none":
+    "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveAccessWidenTitle`: the ONE card for a missing permission (an
+  // open access request, plan aad5dabc S1): what was blocked, the key, and
+  // what it needs (`{needs}`: the permissions' own labels, then "and N more").
+  "vocabulary.accessWiden.needs":
+    '{more, plural, =0 {API key "{key}" needs: {needs}} other {API key "{key}" needs: {needs} and # more}}',
+  "vocabulary.accessWiden.needsFor":
+    '{more, plural, =0 {For "{work}", API key "{key}" needs: {needs}} other {For "{work}", API key "{key}" needs: {needs} and # more}}',
+  // `resolveOrchestratorHandOffLine`: the person's "my orchestrator may hand
+  // work without asking" switch for one space (`governanceRules.
+  // orchestratorHandOff`); `{who}` is the orchestrator's name.
+  "vocabulary.orchestratorHandOff.on":
+    "{who} hands work to your agents in this space without asking you. Taking an agent off or swapping one still asks.",
+  "vocabulary.orchestratorHandOff.off":
+    "{who} asks you before it hands work to another of your agents in this space.",
+  "vocabulary.orchestratorHandOff.personOnly":
+    "Only you can let your orchestrator hand work without asking: an agent or an app cannot.",
+  // `resolveCliUpdateRefusalLine`: why "Update now" (`machines.updateCli`)
+  // was refused (`CLI_UPDATE_REFUSALS`).
+  "vocabulary.refusal.cliUpdate.installs_off":
+    "Turn on “Installs from the pod” for this computer, or run `synap update` on it.",
+  // `resolveTrustedFolderRefusalLine`: a folder `machines.setTrustedFolders`
+  // refuses (`isTrustedFolderPath`).
+  "vocabulary.refusal.trustedFolder":
+    "A trusted folder is a full path: it starts with / or ~/, has no .., and is never the whole disk or a home folder itself.",
+  // `resolveWorkProtocolLabel`: a work protocol (`WORK_PROTOCOLS`) as the
+  // work it names, mid-sentence.
+  "vocabulary.workProtocol.code": "code work",
+  "vocabulary.workProtocol.work-folder": "playbook runs over pod data",
   // `resolveRunnerStateLabelFor`: a runner's wait read by someone other than
   // the person it waits on (a room member): never "your".
   "vocabulary.runner.needs_permission.named": "Waiting for {name}'s permission",
@@ -206,6 +282,65 @@ export const vocabularySentencesEn = {
   // "branch"), counted with the Job word.
   "vocabulary.job.startedHere":
     "{n, plural, one {# job started from here} other {# jobs started from here}}",
+  // `resolveAccessLevelLabel`: how much a holder may do in one area of the
+  // pod (Access in pod admin P1, founder 29 Nov 2026: one set of words on
+  // every access screen). Full = changing, deleting and approving there.
+  "vocabulary.accessLevel.none": "None",
+  "vocabulary.accessLevel.see": "See",
+  "vocabulary.accessLevel.change": "Change",
+  "vocabulary.accessLevel.full": "Full",
+  // `resolveAndList`: names joined by "and" ("A, B and C").
+  // `resolveActionRunModeLabel`: how one action runs, on every exception
+  // (founder, 10–11 Dec 2026: Asks first · Goes ahead · Never).
+  "vocabulary.actionRunMode.auto": "Goes ahead",
+  "vocabulary.actionRunMode.ask": "Asks first",
+  "vocabulary.actionRunMode.never": "Never",
+  "vocabulary.matrixMark.mixed": "Mixed",
+  // `resolveMemberRoleLabel`: a person's role in a space, one word everywhere.
+  "vocabulary.memberRole.owner": "Owner",
+  "vocabulary.memberRole.admin": "Admin",
+  "vocabulary.memberRole.editor": "Editor",
+  "vocabulary.memberRole.viewer": "Viewer",
+  "vocabulary.list.and": "{head} and {last}",
+  "vocabulary.list.comma": ", ",
+  "vocabulary.list.semicolon": "; ",
+  // The place words (`place-words.ts`): where a grant reaches, as a heading
+  // or chip, and after a verb in a sentence.
+  "vocabulary.place.pod.heading": "Everywhere in your pod",
+  "vocabulary.place.pod.phrase": "everywhere in your pod",
+  "vocabulary.place.unbounded.heading": "Anywhere you can reach",
+  "vocabulary.place.unbounded.phrase": "anywhere you can reach",
+  "vocabulary.place.in": "in {where}",
+  // What a document's format is called (`document-format-words.ts`); html
+  // reads the registry's noun (`kind.html`).
+  "vocabulary.documentFormat.markdown": "Text",
+  "vocabulary.documentFormat.text": "Plain text",
+  "vocabulary.documentFormat.code": "Code",
+  "vocabulary.documentFormat.pdf": "PDF",
+  "vocabulary.documentFormat.docx": "Word document",
+  "vocabulary.documentFormat.other": "File",
+  "vocabulary.place.count": "{n} {nouns}",
+  "vocabulary.place.projects.someOne": "a {noun}",
+  "vocabulary.place.projects.named": "{noun} {names}",
+  // The ONE access sentence (`describeAccess`, `resolveHolderAccess`, Access
+  // in pod admin P4): what a holder reads, changes and approves, and where.
+  "vocabulary.access.noAccess": "No access yet",
+  "vocabulary.access.full": "Full access, approving included",
+  "vocabulary.access.fullWhere": "Full access, approving included {where}",
+  "vocabulary.access.tier.read": "Reads {what}",
+  "vocabulary.access.tier.change": "changes {what}",
+  "vocabulary.access.tier.approve": "approves {what}",
+  "vocabulary.access.everything": "everything",
+  "vocabulary.access.nothing": "nothing",
+  "vocabulary.access.whatWhere": "{what} {where}",
+  "vocabulary.access.sentence": "{sentence}.",
+  "vocabulary.access.ended": "Can touch nothing: its access ended",
+  "vocabulary.access.ungranted":
+    "Can touch nothing: it was never given access.",
+  "vocabulary.access.asksFirst": "Asks you first.",
+  "vocabulary.access.asksFirstIn": "Asks you first in {where}.",
+  "vocabulary.access.acts": "Acts without asking.",
+  "vocabulary.access.actsIn": "Acts without asking in {where}.",
 } as const;
 
 export type VocabularySentencesEn = typeof vocabularySentencesEn;
@@ -220,8 +355,13 @@ export type VocabularyEn = Readonly<
     | RunnerStateKey
     | WaitKindKey
     | StepRunnerKey
+    | StepFieldKey
+    | DeviceStatusKey
     | NeedKey
-    | IntentKey,
+    | IntentKey
+    | AgentWakeRefusalKey
+    | AgentRunsOnKey
+    | ImportStatusKey,
     string
   >
 > &
@@ -240,8 +380,15 @@ export interface VocabularyTables {
   readonly runnerStates: Readonly<Record<string, string>>;
   readonly waitKinds: Readonly<Record<string, string>>;
   readonly stepRunners: Readonly<Record<string, string>>;
+  readonly stepFields: Readonly<Record<string, string>>;
+  readonly deviceStatuses: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
+  readonly agentWakeStates: Readonly<Record<string, string>>;
+  readonly agentWakeRefusals: Readonly<Record<string, string>>;
+  readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
+  readonly agentRunsOn: Readonly<Record<string, string>>;
+  readonly importStatuses: Readonly<Record<string, string>>;
 }
 
 /**
@@ -285,11 +432,32 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   for (const [kind, label] of Object.entries(tables.stepRunners)) {
     words[`stepRunner.${kind}`] = label;
   }
+  for (const [field, label] of Object.entries(tables.stepFields)) {
+    words[`stepField.${field}`] = label;
+  }
+  for (const [status, label] of Object.entries(tables.deviceStatuses)) {
+    words[`deviceStatus.${status}`] = label;
+  }
   for (const [slug, label] of Object.entries(tables.needs)) {
     words[`need.${slug}`] = label;
   }
   for (const [slug, label] of Object.entries(tables.intents)) {
     words[`intent.${slug}`] = label;
+  }
+  for (const [state, label] of Object.entries(tables.agentWakeStates)) {
+    words[`agentWake.state.${state}`] = label;
+  }
+  for (const [why, label] of Object.entries(tables.agentWakeRefusals)) {
+    words[`agentWake.refusal.${why}`] = label;
+  }
+  for (const [why, fix] of Object.entries(tables.agentWakeRefusalFixes)) {
+    words[`agentWake.fix.${why}`] = fix;
+  }
+  for (const [value, label] of Object.entries(tables.agentRunsOn)) {
+    words[`agentRunsOn.${value}`] = label;
+  }
+  for (const [token, label] of Object.entries(tables.importStatuses)) {
+    words[`importStatus.${token}`] = label;
   }
   return { ...words, ...vocabularySentencesEn } as VocabularyEn;
 }

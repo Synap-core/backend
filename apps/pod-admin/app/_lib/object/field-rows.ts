@@ -113,6 +113,27 @@ export function fieldRows(
   };
 }
 
+/**
+ * The record's lifecycle status, as its header's ONE status chip draws it
+ * (page grammar §7): the plan's first status field holding a value. The page
+ * that shows it in the header omits its row from the facts. Null when the
+ * kind declares no status, or it holds none.
+ */
+export function lifecycleStatusOf(
+  plan: EntityFieldPlan
+): { slug: string; pill: { kind: StatusKind; label: string } } | null {
+  for (const field of plan.hero) {
+    if (field.renderKind !== "status") continue;
+    const row = fieldRow(field);
+    if (!row) continue;
+    return {
+      slug: row.key,
+      pill: row.pill ?? { kind: "unknown", label: row.value },
+    };
+  }
+  return null;
+}
+
 /** A prose field drawn as content (whole, read as markdown) instead of a row. */
 export interface ProseField {
   key: string;

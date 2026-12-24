@@ -230,11 +230,27 @@ describe("W6 read/resolve verbs — registry", () => {
       "governance.recommend_tighten",
       "governance.recommend_tighten_posture",
       "graph.relations",
+      // http.get_json (W3-6) GETs a public JSON API on a host the pod allows
+      // and returns the parsed JSON; it writes nothing. Adding a host
+      // (http.allow_host) is a write and stays gated.
+      "http.get_json",
       // lens.page — the lens page read (signals.list under the caller's floor),
       // a refresher's grounding read; writes nothing, so it must auto-run in
       // the refresher flow.
       "lens.page",
+      // library.add_status reads the caller's own add job and the library
+      // through the caller's floor; the count was taken when the job closed.
+      // library.add itself is a write and stays gated.
+      "library.add_status",
+      // library.search reads a pod library through the caller's floor, or a
+      // computer library's read recipe through computer.run_recipe's gate
+      // (suppressProposal); it mutates nothing in the pod.
+      "library.search",
       "market.search",
+      // measure.check — one cell-bridge read op under the caller's floor,
+      // compared with a criterion's bar; writes nothing. The evaluator runs
+      // it with suppressProposal, so it must auto-run.
+      "measure.check",
       // message.interpret files a human-governed PENDING proposal and never a
       // direct graph write (no agentUserId is threaded, so submitCaptureGraph
       // always proposes). Governance lives on the proposal it emits, not on
@@ -248,9 +264,21 @@ describe("W6 read/resolve verbs — registry", () => {
       // the pod's own engine's report; it creates nothing. The other pdf.*
       // verbs make a new file and stay gated.
       "pdf.info",
+      // perf.report (0570): pod-wide statement and tool timings; writes
+      // nothing, and gates itself (owner or admin with full access).
+      "perf.report",
+      // pod_health.read_section (pod health W2, lane G): one health section
+      // through the diagnose read (`readHealthSection`); writes nothing, and
+      // gates itself on the diagnose rule (owner or admin with full access;
+      // a narrowed limit is told `withheld`, a member is refused).
+      "pod_health.read_section",
       // snippet.render reads a snippet (and a subject's fields) through the
       // caller's floor and returns text; it writes nothing.
       "snippet.render",
+      // storybook.changed (components as pod entities, plan 48854969 §9): the
+      // ui-components changed since their review, read through the caller's
+      // entity read floor; it writes nothing. storybook.sync stays gated.
+      "storybook.changed",
       // web.read reads a public page (or a read-only reader verb through its
       // own gate); it mutates nothing in the pod.
       "web.read",

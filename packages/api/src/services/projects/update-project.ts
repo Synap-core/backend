@@ -34,11 +34,14 @@ import {
   EventRepository,
   sql,
   ProjectRepository,
+  projects,
   projectTracks,
+  holdEchoes,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import {
@@ -46,10 +49,18 @@ import {
   setProjectSubject,
 } from "../../utils/project-subject.js";
 import { loadVisibleProject } from "./load-visible-project.js";
+import type { LinkWrite } from "../links/links-service.js";
 import {
   resolveProjectHomeChange,
   stampProjectHomeUse,
 } from "./project-home.js";
+import {
+  checkProjectParent,
+  editableParentOf,
+  lockProjectTree,
+  setProjectParentIn,
+} from "./project-parent.js";
+import { hostedOnSchema, mergeHostedOn, type HostedOn } from "./hosted-on.js";
 
 type ProjectStatus = "active" | "archived" | "completed";
 type UpdatedRow = Awaited<ReturnType<ProjectRepository["update"]>>;
@@ -81,8 +92,19 @@ export interface ProjectPatch {
    * it; omitted = untouched. Checked before the gate ({@link assertMainGoal}).
    */
   mainGoalId?: string | null;
+  /**
+   * The project this one sits inside (`project-parent.ts`). `null` clears it;
+   * omitted = untouched. Checked before the gate and again on the replay.
+   */
+  parentProjectId?: string | null;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /**
+   * The link to the project that lives in another pod (`metadata.hostedOn`).
+   * `null` removes it; omitted = untouched. Merged into `metadata` at write
+   * time, so it never erases another key (see `hosted-on.ts`).
+   */
+  hostedOn?: HostedOn | null;
 }
 
 export interface UpdateProjectGovernedInput extends ProjectPatch {
@@ -127,10 +149,19 @@ export async function updateProjectGoverned(
     });
   }
 
+  // A link is held to its shape for every caller (the replay included).
+  if (input.hostedOn) hostedOnSchema.parse(input.hostedOn);
+
   // 1. Load first: the project's OWN workspace is the gate's subject.
   const target = await loadVisibleProject(db, id, userId);
   if (!target) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+  }
+
+  // Whoever edits the PARENT may take this project out of it, and only that.
+  if (target.userId !== userId && takesOutOfParentOnly(input)) {
+    const detached = await detachAsParentEditor(input);
+    if (detached) return detached;
   }
 
   // 2. D6 — the TARGET home must be live and writable by the caller; a
@@ -146,6 +177,13 @@ export async function updateProjectGoverned(
   // another project, a closed one or an invisible one is never filed.
   if (input.mainGoalId) {
     await assertMainGoal(id, input.mainGoalId, userId);
+  }
+  if (input.parentProjectId) {
+    await checkProjectParent({
+      parentProjectId: input.parentProjectId,
+      projectId: id,
+      userId,
+    });
   }
 
   const patch = {
@@ -183,6 +221,13 @@ export async function updateProjectGoverned(
       id,
       ...patch,
       ...(homeWorkspaceId !== undefined ? { homeWorkspaceId } : {}),
+      // Kept as its own key (not merged into `metadata`): the replay merges it
+      // against the project's metadata AT APPROVAL, not at proposal time.
+      ...(input.hostedOn !== undefined ? { hostedOn: input.hostedOn } : {}),
+      // A link, not a column: written with the row, in one transaction.
+      ...(input.parentProjectId !== undefined
+        ? { parentProjectId: input.parentProjectId }
+        : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -214,18 +259,65 @@ export async function updateProjectGoverned(
     }
   }
 
-  // 5. Write.
-  const repo = new ProjectRepository(db, new EventRepository(sql));
+  // 5. Write: the patch and its fact commit together (durable events W-d2).
+  // The fact's id and time are shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row of that type.
   // The repo's write is owner-floored (`projects.user_id = userId`); zero rows
   // there is a project this caller can SEE but not write — a refusal, not a
   // server fault. Typed so both doors map it (was a bare Error ⇒ 500 on tRPC).
+  const fact = { id: randomUUID(), at: new Date() };
   let row: UpdatedRow;
+  let owed: Awaited<ReturnType<typeof oweEvent>>;
+  // The parent moves in the same transaction: both apply or neither.
+  let parentMove: LinkWrite | undefined;
   try {
-    row = await repo.update(
-      id,
-      { ...patch, workspaceId: homeWorkspaceId },
-      userId
-    );
+    const echoes = holdEchoes(new EventRepository(sql));
+    ({ row, owed, parentMove } = await db.transaction(async (tx) => {
+      // The tree before the row, as every door that may move a project; a
+      // plain update never waits for it.
+      if (input.parentProjectId !== undefined) await lockProjectTree(tx);
+      const updated = await new ProjectRepository(tx, echoes.repo).update(
+        id,
+        {
+          ...patch,
+          ...(input.hostedOn !== undefined
+            ? {
+                metadata: mergeHostedOn(
+                  target.metadata,
+                  input.hostedOn,
+                  input.metadata
+                ),
+              }
+            : {}),
+          workspaceId: homeWorkspaceId,
+        },
+        userId,
+        fact
+      );
+      const owedFact = await oweEvent(tx, {
+        id: fact.id,
+        at: fact.at,
+        subjectType: "project",
+        action: "update",
+        subjectId: id,
+        userId,
+        workspaceId: target.workspaceId ?? null,
+        data: {},
+        delivery: "full",
+      });
+      const move =
+        input.parentProjectId !== undefined
+          ? await setProjectParentIn(tx, {
+              projectId: id,
+              parentProjectId: input.parentProjectId,
+              userId,
+              attribution: { agentUserId, sessionId: input.sessionId },
+            })
+          : undefined;
+      return { row: updated, owed: owedFact, parentMove: move };
+    }));
+    await echoes.flush();
+    await parentMove?.afterCommit();
   } catch (err) {
     if (err instanceof Error && err.message === "Project not found") {
       throw new TRPCError({
@@ -263,14 +355,87 @@ export async function updateProjectGoverned(
     workspaceId: target.workspaceId ?? undefined,
   });
 
-  emitSideEffects({
+  await dispatchOwed(owed);
+
+  return { status: "updated", row };
+}
+
+/** Does this update clear the parent and change nothing else? */
+function takesOutOfParentOnly(input: UpdateProjectGovernedInput): boolean {
+  const {
+    id: _id,
+    userId: _userId,
+    agentUserId: _agent,
+    reasoning: _reasoning,
+    sessionId: _session,
+    parentProjectId,
+    ...rest
+  } = input;
+  return (
+    parentProjectId === null &&
+    Object.values(rest).every((v) => v === undefined)
+  );
+}
+
+/**
+ * Take a project out of its parent, as someone who edits the PARENT and does
+ * not own the project. Only that link goes; the project is not written.
+ * `null` = they do not edit its parent, so the usual rules answer. A person
+ * only: an agent's request would wait for an approval that replays as the
+ * project's owner, whose say this is not.
+ */
+async function detachAsParentEditor(
+  input: UpdateProjectGovernedInput
+): Promise<UpdateProjectGovernedOutcome | null> {
+  const { id, userId } = input;
+  const parent = await editableParentOf(id, userId);
+  if (!parent) return null;
+  if (input.agentUserId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Your person edits the parent but does not own this project. They take it out of the parent themselves.",
+    });
+  }
+  // The usual gate (the key's grant, the role), judged where they edit.
+  const perm = await checkPermissionOrPropose({
+    userId,
+    workspaceId: parent.workspaceId ?? undefined,
     subjectType: "project",
     action: "update",
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+    data: { id, parentProjectId: null },
+  });
+  if ("denied" in perm && perm.denied) {
+    throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+  }
+  if ("proposalId" in perm) {
+    return { status: "proposed", proposalId: perm.proposalId };
+  }
+  const db = await getDb();
+  const { row, move } = await db.transaction(async (tx) => {
+    const move = await setProjectParentIn(tx, {
+      projectId: id,
+      parentProjectId: null,
+      userId,
+      attribution: { sessionId: input.sessionId },
+    });
+    const [row] = await tx.select().from(projects).where(eq(projects.id, id));
+    return { row, move };
+  });
+  await move.afterCommit();
+  if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+  }
+  auditLog({
+    subjectType: "project",
+    action: "update",
+    phase: "completed",
     subjectId: id,
     userId,
-    workspaceId: target.workspaceId ?? undefined,
+    workspaceId: row.workspaceId ?? undefined,
   });
-
   return { status: "updated", row };
 }
 

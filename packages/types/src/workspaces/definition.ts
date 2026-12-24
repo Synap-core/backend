@@ -25,6 +25,12 @@ export interface LifecycleAuthoring {
   property: string;
   /** `[{ key, label?, category, tone?, humanOnly? }]` — every option needs a category. */
   options: unknown[];
+  /**
+   * The option a new thing starts in when its creator names none (the
+   * lifecycle's initial status, `setLifecycleInitialStatus`). Filled on apply
+   * when the lifecycle has none yet; never replaces one already set.
+   */
+  initialStatus?: string;
 }
 
 /**
@@ -127,6 +133,11 @@ export interface WorkspaceDocumentInput {
 
 export interface WorkspaceDefinitionInput {
   workspaceName?: string;
+  /**
+   * Names this template gave its space before. An accepted update renames a
+   * space that still has one of them; any other name is the person's and stays.
+   */
+  formerWorkspaceNames?: string[];
   description?: string;
   /** Free-form subtype, e.g. "brand-library", "research-library". No fixed enum. */
   workspaceSubtype?: string;
@@ -192,6 +203,8 @@ export interface WorkspaceDefinitionInput {
   profiles?: Array<{
     slug: string;
     displayName: string;
+    /** Names this template gave the kind before (see `formerWorkspaceNames`). */
+    formerNames?: string[];
     // Proposal format: direct fields
     icon?: string;
     color?: string;
@@ -249,6 +262,23 @@ export interface WorkspaceDefinitionInput {
       constraints?: Record<string, unknown>;
       /** entity_id properties: which profile slug this field links to */
       targetProfileSlug?: string;
+      /**
+       * entity_id properties: the relation (a relation_def slug) a value of
+       * this field creates, e.g. `part_of_campaign`. Written to
+       * `property_defs.relation_def_id`, so the property sync links the
+       * entity to the value. The def must resolve in the space: an apply
+       * refuses (reports) a slug no entityLink or relationDef provides.
+       */
+      relation?: string;
+      /**
+       * What this field MEANS for the kind (founder decision D1):
+       * `at | start | end | due | status | amount | reference | title |
+       * identifier`, one field per role per kind. Applied on install through
+       * the pod's role door, fill-only on a reused kind; `status` is the
+       * field named in `lifecycle.property` (any other is refused). Validated
+       * by the install doors' zod (`PROPERTY_ROLES`).
+       */
+      role?: string;
     }>;
     // CP registry format (alternative to the above direct fields)
     uiHints?: {
@@ -270,9 +300,13 @@ export interface WorkspaceDefinitionInput {
         inputType?: string;
         placeholder?: string;
       };
+      /** Registry spelling of `properties[].role`. */
+      role?: string;
     }>;
   }>;
   views?: Array<{
+    /** Names this template gave the view before (see `formerWorkspaceNames`). */
+    formerNames?: string[];
     /** View name in proposal format. Accepts both 'name' and 'displayName' (registry format). */
     name?: string;
     displayName?: string;

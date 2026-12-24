@@ -460,7 +460,7 @@ beforeAll(async () => {
     [ROLE_PARTNER, ROLE_ORPHAN]
   );
   await q(
-    `insert into profile_workspace_access (profile_id, workspace_id) values ($1,$2),($3,$2),($3,$4)`,
+    `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2),('profile',$3,$2),('profile',$3,$4)`,
     [ROLE_CLIENT, CRM, ROLE_PARTNER, BRAND]
   );
   // `deal`: shared, homed nowhere, granted to CRM, with its own lifecycle.
@@ -470,7 +470,7 @@ beforeAll(async () => {
     [ROLE_DEAL]
   );
   await q(
-    `insert into profile_workspace_access (profile_id, workspace_id) values ($1,$2)`,
+    `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
     [ROLE_DEAL, CRM]
   );
   // The lead's ONE lifecycle, `leadStage` (work model wave 0).
@@ -1391,17 +1391,7 @@ describe("do not contact: the CRM app sets the flag at once; only the person lif
     doNotContactSince: "2026-11-17",
   };
 
-  // A write grant makes the app's agent an editor of its space
-  // (`syncAppAgentMemberships`, services/app-connect.ts); this file's other
-  // rows never needed it (every agent write there is proposed), so it is
-  // granted here and taken back after.
-  const agentMembership = randomUUID();
-
   beforeAll(async () => {
-    await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
-      [agentMembership, CRM, AGENT]
-    );
     for (const [id, ws, kind, kindId, props] of [
       [DNC_A, null, "person", PERSON_KIND, { email: "a@example.test" }],
       [DNC_B, null, "person", PERSON_KIND, { email: "b@example.test" }],
@@ -1429,9 +1419,7 @@ describe("do not contact: the CRM app sets the flag at once; only the person lif
     }
   });
 
-  afterAll(async () => {
-    await q(`delete from workspace_members where id = $1`, [agentMembership]);
-  });
+  afterAll(async () => {});
 
   const patch = (key: KeyName, id: string, body: unknown) =>
     send(key, "PATCH", `/entities/${id}`, body);
@@ -1568,6 +1556,131 @@ describe("do not contact: the CRM app sets the flag at once; only the person lif
       }
     }
     expect((await sendDoorRefuses(DNC_STORED)).email).toBe(true);
+  });
+
+  // Ticket 85a8f115 (Promise Keeper 2026-11-18): re-setting the flag with an
+  // empty reason or date was read as "sets the flag only" and APPLIED, which
+  // erased the CNIL evidence of why and since when the person opted out.
+  const ERASE_EVIDENCE = [
+    {
+      metadata: {
+        doNotContact: true,
+        doNotContactReason: null,
+        doNotContactSince: null,
+      },
+    },
+    {
+      metadata: {
+        doNotContact: true,
+        doNotContactReason: "",
+        doNotContactSince: "1970-01-01",
+      },
+    },
+  ];
+  const evidenceOf = async (id: string) => {
+    const p = (await coreOf(id))!.properties as Record<string, unknown>;
+    return {
+      flag: p.doNotContact,
+      reason: p.doNotContactReason,
+      since: p.doNotContactSince,
+    };
+  };
+
+  it("re-setting the flag with an empty reason or date on a pod-wide person is not applied (403): the reason and date stay", async () => {
+    const kept = await evidenceOf(DNC_A);
+    expect(kept).toEqual({
+      flag: true,
+      reason: OPT_OUT.doNotContactReason,
+      since: OPT_OUT.doNotContactSince,
+    });
+    for (const key of ["crm", "crmPerson"] as const) {
+      for (const body of ERASE_EVIDENCE) {
+        const count = await proposalCount();
+        const res = await patch(key, DNC_A, body);
+        expect(res.status, `${key} ${JSON.stringify(body)}`).toBe(403);
+        expect(await proposalCount()).toBe(count);
+        expect(await evidenceOf(DNC_A)).toEqual(kept);
+      }
+    }
+  });
+
+  it("on a person stored in CRM, the same write is PROPOSED in both modes, never applied: the reason and date stay", async () => {
+    const kept = await evidenceOf(DNC_STORED);
+    expect(kept.reason).toBe(OPT_OUT.doNotContactReason);
+    for (const key of ["crm", "crmPerson"] as const) {
+      for (const body of ERASE_EVIDENCE) {
+        const res = await patch(key, DNC_STORED, body);
+        const out = await json(res);
+        expect(res.status, `${key} ${JSON.stringify(out)}`).toBe(202);
+        expect(out.status).toBe("proposed");
+        expect(await evidenceOf(DNC_STORED)).toEqual(kept);
+      }
+    }
+  });
+
+  // Finding 6d7af9b9 (founder, 21 Nov 2026): an app MAY replace the reason or
+  // date of an opt-out in force, but only through the person's approval.
+  // Before, a non-empty new reason or date read as "sets the flag only" and
+  // was APPLIED over the recorded evidence.
+  const REPLACE_EVIDENCE = [
+    {
+      metadata: {
+        doNotContact: true,
+        doNotContactReason: "x",
+        doNotContactSince: "1970-01-01",
+      },
+    },
+    { metadata: { doNotContact: true, doNotContactSince: "2020-01-01" } },
+    { metadata: { doNotContactReason: "changed my mind" } },
+  ];
+
+  it("an opt-out in force: the app replacing its reason or date is PROPOSED in both modes, never applied", async () => {
+    for (const id of [DNC_A, DNC_STORED]) {
+      const kept = await evidenceOf(id);
+      expect(kept).toEqual({
+        flag: true,
+        reason: OPT_OUT.doNotContactReason,
+        since: OPT_OUT.doNotContactSince,
+      });
+      for (const key of ["crm", "crmPerson"] as const) {
+        for (const body of REPLACE_EVIDENCE.slice(0, 2)) {
+          const res = await patch(key, id, body);
+          const out = await json(res);
+          expect(res.status, `${key} ${id} ${JSON.stringify(out)}`).toBe(202);
+          expect(out.status).toBe("proposed");
+          expect(await evidenceOf(id)).toEqual(kept);
+        }
+      }
+    }
+    // A reason alone, on the record the app stores: proposed too.
+    const res = await patch("crmPerson", DNC_STORED, REPLACE_EVIDENCE[2]);
+    const out = await json(res);
+    expect(res.status, JSON.stringify(out)).toBe(202);
+    expect(out.status).toBe("proposed");
+    expect((await evidenceOf(DNC_STORED)).reason).toBe(
+      OPT_OUT.doNotContactReason
+    );
+  });
+
+  it("CONTROL: the same reason and date again, or a reason set the first time, still apply at once", async () => {
+    const same = await patch("crm", DNC_A, { metadata: OPT_OUT });
+    const sameBody = await json(same);
+    expect(same.status, JSON.stringify(sameBody)).toBe(200);
+    expect(sameBody.status).not.toBe("proposed");
+
+    // DNC_B was flagged with no reason (person mode, above).
+    expect((await evidenceOf(DNC_B)).reason).toBeUndefined();
+    const first = await patch("crm", DNC_B, {
+      metadata: { doNotContact: true, doNotContactReason: "asked by email" },
+    });
+    const firstBody = await json(first);
+    expect(first.status, JSON.stringify(firstBody)).toBe(200);
+    expect(firstBody.status).not.toBe("proposed");
+    expect(await evidenceOf(DNC_B)).toEqual({
+      flag: true,
+      reason: "asked by email",
+      since: undefined,
+    });
   });
 });
 

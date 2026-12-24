@@ -118,6 +118,15 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: () => {},
   getBoss: () => ({ send: async () => {} }),
+  // The approved edit owes its `document.update` fact in its transaction;
+  // this PGlite has no `event_outbox`, so the owe is a stub here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "document.update.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -126,6 +135,7 @@ import {
   documentVersions,
   proposals,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database/schema";
 
 const { applyProposalApproval } = await import("../apply-approval.js");
@@ -218,6 +228,7 @@ async function state() {
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     documents,
     documentVersions,
     proposals,

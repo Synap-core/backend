@@ -75,14 +75,15 @@ describe("handleImportCorpus", () => {
     expect(out).toBeNull();
   });
 
-  it("passes the job payload through to the handler unchanged", async () => {
+  it("passes the job payload through to the handler unchanged, with the job id", async () => {
     const spy = vi.fn(async () => ({ proposalId: null, workspaceId: null }));
     registerImportCorpusHandler(spy);
 
     const job = makeJob();
     await handleImportCorpus(job);
 
-    expect(spy).toHaveBeenCalledWith(job.data);
+    // The job id keys the run's room notices (one line per job, never twice).
+    expect(spy).toHaveBeenCalledWith(job.data, { jobId: job.id });
   });
 
   it("rethrows so pg-boss fails the job rather than completing it with no output", async () => {

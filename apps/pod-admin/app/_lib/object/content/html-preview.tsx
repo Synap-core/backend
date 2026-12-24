@@ -8,7 +8,12 @@
  *
  * It answers NO pod reads (`bridge={false}`): what a proposal brings has not
  * been approved, so its script may draw but never reads the viewer's pod.
- * Once approved, the stored page runs with its bridge on its own page.
+ * Once approved, the stored page runs with its bridge on its own page (and
+ * on the decided request's, above its folded change).
+ *
+ * `PreviewNoteContext`: a host that draws previews of a change already
+ * decided (the request's folded "What changed") words the line itself,
+ * since "until approved" no longer holds there.
  */
 
 import { Button, Tab, Tabs } from "@heroui/react";
@@ -17,11 +22,14 @@ import {
   CELL_FRAME_MAX_BYTES,
   htmlByteLength,
 } from "@synap-core/types/cell-bridge";
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import { prepareContent } from "./markdown-model";
 import { ContentBody } from "./content-block";
 import { frameT } from "./frame-copy";
 import { HtmlPageBody, useFullSize, type HtmlPageView } from "./html-frame";
+
+/** The line every preview inside carries, in place of the default one. */
+export const PreviewNoteContext = createContext<string | null>(null);
 
 export function HtmlPagePreview({
   html,
@@ -37,6 +45,7 @@ export function HtmlPagePreview({
   note?: string;
 }) {
   const t = frameT();
+  const hostNote = useContext(PreviewNoteContext);
   const [view, setView] = useState<HtmlPageView>("page");
   const fullSize = useFullSize();
   const bytes = useMemo(() => htmlByteLength(html), [html]);
@@ -49,7 +58,7 @@ export function HtmlPagePreview({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[12px] text-foreground/60">
-          {note === undefined ? t("preview.note") : note}
+          {note ?? hostNote ?? t("preview.note")}
         </p>
         <div className="flex items-center gap-2">
           {view === "page" && !tooLarge && (

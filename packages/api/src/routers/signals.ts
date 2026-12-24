@@ -69,7 +69,13 @@ import {
   inArray,
   or,
   focusSessions,
+  getActingAgentUserId,
+  getDelegatedTurnAgent,
+  getRequestApiKeyId,
   getRequestGrant,
+  getTurnCallerAgentUserId,
+  getTurnChannelId,
+  isProbeWriteContext,
   projects,
 } from "@synap/database";
 import {
@@ -105,7 +111,17 @@ import {
 import {
   NEEDS_YOU_FOLDS,
   type NeedsYouFold,
+  type NeedsYouFoldCounts,
 } from "@synap-core/types/needs-you/rule";
+import {
+  leanSignal,
+  NEEDS_YOU_DETAILS,
+  NEEDS_YOU_FOLD_KEYS,
+  OFFSET_NEEDS_FOLD,
+  pageFold,
+  type NeedsYouFoldKey,
+  type NeedsYouPaging,
+} from "../services/signals/needs-you-page.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { proposalsRouter, assertProposalWorkspaceRead } from "./proposals.js";
 import { notifCenterRouter } from "./notif-center.js";
@@ -126,8 +142,11 @@ import {
   type OwedSlotSignalInput,
   type PermissionSessionSignalInput,
   type BrokenConnectionSignalInput,
+  type LandedNeedSignalInput,
   type PendingAppRequestSignalInput,
   type PendingKeyRequestSignalInput,
+  type OpenAccessWidenSignalInput,
+  type HeldAgentSignalInput,
   type PendingIssuerSignalInput,
   type Signal,
   type ConvertibleGoalsSignalInput,
@@ -135,17 +154,35 @@ import {
   type StatusBanner,
 } from "../services/signals/needs-you-union.js";
 import {
+  ACCESS_REQUEST_SCAN_LIMIT,
   listPendingAppRequests,
   listPendingKeyRequests,
   listPendingIssuers,
+  listHeldAgents,
   podAdminCheck,
 } from "../services/signals/access-requests.js";
+import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { listBrokenConnections } from "../services/signals/broken-connections.js";
+import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
+import { listProposedDecisionsPerson } from "../services/signals/proposed-decisions.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
 import { listConvertibleGoals } from "../services/signals/convertible-goals.js";
 import { listSessionsAwaitingReview } from "../services/projects/project-needs-you.js";
-import { listSessionsWaitingForPermission } from "../services/signals/permission-sessions.js";
-import { sessionsWithOpenQuestion } from "../services/signals/open-question-sessions.js";
+import { listSessionsWaitingOnYouToRun } from "../services/signals/permission-sessions.js";
+import {
+  openQuestionsOfSessions,
+  type OpenSessionQuestion,
+} from "../services/signals/open-question-sessions.js";
+import {
+  readSessionGoals,
+  sessionIdOfSignal,
+  stampGoals,
+} from "../services/signals/signal-goals.js";
+import {
+  heroRefOf,
+  readHeroMedia,
+  stampHeroes,
+} from "../services/signals/signal-heroes.js";
 import {
   inContainerLens,
   resolveNotificationContainers,
@@ -154,7 +191,8 @@ import {
 } from "../services/signals/lens-containers.js";
 import { needsYouRole } from "../notifications/registry.js";
 import { listDraftAskSlots } from "../services/focus-sessions/draft-asks.js";
-import { listNeedsYouOwed } from "../services/signals/needs-you-owed.js";
+import { readNeedsYouOwed } from "../services/signals/needs-you-owed.js";
+import type { NeedsYouOwedCounts } from "../services/focus-sessions/owed-outputs.js";
 import { resolveScope } from "../utils/scope-filter.js";
 import { readClusterSessions } from "../services/signals/cluster-sessions.js";
 import { rosterReadFor } from "../access/session-visibility.js";
@@ -184,7 +222,14 @@ import {
   readNextMovePicks,
   writeNextMoveSkip,
 } from "../services/signals/next-moves.js";
-import { sessionIdsBlockingOpenPr } from "../services/dev-loop/open-pr-blocking.js";
+import {
+  attentionReadKey,
+  attentionShare,
+} from "../services/signals/attention-share.js";
+import {
+  sharedOpenPrRead,
+  type OpenPrBlockingRead,
+} from "../services/dev-loop/open-pr-blocking.js";
 
 const logger = createLogger({ module: "signals" });
 
@@ -192,7 +237,11 @@ const logger = createLogger({ module: "signals" });
  *  `truncated` reports when the cap was hit rather than hiding it. */
 const NOTIFICATION_SCAN_LIMIT = 100;
 
-/** How many owed slots one read pulls before its number is a floor. */
+/**
+ * How many owed slots one read LISTS. A page, never the number: the owed
+ * count is counted in SQL over every owed ask (`readNeedsYouOwed`, decision
+ * a93a7086), and the page holds the headline's asks first.
+ */
 const OWED_SCAN_LIMIT = 100;
 
 /** Most clusters any read pulls (the `proposals.groups` maximum). */
@@ -320,6 +369,7 @@ export type SignalSubRead =
   | "app-requests"
   | "key-requests"
   | "broken-connections"
+  | "landed-needs"
   | "invites"
   | "convertible-goals"
   | "liveness"
@@ -378,6 +428,14 @@ type AttentionNotification = NotificationSignalInput & {
 };
 type AttentionOwed = OwedSlotSignalInput & { workspaceId: string | null };
 
+/** The owed half: its page, and its number counted in SQL. */
+type OwedRead = {
+  slots: AttentionOwed[];
+  /** null = not read here (a lens it cannot follow), never "zero owed". */
+  counts: NeedsYouOwedCounts | null;
+};
+const NO_OWED: OwedRead = { slots: [], counts: null };
+
 /**
  * The pod's unread HEALTH rows — the status banner's own read. Every
  * status-role type is `system` (pinned in the tests), so the `system` category
@@ -419,11 +477,68 @@ async function readStatusBanner(ctx: SignalsCtx, input: SignalScopeInput) {
 // ── Blocking + Proposed + status: one read ──────────────────────────────────
 
 /**
+ * The request-store facts the read floors below read beside ctx: the key's
+ * grant (every floor), the acting agent (the proposal and repository doors),
+ * the calling key, probe (listings leave probe rows out) and the identity of
+ * an IS turn (`grant-read` reads channels by its turn). Part of the
+ * needs-you key (`attentionReadKey`). Every getter of the request store is
+ * classified, here or as no read input, by the tripwire
+ * `__tripwires__/needs-you-key-request-facts.test.ts`.
+ */
+function requestReadFacts(): Record<string, unknown> {
+  return {
+    grant: getRequestGrant(),
+    actingAgentUserId: getActingAgentUserId(),
+    apiKeyId: getRequestApiKeyId(),
+    probe: isProbeWriteContext(),
+    delegatedTurnAgent: getDelegatedTurnAgent(),
+    turnCallerAgentUserId: getTurnCallerAgentUserId(),
+    turnChannelId: getTurnChannelId(),
+  };
+}
+
+/** The read's whole scope: every `SignalScope` field, derived from it. */
+function scopeKeyOf(input: SignalScopeInput): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.keys(SignalScope).map((k) => [k, input[k as keyof SignalScopeInput]])
+  );
+}
+
+/**
  * Everything the needs-you union, the Proposed lane, the status banner and
  * `count` read — ONE function, so the list, the badge and the page answer over
- * the same population by construction.
+ * the same population by construction. Shared between identical calls in
+ * flight and kept 5 s when complete (`attention-share.ts`, measured 22 Dec
+ * 2026: ~29% of the pod's DB time was this read recomputed from scratch); an
+ * answer with any failed half is never kept.
  */
 async function readAttention(
+  ctx: SignalsCtx,
+  input: SignalScopeInput,
+  clusterLimit: number,
+  withheld: ReadonlySet<AttentionHalf> = NO_HALF_WITHHELD
+): Promise<Attention> {
+  return attentionShare.read(
+    // A read that must see its own run's writes is never shared.
+    ctx.freshAttention
+      ? null
+      : attentionReadKey({
+          ctx,
+          request: requestReadFacts(),
+          scope: scopeKeyOf(input),
+          clusterLimit,
+          withheld,
+        }),
+    () => computeAttention(ctx, input, clusterLimit, withheld),
+    (a) =>
+      a.failures.blocking.length === 0 &&
+      a.failures.proposed.length === 0 &&
+      a.failures.status.length === 0
+  );
+}
+
+/** The needs-you read itself, unshared: `readAttention` is its one door. */
+async function computeAttention(
   ctx: SignalsCtx,
   input: SignalScopeInput,
   clusterLimit: number,
@@ -439,6 +554,21 @@ async function readAttention(
     settle(name, empty, withheld.has(name) ? async () => empty : read);
   const userId = requireUserId(ctx.userId);
   const reader = { userId, roster: rosterReadFor(ctx) };
+  // ONE open-PR read for the whole needs-you read: the owed half and the
+  // decisions half each register as a consumer when they start (a withheld
+  // or unread half never does), and the read runs once both asked or ended,
+  // over every session they asked; the clusters' order below reuses it.
+  const openPr = sharedOpenPrRead(reader);
+  const withOpenPr =
+    <T>(run: (read: OpenPrBlockingRead) => Promise<T>) =>
+    async (): Promise<T> => {
+      const consumer = openPr.consumer();
+      try {
+        return await run(consumer.read);
+      } finally {
+        consumer.leave();
+      }
+    };
   const follows = followsScope(input);
   const notifsFollow = notificationsFollow(input);
   const container = containerLensOf(input);
@@ -487,6 +617,7 @@ async function readAttention(
     appRequests,
     keyRequestRows,
     brokenConnections,
+    landedNeeds,
     spaceInvites,
     convertibleGoals,
   ] = await Promise.all([
@@ -500,8 +631,8 @@ async function readAttention(
         scanTruncated: false,
         scanned: 0,
       },
-      () =>
-        proposalsRouter.createCaller(ctx).groups({
+      withOpenPr((openPrRead) =>
+        proposalsRouter.createCaller({ ...ctx, openPrRead }).groups({
           workspaceId: input.workspaceId,
           sessionId: input.sessionId,
           projectId: input.projectId,
@@ -515,6 +646,7 @@ async function readAttention(
           // THE needs-you rule over proposals (decision E6).
           classifyNeedsYou: true,
         })
+      )
     ),
     // Under a container lens the door narrows IN SQL, before its limit
     // (`container`); the resolved containers below stay the authority.
@@ -547,14 +679,18 @@ async function readAttention(
     // applies (`listOwedSlots`), plus the session/track lenses that door does
     // not expose. On an undecided draft only its ASKS count (founder decision
     // 2026-10-22, `listNeedsYouOwed`); the draft itself is Proposed, below.
+    // Its number is counted in SQL over every owed ask, its page holds the
+    // headline first (`readNeedsYouOwed`, decision a93a7086).
     follows
       ? half(
           "owed",
-          [] as AttentionOwed[],
-          async (): Promise<AttentionOwed[]> =>
-            await listNeedsYouOwed(owedScope)
+          NO_OWED,
+          withOpenPr(
+            async (openPrRead): Promise<OwedRead> =>
+              await readNeedsYouOwed({ ...owedScope, openPrRead })
+          )
         )
-      : half("owed", [] as AttentionOwed[], async () => []),
+      : half("owed", NO_OWED, async () => NO_OWED),
     // The DRAFT half — owed slots on undecided agent drafts, folded into one
     // `draft-asks` row per draft: the draft to accept or reject. PROPOSED,
     // never needs-you; its asks are counted once, in the owed half above.
@@ -584,12 +720,16 @@ async function readAttention(
     ),
     // The PERMISSION half (decision D-R1): a session whose live runner waits
     // on the person's permission dialog — one row per session, same lenses.
+    // Beside it, a session handed to an agent NOBODY RUNS (0497): the person
+    // starts it; and one whose dependency was dropped, its PR closed without
+    // merging (c556973e): the person re-plans. One row per session: a
+    // terminal wait outranks both.
     half(
       "permission",
       { sessions: [] as PermissionSessionSignalInput[], truncated: false },
       async () =>
         follows
-          ? await listSessionsWaitingForPermission({
+          ? await listSessionsWaitingOnYouToRun({
               userId,
               workspaceId: input.workspaceId,
               projectId: input.projectId,
@@ -623,13 +763,41 @@ async function readAttention(
           ? await listPendingAppRequests({ isAdmin })
           : { rows: [], truncated: false }
     ),
+    // The person's own key requests, (Access P3) the open requests to
+    // widen an existing key they decide: their own keys, every key for a pod
+    // admin, and (one limit per AI, founder decision 5) the AIs held on their
+    // old limit, whose key grant a person must set. One half: all are asks
+    // about a key.
     half(
       "key-requests",
-      { rows: [] as PendingKeyRequestSignalInput[], truncated: false },
-      async () =>
-        readsAccess
-          ? await listPendingKeyRequests({ personUserId: userId })
-          : { rows: [], truncated: false }
+      {
+        rows: [] as PendingKeyRequestSignalInput[],
+        widen: [] as OpenAccessWidenSignalInput[],
+        held: [] as HeldAgentSignalInput[],
+        truncated: false,
+      },
+      async () => {
+        if (!readsAccess)
+          return { rows: [], widen: [], held: [], truncated: false };
+        const [keys, widen, held] = await Promise.all([
+          listPendingKeyRequests({ personUserId: userId }),
+          listOpenAccessRequestRows({
+            viewerId: userId,
+            isAdmin,
+            limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
+          }),
+          listHeldAgents({ viewerId: userId, isAdmin }),
+        ]);
+        return {
+          rows: keys.rows,
+          widen: widen.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
+          held: held.rows,
+          truncated:
+            keys.truncated ||
+            held.truncated ||
+            widen.length > ACCESS_REQUEST_SCAN_LIMIT,
+        };
+      }
     ),
     // The person's own tools that need a sign-in again: the pod's connection
     // health (`secrets.connection_state`), read for its owner on the same
@@ -641,6 +809,25 @@ async function readAttention(
         readsAccess
           ? await listBrokenConnections({ userId })
           : { rows: [], truncated: false }
+    ),
+    // What the person's recent approvals landed that only they can take on
+    // (turn it on, enable what it uses), and their agents' decisions still
+    // proposed, which only they accept or reject (derived from its status,
+    // no stored card: plan aad5dabc S5): the same floor-only rule.
+    half(
+      "landed-needs",
+      { rows: [] as LandedNeedSignalInput[], truncated: false },
+      async () => {
+        if (!readsAccess) return { rows: [], truncated: false };
+        const [landed, decisions] = await Promise.all([
+          listLandedNeedsPerson(reader),
+          listProposedDecisionsPerson({ userId }),
+        ]);
+        return {
+          rows: [...landed.rows, ...decisions.rows],
+          truncated: landed.truncated || decisions.truncated,
+        };
+      }
     ),
     half(
       "invites",
@@ -665,13 +852,23 @@ async function readAttention(
   ]);
 
   const allNotifications = notifs.value;
-  // Containers, cluster session names — through the session READ floor.
-  const [containers, clusterSessions] = await Promise.all([
+  // Containers, cluster session names — through the session READ floor —
+  // and the clusters' open-PR fact: each needs only the halves above.
+  // Sessions that hold an open PR: a cluster filed in one blocks it (owed
+  // slots carry the fact from the same read). Answered by the one read above
+  // (the clusters' sessions are the classified rows'). Unmeasured stays
+  // `undefined`, and a failed read is a named failure, never "no open PR".
+  const [containers, clusterSessions, openPrSessions] = await Promise.all([
     settle("notifications", new Map<string, NotificationContainer>(), () =>
       resolveNotificationContainers(allNotifications, reader)
     ),
     settle("proposals", new Map(), () =>
       readClusterSessions(groups.value.groups, reader)
+    ),
+    settle("proposals", new Set<string>(), () =>
+      openPr.read(
+        groups.value.groups.flatMap((g) => (g.sessionId ? [g.sessionId] : []))
+      )
     ),
   ]);
   const notifications = allNotifications.filter((r) =>
@@ -683,22 +880,13 @@ async function readAttention(
     needsYouRole(r.type) === "session-pointer" && r.sourceId ? [r.sourceId] : []
   );
   const [openQuestions, owedPointers] = await Promise.all([
-    settle("notifications", new Set<string>(), () =>
-      sessionsWithOpenQuestion(pointerIds)
+    settle("notifications", new Map<string, OpenSessionQuestion>(), () =>
+      openQuestionsOfSessions(pointerIds)
     ),
     settle("notifications", new Set<string>(), () =>
       sessionsWithOwedSlot(userId, pointerIds)
     ),
   ]);
-
-  // Sessions that hold an open PR: a cluster filed in one blocks it (owed
-  // slots carry the fact from their own read). Unmeasured stays `undefined`.
-  const openPrSessions = await settle("proposals", new Set<string>(), () =>
-    sessionIdsBlockingOpenPr(
-      { userId },
-      groups.value.groups.flatMap((g) => (g.sessionId ? [g.sessionId] : []))
-    )
-  );
 
   const draftAsks = drafts.value as {
     slots: OwedSlotSignalInput[];
@@ -712,8 +900,10 @@ async function readAttention(
     notifications,
     containers: containers.value,
     notificationsTruncated: allNotifications.length >= NOTIFICATION_SCAN_LIMIT,
-    owed: owed.value,
-    owedTruncated: owed.value.length >= OWED_SCAN_LIMIT,
+    owed: owed.value.slots,
+    owedTruncated: owed.value.slots.length >= OWED_SCAN_LIMIT,
+    // THE owed number, counted in SQL (null when the half was not read).
+    owedCounts: owed.value.counts,
     draftAsks,
     draftAsksTruncated: draftAsks.slots.length >= OWED_SCAN_LIMIT,
     review: review.value,
@@ -723,20 +913,26 @@ async function readAttention(
       issuers: issuers.value.rows,
       applications: appRequests.value.rows,
       keys: keyRequestRows.value.rows,
+      widen: keyRequestRows.value.widen,
       connections: brokenConnections.value.rows,
+      landed: landedNeeds.value.rows,
+      held: keyRequestRows.value.held,
     },
     accessRequestsTruncated:
       issuers.value.truncated ||
       appRequests.value.truncated ||
       keyRequestRows.value.truncated ||
-      brokenConnections.value.truncated,
+      brokenConnections.value.truncated ||
+      landedNeeds.value.truncated,
     spaceInvites: spaceInvites.value.rows,
     spaceInvitesTruncated: spaceInvites.value.truncated,
     convertibleGoals: convertibleGoals.value,
     // An unmeasured open-question read stays `undefined` (= unmeasured).
     openQuestionSessionIds: openQuestions.failed
       ? undefined
-      : openQuestions.value,
+      : new Set(openQuestions.value.keys()),
+    // What each open question asks: a pointer row says it (plan 25a50ba4 L2).
+    openQuestions: openQuestions.value,
     measuredOwedSessionIds: owedPointers.value,
     openPrSessionIds: openPrSessions.failed ? undefined : openPrSessions.value,
     failures: {
@@ -752,12 +948,14 @@ async function readAttention(
         appRequests,
         keyRequestRows,
         brokenConnections,
+        landedNeeds,
         spaceInvites,
         convertibleGoals,
         containers,
         clusterSessions,
         openQuestions,
-        owedPointers
+        owedPointers,
+        openPrSessions
       ),
       proposed: failuresOf(drafts, notifs, containers),
       status: failuresOf(health ?? notifs),
@@ -765,7 +963,7 @@ async function readAttention(
   };
 }
 
-type Attention = Awaited<ReturnType<typeof readAttention>>;
+type Attention = Awaited<ReturnType<typeof computeAttention>>;
 
 function blockingSignals(a: Attention): Signal[] {
   return unionNeedsYou({
@@ -775,6 +973,7 @@ function blockingSignals(a: Attention): Signal[] {
     notificationContainers: a.containers,
     owedSlots: a.owed,
     openQuestionSessionIds: a.openQuestionSessionIds,
+    openQuestions: a.openQuestions,
     measuredOwedSessionIds: a.measuredOwedSessionIds,
     openPrSessionIds: a.openPrSessionIds,
     draftAsks: a.draftAsks,
@@ -785,6 +984,30 @@ function blockingSignals(a: Attention): Signal[] {
     spaceInvites: a.spaceInvites,
     convertibleGoals: a.convertibleGoals,
   });
+}
+
+/**
+ * The rows with the goal each one's session serves and the picture each ask
+ * shows (plan 25a50ba4 L2), read ONCE for the rows given (a page, never the
+ * scan): bounded `IN (...)` reads, run together. A failed read throws like
+ * any other half of the needs-you read.
+ */
+async function withGoals(signals: Signal[]): Promise<Signal[]> {
+  const ids = signals.flatMap((s) => {
+    const id = sessionIdOfSignal(s);
+    return id ? [id] : [];
+  });
+  const heroes = signals.flatMap((s) => {
+    const ref = heroRefOf(s);
+    return ref ? [ref] : [];
+  });
+  if (ids.length === 0 && heroes.length === 0) return signals;
+  // The goal and the picture: independent reads, together.
+  const [goals, media] = await Promise.all([
+    ids.length ? readSessionGoals(ids) : new Map(),
+    heroes.length ? readHeroMedia(heroes) : new Map(),
+  ]);
+  return stampHeroes(stampGoals(signals, goals), media);
 }
 
 function proposedSignals(a: Attention): Signal[] {
@@ -810,6 +1033,7 @@ function countOf(a: Attention) {
     notificationsTruncated: a.notificationsTruncated,
     owedSlots: a.owed,
     owedTruncated: a.owedTruncated,
+    owedCounts: a.owedCounts ?? undefined,
     // Counted as ROWS — the very rows `list` emits as `session-review`.
     reviewSessions: a.review.sessions.length,
     reviewTruncated: a.review.truncated,
@@ -1111,9 +1335,10 @@ export function dataEventOf(e: {
  * What CHANGED — the `activity.list` ledger (governed acts, decisions, runs,
  * session lifecycles; `listActivity`, its own floors) merged with the data
  * `events` stream. Events carry a workspace and a session and nothing else,
- * so they join only where they narrow faithfully (pod, workspace, session);
- * under a project or track the ledger stands alone — a shorter honest feed,
- * never an unnarrowed one under a scoped heading. An event about an object a
+ * so they join only where they narrow faithfully: pod, workspace, session,
+ * and a project through what is filed in it (its records and its sessions,
+ * `events.read({ projectId })`); under a track the ledger stands alone — a
+ * shorter honest feed, never an unnarrowed one under a scoped heading. An event about an object a
  * ledger row on the page already names is the SAME change and is dropped
  * (one item = one row). Neither source can follow an automation.
  */
@@ -1123,9 +1348,11 @@ async function readHappened(
   opts: { limit: number; until?: string; since?: string }
 ) {
   if (!followsScope(input)) {
-    return { signals: [], hasMore: false, failures: [] };
+    return { signals: [], hasMore: false, failures: [], halves: 0 };
   }
-  const eventsNarrow = !input.projectId && !input.trackId;
+  // A project's events are its filed records' and its sessions'
+  // (`events.read({ projectId })`); a track's are not read yet.
+  const eventsNarrow = !input.trackId;
   const [ledger, events] = await Promise.all([
     settle(
       "activity",
@@ -1172,6 +1399,7 @@ async function readHappened(
                 ? { workspaceId: input.workspaceId }
                 : {}),
               ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+              ...(input.projectId ? { projectId: input.projectId } : {}),
               ...(opts.since ? { since: new Date(opts.since) } : {}),
               ...(opts.until ? { until: new Date(opts.until) } : {}),
             })
@@ -1224,6 +1452,8 @@ async function readHappened(
       ledger.value.nextCursor !== null ||
       events.value.length >= opts.limit,
     failures: failuresOf(ledger, events),
+    /** How many halves were read: a failure of fewer is a partial answer. */
+    halves: eventsNarrow ? 2 : 1,
   };
 }
 
@@ -1241,6 +1471,11 @@ export interface LensClassWire {
   hasMore: boolean;
   /** Halves that FAILED. Non-empty ⇒ partial, never "empty". */
   unreadable: SignalSubRead[];
+  /**
+   * The caller left this class out (`classes`): it was NOT READ, so its
+   * empty rows and 0 are not "nothing here". Absent on a class that was read.
+   */
+  notAsked?: true;
 }
 
 export interface LensPageWire {
@@ -1346,22 +1581,46 @@ function picksAllowed(input: SignalScopeInput): boolean {
   );
 }
 
+/** A class the caller left out (`classes`): not read, said so. */
+const NOT_ASKED: LensClassWire = {
+  rows: [],
+  total: 0,
+  truncated: true,
+  hasMore: false,
+  unreadable: [],
+  notAsked: true,
+};
+
 async function readLensPage(
   ctx: SignalsCtx,
   input: SignalScopeInput,
   caps: Record<keyof typeof LENS_CAPS, number>,
   since: string | undefined,
-  opts: { picks?: boolean } = {}
+  opts: {
+    picks?: boolean;
+    /**
+     * The classes to read; absent = all. Blocking and Proposed come from ONE
+     * read (the attention union, which also holds the status banner), so it
+     * always runs; Happening, Produced and Happened each run only when asked.
+     */
+    classes?: ReadonlySet<keyof typeof LENS_CAPS>;
+  } = {}
 ): Promise<LensPageWire> {
+  const asked = (c: keyof typeof LENS_CAPS) =>
+    !opts.classes || opts.classes.has(c);
   const [attention, happening, produced, happened] = await Promise.all([
     readAttention(ctx, input, CLUSTER_PAGE_LIMIT),
-    settle("liveness", { signals: [] as Signal[], truncated: false }, () =>
-      readHappening(ctx, input)
-    ),
-    settle("outputs", { signals: [] as Signal[], truncated: false }, () =>
-      readProduced(ctx, input)
-    ),
-    readHappened(ctx, input, { limit: 100, since }),
+    asked("happening")
+      ? settle("liveness", { signals: [] as Signal[], truncated: false }, () =>
+          readHappening(ctx, input)
+        )
+      : null,
+    asked("produced")
+      ? settle("outputs", { signals: [] as Signal[], truncated: false }, () =>
+          readProduced(ctx, input)
+        )
+      : null,
+    asked("happened") ? readHappened(ctx, input, { limit: 100, since }) : null,
   ]);
   const counts = countOf(attention);
   const blocking = blockingSignals(attention);
@@ -1379,39 +1638,48 @@ async function readLensPage(
           {
             excludeSessionIds: sessionIdsOnPage([
               ...blocking,
-              ...happening.value.signals,
+              ...(happening?.value.signals ?? []),
             ]),
             projectNames: (ids) => readProjectNames(ctx, ids),
           }
         )
       : undefined;
+  const blockingClass = lensClass(blocking, caps.blocking, {
+    // THE needs-you number (`countNeedsYou`), the same the badge shows.
+    total: counts.needsYou,
+    truncated: counts.truncated,
+    byRow: true,
+    failures: attention.failures.blocking,
+  });
   return {
     ...(picks ? { picks } : {}),
-    blocking: lensClass(blocking, caps.blocking, {
-      // THE needs-you number (`countNeedsYou`), the same the badge shows.
-      total: counts.needsYou,
-      truncated: counts.truncated,
-      byRow: true,
-      failures: attention.failures.blocking,
-    }),
+    // The goal and the picture, as the needs-you lens stamps them: read once
+    // for the drawn page rows only (finding 589b8778).
+    blocking: { ...blockingClass, rows: await withGoals(blockingClass.rows) },
     proposed: lensClass(proposed, caps.proposed, {
       truncated: counts.draftsTruncated || attention.notificationsTruncated,
       byRow: true,
       failures: attention.failures.proposed,
     }),
-    happening: lensClass(happening.value.signals, caps.happening, {
-      truncated: happening.value.truncated,
-      failures: failuresOf(happening),
-    }),
-    produced: lensClass(produced.value.signals, caps.produced, {
-      truncated: produced.value.truncated,
-      failures: failuresOf(produced),
-    }),
-    happened: lensClass(happened.signals, caps.happened, {
-      truncated: happened.hasMore,
-      hasMore: happened.hasMore,
-      failures: happened.failures,
-    }),
+    happening: happening
+      ? lensClass(happening.value.signals, caps.happening, {
+          truncated: happening.value.truncated,
+          failures: failuresOf(happening),
+        })
+      : NOT_ASKED,
+    produced: produced
+      ? lensClass(produced.value.signals, caps.produced, {
+          truncated: produced.value.truncated,
+          failures: failuresOf(produced),
+        })
+      : NOT_ASKED,
+    happened: happened
+      ? lensClass(happened.signals, caps.happened, {
+          truncated: happened.hasMore,
+          hasMore: happened.hasMore,
+          failures: happened.failures,
+        })
+      : NOT_ASKED,
     status: statusFailed ? null : statusBanner(attention.statusNotifications),
     statusUnreadable: statusFailed,
   };
@@ -1464,9 +1732,9 @@ export type NeedsYouClassifiedRows = Record<
  *    (`proposalUserFloor`, `proposal` subject), and only when the key holds
  *    `proposal.read`; otherwise withheld, never an empty fold.
  *  - `withheld`: rows no grant clause bounds: notifications are floored on
- *    their owner only (`notifCenter.list`); captures, access requests,
- *    invites and the goals card are the person's or the pod's own and live
- *    in no space.
+ *    their owner only (`notifCenter.list`); captures, access requests
+ *    (landed objects that need the person included), invites and the goals
+ *    card are the person's or the pod's own and live in no space.
  */
 const NARROWED_KEY_HALVES = {
   proposals: "proposal",
@@ -1480,6 +1748,8 @@ const NARROWED_KEY_HALVES = {
   "app-requests": "withheld",
   "key-requests": "withheld",
   "broken-connections": "withheld",
+  // Its objects resolve under the person's floor, not the key's grant.
+  "landed-needs": "withheld",
   invites: "withheld",
   "convertible-goals": "withheld",
 } as const satisfies Record<AttentionHalf, "grant" | "proposal" | "withheld">;
@@ -1505,6 +1775,24 @@ export function needsYouWithheld(
   );
 }
 
+/** The fold's number in `count.folds` (the headline is `needsYou`). */
+function foldCounted(folds: NeedsYouFoldCounts, fold: NeedsYouFoldKey): number {
+  switch (fold) {
+    case "needs_you":
+      return folds.needsYou;
+    case "working":
+      return folds.working;
+    case "stopped":
+      return folds.stopped;
+    case "review_later":
+      return folds.reviewLater;
+    case "from_system":
+      return folds.fromSystem;
+    case "changes_to_review":
+      return folds.changesToReview;
+  }
+}
+
 /**
  * `signals.needsYou` — one attention read, counted (`countOf`) and listed
  * (`blockingSignals`), the rows split by THE fold rule. One number, one
@@ -1518,12 +1806,18 @@ async function readNeedsYouClassified(
     limit: number;
     include?: readonly NeedsYouInclude[];
     timelineItems?: number;
+    /** Opt-in: read ONE fold, a page of it (`needs-you-page.ts`). */
+    fold?: NeedsYouFoldKey;
+    offset?: number;
+    detail?: (typeof NEEDS_YOU_DETAILS)[number];
   }
 ): Promise<{
   lens: "needs-you";
   count: ReturnType<typeof countOf>;
   rows: NeedsYouClassifiedRows;
   truncated: boolean;
+  /** Only on a `fold` read: which fold, how many it holds, where it goes on. */
+  paging?: NeedsYouPaging;
   withheld?: SignalSubRead[];
   context?: NeedsYouContextRead;
 }> {
@@ -1549,11 +1843,39 @@ async function readNeedsYouClassified(
     all[needsYouFoldOf(s) ?? "needs_you"].push(s);
   }
   let cut = false;
-  const rows = Object.fromEntries(
-    Object.entries(all).map(([fold, list]) => {
+  let paging: NeedsYouPaging | undefined;
+  const lean = input.detail === "lean";
+  const shape = (list: Signal[]) => (lean ? list.map(leanSignal) : list);
+  let cutRows: Array<readonly [string, Signal[]]>;
+  if (input.fold) {
+    // ONE fold, a page of it; the other folds are [] here (`count.folds` has
+    // their numbers, `paging.fold` names the one read).
+    const { page, paging: p } = pageFold(
+      input.fold,
+      all[input.fold],
+      input.offset ?? 0,
+      input.limit,
+      foldCounted(count.folds, input.fold)
+    );
+    paging = p;
+    cut = p.nextOffset !== undefined;
+    cutRows = Object.keys(all).map(
+      (f) => [f, f === input.fold ? page : []] as const
+    );
+  } else {
+    cutRows = Object.entries(all).map(([fold, list]) => {
       if (list.length > input.limit) cut = true;
-      return [fold, list.slice(0, input.limit)];
-    })
+      return [fold, list.slice(0, input.limit)] as const;
+    });
+  }
+  // The goal each row serves, read once for every fold's page.
+  const named = await withGoals(cutRows.flatMap(([, list]) => list));
+  const byId = new Map(named.map((s) => [s.id, s]));
+  const rows = Object.fromEntries(
+    cutRows.map(([fold, list]) => [
+      fold,
+      shape(list.map((s) => byId.get(s.id) ?? s)),
+    ])
   ) as NeedsYouClassifiedRows;
   // The page's request context (`include: ["context"]`), read ONCE for every
   // row of every fold (`readNeedsYouContext`). Absent unless asked: the
@@ -1574,6 +1896,7 @@ async function readNeedsYouClassified(
     count,
     rows,
     truncated: cut || count.truncated,
+    ...(paging ? { paging } : {}),
     // Optional and omitted when empty: the answer a person or a full key
     // reads is byte-for-byte what it was before `withheld` existed, so a
     // dependent's `Handler<"signals.needsYou">` still compiles unchanged.
@@ -1668,6 +1991,9 @@ function narrowAttention(
     notificationsTruncated: false,
     owed: a.owed.filter((o) => inSpace(o.workspaceId) && onKind(o.sessionId)),
     owedTruncated: false,
+    // The SQL count is the wide read's: a narrowed scope counts its rows,
+    // exact only while the wide page was not cut (`attentionIsComplete`).
+    owedCounts: null,
     review: {
       sessions: a.review.sessions.filter(
         (r) => inSpace(r.workspaceId) && onKind(r.id)
@@ -1694,7 +2020,10 @@ function narrowAttention(
             issuers: [],
             applications: [],
             keys: [],
+            widen: [],
             connections: [],
+            landed: [],
+            held: [],
           },
           accessRequestsTruncated: false,
           spaceInvites: [],
@@ -1996,6 +2325,25 @@ export const signalsRouter = router({
         /** Page lens only: per-class caps (defaults: `LENS_CAPS`, `@synap-core/types/lens`). */
         caps: LensCaps.optional(),
         /**
+         * Page lens only: the classes to read (default: all). A class left out
+         * is not read (no query) and comes back `notAsked: true`. Blocking and
+         * Proposed share one read, which always runs. Review asks
+         * `["blocking"]`: what waits on the person, without the three other
+         * reads on every poll.
+         */
+        classes: z
+          .array(
+            z.enum([
+              "blocking",
+              "proposed",
+              "happening",
+              "produced",
+              "happened",
+            ])
+          )
+          .min(1)
+          .optional(),
+        /**
          * Page lens only: also send the next-hour START tier (`page.picks`),
          * ranked by THE ranking. Pod / workspace scope only (Home).
          */
@@ -2008,13 +2356,25 @@ export const signalsRouter = router({
          * filter narrows that page.) Ignored by `page`.
          */
         kinds: z.array(z.enum(SIGNAL_KINDS)).min(1).optional(),
+        /**
+         * History lens only: a half that FAILED (the ledger or the data
+         * events) comes back named in `unreadable`, beside the rows of the
+         * half that answered, instead of failing the read. Every half failed:
+         * the read still throws. Off by default: a reader that does not show
+         * `unreadable` must never take a partial page for the whole.
+         */
+        partial: z.boolean().optional(),
       })
     )
     .query(
       async ({
         ctx,
         input,
-      }): Promise<{ signals: Signal[]; page?: LensPageWire }> => {
+      }): Promise<{
+        signals: Signal[];
+        page?: LensPageWire;
+        unreadable?: SignalSubRead[];
+      }> => {
         const kinds = input.kinds ? new Set<string>(input.kinds) : null;
         const pick = (signals: Signal[]) =>
           (kinds ? signals.filter((s) => kinds.has(s.kind)) : signals).slice(
@@ -2030,7 +2390,10 @@ export const signalsRouter = router({
               input,
               { ...LENS_CAPS, ...input.caps },
               input.since,
-              { picks: input.picks === true }
+              {
+                picks: input.picks === true,
+                classes: input.classes ? new Set(input.classes) : undefined,
+              }
             ),
           };
         }
@@ -2048,6 +2411,16 @@ export const signalsRouter = router({
             until: input.cursor,
             since: input.since,
           });
+          if (
+            input.partial &&
+            happened.failures.length > 0 &&
+            happened.failures.length < happened.halves
+          ) {
+            return {
+              signals: pick(happened.signals),
+              unreadable: happened.failures.map((f) => f.source),
+            };
+          }
           throwIfFailed(happened.failures);
           return { signals: pick(happened.signals) };
         }
@@ -2064,7 +2437,9 @@ export const signalsRouter = router({
         if (input.lens === "needs-you") {
           throwIfFailed(attention.failures.blocking);
           // A plain cut of the ONE order (`orderNeedsYou`).
-          return { signals: pick(blockingSignals(attention)) };
+          return {
+            signals: await withGoals(pick(blockingSignals(attention))),
+          };
         }
         throwIfFailed(attention.failures.proposed);
         return {
@@ -2162,6 +2537,20 @@ export const signalsRouter = router({
             .min(1)
             .max(REQUEST_CONTEXT_TIMELINE_MAX)
             .optional(),
+          /**
+           * Opt-in paging: read ONE fold (`needs_you` is the headline) as a
+           * page of `limit` rows from `offset`; `paging` says where it goes
+           * on. Each page re-reads the attention, so the queue can move
+           * between pages. Omitted: every fold, cut at `limit`, unchanged.
+           */
+          fold: z.enum(NEEDS_YOU_FOLD_KEYS).optional(),
+          offset: z.number().int().min(0).optional(),
+          /** `lean`: the fields a triager reads. Omitted = `full`, unchanged. */
+          detail: z.enum(NEEDS_YOU_DETAILS).optional(),
+        })
+        .refine((i) => i.offset === undefined || i.fold !== undefined, {
+          message: OFFSET_NEEDS_FOLD,
+          path: ["offset"],
         })
         .default({ limit: 100 })
     )

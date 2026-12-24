@@ -7,6 +7,10 @@
  *   - `entity/update_pack` (filed through the gate, so its items sit inside
  *     the request-shaped envelope at `proposals.data.data`; shape below).
  *
+ * A board change (`whiteboard/update_shapes`, `delete_shapes`) shares its
+ * review mechanic, its shapes as items (`proposalItemRefs`), but applies
+ * the kept ones in ONE write, never one by one.
+ *
  * Both share ONE review mechanic, decided here so the pod, desktop and relay
  * cannot fork it:
  *   - every item has a `ref`, unique in its pack;
@@ -22,11 +26,18 @@ import type { ProposalItemDisposition } from "./index.js";
 
 // ── The shared model ─────────────────────────────────────────────────────────
 
-/** What applying one pack item did. */
+/**
+ * What applying one pack item did. `reverted`: it was applied, then undone on
+ * its own (`proposals.revertItem`, cleanup pack v3); the pack stays approved.
+ * `reverting`: an undo holds the item right now (a claim stamped `at`; it is
+ * still applied until the undo succeeds, and a lapsed claim is taken again).
+ */
 export const ITEM_PACK_OUTCOMES = [
   "applied",
   "skipped_by_reviewer",
   "refused",
+  "reverting",
+  "reverted",
 ] as const;
 export type ItemPackOutcome = (typeof ITEM_PACK_OUTCOMES)[number];
 
@@ -35,8 +46,11 @@ export interface StoredItemOutcome {
   outcome: ItemPackOutcome;
   /** Why it was refused (a stale item, a door that said no). */
   reason?: string;
-  /** ISO. */
+  /** ISO. For `reverted`, when it was undone. */
   at: string;
+  /** `reverting` / `reverted` only: who undoes it, and when it had been applied (ISO). */
+  revertedBy?: string;
+  appliedAt?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -56,6 +70,25 @@ export function readItemDispositions(
 /** True when the reviewer rejected this item (`proposals.rejectItem`). */
 export function isItemRejected(data: unknown, ref: string): boolean {
   return readItemDispositions(data)[ref]?.status === "reject";
+}
+
+/**
+ * True when the reviewer left this item out as ACCEPTED ("keep it as it is",
+ * reason code `accepted`): what it points at is fine, and it is never
+ * proposed again.
+ */
+export function isItemAccepted(data: unknown, ref: string): boolean {
+  const d = readItemDispositions(data)[ref];
+  return d?.status === "reject" && d.reasonCode === "accepted";
+}
+
+/**
+ * What a pack's handler recorded when it applied an item, so its undo needs
+ * no guess (`data.materialized.byItem[ref]`). Absent ⇒ nothing was recorded.
+ */
+export function readItemMaterialized(data: unknown, ref: string): unknown {
+  const byItem = asRecord(asRecord(asRecord(data)?.materialized)?.byItem);
+  return byItem && Object.hasOwn(byItem, ref) ? byItem[ref] : undefined;
 }
 
 /**
@@ -79,6 +112,10 @@ export function readItemOutcomes(
         outcome: o.outcome as ItemPackOutcome,
         ...(typeof o.reason === "string" ? { reason: o.reason } : {}),
         at: o.at,
+        ...(typeof o.revertedBy === "string"
+          ? { revertedBy: o.revertedBy }
+          : {}),
+        ...(typeof o.appliedAt === "string" ? { appliedAt: o.appliedAt } : {}),
       };
     }
   }
@@ -123,12 +160,14 @@ export function tallyItemPack(
  * The refs a per-item door may write a disposition for: a cleanup pack's
  * top-level `items[].ref`, or an update pack's (inside the request-shaped
  * envelope). Empty when the proposal is neither — the door then leaves the ref
- * unchecked (a composite graph keys its own `$opN` refs).
+ * unchecked (a composite graph keys its own `$opN` refs). The per-item doors
+ * read `proposalItemRefs` (`../whiteboard/proposed-board`), which adds a
+ * board change's shapes to these.
  */
 export function readItemPackRefs(data: unknown): string[] {
   const top = asRecord(data);
-  // A workspace JOIN keeps the agent's blocked writes on `deferredWrites`
-  // (each with a `ref`), so a per-item drop on a join is checked too.
+  // A held-writes pack keeps the agent's writes on `deferredWrites` (each
+  // with a `ref`), so a per-item drop on a pack is checked too.
   const items = Array.isArray(top?.items)
     ? top.items
     : isUpdatePackData(top?.data)

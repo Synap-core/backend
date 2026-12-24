@@ -39,10 +39,11 @@ import { TRPCError } from "@trpc/server";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { ruleSentenceSchema } from "../../../services/rules/sentence-schema.js";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import {
   ok,
+  readReasoning,
   requireScope,
-  type McpToolContext,
   type CallToolResult,
   type McpHandlerMap,
 } from "./shared.js";
@@ -68,6 +69,7 @@ const createRuleArgsSchema = z.object({
   // Parsed separately below so a malformed sentence reports WHICH FIELD is
   // wrong instead of collapsing into "the sentence did not match the shape".
   sentence: z.unknown().optional(),
+  strength: z.enum(RULE_STRENGTHS).optional(),
 });
 
 /**
@@ -129,10 +131,11 @@ const updateRuleArgsSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }).nullish(),
   sentence: z.unknown().optional(),
   draft: z.boolean().optional(),
+  strength: z.enum(RULE_STRENGTHS).optional(),
 });
 
-export const ruleHandlers: McpHandlerMap = {
-  synap_create_rule: async (ctx: McpToolContext): Promise<CallToolResult> => {
+export const ruleHandlers = {
+  synap_create_rule: async (ctx) => {
     const {
       toolName,
       args,
@@ -152,8 +155,8 @@ export const ruleHandlers: McpHandlerMap = {
     // that is how a caller targets a workspace other than its focus, and it is
     // the same precedence `synap_create_project` uses (`requestedWorkspaceId`,
     // handlers/workspace.ts). Safe because it is not the authorization: the
-    // gate floors on membership (`permission-check.ts` — a non-member agent
-    // gets a `workspace.join` proposal, never a write), and a bound service key
+    // gate floors on membership (`permission-check.ts` — an agent whose person
+    // is not a member is refused, never a write), and a bound service key
     // is confined before it reaches here. The comment previously claimed the
     // lens was preferred, which the code has never done.
     const workspaceId = parsed.data.workspaceId ?? lensWorkspaceId;
@@ -202,11 +205,13 @@ export const ruleHandlers: McpHandlerMap = {
       ...(parsed.data.expiresAt ? { expiresAt: parsed.data.expiresAt } : {}),
       automationIds: [],
       ...(sentence ? { sentence } : {}),
+      ...(parsed.data.strength ? { strength: parsed.data.strength } : {}),
+      ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
   },
 
-  synap_update_rule: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_update_rule: async (ctx) => {
     const {
       toolName,
       args,
@@ -277,7 +282,10 @@ export const ruleHandlers: McpHandlerMap = {
         ...(parsed.data.draft !== undefined
           ? { draft: parsed.data.draft }
           : {}),
+        // Absent keeps the stored strength.
+        ...(parsed.data.strength ? { strength: parsed.data.strength } : {}),
         automationIds: [],
+        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
       });
       return ok(result);
     } catch (err) {
@@ -290,4 +298,4 @@ export const ruleHandlers: McpHandlerMap = {
       throw err;
     }
   },
-};
+} satisfies McpHandlerMap;

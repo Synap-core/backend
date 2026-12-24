@@ -110,6 +110,54 @@ describe("sweepPresenceSocket", () => {
     );
   });
 
+  it("keeps a presence ticket's socket: its spent ticket is not re-shown, the ticket sweep holds it (0488)", async () => {
+    // The ticket was claimed at the handshake: shown again it is refused.
+    verifyHandshakeUser.mockResolvedValue({
+      ok: false,
+      error:
+        "Realtime auth: a presence ticket opens only its person's /presence room",
+    });
+    const s = socket(
+      { kind: "user", userId: "u1", selfRoomOnly: true },
+      { userId: "u1", token: `synap_pt_${"p".repeat(43)}` },
+      ["user:u1"]
+    );
+    expect(await sweepPresenceSocket(s)).toEqual({
+      disconnected: false,
+      left: [],
+    });
+    expect(verifyHandshakeUser).not.toHaveBeenCalled();
+    // CONTROL: the same refusal on a session socket disconnects it.
+    const plain = socket(user, { userId: "u1", token: "t" }, ["user:u1"]);
+    expect((await sweepPresenceSocket(plain)).disconnected).toBe(true);
+  });
+
+  it("makes a presence ticket's socket leave a channel room it may no longer read (frame contract 46)", async () => {
+    allowed.add("channel:c1");
+    const ticketPrincipal = {
+      kind: "user" as const,
+      userId: "u1",
+      selfRoomOnly: true as const,
+    };
+    const ticketAuth = { userId: "u1", token: `synap_pt_${"p".repeat(43)}` };
+    const s = socket(ticketPrincipal, ticketAuth, ["user:u1", "channel:c1"]);
+    expect(await sweepPresenceSocket(s)).toEqual({
+      disconnected: false,
+      left: [],
+    });
+    expect(decidePrincipalJoinRoom).toHaveBeenCalledWith(
+      "channel:c1",
+      ticketPrincipal
+    );
+    // Removed from the channel: the next sweep takes it out of the room.
+    allowed.delete("channel:c1");
+    expect(await sweepPresenceSocket(s)).toEqual({
+      disconnected: false,
+      left: ["channel:c1"],
+    });
+    expect(s.rooms.has("channel:c1")).toBe(false);
+  });
+
   it("disconnects an API-key socket whose key was revoked", async () => {
     allowed.add("workspace:ws1");
     validateRealtimeApiKey.mockResolvedValue(null);

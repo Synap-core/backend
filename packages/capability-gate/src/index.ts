@@ -43,22 +43,26 @@
 import {
   getDb,
   eq,
+  desc,
   and,
   gte,
   ne,
   drizzleSql,
   getRequestGrant,
+  isFullAccessGrant,
 } from "@synap/database";
 import {
   resolveCeiling,
   resolveGovernanceRule,
   resolveOriginTrust,
   type GovernanceRuleMatch,
+  type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
   tools,
   skills,
   capabilityIntents,
+  playbookRuns,
   computeLeases,
 } from "@synap/database/schema";
 import {
@@ -156,6 +160,17 @@ export interface GateCapabilityExecutionInput {
    * proposes (POD_FILE_OUTWARD, decision 7d42be8c); tighten-only.
    */
   carriesPodFiles?: boolean;
+  /**
+   * The run was asked for by a FRAMED VIEW whose trust the run door resolved
+   * server-side (`resolveViewTrust`) and could not prove: a cell nobody vouched
+   * for (`generated`, unknown, or its row unreadable). It always files a
+   * proposal (UNTRUSTED_VIEW, frame contract 24: a command bar drawn by a
+   * renderer cell runs a capability): the person's own session does not lift
+   * it, and a declared read does not either (a read can carry pod text out).
+   * Set by the door from the host-stamped view identity, never from a request
+   * field. Tighten-only.
+   */
+  untrustedView?: boolean;
   workspaceId?: string | null;
   sessionId?: string | null;
   playbookId?: string | null;
@@ -505,6 +520,31 @@ async function decideCapabilityExecution(
     return buildProposeDecision(input, POD_FILE_OUTWARD);
   }
 
+  // ── 0.75 UNTRUSTED VIEW FLOOR (frame contract 24) — a run a framed view asks
+  //        for, whose cell is not trusted or installed on this pod, ALWAYS
+  //        files a proposal. It precedes the read-only short-circuit (a read
+  //        that sends a caller-written body outward is an exfiltration
+  //        channel, as for the origin floor above) and the owner bypass (the
+  //        frame runs in the person's own session). Tighten-only.
+  if (input.untrustedView === true) {
+    return buildProposeDecision(input, UNTRUSTED_VIEW);
+  }
+
+  // ── 0.76 LIMITED KEY INSTALL FLOOR (review of #2225) — an install from the
+  //        marketplace asked for through a LIMITED key (a grant that is not
+  //        the unbounded `*`) ALWAYS files a proposal, whoever holds the key:
+  //        an agent's already does (no agent runs past the approval rows),
+  //        and a person's or an app's limited key would otherwise meet the
+  //        owner bypass below and install as the person. Installing grows the
+  //        pod with code and kinds: the person confirms it. It precedes the
+  //        owner bypass on purpose. The person's own session and full-access
+  //        key are untouched. Tighten-only.
+  if (verbName === MARKET_INSTALL_VERB && !input.agentUserId) {
+    const grant = getRequestGrant();
+    if (grant && !isFullAccessGrant(grant))
+      return buildProposeDecision(input, LIMITED_KEY_INSTALL);
+  }
+
   // ── READ-ONLY short-circuit — mirrors execute-provider-verb's
   //    `isReadMethod → alreadyApproved:true`. A read is not a mutation: once it
   //    clears the APPROVAL gate above, it never needs an approval row and never proposes.
@@ -660,6 +700,15 @@ async function outwardRunMustPropose(
 /** `proposals.governance_reason` of a run the pod file floor proposed. */
 export const POD_FILE_OUTWARD = "POD_FILE_OUTWARD";
 
+/** The marketplace install verb (`market.install`, a builtin). */
+const MARKET_INSTALL_VERB = "market.install";
+
+/** `proposals.governance_reason` of an install a limited key asked for. */
+export const LIMITED_KEY_INSTALL = "LIMITED_KEY_INSTALL";
+
+/** `proposals.governance_reason` of a run an untrusted framed view asked for. */
+export const UNTRUSTED_VIEW = "UNTRUSTED_VIEW";
+
 /**
  * Outward = the verb's intent has an effect other than `read` in
  * `capability_intents` (a write or an act changes, sends or spends something
@@ -680,6 +729,36 @@ async function isOutward(
     .from(capabilityIntents)
     .where(eq(capabilityIntents.slug, intent));
   return declared?.effect !== "read";
+}
+
+/**
+ * The playbook run this capability run happens in, as a rule subject: the
+ * playbook and the version the run executed (`definition_snapshot.version`),
+ * for the person the agent works for. Null with no session, no run, or no
+ * recorded version: a need row then matches nothing and the verb asks.
+ */
+async function runRuleSubject(
+  input: GateCapabilityExecutionInput
+): Promise<RuleSubject | null> {
+  if (!input.sessionId) return null;
+  const db = await getDb();
+  const [run] = await db
+    .select({
+      playbookId: playbookRuns.playbookId,
+      version: drizzleSql<
+        number | null
+      >`(${playbookRuns.definitionSnapshot}->>'version')::int`,
+    })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, input.sessionId))
+    .orderBy(desc(playbookRuns.startedAt))
+    .limit(1);
+  if (!run || run.version == null) return null;
+  return {
+    id: run.playbookId,
+    version: Number(run.version),
+    forUserId: input.actorUserId,
+  };
 }
 
 /**
@@ -711,14 +790,18 @@ async function resolveCapabilityRule(
   // this runtime guard holds even against a future type widening or an
   // `as` cast, so a rule can never be consulted for a secret grantable.
   if ((input.capabilityKind as string) === "secret") return undefined;
+  const db = await getDb();
   return resolveGovernanceRule({
-    db: await getDb(),
+    db,
     agentUserId: input.agentUserId,
     workspaceId: input.workspaceId ?? null,
     subjectType: CAPABILITY_RUN_PROPOSAL.targetType,
     action: CAPABILITY_RUN_PROPOSAL.proposalType,
     capabilityId: input.capabilityId,
     capabilityVerbName: verbName,
+    // A playbook's approval need names this verb for runs of that playbook at
+    // that version: the session's run says which.
+    ruleSubject: await runRuleSubject(input),
     // The tools this action belongs to: a row naming the tool covers it (D3).
     capabilityKind: input.capabilityKind,
   });

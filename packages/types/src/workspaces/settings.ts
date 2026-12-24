@@ -10,6 +10,7 @@
  */
 
 import type { AiPosture } from "../profiles/ai-posture.js";
+import type { VisualIdentity } from "../projects/identity.js";
 import type {
   SpaceBrief,
   SpaceBriefAnchor,
@@ -37,12 +38,47 @@ export type TemplateApplyStateName =
   /** An apply threw (`failedLayer` says which layer). */
   | "failed";
 
+/**
+ * An extension switched off on a space: exactly what switching it off hid,
+ * paused or took out, so switching it on restores that and nothing else. No
+ * record or link is deleted.
+ */
+export interface TemplatePackOff {
+  at: string;
+  /** The user who switched it off. */
+  by: string;
+  /** Kind slugs and view ids. */
+  hidden: { kinds: string[]; views: string[] };
+  /** Playbook and automation ids. */
+  paused: { playbooks: string[]; automations: string[] };
+  /**
+   * What was taken out, each as `{at, value}`: the value as it was stored and
+   * its place in the list, so switching on puts the list back in its order.
+   */
+  removed: {
+    homeBlocks: unknown[];
+    sidebarItems: unknown[];
+    actionButtons: unknown[];
+  };
+}
+
+/**
+ * An `off` record that does not have the shape above. The extension still
+ * reads as OFF, never as on, and the stored value is kept as it was found.
+ */
+export interface TemplatePackOffUnreadable {
+  unreadable: true;
+  stored: unknown;
+}
+
 /** One overlay pack recorded on a space (legacy `installedPacks[]`). */
 export interface TemplatePackEntry {
   slug: string;
   /** The pack version that CONVERGED; `null` = recorded, not yet earned. */
   version: string | null;
   installedAt: string;
+  /** Present = the extension is switched off on this space. Absent = on. */
+  off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
 
 export interface TemplateState {
@@ -76,6 +112,18 @@ export interface TemplateState {
    */
   needsSetup?: string[];
   packs?: TemplatePackEntry[];
+  /** The template built this space (a space it only adopted says nothing). */
+  builtByTemplate?: true;
+  /**
+   * Choices of an update the person left unticked (`name:<what>:<row id>`):
+   * offered again, never ticked for them.
+   */
+  declinedItems?: string[];
+  /**
+   * The name the template last gave this space (`template-item-name.ts`).
+   * A space whose name differs from it was renamed by a person.
+   */
+  nameFromTemplate?: string;
   /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -136,8 +184,8 @@ export interface WorkspaceSidebarItem {
   documentId?: string;
   /**
    * Profile slug for kind='profile'.
-   * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds,
-   * or lazily creates one via ensureProfileBento if not yet set.
+   * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds
+   * when the space has one; nothing creates one when it has none (founder, 7 Dec 2026).
    */
   profileSlug?: string;
   /** URL template for kind='external'. Use __POD_URL__ as a placeholder. */
@@ -237,6 +285,20 @@ export type WorkspacePrimarySurface =
   | {
       kind: "view";
       viewId: string;
+      title?: string;
+    };
+
+/**
+ * What a space's start page can be at RUNTIME: a persisted-layout surface, or
+ * a document (a markdown or HTML page) it opens on. A document id means
+ * nothing on another pod, so a template cannot declare one and
+ * `WorkspaceLayoutConfig.primarySurface` (the retired mirror) never holds one.
+ */
+export type WorkspaceStartPage =
+  | WorkspacePrimarySurface
+  | {
+      kind: "document";
+      documentId: string;
       title?: string;
     };
 
@@ -411,7 +473,7 @@ export type SignalSurface =
  * surface (deliver to a bound Discord/Telegram/etc channel via the messaging
  * connector seam). Stored in JSONB — adding the structured form needs no migration.
  */
-export interface SurfaceTarget {
+export interface ChannelTarget {
   kind: "feed" | "chat" | "notification" | "suppress" | "external";
   /** External provider for kind="external" (e.g. "discord", "telegram"). */
   provider?: string;
@@ -419,13 +481,19 @@ export interface SurfaceTarget {
   channelRef?: string;
 }
 
+/**
+ * @deprecated The old name of {@link ChannelTarget}: "surface" now means UI
+ * anchored to an object (founder, 23 Nov 2026); a delivery goes to a channel.
+ */
+export type SurfaceTarget = ChannelTarget;
+
 /** Routing rule for a single signal domain. */
 export interface SignalDeliveryRule {
   /**
    * A bare `SignalSurface` string normalizes to `{ kind: string }`; a
-   * `SurfaceTarget` carries provider/channel for `external` routing.
+   * `ChannelTarget` carries provider/channel for `external` routing.
    */
-  surfaces: (SignalSurface | SurfaceTarget)[];
+  surfaces: (SignalSurface | ChannelTarget)[];
 }
 
 /**
@@ -705,7 +773,9 @@ export interface WorkspaceSettings {
    * Each entry is the "home page" view for all entities of that profile type.
    * Stored here (not on the profile row) so system/shared profiles can have
    * different bento views per workspace.
-   * Populated on workspace creation and lazily via ensureProfileBento.
+   * Written at install only, for a profile-scoped bento the template declares;
+   * nothing writes it lazily (founder, 7 Dec 2026). Pods made before then may
+   * still hold automatically made entries.
    * Example: { "deal": "uuid-deal-bento", "contact": "uuid-contact-bento" }
    */
   profileBentoViewIds?: Record<string, string>;
@@ -896,6 +966,14 @@ export interface WorkspaceSettings {
    */
   intent?: WorkspaceIntentSettings | null;
   /**
+   * The space's VISUAL IDENTITY — the same colour slot and mark a project
+   * carries (decision 8ec6b558), one type (`VisualIdentity`,
+   * `@synap-core/types/projects`). Written by a person through
+   * `workspaces.update` (validated there with the shared schema); read through
+   * `readVisualIdentity`. Absent or null = none chosen (derived slot, initials).
+   */
+  identity?: VisualIdentity | null;
+  /**
    * System-reserved slug identifying built-in workspaces created by the backend.
    * Used for idempotent re-creation (e.g. 'pod-admin').
    * Never set by users.
@@ -1015,16 +1093,6 @@ export interface WorkspaceSettings {
    */
   linkedAgentId?: string;
 
-  /**
-   * Workspace governance mode.
-   * - "standard"    — default: workspace owner has full control.
-   * - "agent-owned" — the AI agent is workspace owner (creative authority);
-   *                   the human is admin (irreversibility guard).
-   *                   All destructive actions by the agent require a proposal
-   *                   even if the agent holds the owner role.
-   */
-  governanceMode?: "standard" | "agent-owned";
-
   // ─── Per-workspace package enabled/disabled state ────────────────────────────
   /**
    * Package enabled overrides for this workspace.
@@ -1074,12 +1142,8 @@ export interface WorkspaceSettings {
      * at boot. Never read it to make a decision; never write it.
      */
     autoApproveFor?: string[];
-    /** @deprecated Use autoApproveFor instead. Kept for migration reference only. */
-    requireReviewFor?: string[];
     /** @deprecated Use autoApproveFor instead. */
     autoApprove?: boolean;
-    maxAgentsPerUser?: number; // Limit AI agents per user
-    allowAgentCreation?: boolean; // Allow users to create custom agents
     /** When true, any workspace member can create their own twin agent without admin approval. Default: false */
     allowSelfServiceTwin?: boolean;
     /** Who can approve AI proposals. Default: "owner_and_admins" */

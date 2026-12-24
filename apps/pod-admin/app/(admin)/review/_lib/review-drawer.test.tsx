@@ -50,6 +50,8 @@ const {
   const SESSION_ID = "22222222-2222-4222-8222-222222222222";
   const AGENT_ID = "33333333-3333-4333-8333-333333333333";
   const TARGET_ID = "44444444-4444-4444-8444-444444444444";
+  /** The person the agent acts for: by default, the reader. */
+  const SUBJECT_USER_ID = "55555555-5555-4555-8555-555555555555";
   const NAME = "Gap: search tools bypass the capability gate";
 
   const PROPOSAL = {
@@ -66,6 +68,7 @@ const {
     authorName: "Claude-code",
     agentActorName: "Claude-code",
     principal: { kind: "delegated", name: "Ada Lovelace" },
+    subjectUserId: SUBJECT_USER_ID,
     revertable: false,
     data: {},
     request: {
@@ -273,6 +276,12 @@ const {
     },
     /** Every `signals.needsYou` call: its input and whether it was enabled. */
     needsYouCalls: [] as Array<{ sessionId?: unknown; enabled: boolean }>,
+    /** `connectors.*`: a setup's provider account, connected here (lane A3). */
+    connectors: {
+      providers: undefined as unknown,
+      sessionCalls: [] as unknown[],
+      disconnectCalls: [] as unknown[],
+    },
   };
   const reads = { ok, fail, cluster, ask, SESSION, SESSION_PARTS, contextOf };
   /** A query hook answering from `state` (disabled ⇒ no data, not loading). */
@@ -331,6 +340,16 @@ vi.mock("../../../../lib/trpc", async () => ({
     presence: (
       await import("../../../_lib/presence/__tests__/trpc-double")
     ).presenceTrpcDouble(),
+    connectors: (
+      await import("../../../_lib/connect/__tests__/trpc-double")
+    ).connectorsTrpcDouble(() => state.connectors),
+    preferences: (
+      await import("../../../_lib/connect/__tests__/trpc-double")
+    ).codeHostTrpcDouble(
+      (
+        await import("../../../_lib/connect/__tests__/trpc-double")
+      ).codeHostDoubleState()
+    ),
     useUtils: () => ({}),
     proposals: {
       get: {
@@ -343,6 +362,15 @@ vi.mock("../../../../lib/trpc", async () => ({
       },
       source: {
         useQuery: () => ({ ...state.source, refetch() {} }),
+      },
+      // What work can start once it applied: none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
       },
       approvalProgress: {
         useQuery: () => ({
@@ -395,6 +423,8 @@ vi.mock("../../../../lib/trpc", async () => ({
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // An admin reader is offered the rule menus (`AlwaysApproveMenu`).
+      setActionMode: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
   },
 }));
@@ -402,8 +432,18 @@ vi.mock("../../../../lib/trpc", async () => ({
 import { ReviewDock, ReviewDrawer } from "./review-drawer";
 import { en as REQUEST_EN } from "../../../_lib/request/copy";
 import { en as PAGE_EN } from "../../../proposal/[id]/copy";
+
+/* The change in words, as the entity's field draws it (W7 slice 2): its
+   label, then before and after, each named for a reader who cannot see the
+   strike and the underline. */
+const KIND_CHANGE = new RegExp(
+  `Kind ${PAGE_EN["object.markChange"]} ${PAGE_EN["object.markBefore"]} Finding ${PAGE_EN["object.markAfter"]} Issue`
+);
 import { ProposalReview } from "../../../proposal/[id]/ProposalReview";
 import { ProposalReviewBody } from "../../../proposal/[id]/ProposalReviewCard";
+import { ConsoleRoleProvider } from "../../components/side-nav-role";
+import type { ConsoleRole } from "../../../../lib/route-policy";
+import { ViewerIdProvider } from "../../../../lib/viewer-id";
 
 /** Visible text only — attributes and tags stripped. */
 const text = (html: string) =>
@@ -419,37 +459,54 @@ const count = (haystack: string, needle: RegExp) =>
 
 /** The fixture's state, laid back after every test (S13: never a reset on a test's last line). */
 const DEFAULTS = { ...state };
+/** Who is reading: a member (the provider's own default) unless a test says admin. */
+const viewer: { role: ConsoleRole } = { role: "member" };
 afterEach(() => {
+  viewer.role = "member";
   Object.assign(state, DEFAULTS);
   state.needsYouCalls = [];
 });
 
 /** The reader: by default the person the agent acts for. */
 const READER = "Ada Lovelace";
+/** Who "you" is is read by user id (the proxy's), never by name. */
+const READER_ID = "55555555-5555-4555-8555-555555555555";
+const OTHER_ID = "66666666-6666-4666-8666-666666666666";
+const viewerIdOf = (identity: string) =>
+  identity === READER ? READER_ID : OTHER_ID;
 /** A proposal's trigger: its verb, reject, from the vocabulary door. */
 const REFUSE = `${resolveActionLabel("reject", "imperative")}…`;
 
-const dock = (identity = READER) =>
+const dock = (identity = READER, viewerId = viewerIdOf(identity)) =>
   renderToStaticMarkup(
-    <ReviewDock
-      open={{
-        detail: { kind: "proposal", proposalId: PROPOSAL_ID },
-        title: `Update "${NAME}"`,
-      }}
-      viewer={{ identity, podHost: "pod.example.test" }}
-      onClose={() => {}}
-      liveAsk={null}
-      onAskSettled={() => {}}
-    />
+    <ConsoleRoleProvider role={viewer.role}>
+      <ViewerIdProvider value={viewerId}>
+        <ReviewDock
+          open={{
+            detail: { kind: "proposal", proposalId: PROPOSAL_ID },
+            title: `Update "${NAME}"`,
+          }}
+          viewer={{ identity, podHost: "pod.example.test" }}
+          onClose={() => {}}
+          liveAsk={null}
+          onAskSettled={() => {}}
+        />
+      </ViewerIdProvider>
+    </ConsoleRoleProvider>
   );
 
-const page = (identity = READER) =>
+const page = (identity = READER, viewerId = viewerIdOf(identity)) =>
   renderToStaticMarkup(
-    <ProposalReview
-      proposalId={PROPOSAL_ID}
-      podHost="pod.example.test"
-      identity={identity}
-    />
+    <ConsoleRoleProvider role={viewer.role}>
+      <ViewerIdProvider value={viewerId}>
+        <ProposalReview
+          proposalId={PROPOSAL_ID}
+          details
+          podHost="pod.example.test"
+          identity={identity}
+        />
+      </ViewerIdProvider>
+    </ConsoleRoleProvider>
   );
 
 /** The request's one head: its row of chips, up to what is decided. */
@@ -463,7 +520,15 @@ describe.each([
   ["the Review dock", dock],
   ["the /proposal page", page],
 ])("%s — one of each", (_host, render) => {
+  it("a member sees no Advanced: no ids, no raw request", () => {
+    // The provider's own default is "member": the reader here is one.
+    const html = render();
+    expect(count(text(html), /\bAdvanced\b/)).toBe(0);
+    expect(html).not.toMatch(/Proposal ID/i);
+  });
+
   it("exactly ONE Advanced, and no second raw-request disclosure", () => {
+    viewer.role = "admin";
     const seen = text(render());
     expect(count(seen, /\bAdvanced\b/)).toBe(1);
     expect(seen).not.toMatch(/raw request/i);
@@ -490,12 +555,24 @@ describe.each([
     expect(head).toContain(`href="/open/session/${SESSION_ID}"`);
     // The absolute date rides on the relative one, for hover.
     expect(head).toMatch(
-      /<time data-head-part="age" dateTime="[^"]+" title="[^"]+">1d ago<\/time>/
+      /<time data-head-part="age" dateTime="[^"]+" title="[^"]+"[^>]*>1d ago<\/time>/
     );
+    // Who acts and for whom are ONE split pill (founder, 29 Nov 2026).
+    const split = head.slice(head.indexOf("data-split-pill"));
+    expect(split).toMatch(/data-head-part="agent"/);
+    expect(split).toMatch(/data-head-part="person"/);
     // At the top: before what is decided.
     expect(html.indexOf("data-story-head")).toBeLessThan(
       html.indexOf('data-story-node="now"')
     );
+  });
+
+  // Review 0d30741a: "you" was a name compared with an email. Who the reader
+  // is is their user id: a namesake is not the reader.
+  it("'for you' is read by user id, never by name", () => {
+    const head = text(headOf(render(READER, OTHER_ID)));
+    expect(head).not.toMatch(/\bfor you\b/);
+    expect(head).toContain(READER);
   });
 
   it("the head names the person it acts for when the reader is someone else", () => {
@@ -504,9 +581,9 @@ describe.each([
     expect(head).not.toMatch(/\bfor you\b/);
   });
 
-  it("the change comes first, in words: Kind Finding → Issue", () => {
+  it("the change comes first, in words: Kind, before Finding, after Issue", () => {
     const seen = text(render());
-    expect(seen).toMatch(/Kind Finding Issue/);
+    expect(seen).toMatch(KIND_CHANGE);
     expect(seen).not.toMatch(/ProfileSlug/);
     expect(seen.indexOf("Finding")).toBeLessThan(seen.indexOf(IDENTITY_MARK));
   });
@@ -528,6 +605,7 @@ describe.each([
   // Founder, 17 Nov 2026, on a phone: the bar holds the verbs and nothing
   // else; "Can't be undone" is said on the first press of Approve.
   it("the decision bar: the verbs, and no sentence", () => {
+    viewer.role = "admin";
     const html = render();
     expect(count(html, /data-review-decision/)).toBe(1);
     const at = html.indexOf("data-review-decision");
@@ -581,6 +659,7 @@ describe.each([
   ["the /proposal page", () => page()],
 ])("%s — the request as one story", (_host, render) => {
   it("Before holds who asked; Now the change, why and what holds; Next follows; the bar, then depth, then Advanced", () => {
+    viewer.role = "admin";
     const html = render();
     const before = at(html, 'data-story-node="before"');
     const head = at(html, "data-story-head");
@@ -603,7 +682,7 @@ describe.each([
     // What the session is for is not drawn here: its chip is the door.
     expect(html).not.toContain("data-review-session");
     // The change still comes first inside Now (in words, before the mark).
-    expect(text(html.slice(now))).toMatch(/Kind Finding Issue/);
+    expect(text(html.slice(now))).toMatch(KIND_CHANGE);
   });
 
   // Founder, 17 Nov 2026: the past is THIS request's. The fixture's session
@@ -765,6 +844,64 @@ describe.each([
     expect(approve).toMatch(/disabled/);
   });
 
+  it("a provider account to connect: Connect Google right in the hand-over, Approve waits (lane A3)", () => {
+    const needsGoogle = {
+      blocking: true,
+      params: [],
+      connection: {
+        required: true,
+        kind: "provider",
+        provider: "google",
+        state: "missing",
+      },
+      nextAction: {
+        kind: "connect",
+        hint: 'Connect google (OAuth) to enable "google-calendar".',
+      },
+    };
+    Object.assign(state, {
+      proposal: { setup: needsGoogle },
+      repairOptions: {
+        proposalId: PROPOSAL_ID,
+        repairable: false,
+        fields: [],
+        setup: { ...needsGoogle, secretChoices: [] },
+      },
+      connectors: {
+        providers: {
+          configured: true,
+          nangoStatus: "ok",
+          tier: "managed",
+          connectorLimit: -1,
+          providers: [
+            {
+              id: "google",
+              provider: "google",
+              displayName: "Google",
+              connected: false,
+            },
+          ],
+        },
+        sessionCalls: [],
+        disconnectCalls: [],
+      },
+    });
+    const html = render();
+    const handOver = html.slice(at(html, "data-setup-hand-over"));
+    expect(handOver).toContain('data-provider-connect="not_connected"');
+    expect(handOver).toContain('data-connect-provider="google"');
+    expect(text(handOver)).toContain("Connect Google");
+    // The hand-over comes before the verbs, and Approve waits.
+    expect(at(html, "data-setup-hand-over")).toBeLessThan(
+      at(html, "data-review-decision")
+    );
+    const approve = html.slice(
+      html.lastIndexOf("<button", html.indexOf(">Approve<")),
+      html.indexOf(">Approve<")
+    );
+    expect(approve).toMatch(/disabled/);
+  });
+
   it("nothing to hand over: Approve does not wait", () => {
     const html = render();
     expect(text(html)).not.toMatch(/Fill in .* first/);
@@ -848,7 +985,9 @@ describe("the /proposal page — the next waiting proposal", () => {
   it("a failed read of what is next says so", () => {
     state.status = "approved";
     state.queue = reads.fail("INTERNAL_SERVER_ERROR");
-    expect(text(page())).toMatch(/What waits next couldn’t be read\. Retry/);
+    expect(text(page())).toMatch(
+      /What waits next couldn’t be read\. Try again/
+    );
   });
 
   it("the dock (Review beside it) never draws it", () => {
@@ -1038,7 +1177,7 @@ describe("the /proposal page — the story waits on where it came from", () => {
     const html = page();
     expect(html).toContain('data-story-unreadable="all"');
     expect(text(html)).toContain(REQUEST_EN["story.failed"]);
-    expect(text(html)).toContain(REQUEST_EN["story.retry"]);
+    expect(text(html)).toContain("Try again");
     expect(count(html, /data-review-decision/)).toBe(1);
   });
 });

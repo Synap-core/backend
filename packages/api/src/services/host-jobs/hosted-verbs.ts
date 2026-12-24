@@ -25,11 +25,30 @@
  * The host job IS the run's record: steps, masked log, files. The capability
  * call answers `{status: "queued", hostJobId}` (`isQueuedHostVerbResult`), so
  * nothing reads a queued run as done.
+ *
+ * A READ recipe is waited for (Libraries P3, founder decision D4): its answer
+ * is what it prints (the runner sends its stdout as the finish's `output`),
+ * and `awaitHostVerbRun` waits up to {@link READ_RECIPE_WAIT_MS} for it. Done
+ * in time: `{status: "done", output, timing}`. Not yet: the queued answer with
+ * `stillRunning`, its `hostJobId` the handle to read it later.
  */
 
-import { and, desc, eq, inArray, lt, ne, type SQL } from "drizzle-orm";
-import { db } from "@synap/database";
 import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { db, readPodChoiceSetting } from "@synap/database";
+import { resolveCeiling } from "@synap/database/agent-governance";
+import {
+  cpCatalogCache,
   HOST_JOB_STATUSES,
   hostJobs,
   installations,
@@ -45,7 +64,9 @@ import type {
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  COMPUTER_FILES_CAPABILITY,
   normalizeRecipeValues,
+  recipeEffect,
   type Recipe,
 } from "@synap-core/types/capability-manifest";
 import { listPersonsComputers } from "../installations/request-installation.js";
@@ -58,9 +79,12 @@ import {
   HOSTED_VERB_INPUT_URL_SECONDS,
   inputFileName,
   manifestRecipes,
+  recipeFingerprint,
+  recipeReadVerdict,
   recipeValuesProblem,
   RUN_RECIPE_VERB,
   RUNNABLE_HEALTH,
+  type RecipeReadRefusal,
   type RecipeRunCandidate,
 } from "./hosted-verb-rules.js";
 import { rankByTerms } from "../../utils/term-match.js";
@@ -77,6 +101,52 @@ export interface HostVerbQueuedResult {
   capabilityKey: string;
   recipe: string;
   message: string;
+  /** A read recipe waited for and not finished yet: `hostJobId` is the handle. */
+  stillRunning?: true;
+}
+
+/**
+ * How long a READ recipe's run is waited for before the call answers with its
+ * handle (founder decision D4, 30 Nov 2026: "waits up to 10 s, then returns a
+ * handle").
+ */
+export const READ_RECIPE_WAIT_MS = 10_000;
+
+/** How often a wait looks at the row without a wake-up (a finish seen by another process). */
+const READ_RECIPE_WAIT_TICK_MS = 500;
+
+/** A read recipe's run that finished inside the wait (or was read later by its handle). */
+export interface HostVerbDoneResult {
+  status: "done";
+  hostJobId: string;
+  computer: { id: string; name: string };
+  capabilityKey: string;
+  recipe: string;
+  /**
+   * What the recipe printed: its JSON when it printed one JSON value, else
+   * the text. `null` when it printed nothing (or the runner predates read
+   * answers: synap-cli sends stdout from feat/read-recipe-output on).
+   */
+  output: unknown;
+  /** The runner cut what was printed at its cap: `output` is the text, not JSON. */
+  truncated?: true;
+  /**
+   * Measured on the job: `pickupMs` = queued → leased (how long the
+   * computer took to take it), `runMs` = leased → finished.
+   */
+  timing: { pickupMs: number | null; runMs: number | null };
+}
+
+/** True for the result of a read recipe's run that finished in the wait. */
+export function isDoneHostVerbResult(
+  result: unknown
+): result is HostVerbDoneResult {
+  return (
+    !!result &&
+    typeof result === "object" &&
+    (result as { status?: unknown }).status === "done" &&
+    typeof (result as { hostJobId?: unknown }).hostJobId === "string"
+  );
 }
 
 /** True for the result a queued hosted verb run hands back (not yet performed). */
@@ -123,6 +193,26 @@ export interface QueueRecipeRunInput {
   values: Record<string, unknown>;
   /** A computer as the caller names it ("mac", its name or id). */
   computer?: string | null;
+  /**
+   * Set when the run was let through WITHOUT the person's approval because
+   * it is a read (`recipeRunRead`): the fingerprint of the recipe that was
+   * checked. The recipe queued must be that one, or nothing is queued: a
+   * recipe the person updated in between is checked again by asking again.
+   */
+  expectRecipe?: string | null;
+  /**
+   * The library this run ADDS a file to (`library.add`, services/libraries/
+   * add.ts): kept on the job's spec, so the finish counts the add on that
+   * library once (`recordLibraryAdd`).
+   */
+  libraryAdd?: string | null;
+  /**
+   * A TEMPORARY pod file this add relays to the computer (`library.add`
+   * with `source: { fileId, temporary: true }`): kept on the job's spec, so
+   * the finish deletes it once the engine confirmed the row
+   * (`releaseRelayFile`), and the expiry sweep finds it otherwise.
+   */
+  relayFile?: string | null;
 }
 
 export type QueueRecipeRunResult =
@@ -323,6 +413,13 @@ export async function queueRecipeRun(
   const planned = await planRecipeRun(input);
   if (!planned.ok) return planned;
   const { candidate, computer, recipe, values, workspaceId } = planned.plan;
+  if (input.expectRecipe && recipeFingerprint(recipe) !== input.expectRecipe) {
+    return {
+      ok: false,
+      code: "RECIPE_CHANGED",
+      error: `“${recipe.name}” (${input.capabilityKey}) on ${computer.name} changed after it was checked as a read, so it was not queued: run it again.`,
+    };
+  }
 
   const [job] = await db
     .insert(hostJobs)
@@ -340,10 +437,20 @@ export async function queueRecipeRun(
         op: "verb",
         capabilityKey: input.capabilityKey,
         recipe: recipe.name,
+        // What the approved recipe declares, for the runner (which may
+        // confine a read) and for the read ceiling (`recipeRunRead`).
+        ...(recipeEffect(recipe) === "read" ? { effect: "read" } : {}),
+        // The runner sends the printed JSON back only when the recipe says so.
+        ...(recipe.answer === "json" ? { answer: "json" } : {}),
+        ...(input.libraryAdd ? { libraryAdd: input.libraryAdd } : {}),
+        ...(input.relayFile ? { relayFile: input.relayFile } : {}),
       },
       parameters: values,
     })
     .returning();
+  // An empty lease this computer holds open takes it now (long poll).
+  const { signalHostJobQueued } = await import("./host-job-signals.js");
+  signalHostJobQueued(candidate.machineUserId);
   const label = `“${recipe.name}” (${input.capabilityKey})`;
   await roomNotice(
     job!.sessionId,
@@ -361,6 +468,256 @@ export async function queueRecipeRun(
       recipe: recipe.name,
       message: `Queued ${label} to run on ${computer.name}. It starts when ${computer.name} picks it up; its log and files come back on the run (host job ${job!.id}).`,
     },
+  };
+}
+
+// ── Reads: the answer, waited for ──────────────────────────────────────────
+
+/** What a finished read recipe's job printed, as its answer. */
+export function readRecipeOutput(evidence: HostJobRow["evidence"]): {
+  output: unknown;
+  truncated?: true;
+} {
+  const out = (evidence as { output?: unknown } | null)?.output;
+  const stdout =
+    out && typeof out === "object"
+      ? (out as { stdout?: unknown }).stdout
+      : undefined;
+  if (typeof stdout !== "string" || stdout.trim() === "")
+    return { output: null };
+  if ((out as { truncated?: unknown }).truncated === true)
+    return { output: stdout, truncated: true };
+  try {
+    return { output: JSON.parse(stdout) };
+  } catch {
+    return { output: stdout };
+  }
+}
+
+const msBetween = (a: Date | null, b: Date | null): number | null =>
+  a && b ? Math.max(0, b.getTime() - a.getTime()) : null;
+
+/**
+ * The answer of the person's hosted verb run `hostJobId`, as it stands:
+ * done (with what it printed), failed (with why), or still queued/running.
+ * Null when it is not theirs or not a verb run.
+ */
+export async function readHostVerbAnswer(
+  userId: string,
+  hostJobId: string
+): Promise<
+  | { state: "done"; result: HostVerbDoneResult; job: HostJobRow }
+  | { state: "failed"; error: string; job: HostJobRow }
+  | { state: "open"; job: HostJobRow }
+  | null
+> {
+  if (!isUuid(hostJobId)) return null;
+  const [job] = await db
+    .select()
+    .from(hostJobs)
+    .where(
+      and(
+        eq(hostJobs.id, hostJobId),
+        eq(hostJobs.userId, userId),
+        eq(hostJobs.kind, "verb")
+      )
+    )
+    .limit(1);
+  if (!job) return null;
+  if (job.status === "done") {
+    const [computer] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, job.machineUserId))
+      .limit(1);
+    const spec = job.spec as { recipe?: string; capabilityKey?: string };
+    return {
+      state: "done",
+      result: {
+        status: "done",
+        hostJobId: job.id,
+        computer: { id: job.machineUserId, name: computer?.name ?? "" },
+        capabilityKey: spec.capabilityKey ?? "",
+        recipe: spec.recipe ?? "",
+        ...readRecipeOutput(job.evidence),
+        timing: {
+          pickupMs: msBetween(job.queuedAt, job.leasedAt),
+          runMs: msBetween(job.leasedAt, job.finishedAt),
+        },
+      },
+      job,
+    };
+  }
+  if (job.status === "failed" || job.status === "stopped")
+    return {
+      state: "failed",
+      error:
+        job.status === "stopped"
+          ? "The run was stopped."
+          : (job.error ?? "The run failed (see its log)."),
+      job,
+    };
+  return { state: "open", job };
+}
+
+/**
+ * Wait for the person's hosted verb run to close, at most `ms`: a finish in
+ * this process wakes it at once (`signalHostJobFinished`), and it looks at the
+ * row every {@link READ_RECIPE_WAIT_TICK_MS} for one closed elsewhere. Answers
+ * the run as it stands when the wait ends (`readHostVerbAnswer`).
+ */
+export async function awaitHostVerbRun(
+  userId: string,
+  hostJobId: string,
+  ms: number = READ_RECIPE_WAIT_MS,
+  signal?: AbortSignal
+): Promise<Awaited<ReturnType<typeof readHostVerbAnswer>>> {
+  const { waitForHostJobFinished } = await import("./host-job-signals.js");
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const now = await readHostVerbAnswer(userId, hostJobId);
+    if (!now || now.state !== "open") return now;
+    const left = deadline - Date.now();
+    if (left <= 0 || signal?.aborted) return now;
+    await waitForHostJobFinished(
+      hostJobId,
+      Math.min(left, READ_RECIPE_WAIT_TICK_MS),
+      signal
+    );
+  }
+}
+
+/** The queued answer of a read still running when its wait ended: the handle. */
+export function stillRunningResult(
+  queued: HostVerbQueuedResult,
+  waitedMs: number
+): HostVerbQueuedResult {
+  return {
+    ...queued,
+    stillRunning: true,
+    message: `“${queued.recipe}” (${queued.capabilityKey}) is still running on ${queued.computer.name} after ${Math.round(waitedMs / 1000)} s. Its answer comes back on host job ${queued.hostJobId} (the run's page) and in the session room.`,
+  };
+}
+
+// ── Reads: an agent's run that needs nobody's approval ─────────────────────
+
+/** A run older than this is not counted as open by the read ceiling (a stalled run is never stored). */
+const READ_RECIPE_OPEN_WINDOW_MS = 2 * 60 * 60 * 1000;
+
+/** What `recipeRunRead` answers: run it now (this recipe, on this computer), or ask. */
+export type RecipeRunRead =
+  | { read: true; fingerprint: string; computerId: string }
+  | { read: false; why: RecipeReadRefusal };
+
+/**
+ * Synap's own catalog recipe of this name for this capability, or null: the
+ * OFFICIAL source's cached row only (a source the person added is never read
+ * here), never a retired one, never a live fetch.
+ */
+async function officialRecipe(
+  capabilityKey: string,
+  name: string
+): Promise<Recipe | null> {
+  const [{ officialCatalogCondition }, { capabilityElementOf }] =
+    await Promise.all([
+      import("../capabilities/catalog-cache-query.js"),
+      import("../capabilities/package-element.js"),
+    ]);
+  const [row] = await db
+    .select({
+      definition: cpCatalogCache.definition,
+      retiredAt: cpCatalogCache.retiredAt,
+    })
+    .from(cpCatalogCache)
+    .where(
+      and(
+        officialCatalogCondition(),
+        eq(cpCatalogCache.kind, "capability"),
+        eq(cpCatalogCache.slug, capabilityKey)
+      )
+    )
+    .limit(1);
+  if (!row?.definition || row.retiredAt) return null;
+  const element = capabilityElementOf(row.definition);
+  if (!element || typeof element !== "object") return null;
+  return (
+    manifestRecipes(element as Record<string, unknown>).find(
+      (r) => r.name === name
+    ) ?? null
+  );
+}
+
+/**
+ * May this AGENT's run, as planned (`planRecipeRun`), run at once without the
+ * person's approval? The one rule is `recipeReadVerdict`; this reads what it
+ * needs: Synap's catalog recipe, who approved the installed copy, the pod's
+ * `governance.read_recipe_trust` setting, the agent's `read_recipe_open_runs`
+ * limit and its read runs still open. A recipe that does not declare a read
+ * is answered without a read.
+ *
+ * The answer pins what was checked: the computer, and the recipe's
+ * fingerprint, which the queue checks again (`expectRecipe`).
+ */
+export async function recipeRunRead(input: {
+  plan: RecipeRunPlan;
+  capabilityKey: string;
+  userId: string;
+  agentUserId: string;
+}): Promise<RecipeRunRead> {
+  const { recipe, values, computer } = input.plan;
+  if (recipeEffect(recipe) !== "read")
+    return { read: false, why: "declared-write" };
+  const [official, trust, ceiling, [installation]] = await Promise.all([
+    officialRecipe(input.capabilityKey, recipe.name),
+    readPodChoiceSetting(db, "governance.read_recipe_trust"),
+    resolveCeiling({
+      db,
+      axis: "read_recipe_open_runs",
+      agentUserId: input.agentUserId,
+      workspaceId: input.plan.workspaceId,
+    }),
+    db
+      .select({
+        approvedAt: installations.approvedAt,
+        approvedBy: installations.approvedBy,
+      })
+      .from(installations)
+      .where(eq(installations.id, input.plan.candidate.installationId))
+      .limit(1),
+  ]);
+  const open = await db
+    .select({ id: hostJobs.id })
+    .from(hostJobs)
+    .where(
+      and(
+        eq(hostJobs.userId, input.userId),
+        eq(hostJobs.agentUserId, input.agentUserId),
+        eq(hostJobs.kind, "verb"),
+        isNull(hostJobs.proposalId),
+        inArray(hostJobs.status, ["queued", "leased", "running"]),
+        sql`${hostJobs.spec}->>'effect' = 'read'`,
+        gt(hostJobs.queuedAt, new Date(Date.now() - READ_RECIPE_OPEN_WINDOW_MS))
+      )
+    )
+    .limit(Math.max(ceiling.value, 0));
+  const verdict = recipeReadVerdict({
+    recipe,
+    values,
+    official,
+    trust,
+    // The copy the run uses is the installation's snapshot, written with
+    // its approval (`applyInstallationRequest`): approved there, by the
+    // person whose computer it is, or it is not theirs.
+    approvedByPerson:
+      !!installation?.approvedAt && installation.approvedBy === input.userId,
+    openReadRuns: open.length,
+    ceiling: ceiling.value,
+  });
+  if (!verdict.read) return verdict;
+  return {
+    read: true,
+    fingerprint: recipeFingerprint(recipe),
+    computerId: computer.id,
   };
 }
 
@@ -544,6 +901,10 @@ export async function leaseInputs(
   | { ok: true; inputs: Record<string, HostJobInputFile[]> }
   | { ok: false; error: string }
 > {
+  // A built-in `computer-files` run (a location's folder) has no recipe in
+  // the manifest and takes no pod file: the runner runs it itself.
+  if ((job.spec as { builtin?: unknown }).builtin === COMPUTER_FILES_CAPABILITY)
+    return { ok: true, inputs: {} };
   const name = (job.spec as { recipe?: unknown }).recipe;
   const recipe = manifestRecipes(manifest).find((r) => r.name === name);
   if (!recipe) {
@@ -761,6 +1122,7 @@ export function hostVerbRunAsUnifiedRun(
     replayOf: null,
     summary: hostVerbRunSummary(row, computerName, now),
     error: row.status === "failed" ? row.error : null,
+    stopReason: null,
     triggeredBy: row.agentUserId ?? row.userId,
     stepsCompleted: null,
     stepsFailed: null,

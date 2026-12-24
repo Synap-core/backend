@@ -107,7 +107,8 @@ describe("capture graph member governance carries the born-status floor", () => 
         subjectType: "entity",
         action: "create",
         subjectProfileSlug: "decision",
-        lifecycleMove: { intoTerminal: true, humanOnly: false },
+        // `born`: the engine names it BORN_FINAL, not "Closes it" (6dada149).
+        lifecycleMove: { intoTerminal: true, humanOnly: false, born: true },
       })
     );
   });

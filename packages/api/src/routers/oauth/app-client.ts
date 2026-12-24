@@ -29,6 +29,7 @@ import {
   normalizeAppAccess,
   pairsOfAccess,
   parseRequestPlace,
+  pinnedReadsOf,
   placeSpaceIds,
   scopesWithinBound,
   summarizeGrant,
@@ -43,6 +44,7 @@ import {
 
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { readPodAppPolicy, trustHolds } from "../../services/pod-app-policy.js";
 import { isSynapApp, oauthKeyInstanceId } from "./config.js";
 import type { AppGrantRequest, StoredClient } from "./store.js";
 
@@ -140,6 +142,20 @@ export async function currentDocumentSha256(
     .where(eq(oauthClients.clientId, oauthClientId))
     .limit(1);
   return row?.sha ?? null;
+}
+
+/**
+ * Has a pod admin marked this app trusted, for the document the pod holds now
+ * (founder, 20 Dec 2026)? Trust lets the app open the pod's confirm sheet; it
+ * never adds a permission: `appSignInReach` rule 3 still cuts approve/reject
+ * from its token.
+ */
+export async function podAppTrusted(clientId: string): Promise<boolean> {
+  if (isSynapApp(clientId)) return false;
+  const { trusted } = await readPodAppPolicy();
+  // Most apps are not trusted: skip the document read for them.
+  if (!trusted.some((t) => t.clientId === clientId)) return false;
+  return trustHolds(trusted, clientId, await currentDocumentSha256(clientId));
 }
 
 /**
@@ -389,6 +405,7 @@ export async function appSignInGrant(
     a.read.projects === "all"
       ? both(owner.readProjects, owner.readProjects, person.readProjects)
       : [];
+  const pinned = pinnedReadsOf(a);
   const access = normalizeAppAccess({
     version: 2,
     permissions,
@@ -403,6 +420,12 @@ export async function appSignInGrant(
         a.read.projects === "all"
           ? "all"
           : both(a.read.projects, owner.readProjects, person.readProjects),
+      // Pinned reads (under All spaces only): their declared spaces, cut
+      // to the same floors as every other place.
+      pinned: {
+        permissions: pinned.permissions,
+        spaces: both(pinned.spaces, owner.readSpaces, person.readSpaces),
+      },
     },
     write: {
       spaces: both(a.write.spaces, owner.writeSpaces, person.readSpaces),
@@ -664,7 +687,9 @@ export type PodAppActsAsDescription =
 export function describePodAppActsAs(
   clientId: string,
   appName: string,
-  permissions: readonly string[]
+  permissions: readonly string[],
+  /** A pod admin marked this app trusted (`podAppTrusted`). */
+  trusted = false
 ): PodAppActsAsDescription {
   const canApprove =
     isSynapApp(clientId) &&
@@ -678,6 +703,12 @@ export function describePodAppActsAs(
     ...(canDelete ? [] : ["delete"]),
     "create keys",
   ];
+  if (trusted && !isSynapApp(clientId)) {
+    return {
+      kind: "person",
+      note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
+    };
+  }
   return {
     kind: "person",
     note: `What you do in ${appName} is saved as you, right away — not sent for review${

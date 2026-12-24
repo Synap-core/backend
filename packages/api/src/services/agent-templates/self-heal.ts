@@ -18,8 +18,9 @@
  *      plus "None of these"), on a session of its own. A later pass keeps
  *      that ONE card current (an agent linked meanwhile leaves it, a new one
  *      joins it) and never files a second while it is open;
- *   3. the answer (`agentTemplateAnswerReactor`) links each agent to the
- *      program the person picked; "None of these" is remembered on the agent
+ *   3. the answer (routed by the answer router to
+ *      {@link agentTemplateQuestion}) links each agent to the program the
+ *      person picked; "None of these" is remembered on the agent
  *      (`agent_metadata.templateNone`) so it is never asked again.
  *
  * Only agents a person connected are considered: never the pod's own agents
@@ -28,6 +29,7 @@
  * (`linkAgentToTemplate`). Nothing here throws to its caller.
  */
 
+import type { OwedEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   and,
@@ -40,19 +42,20 @@ import {
   focusSessions,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
-import { registerReactor, type Reactor } from "@synap/events";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { resolveAgentReachMany } from "../agent-dispatch/agent-binding.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
+import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { reconcileOwedSince } from "../focus-sessions/update-session.js";
-import { isOwedSlot } from "../focus-sessions/owed-outputs.js";
+import { deliverableOwedBy } from "@synap-core/types/units";
 import {
   loadInstalledAgentTemplates,
   type InstalledAgentTemplate,
 } from "./installed.js";
 import { linkAgentToTemplate } from "./link.js";
+import type { QuestionKind } from "../reactions/answer-router.js";
 
 const logger = createLogger({ module: "agent-template-self-heal" });
 
@@ -195,7 +198,8 @@ const askFieldIds = (slot: ExpectedOutput): string[] => {
 };
 const isOpenTemplateAsk = (slot: ExpectedOutput) =>
   slot?.kind === AGENT_TEMPLATE_ASK_SLOT_KIND &&
-  isOwedSlot(slot) &&
+  // The slot alone: a template ask is never a criterion's grade.
+  deliverableOwedBy(slot) === "you" &&
   !slot.answer &&
   !slot.retiredAt;
 
@@ -250,28 +254,30 @@ async function ensureAsk(
       .where(eq(focusSessions.id, sessionId));
   }
   const wanted = agents.map((a) => a.id).sort();
-  const write: { before: ExpectedOutput[]; after: ExpectedOutput[] | null } = {
-    before: [],
-    after: null,
-  };
-  await updateExpectedOutputsLocked(sessionId, (current) => {
-    write.before = current;
-    write.after = nextAskOutputs(current);
-    return write.after;
-  });
+  const { dispatchNeedsYou, oweSessionNeedsYou } =
+    await import("../focus-sessions/needs-you-raised.js");
   // A pass nobody is watching hands the person a question: tell them, once.
   // `newlyOwedSlots` counts only a NEW card; keeping the open one current
   // (an agent joins or leaves it) or retiring it is not news.
-  if (write.after) {
-    const { notifySessionNeedsYou } =
-      await import("../focus-sessions/notify-needs-you.js");
-    await notifySessionNeedsYou({
-      sessionId,
-      byAgent: true,
-      recipientUserId: ownerId,
-      reason: { kind: "slots", before: write.before, after: write.after },
-    });
-  }
+  let needsYou: OwedEvent | null = null;
+  await updateExpectedOutputsLocked(
+    sessionId,
+    (current) => {
+      const next = nextAskOutputs(current);
+      return next && fileAskList(current, next, { door: "agent_template" });
+    },
+    {
+      owe: async (tx, slots) => {
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId,
+          byAgent: true,
+          recipientUserId: ownerId,
+          reason: { kind: "slots", ...slots },
+        });
+      },
+    }
+  );
+  await dispatchNeedsYou(needsYou);
   return sessionId;
 
   function nextAskOutputs(current: ExpectedOutput[]): ExpectedOutput[] | null {
@@ -499,43 +505,33 @@ export async function applyAgentTemplateAnswer(p: {
   return out;
 }
 
-export const agentTemplateAnswerReactor: Reactor = {
-  id: "agent-template-answer",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "slot_answered" &&
-    payload.data?.kind === AGENT_TEMPLATE_ASK_SLOT_KIND,
-  async handler(payload) {
-    const value = payload.data?.value as {
-      type?: string;
-      values?: Record<string, unknown>;
-    } | null;
-    const answeredBy =
-      (payload.data?.answeredBy as string | undefined) ?? payload.userId;
-    if (value?.type !== "form" || !value.values || !answeredBy) return;
-    try {
-      const out = await applyAgentTemplateAnswer({
-        answeredBy,
-        values: value.values,
-      });
-      logger.info(
-        { sessionId: payload.subjectId, ...out },
-        "Agent template answer applied"
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: payload.subjectId },
-        "Applying the agent template answer FAILED — the answer is recorded"
-      );
-    }
+/**
+ * The question kind "Which program is each agent?" (R5c, the answer
+ * router's registry, `reactions/answer-router.ts`): its card's own slot
+ * kind, answered with the form.
+ */
+export const agentTemplateQuestion: QuestionKind = {
+  key: AGENT_TEMPLATE_ASK_SLOT_KIND,
+  recognizes: (answered) => {
+    const value = answered.value as { type?: string; values?: unknown } | null;
+    return (
+      answered.kind === AGENT_TEMPLATE_ASK_SLOT_KIND &&
+      value?.type === "form" &&
+      !!value.values &&
+      typeof value.values === "object"
+    );
+  },
+  async answer(answered) {
+    const value = answered.value as { values: Record<string, unknown> };
+    if (!answered.answeredBy) return false;
+    const out = await applyAgentTemplateAnswer({
+      answeredBy: answered.answeredBy,
+      values: value.values,
+    });
+    logger.info(
+      { sessionId: answered.sessionId, ...out },
+      "Agent template answer applied"
+    );
+    return out.linked.length + out.none.length > 0;
   },
 };
-
-let registered = false;
-
-/** Register the answer reactor. Called once at API boot. */
-export function registerAgentTemplateAnswerReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(agentTemplateAnswerReactor);
-}

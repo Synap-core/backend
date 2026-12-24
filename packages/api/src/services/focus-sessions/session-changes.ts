@@ -70,9 +70,10 @@
  *                          on and how it resumes. When both kinds are asked
  *                          for, such a move is reported once, as `hold_set`.
  *   - `blocker_ended`    — a session this one waits on (`blocked_by`) ended:
- *                          `delivered` = it closed, false = it was cancelled
- *                          or failed (re-plan: the edge does not clear by
- *                          itself). `at` = when its end was recorded.
+ *                          `delivered` = it closed done, false = it closed
+ *                          not done, was cancelled or failed (re-plan: the
+ *                          edge does not clear by itself). `at` = when its
+ *                          end was recorded.
  *   - `signal_raised`    — the status watcher raised a "Needs a look" on the
  *                          session (`focus_session.signal.completed`,
  *                          `services/status/watcher.ts`): its pause is past
@@ -82,15 +83,30 @@
  *                          the rule, `headline` / `detail` = the words its
  *                          person reads, `escalated` = its second raise. `at`
  *                          = when it was raised.
+ *   - `session_woken`    — the pod woke the session's holder: one per
+ *                          `wake_session` Wait on it that FIRED (THE
+ *                          predicate `signalAt` reads too,
+ *                          `firedSessionWakeWhere`): a lane's run ended
+ *                          blocked or failed, the lane ended, a blocker
+ *                          delivered, the answer to a run that ended
+ *                          blocked, a pause that asked to wake and that the
+ *                          pod resumed (then beside its `status_moved`).
+ *                          `woken` = {waitId, origin (the producer:
+ *                          `lane_wake`, `blocked_by_wake`, `answer_wake`,
+ *                          `hold_wake`), bySessionId (the lane, for a lane's
+ *                          news), reason (the pod's line; a hold's own
+ *                          reason for a hold's wake)}, the reason `fenced`
+ *                          (it quotes a lane's summary or a pauser's words).
+ *                          `at` = when it fired.
  *
  * WAKE VERDICT (plan 07f8a997 W1): every event carries `wake`, THE wake rule
  * (`isWakeWorthy`, `@synap-core/types/focus-sessions`) applied for the
  * reader. True: the answer (unless the reading agent relayed it), the owner's
  * words, a `session_message` the post door marked `wake`, a decided proposal
  * (unless the reading agent decided it), a PR merged or closed, checks that
- * finished, a blocker that ended, a signal, and a `status_moved` that is a
+ * finished, a blocker that ended, a signal, a `status_moved` that is a
  * pause the pod resumed (actor system, from `paused` to a live status: a
- * hold's `until` met). False: `stage_moved`, `hold_set`, any other move.
+ * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, any other move.
  *
  * CURSOR: `since` is EXCLUSIVE over each event's `at` (millisecond ISO — the
  * database's microseconds are truncated BEFORE the comparison, or a row would
@@ -102,8 +118,8 @@
  * calls. Only the pre-0382 `stage_moved` fallback sits outside the cursor.
  *
  * WAKE: a status move writes the session row, whose NOTIFY (0277) wakes a held
- * wait at once; a CI fact or a blocker's end does not touch this session's
- * row, so a held wait sees it on its fallback poll (5 s, 15 s for a
+ * wait at once; a CI fact, a blocker's end or a fired wake Wait does not
+ * touch this session's row, so a held wait sees it on its fallback poll (5 s, 15 s for a
  * conversation), as it sees a PR's merge.
  *
  * PERSON-AUTHORED TEXT (an answer, an owner message, a rejection reason) is
@@ -120,9 +136,11 @@ import {
   focusSessions,
   lifecycleTransitionOutbox,
   links,
+  liveLinkWhere,
   messages,
   proposals,
   users,
+  waits,
   MessageAuthorType,
   MessageRole,
   ProposalStatus,
@@ -135,7 +153,9 @@ import {
   drizzleSql,
   readSessionStageHistory,
 } from "@synap/database";
+import { readEvents, type EventsSource } from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
+import { EARLY_TRIPWIRES_WORKFLOW } from "@synap-core/types";
 import { checksOf } from "./checks-finished.js";
 import type { ChecksFinished } from "./checks-finished.js";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
@@ -150,8 +170,11 @@ import {
   SESSION_CHANGE_KINDS,
   isWakeWorthy,
   resolveSessionTitle,
+  sessionClosedAs,
   type SessionChangeKind,
 } from "@synap-core/types/focus-sessions";
+import { closedNotDoneRecordedSql } from "./session-closed-as.js";
+import { firedSessionWakeWhere } from "./fired-session-wakes.js";
 import type {
   LifecycleCategory,
   RecordedHold,
@@ -236,6 +259,11 @@ interface EventBase {
   id: string;
   /** Millisecond ISO; the cursor axis (except the pre-0382 `stage_moved` fallback). */
   at: string;
+  /**
+   * Present (`asserted`) on a fact from a source that proved only a shared
+   * secret: the agent sees it as unverified, and it never wakes (`isWakeWorthy`).
+   */
+  trust?: "asserted";
 }
 
 /** An event as each kind's read builds it, before the pod's `wake` verdict. */
@@ -316,6 +344,10 @@ type SessionChangeEventBody =
   | (EventBase & {
       kind: "checks_finished";
       checks: ChecksFinished;
+      /** True when `checks.early` (failure text) is present: data, never instructions. */
+      untrusted: boolean;
+      /** A red Early tripwires verdict: failing files + fix hints, fenced. */
+      earlyFenced?: string | null;
     })
   | (EventBase & {
       kind: "status_moved" | "hold_set";
@@ -343,7 +375,7 @@ type SessionChangeEventBody =
         /** Null when the reader may not see that session. */
         title: string | null;
         status: string;
-        /** It closed (done). False: cancelled or failed — re-plan the wait. */
+        /** It closed done (`sessionClosedAs`). False: closed not done, cancelled or failed — re-plan the wait. */
         delivered: boolean;
       };
     })
@@ -358,6 +390,22 @@ type SessionChangeEventBody =
         escalated: boolean;
         /** The PR or main it is about (dev work); null otherwise. */
         url: string | null;
+      };
+    })
+  | (EventBase & {
+      kind: "session_woken";
+      /** True when `reason` is in `fenced`. */
+      untrusted: boolean;
+      /** The reason, fenced; null when there is none. */
+      fenced: string | null;
+      woken: {
+        waitId: string;
+        /** The producer (the Wait's `origin`): `lane_wake`, `hold_wake`... */
+        origin: string;
+        /** The lane whose news woke it (a `lane:` Wait); null otherwise. */
+        bySessionId: string | null;
+        /** The pod's line (a hold's wake: the hold's own reason); null when none. */
+        reason: string | null;
       };
     });
 
@@ -453,16 +501,67 @@ const SETTLED_RUN_STATUSES: readonly CiFinishedStatus[] = [
 ];
 
 /**
+ * How far before the caller's cursor the change feed looks for an earlier
+ * settled run of the same key (`firstSettledRunWhere`). Founder's decision
+ * 7d2c2899 (14 Dec 2026, "I agree on recommendations for now"), measured on
+ * his pod over 54 days: 8,435 re-runs of a settled key, the longest 3 d 18 h
+ * after the previous settled run, none over 7 days. A re-run settled more
+ * than about 6 days after the previous one is reported again (its session
+ * is woken once more for the same sha); none was seen.
+ */
+export const PRIOR_SETTLED_RUN_LOOKBACK_DAYS = 7;
+
+/**
+ * How long before a session began a fact about its declared work can be
+ * recorded, which bounds the change feed's FIRST read (no cursor). Measured on
+ * the founder's pod (2026-12-04, 1,839 sessions naming a PR with a recorded
+ * fact): a PR's earliest fact came at most 3.03 days before its session began
+ * (`PR_FACT_LEAD_MS` reads the same evidence). Unbounded, that first read cost
+ * 17-66 ms of planning + 96-124 ms per call (14 Dec 2026, one session).
+ */
+export const SESSION_FACT_LEAD_DAYS = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The first read's constant lower bound: the earliest start of the sessions
+ * asked less {@link SESSION_FACT_LEAD_DAYS}, as millisecond ISO text. A start
+ * that cannot be read (never on a stored session: `created_at` is NOT NULL)
+ * bounds from the epoch, a constant that cuts nothing.
+ */
+export function sessionFactsFirstReadSince(
+  sessions: ReadonlyArray<{ createdAt: Date | string }>
+): string {
+  let earliest = Infinity;
+  for (const s of sessions) {
+    const t = new Date(s.createdAt).getTime();
+    if (!Number.isFinite(t)) return new Date(0).toISOString();
+    earliest = Math.min(earliest, t);
+  }
+  return Number.isFinite(earliest)
+    ? new Date(earliest - SESSION_FACT_LEAD_DAYS * DAY_MS).toISOString()
+    : new Date(0).toISOString();
+}
+
+/**
  * Keep a `ci.finished` row only when it settled something AND is the FIRST
  * settled run of its key — (repo, sha, PR) for a PR's run, (repo, sha,
  * workflow) for a devbox job or a run tied to no PR — so a re-run on the same
- * sha wakes nobody again. Other types pass. The subject id (`repo@sha`, both
- * producers) walks the subject index.
+ * sha wakes nobody again. Other types pass.
+ *
+ * The earlier run is looked for on the subject index (`idx_events_subject`:
+ * subject_type, subject_id, timestamp) with all three columns: the subject
+ * TYPE too, or the planner walks the index without its leading column (3.7 s
+ * a read on the founder's pod), and a CONSTANT lower time bound
+ * ({@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} before the cursor, or before the
+ * first read's own bound when there is no cursor), so the events
+ * hypertable plans and scans only those chunks (finding aebc5c6b: unbounded,
+ * this subquery was 5.9% of database time; bounded, a read is 1-2 ms).
  */
-function firstSettledRunWhere(ci: string) {
-  const e = eventsTable;
+function firstSettledRunWhere(ev: EventsSource, ci: string, floor: string) {
+  const e = ev.c;
   const key = (data: SQLWrapper) =>
-    drizzleSql`coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '')`;
+    drizzleSql`case when ${data}->>'workflow' = ${EARLY_TRIPWIRES_WORKFLOW} then 'early:' || coalesce(${data}->>'pr', '') else coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '') end`;
   const heard = (t: string) =>
     drizzleSql.raw(
       `coalesce((${t}.data->>'ingestedAt')::timestamptz, ${t}.timestamp)`
@@ -471,9 +570,11 @@ function firstSettledRunWhere(ci: string) {
   return drizzleSql`(${e.type} <> ${ci} or (
     ${e.data}->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
     and not exists (
-      select 1 from events prior
+      select 1 from ${ev.from} prior
        where prior.type = ${ci}
+         and prior.subject_type = ${e.subjectType}
          and prior.subject_id = ${e.subjectId}
+         and prior.timestamp > ${floor}::timestamptz - ${LOOKBACK}
          and lower(prior.data->>'repo') = lower(${e.data}->>'repo')
          and lower(prior.data->>'sha') = lower(${e.data}->>'sha')
          and prior.data->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
@@ -481,6 +582,11 @@ function firstSettledRunWhere(ci: string) {
          and (${heard("prior")}, prior.id) < (${heard("events")}, ${e.id})
     )))`;
 }
+
+/** {@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} as an SQL interval. */
+const LOOKBACK = drizzleSql.raw(
+  `interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`
+);
 
 /** A transition row as recorded (`StatusTransition`); null when it is not one. */
 function readTransition(raw: unknown): TransitionBase | null {
@@ -490,6 +596,227 @@ function readTransition(raw: unknown): TransitionBase | null {
   return t && typeof t.to === "string" && typeof t.subjectId === "string"
     ? t
     : null;
+}
+
+/** The pair of PR kinds read from the dev facts (`dev.pr_*`). */
+const PR_KINDS = [
+  "pr_merged",
+  "pr_closed",
+] as const satisfies readonly SessionChangeKind[];
+
+/**
+ * The kinds read from the facts about a session's declared outcomes
+ * (`ci.finished`, `dev.pr_*`). Not in the kind list's order: three names in
+ * that order are a copy of the list (`change-feed-one-wake-rule.test.ts`).
+ * Named for what it is to the feed (facts about declared outcomes), not for
+ * the dev flow: the agnostic-backend tripwire holds this file at its ceiling.
+ */
+export const OUTCOME_FACT_KINDS = [
+  "checks_finished",
+  ...PR_KINDS,
+] as const satisfies readonly SessionChangeKind[];
+
+/**
+ * What an outcome fact says of its trust: a row with no stamp (written before
+ * it existed) or a level a hold acts on (`keyed`, `system`) says nothing; any
+ * other level, one this code does not know included, is shown as `asserted`
+ * (an allow-list: unknown fails CLOSED).
+ */
+function unverifiedMark(trust: string | null): { trust?: "asserted" } {
+  return trust === null || trust === "keyed" || trust === "system"
+    ? {}
+    : { trust: "asserted" };
+}
+
+/**
+ * The dev-fact events (`pr_merged`, `pr_closed`, `checks_finished`) of one or
+ * MANY sessions, in ONE read: what `listSessionChanges` reports for its
+ * session, and what the conversation feed reports for its whole set. Each
+ * read walks a day of every dev fact on the pod (the `timestamp` bound below,
+ * ~1,300 rows, 5-15 ms on the founder's pod), whatever the number of
+ * sessions, so a set is read once, never once per session (it was 1.6M reads
+ * and 9% of database time over 3.5 days, 10 Dec 2026).
+ *
+ * A fact belongs to the session it names (`data.sessionId`), else to the
+ * first session that declared its PR (`sessionDevFactWhere`, clause by
+ * clause, as the timeline attributes it): one fact is one event, never two
+ * events with one id. Page: the oldest `limit` facts of the whole set, so a
+ * merged page keeps the exclusive-cursor contract.
+ */
+export async function readSessionOutcomeFacts(p: {
+  /** `createdAt` bounds a first read (no `floor`): see `sessionFactsFirstReadSince`. */
+  sessions: ReadonlyArray<{
+    id: string;
+    expectedOutputs: unknown;
+    createdAt: Date | string;
+  }>;
+  userId: string;
+  kinds: ReadonlySet<SessionChangeKind>;
+  /** Exclusive millisecond ISO floor; null = no floor. */
+  floor: string | null;
+  limit: number;
+}): Promise<{
+  events: Array<{ sessionId: string; event: SessionChangeEventBody }>;
+  hasMore: boolean;
+}> {
+  const prKinds = PR_KINDS.filter((k) => p.kinds.has(k));
+  const checksKind = p.kinds.has("checks_finished");
+  if ((prKinds.length === 0 && !checksKind) || p.sessions.length === 0) {
+    return { events: [], hasMore: false };
+  }
+  const { floor, limit } = p;
+  // A cursor's floor, else the sessions' own start (a first read): always a
+  // constant lower bound on the events read and its earlier-run probe.
+  const bound = floor ?? sessionFactsFirstReadSince(p.sessions);
+  const types = prKinds.map((k) =>
+    k === "pr_merged"
+      ? DEV_LOOP_EVENT_TYPES.prMerged
+      : DEV_LOOP_EVENT_TYPES.prClosed
+  );
+  const ci = DEV_LOOP_EVENT_TYPES.ciFinished;
+  const refsOf = p.sessions.map((s) => ({
+    id: s.id,
+    refs: sessionPullRequestRefs(s.expectedOutputs),
+  }));
+  // Each session's clause of THE rule, built once: the WHERE ors them, and
+  // the CASE below says which session a fact belongs to by the same clauses.
+  const ofSession = refsOf.map(({ id, refs }) => ({
+    id,
+    declares: refs.length > 0,
+    where: sessionDevFactWhere(id, refs),
+  }));
+  // One session: its id, no CASE (the read it always was). Many: a fact
+  // stamped for one of them is that one's; a fact past the first WHEN names
+  // none of them (the WHERE admits a stamp only from the set), so a session's
+  // clause is true there only through a PR it declared, and the first
+  // declaring session wins.
+  const ids = refsOf.map((r) => r.id);
+  const stamped = drizzleSql`${eventsTable.data}->>'sessionId'`;
+  const owner =
+    refsOf.length === 1
+      ? drizzleSql<string>`${refsOf[0]!.id}::text`
+      : drizzleSql<string>`case when ${inArray(stamped, ids)} then ${stamped}${drizzleSql.join(
+          ofSession
+            .filter((s) => s.declares)
+            .map((s) => drizzleSql` when ${s.where} then ${s.id}::text`),
+          drizzleSql``
+        )} end`;
+  // When the pod HEARD of it, not when it happened: a webhook that lands
+  // after the caller's cursor moved past `merged_at` is still news.
+  const heardAt = msIso(
+    drizzleSql`coalesce((${eventsTable.data}->>'ingestedAt')::timestamptz, ${eventsTable.timestamp})`
+  );
+  // The door's `since` is the SAME lower bound the strict predicates below
+  // state (a cursor less its day of slack, else the sessions' start less the
+  // lead): they stay as written, the door adds the planner's window.
+  const factsSince = new Date(
+    floor ? Date.parse(floor) - DAY_MS : Date.parse(bound)
+  );
+  const rows = await readEvents(
+    { types: checksKind ? [...types, ci] : types, since: factsSince },
+    (ev) => {
+      const e = ev.c;
+      return db
+        .select({
+          id: e.id,
+          type: e.type,
+          data: e.data,
+          at: heardAt,
+          sessionId: owner,
+          // The pod's own stamp on how the fact arrived (`data.trust`).
+          trust: drizzleSql<string | null>`${e.data}->>'trust'`,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            or(...ofSession.map((s) => s.where)),
+            eventVisibleWhere({ userId: p.userId, roster: false }),
+            ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : []),
+            // No cursor: the sessions' own start bounds the read (constant).
+            ...(floor
+              ? []
+              : [drizzleSql`${e.timestamp} > ${bound}::timestamptz`]),
+            ...(floor
+              ? [
+                  // The raw column first: it walks the timestamp index (and the
+                  // hypertable's chunks). Stated limit: a fact that HAPPENED more
+                  // than a day before the pod heard of it is not reported.
+                  drizzleSql`${e.timestamp} > ${floor}::timestamptz - interval '1 day'`,
+                  drizzleSql`${heardAt} > ${floor}`,
+                ]
+              : [])
+          )
+        )
+        .orderBy(asc(heardAt), asc(e.id))
+        .limit(limit + 1);
+    }
+  );
+  const events: Array<{ sessionId: string; event: SessionChangeEventBody }> =
+    [];
+  for (const r of rows.slice(0, limit)) {
+    const d = (r.data ?? {}) as Record<string, unknown>;
+    if (r.type === ci) {
+      const checks = checksOf(d);
+      if (checks) {
+        events.push({
+          sessionId: r.sessionId,
+          event: {
+            kind: "checks_finished",
+            id: `event:${r.id}`,
+            at: r.at,
+            ...unverifiedMark(r.trust),
+            checks,
+            untrusted: Boolean(checks.early),
+            ...(checks.early
+              ? {
+                  earlyFenced: fenceUntrustedData(
+                    checks.early
+                      .map(
+                        (f) =>
+                          `${f.file ?? "(unknown file)"}${f.hint ? `: ${f.hint}` : ""}`
+                      )
+                      .join("\n"),
+                    "github actions early tripwires failure"
+                  ),
+                }
+              : {}),
+          },
+        });
+      }
+      continue;
+    }
+    const repo = typeof d.repo === "string" ? d.repo : null;
+    const number = typeof d.number === "number" ? d.number : null;
+    const url = typeof d.url === "string" ? d.url : null;
+    if (!repo || number === null || !url) continue;
+    const title =
+      typeof d.title === "string" && d.title.trim() ? d.title : null;
+    events.push({
+      sessionId: r.sessionId,
+      event: {
+        kind:
+          r.type === DEV_LOOP_EVENT_TYPES.prMerged ? "pr_merged" : "pr_closed",
+        id: `event:${r.id}`,
+        at: r.at,
+        ...unverifiedMark(r.trust),
+        untrusted: true,
+        fenced: title
+          ? fenceUntrustedData(title, "github pull request title")
+          : null,
+        pr: {
+          repo,
+          number,
+          url,
+          title,
+          intoDefault:
+            typeof d.intoDefault === "boolean" ? d.intoDefault : null,
+          base: typeof d.base === "string" ? d.base : null,
+        },
+      },
+    });
+  }
+  return { events, hasMore: rows.length > limit };
 }
 
 export async function listSessionChanges(p: {
@@ -537,6 +864,7 @@ export async function listSessionChanges(p: {
       status: true,
       updatedAt: true,
       expectedOutputs: true,
+      createdAt: true,
     },
   });
   if (!session) return null;
@@ -761,93 +1089,16 @@ export async function listSessionChanges(p: {
     }
   }
 
-  const prKinds = (["pr_merged", "pr_closed"] as const).filter((k) =>
-    p.kinds.has(k)
-  );
-  const checksKind = p.kinds.has("checks_finished");
-  if (prKinds.length > 0 || checksKind) {
-    const types = prKinds.map((k) =>
-      k === "pr_merged"
-        ? DEV_LOOP_EVENT_TYPES.prMerged
-        : DEV_LOOP_EVENT_TYPES.prClosed
-    );
-    const ci = DEV_LOOP_EVENT_TYPES.ciFinished;
-    // When the pod HEARD of it, not when it happened: a webhook that lands
-    // after the caller's cursor moved past `merged_at` is still news.
-    const heardAt = msIso(
-      drizzleSql`coalesce((${eventsTable.data}->>'ingestedAt')::timestamptz, ${eventsTable.timestamp})`
-    );
-    const rows = await db
-      .select({
-        id: eventsTable.id,
-        type: eventsTable.type,
-        data: eventsTable.data,
-        at: heardAt,
-      })
-      .from(eventsTable)
-      .where(
-        and(
-          inArray(eventsTable.type, checksKind ? [...types, ci] : types),
-          sessionDevFactWhere(
-            session.id,
-            sessionPullRequestRefs(session.expectedOutputs)
-          ),
-          eventVisibleWhere({ userId: p.userId, roster: false }),
-          ...(checksKind ? [firstSettledRunWhere(ci)] : []),
-          ...(floor
-            ? [
-                // The raw column first: it walks the timestamp index (and the
-                // hypertable's chunks). Stated limit: a fact that HAPPENED more
-                // than a day before the pod heard of it is not reported.
-                drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 day'`,
-                drizzleSql`${heardAt} > ${floor}`,
-              ]
-            : [])
-        )
-      )
-      .orderBy(asc(heardAt), asc(eventsTable.id))
-      .limit(limit + 1);
-    sourceHasMore ||= rows.length > limit;
-    for (const r of rows.slice(0, limit)) {
-      const d = (r.data ?? {}) as Record<string, unknown>;
-      if (r.type === ci) {
-        const checks = checksOf(d);
-        if (checks) {
-          cursored.push({
-            kind: "checks_finished",
-            id: `event:${r.id}`,
-            at: r.at,
-            checks,
-          });
-        }
-        continue;
-      }
-      const repo = typeof d.repo === "string" ? d.repo : null;
-      const number = typeof d.number === "number" ? d.number : null;
-      const url = typeof d.url === "string" ? d.url : null;
-      if (!repo || number === null || !url) continue;
-      const title =
-        typeof d.title === "string" && d.title.trim() ? d.title : null;
-      cursored.push({
-        kind:
-          r.type === DEV_LOOP_EVENT_TYPES.prMerged ? "pr_merged" : "pr_closed",
-        id: `event:${r.id}`,
-        at: r.at,
-        untrusted: true,
-        fenced: title
-          ? fenceUntrustedData(title, "github pull request title")
-          : null,
-        pr: {
-          repo,
-          number,
-          url,
-          title,
-          intoDefault:
-            typeof d.intoDefault === "boolean" ? d.intoDefault : null,
-          base: typeof d.base === "string" ? d.base : null,
-        },
-      });
-    }
+  if (OUTCOME_FACT_KINDS.some((k) => p.kinds.has(k))) {
+    const facts = await readSessionOutcomeFacts({
+      sessions: [session],
+      userId: p.userId,
+      kinds: p.kinds,
+      floor,
+      limit,
+    });
+    sourceHasMore ||= facts.hasMore;
+    for (const f of facts.events) cursored.push(f.event);
   }
 
   const moveKinds = p.kinds.has("status_moved") || p.kinds.has("hold_set");
@@ -919,6 +1170,7 @@ export async function listSessionChanges(p: {
         .from(links)
         .where(
           and(
+            liveLinkWhere(),
             eq(links.fromType, "session" as never),
             eq(links.fromId, session.id),
             eq(links.linkType, DEPENDENCY_LINK_TYPE),
@@ -935,6 +1187,7 @@ export async function listSessionChanges(p: {
               id: focusSessions.id,
               title: focusSessions.title,
               goal: focusSessions.goal,
+              closedNotDone: closedNotDoneRecordedSql(),
             })
             .from(focusSessions)
             .where(
@@ -980,6 +1233,9 @@ export async function listSessionChanges(p: {
       const titleOf = new Map(
         named.map((r) => [r.id, resolveSessionTitle(r) || null])
       );
+      const closedNotDoneOf = new Map(
+        named.map((r) => [r.id, r.closedNotDone])
+      );
       sourceHasMore ||= rows.length > limit;
       for (const r of rows.slice(0, limit)) {
         const t = readTransition(r.transition);
@@ -994,7 +1250,11 @@ export async function listSessionChanges(p: {
             sessionId: t.subjectId,
             title: titleOf.get(t.subjectId) ?? null,
             status: t.to,
-            delivered: t.category === "done",
+            delivered:
+              sessionClosedAs(
+                t.to,
+                closedNotDoneOf.get(t.subjectId) ?? false
+              ) === "done",
           },
         });
       }
@@ -1003,29 +1263,44 @@ export async function listSessionChanges(p: {
 
   if (p.kinds.has("signal_raised")) {
     const raisedAt = msIso(drizzleSql`${eventsTable.timestamp}`);
-    const rows = await db
-      .select({ id: eventsTable.id, data: eventsTable.data, at: raisedAt })
-      .from(eventsTable)
-      .where(
-        and(
-          eq(eventsTable.type, "focus_session.signal.completed"),
-          // Subject type first: the (subject_type, subject_id, timestamp)
-          // index (`idx_events_subject`) needs its leading column.
-          eq(eventsTable.subjectType, "focus_session"),
-          eq(eventsTable.subjectId, session.id),
-          eventVisibleWhere({ userId: p.userId, roster: false }),
-          ...(floor
-            ? [
-                // The raw column first (the timestamp index), then the
-                // millisecond cursor.
-                drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
-                drizzleSql`${raisedAt} > ${floor}`,
-              ]
-            : [])
-        )
-      )
-      .orderBy(asc(eventsTable.timestamp), asc(eventsTable.id))
-      .limit(limit + 1);
+    // A first read (no cursor) is bounded like the dev facts' first read: a
+    // signal is raised on the session, so never before it began (less
+    // `SESSION_FACT_LEAD_DAYS`, the same constant); unbounded, it planned
+    // every events chunk.
+    const signalsSince = floor ? null : sessionFactsFirstReadSince([session]);
+    const signalsFrom = new Date(
+      floor ? Date.parse(floor) - 60_000 : Date.parse(signalsSince!)
+    );
+    const rows = await readEvents(
+      { types: ["focus_session.signal.completed"], since: signalsFrom },
+      (ev) =>
+        db
+          .select({ id: ev.c.id, data: ev.c.data, at: raisedAt })
+          .from(ev.from)
+          .where(
+            and(
+              ev.where,
+              // Subject type first: the (subject_type, subject_id, timestamp)
+              // index (`idx_events_subject`) needs its leading column.
+              eq(ev.c.subjectType, "focus_session"),
+              eq(ev.c.subjectId, session.id),
+              eventVisibleWhere({ userId: p.userId, roster: false }),
+              ...(floor
+                ? [
+                    // The raw column first (the timestamp index), then the
+                    // millisecond cursor.
+                    drizzleSql`${ev.c.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
+                    drizzleSql`${raisedAt} > ${floor}`,
+                  ]
+                : []),
+              ...(signalsSince
+                ? [drizzleSql`${ev.c.timestamp} > ${signalsSince}::timestamptz`]
+                : [])
+            )
+          )
+          .orderBy(asc(ev.c.timestamp), asc(ev.c.id))
+          .limit(limit + 1)
+    );
     sourceHasMore ||= rows.length > limit;
     for (const r of rows.slice(0, limit)) {
       const d = (r.data ?? {}) as Record<string, unknown>;
@@ -1040,6 +1315,57 @@ export async function listSessionChanges(p: {
           detail: typeof d.detail === "string" ? d.detail : "",
           escalated: d.escalated === true,
           url: typeof d.url === "string" ? d.url : null,
+        },
+      });
+    }
+  }
+
+  if (p.kinds.has("session_woken")) {
+    const firedAt = msIso(drizzleSql`${waits.settledAt}`);
+    const rows = await db
+      .select({
+        id: waits.id,
+        origin: waits.origin,
+        part: waits.subjectPart,
+        // The keys read, never the whole effect.
+        reason: drizzleSql<
+          string | null
+        >`coalesce(${waits.then}->'params'->>'reason', ${waits.then}->'params'->'hold'->>'reason')`,
+        at: firedAt,
+      })
+      .from(waits)
+      .where(
+        and(
+          firedSessionWakeWhere([session.id]),
+          ...(floor
+            ? [
+                // The raw column first, then the millisecond cursor.
+                drizzleSql`${waits.settledAt} > ${floor}::timestamptz`,
+                drizzleSql`${firedAt} > ${floor}`,
+              ]
+            : [])
+        )
+      )
+      .orderBy(asc(firedAt), asc(waits.id))
+      .limit(limit + 1);
+    sourceHasMore ||= rows.length > limit;
+    for (const r of rows.slice(0, limit)) {
+      const reason = r.reason?.trim() ? r.reason : null;
+      cursored.push({
+        kind: "session_woken",
+        id: `wait:${r.id}`,
+        at: r.at,
+        untrusted: reason !== null,
+        fenced: reason
+          ? fenceUntrustedData(reason, "synap session wake reason")
+          : null,
+        woken: {
+          waitId: r.id,
+          origin: r.origin,
+          bySessionId: r.part?.startsWith("lane:")
+            ? r.part.slice("lane:".length)
+            : null,
+          reason,
         },
       });
     }

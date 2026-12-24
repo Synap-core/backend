@@ -96,9 +96,9 @@
       }
     },
     "disks": {
-      "description": "df -B1 of the deploy dir (label data) and of Docker's data root (label docker). Both entries are listed even when they are on one filesystem. A disk df cannot read is left out. usedPct is df's Use%: used / (used + avail).",
+      "description": "df -B1 of the deploy dir (label data), of Docker's data root (label docker) and of the local backup copies' dir, deploy/backups/postgres (label backups, often a second disk mounted there). Every entry is listed even when several are on one filesystem; device (df's Filesystem column) then names the same filesystem, and the pod draws them as one disk. A disk df cannot read, or a dir that does not exist, is left out. usedPct is df's Use%: used / (used + avail).",
       "type": "array",
-      "maxItems": 2,
+      "maxItems": 3,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -111,8 +111,9 @@
           "usedPct"
         ],
         "properties": {
-          "label": { "enum": ["data", "docker"] },
+          "label": { "enum": ["data", "docker", "backups"] },
           "path": { "type": "string", "pattern": "^/" },
+          "device": { "type": "string", "pattern": "^\\S{1,200}$" },
           "totalBytes": { "type": "integer", "minimum": 0 },
           "usedBytes": { "type": "integer", "minimum": 0 },
           "availBytes": { "type": "integer", "minimum": 0 },
@@ -131,6 +132,11 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
         },
         "buildCacheBytes": { "type": "integer", "minimum": 0 },
+        "imagesBytes": {
+          "description": "Every image layer Docker holds (the API's LayersSize): the images row of the Storage page. Optional: a host sampler before 7 Dec 2026 does not write it.",
+          "type": "integer",
+          "minimum": 0
+        },
         "imagesReclaimableBytes": { "type": "integer", "minimum": 0 }
       }
     }

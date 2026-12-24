@@ -41,10 +41,21 @@ export const CONSOLE_PAGES = {
   // Rules: the guidelines pushed into every piece of work in their scope
   // (founder, 19 Nov 2026, document b387ca45 §9). What runs by itself is
   // `automations`; who may act without asking is `governance` (Approvals).
-  rules: { path: "/rules", audience: "admin", focus: true, verb: "see-all" },
+  // Tools and Rules open to members, read-only (decision 8ec6b558): their
+  // reads are floored on the caller (pod-admin route-policy).
+  // Under Know-how since 11 Dec 2026 (`/rules` redirects there).
+  rules: {
+    path: "/knowhow/rules",
+    audience: "member",
+    focus: true,
+    verb: "see-all",
+  },
+  // Automations, Members and Marketplace open to members (Lane M, decision
+  // 8ec6b558): read-only lists floored on the caller; a member's install is
+  // a request (pod-admin route-policy says how, page by page).
   automations: {
     path: "/automations",
-    audience: "admin",
+    audience: "member",
     focus: true,
     verb: "see-all",
   },
@@ -58,8 +69,25 @@ export const CONSOLE_PAGES = {
     focus: true,
     verb: "manage",
   },
+  // Approvals' two tuning pages (D5: they moved from the desktop's Settings ›
+  // Approvals): how many writes an agent may run on its own per day, and what
+  // agents did that an approval could change.
+  writeLimits: {
+    path: "/approvals/limits",
+    audience: "admin",
+    focus: false,
+    verb: "manage",
+  },
+  calibration: {
+    path: "/approvals/calibration",
+    audience: "admin",
+    focus: false,
+    verb: "manage",
+  },
+  // Devices (decision 78fc3fa1): the page moved to `/devices`, the old
+  // address redirects. The id stays `computers` so client links keep working.
   computers: {
-    path: "/computers",
+    path: "/devices",
     audience: "admin",
     focus: true,
     verb: "see-all",
@@ -71,14 +99,24 @@ export const CONSOLE_PAGES = {
     verb: "see-all",
   },
   keys: { path: "/keys", audience: "admin", focus: true, verb: "see-all" },
-  members: { path: "/members", audience: "admin", focus: true, verb: "manage" },
-  sources: { path: "/sources", audience: "admin", focus: true, verb: "manage" },
+  members: {
+    path: "/members",
+    audience: "member",
+    focus: true,
+    verb: "manage",
+  },
+  sources: {
+    path: "/sources",
+    audience: "member",
+    focus: true,
+    verb: "manage",
+  },
   // What is ON the pod: capabilities, their actions, skills (`?tab=` installed
   // · actions · skills; `?focus=<capabilityId>` on installed and actions).
-  tools: { path: "/tools", audience: "admin", focus: true, verb: "manage" },
+  tools: { path: "/tools", audience: "member", focus: true, verb: "manage" },
   marketplace: {
     path: "/marketplace",
-    audience: "admin",
+    audience: "member",
     focus: true,
     verb: "manage",
   },
@@ -109,6 +147,16 @@ export const CONSOLE_PAGES = {
   /** The signed-in person's own vault. */
   myVault: {
     path: "/my-vault",
+    audience: "member",
+    focus: false,
+    verb: "manage",
+  },
+  /**
+   * How the signed-in person reviews, and the pod's defaults for how agents
+   * act (reversible writes, tidying their own work): Settings in the console.
+   */
+  reviewSettings: {
+    path: "/settings/review",
     audience: "member",
     focus: false,
     verb: "manage",
@@ -155,6 +203,41 @@ type FocusPageId = {
     : never;
 }[ConsolePageId];
 
+/**
+ * The pod's feature mark (`GET /health` `features`) for a console page a
+ * released pod may not serve yet. A page listed here is served only by a pod
+ * whose `/health` lists its mark; a page not listed is served by every pod.
+ * A client shows its link only where {@link consolePageServed} says so, so an
+ * older pod is never sent to a page it would answer with a 404.
+ * The strings are a wire contract: never rename one, add a new mark instead.
+ */
+export const CONSOLE_PAGE_FEATURES = {
+  /** `/approvals` (backend#1191): earlier pods served `/governance`. */
+  governance: "approvals-page",
+  /** `/approvals/limits` and `/approvals/calibration`: one release, one mark. */
+  writeLimits: "approvals-limits-calibration",
+  calibration: "approvals-limits-calibration",
+} as const satisfies Partial<Record<ConsolePageId, string>>;
+
+/** Every console page mark, once each (`POD_FEATURES` serves them). */
+export const CONSOLE_FEATURE_MARKS: readonly string[] = Array.from(
+  new Set<string>(Object.values(CONSOLE_PAGE_FEATURES))
+);
+
+/**
+ * Does this pod serve the console page? `features` is the pod's `/health`
+ * `features` as read; absent or unreadable (an older pod) means only the
+ * unmarked pages.
+ */
+export function consolePageServed(
+  page: ConsolePageId,
+  features: readonly string[] | null | undefined
+): boolean {
+  const mark = (CONSOLE_PAGE_FEATURES as Partial<Record<string, string>>)[page];
+  if (!mark) return true;
+  return Array.isArray(features) && features.includes(mark);
+}
+
 /** Review's views (`/review?type=`). */
 export const CONSOLE_REVIEW_TYPES = [
   "access",
@@ -172,7 +255,7 @@ export type ConsoleAppVia = (typeof CONSOLE_APP_VIAS)[number];
 export const CONSOLE_OBJECT_PAGES = {
   computer: { audience: "admin" },
   /**
-   * One of the person's OWN computers (`/my-computers/<id>`), the page a
+   * One of the person's OWN computers (`/my-devices/<id>`), the page a
    * member manages it on. `consoleLink` sends a non-admin's `computer` here.
    */
   myComputer: { audience: "member" },
@@ -185,6 +268,11 @@ export const CONSOLE_OBJECT_PAGES = {
   connectionRequest: { audience: "admin" },
   /** A key request is decided by its own person, admin or not. */
   keyRequest: { audience: "member" },
+  /**
+   * A request to widen an EXISTING key (Access P3): decided by the key's
+   * owner or a pod admin, so a member opens their own.
+   */
+  accessRequest: { audience: "member" },
 } as const satisfies Record<string, { audience: ConsoleAudience }>;
 
 export type ConsoleTarget =
@@ -197,7 +285,8 @@ export type ConsoleTarget =
   | { page: "space"; id: string }
   | { page: "application"; via: ConsoleAppVia; id: string }
   | { page: "connectionRequest"; id: string }
-  | { page: "keyRequest"; id: string };
+  | { page: "keyRequest"; id: string }
+  | { page: "accessRequest"; id: string };
 
 // ─── The origin ──────────────────────────────────────────────────────────────
 
@@ -250,11 +339,11 @@ export function consolePath(target: ConsoleTarget): string | null {
   switch (t.page) {
     case "computer": {
       const id = nonEmpty(t.id);
-      return id ? `/computers/${encodeURIComponent(id)}` : null;
+      return id ? `/devices/${encodeURIComponent(id)}` : null;
     }
     case "myComputer": {
       const id = nonEmpty(t.id);
-      return id ? `/my-computers/${encodeURIComponent(id)}` : null;
+      return id ? `/my-devices/${encodeURIComponent(id)}` : null;
     }
     case "agent": {
       const id = nonEmpty(t.id);
@@ -278,6 +367,10 @@ export function consolePath(target: ConsoleTarget): string | null {
     case "keyRequest": {
       const id = nonEmpty(t.id);
       return id ? `/keys/requests/${encodeURIComponent(id)}` : null;
+    }
+    case "accessRequest": {
+      const id = nonEmpty(t.id);
+      return id ? `/access/requests/${encodeURIComponent(id)}` : null;
     }
   }
   if (!isPageId(t.page)) return null;
@@ -327,6 +420,9 @@ export function accessRequestConsoleTarget(
   if (target.kind === "key-request") {
     return { page: "keyRequest", id: target.id };
   }
+  if (target.kind === "access-request") {
+    return { page: "accessRequest", id: target.id };
+  }
   return null;
 }
 
@@ -358,7 +454,8 @@ export function consoleVerb(target: ConsoleTarget): ConsoleVerb {
   if (
     target.page === "review" ||
     target.page === "connectionRequest" ||
-    target.page === "keyRequest"
+    target.page === "keyRequest" ||
+    target.page === "accessRequest"
   ) {
     return "review";
   }
@@ -404,7 +501,7 @@ export function consoleLink(
 ): ConsoleLink | null {
   if (!target) return null;
   // A member manages their own computer on its member page; the pod's
-  // /my-computers/<id> reads a computer that is not theirs as not found.
+  // /my-devices/<id> reads a computer that is not theirs as not found.
   if (target.page === "computer" && (role ?? "member") !== "admin") {
     target = { page: "myComputer", id: target.id };
   }
@@ -460,6 +557,19 @@ export const POD_ADMIN_SYSTEM_SLUG = "pod-admin";
 /** The roles in that space that make a person a pod admin. */
 export const POD_ADMIN_ROLES = ["owner", "admin"] as const;
 
+/**
+ * An ownership invite ("Change the owner", founder 15 Dec 2026): a POD invite
+ * whose role is `owner`. Only the owner's `workspaces.changeOwner` makes one;
+ * accepting it hands the pod over. ONE rule, read by the pod's accept door
+ * and by pod admin's invite page. A space invite with role `owner` is not one.
+ */
+export function isOwnershipInvite(invite: {
+  type: string;
+  role: string;
+}): boolean {
+  return invite.type === "pod" && invite.role === "owner";
+}
+
 /** A row of the person's own workspace list, as `workspaces.list` returns it. */
 export interface PodAdminMembershipRow {
   role?: string | null;
@@ -496,4 +606,53 @@ export function consoleRoleFromWorkspaces(
 ): ConsoleAudience | null {
   if (!rows) return null;
   return rows.some(isPodAdminMembership) ? "admin" : "member";
+}
+
+// ─── Which console a person sees (founder, 15 Dec 2026) ─────────────────────
+
+/**
+ * Where a person's own "Show pod operations" choice lives: one key of
+ * `user_preferences.ui_preferences` (`preferences.setShowOperations` merges
+ * it, `preferences.consoleView` reads it). No column of its own.
+ */
+export const CONSOLE_PREFERENCES_KEY = "console" as const;
+
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
+
+/**
+ * The person's "Show pod operations" choice read from their
+ * `uiPreferences` (any shape: an older row has none). Off unless it says
+ * `true`, so a missing or malformed value shows the simpler console.
+ */
+export function showsOperations(uiPreferences: unknown): boolean {
+  if (!uiPreferences || typeof uiPreferences !== "object") return false;
+  const own = (uiPreferences as Record<string, unknown>)[
+    CONSOLE_PREFERENCES_KEY
+  ];
+  if (!own || typeof own !== "object") return false;
+  return (own as { showOperations?: unknown }).showOperations === true;
+}
+
+/**
+ * The console a person is shown (founder, 15 Dec 2026, managed pods U1):
+ *
+ *   - a pod ADMIN always gets the admin console (they run operations);
+ *   - the pod OWNER gets the member console unless their own "Show pod
+ *     operations" choice is on: in a managed pod the client's owner uses the
+ *     app and the operator runs it; the owner can turn operations on, and
+ *     off again, at any time;
+ *   - everyone else gets the member console.
+ *
+ * It shapes what the console OFFERS (menu, Home, setup) and never what the
+ * person may do: an owner keeps every owner power whatever they see, and
+ * every read and write is still checked on the pod.
+ */
+export function consoleViewFor(
+  podRole: PodAdminRoleName | null,
+  operationsOn: boolean
+): ConsoleAudience {
+  if (podRole === "admin") return "admin";
+  if (podRole === "owner") return operationsOn ? "admin" : "member";
+  return "member";
 }

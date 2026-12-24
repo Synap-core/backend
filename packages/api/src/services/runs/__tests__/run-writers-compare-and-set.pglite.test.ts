@@ -34,6 +34,9 @@ const h = vi.hoisted(() => ({
   settled: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -80,10 +83,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   playbookRuns,
+  sessionStageRuns,
   proposals,
   entities,
   focusSessions,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { recordExecutorResult } from "../../playbooks/run-playbook.js";
@@ -169,9 +174,11 @@ describe("run status writers write only onto a LIVE run", () => {
   beforeAll(async () => {
     for (const t of [
       playbookRuns,
+      sessionStageRuns,
       proposals,
       entities,
       lifecycleTransitionOutbox,
+      eventOutbox,
       focusSessions,
     ]) {
       await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));

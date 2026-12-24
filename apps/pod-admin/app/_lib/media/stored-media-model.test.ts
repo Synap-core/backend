@@ -6,6 +6,8 @@ import {
   freshFor,
   imageDraw,
   inlineMediaKind,
+  inlinePictureSrc,
+  INLINE_PICTURE_MAX,
   isInlineImage,
   isRetryable,
   MediaSignError,
@@ -422,5 +424,28 @@ describe("documentFileMedia — audio is media too", () => {
     );
     expect(documentFileMedia(DOC, "application/pdf")).toBeNull();
     expect(documentFileMedia(DOC, "application/octet-stream")).toBeNull();
+  });
+});
+
+describe("inlinePictureSrc — a picture a value carries inline", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+  // Rules out: an SVG (a script-capable document) or an outside address
+  // reaching an <img> because it came inside a value instead of a file.
+  it("draws only an allowlisted raster data URL, never an SVG, a URL or a broken one", () => {
+    expect(inlinePictureSrc(PNG)).toBe(PNG);
+    expect(inlinePictureSrc("data:image/webp;base64,AAAA")).toBe(
+      "data:image/webp;base64,AAAA"
+    );
+    expect(inlinePictureSrc("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
+    expect(inlinePictureSrc("data:text/html;base64,PGI+")).toBeNull();
+    expect(inlinePictureSrc("https://evil.example/a.png")).toBeNull();
+    expect(inlinePictureSrc("data:image/png,<svg>")).toBeNull();
+    expect(inlinePictureSrc(`${PNG}" onerror="x`)).toBeNull();
+    expect(inlinePictureSrc(null)).toBeNull();
+  });
+
+  it("refuses a picture longer than the cap", () => {
+    const long = `data:image/png;base64,${"A".repeat(INLINE_PICTURE_MAX)}`;
+    expect(inlinePictureSrc(long)).toBeNull();
   });
 });

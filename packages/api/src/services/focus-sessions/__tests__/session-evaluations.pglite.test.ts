@@ -14,6 +14,7 @@
  * `expireSessionEphemerals` (own proposal sweep, not under test).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -35,6 +36,7 @@ const h = vi.hoisted(() => ({
     close: () => Promise<void>;
   },
   capability: null as unknown,
+  capabilityArgs: [] as Array<Record<string, unknown>>,
   emitted: [] as Array<Record<string, unknown>>,
 }));
 
@@ -64,13 +66,22 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
 });
 
 vi.mock("../../capabilities/execute-capability.js", () => ({
-  executeCapability: async () => h.capability,
+  executeCapability: async (args: Record<string, unknown>) => {
+    h.capabilityArgs.push(args);
+    return h.capability;
+  },
 }));
 
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  // The session facts are OWED and delivered by the outbox (durable-events
+  // E2, FULL): captured at the real door, in the shape their fan-out has.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      h.emitted.push(f);
+    }),
     emitSideEffects: async (e: Record<string, unknown>) => {
       h.emitted.push(e);
     },
@@ -144,6 +155,7 @@ import {
   db as testDb,
   setSessionStatus,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   playbooks,
   playbookRuns,
@@ -155,14 +167,20 @@ import {
   projectMembers,
   workspaces,
   workspaceMembers,
+  apiKeys,
+  sessionRunners,
 } from "@synap/database";
 import {
   recordSessionEvaluation,
   attachSessionVerdicts,
   escalateFailingCriteria,
+  isClippedUnmeasured,
+  CLIPPED_MATERIAL_EVIDENCE,
+  MAX_CLIPPED_JUDGE_VERDICTS,
   MAX_NON_HUMAN_ATTEMPTS,
 } from "../evaluations/record.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
+import { loadOpenRequiredWork } from "../close-not-done.js";
 import { completeFocusSession } from "../complete-session.js";
 import { FOCUS_SESSION_CLOSE_ACTION } from "../close-event.js";
 import { updateFocusSession } from "../update-session.js";
@@ -279,7 +297,10 @@ describe("session evaluations", () => {
     // and its workspace floor (decision C).
     for (const t of [
       focusSessions,
+      eventOutbox,
       lifecycleTransitionOutbox,
+      // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+      sessionRunners,
       playbooks,
       playbookRuns,
       proposals,
@@ -290,14 +311,26 @@ describe("session evaluations", () => {
       projectMembers,
       workspaces,
       workspaceMembers,
+      apiKeys,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
     await h.client!.exec(
       readFileSync(
         join(
           dirname(fileURLToPath(import.meta.url)),
           "../../../../../database/migrations/0267_session_criteria_and_evaluations.sql"
+        ),
+        "utf8"
+      )
+    );
+    await h.client!.exec(
+      readFileSync(
+        join(
+          dirname(fileURLToPath(import.meta.url)),
+          "../../../../../database/migrations/0571_session_evaluations_criterion.sql"
         ),
         "utf8"
       )
@@ -310,6 +343,7 @@ describe("session evaluations", () => {
 
   beforeEach(() => {
     h.capability = null;
+    h.capabilityArgs.length = 0;
     h.emitted.length = 0;
   });
 
@@ -368,6 +402,80 @@ describe("session evaluations", () => {
       kinds: ["capability"],
     });
     expect((await rowsFor(id))[0]).toMatchObject({ verdict: "fail" });
+  });
+
+  // P8 (pathways): a KPI the pod measures. The criterion's `check.params`
+  // reach the verb, the evaluator's own keys win, and the measure's numbers
+  // are the grade's evidence.
+  it("capability: check.params reach the verb and a measure's detail is recorded as evidence", async () => {
+    const measure = {
+      op: "entities.list",
+      params: { profileSlug: "meeting" },
+      threshold: 10,
+      comparator: "gte",
+    };
+    const id = await seed({
+      criteria: [
+        {
+          key: "ten-meetings",
+          statement: "Ten meetings are logged",
+          check: {
+            kind: "capability",
+            capability: "measure.check",
+            // A stored bag that tries to aim the verb at another session.
+            params: { ...measure, sessionId: "not-this-one" },
+          },
+        },
+      ],
+    });
+    h.capability = {
+      kind: "run",
+      skillId: "s",
+      result: {
+        passed: false,
+        detail: {
+          value: 7,
+          threshold: 10,
+          comparator: "gte",
+          op: "entities.list",
+        },
+      },
+      ackState: "acked",
+    };
+    await evaluateSession({
+      sessionId: id,
+      userId: USER,
+      kinds: ["capability"],
+    });
+    expect(h.capabilityArgs).toHaveLength(1);
+    expect(h.capabilityArgs[0]).toMatchObject({
+      verbId: "measure.check",
+      userId: USER,
+      parameters: { ...measure, sessionId: id, criterionKey: "ten-meetings" },
+    });
+    const graded = await q<{
+      verdict: string;
+      rationale: string | null;
+      evidence: Record<string, unknown>;
+    }>(
+      `select verdict, rationale, evidence from session_evaluations where session_id = $1`,
+      [id]
+    ).then((r) => r.rows);
+    expect(graded).toEqual([
+      {
+        verdict: "fail",
+        rationale: "entities.list counted 7; the bar is at least 10.",
+        evidence: {
+          detail: "entities.list counted 7; the bar is at least 10.",
+          result: {
+            value: 7,
+            threshold: 10,
+            comparator: "gte",
+            op: "entities.list",
+          },
+        },
+      },
+    ]);
   });
 
   it("retry bound: a 3rd non-human attempt is refused; the 2nd failure of a REQUIRED criterion is spent, and evaluate_session files the human-owned slot", async () => {
@@ -675,6 +783,146 @@ describe("session evaluations", () => {
       evaluatorId: "other-model",
     });
     expect(ok.status).toBe("recorded");
+  });
+
+  /**
+   * Finding d294ec18 (A3): a judge `unmeasured` over CLIPPED material (the
+   * judge saw only part of the work) spent one of the two attempts, so two of
+   * them handed the criterion to the person with no real check made. It now
+   * spends none: it has its own bound (MAX_CLIPPED_JUDGE_VERDICTS), so a
+   * criterion whose work never fits still reaches the person, through the
+   * same door (`evaluate_session` → `escalateFailingCriteria`), told why.
+   * The judge rung's marking is pinned in `judge-material.test.ts`.
+   */
+  describe("a judge unmeasured over clipped material spends no attempt", () => {
+    const DOCS = [
+      { key: "docs", statement: "Docs updated", check: { kind: "judge" } },
+    ];
+    const judgeRow = (
+      id: string,
+      verdict: "fail" | "unmeasured",
+      clipped: boolean
+    ) =>
+      recordSessionEvaluation({
+        sessionId: id,
+        userId: USER,
+        agentUserId: AGENT,
+        criterionKey: "docs",
+        verdict,
+        evaluatorKind: "judge",
+        evaluatorId: "judge-model",
+        ...(clipped ? { evidence: { ...CLIPPED_MATERIAL_EVIDENCE } } : {}),
+      });
+    const session = (id: string) =>
+      q<{ criteria: unknown; expected_outputs: unknown[] }>(
+        `select criteria, expected_outputs from focus_sessions where id = $1`,
+        [id]
+      ).then((r) => ({
+        id,
+        userId: USER,
+        criteria: r.rows[0]!.criteria as never,
+        expectedOutputs: r.rows[0]!.expected_outputs as never,
+      }));
+
+    it("a clipped unmeasured, then a real fail: NOT spent, still the agent's move (the close door says so too)", async () => {
+      const id = await seed({ criteria: DOCS });
+      const first = await judgeRow(id, "unmeasured", true);
+      expect(first).toMatchObject({ status: "recorded", exhausted: false });
+      const second = await judgeRow(id, "fail", false);
+      // Before: two non-human rows = spent, and evaluate_session asked the person.
+      expect(second).toMatchObject({ status: "recorded", exhausted: false });
+      expect(
+        await escalateFailingCriteria({ sessionId: id, userId: USER })
+      ).toEqual([]);
+      const open = await loadOpenRequiredWork(await session(id));
+      expect(open.criteria.map((c) => c.key)).toEqual(["docs"]);
+      expect(open.waiting.criteria).toEqual([]);
+      // The next real check is the last one.
+      const third = await judgeRow(id, "fail", false);
+      expect(third).toMatchObject({
+        status: "recorded",
+        exhausted: true,
+        exhaustedBy: "attempts",
+      });
+    });
+
+    it("TWO clipped unmeasured verdicts still reach the person: spent, and evaluate_session files the slot saying the judge saw only part", async () => {
+      expect(MAX_CLIPPED_JUDGE_VERDICTS).toBe(2);
+      const id = await seed({ criteria: DOCS });
+      expect(await judgeRow(id, "unmeasured", true)).toMatchObject({
+        exhausted: false,
+      });
+      expect(await judgeRow(id, "unmeasured", true)).toMatchObject({
+        status: "recorded",
+        exhausted: true,
+        exhaustedBy: "clipped",
+      });
+      // Bounded: a third judge row is refused, so it is never re-judged forever.
+      expect(await judgeRow(id, "unmeasured", true)).toMatchObject({
+        status: "attempts_exhausted",
+        attempts: 2,
+      });
+      // Never passing, and no longer the agent's move: waiting on the person.
+      const open = await loadOpenRequiredWork(await session(id));
+      expect(open.criteria).toEqual([]);
+      expect(open.waiting.criteria.map((c) => c.key)).toEqual(["docs"]);
+      // The escalation door evaluate_session runs.
+      expect(
+        await escalateFailingCriteria({ sessionId: id, userId: USER })
+      ).toEqual(["docs"]);
+      const slots = (await sessionRow(id)).expected_outputs;
+      expect(slots).toHaveLength(1);
+      expect(slots[0]).toMatchObject({
+        kind: "criterion",
+        criterionKey: "docs",
+        owner: "human",
+        blockedReason: "decision",
+        why: 'The AI judge saw only part of the work 2 times — mark "Docs updated" pass or fail.',
+      });
+    });
+
+    it("a GENUINE unmeasured (whole material) still counts as an attempt", async () => {
+      const id = await seed({ criteria: DOCS });
+      expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
+        exhausted: false,
+      });
+      expect(await judgeRow(id, "unmeasured", false)).toMatchObject({
+        status: "recorded",
+        exhausted: true,
+        exhaustedBy: "attempts",
+      });
+      expect(
+        await escalateFailingCriteria({ sessionId: id, userId: USER })
+      ).toEqual(["docs"]);
+      expect((await sessionRow(id)).expected_outputs[0]!.why).toBe(
+        'Checked 2 times and still not passing — mark "Docs updated" pass or fail.'
+      );
+    });
+
+    it("only a JUDGE row can carry the exemption: posted evidence cannot claim it", () => {
+      const marked = { evidence: { ...CLIPPED_MATERIAL_EVIDENCE } };
+      expect(
+        isClippedUnmeasured({
+          ...marked,
+          evaluatorKind: "judge",
+          verdict: "unmeasured",
+        })
+      ).toBe(true);
+      expect(
+        isClippedUnmeasured({
+          ...marked,
+          evaluatorKind: "evidence",
+          verdict: "unmeasured",
+        })
+      ).toBe(false);
+      expect(
+        isClippedUnmeasured({
+          ...marked,
+          evaluatorKind: "judge",
+          verdict: "fail",
+        })
+      ).toBe(false);
+    });
   });
 
   it("check gate: a passing evaluation resumes a check-paused session and clears the record", async () => {

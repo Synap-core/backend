@@ -34,12 +34,15 @@ export function MembersByRoleSection({
   members,
   isLoading,
   isError,
+  onRetry,
   onOpenMember,
 }: {
   members: PodMember[];
   isLoading: boolean;
   isError: boolean;
-  onOpenMember: (member: PodMember) => void;
+  onRetry: () => void;
+  /** Absent for a member: their rows are read-only (no drawer, Lane M). */
+  onOpenMember?: (member: PodMember) => void;
 }) {
   const t = useT(CATALOGS);
   const search = useDebouncedQuery();
@@ -70,7 +73,10 @@ export function MembersByRoleSection({
       {isLoading ? (
         <ResourceRowSkeleton count={3} />
       ) : isError ? (
-        <ResourceRowError message="Couldn't load workspace members." />
+        <ResourceRowError
+          message="Couldn't load workspace members."
+          onRetry={onRetry}
+        />
       ) : members.length === 0 ? (
         <ResourceRowEmpty message="No workspace members yet." />
       ) : (
@@ -110,7 +116,9 @@ export function MembersByRoleSection({
                           kind: rolePillKind(m.primaryRole),
                           label: m.primaryRole,
                         }}
-                        onSelect={() => onOpenMember(m)}
+                        onSelect={
+                          onOpenMember ? () => onOpenMember(m) : undefined
+                        }
                       />
                     </div>
                   ))}

@@ -12,7 +12,19 @@
  *    (`!profileIsReused`), and every existing profile resolves as reused;
  *  - a system kind the template extends (`deal`) gets the template's
  *    lifecycle on first apply;
- *  - a reused profile that already declares a lifecycle KEEPS it.
+ *  - a system kind TWO spaces reuse (`campaign`, marketing + content-os): the
+ *    first space's OVERLAY is created and declared, the second reuses it (no
+ *    second overlay, nothing refused); never a pod-wide base def (founder,
+ *    2026-12-07: a template's lifecycle stays scoped to the space that makes
+ *    it; per-space lifecycles are the deferred C9 lens); a pod already holding
+ *    two overlays (none declared: the live state) declares the re-syncing
+ *    space's OWN overlay;
+ *  - a reused profile that already declares a lifecycle KEEPS it, reported as
+ *    `kept`, which does not withhold the stamp;
+ *  - the template's `lifecycle.initialStatus` becomes the status new things
+ *    start in (the link default every birth door reads), on a fresh apply AND
+ *    a re-apply onto a lifecycle that has none; an initial already set is
+ *    kept; one that is not an option is reported, never written.
  *
  * Schema: derived from the drizzle tables, plus the 0319 one-lifecycle index.
  */
@@ -49,6 +61,7 @@ vi.mock("../client-pg.js", async () => {
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
+import { layerOneUnconvergedLines } from "./lifecycle-convergence.js";
 import { ProfileResolutionService } from "../services/profile-resolution-service.js";
 import { buildStoredConstraints } from "./property-enum.js";
 
@@ -95,6 +108,7 @@ type CatalogProfile = {
   lifecycle?: {
     property: string;
     options: Array<{ key: string; category: string; humanOnly?: boolean }>;
+    initialStatus?: string;
   };
   [k: string]: unknown;
 };
@@ -121,8 +135,8 @@ beforeAll(async () => {
   await h.client!.exec(`
     create unique index if not exists profile_properties_pk
       on profile_properties (profile_id, property_def_id);
-    create unique index if not exists profile_workspace_access_pk
-      on profile_workspace_access (profile_id, workspace_id);
+    create unique index if not exists space_access_pk
+      on space_access (object_type, object_id, workspace_id);
     create unique index if not exists profile_properties_one_lifecycle_uniq
       on profile_properties (profile_id) where is_lifecycle;
   `);
@@ -134,7 +148,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from profile_properties; delete from property_defs; delete from profile_workspace_access; delete from profiles; delete from workspaces;`
+    `delete from profile_properties; delete from property_defs; delete from space_access; delete from profiles; delete from workspaces;`
   );
   WS = randomUUID();
   await q(
@@ -226,6 +240,145 @@ describe("reconcile declares the catalog lifecycle", () => {
     });
   });
 
+  describe("a system kind TWO spaces reuse (campaign: marketing + content-os, 2026-12-07)", () => {
+    // The kind the w4 conversion seeds: a system row with NO property defs, so
+    // every template that declares it REUSES it.
+    const seedCampaign = () =>
+      q(
+        `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, is_active, profile_kind)
+         values (gen_random_uuid(), 'campaign', 'Campaign', 'system', null, 'system', true, 'kind')`
+      );
+    const secondSpace = async (): Promise<string> => {
+      const id = randomUUID();
+      await q(
+        `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)
+         values ($1, 'Content OS', $2, '{}'::jsonb, now(), now())`,
+        [id, USER]
+      );
+      return id;
+    };
+    const reconcileIn = (workspaceId: string, profiles: CatalogProfile[]) =>
+      reconcileWorkspaceFromDefinition({
+        workspaceId,
+        userId: USER,
+        definition: { profiles } as never,
+      });
+    /** Every campaign-status def of the kind, linked or not; WS's first. */
+    const statusDefs = async () =>
+      (
+        await q<{ workspace_id: string | null; is_lifecycle: boolean | null }>(
+          `select pd.workspace_id, pp.is_lifecycle
+             from property_defs pd
+             join profiles p on p.id = pd.profile_id
+             left join profile_properties pp
+               on pp.property_def_id = pd.id and pp.profile_id = p.id
+            where p.slug = 'campaign' and pd.slug = 'campaign-status'`
+        )
+      ).sort(
+        (a, b) => Number(b.workspace_id === WS) - Number(a.workspace_id === WS)
+      );
+    const strip = (p: CatalogProfile) => {
+      const { lifecycle: _lc, ...rest } = p;
+      return rest as CatalogProfile;
+    };
+
+    it("non-vacuity: both real templates declare campaign's lifecycle on campaign-status", () => {
+      expect(
+        profileOf("marketing-campaign", "campaign").lifecycle?.property
+      ).toBe("campaign-status");
+      expect(profileOf("content-os", "campaign").lifecycle?.property).toBe(
+        "campaign-status"
+      );
+    });
+
+    it("a system kind with no defs gets the applying space's OVERLAY, never a base def", async () => {
+      await seedCampaign();
+      const report = await reconcileIn(WS, [
+        profileOf("marketing-campaign", "campaign"),
+      ]);
+      expect(report.profiles.reused).toContain("campaign");
+      expect(report.properties.lifecycles?.declared).toEqual([
+        { profile: "campaign", property: "campaign-status" },
+      ]);
+      expect(await statusDefs()).toEqual([
+        { workspace_id: WS, is_lifecycle: true },
+      ]);
+      const [{ n }] = await q<{ n: number }>(
+        `select count(*)::int as n from property_defs
+          where slug = 'campaign-status' and workspace_id is null`
+      );
+      expect(n).toBe(0);
+    });
+
+    it("the second space reuses the declared overlay: no second overlay, nothing refused", async () => {
+      await seedCampaign();
+      const marketing = profileOf("marketing-campaign", "campaign");
+      const first = await reconcileIn(WS, [marketing]);
+      const other = await secondSpace();
+      const second = await reconcileIn(other, [
+        profileOf("content-os", "campaign"),
+      ]);
+      expect(second.profiles.reused).toContain("campaign");
+      expect(first.properties.lifecycles?.refused).toEqual([]);
+      expect(second.properties.lifecycles?.refused).toEqual([]);
+      // ONE def: the first space's overlay, the declared lifecycle.
+      expect(await statusDefs()).toEqual([
+        { workspace_id: WS, is_lifecycle: true },
+      ]);
+      const lc = await lifecycleOf("campaign");
+      expect(lc?.propertySlug).toBe("campaign-status");
+      expect(categoriesOf(lc)).toEqual(
+        Object.fromEntries(
+          marketing.lifecycle!.options.map((o) => [o.key, o.category])
+        )
+      );
+    });
+
+    it("two overlays, none declared (the live state): the re-syncing space declares its OWN overlay", async () => {
+      await seedCampaign();
+      const other = await secondSpace();
+      // Both spaces installed while their templates declared no lifecycle:
+      // each added its own overlay of campaign-status.
+      await reconcileIn(WS, [
+        strip(profileOf("marketing-campaign", "campaign")),
+      ]);
+      await reconcileIn(other, [strip(profileOf("content-os", "campaign"))]);
+      expect(await statusDefs()).toEqual([
+        { workspace_id: WS, is_lifecycle: false },
+        { workspace_id: other, is_lifecycle: false },
+      ]);
+      expect(await lifecycleOf("campaign")).toBeNull();
+
+      const report = await reconcileIn(WS, [
+        profileOf("marketing-campaign", "campaign"),
+      ]);
+      expect(report.properties.lifecycles?.refused).toEqual([]);
+      expect(report.properties.lifecycles?.declared).toEqual([
+        { profile: "campaign", property: "campaign-status" },
+      ]);
+      // WS's overlay is the lifecycle; the other stays, unflagged; no base.
+      expect(await statusDefs()).toEqual([
+        { workspace_id: WS, is_lifecycle: true },
+        { workspace_id: other, is_lifecycle: false },
+      ]);
+      expect((await lifecycleOf("campaign"))?.propertySlug).toBe(
+        "campaign-status"
+      );
+      // Converged: the other space's re-sync is not refused, adds nothing.
+      const again = await reconcileIn(other, [
+        profileOf("content-os", "campaign"),
+      ]);
+      expect(again.properties.lifecycles?.refused).toEqual([]);
+      // Nothing flipped, nothing rewritten: WS still holds the lifecycle and
+      // the other space's sync leaves its options alone (no churn).
+      expect(await statusDefs()).toEqual([
+        { workspace_id: WS, is_lifecycle: true },
+        { workspace_id: other, is_lifecycle: false },
+      ]);
+      expect(again.properties.enumsUpdated ?? []).toEqual([]);
+    });
+  });
+
   it("a reused profile that already declares a lifecycle keeps it", async () => {
     const [task] = await q<{ id: string }>(
       `insert into profiles (id, slug, display_name, scope, workspace_id, user_id, is_active, profile_kind)
@@ -276,5 +429,80 @@ describe("reconcile declares the catalog lifecycle", () => {
     expect(report.properties.lifecycles?.declared).toEqual([]);
     expect(report.properties.lifecycles?.refused).toEqual([]);
     expect((await lifecycleOf("task"))?.propertySlug).toBe("status");
+    // Reported, never silent — and NOT a refusal: the pod's own lifecycle
+    // wins by design, so it does not withhold the version stamp.
+    expect(report.properties.lifecycles?.kept).toEqual([
+      { profile: "task", property: "task-status", existing: "status" },
+    ]);
+    expect(layerOneUnconvergedLines(report)).toEqual([]);
+  });
+});
+
+describe("reconcile fills the template's initial status", () => {
+  const design = (initialStatus?: string): CatalogProfile => ({
+    slug: "ui-design",
+    displayName: "Design",
+    properties: [
+      {
+        slug: "design-status",
+        label: "Status",
+        valueType: "string",
+        inputType: "select",
+        enumValues: ["draft", "in-review", "approved", "implemented"],
+      },
+    ],
+    lifecycle: {
+      property: "design-status",
+      options: [
+        { key: "draft", category: "open" },
+        { key: "in-review", category: "active" },
+        { key: "approved", category: "active", humanOnly: true },
+        { key: "implemented", category: "done" },
+      ],
+      ...(initialStatus ? { initialStatus } : {}),
+    },
+  });
+
+  it("a fresh apply: new designs start in the template's initial status", async () => {
+    const report = await reconcile([design("draft")]);
+    expect(report.properties.lifecycles?.initial).toEqual([
+      { profile: "ui-design", status: "draft" },
+    ]);
+    expect((await lifecycleOf("ui-design"))?.initialStatus).toBe("draft");
+  });
+
+  it("a RE-APPLY onto a lifecycle declared with no initial status fills it (every live pod)", async () => {
+    await reconcile([design()]);
+    expect((await lifecycleOf("ui-design"))?.initialStatus).toBeNull();
+    const report = await reconcile([design("draft")]);
+    expect(report.profiles.reused).toContain("ui-design");
+    expect(report.properties.lifecycles?.initial).toEqual([
+      { profile: "ui-design", status: "draft" },
+    ]);
+    expect((await lifecycleOf("ui-design"))?.initialStatus).toBe("draft");
+    // Converged: a third apply writes nothing.
+    const again = await reconcile([design("draft")]);
+    expect(again.properties.lifecycles?.initial).toBeUndefined();
+  });
+
+  it("an initial status already set (a person's choice) is kept", async () => {
+    await reconcile([design()]);
+    await q(
+      `update profile_properties set default_value = '"in-review"'::jsonb where is_lifecycle`
+    );
+    const report = await reconcile([design("draft")]);
+    expect(report.properties.lifecycles?.initial).toBeUndefined();
+    expect((await lifecycleOf("ui-design"))?.initialStatus).toBe("in-review");
+  });
+
+  it("an initial status that is not an option is reported, never written", async () => {
+    const report = await reconcile([design("nope")]);
+    expect(report.properties.lifecycles?.refused).toEqual([
+      {
+        profile: "ui-design",
+        reason: expect.stringMatching(/^initialStatus: "nope" is not one/),
+      },
+    ]);
+    expect((await lifecycleOf("ui-design"))?.initialStatus).toBeNull();
   });
 });

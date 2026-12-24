@@ -25,18 +25,18 @@ title) instead of leaving it. The pod never shortens a title for you, and over
 8. **Never empty, never a placeholder** ("Untitled", "Test", a URL, the first
    words of a transcript).
 
-| Kind | Title shape | Example |
-| --- | --- | --- |
-| Knowledge | The claim as a short sentence | Space skills are linked by the brief, not by a row |
-| Decision | What was decided, as a fact | Connection data lives in one package: @synap-core/integrations |
-| Question | A real question ending in ? | Should Grida replace or complement the tldraw whiteboard? |
-| Task | Verb + object (+ who/when) | Send signed agreement to Harbor Goods |
-| Research | Subject + what was assessed | Excalidraw evaluated as a Synap capability |
-| Issue | The problem as a statement | Capture reads the URL but never feeds it to the structurer |
-| Note | What it is about | Farm-to-Client Market — idea brief |
-| Work session | The outcome, short | Frontend package consolidation: 4 layer packages |
-| Run | Run name + instance | Daily client briefing — 12 Oct |
-| Report | Scope + period | Builder weekly report — week of 5 Oct |
+| Kind         | Title shape                   | Example                                                        |
+| ------------ | ----------------------------- | -------------------------------------------------------------- |
+| Knowledge    | The claim as a short sentence | Space skills are linked by the brief, not by a row             |
+| Decision     | What was decided, as a fact   | Connection data lives in one package: @synap-core/integrations |
+| Question     | A real question ending in ?   | Should Grida replace or complement the tldraw whiteboard?      |
+| Task         | Verb + object (+ who/when)    | Send signed agreement to Harbor Goods                          |
+| Research     | Subject + what was assessed   | Excalidraw evaluated as a Synap capability                     |
+| Issue        | The problem as a statement    | Capture reads the URL but never feeds it to the structurer     |
+| Note         | What it is about              | Farm-to-Client Market — idea brief                             |
+| Work session | The outcome, short            | Frontend package consolidation: 4 layer packages               |
+| Run          | Run name + instance           | Daily client briefing — 12 Oct                                 |
+| Report       | Scope + period                | Builder weekly report — week of 5 Oct                          |
 
 ### What counts as knowledge
 
@@ -50,14 +50,14 @@ whenever it was learned. It takes one `knowledgeForm`:
 The full sentence goes in `ek_claim`; the title is its short handle, never the
 claim cut off. Everything else goes elsewhere:
 
-| It is really… | File it as |
-| --- | --- |
-| progress, "shipped", "verified", "done" | the session's outcome or report — not a lasting entity |
-| a choice that was made | `decision` |
-| an open bug or problem | `issue` |
-| a plan, an idea, a hypothesis | `note` (or `question` if it is one) |
-| steps to follow | a skill |
-| a fact about an outside tool, vendor or market | `research` |
+| It is really…                                  | File it as                                             |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| progress, "shipped", "verified", "done"        | the session's outcome or report — not a lasting entity |
+| a choice that was made                         | `decision`                                             |
+| an open bug or problem                         | `issue`                                                |
+| a plan, an idea, a hypothesis                  | `note` (or `question` if it is one)                    |
+| steps to follow                                | a skill                                                |
+| a fact about an outside tool, vendor or market | `research`                                             |
 
 When unsure, ask: "will this still help someone in three months, and is it a
 fact, a pitfall or a rule?" If not, it is not knowledge.

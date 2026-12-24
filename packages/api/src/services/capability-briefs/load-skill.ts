@@ -7,6 +7,8 @@
  * `ref` accepts:
  *   - `"catalog"` — the L1 catalog: one `slug — description` line per system
  *     skill, grouped by `skillGroup`.
+ *   - `"event-catalog"` (or `"event-catalog/<type prefix>"`) — the fact
+ *     catalog, built from the code (`event-catalog-read.ts`), not a stored row.
  *   - a full `system/<package>/<stem>` slug, a bare stem (`document-embeds`),
  *     or any other instruction skill's own slug.
  *
@@ -18,10 +20,15 @@
  */
 
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { db, drizzleSql, skills } from "@synap/database";
+import { db, drizzleSql, skills, skillVersions } from "@synap/database";
 import { escapeLike } from "../../utils/term-match.js";
 import { openLink } from "../../utils/deep-links.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
+import {
+  EVENT_CATALOG_REF,
+  eventCatalogPrefix,
+  renderEventCatalog,
+} from "./event-catalog-read.js";
 
 export interface SkillLensOptions {
   /** Include this workspace's skills (membership is checked by the predicate). */
@@ -30,9 +37,14 @@ export interface SkillLensOptions {
 
 /**
  * Every servable gate, in one place, so the catalog never advertises a skill
- * the resolver would then refuse to hand over.
+ * the resolver would then refuse to hand over. Exported for the know-how
+ * reach read (`services/knowhow/agent-reach.ts`): what an agent that connects
+ * from outside can load is THIS predicate, never a copy of it.
  */
-function servableSkillsWhere(userId: string, options?: SkillLensOptions) {
+export function servableSkillsWhere(
+  userId: string,
+  options?: SkillLensOptions
+) {
   return and(
     visibleSkillsWhere(userId, options?.workspaceId),
     eq(skills.kind, "instruction"),
@@ -77,18 +89,63 @@ export async function loadSkillCatalog(
     byGroup.get(group)!.push(line);
   }
 
+  // Not a stored skill: the fact catalog, read from the code.
+  if (!byGroup.has("events")) byGroup.set("events", []);
+  byGroup
+    .get("events")!
+    .push(
+      `${EVENT_CATALOG_REF} — every event type the pod emits or logs: subject, payload keys, filter keys, whether it fires reactions and whether a Wait may key on it (narrow with ${EVENT_CATALOG_REF}/<type prefix>)`
+    );
+
   const groups = [...byGroup.entries()].sort(([a], [b]) => a.localeCompare(b));
   return groups
     .map(([group, lines]) => `## ${group}\n${lines.sort().join("\n")}`)
     .join("\n\n");
 }
 
+/** The stored skill row a load served (C1): what a context receipt records. */
+export type ServedSkillVersion = {
+  skillId: string;
+  versionId: string | null;
+  revision: number;
+};
+
 export async function resolveSkillContent(
   ref: string,
   userId: string,
   options?: SkillLensOptions
 ): Promise<string> {
-  if (ref === "catalog") return loadSkillCatalog(userId, options);
+  // No version read: the text path (MCP `load_skill`) never needed it.
+  return (await serveSkill(ref, userId, options, false)).content;
+}
+
+/**
+ * `resolveSkillContent` plus the version of the row it served. `served` is null
+ * when the text is not a stored skill's body (the catalog, the event catalog, a
+ * miss). `versionId` is null only if the version row is missing (a pod before
+ * 0554 ran), never a guess.
+ */
+export async function resolveSkillContentWithVersion(
+  ref: string,
+  userId: string,
+  options?: SkillLensOptions
+): Promise<{ content: string; served: ServedSkillVersion | null }> {
+  return serveSkill(ref, userId, options, true);
+}
+
+async function serveSkill(
+  ref: string,
+  userId: string,
+  options: SkillLensOptions | undefined,
+  withVersion: boolean
+): Promise<{ content: string; served: ServedSkillVersion | null }> {
+  if (ref === "catalog") {
+    return { content: await loadSkillCatalog(userId, options), served: null };
+  }
+  const eventPrefix = eventCatalogPrefix(ref);
+  if (eventPrefix !== null) {
+    return { content: renderEventCatalog(eventPrefix), served: null };
+  }
 
   // Seeded slugs have no extension (`ensureSystemSkills` strips it), but the
   // always-on session instructions spliced from `skills/synap/reflexes.md` refer
@@ -105,7 +162,13 @@ export async function resolveSkillContent(
   // visible skill through the suffix match.
   const suffix = `%/${escapeLike(stem)}`;
   const [row] = await db
-    .select({ slug: skills.slug, body: skills.body, name: skills.name })
+    .select({
+      id: skills.id,
+      revision: skills.revision,
+      slug: skills.slug,
+      body: skills.body,
+      name: skills.name,
+    })
     .from(skills)
     .where(
       and(
@@ -150,9 +213,38 @@ export async function resolveSkillContent(
       .orderBy(asc(skills.slug), asc(skills.id))
       .limit(1);
     if (pending) {
-      return `Skill "${ref}" (${pending.name}) exists but awaits the owner's approval — it loads once they approve it: ${openLink(pending.id)}`;
+      return {
+        content: `Skill "${ref}" (${pending.name}) exists but awaits the owner's approval — it loads once they approve it: ${openLink(pending.id)}`,
+        served: null,
+      };
     }
-    return `No skill found matching "${ref}". Call synap_load_skill("catalog") to see what's available.`;
+    return {
+      content: `No skill found matching "${ref}". Call synap_load_skill("catalog") to see what's available.`,
+      served: null,
+    };
   }
-  return row.body;
+  if (!withVersion) {
+    return {
+      content: row.body,
+      served: { skillId: row.id, versionId: null, revision: row.revision },
+    };
+  }
+  const [version] = await db
+    .select({ id: skillVersions.id })
+    .from(skillVersions)
+    .where(
+      and(
+        eq(skillVersions.skillId, row.id),
+        eq(skillVersions.revision, row.revision)
+      )
+    )
+    .limit(1);
+  return {
+    content: row.body,
+    served: {
+      skillId: row.id,
+      versionId: version?.id ?? null,
+      revision: row.revision,
+    },
+  };
 }

@@ -18,7 +18,11 @@ import type { StatusSignal } from "../lifecycle/signal.js";
 
 export interface EntityCreatedEvent {
   entityId: string;
-  workspaceId: string;
+  /**
+   * The entity's space; null or absent for a POD-WIDE entity, whose push
+   * reaches each reader's own room instead of a workspace room.
+   */
+  workspaceId?: string | null;
   type: string;
   title: string;
   entity?: Entity; // Added for optimistic updates
@@ -28,7 +32,11 @@ export interface EntityCreatedEvent {
 
 export interface EntityUpdatedEvent {
   entityId: string;
-  workspaceId: string;
+  /**
+   * The entity's space; null or absent for a POD-WIDE entity, whose push
+   * reaches each reader's own room instead of a workspace room.
+   */
+  workspaceId?: string | null;
   changes: Record<string, unknown>;
   entity?: Entity; // Added for optimistic updates
   updatedBy: string;
@@ -37,7 +45,11 @@ export interface EntityUpdatedEvent {
 
 export interface EntityDeletedEvent {
   entityId: string;
-  workspaceId: string;
+  /**
+   * The entity's space; null or absent for a POD-WIDE entity, whose push
+   * reaches each reader's own room instead of a workspace room.
+   */
+  workspaceId?: string | null;
   deletedBy: string;
   deletedAt: string;
 }
@@ -463,3 +475,12 @@ export { parseConnectionEvent } from "./connection-lines.js";
 export type { ConnectionEventLine } from "./connection-lines.js";
 // Re-exported under an alias to avoid clashing with the realtime EventName.
 export type { EventName as UnifiedEventName } from "./unified.js";
+// Event streams (product, work, dev, system), declared once per subject type:
+// the read door `readEvents` and a future per-stream table read them.
+export {
+  EVENT_STREAMS,
+  EVENT_STREAM_BY_SUBJECT,
+  eventStreamOfSubject,
+  subjectTypesOfStreams,
+} from "./streams.js";
+export type { EventStream } from "./streams.js";

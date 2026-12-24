@@ -166,6 +166,23 @@ describe("staleAbandonedAgentSessions", () => {
     expect(await statusOf(closed)).toBe("closed");
   });
 
+  it("never stales a session whose agent still posts in its own room", async () => {
+    const reporting = await session({ idleDays: OLD });
+    await wrote(reporting, "agent");
+    const room = randomUUID();
+    await q(`update focus_sessions set channel_id = $1 where id = $2`, [
+      room,
+      reporting,
+    ]);
+    await q(
+      `insert into messages (id, channel_id, author_type, metadata, timestamp)
+       values ($1, $2, 'ai_agent', '{}'::jsonb, now() - interval '2 days')`,
+      [randomUUID(), room]
+    );
+    expect(await staleAbandonedAgentSessions()).toBe(0);
+    expect(await statusOf(reporting)).toBe("active");
+  });
+
   it("leaves a session that owes nothing to the main 24 h sweep", async () => {
     await session({ idleDays: OLD, owes: false });
     expect(await staleAbandonedAgentSessions()).toBe(0);

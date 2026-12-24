@@ -9,11 +9,21 @@
  * (tools / playbooks / links); the interfaces here describe the behavioral
  * shapes the loosely-typed JSONB columns conform to, applied at the domain/API
  * boundary. Small string-unions are intentionally re-declared here (rather than
- * imported from @synap/database) so this package stays dependency-free — they
- * must stay in lock-step with the `.$type<>()` unions in the schema files.
+ * imported from @synap/database) so this package stays free of the database —
+ * they must stay in lock-step with the `.$type<>()` unions in the schema files.
+ *
+ * ONE dependency, TYPES only: the ask a slot carries is the zod-inferred `Ask`
+ * of `@synap-core/types/ask`, the pure leaf every surface reads.
  *
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
+import type {
+  Ask,
+  AskMergedInto,
+  AskOnLapse,
+  AskResolvedBy,
+  AskResolvesWhen,
+} from "@synap-core/types/ask";
 
 // ── Executor — the agnostic "hands" ──────────────────────────────────────────
 /** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
@@ -101,6 +111,12 @@ export interface ToolVerb {
    * is a later row). It is `string`, never a closed union, for that reason.
    */
   intent?: string;
+  /**
+   * The ways to connect of this tool that may serve this verb, by key
+   * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+   * the dispatcher's pick; the verb's governance does not change with it.
+   */
+  methods?: string[];
 }
 
 /** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
@@ -297,6 +313,26 @@ export const OUTPUT_RETIRED_REASONS = [
   // proposed decision asks; the asks raised before that rule retire here
   // (api `services/decisions/retire-unasked-decision-asks.ts`).
   "not_asked",
+  // A playbook param slot whose value ARRIVED by another door (a re-follow's
+  // params, the goal's params, an answer to a sibling slot): the question is
+  // moot (decision a93a7086 Q4, api `focus-sessions/param-slots.ts`).
+  "param_supplied",
+  // The question LAPSED: nobody answered it by its `lapsesAt` (14 days by
+  // default), so it went back to the agent with its stated default
+  // (`onLapse`, P12). Plan b4e8769a §11.4, the expiry sweep (A6).
+  "lapsed",
+  // Its `resolvesWhen` event happened: the question closed by itself, no
+  // answer written (`resolvedBy` is the receipt). §11.4 A7.
+  "resolved",
+  // Folded into an open question on the same subject (`mergedInto` is the
+  // receipt). §11.4 checks before filing.
+  "merged",
+  // The person's answer reached it from elsewhere: the same subject's answer
+  // in another session, a decided decision. §11.4 checks before filing.
+  "answered_elsewhere",
+  // Dropped on purpose: a lapsed question whose default is `drop`, or a
+  // commitment the person dropped from "Waiting long". §11.4 expiry.
+  "dropped",
 ] as const;
 
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
@@ -315,6 +351,18 @@ export interface SlotBlocks {
   /** The status it cannot reach yet (a declared option key). Absent ⇒ next. */
   to?: string;
 }
+
+/**
+ * WHAT MOVES when the person answers, as data (work-model W5): ONE thing of
+ * the same session, named by its key — an output or a criterion. The prose
+ * line (`ExpectedOutput.unblocks`) stays what the person reads. The agent
+ * declares it, so the pod only RE-CHECKS what it names, through the existing
+ * doors (`notifications/session-unblock-reactor.ts`, api): the output's claim
+ * is read against its evidence again, the criterion's own check runs again (a
+ * criterion the person grades gets its grade card). It never writes the
+ * person's attestation or verdict. A stage moves on by itself (W6).
+ */
+export type SlotUnblocksTarget = { output: string } | { criterion: string };
 
 /**
  * WHAT CLEARS a blocker — exactly one door (plan §9): the person's answer, an
@@ -460,6 +508,13 @@ export interface ExpectedOutput {
    * ownership fields when the slot goes back to the agent.
    */
   unblocks?: string;
+  /**
+   * WHAT MOVES, as data: the output or criterion of this session the answer
+   * re-checks ({@link SlotUnblocksTarget}). DECLARED by the agent beside
+   * `unblocks`, optional, and cleared with it when the slot goes back to the
+   * agent.
+   */
+  unblocksTarget?: SlotUnblocksTarget;
   /**
    * WHEN the slot became the human's — stamped the moment `owner` becomes
    * `human`, and cleared with it. Mirrors `delegatedAt` accompanying
@@ -610,6 +665,18 @@ export interface ExpectedOutput {
    */
   criterionKey?: string;
   /**
+   * On a criterion slot: the key of the session output its criterion checks
+   * (the criterion's own `outputKey`), written by the door that files the
+   * slot (api `services/focus-sessions/evaluations/record.ts`) and never by a
+   * client — the `criterionKey` precedent. While that output is not
+   * delivered, the grade is not owed (`isGradeAwaitingOutput`,
+   * `@synap-core/types/units`): the person grades work that exists.
+   *
+   * ABSENT on every slot filed before this field existed and on a slot whose
+   * criterion names no output: such a grade is owed as soon as it is filed.
+   */
+  outputKey?: string;
+  /**
    * The `PlaybookParam.name` this slot STANDS FOR. Set only on a slot whose
    * `kind` is the param-slot kind (`PARAM_SLOT_KIND`, `@synap-core/types`),
    * written once by the door that files the slot (api
@@ -701,7 +768,7 @@ export interface ExpectedOutput {
    * the slot is handed back (`stampUnblocked`) — the ask was the person's to
    * answer; the answer's `question` keeps what was asked.
    */
-  ask?: SlotAsk | null;
+  ask?: SlotAskRead | null;
   /**
    * WHO asked — the agent user that handed this slot to the person (or posed
    * its current ask). SERVER-STAMPED from the acting door's verified auth
@@ -768,6 +835,50 @@ export interface ExpectedOutput {
   blockerKey?: string;
   /** What clears it — see {@link SlotClearedBy}. DECLARED, like `blocks`. */
   clearedBy?: SlotClearedBy;
+  /*
+   * THE QUESTION'S OWN LIFE (plan b4e8769a §11.4, the envelope; shapes and
+   * grammar: `@synap-core/types/ask` `./slot-fields.ts`). All six are
+   * SERVER-STAMPED for now: the question door (`fileAsk`, A3) writes the first
+   * four from a checked envelope, and the lapse / resolve / merge doors write
+   * the two receipts. Nothing reads them yet.
+   */
+  /**
+   * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
+   * the same question in another session is found. The asker's word
+   * (declarable, A4); none is derived when missing (a key from the `ref`
+   * would give two questions about one object the same subject).
+   */
+  subjectKey?: string;
+  /**
+   * The event that answers the question without the person: the hold
+   * `until` grammar (`{moves, to?}`) plus `date:<ISO>`.
+   */
+  resolvesWhen?: AskResolvesWhen;
+  /** ISO — when the question stops being owed (14 days after filing by default). */
+  lapsesAt?: string;
+  /** What happens when it lapses: take the recommended answer, or drop it (P12). */
+  onLapse?: AskOnLapse;
+  /** RECEIPT of the event that closed it (`retiredReason: 'resolved'`). */
+  resolvedBy?: AskResolvedBy;
+  /** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
+  mergedInto?: AskMergedInto;
+  /**
+   * PARKED (A4 check 3, lead decision 14 Dec): ISO — when a ROUTINE question
+   * waiting on a machine fact (`resolvesWhen` on a PR, a thing, a proposal)
+   * was filed with no card and no push. Still owed: its Wait closes it when
+   * the fact arrives, or it lapses back to the asker. Counted ("N parked"),
+   * never invisible. SERVER-STAMPED by the question door.
+   */
+  parkedAt?: string;
+  /**
+   * FOLDED (A5 friction, lead decision 14 Dec): the asker passed a soft cap
+   * (3 open per session, 8 a day), so this ROUTINE question was filed under
+   * the asker's oldest open question of the same session (`key`): owed, its
+   * own lapse and Wait, but no card while that head is open. When the head
+   * closes, the earliest folded one becomes the head and gets its card
+   * (`isFoldedHidden`, `@synap-core/types/needs-you`). SERVER-STAMPED.
+   */
+  foldedInto?: { key: string; at: string };
 }
 
 /** See {@link ExpectedOutput.lands}. */
@@ -836,7 +947,9 @@ export interface PlaybookActivator {
   /**
    * `created` / `enters_status` — the thing is created / enters `status`.
    * `count` — at least `min` things sit in `status` (always per_moment).
-   * `schedule` — on `cron` (UTC), over the things in `status` (per_moment).
+   * `schedule` — on `cron` in `timezone`, over the things in `status`: one
+   *   run for the set (per_moment, default) or one per thing (per_thing); a
+   *   playbook with no subject runs once per tick.
    * `manual` — a button, never by itself: compiles no rule.
    * `run_ended` — a LINK: a run of the playbook named in `playbook` ended;
    *   the new run works on the same subject.
@@ -854,31 +967,46 @@ export interface PlaybookActivator {
   playbook?: string;
   /** `run_ended` only: `done` or `not_done` (`WORKER_RUN_OUTCOMES`); absent = any end. */
   outcome?: "done" | "not_done";
-  /** Required for `enters_status` / `count`; optional for `schedule`. */
-  status?: string;
+  /** Required for `enters_status` / `count`; optional for `schedule` (a list there). */
+  status?: string | string[];
   /** Required for `schedule`. */
   cron?: string;
+  /** `schedule` only: the IANA zone of `cron`; absent = the owner's zone. */
+  timezone?: string;
+  /** `schedule` only: installed paused, the person turns it on. */
+  startsPaused?: true;
+  /** `schedule` in `run` mode only: the agent user id each run is handed to. */
+  handToAgentId?: string;
   /** Required for `count` (≥ 2). */
   min?: number;
-  /** `per_thing` (default) or `per_moment`; count/schedule are per_moment. */
+  /** `per_thing` (default) or `per_moment`; count is per_moment, schedule defaults to it. */
   size?: "per_thing" | "per_moment";
-  /** `run` starts the run; `propose` files a proposal (the public default). */
-  mode: "run" | "propose";
+  /**
+   * `run` starts the run; `propose` files a proposal (the public default);
+   * `appointment` (schedule only) opens a session that waits for the person.
+   */
+  mode: "run" | "propose" | "appointment";
   /** Pending approvals before the worker stops starting runs (default 20). */
   maxPendingApprovals?: number;
   /**
-   * `created` / `enters_status` only: leave out a thing that carries this
+   * per_thing `created` / `enters_status` / `schedule`: leave out a thing that carries this
    * property (a non-empty value), e.g. `{ property: "post-copy-of", present:
    * true }`. Mirror of `WorkerUnless` (`@synap-core/types/workers`).
    */
   unless?: { property: string; present: true };
   /**
-   * `created` / `enters_status` only: keep only a thing whose property holds
+   * per_thing `created` / `enters_status` / `schedule`: keep only a thing whose property holds
    * one of these values (trimmed, any case), e.g. `{ property: "post-format",
    * in: ["Short Video", "Long Video"] }`. Mirror of `WorkerOnly`
    * (`@synap-core/types/workers`).
    */
   only?: { property: string; in: string[] };
+  /**
+   * Answers to the playbook's declared params that this start fixes (and
+   * `subjectId`: one fixed thing to work on). Passed to every run it starts.
+   * Mirror of `WorkerActivator.params` (`@synap-core/types/workers`).
+   */
+  params?: Record<string, string>;
 }
 
 /** Where a failed stage gate sends the run — see {@link PlaybookStage.onFail}. */
@@ -888,65 +1016,31 @@ export interface PlaybookStageOnFail {
 }
 
 /**
- * The ASK on a human-owned slot — HOW to answer it.
- *
- * STRUCTURAL MIRROR of `Ask` in `@synap-core/types/ask` (the zod schema, its
- * limits, and the validation rule live there). Duplicated as a TYPE because
- * this package is dependency-free by design — the `OUTPUT_REF_KINDS`
- * precedent. The duplication is not left to trust: api's
- * `expectedOutputWireSchema` parses `ask` with the types-leaf schema and is
- * `satisfies z.ZodType<ExpectedOutput, ExpectedOutput>`, and
- * `services/focus-sessions/update-session.ts` asserts the two types are
- * MUTUALLY assignable at compile time — a drift on either side stops the build.
+ * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
+ * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
-export type SlotAsk = (
-  | {
-      mode: "confirm";
-      prompt?: string;
-      yes?: SlotAskConfirmAnswer;
-      no?: SlotAskConfirmAnswer;
-    }
-  | { mode: "choose"; options: SlotAskChooseOption[]; allowOther?: boolean }
-  | { mode: "form"; form: SlotAskFormSpec }
-  | { mode: "act"; url?: string; steps?: string[] }
-  | { mode: "provide"; provide: SlotAskProvide }
-) & {
-  /**
-   * What answering COMMITS the person to — mirrors `AskStakes`
-   * (`@synap-core/types/ask`). Absent reads `routine`. The pod only ever
-   * RAISES it (`effectiveAskStakes`): a relayed answer to a `commitment`
-   * waits for the person's tap.
-   */
-  stakes?: SlotAskStakes;
-  /**
-   * "What I looked at" (trust ladder rung 1, a PREPARED question): at most 8
-   * objects the agent read before asking. Stored as `{kind, id}` — the agent's
-   * own `title` is stripped at the parse — and floored at the declaring door
-   * like `ref`. `title` is filled ONLY by the owed-slot read, resolved through
-   * the viewer's access floor; a ref the viewer cannot see is dropped there.
-   */
-  lookedAt?: SlotAskLookedAt[];
-  /** How much is at stake: high and medium draw a mark, low draws nothing. */
-  risk?: "high" | "medium" | "low";
-  /**
-   * The TICKET fields (mirror of `ticketFields`, `@synap-core/types/ask`):
-   * the asker's urgency HINT (it only lowers the pod-derived priority), the
-   * instant the answer is needed by (ISO-8601 with offset), what the answer
-   * does and whether that can be undone, and the asker's own dedupe handle
-   * (same asker + same key = the same open ask, updated).
-   */
-  urgency?: SlotAskUrgency;
-  answerBy?: string;
-  consequence?: string;
-  reversible?: boolean;
-  dedupeKey?: string;
-};
+export type SlotAsk = Ask;
 
-/** Mirrors `ASK_URGENCIES` (@synap-core/types/ask). */
-export type SlotAskUrgency = "today" | "whenever";
+/**
+ * The ask as a READER sees it: the owed read stamps a server-resolved `title`
+ * on each `lookedAt` and hand-back `show` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
+ * the union stays a union. The write path keeps {@link SlotAsk}.
+ */
+export type SlotAskRead = Ask extends infer A
+  ? A extends unknown
+    ? Omit<A, "lookedAt" | "show"> & {
+        lookedAt?: SlotAskLookedAt[];
+        show?: SlotAskLookedAt[];
+      }
+    : never
+  : never;
 
-/** Mirrors `ASK_STAKES` (@synap-core/types/ask). */
-export type SlotAskStakes = "routine" | "commitment";
+/** Derived from `ASK_URGENCIES` (@synap-core/types/ask). */
+export type SlotAskUrgency = NonNullable<Ask["urgency"]>;
+
+/** Derived from `ASK_STAKES` (@synap-core/types/ask). */
+export type SlotAskStakes = NonNullable<Ask["stakes"]>;
 
 /** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
 export interface SlotAskLookedAt {
@@ -977,13 +1071,6 @@ export interface SlotAskCause {
 export type SlotAskCauseKind =
   "decision" | "gate" | "run" | "external_approval" | "param" | "criterion";
 
-/** One side of a confirm — mirror of `AskConfirmAnswer`. At most ONE recommended. */
-export interface SlotAskConfirmAnswer {
-  label?: string;
-  description?: string;
-  recommended?: boolean;
-}
-
 export interface SlotAskOption {
   label: string;
   /** Absent ⇒ the label IS the value. */
@@ -1003,56 +1090,11 @@ export interface SlotAskOption {
   };
 }
 
-/** The question a choose option opens once picked: ONE level, 2–4 options. */
-export interface SlotAskFollowUp {
-  prompt: string;
-  options: SlotAskOption[];
-}
-
-/** A choose ask's option: may open ONE follow-up. Mirrors `AskChooseOption`. */
-export type SlotAskChooseOption = SlotAskOption & {
-  followUp?: SlotAskFollowUp;
-};
-
-/** A FLAT form (no nested fields). */
-export interface SlotAskFormSpec {
-  title?: string;
-  note?: string;
-  fields: Array<{
-    key: string;
-    label: string;
-    type: string;
-    constraints?: {
-      enum?: string[];
-      min?: number;
-      max?: number;
-      pattern?: string;
-    };
-    required?: boolean;
-    help?: string;
-  }>;
-}
-
-/** What a `provide` ask hands over — vault-first, through its own door. */
-export type SlotAskProvide =
-  | { kind: "connection"; service: string }
-  | { kind: "file"; accept?: string[] }
-  | {
-      kind: "secret";
-      name: string;
-      /** What it is for, declared. Mirrors `AskSecretPurpose` (@synap-core/types/ask). */
-      purpose?: SlotAskSecretPurpose;
-      /** One read, or until the job closes (the default). Mirrors `PROVIDE_SECRET_USES`. */
-      uses?: "once" | "session";
-    };
-
-/** Mirrors `AskSecretPurpose` (@synap-core/types/ask): short words, never the secret. */
-export interface SlotAskSecretPurpose {
-  for: string;
-  tool: string;
-  action?: string;
-  on?: string;
-}
+/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
+export type SlotAskChooseOption = Extract<
+  SlotAsk,
+  { mode: "choose" }
+>["options"][number];
 
 /** A `provide` answer stores a REFERENCE, never the value. */
 export type SlotProvideRef =
@@ -1096,6 +1138,8 @@ export interface SlotAnswerProvenance {
   relaySurface?: string;
   /** The person's own words, verbatim. */
   quote?: string;
+  /** The document holding `quote` whole when it was too long: `quote` is its start. */
+  quoteDocumentId?: string;
   /** The person confirmed a relayed answer (set with `via: 'tap'` only). */
   confirmedAt?: string;
 }
@@ -1111,6 +1155,7 @@ export interface SlotPendingRelay {
   relayedBy: string;
   relaySurface?: string;
   quote?: string;
+  quoteDocumentId?: string;
   relayedAt: string;
 }
 
@@ -1299,7 +1344,7 @@ export const PLAYBOOK_USES_MAX_DEPTH = 3;
 export type PlaybookRunnerRef =
   | "self"
   | "synap_ai"
-  | { synapAi: { persona: string } }
+  | { synapAi: { persona?: string } }
   | { agentId: string; preset?: string }
   | { role: string; computer?: string }
   | { engine: string; computer?: string };
@@ -1826,8 +1871,36 @@ export const CRITERION_CHECK_KINDS = [
 ] as const;
 export type CriterionCheckKind = (typeof CRITERION_CHECK_KINDS)[number];
 
-/** A session carries at most this many criteria; the doors refuse more. */
+/**
+ * ONE declared criteria list carries at most this many: a playbook's own, a
+ * stage's, or the list a caller declares for a session. The doors refuse more.
+ */
 export const MAX_SESSION_CRITERIA = 12;
+
+/**
+ * A SESSION's stored list carries at most this many: its playbook's criteria
+ * plus its own, so a playbook's built-in criteria never use up the room a
+ * session has for its own (findings ff3e5706, 466ea662: "Ship a change" brings
+ * 12, which left a lane none). The doors refuse a list past it, in words, and
+ * a merge past it is refused rather than cut (`criteriaOverflow`).
+ */
+export const MAX_STORED_SESSION_CRITERIA = 2 * MAX_SESSION_CRITERIA;
+
+/**
+ * Why a session's merged criteria list cannot be stored, or null when it
+ * fits {@link MAX_STORED_SESSION_CRITERIA}. The merges (`mergeCriteria` at a
+ * start, a follow, an approved start) check it and refuse in these words: a
+ * list cut by a reader would drop the playbook's LAST criteria (its merge,
+ * deploy and dogfood checks) without anyone seeing it.
+ */
+export function criteriaOverflow(
+  own: readonly SessionCriterion[],
+  fromPlaybook: readonly SessionCriterion[]
+): string | null {
+  const total = mergeCriteria(own, fromPlaybook).length;
+  if (total <= MAX_STORED_SESSION_CRITERIA) return null;
+  return `A session carries at most ${MAX_STORED_SESSION_CRITERIA} criteria: its playbook brings ${fromPlaybook.length} and it declares ${own.length} of its own, ${total} in all once shared keys count once. Drop ${total - MAX_STORED_SESSION_CRITERIA}; nothing was changed.`;
+}
 
 /**
  * WHAT KIND of check a criterion is, in people's words (work model R5) — a
@@ -1880,6 +1953,12 @@ export interface SessionCriterion {
     evidenceKey?: string;
     /** kind=judge: what the judge should look at. */
     hint?: string;
+    /**
+     * kind=capability: the arguments the verb runs with, beside the ones the
+     * evaluator always passes (`sessionId`, `criterionKey`, `outcome`). A
+     * measure is `{ op, params, threshold, comparator }` for `measure.check`.
+     */
+    params?: Record<string, unknown>;
   };
   /** Set when copied from a stage. */
   stageKey?: string;
@@ -1892,6 +1971,13 @@ export interface SessionCriterion {
   about?: CriterionAbout;
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /**
+   * Copied from this GOAL (its id; the start named the key). It counts for
+   * that goal only: a session moved to another one still carries it, and the
+   * other goal does not read it. Not the playbook's: its scorecard leaves it
+   * out, and a playbook criterion under the same key wins (`mergeCriteria`).
+   */
+  fromGoal?: string;
 }
 
 function optionalString(v: unknown): string | undefined {
@@ -1903,14 +1989,19 @@ function optionalString(v: unknown): string | undefined {
  * `resolveStageGate`: a malformed entry (no key, no statement, an unknown check
  * kind, a duplicate key) is DROPPED, never thrown on — a stored bag written by
  * a newer pod or by hand must not break every reader. Capped at
- * `MAX_SESSION_CRITERIA` (the doors refuse more; the reader truncates).
+ * `MAX_STORED_SESSION_CRITERIA`, the largest list a door stores (the doors
+ * refuse more; the reader truncates).
  */
 export function readCriteria(raw: unknown): SessionCriterion[] {
+  return readCriteriaUpTo(raw, MAX_STORED_SESSION_CRITERIA);
+}
+
+function readCriteriaUpTo(raw: unknown, cap: number): SessionCriterion[] {
   if (!Array.isArray(raw)) return [];
   const out: SessionCriterion[] = [];
   const seen = new Set<string>();
   for (const entry of raw) {
-    if (out.length >= MAX_SESSION_CRITERIA) break;
+    if (out.length >= cap) break;
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
     const key = optionalString(e.key);
@@ -1922,6 +2013,14 @@ export function readCriteria(raw: unknown): SessionCriterion[] {
     const capability = optionalString(check!.capability);
     const evidenceKey = optionalString(check!.evidenceKey);
     const hint = optionalString(check!.hint);
+    // A plain object only (a measure's arguments); anything else is dropped,
+    // the criterion is kept.
+    const params =
+      check!.params &&
+      typeof check!.params === "object" &&
+      !Array.isArray(check!.params)
+        ? (check!.params as Record<string, unknown>)
+        : undefined;
     const stageKey = optionalString(e.stageKey);
     const outputKey = optionalString(e.outputKey);
     // Closed sets: an unknown meaning or `about` is dropped (the criterion is
@@ -1944,11 +2043,15 @@ export function readCriteria(raw: unknown): SessionCriterion[] {
         ...(capability ? { capability } : {}),
         ...(evidenceKey ? { evidenceKey } : {}),
         ...(hint ? { hint } : {}),
+        ...(params ? { params } : {}),
       },
       ...(stageKey ? { stageKey } : {}),
       ...(checkKind ? { checkKind } : {}),
       ...(about ? { about } : {}),
       ...(outputKey ? { outputKey } : {}),
+      ...(typeof e.fromGoal === "string" && e.fromGoal
+        ? { fromGoal: e.fromGoal }
+        : {}),
     });
   }
   return out;
@@ -1958,6 +2061,8 @@ export function readCriteria(raw: unknown): SessionCriterion[] {
  * The criteria a session instantiated from `playbook` starts with: the
  * playbook-level list, then every stage's with `stageKey` stamped. A key that
  * repeats is kept once (first wins) — keys are unique within a session.
+ * Never cut: a playbook whose stages carry more than a session can store is
+ * refused by the merge that would store it (`criteriaOverflow`), not trimmed.
  */
 export function collectPlaybookCriteria(playbook: {
   criteria?: unknown;
@@ -1976,7 +2081,10 @@ export function collectPlaybookCriteria(playbook: {
       }
     }
   }
-  return readCriteria(stamped);
+  // A playbook's criterion is its own, never a goal's copy.
+  return readCriteriaUpTo(stamped, Number.POSITIVE_INFINITY).map(
+    ({ fromGoal: _goal, ...c }) => c
+  );
 }
 
 /** A stage carries at most this many lessons; the reader truncates. */
@@ -2082,14 +2190,19 @@ function readLessonLines(raw: unknown): string[] {
  * A session's criteria when a template joins the caller's own: the caller's
  * first, then the template's under keys not already taken (keys are unique
  * within a session; the caller's wording wins). The ONE merge rule — the direct
- * create and the approved-proposal create both use it.
+ * create and the approved-proposal create both use it. One exception: a copy
+ * of the GOAL's criterion (`fromGoal`) yields to the template's own, so naming
+ * a goal key never loosens the playbook's check. A pass then counts for the
+ * goal by itself only when the two checks are the same.
  */
 export function mergeCriteria(
   own: readonly SessionCriterion[],
   fromTemplate: readonly SessionCriterion[]
 ): SessionCriterion[] {
-  const keys = new Set(own.map((c) => c.key));
-  return [...own, ...fromTemplate.filter((c) => !keys.has(c.key))];
+  const templateKeys = new Set(fromTemplate.map((c) => c.key));
+  const kept = own.filter((c) => !(c.fromGoal && templateKeys.has(c.key)));
+  const keys = new Set(kept.map((c) => c.key));
+  return [...kept, ...fromTemplate.filter((c) => !keys.has(c.key))];
 }
 
 /** A criterion's `required` flag with its default applied. */
@@ -2143,45 +2256,17 @@ export function resolveStageCategory(stage: unknown): PlaybookStageCategory {
     : DEFAULT_PLAYBOOK_STAGE_CATEGORY;
 }
 
+/**
+ * RETIRED: a schedule is a `schedule` activator ({@link PlaybookActivator}).
+ * Still accepted as input; the write door folds it into one and never stores it.
+ */
 export interface PlaybookSchedule {
   /** 5-field cron expression (e.g. "0 9 * * MON"). */
   cron: string;
   enabled: boolean;
-  /**
-   * WHAT the schedule materializes at each slot. Two different products:
-   *
-   * - `"run"` (DEFAULT, and the pre-existing behaviour byte-for-byte) — an
-   *   unattended run. The slot instantiates a session, opens its channel, writes
-   *   a `playbook_runs` ledger row and DISPATCHES an agent. Nobody has to be
-   *   there.
-   *
-   * - `"appointment"` — an APPOINTMENT. The slot materializes a
-   *   `focus_sessions` row with `status: 'scheduled'` and stops: no channel, no
-   *   run row, no agent kickoff. It waits for the HUMAN, who opens the app and
-   *   finds the session already there, already scoped, saying "this is what you
-   *   are doing now". This is the ONLY producer of
-   *   `FocusSessionStatus.SCHEDULED` — the status existed in the union with zero
-   *   writers until it was built.
-   *
-   * Absent ⇒ `"run"`, so every playbook scheduled before this field existed keeps
-   * behaving exactly as it did.
-   */
+  /** Absent ⇒ `"run"`; folded into the activator's `mode`. */
   mode?: PlaybookScheduleMode;
-  /**
-   * HAND-OFF — the agent (its agent user id, `users.id`, as `synap_list_agents`
-   * returns it; the same identity `synap_start_session` `agentIds` and
-   * `synap_update_session` `addAgentId` take) that each slot's session is handed
-   * to. The compiler writes it onto the `playbook_run` node
-   * (`PlaybookRunNodeDef.data.handToAgentId`); `runPlaybook` resolves it ONCE per
-   * run through THE route, before any session exists, and puts it on the
-   * session's roster INSTEAD of dispatching the playbook's own executor — the
-   * named agent does the work (a `pull` agent picks it up from its orient's
-   * `handedToYou`; a `dispatch` agent is pushed it through its binding). An
-   * unknown, paused or foreign agent fails the slot by name.
-   *
-   * Only meaningful for `mode: "run"`: an appointment waits for the HUMAN, so the
-   * write door refuses the pair. Absent ⇒ unchanged.
-   */
+  /** Folded into the activator's `handToAgentId` (run mode only). */
   handToAgentId?: string;
 }
 
@@ -2254,7 +2339,10 @@ export type LinkEndpointType =
   // A `project_tracks` row — a method running inside a project.
   | "track"
   // A `profiles` row (a kind or role) — target of `assigned_to`.
-  | "profile";
+  | "profile"
+  // A `views` row and a `cell_instances` row: the surface end of `attaches`.
+  | "view"
+  | "cell_instance";
 
 // `governance_rule` was removed here in lock-step with the @synap/database
 // union — it had no producer and no reader. See the note in
@@ -2316,7 +2404,10 @@ export type LinkType =
   | "orchestrated_by"
   // capability(add-on) --extends--> capability(base): written by the
   // capability applier only (founder decision D6).
-  | "extends";
+  | "extends"
+  // <anchor> --attaches--> view|document|cell_instance: an ATTACHED surface.
+  // Written by the surfaces door only.
+  | "attaches";
 
 /** A request to create a link edge (id/createdAt assigned by the store). */
 export interface LinkInput {
@@ -2376,13 +2467,16 @@ export interface RunContext {
 
 export interface RunResult {
   /**
-   * Terminal: completed | failed | proposed. Non-terminal: `running` — the
-   * executor dispatched the work but it finishes ASYNCHRONOUSLY (e.g. the
-   * is-agent posts into a channel and the IS responds out-of-band; the
-   * external-agent fires a BYOA webhook and the agent captures back later).
-   * The runner records the run as-is and the run is closed via capture-back.
+   * Terminal: completed | failed | proposed. Non-terminal, the work finishes
+   * ASYNCHRONOUSLY and the run is closed via capture-back:
+   *   `queued`  — handed over, its holder has not taken it yet (the is-agent
+   *               posted the kickoff and enqueued the IS turn; a pull
+   *               hand-off waits for the agent). The holder's claim makes it
+   *               `running`;
+   *   `running` — the executor SAW the holder take it (the external agent's
+   *               provider started a task): this is the claim.
    */
-  status: "running" | "completed" | "failed" | "proposed";
+  status: "queued" | "running" | "completed" | "failed" | "proposed";
   summary?: string;
   /** Ids of artifacts/entities produced (used to write `produced` links). */
   producedIds?: string[];
@@ -2474,13 +2568,19 @@ export interface Capability {
    * — a distinction the read-model previously omitted, leaving agents to infer it
    * from `governance`, which is an approval fact, not a connection fact.
    *
-   * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-   * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-   * authoritative live state and the connect/disconnect actions live behind the
-   * connectors door. Absent for capabilities that need no external connection
-   * (builtins, skills, commands, verb-less non-provider tools).
+   * `connected` for a brokered provider is the broker's LIVE list for the
+   * person (the same read as the connectors door and dispatch); for a
+   * vault-backed one, whether its stored secret exists. `unverified` is set
+   * when the broker could not be read: `connected: false` then means "not
+   * seen", never "not connected". Absent for capabilities that need no external
+   * connection (builtins, skills, commands, verb-less non-provider tools).
    */
-  connection?: { required: boolean; connected: boolean; provider: string };
+  connection?: {
+    required: boolean;
+    connected: boolean;
+    provider: string;
+    unverified?: { reason: string; message: string };
+  };
 }
 
 /**
@@ -2597,11 +2697,54 @@ export interface CapabilityToolDef {
    * template-local vault `ref` (resolved to the created `vault://<id>`).
    */
   credentialRef?: string;
+  /**
+   * Whose credential the tool runs with; omitted = "static". Mirrors
+   * `TOOL_AUTH_BINDINGS` (@synap-core/types/capability-manifest), which this
+   * package does not depend on: the applier hands it to `tools.create`, whose
+   * input is that enum, so a value missing there does not compile.
+   */
+  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  /** What the login will be allowed to do (display only). */
+  scopes?: string[];
+  /**
+   * Several ways to connect this tool (design 26e884d9): each carries its own
+   * credential instead of the tool-level `credentialRef` / `authBinding` /
+   * `scopes`. The rule is `capabilityAuthProblems` and the normalised read is
+   * `toolAuthMethods` (@synap-core/types/capability-manifest); the installer
+   * writes one tool row per method, tied to the tool's own (anchor) row.
+   */
+  methods?: CapabilityToolMethodDef[];
+  /** Method keys, most preferred first (absent: declaration order). */
+  preference?: string[];
   /** A tool is never a one-shot playbook: `generate` is a playbook executor only. */
   executor?: Exclude<ExecutorRef, "generate">;
   config?: Record<string, unknown>;
   /** Descriptive behavioral config stored in tool.metadata (does NOT reset approval). */
   metadata?: Record<string, unknown>;
+}
+
+/**
+ * One way to connect a tool (`CapabilityToolDef.methods[]`). Mirrors
+ * `ToolAuthMethodSource` (@synap-core/types/capability-manifest), which this
+ * package does not depend on; the installer reads it through `toolAuthMethods`.
+ */
+export interface CapabilityToolMethodDef {
+  /** What a verb's `methods` and the tool's `preference` name it by. */
+  key: string;
+  /** What the connect screen calls it ("Synap's GitHub App"). */
+  label: string;
+  /** A `<scheme>://` ref or a template-local `vault[].ref`, like a tool's. */
+  credentialRef: string;
+  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  scopes?: string[];
+  /** Who its calls act as. */
+  acts: "bot" | "person";
+  /** What it adds beyond the verbs (e.g. `["events"]`). */
+  gives?: string[];
+  /** Only a pod admin connects it. */
+  podWide?: boolean;
+  /** Laid over the tool's `config` on the method's row. */
+  config?: Record<string, unknown>;
 }
 
 /**
@@ -2766,6 +2909,12 @@ export interface CapabilitySkillDef {
    */
   requires?: string[];
   /**
+   * The method keys of its tool that can serve this verb (absent: every
+   * method). Read by the dispatcher's method pick; checked by
+   * `capabilityAuthProblems`.
+   */
+  methods?: string[];
+  /**
    * The abstract INTENT this verb serves — the routing axis carried onto the
    * derived `ToolVerbCatalogEntry.intent`. Optional; a teaching (`instruction`)
    * skill is not a callable verb and never carries one. A slug that is not in
@@ -2873,7 +3022,8 @@ export interface CapabilityDefinition {
   /**
    * Where the capability runs and how a computer installs, checks and removes
    * it (installer reconciliation f75fbb48 §3.5): `placement`, `install`,
-   * `verify`, `uninstall`, `permissions`, `licence`, `services`, `recipes`.
+   * `verify`, `uninstall`, `permissions`, `licence`, `services`, `recipes`,
+   * `loginItem`, `postInstall`, `settings`.
    * Pure shapes here; the ONE rule is `CapabilityComputerSpecSchema`
    * (@synap-core/types/capability-manifest). The applier stores the declared
    * blocks on the installed capability as `metadata.computer`, verbatim.
@@ -2886,6 +3036,9 @@ export interface CapabilityDefinition {
   licence?: string;
   services?: Array<Record<string, unknown>>;
   recipes?: Array<Record<string, unknown>>;
+  loginItem?: Record<string, unknown>;
+  postInstall?: Record<string, unknown>;
+  settings?: Record<string, unknown>;
 }
 
 // ── LoopDefinition — a config descriptor that INSTANTIATES an autonomy loop ────
@@ -2897,13 +3050,13 @@ export interface CapabilityDefinition {
 // The applier (`createLoopFromDefinition`) interpolates `{{paramName}}`
 // placeholders in every string field (the SAME `{{var}}` scheme + shared
 // `interpolateDeep` the capability applier uses), then creates each playbook
-// THROUGH the governed `playbooksRouter.create` caller (which auto-materializes
-// the playbook's inline cron `schedule` via the one shared cron primitive) and
-// each trigger THROUGH the governed `automationsRouter.create` caller (a
-// trigger → single `playbook_run` flow node, the SAME flow primitive the
-// playbook-schedule sugar emits). These contracts are pure shapes — NO I/O,
-// NO zod — mirroring the rest of this package; the Hub-REST door + service own
-// validation.
+// THROUGH the governed `playbooksRouter.create` caller (its declared
+// activators compile there: a playbook is scheduled ONE way, its `schedule`
+// activator, and a `cron` trigger is folded into one) and each `event` /
+// `manual` trigger THROUGH the governed `automationsRouter.create` caller (a
+// trigger → single `playbook_run` flow node). These contracts are pure shapes
+// — NO I/O, NO zod — mirroring the rest of this package; the Hub-REST door +
+// service own validation.
 
 /** A declared parameter the loop applier fills from the `params` map. */
 export interface LoopParamSpec {
@@ -2919,8 +3072,8 @@ export interface LoopParamSpec {
  * A playbook (session template) the loop definition creates. `ref` is a
  * template-LOCAL handle a LoopTriggerDef.playbookRef references; the applier
  * maps it to the created playbook's real id. Mirrors the `playbooks.create`
- * body (string fields templated). An inline `schedule` auto-materializes its
- * backing cron automation for free (via the governed create path).
+ * body (string fields templated). Its schedule is a `schedule` activator in
+ * `subjectProfile.activators`.
  */
 export interface LoopPlaybookDef {
   /** Template-local handle (e.g. "briefing"); referenced by trigger playbookRef. */
@@ -2945,7 +3098,7 @@ export interface LoopPlaybookDef {
   tools?: string[];
   /** Capabilities granted to the playbook (resolved local refs → `grants` links). */
   grants?: CapabilityRef[];
-  /** Inline schedule — materializes the backing cron automation via the create path. */
+  /** RETIRED inline schedule — the write door folds it into a `schedule` activator. */
   schedule?: PlaybookSchedule;
   /** Conforms to PlaybookStage[]; stored loosely (validated at the boundary). The
    * authored-loop path (create-from-definition) MUST thread these — playbooks.create
@@ -2979,9 +3132,11 @@ export interface LoopPlaybookDef {
 }
 
 /**
- * A trigger that fires one of the loop's playbooks. Maps to a single
- * `automations` row (trigger → `playbook_run` node). `playbookRef` resolves
- * against a LoopPlaybookDef.ref created in the same apply.
+ * A trigger that fires one of the loop's playbooks. An `event` / `manual`
+ * trigger maps to a single `automations` row (trigger → `playbook_run` node);
+ * a `cron` trigger is folded into its playbook's `schedule` activator (no
+ * automation of its own). `playbookRef` resolves against a LoopPlaybookDef.ref
+ * created in the same apply.
  */
 export interface LoopTriggerDef {
   name: string;

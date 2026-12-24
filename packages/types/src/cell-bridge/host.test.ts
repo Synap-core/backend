@@ -10,23 +10,53 @@ import {
   CELL_BRIDGE_MAX_ANSWER_CHARS,
   CELL_BRIDGE_MAX_IN_FLIGHT,
   CELL_BRIDGE_WRITE_REFUSED,
+  GRAPH_SKELETON_ANSWER_MAX_CHARS,
+  GRAPH_SKELETON_MAX_LINKS,
+  GRAPH_SKELETON_MAX_NODES,
+  GRAPH_SKELETON_TITLE_MAX,
   cellBridgeAnswer,
+  cellBridgeAnswerCap,
   cellBridgeUnknownOp,
   createCellBridgeHost,
+  graphSkeletonAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
   type CellBridgeTarget,
+  type CellFrameReview,
 } from "./index.js";
 
 /** A fake frame window that records what the host posts to it. */
+/**
+ * A fake frame window and the reply port its document hands over in its hello
+ * (`frame-channel.ts`). What reaches the frame on the port is in `posted`
+ * (target "port"); anything posted to the WINDOW is in `windowPosted`, which
+ * must stay empty: a window post reaches whatever document the frame holds
+ * by then (security review H1).
+ */
 function fakeFrame() {
   const posted: Array<{ message: Record<string, unknown>; target: string }> =
     [];
+  const windowPosted: Array<{ message: unknown; target: string }> = [];
   const frame: CellBridgeTarget = {
-    postMessage: (message, target) =>
-      posted.push({ message: message as Record<string, unknown>, target }),
+    postMessage: (message, target) => windowPosted.push({ message, target }),
   };
-  return { frame, posted };
+  const port = {
+    postMessage: (message: unknown) => {
+      if ((message as { type?: unknown }).type === "synap:channel:ready")
+        return;
+      posted.push({
+        message: message as Record<string, unknown>,
+        target: "port",
+      });
+    },
+  };
+  const hello = {
+    source: frame,
+    origin: "null",
+    data: { type: "synap:hello" },
+    ports: [port],
+  };
+  return { frame, posted, windowPosted, hello };
 }
 
 type Read = (
@@ -34,19 +64,26 @@ type Read = (
   params: Record<string, CellBridgeParamValue>
 ) => Promise<unknown>;
 
-function setup(read: Read = async () => ({ ok: true })) {
-  const { frame, posted } = fakeFrame();
+function setup(
+  read: Read = async () => ({ ok: true }),
+  review?: CellFrameReview
+) {
+  const { frame, posted, windowPosted, hello } = fakeFrame();
   let current: CellBridgeTarget | null = frame;
   const readSpy = vi.fn(read);
   const host = createCellBridgeHost({
     frameWindow: () => current,
     read: readSpy,
+    ...(review ? { review } : {}),
   });
   const send = (data: unknown, source: unknown = frame, origin = "null") =>
     host({ source, origin, data });
+  // The document says hello first, handing over its reply port.
+  void host(hello);
   return {
     frame,
     posted,
+    windowPosted,
     read: readSpy,
     send,
     replaceFrame: (next: CellBridgeTarget | null) => {
@@ -86,7 +123,7 @@ describe("the page bridge host — what it refuses", () => {
           status: "denied",
           error: CELL_BRIDGE_WRITE_REFUSED,
         },
-        target: "*",
+        target: "port",
       }))
     );
   });
@@ -183,10 +220,11 @@ describe("the page bridge host — what it answers", () => {
     expect(read).toHaveBeenCalledTimes(1);
     // The page never chooses its lens: workspaceId and projectId are no op's
     // params; a param the op does not declare is dropped too.
-    expect(read).toHaveBeenCalledWith("entities.list", {
-      profileSlug: "task",
-      limit: 5,
-    });
+    expect(read).toHaveBeenCalledWith(
+      "entities.list",
+      { profileSlug: "task", limit: 5 },
+      { loadId: expect.any(String), depth: 1 }
+    );
     expect(posted).toEqual([
       {
         message: {
@@ -203,7 +241,7 @@ describe("the page bridge host — what it answers", () => {
             ],
           },
         },
-        target: "*",
+        target: "port",
       },
     ]);
   });
@@ -311,6 +349,97 @@ describe("the page bridge host — what it answers", () => {
   });
 });
 
+/**
+ * The page SDK asks an unanswered read again with the SAME message (`sdk.ts`:
+ * `RETRY_AFTER_MS`, `__synapOnChannelReady`). The Work board page (document
+ * 01593925, 3 Dec 2026) sent 3 reads and was told "Too many reads at once":
+ * each copy of a slow read was read again and counted again.
+ */
+describe("the page bridge host — a read the page asks again", () => {
+  function slowReads() {
+    const waiting: Array<{
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    }> = [];
+    const read: Read = () =>
+      new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    return { waiting, read };
+  }
+
+  it("a copy sent while its read runs starts no second read; the page gets one answer", async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", { limit: 50 }, "synap-1-abc");
+    const runs = [send(ask), send(ask), send(ask)];
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(posted).toEqual([]);
+    slow.waiting[0]!.resolve([{ id: "v1" }]);
+    await Promise.all(runs);
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "synap-1-abc", data: [{ id: "v1" }] },
+    ]);
+  });
+
+  it(`a read asked 5 times counts once toward the ${CELL_BRIDGE_MAX_IN_FLIGHT} in flight`, async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", {}, "board");
+    const runs = Array.from({ length: 5 }, () => send(ask));
+    for (let i = 1; i < CELL_BRIDGE_MAX_IN_FLIGHT; i++)
+      runs.push(send(query("views.list", {}, `other-${i}`)));
+    expect(read).toHaveBeenCalledTimes(CELL_BRIDGE_MAX_IN_FLIGHT);
+    expect(posted).toEqual([]);
+    // The cap still holds for a read that is not a copy.
+    runs.push(send(query("views.list", {}, "one-too-many")));
+    expect(posted.map((p) => p.message)).toEqual([
+      {
+        type: "synap:query:result",
+        id: "one-too-many",
+        error: "Too many reads at once. Wait for the others to finish.",
+      },
+    ]);
+    slow.waiting.forEach((w) => w.resolve([]));
+    await Promise.all(runs);
+    expect(posted.filter((p) => p.message.id === "board")).toHaveLength(1);
+    expect(posted).toHaveLength(CELL_BRIDGE_MAX_IN_FLIGHT + 1);
+  });
+
+  it("a read is let go once answered and once failed: the same message asked later is read again", async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", {}, "q1");
+    const first = send(ask);
+    slow.waiting[0]!.resolve([]);
+    await first;
+    const second = send(ask);
+    expect(read).toHaveBeenCalledTimes(2);
+    slow.waiting[1]!.reject(new Error("The pod is down."));
+    await second;
+    const third = send(ask);
+    expect(read).toHaveBeenCalledTimes(3);
+    slow.waiting[2]!.resolve(["ok"]);
+    await third;
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "q1", data: [] },
+      { type: "synap:query:result", id: "q1", error: "The pod is down." },
+      { type: "synap:query:result", id: "q1", data: ["ok"] },
+    ]);
+  });
+
+  it("two different reads that share an id both run (a module frame's two SDKs number from 1 each)", async () => {
+    const slow = slowReads();
+    const { read, send } = setup(slow.read);
+    const runs = [
+      send(query("views.list", { limit: 5 }, "1")),
+      send(query("views.list", { limit: 10 }, "1")),
+      send(query("entities.list", {}, "1")),
+    ];
+    expect(read).toHaveBeenCalledTimes(3);
+    slow.waiting.forEach((w) => w.resolve([]));
+    await Promise.all(runs);
+  });
+});
+
 describe("cellBridgeAnswer — what crosses into the page", () => {
   it("an answer is plain JSON; one too large to hand over is an error", () => {
     const at = new Date("2026-11-09T00:00:00.000Z");
@@ -323,6 +452,45 @@ describe("cellBridgeAnswer — what crosses into the page", () => {
     expect(big).toMatchObject({ type: "synap:query:result", id: "b" });
     expect((big as { error?: string }).error).toMatch(/too large/);
     expect(big).not.toHaveProperty("data");
+  });
+
+  it("graph.skeleton has its own cap, sized to its ceilings; every other read keeps 1 M", () => {
+    expect(cellBridgeAnswerCap()).toBe(CELL_BRIDGE_MAX_ANSWER_CHARS);
+    expect(cellBridgeAnswerCap("entities.list")).toBe(
+      CELL_BRIDGE_MAX_ANSWER_CHARS
+    );
+    expect(cellBridgeAnswerCap("graph.skeleton")).toBe(
+      GRAPH_SKELETON_ANSWER_MAX_CHARS
+    );
+    const two = "w".repeat(2_000_000);
+    expect(cellBridgeAnswer("s", two, "graph.skeleton")).toHaveProperty("data");
+    expect(cellBridgeAnswer("t", two, "entities.list")).not.toHaveProperty(
+      "data"
+    );
+    // A write's result (no op) keeps the 1 M cap.
+    expect(cellBridgeAnswer("w", two)).not.toHaveProperty("data");
+  });
+
+  it("a skeleton at its ceilings (things, titles, links) fits its cap", () => {
+    const id = (i: number) =>
+      `${i.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
+    const n = GRAPH_SKELETON_MAX_NODES;
+    const body = graphSkeletonAnswer({
+      entities: Array.from({ length: n }, (_, i) => ({
+        id: id(i),
+        type: `kind-${i % 400}`,
+        title: "t".repeat(GRAPH_SKELETON_TITLE_MAX * 2),
+      })),
+      relations: Array.from({ length: GRAPH_SKELETON_MAX_LINKS }, (_, i) => ({
+        sourceEntityId: id(n - 1 - (i % n)),
+        targetEntityId: id((i * 7 + 1 + Math.floor(i / n)) % n),
+        type: `rel-${i % 50}`,
+      })),
+      total: n,
+    });
+    const chars = JSON.stringify({ ...body, version: "x".repeat(22) }).length;
+    expect(chars).toBeGreaterThan(CELL_BRIDGE_MAX_ANSWER_CHARS);
+    expect(chars).toBeLessThan(GRAPH_SKELETON_ANSWER_MAX_CHARS);
   });
 
   it("no answer crosses as null; the cap counts the JSON text, quotes included", () => {
@@ -343,5 +511,65 @@ describe("cellBridgeAnswer — what crosses into the page", () => {
       "w".repeat(CELL_BRIDGE_MAX_ANSWER_CHARS - 2)
     );
     expect(under).toHaveProperty("data");
+  });
+});
+
+describe("the page bridge host — a page in review (review-mode.ts)", () => {
+  it("a candidate from outside the pod reads sample data only: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, {
+      source: "outside",
+      sample,
+    });
+    await send(query("entities.list", { profileSlug: "task" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledWith("entities.list", {
+      profileSlug: "task",
+    });
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("a candidate of this pod reads sample data by default: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, { source: "pod", sample });
+    await send(query("entities.list", { profileSlug: "task" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledTimes(1);
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("once the person chose Run with my data, a candidate of this pod reads through the host's door, and still writes nothing", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, {
+      source: "pod",
+      sample,
+      withMyData: true,
+    });
+    await send(query("entities.list", { profileSlug: "task" }));
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(sample).not.toHaveBeenCalled();
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "q1", data: { ok: true } },
+      {
+        type: "synap:mutate:result",
+        id: "m1",
+        status: "denied",
+        error: CELL_BRIDGE_WRITE_REFUSED,
+      },
+    ]);
   });
 });

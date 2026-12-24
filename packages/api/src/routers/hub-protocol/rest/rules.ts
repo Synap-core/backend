@@ -19,7 +19,7 @@
  *                 declared ONCE in `services/rules/update-input.ts` (pinned by
  *                 identity in `update-input.parity.test.ts`).
  *   - list      → reuses `visibleSkillsWhere` (the canonical skill visibility
- *                 predicate) + `readRuleMetadata`. A rule IS a `skills` row
+ *                 predicate) + `readRuleView`. A rule IS a `skills` row
  *                 (`kind:"instruction"`, `category:"rule"`), so it can never be
  *                 more visible than a skill.
  *
@@ -67,10 +67,8 @@ import {
 import { AccessContext } from "../../../access/context.js";
 import { checkHubRateLimit } from "../../../utils/hub-protocol-rate-limit.js";
 import { ruleSentenceSchema } from "../../../services/rules/sentence-schema.js";
-import {
-  RULE_CATEGORY,
-  readRuleMetadata,
-} from "../../../services/rules/index.js";
+import { RULE_CATEGORY, readRuleView } from "../../../services/rules/index.js";
+import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
 import { visibleSkillsWhere } from "../../../services/skills/visibility.js";
 import { listPendingRuleProposals } from "../../../services/proposals/pending-rules.js";
 
@@ -132,6 +130,8 @@ const CreateRuleBodySchema = z.object({
    * cannot read.
    */
   sentence: ruleSentenceSchema.optional(),
+  /** `guidance` (default) or `must`: how hard the rule is meant. Words only. */
+  strength: z.enum(RULE_STRENGTHS).optional(),
   /** Acting AGENT identity when the key carries one (verified, never trusted raw). */
   agentUserId: z.string().uuid().optional(),
   /** Honored only for service keys — see `resolveActingContext`. */
@@ -170,6 +170,8 @@ const UpdateRuleResponseSchema = z.union([
     status: z.literal("proposed"),
     proposalId: z.string(),
     scopeNote: z.string().optional(),
+    /** Present when an approved version stays in use meanwhile. */
+    note: z.string().optional(),
   }),
 ]);
 
@@ -202,6 +204,19 @@ const WireRuleSchema = z.object({
    */
   status: z.enum(["active", "proposed"]),
   proposalId: z.string().optional(),
+  /**
+   * `"loop"` = written by the rule loop (`rule` is its stored blob).
+   * `"prose"` = a guideline skill marked `category: "rule"`: `rule.intent` is
+   * its body, and it has no automation. Absent on a proposed row.
+   */
+  form: z.enum(["loop", "prose"]).optional(),
+  /**
+   * `"guidance"` (the default: the agent reads it and weighs it) or `"must"`
+   * (a hard line for the agent). Words only: the pod enforces neither; an
+   * exception (`governanceRules.create`) is what holds an act. Absent on a
+   * proposed row.
+   */
+  strength: z.enum(RULE_STRENGTHS).optional(),
 });
 
 // ── Register ───────────────────────────────────────────────────────────────
@@ -286,7 +301,7 @@ export function registerRulesRoutes(app: HubHono): void {
     tags: ["Rules"],
     summary: "Edit a rule (governed)",
     description:
-      'Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:"proposed", proposalId}` body is a SUCCESS (HTTP 200) — an agent\'s edit is queued for review and nothing changes until a person approves it. A rule the caller cannot see is a 404. `{status:"denied"}` (with `failure.clause` when the compiler refused) is a 403.',
+      'Governed full-shape edit — the same door `skills.updateRule` calls. Send the rule as it should be stored: `intent` and `scope` are required and REPLACE the stored ones; `expiresAt` / `sentence` are three-state (a value sets, `null` clears, absent keeps the stored one); `draft: false` (the default) activates a draft by recompiling it. A `{status:"proposed", proposalId}` body is a SUCCESS (HTTP 200) — an agent\'s edit is queued for review and the approved version stays in use until a person approves it. A rule the caller cannot see is a 404. `{status:"denied"}` (with `failure.clause` when the compiler refused) is a 403.',
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: UpdateRuleBodySchema,
@@ -461,6 +476,7 @@ export function registerRulesRoutes(app: HubHono): void {
         ...(body.factSkillId ? { factSkillId: body.factSkillId } : {}),
         automationIds: body.automationIds,
         ...(body.sentence ? { sentence: body.sentence } : {}),
+        ...(body.strength ? { strength: body.strength } : {}),
         auditSource: "hub.rules.create",
       });
 
@@ -528,8 +544,11 @@ export function registerRulesRoutes(app: HubHono): void {
         offset: parsed.data.offset ?? 0,
       });
       const materialized = rows.flatMap((row: typeof skills.$inferSelect) => {
-        const rule = readRuleMetadata(row.metadata);
-        return rule
+        // A PROSE rule (category 'rule', no `metadata.rule`) is listed too
+        // (decision D1), as `skills.listRules` lists it.
+        const view = readRuleView(row);
+        const rule = view?.rule;
+        return view && rule
           ? [
               {
                 id: row.id,
@@ -538,6 +557,8 @@ export function registerRulesRoutes(app: HubHono): void {
                 workspaceId: row.workspaceId,
                 createdAt: row.createdAt,
                 rule,
+                form: view.form,
+                strength: view.strength,
                 // Same literal, same lie, third door — see the note in
                 // `skills.listRules`. A draft rule compiles nothing and has no
                 // automation, so reporting it as active tells the CLI and every

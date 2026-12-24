@@ -4,7 +4,7 @@
  * Playbooks & Capability Substrate — the session-template store.
  * A Playbook is CONFIGURATION (a template of a Session): goal + params +
  * granted capabilities + input-strategy + channel-spec + expected outputs +
- * optional schedule + executor target.
+ * activators (its schedule among them) + executor target.
  *
  * Governance: every create / update / archive flows through
  * `checkPermissionOrPropose({ subjectType: "playbook", action })` and the
@@ -29,6 +29,11 @@ import {
   assertWorkspaceUsable,
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
+import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "../services/focus-sessions/hand-role.js";
 import {
   compactPlaybookMatches,
   MATCH_PLAYBOOKS_MAX_LIMIT,
@@ -66,15 +71,22 @@ import {
   links,
   loadFacetSlugsBatch,
   isUniqueViolation,
+  ownerAndActor,
+  usableInSpace,
+  usableInSpaceWhere,
+  withSpaceGrants,
+  verifyPermission,
   type FlowDefinition,
 } from "@synap/database";
+import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   Playbook,
   PlaybookRun,
   FocusSession,
-  Automation,
 } from "@synap/database/schema";
 import {
+  collectPlaybookCriteria,
+  mergeCriteria,
   resolveStageCategory,
   type PlaybookStageCategory,
 } from "@synap/playbooks";
@@ -83,16 +95,30 @@ import { evaluateSubjectFilter } from "../services/playbooks/subject-filter.js";
 import {
   carryProcessOver,
   foldProcessIntoSubjectProfile,
+  keepDeclaredZones,
   humanOnlyStatusesSchema,
   playbookActivatorsSchema,
   playbookSubjectProfileSchema,
   ProcessDeclarationError,
   readPlaybookProcess,
 } from "../schemas/playbook-process.js";
-import { sessionCriteriaSchema } from "../schemas/session-criteria.js";
-import { playbookScheduleInputSchema } from "../schemas/playbook-schedule.js";
+import {
+  goalCriterionKeysSchema,
+  sessionCriteriaSchema,
+} from "../schemas/session-criteria.js";
+import {
+  goalChecksDifferLine,
+  goalCriteriaNotCarriedLine,
+  openGoalCriteriaLine,
+  pickGoalCriteria,
+} from "../services/tracks/goal-run-criteria.js";
+import {
+  foldScheduleInput,
+  playbookScheduleInputSchema,
+} from "../schemas/playbook-schedule.js";
 import {
   playbookDefinitionSchema,
+  playbookWorkSchema,
   playbookParamsInputSchema,
   playbookExecutorSchema,
   playbookStatusSchema,
@@ -123,7 +149,10 @@ import {
   type RunnerOffer,
 } from "../services/playbooks/run-runner-choice.js";
 import { AccessContext, scopedDb } from "../access/index.js";
-import { playbookGoalsAndHealth } from "../services/playbooks/workers.js";
+import {
+  playbookGoalsAndHealth,
+  withPlaybookSchedules,
+} from "../services/playbooks/workers.js";
 import { rankRouteCandidates } from "../services/routing/suggest-routes.js";
 import {
   preferTrackTemplates,
@@ -136,6 +165,15 @@ import {
   previewPermissionDecision,
   proposedMessageFor,
 } from "../utils/permission-check.js";
+import {
+  assertUnchangedSinceBase,
+  editBaseOf,
+  hasStagesBase,
+  mergeStagesOnBase,
+  stagesEditBase,
+  withoutStagesBase,
+  type EditBase,
+} from "../services/proposals/edit-base.js";
 import { definitionVersionChanged } from "../services/playbooks/definition-version.js";
 import {
   playbookSearchText,
@@ -150,6 +188,7 @@ import {
   subjectProfileSlug,
 } from "../services/playbooks/pinned-subject.js";
 import { loadVisibleEntitiesById } from "../services/playbooks/pinned-subject-query.js";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { assertKnownProfileSlug } from "../utils/assert-known-profile-slug.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
@@ -164,6 +203,7 @@ import { getWorkspaceRole, requirePodAdmin } from "../utils/workspace-role.js";
 import { auditLog } from "../utils/audit-log.js";
 import {
   PlaybookParamsError,
+  playbookRunRefusal,
   promoteSessionToPlaybook,
 } from "../services/playbooks/playbook-lifecycle.js";
 import {
@@ -171,12 +211,17 @@ import {
   resolveRunChoice,
   handedToLine,
 } from "../services/playbooks/run-playbook.js";
+import { runGoalFilingLine } from "../services/playbooks/run-goal-filing.js";
 import {
   alreadyRunningMessage,
+  findLiveRunOfGoalCriteria,
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
-import { PRE_APPROVAL_HELD_LINE } from "../services/playbooks/pre-approved-run.js";
+import {
+  PRE_APPROVAL_HELD_LINE,
+  isSafeAgentRun,
+} from "../services/playbooks/pre-approved-run.js";
 import { readPlaybookRunChoice } from "../services/playbooks/run-choice.js";
 import {
   declaresStepTools,
@@ -188,14 +233,8 @@ import { setRunChoice } from "../services/agent-dispatch/agent-assignment.js";
 import { resolvePlaybookRunWriteWorkspace } from "../services/playbooks/resolve-playbook-name.js";
 import { computePlaybookScorecard } from "@synap/jobs/utils/playbook-scorecard.js";
 import {
-  materializePlaybookCronAutomation,
-  findNonArchivedAutomationByName,
-} from "../services/playbooks/cron-automation.js";
-import {
-  FLOW_ROLE,
   addPlaybookAutomation,
-  readDriverAutomationId,
-  setDriverAutomation,
+  readFlowAutomationId,
 } from "../services/playbooks/playbook-automation-links.js";
 import {
   listProcesses,
@@ -210,12 +249,10 @@ import {
 import { findUnenabledPlaybookSkills } from "../services/playbooks/playbook-skill-preflight.js";
 import { proposeCapabilityEnable } from "../services/capabilities/propose-capability-enable.js";
 import { revokeGrantApprovalRows } from "../services/capabilities/grant-approval-rows.js";
-import { flowValidationErrorMessage } from "../services/automations/validate-flow.js";
 import {
   decodeDefinitionCursor,
   encodeDefinitionCursor,
 } from "../utils/keyset-cursor.js";
-import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 
 const logger = createLogger({ module: "playbooks-router" });
 
@@ -319,27 +356,31 @@ function assertGoalPlaceholdersDeclared(
 }
 
 /**
- * Resolve a subject entity id to bind to a run/session, guarding cross-workspace
- * IDOR: `subject_entity_id` has no FK, so every writer must verify the entity is
- * visible (its own workspace OR pod-wide NULL) before binding. Mirrors the
- * automation-executor guard. Throws NOT_FOUND if the id isn't visible here.
+ * Resolve a subject entity id to bind to a run/session: `subject_entity_id`
+ * has no FK, so the id must name a record the person can read (the entity
+ * read floor) that is usable in the run's space (`usableInSpaceWhere`: its
+ * own, or pod-wide). Throws NOT_FOUND otherwise.
  */
 async function resolveVisibleSubjectId(
   database: Awaited<ReturnType<typeof getDb>>,
   subjectId: string | undefined,
-  workspaceId: string
+  workspaceId: string | null,
+  ownerId: string
 ): Promise<string | undefined> {
   if (!subjectId) return undefined;
   const subj = await database.query.entities.findFirst({
-    columns: { id: true, workspaceId: true },
-    where: eq(entities.id, subjectId),
+    columns: { id: true },
+    where: and(
+      eq(entities.id, subjectId),
+      entityReadVisibleWhere(ownerId),
+      usableInSpaceWhere(entities.workspaceId, workspaceId, null)
+    ),
   });
-  if (subj && (subj.workspaceId === workspaceId || subj.workspaceId === null)) {
-    return subj.id;
-  }
+  if (subj) return subj.id;
   throw new TRPCError({
     code: "NOT_FOUND",
-    message: `Subject entity ${subjectId} not found in this workspace`,
+    message:
+      "The record you chose can’t be used in this space: it is kept in another one, or it no longer exists.",
   });
 }
 
@@ -358,13 +399,21 @@ function alreadyRunningFields(
     session: FocusSession;
     run: PlaybookRun | null;
     reason: AlreadyRunningReason;
-  }
+  },
+  /** The goal criteria this call named: those the live run lacks are said. */
+  goalCriterionKeys?: string[],
+  on?: "record" | "check"
 ) {
+  const goalCriteria = goalCriteriaNotCarriedLine(
+    goalCriterionKeys,
+    live.session.criteria
+  );
   return {
+    ...(goalCriteria ? { goalCriteria } : {}),
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
-    message: alreadyRunningMessage(playbookName, live.reason),
+    message: alreadyRunningMessage(playbookName, live.reason, on),
     proposalId: null as string | null,
   };
 }
@@ -463,8 +512,8 @@ const linkEndpointTypeSchema = z.enum([
 
 // The richer JSONB shapes (params/inputStrategy/channelSpec/expectedOutputs)
 // conform to @synap/playbooks contracts; stored loosely and validated at the
-// domain boundary, so accept them as open JSON here. `stages` and `schedule`
-// are the exceptions — validated by their own schemas (../schemas/).
+// domain boundary, so accept them as open JSON here. `stages` is the
+// exception — validated by its own schema (../schemas/).
 const jsonRecord = z.record(z.string(), z.unknown());
 
 /**
@@ -559,21 +608,120 @@ async function assertNoPlaybookLinkCycle(self: {
   }
 }
 
+/** The retired `schedule` input as the activator it says (`foldScheduleInput`), or refused. */
+function foldScheduleOrRefuse(
+  schedule: unknown,
+  subjectProfile: unknown
+): z.infer<typeof updateInputSchema>["subjectProfile"] {
+  const folded = foldScheduleInput(schedule, subjectProfile);
+  if ("error" in folded) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: folded.error });
+  }
+  return (folded.subjectProfile ?? undefined) as z.infer<
+    typeof updateInputSchema
+  >["subjectProfile"];
+}
+
+/**
+ * This write is a pod start's own (a template or capability reconcile), with
+ * nobody accepting anything: its activator pass may start nothing. Set on the
+ * context by those passes only; no client can.
+ */
+const startPassOf = (ctx: unknown): { atStart?: true } =>
+  (ctx as { atStart?: boolean }).atStart === true ? { atStart: true } : {};
+
 /**
  * Converge a playbook's activator rules after its definition or status landed
  * — through the ONE non-fatal wrapper (`convergePlaybookActivatorsSafely`).
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null }
+  actor: { userId: string; agentUserId?: string | null; atStart?: true }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
   await convergePlaybookActivatorsSafely({ playbookId, ...actor });
 }
 
+/** What a refused compare-and-set says (`updateInputSchema.expectedVersion`). */
+function playbookVersionConflictMessage(
+  read: number,
+  stored: number | null
+): string {
+  return stored === null
+    ? `This playbook changed while your change was being saved (you read version ${read}): read it again.`
+    : `This playbook changed since you read it (it is at version ${stored}, you read version ${read}): read it again.`;
+}
+
+/** Playbook fields a proposal carries that are not definition content. */
+const NOT_EDITED_KEYS = new Set([
+  "id",
+  "expectedVersion",
+  "__editBase",
+  "agentUserId",
+  "source",
+  "reasoning",
+]);
+
+/**
+ * The base of a playbook edit as the playbook stands now: a fingerprint per
+ * field it writes, and its stage list per stage (`stagesEditBase`).
+ */
+function playbookEditBase(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>
+): EditBase {
+  const fields = Object.keys(input).filter(
+    (k) => input[k] !== undefined && !NOT_EDITED_KEYS.has(k) && k !== "stages"
+  );
+  return {
+    ...editBaseOf(existing, fields),
+    ...(input.stages !== undefined ? stagesEditBase(existing.stages) : {}),
+  };
+}
+
+/**
+ * Check an approved edit against its base: CONFLICT when a field it writes
+ * changed since. Returns the stage list merged onto the current one when the
+ * edit writes stages (else `null`).
+ */
+function playbookEditOnBase(
+  existing: Record<string, unknown>,
+  input: Record<string, unknown>,
+  base: EditBase
+): unknown[] | null {
+  assertUnchangedSinceBase("playbook", existing, withoutStagesBase(base));
+  if (input.stages === undefined || !hasStagesBase(base)) return null;
+  const merged = mergeStagesOnBase(existing.stages, input.stages, base);
+  if (!merged.ok) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `STALE_REVISION: this playbook changed since the edit was proposed (${merged.changed.join(", ")}). Not overwritten: ask for the change again against the current version.`,
+    });
+  }
+  return merged.stages;
+}
+
 export const updateInputSchema = z.object({
   id: z.string().uuid(),
+  /**
+   * Compare-and-set: the definition `version` the caller read (`playbooks.get`
+   * / `playbooks.process`). When it is no longer the stored one, somebody
+   * else changed the definition since, and the write is refused (`CONFLICT`)
+   * rather than laid over their change: `stages` REPLACES the stored list, so
+   * a form opened on an older read would drop the stages or words it never
+   * saw. Checked on load, and again in the UPDATE itself. Never part of a
+   * proposal's payload: a proposed edit is judged by its reviewer.
+   */
+  expectedVersion: z.number().int().positive().optional(),
+  /**
+   * The base a PROPOSED edit was filed on (`services/proposals/edit-base`):
+   * stamped by the gate, replayed by the `playbook/update` executor. The
+   * approval writes each touched field only if it still holds its base, and
+   * merges a stage list stage by stage onto the current one (finding
+   * 4f3db0c9). `__`: server-stamped, never drawn on the review card.
+   */
+  __editBase: z.record(z.string(), z.string()).optional(),
   agentUserId: z.string().uuid().optional(),
   source: z.string().optional(),
   reasoning: z.string().optional(),
@@ -605,7 +753,7 @@ export const updateInputSchema = z.object({
   activators: playbookActivatorsSchema.optional(),
   /** See `playbookDefinitionSchema.humanOnlyStatuses` — folded likewise. */
   humanOnlyStatuses: humanOnlyStatusesSchema.optional(),
-  /** Validated so `mode` ("run" | "appointment") has a declared writer. Loose; null clears. */
+  /** RETIRED input, folded into a `schedule` activator (`schemas/playbook-schedule.ts`). */
   schedule: playbookScheduleInputSchema.optional(),
   executor: executorRefSchema.optional(),
   status: playbookStatusSchema.optional(),
@@ -615,6 +763,8 @@ export const updateInputSchema = z.object({
   runner: playbookRunnerSchema.nullable().optional(),
   /** See `playbookDefinitionSchema.requires` — REPLACES the set. */
   requires: requiresSchema.optional(),
+  /** See `playbookDefinitionSchema.work` — REPLACES it. */
+  work: playbookWorkSchema.optional(),
   /**
    * A PATCH shallow-merged onto the row's `metadata` bag (keys not named are
    * kept) — the same contract views/skills/automations `.update` honour. It is
@@ -835,7 +985,7 @@ const capabilityGrantsRouter = router({
 // the first EDITABLE surface for that composition — until now only the
 // automation-trigger-matcher worker read it. Auth mirrors this router's other
 // write procedures: load-by-id, `assertWorkspaceWrite` on the LOADED
-// workspaceId (never caller input) — see `saveFlow` above.
+// workspaceId (never caller input) — see `update` above.
 const playbookAutomationsRouter = router({
   /** List a playbook's composed automations, joined + ordered by sortOrder. */
   listAutomations: protectedProcedure
@@ -876,7 +1026,7 @@ const playbookAutomationsRouter = router({
 
   /**
    * Compose an automation into a playbook. Write-gate on the LOADED playbook's
-   * workspaceId (mirrors `update`/`saveFlow`), plus an explicit IDOR guard that
+   * workspaceId (mirrors `update`), plus an explicit IDOR guard that
    * the automation itself is visible in that same workspace (or pod-wide) —
    * mirrors `resolveVisibleSubjectId` above. Governance-gated as a playbook
    * "update" (composition is a playbook-shape change).
@@ -920,8 +1070,10 @@ const playbookAutomationsRouter = router({
       });
       if (
         !automation ||
-        (automation.workspaceId !== playbook.workspaceId &&
-          automation.workspaceId !== null)
+        !usableInSpace(
+          { ...automation, sharedWith: null },
+          playbook.workspaceId
+        )
       ) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -929,7 +1081,7 @@ const playbookAutomationsRouter = router({
         });
       }
 
-      // 4. Governance membrane — same verb/subject as update/saveFlow.
+      // 4. Governance membrane — same verb/subject as update.
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         agentUserId: input.agentUserId,
@@ -1260,7 +1412,8 @@ const playbookEnrollmentsRouter = router({
       const visibleEntityId = await resolveVisibleSubjectId(
         database,
         input.entityId,
-        playbook.workspaceId ?? ""
+        playbook.workspaceId,
+        ctx.userId
       );
       if (!visibleEntityId) {
         throw new TRPCError({
@@ -1659,6 +1812,21 @@ export async function matchPlaybooks(
       (ent?.properties as Record<string, unknown> | null) ?? {};
   }
   const forStrip = input.purpose === "entity-actions";
+  // Usable in the entity's space: home or pod-wide, else a share (whose
+  // grants are read only for the rows homed elsewhere).
+  const space = input.workspaceId ?? null;
+  const homedElsewhere = forStrip
+    ? (rows as Playbook[]).filter(
+        (r) => !usableInSpace({ ...r, sharedWith: null }, space)
+      )
+    : [];
+  const sharedHere = new Set(
+    homedElsewhere.length
+      ? (await withSpaceGrants(database, "playbook", homedElsewhere))
+          .filter((r) => usableInSpace(r, space))
+          .map((r) => r.id)
+      : []
+  );
   const applicable = rows.filter((r) => {
     const row = r as Playbook;
     // A playbook dedicated to one record is offered for that record only.
@@ -1675,7 +1843,8 @@ export async function matchPlaybooks(
     if (!forStrip) return true;
     const sp = row.subjectProfile as { profileSlug?: unknown } | null;
     return (
-      (row.workspaceId == null || row.workspaceId === input.workspaceId) &&
+      (usableInSpace({ ...row, sharedWith: null }, space) ||
+        sharedHere.has(row.id)) &&
       typeof sp?.profileSlug === "string" &&
       row.scope !== "project" &&
       (row.inputStrategy as { kind?: unknown } | null)?.kind !== "pinned"
@@ -1830,7 +1999,7 @@ export const playbooksRouter = router({
           isHubProtocol: ctx.isHubProtocol,
         }
       );
-      return rows.map((r) => ({
+      return (await withPlaybookSchedules(ctx.userId, rows)).map((r) => ({
         ...r,
         projectsUsingCount: usage.get(r.id) ?? 0,
       }));
@@ -1886,7 +2055,7 @@ export const playbooksRouter = router({
       const page = hasNextPage ? rows.slice(0, limit) : rows;
       const last = page.at(-1);
       return {
-        playbooks: page,
+        playbooks: await withPlaybookSchedules(ctx.userId, page),
         nextCursor:
           hasNextPage && last
             ? encodeDefinitionCursor({ at: last.createdAt, id: last.id })
@@ -1934,10 +2103,10 @@ export const playbooksRouter = router({
             // Narrow-only: a specific workspace still includes pod-wide (NULL)
             // rows, mirroring `automations.listPage`.
             input?.workspaceId
-              ? or(
-                  isNull(playbooks.workspaceId),
-                  eq(playbooks.workspaceId, input.workspaceId)
-                )
+              ? usableInSpaceWhere(playbooks.workspaceId, input.workspaceId, {
+                  type: "playbook",
+                  id: playbooks.id,
+                })
               : undefined,
             input?.status !== undefined
               ? eq(playbooks.status, input.status)
@@ -1966,7 +2135,7 @@ export const playbooksRouter = router({
         playbookIds: page.map((p) => p.id),
       });
       return {
-        playbooks: page.map((p) => ({
+        playbooks: (await withPlaybookSchedules(ctx.userId, page)).map((p) => ({
           ...p,
           servesGoals: served.get(p.id)?.goals ?? [],
           runHealth: served.get(p.id)?.health ?? null,
@@ -2085,8 +2254,9 @@ export const playbooksRouter = router({
         });
       }
 
+      const [scheduled] = await withPlaybookSchedules(ctx.userId, [row]);
       return {
-        ...row,
+        ...scheduled!,
         /** Visible projects running this method as a track (0 unless project-scoped). */
         projectsUsingCount:
           row.scope === "project"
@@ -2181,6 +2351,13 @@ export const playbooksRouter = router({
       // INSIDE `subjectProfile` — folded ONCE, here, so the gate payload, the
       // approval replay and the insert all carry the same stored shape.
       input.subjectProfile = foldProcessDeclarationsOrRefuse(input);
+      if (input.schedule) {
+        input.subjectProfile = foldScheduleOrRefuse(
+          input.schedule,
+          input.subjectProfile ?? null
+        );
+      }
+      delete input.schedule;
       await assertNoPlaybookLinkCycle({
         id: input.proposedPlaybookId ?? null,
         name: input.name,
@@ -2297,13 +2474,13 @@ export const playbooksRouter = router({
           tools: input.tools,
           guidance: input.guidance,
           subjectProfile: input.subjectProfile,
-          schedule: input.schedule,
           metadata: input.metadata,
           executor: input.executor,
           status: input.status,
           scope: input.scope,
           runner: input.runner,
           requires: input.requires,
+          work: input.work,
           contextSkill: input.contextSkill,
         },
       };
@@ -2321,6 +2498,30 @@ export const playbooksRouter = router({
       // caller who may not write must never learn whether the playbook exists,
       // nor receive its row. Only a caller that would have been permitted (to
       // execute OR to propose) reaches the lookup.
+      // The person it is filed for owns it; the agent that wrote it (here, or
+      // the proposal an approval replays) is its actor.
+      const owner = await ownerAndActor(
+        await getDb(),
+        ctx.userId,
+        input.agentUserId ?? ctx.approvedAuthorAgentUserId
+      );
+      // An agent files for its person, never for the approver: a person who
+      // may not create playbooks here cannot have one filed in their name.
+      if (input.agentUserId && ctx.workspaceId) {
+        const allowed = await verifyPermission({
+          db: await getDb(),
+          userId: owner.ownerId,
+          workspace: { id: ctx.workspaceId },
+          requiredPermission: requiredPermissionFor("create"),
+        });
+        if (!allowed.allowed) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "The person this agent works for cannot create playbooks in this space.",
+          });
+        }
+      }
       const isAiCaller =
         Boolean(input.agentUserId) ||
         input.source === "ai" ||
@@ -2410,7 +2611,8 @@ export const playbooksRouter = router({
             .values({
               id: playbookId,
               workspaceId: ctx.workspaceId,
-              createdBy: input.agentUserId ?? ctx.userId,
+              createdBy: owner.ownerId,
+              agentUserId: owner.agentUserId,
               name: input.name,
               description: input.description ?? null,
               goalTemplate: input.goalTemplate,
@@ -2423,7 +2625,6 @@ export const playbooksRouter = router({
               tools: input.tools ?? [],
               guidance: input.guidance ?? [],
               subjectProfile: input.subjectProfile ?? null,
-              schedule: input.schedule ?? null,
               metadata: input.metadata ?? {},
               executor: input.executor,
               status: input.status ?? "draft",
@@ -2433,6 +2634,8 @@ export const playbooksRouter = router({
               scope: input.scope ?? null,
               runner: input.runner ?? null,
               requires: input.requires ?? [],
+              // Absent ⇒ the column default (`work-folder`).
+              work: input.work,
             })
             .returning();
           // Version 1 is kept with the row (0416): a step may pin it.
@@ -2463,29 +2666,23 @@ export const playbooksRouter = router({
         );
       }
 
-      // Side-effects only for a true insert. A 23505 reuse must NOT re-materialize
-      // cron automations or re-attach a context skill (would spam those too).
+      // Side-effects only for a true insert. A 23505 reuse must NOT recompile
+      // activator rules or re-attach a context skill (would spam those too).
       if (!reused) {
         warnUnresolvedGoalReferences(created);
 
-        // Declared activators → governed rules (the ONE rule door), linked as
-        // `activator`. After the gate, like the cron automation below.
+        // Declared activators → governed rules (the ONE rule door).
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
-        });
-
-        // S1: a scheduled playbook maintains ONE backing cron automation (its
-        // `schedule` row in playbook_automations) that the cron scheduler fires.
-        await materializePlaybookCronAutomation(created, {
-          userId: input.agentUserId ?? ctx.userId,
+          ...startPassOf(ctx),
         });
 
         // W6 Layer-2 context skill — persist the AI-generated "how to run this
         // playbook" instruction as a non-runnable `instruction` skill and link it
         // playbook→skill via a non-grant `documents` edge (kept OUT of the
         // grantable/runnable set so it's never executed). Rides the playbook's
-        // approval exactly like the cron automation above (this direct-create path
+        // approval exactly like the activator rules above (this direct-create path
         // is only reached AFTER checkPermissionOrPropose granted).
         //
         // TWO TRUST BOUNDARIES, deliberately separate: approving the PLAYBOOK is
@@ -2504,7 +2701,8 @@ export const playbooksRouter = router({
               body: input.contextSkill.body,
               scope: "workspace",
               workspaceId: ctx.workspaceId,
-              userId: input.agentUserId ?? ctx.userId,
+              userId: owner.ownerId,
+              agentUserId: owner.agentUserId,
               status: "active",
               // Born-approved only for a trusted human author (mirrors
               // insertSkillGoverned). An agent-authored body stays unapproved and
@@ -2573,6 +2771,28 @@ export const playbooksRouter = router({
         workspaceId: existing.workspaceId,
       });
 
+      // 2'. Compare-and-set (`expectedVersion`): refuse before anything is
+      // checked, proposed or written when the definition moved since the read.
+      if (
+        input.expectedVersion !== undefined &&
+        input.expectedVersion !== existing.version
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: playbookVersionConflictMessage(
+            input.expectedVersion,
+            existing.version
+          ),
+        });
+      }
+
+      // 2''. An approved proposal carries its base: every field it touches must
+      // still hold it, and its stage list is merged onto the current one.
+      if (input.__editBase) {
+        const merged = playbookEditOnBase(existing, input, input.__editBase);
+        if (merged) input.stages = merged as typeof input.stages;
+      }
+
       // 2a. A `subjectProfile` patch keeps the stored process keys it does not
       // name (`carryProcessOver`) — the patch REPLACES the jsonb they live in.
       if (input.subjectProfile !== undefined) {
@@ -2595,6 +2815,22 @@ export const playbooksRouter = router({
           humanOnlyStatuses: input.humanOnlyStatuses,
         }) as typeof input.subjectProfile;
       }
+      if (input.subjectProfile !== undefined) {
+        input.subjectProfile = keepDeclaredZones(
+          input.subjectProfile as Record<string, unknown> | null,
+          existing.subjectProfile
+        ) as typeof input.subjectProfile;
+      }
+      // A `schedule` input (folded) or `null` replaces a schedule still in the
+      // retired column: one clock (`clearRetiredSchedule`, in the write below).
+      const clearsRetiredSchedule = input.schedule !== undefined;
+      if (input.schedule) {
+        input.subjectProfile = foldScheduleOrRefuse(
+          input.schedule,
+          input.subjectProfile ?? existing.subjectProfile
+        );
+      }
+      delete input.schedule;
       // 2b'. A loop of links / steps is refused (the create door's rule):
       // on a change of what it follows, its steps or its name, and when it
       // becomes active again (an archived playbook was outside the walk).
@@ -2750,6 +2986,8 @@ export const playbooksRouter = router({
         // what kind of template this is.
         data: {
           id: input.id,
+          // The base the approval is checked against (lost update, 4f3db0c9).
+          __editBase: input.__editBase ?? playbookEditBase(existing, input),
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined
             ? { description: input.description }
@@ -2774,13 +3012,15 @@ export const playbooksRouter = router({
           ...(input.subjectProfile !== undefined
             ? { subjectProfile: input.subjectProfile }
             : {}),
-          ...(input.schedule !== undefined ? { schedule: input.schedule } : {}),
           ...(input.executor !== undefined ? { executor: input.executor } : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
           ...(input.scope !== undefined ? { scope: input.scope } : {}),
           ...(input.runner !== undefined ? { runner: input.runner } : {}),
           ...(input.requires !== undefined ? { requires: input.requires } : {}),
+          ...(input.work !== undefined ? { work: input.work } : {}),
           ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+          // Replayed as `null`: the approval clears the retired column too.
+          ...(clearsRetiredSchedule ? { schedule: null } : {}),
         },
       });
 
@@ -2820,12 +3060,12 @@ export const playbooksRouter = router({
       if (input.guidance !== undefined) set.guidance = input.guidance;
       if (input.subjectProfile !== undefined)
         set.subjectProfile = input.subjectProfile;
-      if (input.schedule !== undefined) set.schedule = input.schedule;
       if (input.executor !== undefined) set.executor = input.executor;
       if (input.status !== undefined) set.status = input.status;
       if (input.scope !== undefined) set.scope = input.scope;
       if (input.runner !== undefined) set.runner = input.runner;
       if (input.requires !== undefined) set.requires = input.requires;
+      if (input.work !== undefined) set.work = input.work;
       if (input.metadata !== undefined)
         set.metadata = {
           ...((existing.metadata as Record<string, unknown> | null) ?? {}),
@@ -2846,14 +3086,43 @@ export const playbooksRouter = router({
         set.version = (existing.version ?? 1) + 1;
       }
 
+      // The version the UPDATE must still find: the caller's read, or for an
+      // approved proposal the version its base was checked against above.
+      const casVersion =
+        input.expectedVersion ??
+        (input.__editBase ? existing.version : undefined);
+
       let updated: Playbook;
       try {
         updated = await database.transaction(async (tx) => {
+          if (clearsRetiredSchedule) {
+            const { clearRetiredSchedule } =
+              await import("../services/playbooks/retired-schedule.js");
+            await clearRetiredSchedule(tx, input.id);
+          }
           const [row] = await tx
             .update(playbooks)
             .set(set)
-            .where(eq(playbooks.id, input.id))
+            .where(
+              casVersion !== undefined
+                ? and(
+                    eq(playbooks.id, input.id),
+                    eq(playbooks.version, casVersion)
+                  )
+                : eq(playbooks.id, input.id)
+            )
             .returning();
+          // The definition moved between the load above and this write: the
+          // compare-and-set holds in the UPDATE itself, nothing was written.
+          if (!row) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: playbookVersionConflictMessage(
+                input.expectedVersion ?? existing.version,
+                null
+              ),
+            });
+          }
           // A new version is kept in the same transaction (0416): a step
           // pinned at it can run it after the next edit.
           if (set.version !== undefined) {
@@ -2879,35 +3148,10 @@ export const playbooksRouter = router({
 
       warnUnresolvedGoalReferences(updated);
 
-      // S1: re-reconcile the backing cron automation against the new schedule.
-      // Idempotent — re-points/updates the SAME row (the playbook's driver), or
-      // tears it down when the schedule was cleared/disabled.
-      //
-      // Only a schedule or status CHANGE may arm it. An adoption / metadata
-      // merge / text edit (the boot template reconcile, W7's edit in an
-      // archived space) must never flip a paused backing automation active.
-      // "Wants a live schedule" = enabled with a cron. A cron-only edit (or a
-      // template re-pointing the time) refreshes the trigger, never the state.
-      const wantsSchedule = (v: unknown): boolean => {
-        const sch = v as { enabled?: unknown; cron?: unknown } | null;
-        return (
-          sch?.enabled === true &&
-          typeof sch.cron === "string" &&
-          sch.cron.trim() !== ""
-        );
-      };
-      const armingChanged =
-        (input.schedule !== undefined &&
-          wantsSchedule(input.schedule) !== wantsSchedule(existing.schedule)) ||
-        (input.status !== undefined && input.status !== existing.status);
-      await materializePlaybookCronAutomation(updated, {
-        userId: input.agentUserId ?? ctx.userId,
-        preserveArming: !armingChanged,
-      });
-
-      // Activators live in `subjectProfile`, their rule prose names the
-      // playbook, and only an ACTIVE playbook declares them — converge when
-      // any of the three moved (idempotent otherwise).
+      // Activators live in `subjectProfile` (a retired `schedule` input was
+      // folded into it above), their rule prose names the playbook, and only
+      // an ACTIVE playbook declares them — converge when any of them moved
+      // (idempotent otherwise).
       if (
         input.subjectProfile !== undefined ||
         input.name !== undefined ||
@@ -2916,6 +3160,7 @@ export const playbooksRouter = router({
         await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
+          ...startPassOf(ctx),
         });
       }
 
@@ -2930,8 +3175,8 @@ export const playbooksRouter = router({
 
   /**
    * Archive a playbook (soft state transition → "archived"). Same write-gate +
-   * governance contract as update; "archive" is a destructive verb so it
-   * proposes in agent-owned workspaces.
+   * governance contract as update; "archive" is a destructive verb so an
+   * agent's archive proposes.
    */
   archive: protectedProcedure
     .input(
@@ -3000,15 +3245,8 @@ export const playbooksRouter = router({
         .where(eq(playbooks.id, input.id))
         .returning();
 
-      // S1: an archived playbook is not live, so neither is its schedule.
-      // Materialize reads `status` and takes the teardown branch — without this
-      // call the backing cron automation stayed `active` with a live nextRunAt
-      // and kept firing a playbook nothing else would surface.
-      await materializePlaybookCronAutomation(archived as Playbook, {
-        userId: input.agentUserId ?? ctx.userId,
-      });
-      // Same rule for what STARTS it: an archived playbook declares no live
-      // activator, so this pass retires its activator rules.
+      // An archived playbook is not live: it declares no live activator (its
+      // schedule included), so this pass retires its activator rules.
       await convergeActivatorsAfterWrite(archived!.id, {
         userId: ctx.userId,
         agentUserId: input.agentUserId,
@@ -3204,6 +3442,13 @@ export const playbooksRouter = router({
          * Needs `trackId`.
          */
         trackStage: z.string().min(1).max(120).optional(),
+        /**
+         * WHICH of that goal's criteria the run works on, by key: copied onto
+         * the run's session, never required there, so a pass counts for it
+         * (`goal-run-criteria.ts`). Needs `trackId`; an unknown key is refused
+         * with the goal's own.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
         source: z.string().optional(),
         reasoning: z.string().optional(),
         /**
@@ -3236,6 +3481,14 @@ export const playbooksRouter = router({
          * the proposal `data` so an approved run is handed too.
          */
         handToAgentId: z.string().uuid().optional(),
+        /**
+         * With `handToAgentId`: the ROLE the agent wears for this run (a
+         * personality slug the person can wear, `hand-role.ts`), stored on
+         * the run's session with the hand (`handedRole`). Refused
+         * (`UNKNOWN_ROLE`) before anything is proposed or run when nobody can
+         * wear it, and when the run is handed to no agent.
+         */
+        role: z.string().trim().min(1).max(200).optional(),
         /**
          * RUN CHOICE for this run: `"synap_ai"` = Synap AI runs it, whatever
          * the person remembered (`RunPlaybookInput.runOn`). Never with
@@ -3283,11 +3536,33 @@ export const playbooksRouter = router({
          * ONE LIVE RUN PER OBJECT (founder, 2026-11-16): while the caller's
          * person already has a live run of this playbook on `subjectId`, a
          * run answers `status: "already_running"` with that run and starts
-         * nothing. `true` starts a second run anyway (the person's explicit
+         * nothing. With no subject, the goal criteria the run names
+         * (`trackId` + `goalCriterionKeys`) are what it is the one live run
+         * of. `true` starts a second run anyway (the person's explicit
          * "start another"); that run does not hold the object's live slot.
          * Carried on the proposal `data` so an approved run keeps it.
          */
         startAnother: z.boolean().optional(),
+        /**
+         * An agent's run stays the person's DRAFT until they accept it, even
+         * one that would start at once (a safe run, or one a rule of theirs
+         * allows). A person's run is never a draft.
+         */
+        draft: z.boolean().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 24: a command bar drawn by a
+         * renderer cell runs a playbook), as pod admin's frame host stamps
+         * it: an IDENTITY, never a trust claim. Its trust is resolved below
+         * from the pod's own rows (`resolveViewTrust`) and handed to the gate
+         * as the issuer: a view that cannot be proven trusted files a
+         * proposal, whoever's session it runs in.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3351,6 +3626,18 @@ export const playbooksRouter = router({
         }
         input.runner = undefined;
       }
+      // THE ROLE the run's agent wears (`hand-role.ts`): only with a hand,
+      // checked against what the person can wear, before anything is filed.
+      let handRole: HandedRole | null = null;
+      if (input.role !== undefined) {
+        if (!input.handToAgentId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: ROLE_WITHOUT_HAND_SENTENCE,
+          });
+        }
+        handRole = await assertHandRole(ctx.userId, input.role);
+      }
 
       const database = await getDb();
 
@@ -3388,6 +3675,21 @@ export const playbooksRouter = router({
         });
       }
 
+      // Usable here: refused at FILING by the run door's own rule
+      // (`playbookRunRefusal`, as `resolveRunnablePlaybook` applies it), so no
+      // proposal is filed that could only fail once approved.
+      const notRunnable = await playbookRunRefusal(
+        playbook,
+        runWorkspaceId,
+        database
+      );
+      if (notRunnable) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: notRunnable,
+        });
+      }
+
       // Membership + not-archived on the RESOLVED workspace — the same gate
       // `workspaceProcedure` applies, moved after resolution because the
       // workspace comes from the playbook, not the header.
@@ -3404,7 +3706,8 @@ export const playbooksRouter = router({
       const subjectId = await resolveVisibleSubjectId(
         database,
         input.subjectId,
-        runWorkspaceId
+        runWorkspaceId,
+        ctx.userId
       );
 
       // ONE LIVE RUN PER OBJECT (founder, 2026-11-16, decisions 1–4): a
@@ -3417,12 +3720,27 @@ export const playbooksRouter = router({
       // here) and the 0427 index floors the race. Never for a trial.
       const oneLivePerSubject =
         !input.startAnother && !input.trial && !!subjectId;
-      if (oneLivePerSubject) {
-        const live = await findLiveRunOfSubject({
-          playbookId: playbook.id,
-          subjectId: subjectId!,
-          userId: ctx.userId,
-        });
+      // A run with no object, started from a goal's check, is the one run of
+      // that check instead: a second tab gets it back, never a twin.
+      const oneLivePerCheck =
+        !input.startAnother &&
+        !input.trial &&
+        !subjectId &&
+        !!input.trackId &&
+        !!input.goalCriterionKeys?.length;
+      if (oneLivePerSubject || oneLivePerCheck) {
+        const live = oneLivePerSubject
+          ? await findLiveRunOfSubject({
+              playbookId: playbook.id,
+              subjectId: subjectId!,
+              userId: ctx.userId,
+            })
+          : await findLiveRunOfGoalCriteria({
+              playbookId: playbook.id,
+              userId: ctx.userId,
+              trackId: input.trackId!,
+              criterionKeys: input.goalCriterionKeys!,
+            });
         if (live) {
           // "Run it this way and remember" is the person's choice for the
           // playbook, not for this click: it is kept although nothing starts
@@ -3442,7 +3760,12 @@ export const playbooksRouter = router({
           }
           const runnerOffer = await rememberRunChoice(runChoiceArgs);
           return {
-            ...alreadyRunningFields(playbook.name, live),
+            ...alreadyRunningFields(
+              playbook.name,
+              live,
+              input.goalCriterionKeys,
+              oneLivePerSubject ? "record" : "check"
+            ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),
           };
@@ -3514,15 +3837,31 @@ export const playbooksRouter = router({
           message: "trackStage needs trackId — a stage belongs to a goal.",
         });
       }
+      const goalKeys = input.goalCriterionKeys ?? [];
+      let goalCriteriaLine: string | undefined;
       if (input.trackId) {
-        filedProjectId = (
-          await resolveTrackFiling({
-            trackId: input.trackId,
-            projectId: input.projectId ?? null,
-            trackStage: input.trackStage ?? null,
-            actor: { userId: ctx.userId },
-          })
-        ).projectId;
+        const filed = await resolveTrackFiling({
+          trackId: input.trackId,
+          projectId: input.projectId ?? null,
+          trackStage: input.trackStage ?? null,
+          actor: { userId: ctx.userId },
+        });
+        filedProjectId = filed.projectId;
+        const carried = mergeCriteria(
+          pickGoalCriteria(filed.goal, goalKeys),
+          collectPlaybookCriteria(playbook)
+        );
+        // A key the playbook checks differently than the goal is said; an
+        // agent's run that names none is told which are open.
+        if (playbook.executor !== "generate") {
+          goalCriteriaLine =
+            goalChecksDifferLine(filed.goal, carried) ??
+            (input.agentUserId && !approvedReplay
+              ? await openGoalCriteriaLine(filed.goal, carried)
+              : undefined);
+        }
+      } else if (goalKeys.length > 0) {
+        pickGoalCriteria(null, goalKeys);
       } else if (input.projectId) {
         const visible = await loadVisibleProject(
           database,
@@ -3568,6 +3907,52 @@ export const playbooksRouter = router({
         });
       }
 
+      const heldWhole =
+        !!input.agentUserId &&
+        !approvedReplay &&
+        playbook.executor !== "generate";
+      // SAFE RUN (founder decision 6207d8da, 22 Dec 2026): an agent's run on
+      // the pod's own data and AI, with no outside tool, no hand-off and no
+      // nested playbook, starts at once (`isSafeAgentRun`). Decided HERE,
+      // before the check: a safe run is not held whole, so the agent's "asks
+      // before every change" (rung 5) still proposes it; `runPlaybook` asks
+      // again and holds it if it is no longer safe. `draft` keeps the hold.
+      // A named agent is a hand-off, never safe: not resolved a second time
+      // (`assertRunChoice` above already did).
+      const safeRun =
+        heldWhole &&
+        !input.draft &&
+        !input.trial &&
+        !input.handToAgentId?.trim()
+          ? await (async () => {
+              try {
+                const choice = await resolveRunChoice({
+                  userId: ctx.userId,
+                  workspaceId: runWorkspaceId,
+                  agentUserId: input.agentUserId,
+                  runOn: input.runOn,
+                  playbook,
+                });
+                return await isSafeAgentRun({
+                  db: database,
+                  playbook,
+                  userId: ctx.userId,
+                  handedOff: choice.handOff !== null,
+                });
+              } catch {
+                // Unknown → held, as before.
+                return false;
+              }
+            })()
+          : false;
+      // A framed view's run: its trust from the pod's own rows, never from
+      // the call (an approved replay's decision was the approver's).
+      const viewIssuer =
+        input.viewContext && !approvedReplay
+          ? await (
+              await import("../services/view-trust-service.js")
+            ).resolveViewTrust(input.viewContext, ctx.userId, runWorkspaceId)
+          : undefined;
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         // The approver's own check on an approved replay (see `approvedReplay`);
@@ -3577,12 +3962,19 @@ export const playbooksRouter = router({
         workspaceId: runWorkspaceId,
         subjectType: "playbook",
         action: "run",
+        // An untrusted framed view always proposes (rung 4b).
+        ...(viewIssuer ? { issuer: viewIssuer } : {}),
         // B6: an agent's own run is HELD as the person's draft by `runPlaybook`
         // below and starts only when they accept it — that accept is the ask,
         // so the engine's plain default does not file a second one (dogfood
         // e3c39721 §5: the draft was unreachable). Floors and rules above the
         // default still propose. Not on a replay: its approval was the accept.
         ...(input.agentUserId && !approvedReplay ? { heldAsDraft: true } : {}),
+        // Held WHOLE only when `runPlaybook` holds it: a one-shot
+        // (`executor: "generate"`) makes its model call at once, so an agent
+        // whose writes need approval must still be asked (rung 5).
+        // A safe run starts at once: not held whole (see `safeRun`).
+        ...(heldWhole && !safeRun ? { heldBeforeAnyEffect: true } : {}),
         // Pre-approval (founder, 10 Nov 2026): a rule a person made for THIS
         // playbook at THIS version may lift that hold; the grant then says so
         // (`preApprovedByRuleId`). A broad rule never does.
@@ -3630,6 +4022,8 @@ export const playbooksRouter = router({
           ...(input.trackId && input.trackStage
             ? { trackStage: input.trackStage }
             : {}),
+          // The goal's criteria it works on — re-read by the replay.
+          ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
           // A gated run keeps the goal + agent it was asked with.
           ...(input.goalOverride ? { goalOverride: input.goalOverride } : {}),
           ...(input.agentType ? { agentType: input.agentType } : {}),
@@ -3637,6 +4031,9 @@ export const playbooksRouter = router({
           ...(input.handToAgentId
             ? { handToAgentId: input.handToAgentId }
             : {}),
+          // ...in the role it was asked to wear (`handedRole`; the approval
+          // drops one archived since and says so: `roleAtApproval`).
+          ...(input.handToAgentId && handRole ? { handedRole: handRole } : {}),
           ...(input.runOn ? { runOn: input.runOn } : {}),
           ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
           // A gated trial stays a trial once approved.
@@ -3666,6 +4063,7 @@ export const playbooksRouter = router({
             "Playbook run proposed for review"
           ),
           proposalId: perm.proposalId,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -3695,6 +4093,7 @@ export const playbooksRouter = router({
         ...(input.trackId && input.trackStage
           ? { trackStage: input.trackStage }
           : {}),
+        ...(goalKeys.length > 0 ? { goalCriterionKeys: goalKeys } : {}),
         ...(input.onMissingRequired
           ? { onMissingRequired: input.onMissingRequired }
           : {}),
@@ -3703,12 +4102,15 @@ export const playbooksRouter = router({
           : {}),
         ...(input.agentType ? { agentType: input.agentType } : {}),
         ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
+        ...(input.handToAgentId && handRole ? { handRole: handRole.slug } : {}),
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),
-        ...(input.agentUserId && "preApprovedByRuleId" in perm
+        // A run asked to stay a draft is held, whatever rule allows it.
+        ...(input.agentUserId && !input.draft && "preApprovedByRuleId" in perm
           ? { preApprovedByRuleId: perm.preApprovedByRuleId }
           : {}),
+        ...(safeRun ? { safeRun: true } : {}),
         // One live run per object: this door's person run holds the slot
         // (see `oneLivePerSubject` above). Only this door sets it.
         ...(oneLivePerSubject ? { oneLivePerSubject: true } : {}),
@@ -3720,17 +4122,23 @@ export const playbooksRouter = router({
       });
       const { run, session, parentLink, skipped, held, heldBecause, handedTo } =
         started;
+      const goalFiling =
+        "goalFiling" in started ? started.goalFiling : undefined;
 
       // A live run was found by the spine (the read above raced it, or a
       // concurrent start won the insert): nothing started, the live run is
       // the answer — never "Playbook run started" with no run.
       if (started.alreadyRunning) {
         return {
-          ...alreadyRunningFields(playbook.name, {
-            session: started.session,
-            run: started.run,
-            reason: started.alreadyRunning.reason,
-          }),
+          ...alreadyRunningFields(
+            playbook.name,
+            {
+              session: started.session,
+              run: started.run,
+              reason: started.alreadyRunning.reason,
+            },
+            input.goalCriterionKeys
+          ),
           status: "already_running" as const,
           ...(runnerOffer ? { runnerOffer } : {}),
         };
@@ -3766,6 +4174,8 @@ export const playbooksRouter = router({
         };
       }
 
+      const goalLine = runGoalFilingLine(goalFiling, session.id);
+
       // B6: an agent's direct run is the PERSON's draft and does NOT start
       // until they accept it (`runPlaybook` holds it); say so, so the agent
       // tells them — and never reports a run that is not running.
@@ -3777,10 +4187,13 @@ export const playbooksRouter = router({
           message:
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
-            handedToLine(handedTo),
+            handedToLine(handedTo) +
+            goalLine,
           proposalId: null as string | null,
+          ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
+          ...(goalFiling ? { goalFiling } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -3789,23 +4202,28 @@ export const playbooksRouter = router({
         run,
         session,
         status: "running" as const,
-        message: "Playbook run started" + handedToLine(handedTo),
+        message:
+          "Playbook run started" +
+          handedToLine(handedTo) +
+          (goalLine ? `${handedTo ? "" : "."}${goalLine}` : ""),
         proposalId: null as string | null,
+        ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
+        ...(goalFiling ? { goalFiling } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),
       };
     }),
 
   /**
    * Get the flow graph for a playbook (Option-C model: playbook references an
-   * automation that owns the flow definition: its driving automation, the
-   * `schedule`/`flow` row in `playbook_automations`, 0425).
+   * automation that owns the flow definition: its canvas flow, the `flow`
+   * row in `playbook_automations`, 0425; a schedule is an activator).
    *
    * If it has one → load that automation's flowDefinition.
    * If NOT set → return a lazy starter graph (NOT persisted) seeded from the
    * playbook's name and goalTemplate. `automationId: null` signals the caller
-   * that no automation exists yet (saveFlow will create one on first save).
+   * that no automation exists yet.
    */
   /**
    * WHO RUNS IT, for the caller (slice 5a, plan v2 66d229dc): their
@@ -3872,10 +4290,11 @@ export const playbooksRouter = router({
         });
       }
 
-      // Existing automation → return its persisted flow. The driving
-      // automation is the playbook's `schedule`/`flow` join row (0425).
+      // Existing automation → return its persisted canvas flow: the
+      // playbook's `flow` join row (0425). A schedule is an activator, never
+      // a flow.
       const database = await getDb();
-      const driverId = await readDriverAutomationId(database, playbook.id);
+      const driverId = await readFlowAutomationId(database, playbook.id);
       if (driverId) {
         const automation = await database.query.automations.findFirst({
           where: eq(automations.id, driverId),
@@ -3926,163 +4345,6 @@ export const playbooksRouter = router({
       return {
         flowDefinition: starterFlow,
         automationId: null as string | null,
-      };
-    }),
-
-  /**
-   * Save the flow graph for a playbook (Option-C model).
-   *
-   * If the playbook has a driving automation (its `schedule`/`flow` row in
-   * `playbook_automations`, 0425) → update that automation's flowDefinition
-   * in-place.
-   * If NOT → create a new "manual" draft automation and link it with role
-   * `flow` (the ONE link; `flow_automation_id` is still written beside it for
-   * one release). The `automation --activates--> playbook` edge it used to
-   * write had no reader and is no longer written.
-   *
-   * Governance-gated (mirrors `update`): write-gate on the LOADED playbook's
-   * workspaceId + checkPermissionOrPropose. On "proposed" returns without
-   * writing.
-   */
-  saveFlow: protectedProcedure
-    .input(
-      z.object({
-        playbookId: z.string().uuid(),
-        flowDefinition: z.object({
-          nodes: z.array(z.unknown()),
-          edges: z.array(z.unknown()),
-        }),
-        agentUserId: z.string().uuid().optional(),
-        source: z.string().optional(),
-        reasoning: z.string().optional(),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const database = await getDb();
-
-      // 1. Load by id ONLY — never trust a caller-supplied workspaceId.
-      const existing = await database.query.playbooks.findFirst({
-        where: eq(playbooks.id, input.playbookId),
-      });
-      if (!existing) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: `Playbook ${input.playbookId} not found`,
-        });
-      }
-
-      // 2. Write-gate on the LOADED row's workspaceId (never input.*).
-      await assertWorkspaceWrite(database, ctx.userId, {
-        workspaceId: existing.workspaceId,
-      });
-
-      // 2b. Node-contract validation — same gate as automations.create/update.
-      // saveFlow is the playbook-canvas author-time door that writes an
-      // automation's flowDefinition (update in-place or first-save insert), so a
-      // malformed flow must be rejected here too, not only via automations.*.
-      const flowError =
-        flowValidationErrorMessage(input.flowDefinition) ??
-        // An AI fan-out over an unfiltered query — the guardrail rule.
-        unfilteredAiFanoutError(input.flowDefinition);
-      if (flowError) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: flowError });
-      }
-
-      // 3. Governance membrane — same verb as update.
-      const perm = await checkPermissionOrPropose({
-        userId: ctx.userId,
-        agentUserId: input.agentUserId,
-        workspaceId: existing.workspaceId,
-        subjectType: "playbook",
-        action: "update",
-        source: input.source,
-        reasoning: input.reasoning,
-        data: { id: input.playbookId, name: existing.name },
-      });
-
-      if ("denied" in perm && perm.denied) {
-        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
-      }
-      if ("proposalId" in perm) {
-        return {
-          automationId: null as string | null,
-          status: "proposed" as const,
-          message: proposedMessageFor(
-            perm.proposalType,
-            "Flow save proposed for review"
-          ),
-          proposalId: perm.proposalId,
-        };
-      }
-
-      const flowDef = input.flowDefinition as FlowDefinition;
-
-      // 4a. Existing automation → update its flowDefinition in-place.
-      const driverId = await readDriverAutomationId(database, existing.id);
-      if (driverId) {
-        await database
-          .update(automations)
-          .set({ flowDefinition: flowDef, updatedAt: new Date() })
-          .where(eq(automations.id, driverId));
-
-        return {
-          automationId: driverId,
-          status: "updated" as const,
-          message: "Flow definition updated",
-          proposalId: null as string | null,
-        };
-      }
-
-      // 4b. No automation yet → create one, stamp playbook, write link edge.
-      // 23505 recovery against automations_workspace_name_active_uq (0230): a
-      // non-archived automation of this name may already exist (the playbook's
-      // backing row survived a schedule teardown). Adopt it and persist
-      // THIS flow onto it — saveFlow's whole contract — rather than 500-ing or
-      // cloning. Case-insensitive identity handled by findNonArchivedAutomationByName.
-      let automationId: string;
-      try {
-        const [created] = await database
-          .insert(automations)
-          .values({
-            workspaceId: existing.workspaceId,
-            createdBy: input.agentUserId ?? ctx.userId,
-            name: existing.name,
-            description: existing.description ?? null,
-            triggerType: "manual",
-            triggerConfig: {},
-            flowDefinition: flowDef,
-            status: "draft",
-            metadata: { createdVia: "manual", playbookId: existing.id },
-          })
-          .returning({ id: automations.id });
-        automationId = (created as Pick<Automation, "id">).id;
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-        const winner = await findNonArchivedAutomationByName(
-          database,
-          existing.workspaceId,
-          existing.name
-        );
-        if (!winner) throw err;
-        await database
-          .update(automations)
-          .set({ flowDefinition: flowDef, updatedAt: new Date() })
-          .where(eq(automations.id, winner.id));
-        automationId = winner.id;
-      }
-
-      // The ONE link (0425): the canvas flow is the playbook's `flow` row.
-      await setDriverAutomation(database, {
-        playbookId: existing.id,
-        automationId,
-        role: FLOW_ROLE,
-      });
-
-      return {
-        automationId: automationId as string,
-        status: "created" as const,
-        message: "Flow automation created and linked",
-        proposalId: null as string | null,
       };
     }),
 });

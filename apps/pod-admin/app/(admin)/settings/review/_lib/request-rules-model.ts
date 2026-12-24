@@ -1,7 +1,8 @@
 /**
  * The rules a person set from a request — "Always approve…" (an
- * `auto` row) and "Always reject…" (a `deny` row) — as Settings
- * lists them, so each one has a place to be read and taken back. Both menus
+ * `auto` row) and "Always reject…" (a `deny` row), for this AI or for every
+ * AI — as Settings lists them, so each one has a place to be read and taken
+ * back (the sheet's receipt says "Take it back in Settings"). Both menus
  * stamp `sourceProposalId`; the settings mirrors and the posture rows never
  * do, so that stamp is what makes a row the person's own answer. The
  * hand-off switch above already shows an "always" hand-off. Pure.
@@ -23,8 +24,8 @@ export interface RequestRuleRow extends RuleRow {
 
 export interface RequestRule {
   id: string;
-  /** The AI the rule is about. */
-  agent: string;
+  /** The AI the rule is about; null = every AI ("Your AIs"). */
+  agent: string | null;
   verdict: "auto" | "deny";
   /** What it covers: a tool, a change, or a kind of record. */
   what: string;
@@ -33,13 +34,16 @@ export interface RequestRule {
 export function requestRules(rows: readonly RequestRuleRow[]): RequestRule[] {
   const out: RequestRule[] = [];
   for (const r of rows) {
-    if (r.principalKind !== "agent" || !r.agentUserId) continue;
+    // A request's "Always" writes this AI's row or every AI's row (design
+    // c38564eb): both are the person's, both are taken back here.
+    const everyAI = r.principalKind === "any";
+    if (!everyAI && (r.principalKind !== "agent" || !r.agentUserId)) continue;
     if (!r.sourceProposalId) continue;
     if (r.verdict !== "auto" && r.verdict !== "deny") continue;
     if (isHandOffRule(r)) continue;
     out.push({
       id: r.id,
-      agent: r.agentLabel || resolveObjectNoun("agent"),
+      agent: everyAI ? null : r.agentLabel || resolveObjectNoun("agent"),
       verdict: r.verdict,
       what: ruleTarget(r),
     });
@@ -56,7 +60,9 @@ export function ruleTarget(r: RequestRuleRow): string {
     const dot = r.targetPattern.indexOf(".");
     if (dot > 0)
       return buildObjectActionTitle({
-        objectKind: r.targetPattern.slice(0, dot),
+        // An exact action narrowed to a kind names the kind ("Update
+        // Change"), never the bare verb.
+        objectKind: r.targetProfile || r.targetPattern.slice(0, dot),
         action: r.targetPattern.slice(dot + 1),
       });
   }

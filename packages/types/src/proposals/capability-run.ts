@@ -220,6 +220,24 @@ export interface ProposalToolRun {
 }
 
 /**
+ * The call in a row's review (`review.toolRun`, the pod's projection), or
+ * `null` when the row carries none readable. Never re-derived from the
+ * payload: a row with no projection (one arriving by socket) has no call to
+ * read. Moved from pod admin (`tool-run-model.ts`) with the title reader.
+ */
+export function reviewToolRun(review: unknown): ProposalToolRun | null {
+  const run =
+    review && typeof review === "object"
+      ? (review as { toolRun?: unknown }).toolRun
+      : undefined;
+  if (!run || typeof run !== "object") return null;
+  const r = run as Partial<ProposalToolRun>;
+  return typeof r.action === "string" && Array.isArray(r.parameters)
+    ? (r as ProposalToolRun)
+    : null;
+}
+
+/**
  * A verb's name as the action it performs, never the vendor-prefixed id:
  * `hcloud_create_server` → "Create server" (the longest tail the tool door
  * knows), `apify.run_actor` → "Run actor"; a name with no known tail reads

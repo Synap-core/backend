@@ -21,10 +21,14 @@
  * a governance one; forcing an "Enable X" hint onto it would name the wrong fix,
  * which is exactly the approve-vs-connect collapse this work exists to prevent.
  * The class predicate — not a list of files — is what keeps that judgement
- * reviewable. So is the recipe run refused at filing: its reason is opaque here,
- * so it is exempt only while builtin-verbs.ts PROVES its codes are configuration
- * codes (`recipeFilingExemption`); a code that reads approval-class, or maps to
- * a governance failure class, puts it back in scope.
+ * reviewable. So is the run refused at filing by the one filing check
+ * (`can-apply.ts`, mapped by `filingRefusalOf`): its reason is opaque here, so
+ * it is exempt only while the check's `capability.run` entry PROVES it refuses
+ * through the proven filing checks alone (`recipeRunRefusalAtFiling`, and
+ * `libraryAddRefusalAtFiling` for `library.add`), and builtin-verbs.ts PROVES
+ * each one refuses only with configuration codes (`recipeFilingExemption`); a
+ * code that reads approval-class, maps to a governance failure class, or an
+ * entry that refuses any other way puts it back in scope.
  *
  * What it does NOT cover: the recipe refusal's message TEXT is not classified
  * (an UNKNOWN_RECIPE sentence may say "approved version", which is accurate:
@@ -82,10 +86,10 @@ function isRefusalInScope(literal: string): boolean {
   // A TRIAL run's write (the rule lab, `reasonCode: TRIAL_RUN_WRITE_REFUSED`)
   // is refused by design: nothing to enable, so no enable-link either.
   if (/reasonCode:\s*TRIAL_RUN_WRITE_REFUSED\b/.test(literal)) return false;
-  // A recipe run refused AT FILING (`recipeRunRefusalAtFiling`): its reason is
-  // the run's own sentence, opaque here, but its codes are PROVEN
-  // configuration codes from builtin-verbs.ts (`recipeFilingExemption`). The
-  // capability is already enabled; an "Enable X" link would name the wrong fix.
+  // A run refused AT FILING (the one filing check, `filingRefusalOf`): its
+  // reason is the run's own sentence, opaque here, but its codes are PROVEN
+  // configuration codes (`recipeFilingExemption`). The capability is already
+  // enabled; an "Enable X" link would name the wrong fix.
   if (isRecipeFilingRefusal(literal) && recipeFilingExemption().ok)
     return false;
   if (APPROVAL_CLASS.test(literal)) return true;
@@ -95,6 +99,7 @@ function isRefusalInScope(literal: string): boolean {
 }
 
 const BUILTIN_VERBS = join(API_SRC, "services/capabilities/builtin-verbs.ts");
+const CAN_APPLY = join(API_SRC, "services/proposals/can-apply.ts");
 
 /**
  * The failure classes (`@synap-core/types/failures`) that name a CONFIGURATION
@@ -110,10 +115,11 @@ const CONFIGURATION_CLASSES = new Set([
 ]);
 
 /**
- * Is this deny the recipe run's FILING refusal? Its reason and code must both
- * read the value `recipeRunRefusalAtFiling` returned: the nearest
- * `const <name> = await <fn>(` before the deny names that function. A deny
- * reading any other `<name>.reasonCode` is not exempted.
+ * Is this deny the run's FILING refusal? Its reason and code must both read
+ * the value `filingRefusalOf` returned (the one filing check's refusal, thrown
+ * by `createPendingProposal`): the nearest `const <name> = [await] <fn>(`
+ * before the deny names that function. A deny reading any other
+ * `<name>.reasonCode` is not exempted.
  */
 function isRecipeFilingRefusal(
   literal: string,
@@ -128,57 +134,104 @@ function isRecipeFilingRefusal(
   const binds = [
     ...src
       .slice(0, at)
-      .matchAll(new RegExp(`const ${code} = await (\\w+)\\(`, "g")),
+      .matchAll(new RegExp(`const ${code} = (?:await )?(\\w+)\\(`, "g")),
   ];
-  return binds.at(-1)?.[1] === "recipeRunRefusalAtFiling";
+  return binds.at(-1)?.[1] === "filingRefusalOf";
 }
 
 /**
- * Proves, from builtin-verbs.ts's own source, that `recipeRunRefusalAtFiling`
- * only refuses with configuration codes: it returns `null` for any code not in
- * `RECIPE_REFUSED_AT_FILING`, and every member of that set (a) has no
- * approval, grant or enablement word and (b) maps, in `RECIPE_REFUSAL_CLASS`,
- * to a configuration class. Any failed proof drops the exemption, so the deny
- * falls back in scope and the enable-link assertion goes red.
+ * The filing checks the one filing check's `capability.run` entry may refuse
+ * through, each with the set it gates on and the variable it refuses with.
+ */
+const FILING_CHECKS = [
+  {
+    fn: "recipeRunRefusalAtFiling",
+    set: "RECIPE_REFUSED_AT_FILING",
+    refusal: "planned",
+  },
+  {
+    fn: "libraryAddRefusalAtFiling",
+    set: "LIBRARY_ADD_REFUSED_AT_FILING",
+    refusal: "refusal",
+  },
+] as const;
+
+/**
+ * Proves, from builtin-verbs.ts's own source, that each filing check of
+ * {@link FILING_CHECKS} only refuses with configuration codes: it returns
+ * `null` for any code not in its set, and every member of that set (a) has no
+ * approval, grant or enablement word and (b) maps, in `RECIPE_REFUSAL_CLASS`
+ * or `LIBRARY_ADD_REFUSAL_CLASS`, to a configuration class. Any failed proof
+ * drops the exemption, so the deny falls back in scope and the enable-link
+ * assertion goes red.
  */
 function recipeFilingExemption(): { ok: boolean; problems: string[] } {
   const src = readFileSync(BUILTIN_VERBS, "utf-8");
   const problems: string[] = [];
-  const set =
-    /const RECIPE_REFUSED_AT_FILING: ReadonlySet<string> = new Set\(\[([^\]]*)\]\)/.exec(
-      src
-    );
-  const codes = [...(set?.[1] ?? "").matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
-  if (codes.length === 0)
-    problems.push("RECIPE_REFUSED_AT_FILING not found or empty");
-  const map =
-    /const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = \{([^}]*)\}/.exec(
-      src
-    );
-  if (!map) problems.push("RECIPE_REFUSAL_CLASS not found");
-  const classOf = new Map(
-    [...(map?.[1] ?? "").matchAll(/(\w+):\s*"(\w+)"/g)].map((m) => [m[1], m[2]])
-  );
-  for (const code of codes) {
-    if (APPROVAL_CLASS.test(code.replace(/_/g, " ")))
-      problems.push(`${code} reads approval-class`);
-    const cls = classOf.get(code);
-    if (!cls || !CONFIGURATION_CLASSES.has(cls))
-      problems.push(`${code} maps to ${cls ?? "no class"}`);
+  const classOf = new Map<string, string>();
+  for (const name of ["RECIPE_REFUSAL_CLASS", "LIBRARY_ADD_REFUSAL_CLASS"]) {
+    const map = new RegExp(
+      `const ${name}: Record<string, FailureErrorClass> = \\{([^}]*)\\}`
+    ).exec(src);
+    if (!map) problems.push(`${name} not found`);
+    for (const m of (map?.[1] ?? "").matchAll(/(\w+):\s*"(\w+)"/g))
+      if (!classOf.has(m[1]!)) classOf.set(m[1]!, m[2]!);
   }
-  const fn =
-    /export async function recipeRunRefusalAtFiling\([\s\S]*?\n\}\n/.exec(src);
-  if (!fn) problems.push("recipeRunRefusalAtFiling not found");
-  else {
-    if (!/!RECIPE_REFUSED_AT_FILING\.has\(planned\.code\)/.test(fn[0]))
-      problems.push("recipeRunRefusalAtFiling does not gate on the set");
+  for (const check of FILING_CHECKS) {
+    const set = new RegExp(
+      `const ${check.set}: ReadonlySet<string> = new Set\\(\\[([^\\]]*)\\]\\)`
+    ).exec(src);
+    const codes = [...(set?.[1] ?? "").matchAll(/"([A-Z_]+)"/g)].map(
+      (m) => m[1]!
+    );
+    if (codes.length === 0) problems.push(`${check.set} not found or empty`);
+    for (const code of codes) {
+      if (APPROVAL_CLASS.test(code.replace(/_/g, " ")))
+        problems.push(`${code} reads approval-class`);
+      const cls = classOf.get(code);
+      if (!cls || !CONFIGURATION_CLASSES.has(cls))
+        problems.push(`${code} maps to ${cls ?? "no class"}`);
+    }
+    const fn = new RegExp(
+      `export async function ${check.fn}\\([\\s\\S]*?\\n\\}\\n`
+    ).exec(src);
+    if (!fn) {
+      problems.push(`${check.fn} not found`);
+      continue;
+    }
+    if (
+      !new RegExp(`!${check.set}\\.has\\(${check.refusal}\\.code\\)`).test(
+        fn[0]
+      )
+    )
+      problems.push(`${check.fn} does not gate on the set`);
     const returns = [...fn[0].matchAll(/return \{([^}]*)\}/g)];
     if (
       returns.length !== 1 ||
-      !/reasonCode:\s*planned\.code\b/.test(returns[0][1])
+      !new RegExp(`reasonCode:\\s*${check.refusal}\\.code\\b`).test(
+        returns[0]![1]!
+      )
     )
       problems.push(
-        "recipeRunRefusalAtFiling must refuse once, with reasonCode: planned.code"
+        `${check.fn} must refuse once, with reasonCode: ${check.refusal}.code`
+      );
+  }
+  // The one filing check's `capability.run` entry refuses ONLY with what a
+  // proven filing check returns: each refusing return is one of those calls.
+  const entry = /"capability\.run": async \([\s\S]*?\n {2}\},\n/.exec(
+    readFileSync(CAN_APPLY, "utf-8")
+  );
+  if (!entry) problems.push("can-apply.ts: no capability.run entry");
+  else {
+    const returns = [...entry[0].matchAll(/return ([^;]*);/g)].map((m) =>
+      m[1]!.trim()
+    );
+    const refusing = returns.filter((r) => r !== "null");
+    const proven = (r: string) =>
+      FILING_CHECKS.some((c) => r.startsWith(`${c.fn}(`));
+    if (refusing.length === 0 || !refusing.every(proven))
+      problems.push(
+        `capability.run entry must refuse only through ${FILING_CHECKS.map((c) => c.fn).join(" or ")} (returns: ${returns.join(" | ")})`
       );
   }
   return { ok: problems.length === 0, problems };
@@ -234,19 +287,16 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
       denyReturns(executeSrc).filter((d) => isRecipeFilingRefusal(d))
     ).toHaveLength(1);
     // Self-check on a literal sample: the same deny shape is exempted only
-    // when its value was bound from `recipeRunRefusalAtFiling`.
+    // when its value was bound from `filingRefusalOf`.
     const deny =
       'return {\n  kind: "deny",\n  reason: r.message,\n  reasonCode: r.reasonCode,\n}';
     expect(
-      isRecipeFilingRefusal(
-        deny,
-        `const r = await recipeRunRefusalAtFiling(p);\n${deny}`
-      )
+      isRecipeFilingRefusal(deny, `const r = filingRefusalOf(err);\n${deny}`)
     ).toBe(true);
     expect(
       isRecipeFilingRefusal(
         deny,
-        `const r = await recipeRunRefusalAtFiling(p);\nconst r = await somethingElse(p);\n${deny}`
+        `const r = filingRefusalOf(err);\nconst r = await somethingElse(p);\n${deny}`
       )
     ).toBe(false);
   });
@@ -312,11 +362,13 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     expect(kinds![1]).toContain('"capability"');
   });
 
-  it("the link says which client can do the fix: connect → desktop, the rest → web", () => {
-    // Connecting an account has no web flow (pod-admin has no Connect
-    // frontend); turning verbs on does. A refusal that sends a phone-only human
-    // to the web for a connect, or a desktop-less one away from the web page
-    // that could enable it, names the wrong door.
+  it("the link says which client can do the fix: a provider account's connect → web, another credential's → desktop", () => {
+    // Connecting a provider (OAuth) account is on the web since lane A3
+    // (30 Nov 2026): pod-admin's capability page starts it through
+    // `connectors.session`. Until then this said "desktop", and a phone-only
+    // human was told to find a computer for a step the pod's own website now
+    // does. A credential that is not a provider account (a vault key) is
+    // still connected in the app: that page hands it over ("Connect in app").
     const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     const connection = {
       required: true,
@@ -326,7 +378,7 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     } as const;
     expect(
       capabilityNextAction("needs_connection", "X", connection, id).opensIn
-    ).toBe("desktop");
+    ).toBe("web");
     expect(
       capabilityNextAction(
         "needs_connection",
@@ -337,6 +389,17 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
         },
         id
       ).opensIn
+    ).toBe("web");
+    expect(
+      capabilityNextAction(
+        "needs_connection",
+        "X",
+        { required: true, kind: "vault", state: "missing" },
+        id
+      ).opensIn
+    ).toBe("desktop");
+    expect(
+      capabilityNextAction("needs_connection", "X", undefined, id).opensIn
     ).toBe("desktop");
     for (const status of ["connected", "draft", "partial"] as const) {
       const action = capabilityNextAction(status, "X", undefined, id);
@@ -350,6 +413,33 @@ describe("TRIPWIRE: capability refusals carry an enable-link", () => {
     expect(
       capabilityNextAction("draft", "X", undefined, null).opensIn
     ).toBeUndefined();
+  });
+
+  it("a `web` claim for CONNECT is backed by the web page's connect door", () => {
+    // `opensIn: "web"` on a connect is only true while pod-admin's capability
+    // page (where `/open/capability/<id>` lands a human) starts the connect
+    // itself. Parsed (pod-admin is not importable here). It does NOT prove the
+    // door is drawn for every state: the page's own component test does.
+    const page = readFileSync(
+      join(
+        API_SRC,
+        "../../../apps/pod-admin/app/_lib/object/views/capability-object.tsx"
+      ),
+      "utf-8"
+    );
+    expect(page, "the capability page uses the connect door").toMatch(
+      /\buseProviderConnect\(/
+    );
+    const door = readFileSync(
+      join(
+        API_SRC,
+        "../../../apps/pod-admin/app/_lib/connect/provider-connect.tsx"
+      ),
+      "utf-8"
+    );
+    // The same session door every client starts a connect through.
+    expect(door).toMatch(/connectors\.session\.useMutation\(/);
+    expect(door).toMatch(/connectors\.disconnect\.useMutation\(/);
   });
 
   it("a `web` claim is backed by a web host for the capability kind", () => {

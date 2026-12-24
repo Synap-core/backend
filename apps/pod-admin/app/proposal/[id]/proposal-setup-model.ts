@@ -13,6 +13,7 @@
  * it is sent; nothing here keeps it.
  */
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { obtainOf, type Obtain } from "../../_lib/secret/obtain";
 import type {
   ProposalSetup,
   ProposalSetupParam,
@@ -25,7 +26,18 @@ import type {
  */
 export type SetupBlock =
   | { kind: "fill"; name: string }
-  | { kind: "connect"; hint: string; url: string | null }
+  | {
+      kind: "connect";
+      hint: string;
+      url: string | null;
+      /**
+       * The provider account to connect (an integration key, `google`), for
+       * the web Connect (`useProviderConnect`); null = not a provider account.
+       */
+      provider: string | null;
+      /** The card's word on it: `expired` is a reconnect. */
+      state: "missing" | "expired" | "unavailable";
+    }
   | { kind: "unreadable" }
   | null;
 
@@ -36,7 +48,7 @@ export interface SetupRowView {
   secret: boolean;
   description: string | null;
   /** How to get it: the page it starts on (https) and the steps; null = the manifest says nothing. */
-  obtain: { url: string | null; steps: string[] } | null;
+  obtain: Obtain | null;
   /** The ref it points at no longer resolves: say so, never pre-fill. */
   unresolved: boolean;
 }
@@ -71,6 +83,8 @@ export function proposalSetupBlock(
         setup.nextAction?.hint?.trim() ||
         humanizeToken(c.provider ?? "connection"),
       url: safeHref(setup.nextAction?.url),
+      provider: c.kind === "provider" ? (c.provider ?? null) : null,
+      state: c.state,
     };
   }
   return { kind: "unreadable" };
@@ -85,15 +99,13 @@ export function setupRows(
     .filter((p) => !p.satisfied)
     .sort((a, b) => Number(b.required) - Number(a.required))
     .map((p) => {
-      const url = p.obtain?.url?.startsWith("https://") ? p.obtain.url : null;
-      const steps = (p.obtain?.steps ?? []).filter((s) => s.trim());
       return {
         name: p.name,
         label: labelOf(p),
         required: p.required,
         secret: p.secret,
         description: p.description?.trim() || null,
-        obtain: url || steps.length > 0 ? { url, steps } : null,
+        obtain: obtainOf(p.obtain),
         unresolved: p.refUnresolved === true,
       };
     });

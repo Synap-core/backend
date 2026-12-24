@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  AGENT_CAPABILITY_DENIED,
   decideAgentPolicy,
   DENIED_BY_RULE,
   DENIED_BY_RULE_REASON,
@@ -56,14 +57,17 @@ describe("decideAgentPolicy — a deny rule (rung 1.5)", () => {
     ).toMatchObject({ verdict: "deny", reasonCode: DENIED_BY_RULE });
   });
 
-  it("CBAC still denies first, with its own reason (no code)", () => {
+  it("CBAC still denies first, with its own code (not the rule's)", () => {
     const verdict = decideAgentPolicy({
       ...update,
       agentCapabilities: ["entity.create"],
       governanceRuleVerdict: "deny",
     });
-    expect(verdict.verdict).toBe("deny");
-    expect(verdict).not.toHaveProperty("reasonCode");
+    expect(verdict).toMatchObject({
+      verdict: "deny",
+      reasonCode: AGENT_CAPABILITY_DENIED,
+      missingPermission: "entity.update",
+    });
   });
 
   it("an auto or propose rule is unchanged by the new rung", () => {

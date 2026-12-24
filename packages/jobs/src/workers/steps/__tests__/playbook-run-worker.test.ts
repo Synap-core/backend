@@ -15,6 +15,7 @@
  * against (apps/api boot wiring).
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   runnerMock: vi.fn(async (_input: unknown) => ({
@@ -25,27 +26,34 @@ const h = vi.hoisted(() => ({
   proposeMock: vi.fn(async () => ({ proposalId: "prop-1", deduped: false })),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    query: { entities: { findFirst: vi.fn(async () => undefined) } },
-    update: () => ({
-      set: () => ({ where: () => Promise.resolve(undefined) }),
-    }),
-  },
-  eq: vi.fn(),
-  and: vi.fn(),
-  isNull: vi.fn(),
-  entities: {},
-  events: {},
-  countWorkerPendingApprovals: vi.fn(async () => h.pending),
-  WORKER_HELD_OUTPUT_KEY: "held",
+// The run floor is SQL; this suite stubs the database.
+vi.mock("../../entity-query-scope.js", () => ({
+  runEntityVisibilityWhere: () => undefined,
 }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      query: { entities: { findFirst: vi.fn(async () => undefined) } },
+      update: () => ({
+        set: () => ({ where: () => Promise.resolve(undefined) }),
+      }),
+    },
+    eq: vi.fn(),
+    and: vi.fn(),
+    isNull: vi.fn(),
+    entities: {},
+    events: {},
+    countWorkerPendingApprovals: vi.fn(async () => h.pending),
+    WORKER_HELD_OUTPUT_KEY: "held",
+  })
+);
 vi.mock("../../../utils/automation-governance.js", () => ({
   guardProducerEffect: vi.fn(async () => ({ proceed: true })),
   PolicyBlockedError: class extends Error {},
   proposeRulePlaybookRun: h.proposeMock,
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

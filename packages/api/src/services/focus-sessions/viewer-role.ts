@@ -18,9 +18,11 @@
  *   - `pendingDecisions` is 0 — zero decisions owed BY the member through this
  *     row. Review rights are workspace roles and reach a member through
  *     `proposals.groups` (the decision tray), never through a session row;
- *   - `runnerWait` is dropped — the agent's permission dialog or question waits
- *     at the OWNER's terminal (the needs-you union counts it for the owner
- *     only, `permission-sessions.ts`).
+ *   - `runnerWait`, `notRunning` and `droppedDependency` are dropped — the
+ *     agent's permission dialog or question waits at the OWNER's terminal,
+ *     and starting the agent nobody runs or re-planning a dropped dependency
+ *     is the owner's (the needs-you union counts them for the owner only,
+ *     `permission-sessions.ts`).
  * So a shared session can never count toward the member's needs-you tally.
  */
 import {
@@ -36,7 +38,12 @@ export function withViewerRole<
 >(row: R, viewerId: string): R & { viewerRole: SessionViewerRole } {
   const viewerRole = sessionViewerRole(row, viewerId);
   if (viewerRole === "owner" || !row.unitFacts) return { ...row, viewerRole };
-  const { runnerWait: _ownerOnly, ...facts } = row.unitFacts;
+  const {
+    runnerWait: _ownerOnly,
+    notRunning: _ownersToStart,
+    droppedDependency: _ownersToReplan,
+    ...facts
+  } = row.unitFacts;
   return {
     ...row,
     viewerRole,

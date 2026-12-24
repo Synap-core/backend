@@ -31,6 +31,8 @@ import {
   getDefaultProactiveAiPreferences,
 } from "@synap/database/schema";
 import { eventRepository } from "@synap/database";
+import { dispatchOwed } from "@synap/events";
+import { oweNudgePosted } from "../utils/nudge-fact.js";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../notifications/NotificationService.js";
 import {
@@ -58,7 +60,7 @@ const logger = createLogger({ module: "delivery-service" });
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export type DeliverySurface =
+export type DeliveryChannelTarget =
   | {
       type: "feed";
       feedChannelId?: string;
@@ -68,6 +70,13 @@ export type DeliverySurface =
   | { type: "notification"; notificationType: string }
   | { type: "external"; platform: string; externalChannelId?: string }
   | { type: "email" };
+
+/**
+ * @deprecated The old name of {@link DeliveryChannelTarget}: "surface" now
+ * means UI anchored to an object (founder, 23 Nov 2026); a delivery goes to
+ * a channel.
+ */
+export type DeliverySurface = DeliveryChannelTarget;
 
 /**
  * Proactive message types for feed delivery
@@ -105,6 +114,12 @@ export interface FeedDeliveryOptions {
     createNotification?: boolean;
     /** Notification type (if createNotification is true) */
     notificationType?: string;
+    /**
+     * Owe `ai.nudge.posted` for the message written, in the message insert's
+     * OWN transaction: a failed owe rolls the message back (the proactive
+     * door sets it).
+     */
+    oweNudge?: boolean;
   };
 }
 
@@ -125,7 +140,7 @@ export interface DeliveryRequest {
   userId: string;
   workspaceId?: string;
   content: DeliveryContent;
-  surfaces: DeliverySurface[];
+  surfaces: DeliveryChannelTarget[];
   priority?: "low" | "normal" | "high" | "urgent";
   deduplicationKey?: string;
   expiresAt?: Date;
@@ -143,12 +158,14 @@ export interface DeliveryRequest {
 export interface DeliveryResult {
   success: boolean;
   deliveries: Array<{
-    surface: DeliverySurface["type"];
+    surface: DeliveryChannelTarget["type"];
     success: boolean;
     id?: string;
     error?: string;
     retries?: number;
     circuitBreakerOpen?: boolean;
+    /** The message's `ai.nudge.posted` was owed in its transaction. */
+    factOwed?: boolean;
   }>;
   metrics?: {
     totalDurationMs: number;
@@ -291,7 +308,7 @@ const deliveryMetrics = new DeliveryMetrics();
 
 interface FailedDelivery {
   request: DeliveryRequest;
-  surface: DeliverySurface;
+  surface: DeliveryChannelTarget;
   error: string;
   attemptCount: number;
   failedAt: string;
@@ -408,9 +425,13 @@ async function checkProactiveTypeSentToday(
  * - Socket.IO broadcast
  * - Event emission
  */
-async function deliverToProactiveFeed(
-  options: FeedDeliveryOptions
-): Promise<{ success: boolean; messageId?: string; reason?: string }> {
+async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
+  success: boolean;
+  messageId?: string;
+  reason?: string;
+  /** The message's `ai.nudge.posted` was owed in its transaction. */
+  factOwed?: boolean;
+}> {
   const { userId, workspaceId, content, deliveryOptions = {} } = options;
   const {
     checkPreferences = true,
@@ -419,7 +440,12 @@ async function deliverToProactiveFeed(
     emitEvents = true,
     createNotification = false,
     notificationType = "ai.proactive.insight",
+    oweNudge = false,
   } = deliveryOptions;
+
+  // Set once the message (and its fact) COMMITTED: whatever throws after it
+  // (the realtime push, the notification) never un-posts it.
+  let committed: { messageId: string; factOwed: boolean } | null = null;
 
   try {
     // ── 1. Validate content ────────────────────────────────────────────────
@@ -469,18 +495,34 @@ async function deliverToProactiveFeed(
       title: content.title,
     };
 
-    await db.insert(messages).values({
-      id: messageId,
-      channelId: channel.id,
-      role: MessageRole.SYSTEM,
-      authorType: MessageAuthorType.BOT,
-      messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
-      content: content.body.trim(),
-      userId,
-      previousHash: "",
-      hash: messageHash,
-      metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+    // The message and (when asked) its `ai.nudge.posted` commit together: a
+    // fact that cannot be owed rolls the message back.
+    const owedNudge = await db.transaction(async (tx) => {
+      await tx.insert(messages).values({
+        id: messageId,
+        channelId: channel.id,
+        role: MessageRole.SYSTEM,
+        authorType: MessageAuthorType.BOT,
+        messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
+        content: content.body.trim(),
+        userId,
+        previousHash: "",
+        hash: messageHash,
+        metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+      });
+      return oweNudge
+        ? oweNudgePosted(tx, {
+            messageId,
+            channelId: channel.id,
+            userId,
+            workspaceId,
+            proactiveType,
+            content: content.body,
+          })
+        : null;
     });
+    committed = { messageId, factOwed: owedNudge !== null };
+    if (owedNudge) await dispatchOwed(owedNudge);
 
     // ── 6. Emit real-time event ────────────────────────────────────────────
     emitChatEvent({
@@ -557,8 +599,23 @@ async function deliverToProactiveFeed(
       });
     }
 
-    return { success: true, messageId };
+    return {
+      success: true,
+      messageId,
+      ...(owedNudge ? { factOwed: true } : {}),
+    };
   } catch (err) {
+    if (committed) {
+      logger.warn(
+        { err, userId, workspaceId, messageId: committed.messageId },
+        "Proactive message posted; a step after its commit failed"
+      );
+      return {
+        success: true,
+        messageId: committed.messageId,
+        ...(committed.factOwed ? { factOwed: true } : {}),
+      };
+    }
     logger.error(
       { err, userId, workspaceId, proactiveType },
       "Failed to deliver proactive message"
@@ -584,7 +641,7 @@ function getCircuitBreaker(surfaceType: string): CircuitBreaker {
 
 async function deliverToFeedWithRetry(
   request: DeliveryRequest,
-  surface: Extract<DeliverySurface, { type: "feed" }>,
+  surface: Extract<DeliveryChannelTarget, { type: "feed" }>,
   retryOptions: RetryOptions
 ): Promise<{ success: boolean; id?: string; error?: string; retries: number }> {
   const circuitBreaker = getCircuitBreaker("feed");
@@ -660,7 +717,7 @@ async function deliverToFeedWithRetry(
 
 async function deliverToFeedInternal(
   request: DeliveryRequest,
-  surface: Extract<DeliverySurface, { type: "feed" }>
+  surface: Extract<DeliveryChannelTarget, { type: "feed" }>
 ): Promise<string> {
   let feedChannelId = surface.feedChannelId;
 
@@ -708,7 +765,7 @@ async function deliverToFeedInternal(
 
 async function deliverToChatWithRetry(
   request: DeliveryRequest,
-  surface: Extract<DeliverySurface, { type: "chat" }>,
+  surface: Extract<DeliveryChannelTarget, { type: "chat" }>,
   retryOptions: RetryOptions
 ): Promise<{ success: boolean; id?: string; error?: string; retries: number }> {
   const circuitBreaker = getCircuitBreaker("chat");
@@ -756,7 +813,7 @@ async function deliverToChatWithRetry(
 
 async function deliverToChatInternal(
   request: DeliveryRequest,
-  surface: Extract<DeliverySurface, { type: "chat" }>
+  surface: Extract<DeliveryChannelTarget, { type: "chat" }>
 ): Promise<string> {
   let channelId = surface.channelId;
 
@@ -793,7 +850,7 @@ async function deliverToChatInternal(
 
 async function deliverToNotificationWithRetry(
   request: DeliveryRequest,
-  surface: Extract<DeliverySurface, { type: "notification" }>,
+  surface: Extract<DeliveryChannelTarget, { type: "notification" }>,
   retryOptions: RetryOptions
 ): Promise<{ success: boolean; id?: string; error?: string; retries: number }> {
   const circuitBreaker = getCircuitBreaker("notification");
@@ -841,7 +898,7 @@ async function deliverToNotificationWithRetry(
 
 async function deliverToNotificationInternal(
   request: DeliveryRequest,
-  surface: Extract<DeliverySurface, { type: "notification" }>
+  surface: Extract<DeliveryChannelTarget, { type: "notification" }>
 ): Promise<string> {
   // Map DeliveryContent sourceType to valid NotificationSourceType
   const sourceTypeMap: Record<
@@ -1073,6 +1130,7 @@ export class DeliveryService {
           id: result.messageId,
           error: result.reason,
           retries: 0,
+          ...(result.factOwed ? { factOwed: true } : {}),
         },
       ],
       metrics: {

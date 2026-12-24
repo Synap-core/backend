@@ -33,7 +33,15 @@
  *
  * Cannot see: a live Unipile account, the intent actions door's HTTP layer.
  */
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -90,13 +98,19 @@ vi.mock("./index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getMessagingConnector: async () => h.connector,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (payload: Record<string, unknown>) => {
-    h.events.push(payload);
-  },
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  // `external_message.sent` is OWED with the send's row (W-b): read as owed.
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => h.events.push(f)),
+    emitSideEffects: async (payload: Record<string, unknown>) => {
+      h.events.push(payload);
+    },
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 vi.mock("../utils/domain-mutation.js", () => ({
   recordDomainMutation: async () => ({ id: "evt" }),
 }));
@@ -1295,6 +1309,19 @@ describe("LinkedIn reach: HELD when filed, released on connected, and recorded o
     return id;
   }
 
+  // The send door reads the real clock for the 21-day rule (no `now` reaches
+  // it through the capability handler), so the fixture's "now" is pinned for
+  // the code under test too, or a 3-day-old request ages into "ignored" once
+  // the real date passes NOW + 18 days. Only Date is faked: PGlite and the
+  // async plumbing keep real timers.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(async () => {
     await q(`update entities set properties = $2 where id = $1`, [
       PERSON,
@@ -1410,6 +1437,79 @@ describe("LinkedIn reach: HELD when filed, released on connected, and recorded o
       relationRequest: null,
     });
     startChat.mockResolvedValue({ chatId: "chat-rel", messageId: "m-rel" });
+    await approve(id);
+    expect(startChat).toHaveBeenCalledTimes(1);
+    const sent = await heldOf(id);
+    expect(sent.status).toBe("approved");
+    expect(sent.data).not.toHaveProperty("held");
+  });
+
+  it("no LinkedIn profile on file: filed HELD (missing_field) with the next step, the text kept; nothing read, nothing sent (plan 8032a127 D1)", async () => {
+    await q(`update entities set properties = '{}'::jsonb where id = $1`, [
+      PERSON,
+    ]);
+    const out = await appSendsTo(PERSON);
+    expect(out).toMatchObject({ success: false, proposed: true });
+    const held = out.held as { reason: string; errorClass: string };
+    expect(held.errorClass).toBe("missing_field");
+    expect(held.reason).toMatch(/No Linkedin profile on file/i);
+    const row = await heldOf(out.proposalId as string);
+    expect(row.status).toBe("pending");
+    expect(row.data).toMatchObject({
+      body: "Hello Marie",
+      held: {
+        errorClass: "missing_field",
+        missing: "profile",
+        reason: held.reason,
+      },
+    });
+    expect(getProfile).not.toHaveBeenCalled();
+    expect(startChat).not.toHaveBeenCalled();
+  });
+
+  it("a profile on file that LinkedIn gives no id for: filed HELD (missing_field, missing provider_id), its own next step; nothing sent", async () => {
+    profileSays({
+      providerId: "",
+      networkDistance: "FIRST_DEGREE",
+      connection: "connected",
+      relationRequest: null,
+    });
+    const out = await appSendsTo(PERSON);
+    expect(out).toMatchObject({ success: false, proposed: true });
+    const row = await heldOf(out.proposalId as string);
+    expect(row.status).toBe("pending");
+    expect(row.data).toMatchObject({
+      held: { errorClass: "missing_field", missing: "provider_id" },
+    });
+    expect((row.data.held as { reason: string }).reason).toMatch(
+      /No Linkedin id on file/i
+    );
+    expect(startChat).not.toHaveBeenCalled();
+  });
+
+  it("approved while still no profile on file: kept pending and HELD (missing_field), never failed; once the profile is on file and they are connected, the approval sends it once", async () => {
+    await q(`update entities set properties = '{}'::jsonb where id = $1`, [
+      PERSON,
+    ]);
+    const out = await appSendsTo(PERSON);
+    const id = out.proposalId as string;
+    await expect(approve(id)).rejects.toBeTruthy();
+    const still = await heldOf(id);
+    expect(still.status).toBe("pending");
+    expect(still.data).toMatchObject({ held: { errorClass: "missing_field" } });
+    expect(still.data).not.toHaveProperty("failure");
+    await q(`update entities set properties = $2 where id = $1`, [
+      PERSON,
+      JSON.stringify({
+        linkedinUrl: "https://www.linkedin.com/in/marie-dupont",
+      }),
+    ]);
+    profileSays({
+      networkDistance: "FIRST_DEGREE",
+      connection: "connected",
+      relationRequest: null,
+    });
+    startChat.mockResolvedValue({ chatId: "chat-prof", messageId: "m-prof" });
     await approve(id);
     expect(startChat).toHaveBeenCalledTimes(1);
     const sent = await heldOf(id);

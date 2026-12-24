@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Unit tests for the CP project directory pusher (P4-lite W1). The payload
@@ -28,26 +29,33 @@ function queryResult(rows: unknown[]) {
   return q;
 }
 
-vi.mock("@synap/database", () => {
-  const drizzleSql: any = (..._args: unknown[]) => ({});
-  drizzleSql.raw = (..._args: unknown[]) => ({});
-  return {
-    db: { select: selectMock },
-    drizzleSql,
-    // The pod's Control Plane link (its own suite: database
-    // control-plane-link.test.ts).
-    readControlPlaneLink: linkMock,
-    // The pod's one pod→CP credential door on its legacy internal-key branch
-    // (the pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
-    podCpAuthHeaders: async () =>
-      process.env.SYNAP_POD_INTERNAL_KEY
-        ? {
-            via: "internal-key",
-            headers: { "X-Internal-Key": process.env.SYNAP_POD_INTERNAL_KEY },
-          }
-        : null,
-  };
-});
+vi.mock("@synap/database", async (importOriginal) =>
+  databaseMock(
+    importOriginal,
+    await (() => {
+      const drizzleSql: any = (..._args: unknown[]) => ({});
+      drizzleSql.raw = (..._args: unknown[]) => ({});
+      return {
+        db: { select: selectMock },
+        drizzleSql,
+        // The pod's Control Plane link (its own suite: database
+        // control-plane-link.test.ts).
+        readControlPlaneLink: linkMock,
+        // The pod's one pod→CP credential door on its legacy internal-key branch
+        // (the pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
+        podCpAuthHeaders: async () =>
+          process.env.SYNAP_POD_INTERNAL_KEY
+            ? {
+                via: "internal-key",
+                headers: {
+                  "X-Internal-Key": process.env.SYNAP_POD_INTERNAL_KEY,
+                },
+              }
+            : null,
+      };
+    })()
+  )
+);
 
 vi.mock("@synap/database/schema", () => ({
   projects: {
@@ -60,7 +68,8 @@ vi.mock("@synap/database/schema", () => ({
   workspaces: { settings: "settings" },
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => loggerMock,
 }));
 

@@ -15,6 +15,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const send = vi.fn(async (..._args: unknown[]) => "job-id");
 
 vi.mock("../boss.js", () => ({ getBoss: () => ({ send }) }));
+// The pod has an outbound subscriber here: this file is about `origin`, the
+// no-subscriber skip is side-effects.webhook-subscriber.test.ts.
+vi.mock("../outbound-webhook-subscribers.js", () => ({
+  hasOutboundWebhookSubscriber: async () => true,
+}));
 
 // TOTAL mock, deliberately: importing the real `@synap-core/core` loads and
 // validates the full pod config (DATABASE_URL …) at module load. side-effects.ts
@@ -133,6 +138,8 @@ describe("connection-sync-approval reactor (on the proposal's transition)", () =
     expect(call![1]).toEqual({ proposalId: "prop-1", userId: "user-1" });
     expect(call![2]).toMatchObject({
       singletonKey: "connection-sync-approval:prop-1",
+      // A bare key dedups nothing on this standard queue (pg-boss job_i4).
+      singletonSeconds: 3600,
     });
   });
 

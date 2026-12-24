@@ -8,6 +8,7 @@
  * We destructure to get a single job since we process one at a time.
  */
 
+import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
@@ -16,6 +17,7 @@ import {
   handleBulkIndex,
   handleFullReindex,
   enqueueSearchReindexIfBehind,
+  seedSearchMissTracking,
 } from "./search-worker.js";
 import { handleWorkspaceInit } from "./workspace-init.js";
 import { handleCrossChannelNotify } from "./cross-channel-notifier.js";
@@ -65,6 +67,10 @@ import {
   SESSION_RECALL_SWEEP_QUEUE,
 } from "./session-recall-worker.js";
 import {
+  ENDED_RUN_GRADE_QUEUE,
+  handleEndedRunGrade,
+} from "./ended-run-grade-worker.js";
+import {
   handlePlaybookRunReaper,
   PLAYBOOK_RUN_REAPER_QUEUE,
 } from "./playbook-run-reaper.js";
@@ -83,13 +89,12 @@ import {
 import {
   handleHoldResume,
   HOLD_RESUME_QUEUE,
-  registerHoldResumeReactor,
   type HoldResumeJobData,
 } from "./hold-resume.js";
+import { handleWaits, WAITS_QUEUE, type WaitsJobData } from "./waits.js";
 import {
   handleReactions,
   REACTIONS_QUEUE,
-  registerReactionsReactor,
   type ReactionsJobData,
 } from "./reactions.js";
 import { handleRelationBackfill } from "./relation-backfill.js";
@@ -105,6 +110,20 @@ import {
   API_USAGE_RETENTION_QUEUE,
   handleApiUsageRetention,
 } from "./api-usage-retention.js";
+import {
+  FRAME_READ_LOG_RETENTION_QUEUE,
+  handleFrameReadLogRetention,
+} from "./frame-read-log-retention.js";
+import {
+  PERF_RETENTION_QUEUE,
+  PERF_SNAPSHOT_QUEUE,
+  handlePerfRetention,
+  handlePerfSnapshot,
+} from "./perf-snapshot.js";
+import {
+  WRITE_RECEIPTS_RETENTION_QUEUE,
+  handleWriteReceiptsRetention,
+} from "./write-receipts-retention.js";
 import {
   PUSH_DEVICE_SWEEP_QUEUE,
   PUSH_RECEIPTS_QUEUE,
@@ -124,6 +143,7 @@ import {
 import {
   handleImportCorpus,
   IMPORT_CORPUS_QUEUE,
+  IMPORT_CORPUS_EXPIRE_SECONDS,
 } from "./import-corpus-worker.js";
 import {
   handleImportUnits,
@@ -156,6 +176,10 @@ import {
 } from "./morning-brief-worker.js";
 import { handlePodHealth, POD_HEALTH_QUEUE } from "./pod-health-worker.js";
 import {
+  handleHealthMetrics,
+  HEALTH_METRICS_QUEUE,
+} from "./health-metrics-worker.js";
+import {
   handlePresenceChallengeSweep,
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
 } from "./presence-challenge-sweep.js";
@@ -179,6 +203,10 @@ import {
   handleCalBackfillCron,
   CAL_BACKFILL_CRON_QUEUE,
 } from "./cal-backfill-cron.js";
+import {
+  handleDegradedCaptureSweep,
+  DEGRADED_CAPTURE_SWEEP_QUEUE,
+} from "./degraded-capture-sweep.js";
 import {
   handleFirefliesIngest,
   handleFirefliesBackfillCron,
@@ -232,6 +260,10 @@ import {
 } from "./compute-lease-sweeper.js";
 import { handleSessionRecap, SESSION_RECAP_QUEUE } from "./session-recap.js";
 import {
+  handleNeedsYouProjection,
+  NEEDS_YOU_PROJECTION_QUEUE,
+} from "./needs-you-projection.js";
+import {
   handleConnectionSyncApproval,
   CONNECTION_SYNC_APPROVAL_QUEUE,
 } from "./connection-sync-approval.js";
@@ -274,6 +306,7 @@ import {
 import {
   handleCpEntitlementSync,
   CP_ENTITLEMENT_SYNC_QUEUE,
+  type CpEntitlementSyncJobData,
 } from "./cp-entitlement-sync.js";
 import {
   handleOnboardingMilestones,
@@ -313,6 +346,12 @@ import {
   handleBlockedSlotRecurrenceScan,
 } from "./blocked-slot-recurrence-scanner.js";
 import {
+  REPEAT_NEXT_QUEUE,
+  REPEAT_PAST_DUE_SCAN_QUEUE,
+  handleRepeatNext,
+  handleRepeatPastDueScan,
+} from "./repeat-next.js";
+import {
   STRUCTURE_GUIDELINE_SCAN_QUEUE,
   handleStructureGuidelineScan,
 } from "./structure-guideline-scanner.js";
@@ -332,6 +371,8 @@ import {
   handleContextCardRefresh,
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
+
+import { applyWorkPolicy, startArrivalWakeups } from "./work-policy.js";
 
 const logger = createLogger({ module: "workers" });
 
@@ -370,6 +411,11 @@ const ALL_QUEUES = [
   // widen-lane scanner). `queues-are-created.tripwire.test.ts` derives THIS list from
   // source and cross-checks it against every worked and scheduled queue.
   BLOCKED_SLOT_RECURRENCE_QUEUE,
+  // Recurring items (time plan slice 11): one item's next item (drained
+  // only: its producer is now the built-in rule's `create_next_occurrence`
+  // effect) and the hourly past-due sweep.
+  REPEAT_NEXT_QUEUE,
+  REPEAT_PAST_DUE_SCAN_QUEUE,
   // The daily structure-guideline scanner. Files PENDING
   // governance.structure_guideline proposals only (same created-queue class as
   // the scanner above — pinned by queues-are-created.tripwire.test.ts).
@@ -389,6 +435,7 @@ const ALL_QUEUES = [
   LIFECYCLE_TRANSITION_SWEEPER_QUEUE,
   INBOUND_DELIVERY_SWEEPER_QUEUE,
   HOLD_RESUME_QUEUE,
+  WAITS_QUEUE,
   REACTIONS_QUEUE,
   FOCUS_SESSION_REAPER_QUEUE,
   SESSION_TITLER_QUEUE,
@@ -396,6 +443,8 @@ const ALL_QUEUES = [
   // reaches every start door by derivation (session-recall-worker.ts).
   SESSION_RECALL_QUEUE,
   SESSION_RECALL_SWEEP_QUEUE,
+  // An ended playbook run's criteria, graded once (ended-run-grade-worker.ts).
+  ENDED_RUN_GRADE_QUEUE,
   PLAYBOOK_RUN_REAPER_QUEUE,
   CHAT_TURN_REAPER_QUEUE,
   "relation-backfill",
@@ -403,6 +452,13 @@ const ALL_QUEUES = [
   FEDERATION_RECEIPT_CLEANUP_QUEUE,
   // API usage telemetry: 30-day retention of api_usage_buckets (0364).
   API_USAGE_RETENTION_QUEUE,
+  // Frame read log: 30-day retention of frame_read_log (0456).
+  FRAME_READ_LOG_RETENTION_QUEUE,
+  // Perf report (0570): the 10-minute statement snapshot + 30-day retention.
+  PERF_SNAPSHOT_QUEUE,
+  PERF_RETENTION_QUEUE,
+  // Write receipts: 24-hour retention of write_receipts (0531).
+  WRITE_RECEIPTS_RETENTION_QUEUE,
   // Phone push hygiene: Expo receipts per send + the daily unused-phone sweep.
   PUSH_RECEIPTS_QUEUE,
   // An owed ask back from the person's Later (one job per Later, handler slot, IoC).
@@ -426,6 +482,8 @@ const ALL_QUEUES = [
   MORNING_BRIEF_QUEUE,
   // The pod health check (every 2 min; handler slot, IoC).
   POD_HEALTH_QUEUE,
+  // The pod health metrics tick (every 15 min; handler slot, IoC).
+  HEALTH_METRICS_QUEUE,
   // Proof of presence: the hourly sweep of expired challenges.
   PRESENCE_CHALLENGE_SWEEP_QUEUE,
   SYNC_PUSH_QUEUE,
@@ -444,6 +502,8 @@ const ALL_QUEUES = [
   // Compute leases: release each machine at its time to live (every 5 min).
   COMPUTE_LEASE_SWEEPER_QUEUE,
   SESSION_RECAP_QUEUE,
+  // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
+  NEEDS_YOU_PROJECTION_QUEUE,
   CONNECTION_SYNC_APPROVAL_QUEUE,
   // When we last spoke to someone: on demand (reactor) + the daily sweep.
   INTERACTION_NOTE_QUEUE,
@@ -462,6 +522,8 @@ const ALL_QUEUES = [
   // violated → registerCronSchedules aborted → every cron after cal-backfill
   // in cron.ts silently never scheduled (found live 2026-07-12).
   CAL_BACKFILL_CRON_QUEUE,
+  // Captures saved without AI, structured once it answers (every 30min).
+  DEGRADED_CAPTURE_SWEEP_QUEUE,
   FIREFLIES_INGEST_QUEUE,
   FIREFLIES_BACKFILL_CRON_QUEUE,
   INBOUND_ATTACHMENT_QUEUE,
@@ -598,6 +660,11 @@ const LONG_WALK_QUEUES = new Map<string, number>([
   // every unit's entity, so a redelivery while it runs would create them
   // twice. Each unit also carries the create door's idempotency key.
   [IMPORT_UNITS_QUEUE, IMPORT_UNITS_EXPIRE_SECONDS],
+  // A large corpus import (import-corpus-worker.ts): one delivery structures
+  // the whole corpus into one import.graph proposal. On the 15-minute default
+  // a long analyze was expired while it ran and redelivered, so the corpus
+  // was structured twice at once.
+  [IMPORT_CORPUS_QUEUE, IMPORT_CORPUS_EXPIRE_SECONDS],
 ]);
 
 /**
@@ -640,6 +707,14 @@ export async function createAllQueues(): Promise<void> {
  */
 export async function registerAllWorkers(): Promise<void> {
   const boss = getBoss();
+  // Every `boss.work` below polls as work-policy.ts says: the hot event
+  // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
+  applyWorkPolicy(boss);
+  // A job's arrival wakes its worker at once; the idle poll is the floor
+  // (pollers plan step 6, D5). Non-fatal: without it the poll still works.
+  startArrivalWakeups(boss).catch((err) => {
+    logger.warn({ err }, "Job arrival listener failed; workers poll instead");
+  });
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive
@@ -719,12 +794,20 @@ export async function registerAllWorkers(): Promise<void> {
       "Typesense collection init failed — search unavailable until Typesense is reachable"
     );
   }
+  // Writes missed before misses were tracked durably: mark every collection
+  // once (a DB write; it needs no Typesense), and the search-bulk-index cron
+  // reindexes them when search is ready.
+  try {
+    await seedSearchMissTracking();
+  } catch (err) {
+    logger.warn({ err }, "Search miss tracking seed failed (non-fatal)");
+  }
 
   // Search indexing
   await boss.work("search-index", async ([job]: any[]) =>
     handleSearchIndex(job)
   );
-  await boss.work("search-bulk-index", async () => handleBulkIndex());
+  await boss.work("search-bulk-index", async () => handleBulkIndex(boss));
   logger.info("Registered worker: search-index, search-bulk-index");
 
   // Workspace initialization (default project, views, commands)
@@ -873,6 +956,13 @@ export async function registerAllWorkers(): Promise<void> {
   });
   logger.info("Registered workers: session-recall, session-recall-sweep");
 
+  // Ended-run grading (on-demand): the api-side reactor on a session's close
+  // enqueues it; the api-side runner (IoC slot) grades the run once.
+  await boss.work(ENDED_RUN_GRADE_QUEUE, async ([job]: any[]) =>
+    handleEndedRunGrade(job)
+  );
+  logger.info("Registered worker: ended-run-grade");
+
   // Session titler (cron: every 10min — names sessions nobody named)
   await boss.work(SESSION_TITLER_QUEUE, async () => {
     await handleSessionTitler();
@@ -888,7 +978,7 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: playbook-run-reaper");
 
   // Chat turn reaper (cron: every ~15min — fails chat_turns stuck in "running"
-  // after a mid-stream crash; threshold via CHAT_TURN_STUCK_HOURS, default 2h)
+  // after a mid-stream crash; default 30 min, CHAT_TURN_STUCK_HOURS overrides)
   await boss.work(CHAT_TURN_REAPER_QUEUE, async () => handleChatTurnReaper());
   logger.info("Registered worker: chat-turn-reaper");
 
@@ -906,22 +996,42 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: inbound-delivery-sweeper");
 
-  // Hold resume (cron: hourly — a paused thing whose hold date has come goes
-  // back to the status it left; and, sent by its reactor on every transition,
-  // the holds that waited on the thing that moved; status-flow W4)
+  // Hold resume (no cron of its own: the waits sweeper sends the sweep of the
+  // holds no Wait serves; and, sent by its reactor on every transition,
+  // the holds that waited on the thing that moved; status-flow W4). Its
+  // REACTOR is not registered here: a reactor runs in the process that
+  // appends the event, so apps/api's side-effect-reactors starter registers
+  // it in every process role (finding 89d03b7b).
   await boss.work(HOLD_RESUME_QUEUE, async ([job]: any[]) =>
     handleHoldResume((job?.data ?? {}) as HoldResumeJobData)
   );
-  registerHoldResumeReactor();
-  logger.info("Registered worker + reactor: hold-resume");
+  logger.info("Registered worker: hold-resume");
+
+  // Waits (Waits plan W2): a fact's keys fan out to one job per waiting Wait,
+  // each evaluated and fired through its effect's door; the one sweeper
+  // (cron, every 5 minutes) fires dates and lapses and is the safety net; one job at
+  // boot backfills the live holds' Waits. Its REACTOR: as hold-resume's.
+  await boss.work(WAITS_QUEUE, async ([job]: any[]) =>
+    handleWaits((job?.data ?? {}) as WaitsJobData)
+  );
+  logger.info("Registered worker: waits");
 
   // Reactions: every move some rule listens to queues one job; the job applies
-  // the matching rules through their targets' doors.
-  await boss.work(REACTIONS_QUEUE, async ([job]: any[]) =>
-    handleReactions((job?.data ?? {}) as ReactionsJobData)
+  // the matching rules through their targets' doors. Its reactor: as above.
+  // With its metadata: an effect that must act on its LAST try (the answer
+  // router) reads which try this is off pg-boss's own job row.
+  await boss.work(
+    REACTIONS_QUEUE,
+    { includeMetadata: true },
+    async ([job]: PgBoss.JobWithMetadata<ReactionsJobData>[]) =>
+      handleReactions(
+        (job?.data ?? {}) as ReactionsJobData,
+        job
+          ? { retryCount: job.retryCount, retryLimit: job.retryLimit }
+          : undefined
+      )
   );
-  registerReactionsReactor();
-  logger.info("Registered worker + reactor: reactions");
+  logger.info("Registered worker: reactions");
 
   // Relation backfill (one-time: creates relation rows for existing entity_id property values)
   await boss.work("relation-backfill", async ([job]: any[]) =>
@@ -946,6 +1056,28 @@ export async function registerAllWorkers(): Promise<void> {
     await handleApiUsageRetention();
   });
   logger.info("Registered worker: api-usage-retention");
+
+  // Frame read log retention (cron: daily at 2:35 AM UTC)
+  await boss.work(FRAME_READ_LOG_RETENTION_QUEUE, async () => {
+    await handleFrameReadLogRetention();
+  });
+  logger.info("Registered worker: frame-read-log-retention");
+
+  // Perf report (0570): statement snapshot (every 10 min) + retention (daily)
+  await boss.work(PERF_SNAPSHOT_QUEUE, async () => {
+    await handlePerfSnapshot();
+  });
+  logger.info("Registered worker: perf-snapshot");
+  await boss.work(PERF_RETENTION_QUEUE, async () => {
+    await handlePerfRetention();
+  });
+  logger.info("Registered worker: perf-retention");
+
+  // Write receipts retention (cron: hourly at :43)
+  await boss.work(WRITE_RECEIPTS_RETENTION_QUEUE, async () => {
+    await handleWriteReceiptsRetention();
+  });
+  logger.info("Registered worker: write-receipts-retention");
 
   // Phone push hygiene (receipts: ~15 min after each send; sweep: daily)
   await boss.work(PUSH_RECEIPTS_QUEUE, async ([job]: any[]) =>
@@ -1042,6 +1174,10 @@ export async function registerAllWorkers(): Promise<void> {
   await boss.work(POD_HEALTH_QUEUE, async () => handlePodHealth());
   logger.info("Registered worker: pod-health-check");
 
+  // The pod health metrics tick (every 15 min; handler slot filled by api).
+  await boss.work(HEALTH_METRICS_QUEUE, async () => handleHealthMetrics());
+  logger.info("Registered worker: health-metrics-tick");
+
   // Proof of presence: delete the challenges past their retention (hourly).
   await boss.work(PRESENCE_CHALLENGE_SWEEP_QUEUE, async () =>
     handlePresenceChallengeSweep()
@@ -1089,6 +1225,14 @@ export async function registerAllWorkers(): Promise<void> {
     handleCalBackfillCron(job)
   );
   logger.info("Registered worker: cal-backfill-cron");
+
+  // Degraded-capture sweep (cron: every 30min) — invokes the api-side sweep
+  // (IoC slot): text captures saved raw while the AI was unavailable or over
+  // quota are structured again, a few per run, once it answers.
+  await boss.work(DEGRADED_CAPTURE_SWEEP_QUEUE, async ([job]: any[]) =>
+    handleDegradedCaptureSweep(job)
+  );
+  logger.info("Registered worker: degraded-capture-sweep");
 
   // Fireflies transcript ingest (on-demand) — the inbound webhook enqueues one
   // job per completed meeting; the api-side runner (IoC slot) fetches the
@@ -1214,6 +1358,13 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: session-recap");
 
+  // Needs-you projection (on-demand): one job per fact that changes a row.
+  // One job at a time, so two facts of one session never recompute at once.
+  await boss.work(NEEDS_YOU_PROJECTION_QUEUE, async ([job]: any[]) =>
+    handleNeedsYouProjection(job)
+  );
+  logger.info("Registered worker: needs-you-projection");
+
   // Connection sync approval (on-demand) — enqueued by the reactor for every
   // proposal.approved; mints a connection's auto rule when its sync import is
   // approved with "keep syncing" on. Idempotent.
@@ -1283,10 +1434,11 @@ export async function registerAllWorkers(): Promise<void> {
   // the Control Plane `pod_projects` mirror (P4-lite W1). The IoC slot below is
   // how @synap/database (which cannot import @synap/events) enqueues the
   // one-offs — ProjectRepository.create/update/delete is the ONE trigger door.
-  // CP plan sync (cron: every 15min + on startup): pulls this pod's tier and
-  // trial into pod_settings for tier-check and the trial guard.
-  await boss.work(CP_ENTITLEMENT_SYNC_QUEUE, async () =>
-    handleCpEntitlementSync()
+  // CP sync (a tick every 3 min + on startup): pulls this pod's tier and
+  // trial (tier-check, the trial guard) and its AI availability (every 15
+  // min, every tick while a hold waits on AI) into pod_settings.
+  await boss.work(CP_ENTITLEMENT_SYNC_QUEUE, async ([job]: any[]) =>
+    handleCpEntitlementSync((job?.data ?? {}) as CpEntitlementSyncJobData)
   );
   logger.info("Registered worker: cp-entitlement-sync");
 
@@ -1351,6 +1503,19 @@ export async function registerAllWorkers(): Promise<void> {
     handleBlockedSlotRecurrenceScan()
   );
   logger.info("Registered worker: blocked-slot.recurrence-scan");
+
+  // Recurring items: one item's next item (jobs queued on a close before
+  // the built-in rule took over; drained, then removed a release later), and the
+  // hourly sweep for late ones (cron :07). Exactly one next item is the
+  // door's unique index, so a retried job answers `exists`.
+  await boss.work(REPEAT_NEXT_QUEUE, async ([job]: any[]) =>
+    handleRepeatNext(job?.data)
+  );
+  logger.info("Registered worker: repeat.next");
+  await boss.work(REPEAT_PAST_DUE_SCAN_QUEUE, async () =>
+    handleRepeatPastDueScan()
+  );
+  logger.info("Registered worker: repeat.past-due-scan");
 
   // Playbook lessons scanner (cron: weekly Mon 04:10 UTC — files playbook/update
   // proposals carrying IS-reconciled stage lessons; never writes a playbook)

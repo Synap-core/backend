@@ -28,8 +28,10 @@ import {
 import { excerptByQuery } from "../../utils/section-excerpt.js";
 import {
   classifyAiFailure,
+  extractFailureEnvelope,
   type AiFailureClass,
 } from "../../utils/ai-failure.js";
+import type { IsFailureEnvelope } from "@synap-core/types";
 
 const logger = createLogger({ module: "knowledge-synthesize" });
 
@@ -37,7 +39,29 @@ export interface SynthesisSource {
   substrate: string;
   id: string;
   title: string;
+  /**
+   * The attached document's id, when this is an entity row whose body lives in
+   * a document (the semantic substrate is made of such rows). ABSENT (never
+   * null) when the row has none, as library and procedural items never do, so a
+   * caller can `synap_get_document` it without first fetching the entity to
+   * learn the id.
+   */
+  documentId?: string;
 }
+
+/**
+ * A short passage of a runbook the answer would have been composed from,
+ * returned when synthesis did not run ({@link SynthesisResult.excerpts}).
+ */
+export interface SynthesisExcerpt extends SynthesisSource {
+  /** The runbook's opening, at most {@link DEGRADED_EXCERPT_CHARS} chars. */
+  text: string;
+}
+
+/** How many runbooks a failed synthesis quotes, best match first. */
+export const DEGRADED_EXCERPTS_MAX = 3;
+/** The longest passage quoted from each. */
+export const DEGRADED_EXCERPT_CHARS = 600;
 
 /**
  * A retrieved record that was REPLACED (`properties.supersededBy` set, read by
@@ -59,8 +83,9 @@ export interface SupersededSource extends SynthesisSource {
  * `omitted`/`total` alone told a caller only that its answer was partial, with
  * no door to complete it: the agent read "16 of 20 items are not shown" and had
  * no cursor, no id and no follow-up call. `omittedSources` closes that — every
- * dropped item's `{substrate, id, title}`, the SAME shape `sources` already
- * carries, so the agent completes the answer with a tool it already has
+ * dropped item's `{substrate, id, title}` (plus `documentId` when the row has
+ * one), the SAME shape `sources` already carries, so the agent completes the
+ * answer with a tool it already has
  * (`synap_get_entity` / `synap_get_entities` on those ids). No cursor and no
  * server-side paging state: the ids were already computed before the budget
  * check ran, so naming them costs nothing new.
@@ -108,6 +133,29 @@ export interface SynthesisResult {
    * help" instead of inventing a temporary outage.
    */
   failureClass?: AiFailureClass;
+  /**
+   * The IS failure envelope behind `failureClass`, when the IS sent one.
+   * Kept beside the class because it carries what the class cannot: the
+   * payer action the IS resolved for THIS caller (`top_up`, `ask_admin`, …).
+   * A door hands it to `describeAiFailure` (its `envelope` option) so the
+   * words end with that action; no door publishes it as a field.
+   */
+  failure?: IsFailureEnvelope;
+  /**
+   * Present only alongside `error`, and only when runbooks matched: short
+   * excerpts of the `procedural` sources (`knowledge_keys` runbooks) the
+   * answer would have been composed from, best match first, at most
+   * {@link DEGRADED_EXCERPTS_MAX} of {@link DEGRADED_EXCERPT_CHARS} chars. An
+   * agent keeps its guidance exactly when AI is down.
+   *
+   * Reach: each excerpt is an item of `sources`, quoted from the same
+   * retrieved row whose title `sources` already lists and whose body this
+   * call would have sent to the IS to answer THIS caller. It is drawn from
+   * the `answers` the door's `ask()` read under the caller's lens and key
+   * grant, never re-read: no row reaches an excerpt that the caller's answer
+   * could not already have been built from.
+   */
+  excerpts?: SynthesisExcerpt[];
   /**
    * Present ONLY when the context budget dropped retrieved items — mirrors the
    * `error`/`failureClass` "present only when it happened" convention above.
@@ -318,17 +366,38 @@ const MAX_SNIPPET_BITS = 8;
  * Leading, not trailing — same rationale as the pending notice: the reader
  * must see the caveat before the content it qualifies.
  */
+/**
+ * The degradation, as ONE plain sentence a person reads: never a raw tag
+ * ("semantic:vector-down") or a "DEGRADED" shout (review 86f14e8d, K21).
+ */
+export function degradedSentence(degraded: string[]): string {
+  const onlyMeaning = degraded.every((d) => d === "semantic:vector-down");
+  return onlyMeaning
+    ? "The search by meaning was unavailable, so this answer may miss related material."
+    : "Part of the search was unavailable, so this answer may be incomplete.";
+}
+
 function prependDegradedNotice(answer: string, degraded: string[]): string {
   if (degraded.length === 0) return answer;
   // Do not double-announce if the model already hedged about the outage.
   if (/degrad|unavailable|could not search|retrieval (is )?down/i.test(answer))
     return answer;
-  return (
-    `\u26a0 Retrieval was DEGRADED for this answer (${degraded.join(", ")}), so ` +
-    `the sources below are incomplete and this answer may miss or misattribute ` +
-    `material. Treat it as partial, and re-ask once healthy before relying on it.\n\n` +
-    answer
-  );
+  return `${degradedSentence(degraded)}\n\n${answer}`;
+}
+
+/**
+ * The answer without that leading sentence, for a surface that draws its own
+ * notice from `degraded[]` (the command bar's answer panel): said once, not in
+ * the prose and in the box. The exact inverse of the prepend above.
+ */
+export function withoutDegradedNotice<
+  T extends { answer?: string | null; degraded?: string[] },
+>(result: T): T {
+  if (!result.answer || !result.degraded?.length) return result;
+  const lead = `${degradedSentence(result.degraded)}\n\n`;
+  return result.answer.startsWith(lead)
+    ? { ...result, answer: result.answer.slice(lead.length) }
+    : result;
 }
 
 /**
@@ -667,11 +736,18 @@ export function buildSynthesisContext(
   const dropItem = (
     substrate: SynthesisSource["substrate"],
     id: string | undefined,
-    title: string
+    title: string,
+    documentId?: string
   ): void => {
     omitted++;
     omittedTitles.push(title);
-    if (id) omittedSources.push({ substrate, id, title });
+    if (id)
+      omittedSources.push({
+        substrate,
+        id,
+        title,
+        ...(documentId ? { documentId } : {}),
+      });
   };
 
   for (const block of current) {
@@ -685,7 +761,18 @@ export function buildSynthesisContext(
       const id = typeof rec.id === "string" ? rec.id : "";
       const title = itemTitle(rec, id);
 
-      if (id) sources.push({ substrate: block.substrate, id, title });
+      const documentId =
+        typeof rec.documentId === "string" && rec.documentId
+          ? rec.documentId
+          : undefined;
+
+      if (id)
+        sources.push({
+          substrate: block.substrate,
+          id,
+          title,
+          ...(documentId ? { documentId } : {}),
+        });
 
       // Procedural-row cap — independent of the byte budget check below (see
       // `MAX_PROCEDURAL_ROWS`). Skipped for the protected-first item: rank-1
@@ -695,12 +782,12 @@ export function buildSynthesisContext(
         isProcedural &&
         proceduralAdmitted >= MAX_PROCEDURAL_ROWS
       ) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
 
       if (!isProtectedFirst && contextLen >= budget) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
 
@@ -794,7 +881,7 @@ export function buildSynthesisContext(
         provenance ? ` · ${provenance}` : ""
       }] ${snippetBits.join(" · ")}`;
       if (!isProtectedFirst && contextLen + entry.length > budget) {
-        dropItem(block.substrate, id, String(title));
+        dropItem(block.substrate, id, String(title), documentId);
         continue;
       }
       // Safety net for the rank-1 unconditional admit ONLY (see the comment on
@@ -905,6 +992,41 @@ function buildSupersededNotice(
   return notice.length > SUPERSEDED_NOTICE_RESERVE - 1
     ? notice.slice(0, SUPERSEDED_NOTICE_RESERVE - 1)
     : notice;
+}
+
+/**
+ * The runbooks a failed synthesis quotes ({@link SynthesisResult.excerpts}):
+ * the `procedural` items of `answers` that `sources` lists (a replaced
+ * runbook is not listed, so it is not quoted), in rank order.
+ */
+function runbookExcerpts(
+  answers: AskAnswer[],
+  sources: SynthesisSource[]
+): SynthesisExcerpt[] {
+  const listed = new Set(
+    sources.filter((s) => s.substrate === "procedural").map((s) => s.id)
+  );
+  const out: SynthesisExcerpt[] = [];
+  for (const block of answers) {
+    if (block.status !== "ok" || block.substrate !== "procedural") continue;
+    for (const item of block.items) {
+      const rec = item as Record<string, unknown>;
+      const id = typeof rec.id === "string" ? rec.id : "";
+      const body = typeof rec.value === "string" ? rec.value.trim() : "";
+      if (!listed.has(id) || !body) continue;
+      out.push({
+        substrate: block.substrate,
+        id,
+        title: itemTitle(rec, id),
+        text:
+          body.length > DEGRADED_EXCERPT_CHARS
+            ? `${body.slice(0, DEGRADED_EXCERPT_CHARS - 1).trimEnd()}\u2026`
+            : body,
+      });
+      if (out.length === DEGRADED_EXCERPTS_MAX) return out;
+    }
+  }
+  return out;
 }
 
 export async function synthesizeAnswer(
@@ -1071,6 +1193,8 @@ export async function synthesizeAnswer(
       { err, isUrl },
       "knowledge synthesis call to IS failed — returning sources without answer"
     );
+    const failure = extractFailureEnvelope(err);
+    const excerpts = runbookExcerpts(answers, sources);
     return {
       answer: null,
       sources,
@@ -1085,6 +1209,8 @@ export async function synthesizeAnswer(
         err instanceof EmptySynthesisError
           ? "invalid_response"
           : classifyAiFailure(err),
+      ...(failure ? { failure } : {}),
+      ...(excerpts.length > 0 ? { excerpts } : {}),
     };
   }
 }

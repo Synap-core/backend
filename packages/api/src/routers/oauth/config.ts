@@ -101,7 +101,13 @@ export function parseOauthKeyInstanceId(
  * origin is EXACTLY `https://<id>.synap.live` for one of these ids is shown as
  * a "Synap app" on the consent screen; every other app is "Unverified". The
  * same exact-origin rule as the browser's hosted-app check, and the ids of the
- * Control Plane's built-in applications plus content-studio.
+ * Control Plane's built-in applications plus content-studio and chat (founder
+ * decision 7ea7ffbe, 15 Dec 2026: chat.synap.live is an official app).
+ *
+ * The Control Plane mirrors this list (`src/lib/synap-app-ids.ts`) and
+ * reserves every id as a pod name; the `synap-app-ids-reserved` tripwire pins
+ * the mirror equal at this repo's pin of control-plane-api. A new id lands in
+ * the CP mirror first, then here in the pull request that rolls that pin.
  */
 export const SYNAP_APP_IDS = [
   "crm",
@@ -111,6 +117,7 @@ export const SYNAP_APP_IDS = [
   "devplane",
   "the-arch",
   "content-studio",
+  "chat",
 ] as const;
 
 /**
@@ -129,6 +136,24 @@ export function isSynapApp(clientId: string): boolean {
   }
   if (url.username || url.password) return false;
   return SYNAP_APP_IDS.some((id) => url.origin === `https://${id}.synap.live`);
+}
+
+/**
+ * Who the short ask's title names (row 9 of the consent's edge cases, W3b
+ * review N1): a Synap app by its name; any other app by its DOMAIN, never
+ * by the `client_name` it chose for itself (its own words, which an
+ * unverified app can set to anything, "Synap Chat" included).
+ */
+export function askAppName(client: {
+  clientId: string;
+  clientName: string;
+}): string {
+  if (isSynapApp(client.clientId)) return client.clientName;
+  try {
+    return new URL(client.clientId).host || client.clientName;
+  } catch {
+    return client.clientId;
+  }
 }
 
 /**

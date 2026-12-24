@@ -6,11 +6,16 @@
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNoun,
+  resolveStatusLabel,
+} from "@synap-core/types/vocabulary";
 import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
 import { DAY_MS } from "../../../../lib/format";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusMark } from "../../components/status-pill";
 import { appHref } from "../../applications/_lib/app-inventory";
+import { ambientCatalogLocale, createT } from "@synap-core/types/i18n";
+import { en as KEYS_EN, KEYS_CATALOGS } from "./copy";
 
 /**
  * Who holds a key — `apiKeys.list` / `adminListAll` project it (`KeyHolder`
@@ -24,6 +29,15 @@ import { appHref } from "../../applications/_lib/app-inventory";
 export type KeyHolder = NonNullable<
   inferRouterOutputs<AppRouter>["apiKeys"]["list"][number]["holder"]
 >;
+
+/**
+ * What a key may touch — `apiKeys.list` / `adminListAll` carry it (`KeyAccess`
+ * in `packages/database/src/repositories/grant-repository.ts`): `ungranted`
+ * (never had a grant) and `ended` (none is live) both mean it may touch
+ * NOTHING (deny by default, P5); `granted` = at least one live grant.
+ */
+export type KeyAccess =
+  inferRouterOutputs<AppRouter>["apiKeys"]["list"][number]["access"];
 
 export interface UnifiedKey {
   id: string;
@@ -50,6 +64,8 @@ export interface UnifiedKey {
     userType?: string | null;
   };
   holder?: KeyHolder | null;
+  /** What it may touch; absent = a list that does not carry it (`listSystemKeys`). */
+  access?: KeyAccess;
 }
 
 export type KeyCategory =
@@ -111,16 +127,36 @@ export function managedKeys<K extends UnifiedKey>(keys: readonly K[]): K[] {
   return keys.filter((k) => !isPodAppAccessKey(k));
 }
 
-/** Nouns from the vocabulary where the pod has one; the rest are key words. */
-export const CATEGORY_LABEL: Record<KeyCategory, string> = {
-  app: resolveObjectNoun("application"),
-  computer: resolveObjectNoun("machine"),
-  agent: resolveObjectNoun("agent"),
-  cli: "CLI",
-  service: "Service",
-  system: "System",
-  operator: "Operator",
-};
+/** Every category, in the order the filter lists them. */
+export const KEY_CATEGORIES: readonly KeyCategory[] = [
+  "app",
+  "computer",
+  "agent",
+  "cli",
+  "service",
+  "system",
+  "operator",
+];
+
+/**
+ * A category's word: the vocabulary's noun where the pod has one, else the
+ * keys catalog's (en + fr), in the ambient catalog locale.
+ */
+export function categoryLabel(category: KeyCategory): string {
+  switch (category) {
+    case "app":
+      return resolveObjectNoun("application");
+    case "computer":
+      return resolveObjectNoun("machine");
+    case "agent":
+      return resolveObjectNoun("agent");
+    default:
+      return createT(
+        ambientCatalogLocale(),
+        KEYS_CATALOGS
+      )(`category.${category}` as const);
+  }
+}
 
 /**
  * The holder's name, for a key a person did not mint for themselves — "which
@@ -148,14 +184,14 @@ export function holderHref(k: UnifiedKey): string | null {
 
 /**
  * Where a key row opens: its holder's page first; a key confined to one space
- * with no holder page opens on that space's keys tab, focused on the key.
+ * with no holder page opens on Keys filtered to that space, focused on it.
  * null = nothing to open — the row stays a row.
  */
 export function keyHref(k: UnifiedKey): string | null {
   const holder = holderHref(k);
   if (holder) return holder;
   if (!k.workspaceId) return null;
-  return `${navHref("spaces")}/${encodeURIComponent(k.workspaceId)}?tab=api-keys&focus=${encodeURIComponent(k.id)}`;
+  return navHref("keys", { space: k.workspaceId, focus: k.id });
 }
 
 /**
@@ -166,18 +202,28 @@ export function keysOfHolderHref(holderName: string): string {
   return navHref("keys", { q: holderName });
 }
 
+/**
+ * A key's status pill. An active key with no live grant is "No access", a
+ * warning: it authenticates but may touch nothing (deny by default), so
+ * "Active" would promise access it does not have (the Synap AI key before the
+ * person sets what it may read is one). Only a list that carries `access`
+ * can say so; without it the pill keeps to what it knows.
+ */
 export function keyStatus(apiKey: {
   isActive: boolean;
   expiresAt?: Date | string | null;
-}): { kind: StatusKind; label: string } {
+  access?: KeyAccess;
+}): StatusMark {
   if (!apiKey.isActive) return { kind: "down", label: "Revoked" };
-  if (apiKey.expiresAt) {
-    const exp = new Date(apiKey.expiresAt).getTime();
-    if (exp < Date.now()) return { kind: "stale", label: "Expired" };
-    if (exp - Date.now() < 7 * DAY_MS)
-      return { kind: "stale", label: "Expiring soon" };
-  }
-  return { kind: "healthy", label: "Active" };
+  const exp = apiKey.expiresAt ? new Date(apiKey.expiresAt).getTime() : null;
+  if (exp !== null && exp < Date.now())
+    return { kind: "stale", label: "Expired" };
+  if (apiKey.access === "ungranted" || apiKey.access === "ended")
+    return { kind: "stale", label: KEYS_EN["status.noAccess"] };
+  if (exp !== null && exp - Date.now() < 7 * DAY_MS)
+    return { kind: "stale", label: "Expiring soon" };
+  // A dot only: every list says "last used" on its own line already.
+  return { kind: "healthy", label: resolveStatusLabel("works"), quiet: true };
 }
 
 export function normalizeScopes(
@@ -201,7 +247,7 @@ export const KEY_STATUS_FILTERS: readonly {
   key: KeyStatusFilter;
   label: string;
 }[] = [
-  { key: "live", label: "Active" },
+  { key: "live", label: "Not revoked" },
   { key: "expiring", label: "Expiring soon" },
   { key: "expired", label: "Expired" },
   { key: "revoked", label: "Revoked" },
@@ -223,6 +269,8 @@ export interface KeyListQuery {
   /** null = every type. */
   type: KeyCategory | null;
   status: KeyStatusFilter;
+  /** Only the keys confined to this space; null or absent = every key. */
+  space?: string | null;
 }
 
 function matchesStatus(k: UnifiedKey, status: KeyStatusFilter): boolean {
@@ -230,7 +278,11 @@ function matchesStatus(k: UnifiedKey, status: KeyStatusFilter): boolean {
   if (status === "revoked") return !k.isActive;
   if (!k.isActive) return false;
   if (status === "live") return true;
-  const label = keyStatus(k).label;
+  // Expiry only: a key with no access that expires soon is still "expiring".
+  const label = keyStatus({
+    isActive: k.isActive,
+    expiresAt: k.expiresAt,
+  }).label;
   return status === "expired" ? label === "Expired" : label === "Expiring soon";
 }
 
@@ -242,7 +294,7 @@ function matchesSearch(k: UnifiedKey, search: string): boolean {
     k.keyName,
     k.keyPrefix,
     holderName(k),
-    CATEGORY_LABEL[categorize(k)],
+    categoryLabel(categorize(k)),
     ...normalizeScopes(k.scope),
     k.user?.name,
     k.user?.email,
@@ -275,6 +327,7 @@ export function queryKeys(
     .filter(
       (k) =>
         matchesStatus(k, q.status) &&
+        (!q.space || k.workspaceId === q.space) &&
         (q.type === null || categorize(k) === q.type) &&
         matchesSearch(k, q.search)
     )
@@ -295,4 +348,21 @@ export function keyTypeCounts(
     counts.set(c, (counts.get(c) ?? 0) + 1);
   }
   return counts;
+}
+
+/**
+ * The values of the Keys list's Space chip (`?space=`, a space's Keys door):
+ * a space is offered once a key is confined to it, and the chosen one always
+ * is, so the chip never filters while reading "All".
+ */
+export function keySpaceOptions(
+  spaces: readonly { readonly id: string; readonly name: string }[],
+  keys: readonly UnifiedKey[],
+  chosen: string | null
+): { id: string; label: string }[] {
+  const holding = new Set(keys.map((k) => k.workspaceId));
+  return spaces
+    .filter((s) => s.id === chosen || holding.has(s.id))
+    .map((s) => ({ id: s.id, label: s.name }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }

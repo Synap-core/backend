@@ -25,11 +25,22 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { isAgentCaller } from "../../services/library/agent-door.js";
+import {
+  makesCellLive,
+  roleMakesCellLive,
+} from "../../services/cells/cell-live-rule.js";
 import {
   proposalSessionIds,
   unreadableProposalSessionIds,
 } from "../../services/proposals/session-content-redaction.js";
+import {
+  installProposalScope,
+  proposalInstallsPackage,
+} from "../../services/capabilities/install-scope.js";
+
+export { proposalInstallsPackage };
 
 export type ProposalApprovalPolicy =
   "admins_only" | "any_editor" | "owner_and_admins";
@@ -109,9 +120,36 @@ export function formatReviewAuthorityReason(args: {
  * `"not-authorized: requires admin"` display string.
  */
 export function reviewAuthorityRequirement(
-  policy: ProposalApprovalPolicy
+  policy: ProposalApprovalPolicy,
+  proposal?: {
+    targetType?: string | null;
+    proposalType?: string | null;
+    targetId?: string | null;
+    data?: unknown;
+  }
 ): string {
+  if (
+    proposal &&
+    (proposalMakesCellLive(proposal) || proposalInstallsPackage(proposal))
+  ) {
+    return "admin";
+  }
   return policy === "any_editor" ? "editor" : "admin";
+}
+
+/**
+ * Does approving this proposal make a cell version live (the cell rung of
+ * the ladder)? A `cell/define` (or legacy `widget/register`) proposal, or a
+ * proposal about a cell whose type is not given (stricter, never wider).
+ */
+export function proposalMakesCellLive(proposal: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  if (proposal.targetType === "cell" && proposal.proposalType == null) {
+    return true;
+  }
+  return makesCellLive(proposal.targetType, proposal.proposalType);
 }
 
 /**
@@ -158,7 +196,10 @@ export type ReviewAuthorityFacts = {
   memberRole: string | undefined;
   /** `users.user_type === 'agent'` for the VIEWER — the agent-class floor. */
   viewerIsAgent: boolean;
-  /** `isPodAdmin(viewer)` — consulted ONLY on the pod-wide (null-workspace) branch. */
+  /**
+   * `isPodAdmin(viewer)` — resolved for EVERY proposal: a pod admin decides a
+   * pod-wide one and, wherever a space manager is admitted, a space one too.
+   */
   viewerIsPodAdmin: boolean;
   /**
    * `users.created_by_user_id` of the proposal's `agentUserId` — the human who
@@ -269,7 +310,8 @@ async function sessionRungAsPerson(
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
- *   3b. workspace — the role/policy rung, `canReviewProposal`.
+ *   3b. workspace — the role/policy rung, `canReviewProposal`, or a pod
+ *       admin (who manages every space of the pod; the floors above hold).
  *
  * `allowed` and `reason` are derived from ONE evaluation of these rungs, so the
  * displayed explanation can never disagree with the verdict.
@@ -279,6 +321,15 @@ export function computeCanReviewApprovalFromFacts(args: {
     workspaceId: string | null;
     data: unknown;
     agentUserId?: string | null;
+    /**
+     * What the proposal does: the cell rung reads them. A proposal about a
+     * cell (`targetType` "cell") whose type is not given is judged by the
+     * cell rung (the stricter verdict, never a wider one).
+     */
+    targetType?: string | null;
+    proposalType?: string | null;
+    /** The install rung reads a marketplace target (`market:…`) by it. */
+    targetId?: string | null;
   };
   userId: string;
   purpose: "approve" | "reject";
@@ -299,6 +350,52 @@ export function computeCanReviewApprovalFromFacts(args: {
   // necessary, never sufficient. It only ever NARROWS.
   if (facts.subjectSessionUnreadable) {
     return { allowed: false, reason: "session-only" };
+  }
+
+  // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
+  // deciding a proposal that makes a cell version live is an OWNER's or
+  // ADMIN's act in its space (a pod admin's for a pod-wide cell), whatever the
+  // space's approval policy (`any_editor` included) and whoever proposed it
+  // (the proposer and the owner of the proposing agent are not admitted as
+  // such). Both purposes, so the reject bar stays the approve bar for a
+  // person (`reject-bar-equals-approve-bar-for-humans.test.ts`: one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  if (proposalMakesCellLive(proposal)) {
+    if (!proposal.workspaceId) {
+      return facts.viewerIsPodAdmin
+        ? { allowed: true, reason: "admin" }
+        : { allowed: false, reason: "not-authorized" };
+    }
+    return roleMakesCellLive(facts.memberRole) || facts.viewerIsPodAdmin
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
+  }
+
+  // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
+  // installing a package is decided by a pod admin (pod-wide) or an owner or
+  // admin of its space, the same people `mayInstallAt` lets install directly,
+  // whoever proposed it. The scope here is read from the proposal (its kind
+  // and the reach stamped when it was filed); the direct path and the
+  // executor read it from the package itself. Without the rung the owner
+  // rung below admitted the member who asked (or who owns the asking agent),
+  // so the request approved itself. Both purposes, like the cell rung (one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  //
+  // Decided on where the install LANDS (`installProposalScope`, finding
+  // 15f4851e), never on the space the proposal names: a renderer bundle, an
+  // agent template, a template, a capability or skill with a pod-scoped
+  // skill and an `installation/request` that adds a catalog capability are
+  // pod-wide whatever space they name, so only a pod admin decides them.
+  if (proposalInstallsPackage(proposal)) {
+    const scope = installProposalScope(proposal);
+    if (scope.scope === "pod") {
+      return facts.viewerIsPodAdmin
+        ? { allowed: true, reason: "admin" }
+        : { allowed: false, reason: "not-authorized" };
+    }
+    return isSpaceManageRole(facts.memberRole) || facts.viewerIsPodAdmin
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
   }
 
   const proposalData = proposal.data as Record<string, unknown> | null;
@@ -360,6 +457,12 @@ export function computeCanReviewApprovalFromFacts(args: {
     memberRole: facts.memberRole,
     isOwner,
   });
+  // A pod admin decides a space proposal like the space's managers do: they
+  // can see it (`proposal-visibility.ts`), and a managed pod's operator is a
+  // pod admin who may hold no seat, or only `admin`, in the space.
+  if (!allowed && facts.viewerIsPodAdmin) {
+    return { allowed: true, reason: "admin" };
+  }
   const reason = formatReviewAuthorityReason({
     hasWorkspace: true,
     policy: facts.policy,
@@ -453,7 +556,8 @@ async function resolveReviewAuthorityFacts(args: {
     policy,
     memberRole: membership?.role,
     viewerIsAgent,
-    viewerIsPodAdmin: false,
+    // Every proposal reads it: a pod admin decides a space proposal too.
+    viewerIsPodAdmin: await isPodAdmin(userId),
     agentCreatedByUserId,
     subjectSessionUnreadable,
   };
@@ -473,8 +577,8 @@ async function resolveReviewAuthorityFacts(args: {
  *     missing). The viewer is constant across the page, so it is one query.
  *   · 1 `users` select, `inArray` over the page's DISTINCT `agentUserId`s, for
  *     the agent-owner rung — only when the page has any agent-authored row.
- *   · `isPodAdmin(viewer)` (2 selects) ONLY when the page contains a pod-wide
- *     row — the sole branch that consults it.
+ *   · `isPodAdmin(viewer)` (2 selects) once per non-empty page: the viewer is
+ *     constant, and every row's ladder may admit a pod admin.
  *
  * The agent-owner lookup is what makes the flag match the mutation in the
  * OTHER direction. `computeCanReviewApproval` admits the human who owns the
@@ -497,6 +601,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "targetId"
       | "sessionId"
       | "proposalType"
+      | "data"
     >
   >;
 }): Promise<
@@ -519,7 +624,6 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       rows.map((r) => r.workspaceId).filter((w): w is string => Boolean(w))
     ),
   ];
-  const hasPodWideRow = rows.some((r) => !r.workspaceId);
 
   const policyByWs = new Map<string, ProposalApprovalPolicy>();
   const roleByWs = new Map<string, string>();
@@ -565,7 +669,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   // These facts serve the APPROVE verdict (`resolveViewerReviewVerdicts`), so
   // an acting agent floors the class exactly as in the mutation resolver.
   const viewerIsAgent = Boolean(actingAgentUserId) || viewerIsAgentPrincipal;
-  const viewerIsPodAdmin = hasPodWideRow ? await isPodAdmin(userId) : false;
+  const viewerIsPodAdmin = rows.length > 0 ? await isPodAdmin(userId) : false;
 
   // One `inArray` over the page's DISTINCT acting agents — never per row. An
   // agent id that resolves to no row maps to `null` (resolved, no creator),
@@ -634,6 +738,9 @@ export async function resolveViewerReviewVerdicts(args: {
         workspaceId: r.workspaceId,
         data: r.data,
         agentUserId: r.agentUserId,
+        targetType: r.targetType,
+        targetId: r.targetId,
+        proposalType: r.proposalType,
       },
       userId,
       purpose: "approve",
@@ -645,7 +752,7 @@ export async function resolveViewerReviewVerdicts(args: {
       // satisfy this workspace's policy, so a display string needs no lookup.
       viewerCanReviewReason:
         reason === "not-authorized"
-          ? `not-authorized: requires ${reviewAuthorityRequirement(facts.policy)}`
+          ? `not-authorized: requires ${reviewAuthorityRequirement(facts.policy, r)}`
           : reason,
     });
   }
@@ -775,6 +882,10 @@ export async function assertCanRetargetProposalDestination(args: {
       targetType: proposal.targetType,
       targetId: proposal.targetId,
       sessionId: proposal.sessionId,
+      // The install rung reads it: without it a re-target of an install
+      // into a space the author owns was judged by the owner rung, which
+      // admits the author (finding 15f4851e).
+      proposalType: proposal.proposalType,
     },
     userId,
     roster,
@@ -827,14 +938,29 @@ export async function assertCanReviewProposal(args: {
    * project (D3), and an omitted project read as "none" — refusing every
    * project-bounded key on every proposal that has one (PR #29 re-review).
    */
-  proposal: ReviewedProposal & { projectId: string | null };
+  proposal: ReviewedProposal & {
+    projectId: string | null;
+    /**
+     * Its status, read by the agent reject rule ({@link
+     * readAnothersRequestStanding}: only a PENDING request of another agent
+     * may be rejected by an agent). Absent reads as not pending: a door that
+     * does not pass it gets the stricter verdict.
+     */
+    status?: string | null;
+  };
   userId: string;
   action: "reject" | "reopen";
   /** `rosterReadFor(ctx)` — see `computeCanReviewApproval`. */
   roster: boolean;
 }): Promise<void> {
   const { proposal, userId, action, roster } = args;
-  assertAgentKeyMayReject(proposal, action);
+  assertAgentKeyMayReject(
+    proposal,
+    action,
+    undefined,
+    undefined,
+    await readAnothersRequestStanding(proposal, action)
+  );
   // D3: the key decides only where its grant reaches — the proposal's own
   // space, project and object. Its own author (an agent discarding its own
   // work) is the one exception, as for revise.
@@ -971,29 +1097,149 @@ export function refuseAgentProposalApprover(ctx: {
 }
 
 /**
- * An AGENT key granted `proposal.reject` may decline only the proposals IT
- * authored (`proposals.agentUserId` = the request's acting agent) — withdrawing
- * or discarding its own work. Declining a person's or another agent's proposal
- * is a review decision, and the AI's limits never include review. A person's
- * key, a signed-in session and an UNBOUNDED full-access (`*`) key are
- * unchanged. A `*` pinned to spaces, projects or objects is not full access
- * (S1, `isFullAccessGrant`): an app's own agent holds exactly that when its
- * person ticks "Full access" in a space (apps = agents, 2026-10-26), and it
- * still declines only its own work. Every reject-verb door (reject,
- * batchReject, rejectItem, restoreItem, reopen; MCP and Hub reject delegate
- * to `reject`) reaches it through `assertCanReviewProposal`.
+ * Undoing a reconciler's close is a person's act: it marks the request
+ * `keptByPerson`, which keeps every sweep off it. An agent that could do it
+ * would exempt its own requests; it files again instead.
+ */
+export function refuseAgentKeepingProposal(ctx: {
+  agentUserId?: string | null;
+  keyType?: string | null;
+}): void {
+  const caller = {
+    agentUserId: ctx.agentUserId ?? getActingAgentUserId(),
+    keyType: ctx.keyType,
+  };
+  if (!isAgentCaller(caller)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "Only a person can reopen a request Synap closed. File it again if it is still needed.",
+  });
+}
+
+/**
+ * How long another agent's filer must have been silent (no call on any of its
+ * keys, `loadAgentPresence`) before an agent may reject its pending request
+ * (report e09a9c, plan W5 default, 7 Dec 2026).
+ */
+export const FILER_INACTIVE_AFTER_DAYS = 14;
+
+/**
+ * THE agent reject rule, as one sentence: the refusal says it, and
+ * `synap_reject_proposal`'s description says it word for word (a test reads
+ * both, `agent-reject-rule.pglite.test.ts`). Report e09a9c: the tool text
+ * said "Another's is REJECTED" while this floor refused every one.
+ */
+export const AGENT_REJECT_RULE = `An agent may reject its own proposals, and another agent's pending one only when its agent has been inactive for ${FILER_INACTIVE_AFTER_DAYS} days; a person decides every other one.`;
+
+/** What the reject rule reads of another agent's request ({@link readAnothersRequestStanding}). */
+export interface AnothersRequestStanding {
+  /** It is still pending (a failed or decided one is a person's). */
+  pending: boolean;
+  /** The filer's latest call on any of its keys; null = never seen (not measured). */
+  filerLastSeenAt: string | null;
+  now: Date;
+}
+
+/**
+ * May an agent reject ANOTHER agent's request with this standing? Only a
+ * pending one, and only when nobody is left to answer for it: its filer has
+ * been inactive {@link FILER_INACTIVE_AFTER_DAYS} days. A filer never seen is
+ * not measured, never "inactive". Its session having ended is NOT enough
+ * (decision 15d8816a): agents file a
+ * request and then close their session, and the person decides it later, so
+ * "session ended" would hand nearly every request to any agent. Pure.
+ */
+export function anothersRequestIsOrphaned(s: AnothersRequestStanding): boolean {
+  if (!s.pending) return false;
+  if (!s.filerLastSeenAt) return false;
+  const seen = Date.parse(s.filerLastSeenAt);
+  return (
+    Number.isFinite(seen) &&
+    s.now.getTime() - seen > FILER_INACTIVE_AFTER_DAYS * 24 * 3_600_000
+  );
+}
+
+/**
+ * Read the standing of another agent's request, ONLY when the reject rule
+ * needs it: an agent key that is not full access, rejecting (never reopening)
+ * a request another agent filed. Null otherwise, so a person's reject and an
+ * agent's own withdraw read nothing more. One read (its filer's key use); a
+ * failed read throws: "orphaned" and "could not tell" are different facts,
+ * and the floor then refuses.
+ */
+export async function readAnothersRequestStanding(
+  proposal: {
+    agentUserId?: string | null;
+    sessionId?: string | null;
+    status?: string | null;
+  },
+  act: string,
+  actingAgentUserId: string | undefined = getActingAgentUserId(),
+  grant: KeyGrant | undefined = getRequestGrant(),
+  now: Date = new Date()
+): Promise<AnothersRequestStanding | null> {
+  if (act !== "reject") return null;
+  if (!grant || !actingAgentUserId || isFullAccessGrant(grant)) return null;
+  const filer = proposal.agentUserId;
+  if (!filer || filer === actingAgentUserId) return null;
+  const pending = proposal.status === "pending";
+  if (!pending) {
+    return { pending, filerLastSeenAt: null, now };
+  }
+  // Lazy: suites that mock `@synap/database` load this module without the
+  // presence read's exports.
+  const { loadAgentPresence } =
+    await import("../../services/agent-presence.js");
+  const presence = await loadAgentPresence([filer], now);
+  return {
+    pending,
+    filerLastSeenAt: presence.get(filer)?.lastSeenAt ?? null,
+    now,
+  };
+}
+
+/**
+ * An AGENT key granted `proposal.reject` may decline the proposals IT
+ * authored (`proposals.agentUserId` = the request's acting agent) —
+ * withdrawing or discarding its own work — and, by {@link AGENT_REJECT_RULE},
+ * another agent's PENDING request that nobody is left to answer for (its
+ * filer has been inactive {@link FILER_INACTIVE_AFTER_DAYS} days: `standing`,
+ * read by {@link
+ * readAnothersRequestStanding}). Declining a person's proposal, or another
+ * agent's live one, is a review decision, and the AI's limits never include
+ * review. A person's key, a signed-in session and an UNBOUNDED full-access
+ * (`*`) key are unchanged. A `*` pinned to spaces, projects or objects is not
+ * full access (S1, `isFullAccessGrant`): an app's own agent holds exactly
+ * that when its person ticks "Full access" in a space (apps = agents,
+ * 2026-10-26), and it is held to the same rule. Every reject-verb door
+ * (reject, batchReject, rejectItem, restoreItem, reopen; MCP and Hub reject
+ * delegate to `reject`) reaches it through `assertCanReviewProposal`; only
+ * `reject` and `batchReject` pass the status the rule reads, so the item
+ * doors and reopen stay own-only.
  */
 export function assertAgentKeyMayReject(
   proposal: { agentUserId?: string | null },
   act: string,
   actingAgentUserId: string | undefined = getActingAgentUserId(),
-  grant: KeyGrant | undefined = getRequestGrant()
+  grant: KeyGrant | undefined = getRequestGrant(),
+  standing: AnothersRequestStanding | null = null
 ): void {
   if (!grant || !actingAgentUserId || isFullAccessGrant(grant)) return;
   if (proposal.agentUserId === actingAgentUserId) return;
+  if (
+    act === "reject" &&
+    proposal.agentUserId &&
+    standing &&
+    anothersRequestIsOrphaned(standing)
+  )
+    return;
   throw new TRPCError({
     code: "FORBIDDEN",
-    message: `This agent may only ${act} its own proposals. A person decides the others.`,
+    message:
+      act === "reject"
+        ? `This agent may not reject this proposal. ${AGENT_REJECT_RULE}`
+        : `This agent may only ${act} its own proposals. A person decides the others.`,
   });
 }
 

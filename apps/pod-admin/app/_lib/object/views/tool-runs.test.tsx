@@ -24,14 +24,7 @@ vi.mock("../../../../lib/trpc", () => {
   };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-// The exit's own behaviour is `exit-link`'s; here only where it points.
-vi.mock("../../../../lib/exit-link", () => ({
-  ExitLink: ({ exit, label }: { exit: { href: string }; label: string }) => (
-    <a href={exit.href}>{label}</a>
-  ),
-}));
-
-import { ToolRuns, toolInApp } from "./tool-runs";
+import { ToolRuns } from "./tool-runs";
 
 const CAP = "11111111-1111-4111-8111-111111111111";
 
@@ -53,18 +46,15 @@ function draw(n: number) {
   );
 }
 
-describe("ToolRuns history: a capped list gets Show all", () => {
-  it("offers the tool in the desktop app once the page is full", () => {
+describe("ToolRuns history: a capped list says it is capped", () => {
+  it("says these are the latest runs once the page is full, with no door to another app", () => {
     const out = draw(10);
-    expect(out).toContain("Show all its runs in the desktop app");
-    expect(out).toContain(`href="synap://open/capability/${CAP}"`);
+    expect(out).toContain("Its latest 10 runs.");
+    expect(out).not.toContain("synap://");
+    expect(out).not.toContain("desktop app");
   });
 
-  it("offers nothing more when the history is shorter than the cap", () => {
-    expect(draw(3)).not.toContain("Show all its runs");
-  });
-
-  it("opens a skill's own page in the app for a skill", () => {
-    expect(toolInApp({ skillId: "s1" }).href).toBe("synap://open/skill/s1");
+  it("says nothing more when the history is shorter than the cap", () => {
+    expect(draw(3)).not.toContain("Its latest");
   });
 });

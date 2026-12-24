@@ -64,6 +64,11 @@ vi.mock("../services/signals/access-requests.js", async (orig) => ({
 // (`needs-you-folds.tripwire.test.ts`, `permission-sessions.pglite.test.ts`);
 // none here (this file creates no session_runners table).
 vi.mock("../services/signals/permission-sessions.js", () => ({
+  // 0497: the population read the router calls (terminal waits + nobody runs).
+  listSessionsWaitingOnYouToRun: async () => ({
+    sessions: [],
+    truncated: false,
+  }),
   listSessionsWaitingForPermission: async () => ({
     sessions: [],
     truncated: false,
@@ -71,6 +76,16 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 }));
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
+}));
+// What recent approvals landed that needs the person: pinned by its own
+// PGlite suite (`landed-needs.pglite.test.ts`); none here.
+vi.mock("../services/signals/landed-needs.js", () => ({
+  listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
+}));
+// An agent's proposed decisions, the same half's other read: pinned by their
+// own PGlite suite (`proposed-decisions.pglite.test.ts`); none here.
+vi.mock("../services/signals/proposed-decisions.js", () => ({
+  listProposedDecisionsPerson: async () => ({ rows: [], truncated: false }),
 }));
 // The viewer's open space invites: pinned by their own PGlite suite
 // (`space-invites.pglite.test.ts`); none here.
@@ -112,6 +127,8 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  apiKeys,
+  accessRequests,
   podMembers,
   projectMembers,
   proposals,
@@ -127,6 +144,7 @@ import { needsYouRows } from "@synap-core/types/needs-you";
 import { signalsRouter } from "./signals.js";
 import { NOTIFICATION_REGISTRY_MAP } from "../notifications/registry.js";
 import { loadSessionLiveness } from "../services/runs/session-liveness.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const PF1 = randomUUID(); // F1: the cap
@@ -290,6 +308,8 @@ beforeAll(async () => {
     users,
     workspaces,
     workspaceMembers,
+    apiKeys,
+    accessRequests,
     podMembers,
     projectMembers,
     proposals,
@@ -305,6 +325,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]

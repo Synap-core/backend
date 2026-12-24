@@ -43,7 +43,12 @@ import {
   setSessionStatus,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import type { Hold } from "@synap-core/types/lifecycle";
+import { HOLD_AI_MOVES, type Hold } from "@synap-core/types/lifecycle";
+import {
+  aiWaitOf,
+  describeAiFailure,
+  type AiFailureClass,
+} from "../../utils/ai-failure.js";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import {
   readCriteria,
@@ -270,7 +275,35 @@ export interface StageGateSubject {
 export interface CheckMeasure {
   failing: string[];
   reason?: string;
+  /**
+   * Every miss is a criterion the AI judge could not grade (the call failed):
+   * nothing was judged, so the gate HOLDS and never sends the run back to its
+   * `onFail` stage. The owner's grade, or a later evaluation, resumes it.
+   */
+  notJudged?: boolean;
+  /**
+   * With `notJudged`: what kept the judge from running, read through the one
+   * classification (`aiWaitOf` over each failure's wire code).
+   *   - `payer`: every failure is an AI availability state a payer ends
+   *     (credits, plan, payment). The pod's pull sees it end, so the hold
+   *     waits on `ai:available`.
+   *   - `service`: every failure is an availability state, at least one the
+   *     AI service's own (budget, provider, service). The pull cannot see it
+   *     end, so the hold retries on a date.
+   *   - absent: another fault. The hold retries on a date too (and the
+   *     owner may grade it meanwhile, founder decision 8).
+   * Either way the gate is graded again when its hold comes due
+   * (`ai-held-gate.ts`).
+   */
+  judgeOut?: "payer" | "service";
 }
+
+/**
+ * How long a check gate whose judge could not run waits before it is graded
+ * again, when nothing the pod sees can wake it sooner: the hourly hold sweep
+ * runs it.
+ */
+export const JUDGE_RETRY_AFTER_MS = 60 * 60_000;
 
 export interface StageGateAdvance {
   /** Owner of the subject — the human who reviews. */
@@ -300,6 +333,8 @@ export interface CheckGateResult {
   paused: boolean;
   /** Why it held, in words — when the subject can say (a track does). */
   reason?: string;
+  /** It held only because the AI judge could not run ({@link CheckMeasure}). */
+  notJudged?: boolean;
 }
 
 export type StageGateOutcome =
@@ -401,27 +436,13 @@ async function applyCheckGate(
       paused: false,
     };
   }
-  const { failing, reason } = await subject.checkFailing(fromStage);
+  const measure = await subject.checkFailing(fromStage);
+  const { failing, reason, notJudged } = measure;
   if (failing.length === 0) {
     return { kind: "check", stageKey, passed: true, failing, paused: false };
   }
-  const paused = await subject.pause(
-    {
-      on: "thing",
-      ref: `check:${stageKey}`,
-      reason:
-        reason ??
-        `The check of "${fromStage}" did not pass: ${failing.join(", ")}.`,
-    },
-    {
-      [CHECK_GATE_METADATA_KEY]: {
-        stageKey,
-        fromStage,
-        failing,
-        ...(reason ? { reason } : {}),
-      },
-    }
-  );
+  const { hold, metadataPatch } = checkGatePause(stageKey, fromStage, measure);
+  const paused = await subject.pause(hold, metadataPatch);
   return {
     kind: "check",
     stageKey,
@@ -429,6 +450,52 @@ async function applyCheckGate(
     failing,
     paused,
     ...(reason ? { reason } : {}),
+    ...(notJudged ? { notJudged } : {}),
+  };
+}
+
+/**
+ * The hold a check gate that did not pass records, and its `checkGate`
+ * record: waiting on the check itself (`check:<stage>`, the ref
+ * `heldByCheckGate` recognises). When the judge could not run, the hold also
+ * says when to grade again (`CheckMeasure.judgeOut`): when AI is back for a
+ * payer state (`until: ai:available`), else on a date
+ * (`JUDGE_RETRY_AFTER_MS`). A real fail has no `until`: its next move is the
+ * stage's `onFail` or the owner's.
+ */
+export function checkGatePause(
+  stageKey: string,
+  fromStage: string,
+  measure: CheckMeasure,
+  now: Date = new Date()
+): { hold: Hold; metadataPatch: Record<string, unknown> } {
+  const { failing, reason } = measure;
+  const judgeOut = measure.notJudged === true ? measure.judgeOut : undefined;
+  const until =
+    measure.notJudged !== true
+      ? null
+      : judgeOut === "payer"
+        ? { moves: HOLD_AI_MOVES }
+        : {
+            date: new Date(now.getTime() + JUDGE_RETRY_AFTER_MS).toISOString(),
+          };
+  return {
+    hold: {
+      on: judgeOut ? "external" : "thing",
+      ref: `check:${stageKey}`,
+      reason:
+        reason ??
+        `The check of "${fromStage}" did not pass: ${failing.join(", ")}.`,
+      ...(until ? { until } : {}),
+    },
+    metadataPatch: {
+      [CHECK_GATE_METADATA_KEY]: {
+        stageKey,
+        fromStage,
+        failing,
+        ...(reason ? { reason } : {}),
+      },
+    },
   };
 }
 
@@ -486,9 +553,43 @@ export function checkGateFailing(
  */
 export function checkGateHold(
   input: StageOutcomesInput & { stages: unknown },
-  fromStage: string
+  fromStage: string,
+  notJudged?: ReadonlyMap<string, string>
 ): CheckMeasure {
   const stage = readStageOutcomes(input.stages, fromStage, input);
+  // The judge could not run on criteria this check needed. When those are
+  // the ONLY misses, the work was never graded: the gate holds with the
+  // failure in words and the owner's way out, and is not a failed check.
+  if (notJudged && notJudged.size > 0 && stage.unmet.length > 0) {
+    // An unmet outcome is unjudged when every criterion still open on it is
+    // one the judge could not grade: a real verdict among them, or a declared
+    // output nothing judges, is a miss and keeps today's path (`onFail`).
+    const unjudged = (key: string): string[] | null => {
+      const outcome = stage.outcomes.find((o) => o.key === key);
+      if (!outcome) return null;
+      const open =
+        outcome.source === "criterion"
+          ? [outcome.key]
+          : (outcome.criteria ?? []).filter((c) => !c.met).map((c) => c.key);
+      return open.length > 0 && open.every((k) => notJudged.has(k))
+        ? open
+        : null;
+    };
+    const blocked = stage.unmet.map(unjudged);
+    if (blocked.every((keys): keys is string[] => keys !== null)) {
+      const criteria = [...new Set(blocked.flat())];
+      const why = [...new Set(criteria.flatMap((k) => notJudged.get(k) ?? []))];
+      return {
+        failing: stage.unmet,
+        notJudged: true,
+        reason: [
+          ...why,
+          `The check of "${fromStage}" holds here instead of failing: the owner can grade ${criteria.map((k) => `"${k}"`).join(", ")} by hand to move on.`,
+          ...stage.unmetOutputs.map(owedOutputHint),
+        ].join(" "),
+      };
+    }
+  }
   if (stage.unmetOutputs.length === 0) return { failing: stage.unmet };
   return {
     failing: stage.unmet,
@@ -551,24 +652,7 @@ export function sessionGateSubject(
         : null;
     },
     async pause(hold, metadataPatch) {
-      // The gate's own hold: the system's move (guarded `active → paused`).
-      const { rows } = await setSessionStatus(db, {
-        sessionId: params.sessionId,
-        from: "active",
-        to: "paused",
-        actor: { kind: "system", userId: params.userId },
-        reason: "Its stage gate is holding it.",
-        hold,
-        set: {
-          updatedAt: new Date(),
-          ...(metadataPatch
-            ? {
-                metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb`,
-              }
-            : {}),
-        },
-      });
-      return rows.length > 0;
+      return pauseSessionAtGate(db, params, hold, metadataPatch);
     },
     async thingName() {
       if (!params.subjectEntityId) return null;
@@ -606,15 +690,28 @@ export function sessionGateSubject(
         sessionId: params.sessionId,
         playbookId: params.playbookId ?? null,
       });
-      return checkGateHold(
+      // The judge criteria this evaluation could not grade because the AI
+      // call failed, with that failure in words (`evaluate.ts`).
+      const couldNotRun = result.results.flatMap((r) =>
+        r.status === "skipped" && r.failureClass && r.reason
+          ? [{ key: r.key, reason: r.reason, failureClass: r.failureClass }]
+          : []
+      );
+      const notJudged = new Map(couldNotRun.map((r) => [r.key, r.reason]));
+      const measure = checkGateHold(
         {
           stages: proc?.stages ?? [],
           expectedOutputs: row?.expectedOutputs ?? [],
           criteria: result.criteria,
           evaluations: result.evaluations,
         },
-        fromStage
+        fromStage,
+        notJudged
       );
+      const judgeOut = measure.notJudged
+        ? judgeOutOf(couldNotRun.map((r) => r.failureClass))
+        : undefined;
+      return judgeOut ? { ...measure, judgeOut } : measure;
     },
     proposal: {
       targetType: STAGE_GATE_TARGET_TYPE,
@@ -625,6 +722,48 @@ export function sessionGateSubject(
       playbookId: params.playbookId ?? null,
     },
   };
+}
+
+/**
+ * A session's gate pause: the system's move, guarded `active → paused`, with
+ * the gate's record merged into the session's metadata. On `executor` so a
+ * re-grade replaces a hold in one transaction (`ai-held-gate.ts`).
+ */
+export async function pauseSessionAtGate(
+  executor: Parameters<typeof setSessionStatus>[0],
+  params: { sessionId: string; userId: string },
+  hold: Hold,
+  metadataPatch?: Record<string, unknown>
+): Promise<boolean> {
+  const { rows } = await setSessionStatus(executor, {
+    sessionId: params.sessionId,
+    from: "active",
+    to: "paused",
+    actor: { kind: "system", userId: params.userId },
+    reason: "Its stage gate is holding it.",
+    hold,
+    set: {
+      updatedAt: new Date(),
+      ...(metadataPatch
+        ? {
+            metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb`,
+          }
+        : {}),
+    },
+  });
+  return rows.length > 0;
+}
+
+/**
+ * Who ends what kept the judge from running ({@link CheckMeasure.judgeOut}):
+ * each failure class's wire code, through THE payer or service split
+ * (`aiWaitOf`, shared with a run whose AI turn was refused). `undefined` = at
+ * least one failure is not an availability state.
+ */
+function judgeOutOf(
+  failureClasses: readonly AiFailureClass[]
+): "payer" | "service" | undefined {
+  return aiWaitOf(failureClasses.map((c) => describeAiFailure(c).code));
 }
 
 /**

@@ -439,6 +439,9 @@ describe("receipt rule — which rule let it run", () => {
       id: R_POD,
       targetPattern: "entity.update",
       agentName: "Scout",
+      principalKind: "agent",
+      targetKind: "action",
+      verdict: "auto",
     });
   });
 
@@ -447,6 +450,9 @@ describe("receipt rule — which rule let it run", () => {
       id: R_OFF_PAGE,
       targetPattern: "entity.create",
       agentName: "Ledger",
+      principalKind: "agent",
+      targetKind: "action",
+      verdict: "auto",
     });
   });
 
@@ -463,15 +469,37 @@ describe("receipt rule — which rule let it run", () => {
     expect(await enrichedReceipt()).not.toHaveProperty("governanceRuleId");
   });
 
+  // The rule is named in the words its "Always" said, so its kind travels.
+  it("carries the kind a rule names", async () => {
+    const R_KIND = id();
+    await q(
+      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, workspace_id, target_kind, target_pattern, target_profile, verdict, created_by, created_at) values
+        ($1,'agent',$2,'pod',null,'action','entity.update','change','auto',$3,now())`,
+      [R_KIND, AGENT, VIEWER]
+    );
+    expect(await ruleOf(R_KIND)).toMatchObject({
+      id: R_KIND,
+      targetPattern: "entity.update",
+      targetProfile: "change",
+      agentName: "Scout",
+    });
+  });
+
   it("a rule for anyone carries no agent; a nameless agent carries no name (never its id)", async () => {
     expect(await ruleOf(R_ANY)).toEqual({
       id: R_ANY,
       targetPattern: "entity.*",
+      principalKind: "any",
+      targetKind: "action",
+      verdict: "auto",
     });
     const nameless = await ruleOf(R_NAMELESS);
     expect(nameless).toEqual({
       id: R_NAMELESS,
       targetPattern: "relation.create",
+      principalKind: "agent",
+      targetKind: "action",
+      verdict: "auto",
     });
     expect(JSON.stringify(nameless)).not.toContain(AGENT_NAMELESS);
   });

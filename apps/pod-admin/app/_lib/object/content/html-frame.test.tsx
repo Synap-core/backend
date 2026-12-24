@@ -10,7 +10,11 @@ import {
 // The frame reads the console's client only inside an effect (never on a
 // static render); the hook just has to exist.
 vi.mock("../../../../lib/trpc", () => ({
-  trpc: { useUtils: () => ({ client: {} }) },
+  trpc: {
+    useUtils: () => ({ client: {} }),
+    // The frame's context (contract v3): none to wear here.
+    surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
+  },
 }));
 
 import { DocumentContentSection } from "./content-block";
@@ -22,6 +26,7 @@ import {
   SandboxedFrame,
 } from "./html-frame";
 import { prepareContent } from "./markdown-model";
+import { FIT_PAGE } from "./fit-height";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 
@@ -182,7 +187,7 @@ describe("a stored HTML page on its document page", () => {
       />
     );
     expect(out).toContain("The content couldn’t be loaded.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(iframes(out)).toEqual([]);
   });
 });
@@ -319,5 +324,98 @@ describe("Full size (the browser's full screen, on the frame's box)", () => {
     }
     expect(attr(inline, "class")).toContain("min-h-[420px]");
     expect(attr(filled, "class")).toBe("block h-full w-full bg-white");
+  });
+});
+
+describe("a page a record opens on fits its whole page (founder review e870b7f6)", () => {
+  const section = (fit?: typeof FIT_PAGE) =>
+    html(
+      <HtmlPageSection
+        title="Design"
+        html={PAGE}
+        bytes={PAGE.length}
+        tooLarge={false}
+        workspaceId="ws-1"
+        source={prepareContent(PAGE, "source")}
+        sourceBody={(p) => <pre>{p.text}</pre>}
+        {...(fit ? { fit } : {})}
+      />
+    );
+
+  it("starts at the page's own height floor and carries the measuring script; never the clipped inline box", () => {
+    const [frame] = iframes(section(FIT_PAGE));
+    expect(frame).toContain(`height:${FIT_PAGE.initial}px`);
+    expect(frame).not.toContain("min(80vh,900px)");
+    expect(unescape(attr(frame!, "srcdoc") ?? "")).toContain("synap:resize");
+    // Same isolation as any page.
+    expect(attr(frame!, "sandbox")).toBe("allow-scripts");
+  });
+
+  it("without fit, the titled section keeps the inline height", () => {
+    const [frame] = iframes(section());
+    expect(frame).toContain("min(80vh,900px)");
+  });
+});
+
+describe("a document's own page: the stored page full size by default (founder, 4 Dec 2026)", () => {
+  const bare = (page: string, tooLarge = false) =>
+    html(
+      <DocumentContentSection
+        content={{
+          kind: "page",
+          html: page,
+          bytes: page.length,
+          tooLarge,
+          workspaceId: "ws-1",
+          documentId: "d1",
+          source: prepareContent(page, "source"),
+        }}
+        frameTitle="Q3 report"
+        onShowSource={() => {}}
+      />
+    );
+
+  it("runs in the full-size box with no section, no Full size button and no Page / Source tabs", () => {
+    const out = bare(PAGE);
+    const frames = iframes(out);
+    expect(frames).toHaveLength(1);
+    // The Full size state's own frame, isolation unchanged.
+    expect(attr(frames[0]!, "class")).toBe("block h-full w-full bg-white");
+    expect(attr(frames[0]!, "sandbox")).toBe("allow-scripts");
+    expect(attr(frames[0]!, "title")).toBe("Q3 report");
+    expect(attr(frames[0]!, "data-frame-reads")).toBe("document:d1");
+    expect(out).toMatch(
+      // `relative`: the kept-data mark sits in the box's corner (`KeptMark`).
+      /<div data-frame-fill=""[^>]*style="height:\d+px"[^>]*class="relative h-full w-full bg-white"/
+    );
+    expect(out).not.toContain("Full size");
+    expect(out).not.toContain(">Content<");
+    expect(out).not.toContain('role="tablist"');
+  });
+
+  it("a page too large to run says why and offers the source, which the page's switch shows", () => {
+    const out = bare(PAGE, true);
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).toContain("View source");
+  });
+
+  it("the titled section elsewhere (an entity's body, a session) is unchanged: Full size and its toggle stay", () => {
+    const out = html(
+      <DocumentContentSection
+        title="Content"
+        content={{
+          kind: "page",
+          html: PAGE,
+          bytes: PAGE.length,
+          tooLarge: false,
+          workspaceId: "ws-1",
+          documentId: "d1",
+          source: prepareContent(PAGE, "source"),
+        }}
+      />
+    );
+    expect(out).toContain("Full size");
+    expect(out).toContain('role="tablist"');
+    expect(out).not.toContain("data-frame-fill");
   });
 });

@@ -1,10 +1,9 @@
 /**
  * Is the reader on a PHONE?
  *
- * It matters for one reason: on a phone the `synap://` scheme opens the mobile
- * app (Relay), not the desktop one, and Relay opens a different set of things
- * (`open-in.ts` `placeExit`). A tablet or a desktop browser is not a phone —
- * their `synap://` goes to the desktop app, or to nothing.
+ * It matters for one reason: the invite's Done screen offers the mobile app's
+ * pairing link (Relay) on a phone only (`open-in.ts` `joinedDoors`). A tablet
+ * or a browser on a computer is not a phone.
  *
  * `mobileHint` is `navigator.userAgentData.mobile` where the browser has it
  * (Chromium): the browser's own answer, so it wins over sniffing. Everywhere

@@ -4,7 +4,11 @@
  * Shared utilities for creating tRPC callers to regular API endpoints
  */
 
-import { getActingAgentUserId, getDb } from "@synap/database";
+import {
+  getActingAgentUserId,
+  getDb,
+  getDelegatedTurnAgent,
+} from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { agentBelongsTo } from "./agent-belongs-to.js";
 import type { Context } from "../../types/context.js";
@@ -158,4 +162,49 @@ export async function actingAgentUserId(
     });
   }
   return requested;
+}
+
+/**
+ * The agent a Hub REST door governs a write (or previews a hand-off) as: the
+ * ONE resolution `POST` / `PATCH /focus-sessions` and `GET /agents/roster`
+ * share, so the three cannot drift.
+ *
+ *   - An agent key's own identity wins (`c.get("agentUserId")`), then the
+ *     request's acting-agent scope (`runWithActingAgent`, entered by the key
+ *     doors): a body agent never overrides either (`actingAgentUserId`).
+ *   - `is_internal` (the IS) is not itself an agent on this door: it names the
+ *     persona it runs (`requested`), as `getCaller` reads it. A stored IS key
+ *     with a delegated operator still enters its key owner as the acting
+ *     agent (auth middleware), and that agent wins: the write is governed as
+ *     an agent either way, never as the person's ungoverned write.
+ *   - A pod-signed IS turn (D4, `getDelegatedTurnAgent()`) may name ONLY the
+ *     agent the pod signed for it, for its operator (`act.sub`, the proof
+ *     `resolveActorId` accepts): naming another agent of the same person, one
+ *     the ladder may trust more, is refused, never governed as that agent.
+ *   - Any named agent must be an agent of `userId` (`agentBelongsTo`).
+ *
+ * A refusal throws `TRPCError` FORBIDDEN (the doors answer 403).
+ */
+export async function hubActingAgent(
+  c: { get: (k: string) => unknown },
+  userId: string,
+  requested?: string | null
+): Promise<string | undefined> {
+  const keyAgentUserId =
+    c.get("keyType") === "is_internal"
+      ? undefined
+      : ((c.get("agentUserId") as string | undefined) ?? undefined);
+  if (requested && !keyAgentUserId && !getActingAgentUserId()) {
+    const turn = getDelegatedTurnAgent();
+    if (
+      turn &&
+      (turn.agentUserId !== requested || turn.operatorUserId !== userId)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `This turn cannot act as agent ${requested}: the pod signed it for another agent.`,
+      });
+    }
+  }
+  return actingAgentUserId({ agentUserId: keyAgentUserId, userId }, requested);
 }

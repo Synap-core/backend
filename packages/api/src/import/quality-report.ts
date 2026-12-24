@@ -10,6 +10,7 @@
 
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import type { ImportHomesSummary } from "../services/import/structuring.js";
+import { importBodyHash } from "./import-stable-identity.js";
 
 export type QualitySeverity = "info" | "warn" | "blocker";
 
@@ -28,6 +29,10 @@ export type ImportQualityReport = {
   counts: {
     filesProcessed?: number;
     filesFailed?: number;
+    /** Files imported as their own note only: the model gave no answer. */
+    filesNotStructured?: number;
+    /** Empty files: nothing to import, skipped and named. */
+    filesEmpty?: number;
     createEntities: number;
     createRelations: number;
     containers: number;
@@ -44,11 +49,40 @@ export type ImportQualityReport = {
     withContent: number;
     /** Non-container entities that carry at least one property. */
     withProperties: number;
+    /**
+     * What the run would lose or blur, counted so a high score cannot hide
+     * it (audit 9b1fb0bb: 95/100 while 5 files lost their body). Present
+     * when the caller measured it (`measureImportIntegrity`).
+     */
+    lostBodies?: number;
+    /** Files whose text is proposed as an update of a name-matched record. */
+    proposedUpdates?: number;
+    foldedFiles?: number;
+    pathTwins?: number;
+    /** Records drawn out of notes (not a file's own note). */
+    extracted?: number;
+    /** Of those: no body and no description. */
+    extractedWithoutBody?: number;
+    /** Of those: nothing of their own (no body, description or field). */
+    extractedEmpty?: number;
+    /** Of those: no passage of their note was quoted and found in it (hollow). */
+    extractedWithoutExcerpt?: number;
+    /** Of those: a passage was quoted but did not pass the check. */
+    extractedExcerptRejected?: number;
+    /** Fields dropped as invented: a status the note never states, "Other". */
+    inventedFieldsDropped?: number;
+    /** Records folded into their file note because they restated it. */
+    restatementsFolded?: number;
+    /** Records an earlier import drew from a note: linked, not made again. */
+    drawnBeforeLinked?: number;
+    /** Links the pod already holds: not filed again. */
+    existingEdgesSkipped?: number;
   };
   hierarchy: {
     containerCount: number;
     parentOfEdges: number;
-    filesWithContainer?: number;
+    /** Folders whose folder note parents the folder's other notes. */
+    folderNotes?: number;
     intentCounts?: Record<string, number>;
   };
   homes: {
@@ -66,14 +100,157 @@ export type QualityReportInput = {
   operations: CompositeProposalOperation[];
   homes?: ImportHomesSummary | null;
   stats?: Record<string, unknown> | null;
+  /** The import's corpus map summary (`planFolderHandling`). */
   corpusMap?: {
     folders?: number;
-    containers?: number;
+    folderNotes?: number;
     intentCounts?: Record<string, number>;
-    filesLinkedToContainer?: number;
   } | null;
   itemCount?: number;
+  /**
+   * The space the run lands in. Set, records with no pin of their own land
+   * there (or pod-wide, for a pod-scope kind): "all pod-wide" is no finding.
+   */
+  runWorkspaceId?: string | null;
+  /**
+   * Did the AI read the items? A deterministic import (the default, decision
+   * D4) makes one note per file by design: one kind is no finding then.
+   */
+  aiStructured?: boolean;
+  /** What the run loses or blurs (`measureImportIntegrity`). */
+  integrity?: ImportIntegrity | null;
+  /**
+   * The op refs of the files' own notes (one per file): every other created
+   * record was drawn out of a note, and is measured as such.
+   */
+  fileRefs?: ReadonlySet<string>;
 };
+
+/** What a run would lose or blur, by name (lists capped, counts complete). */
+export type ImportIntegrity = {
+  /** Files whose text would not land: folded into another row, or linked by name. */
+  lostBodies: string[];
+  /** Files folded into another row of the run. */
+  foldedFiles: string[];
+  /**
+   * Files linked by name to an older record with other text, whose text is
+   * proposed as an update of that record (`planNameMatchedTextUpdates`):
+   * not lost, the reviewer decides.
+   */
+  proposedUpdates?: string[];
+  /** Paths written in two Unicode forms (NFC / NFD) for one file name. */
+  pathTwins: string[];
+};
+
+/**
+ * Whether the pod record a file's row was linked to by NAME already holds the
+ * file's text (finding 2a73c037: a moved or re-copied vault was refused for
+ * "lost bodies" whose pod copy had the same path and the same hash).
+ *  - The record carries the hash an import stored (`contentHash`, the file's
+ *    whole text): `same` when it equals the file's, else `different`.
+ *  - It carries none (made before stable keys, or by hand): its body decides,
+ *    compared as the pod stores a body (`importBodyHash`). `unknown` until the
+ *    caller has read that body (`pod.body` undefined); a record with no body
+ *    at all does not hold the text.
+ * Pure.
+ */
+export function podHoldsFileText(
+  file: { contentHash?: string; body: string; title: string },
+  pod: {
+    title: string | null;
+    properties: Record<string, unknown>;
+    /** Its body document's text; null when it has none; undefined: not read. */
+    body?: string | null;
+  }
+): "same" | "different" | "unknown" {
+  const stored = pod.properties.contentHash;
+  if (typeof stored === "string" && stored.length > 0) {
+    return file.contentHash !== undefined && stored === file.contentHash
+      ? "same"
+      : "different";
+  }
+  if (pod.body === undefined) return "unknown";
+  const inline = pod.properties.content;
+  const podBody =
+    pod.body ?? (typeof inline === "string" ? inline : null) ?? "";
+  if (!podBody.trim()) return "different";
+  return importBodyHash(podBody, pod.title) ===
+    importBodyHash(file.body, file.title)
+    ? "same"
+    : "different";
+}
+
+/**
+ * Measure what a run loses or blurs. `refOfItem(i)` is item i's own row; a
+ * row folded into another (`foldedInto`) or linked by name to an older pod
+ * record (`linkedByName`) does not write that file's text, unless that record
+ * already holds it (`linkedSameText`, `podHoldsFileText`): nothing is lost
+ * then, nor when the file's text is proposed as an update of that record
+ * (`proposedUpdates`, listed apart: the reviewer decides). `knownPaths` are the paths the source root stored before (as stored).
+ * Pure.
+ */
+export function measureImportIntegrity(args: {
+  items: ReadonlyArray<{ body?: string; sourceFile?: string; title: string }>;
+  refOfItem: (i: number) => string | undefined;
+  foldedInto?: ReadonlyMap<string, string>;
+  linkedByName?: ReadonlySet<string>;
+  /** Rows linked by name to a pod record that holds the same text. */
+  linkedSameText?: ReadonlySet<string>;
+  /** Rows linked by name whose file's text is proposed as an update. */
+  proposedUpdates?: ReadonlySet<string>;
+  /** The run's paths as the caller sent them (before NFC). */
+  rawPaths: ReadonlyArray<string>;
+  knownPaths?: Iterable<string>;
+}): ImportIntegrity {
+  const foldedFiles: string[] = [];
+  const lostBodies: string[] = [];
+  const proposedUpdates: string[] = [];
+  args.items.forEach((item, i) => {
+    if (!item.sourceFile || !item.body?.trim()) return;
+    const ref = args.refOfItem(i);
+    if (!ref) return;
+    const folded = args.foldedInto?.has(ref) ?? false;
+    if (folded) foldedFiles.push(item.sourceFile);
+    const linkedByName = args.linkedByName?.has(ref) ?? false;
+    const proposed = linkedByName && (args.proposedUpdates?.has(ref) ?? false);
+    if (proposed && !folded) proposedUpdates.push(item.sourceFile);
+    const linkedAway =
+      linkedByName && !proposed && !(args.linkedSameText?.has(ref) ?? false);
+    if (folded || linkedAway) lostBodies.push(item.sourceFile);
+  });
+  // Two spellings of one path inside the run (two files would be one), or
+  // among the root's stored keys (an earlier run made the same file twice).
+  // A run in one form against keys stored in the other is matched: no twin.
+  const twinsOf = (paths: Iterable<string>): string[] => {
+    const spellings = new Map<string, Set<string>>();
+    for (const p of paths) {
+      const key = p.normalize("NFC");
+      const set = spellings.get(key) ?? new Set<string>();
+      set.add(p);
+      spellings.set(key, set);
+    }
+    return [...spellings].filter(([, set]) => set.size > 1).map(([k]) => k);
+  };
+  const pathTwins = [
+    ...new Set([...twinsOf(args.rawPaths), ...twinsOf(args.knownPaths ?? [])]),
+  ].sort();
+  return { lostBodies, foldedFiles, pathTwins, proposedUpdates };
+}
+
+/** Bookkeeping fields: a record holding only these has nothing of its own. */
+const isBookkeepingKey = (k: string): boolean =>
+  [
+    "title",
+    "provenance",
+    "tags",
+    "folder",
+    "source",
+    "status",
+    "importSourceDocumentId",
+    "importSource",
+  ].includes(k) ||
+  /status$/i.test(k) ||
+  /confidence$/i.test(k);
 
 function isCreate(
   op: CompositeProposalOperation
@@ -101,8 +278,38 @@ export function buildImportQualityReport(
   let withContent = 0;
   let withProperties = 0;
 
+  let extracted = 0;
+  let extractedWithoutBody = 0;
+  let extractedEmpty = 0;
   for (const op of creates) {
     byProfile[op.profileSlug] = (byProfile[op.profileSlug] ?? 0) + 1;
+    if (input.fileRefs && op.ref && !op.existingEntityId) {
+      const isFileNote =
+        input.fileRefs.has(op.ref) ||
+        op.properties?.isContainer === true ||
+        typeof op.properties?.corpusIntent === "string";
+      if (!isFileNote) {
+        extracted++;
+        const body =
+          (typeof op.content === "string" && op.content.trim()) ||
+          (typeof op.properties?.content === "string" &&
+            op.properties.content.trim());
+        const description =
+          typeof op.description === "string" && op.description.trim();
+        if (!body && !description) {
+          extractedWithoutBody++;
+          const fields = Object.entries(op.properties ?? {}).some(
+            ([k, v]) =>
+              !isBookkeepingKey(k) &&
+              v !== null &&
+              v !== undefined &&
+              v !== "" &&
+              !(Array.isArray(v) && v.length === 0)
+          );
+          if (!fields) extractedEmpty++;
+        }
+      }
+    }
     const isCont =
       op.properties?.isContainer === true ||
       typeof op.properties?.corpusIntent === "string";
@@ -132,6 +339,12 @@ export function buildImportQualityReport(
       : input.itemCount;
   const filesFailed =
     typeof stats.itemsFailed === "number" ? stats.itemsFailed : undefined;
+  const names = (v: unknown): string[] | undefined =>
+    Array.isArray(v)
+      ? v.filter((n): n is string => typeof n === "string")
+      : undefined;
+  const notStructured = names(stats.notStructured);
+  const emptySkipped = names(stats.emptySkipped);
 
   const findings: QualityFinding[] = [];
   const nextUpgrades: string[] = [];
@@ -146,26 +359,10 @@ export function buildImportQualityReport(
     });
   }
 
-  if (containers === 0 && (input.itemCount ?? 0) > 5) {
-    findings.push({
-      id: "no-containers",
-      severity: "warn",
-      message:
-        "No folder containers detected. Hierarchy will be weak — check path structure or intent heuristics.",
-      metric: 0,
-    });
-    nextUpgrades.push(
-      "Ensure vault paths have meaningful folders (Projects/X, …) or improve intent tags."
-    );
-  }
-
-  if (parentOf.length === 0 && containers > 1) {
-    findings.push({
-      id: "no-hierarchy-edges",
-      severity: "warn",
-      message: "Multiple containers but no parent_of edges between them.",
-    });
-  }
+  // No "no-containers" / "no-hierarchy-edges" warnings: a folder is never an
+  // entity (decision 1ca54306). It stays as path data on its notes, and only
+  // a folder note parents the folder's other notes, so a vault with neither
+  // containers nor parent_of edges is the expected default, not a defect.
 
   if (filesFailed && filesFailed > 0) {
     findings.push({
@@ -175,11 +372,48 @@ export function buildImportQualityReport(
       metric: filesFailed,
     });
     nextUpgrades.push(
-      "Re-run failed paths alone, or raise timeouts / use analyzeLarge for big notes."
+      "Re-run the files that failed on their own, or split very large notes."
     );
   }
 
-  if (homes.podWide > 0 && Object.keys(homes.byWorkspace).length === 0) {
+  if (notStructured && notStructured.length > 0) {
+    const n = notStructured.length;
+    const shown = notStructured.slice(0, 20).join(", ");
+    findings.push({
+      id: "not-structured",
+      severity: "warn",
+      message:
+        `${n} file(s) imported as plain notes: the AI gave no answer in time, so nothing was drawn out of them: ` +
+        `${shown}${n > 20 ? ` and ${n - 20} more` : ""}.`,
+      metric: n,
+    });
+  }
+
+  if (typeof stats.aiFallback === "string" && stats.aiFallback) {
+    findings.push({
+      id: "ai-unavailable",
+      severity: "warn",
+      message: `Read without the AI: ${stats.aiFallback}. Each file is one note, nothing was drawn out of it; run the import again later to structure it.`,
+    });
+  }
+
+  if (emptySkipped && emptySkipped.length > 0) {
+    const n = emptySkipped.length;
+    findings.push({
+      id: "empty-files",
+      severity: "warn",
+      message:
+        `${n} empty file(s) skipped, nothing to import: ` +
+        `${emptySkipped.slice(0, 20).join(", ")}${n > 20 ? ` and ${n - 20} more` : ""}.`,
+      metric: n,
+    });
+  }
+
+  if (
+    homes.podWide > 0 &&
+    Object.keys(homes.byWorkspace).length === 0 &&
+    !input.runWorkspaceId
+  ) {
     findings.push({
       id: "all-pod-wide",
       severity: "info",
@@ -201,7 +435,9 @@ export function buildImportQualityReport(
   }
 
   const contentWithoutProfileVariety =
-    Object.keys(byProfile).length <= 1 && contentEntities > 10;
+    input.aiStructured !== false &&
+    Object.keys(byProfile).length <= 1 &&
+    contentEntities > 10;
   if (contentWithoutProfileVariety) {
     findings.push({
       id: "low-type-diversity",
@@ -254,6 +490,126 @@ export function buildImportQualityReport(
     );
   }
 
+  const integrity = input.integrity ?? null;
+  const listed = (names: string[]) =>
+    `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}`;
+  if (integrity && integrity.lostBodies.length > 0) {
+    findings.push({
+      id: "lost-bodies",
+      severity: "blocker",
+      message: `${integrity.lostBodies.length} file(s) would not keep their text (folded into another record, or linked by name to an older one): ${listed(integrity.lostBodies)}.`,
+      metric: integrity.lostBodies.length,
+    });
+  }
+  const proposedUpdates = integrity?.proposedUpdates ?? [];
+  if (proposedUpdates.length > 0) {
+    findings.push({
+      id: "proposed-updates",
+      severity: "info",
+      message: `${proposedUpdates.length} file(s) matched by name to an older record with other text: the file's text is proposed as an update of that record, for you to tick in review: ${listed(proposedUpdates)}.`,
+      metric: proposedUpdates.length,
+    });
+  }
+  if (integrity && integrity.foldedFiles.length > 0) {
+    findings.push({
+      id: "folded-files",
+      severity: "warn",
+      message: `${integrity.foldedFiles.length} file(s) folded into another record of this import: ${listed(integrity.foldedFiles)}.`,
+      metric: integrity.foldedFiles.length,
+    });
+  }
+  if (integrity && integrity.pathTwins.length > 0) {
+    findings.push({
+      id: "path-twins",
+      severity: "warn",
+      message: `${integrity.pathTwins.length} path(s) written in two Unicode forms (matched as one file): ${listed(integrity.pathTwins)}.`,
+      metric: integrity.pathTwins.length,
+    });
+  }
+  const emptyShare = extracted > 0 ? extractedEmpty / extracted : 0;
+  if (extractedEmpty > 0) {
+    findings.push({
+      id: "empty-extracted",
+      severity: emptyShare > 0.2 ? "warn" : "info",
+      message: `${extractedEmpty} of ${extracted} record(s) drawn out of notes have nothing of their own (no body, description or field); ${extractedWithoutBody} have no body or description.`,
+      metric: extractedEmpty,
+    });
+  }
+
+  // What the structuring got wrong and the code put right: counted, so a
+  // run the model filled with hollow, invented or restated records cannot
+  // read "looks solid" (round 21: the proposal scored 95, an independent
+  // read 75).
+  const num = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const withoutExcerpt = num(stats.extractedWithoutExcerpt);
+  const excerptRejected = num(stats.extractedExcerptRejected);
+  const inventedFields = num(stats.inventedFieldsDropped);
+  const dropped = stats.extractedDropped as Record<string, unknown> | undefined;
+  const restatements = num(dropped?.["restates-note"]);
+  const hollowShare =
+    withoutExcerpt !== undefined && extracted > 0
+      ? Math.min(1, withoutExcerpt / extracted)
+      : 0;
+  if (withoutExcerpt && withoutExcerpt > 0) {
+    findings.push({
+      id: "hollow-extracted",
+      severity: "warn",
+      message:
+        `${withoutExcerpt} of ${extracted} record(s) drawn out of notes carry no passage of their note: a reader opens a title and nothing else.` +
+        (excerptRejected !== undefined
+          ? ` For ${withoutExcerpt - excerptRejected} the AI quoted nothing; for ${excerptRejected} it quoted a passage that is not in the note or does not carry the record (a heading, a word or two, another subject).`
+          : ""),
+      metric: withoutExcerpt,
+    });
+  }
+  if (inventedFields && inventedFields > 0) {
+    findings.push({
+      id: "invented-fields",
+      severity: "warn",
+      message: `${inventedFields} field(s) the AI filled were dropped: a status, choice, date, tag or explanation the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
+      metric: inventedFields,
+    });
+  }
+  if (restatements && restatements > 0) {
+    findings.push({
+      id: "restated-notes",
+      severity: "warn",
+      message: `${restatements} record(s) restated their file's note and were folded into it.`,
+      metric: restatements,
+    });
+  }
+
+  const aiLinks = num(stats.aiLinksDropped);
+  if (aiLinks && aiLinks > 0) {
+    findings.push({
+      id: "ai-links-dropped",
+      severity: "info",
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      metric: aiLinks,
+    });
+  }
+
+  const drawnBeforeLinked = num(stats.drawnBeforeLinked);
+  const existingEdgesSkipped = num(stats.existingEdgesSkipped);
+  if (drawnBeforeLinked || existingEdgesSkipped) {
+    findings.push({
+      id: "drawn-before",
+      severity: "info",
+      message: [
+        drawnBeforeLinked
+          ? `${drawnBeforeLinked} record(s) that this run's notes gave in an earlier import were linked, not made again.`
+          : "",
+        existingEdgesSkipped
+          ? `${existingEdgesSkipped} link(s) already in your pod were not filed again.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      metric: (drawnBeforeLinked ?? 0) + (existingEdgesSkipped ?? 0),
+    });
+  }
+
   if (linkedExisting > 0) {
     findings.push({
       id: "linked-existing",
@@ -266,12 +622,25 @@ export function buildImportQualityReport(
   // --- score (simple weighted heuristic) ---
   let score = 50;
   if (creates.length > 0) score += 15;
-  if (containers > 0) score += 10;
+  // Folder structure kept: every note carries its folder path as data.
+  if ((input.corpusMap?.folders ?? 0) > 0) score += 10;
   if (parentOf.length > 0) score += 10;
   if (relations.length > creates.length * 0.3) score += 5;
   if (homes.multiHome || Object.keys(homes.byWorkspace).length > 0) score += 5;
   if (linkedExisting > 0) score += 5;
   if (filesFailed && filesFailed > 0) score -= Math.min(20, filesFailed * 2);
+  if (notStructured && notStructured.length > 0)
+    score -= Math.min(10, notStructured.length);
+  // What the run loses or blurs weighs on the score, so 95 cannot hide it.
+  if (integrity) {
+    score -= Math.min(40, integrity.lostBodies.length * 8);
+    score -= Math.min(15, integrity.foldedFiles.length * 3);
+    score -= Math.min(10, integrity.pathTwins.length * 2);
+  }
+  if (extracted > 0) score -= Math.round(Math.min(20, emptyShare * 40));
+  score -= Math.round(Math.min(15, hollowShare * 20));
+  score -= Math.min(5, inventedFields ?? 0);
+  score -= Math.min(5, restatements ?? 0);
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -292,7 +661,7 @@ export function buildImportQualityReport(
   }
   if (score >= 70) {
     nextUpgrades.push(
-      "Review the graph in the proposal UI; apply when the containers and sample entities look right."
+      "Review the graph in the proposal UI; apply when the folders and sample entities look right."
     );
   }
 
@@ -302,6 +671,12 @@ export function buildImportQualityReport(
     counts: {
       filesProcessed,
       filesFailed,
+      ...(notStructured !== undefined
+        ? { filesNotStructured: notStructured.length }
+        : {}),
+      ...(emptySkipped !== undefined
+        ? { filesEmpty: emptySkipped.length }
+        : {}),
       createEntities: creates.length,
       createRelations: relations.length,
       containers,
@@ -311,11 +686,36 @@ export function buildImportQualityReport(
       ...(degradedToNote !== undefined ? { degradedToNote } : {}),
       withContent,
       withProperties,
+      ...(integrity
+        ? {
+            lostBodies: integrity.lostBodies.length,
+            proposedUpdates: proposedUpdates.length,
+            foldedFiles: integrity.foldedFiles.length,
+            pathTwins: integrity.pathTwins.length,
+          }
+        : {}),
+      ...(input.fileRefs
+        ? { extracted, extractedWithoutBody, extractedEmpty }
+        : {}),
+      ...(withoutExcerpt !== undefined
+        ? { extractedWithoutExcerpt: withoutExcerpt }
+        : {}),
+      ...(excerptRejected !== undefined
+        ? { extractedExcerptRejected: excerptRejected }
+        : {}),
+      ...(inventedFields !== undefined
+        ? { inventedFieldsDropped: inventedFields }
+        : {}),
+      ...(restatements !== undefined
+        ? { restatementsFolded: restatements }
+        : {}),
+      ...(drawnBeforeLinked !== undefined ? { drawnBeforeLinked } : {}),
+      ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
     },
     hierarchy: {
       containerCount: containers,
       parentOfEdges: parentOf.length,
-      filesWithContainer: input.corpusMap?.filesLinkedToContainer,
+      folderNotes: input.corpusMap?.folderNotes,
       intentCounts: input.corpusMap?.intentCounts,
     },
     homes: {

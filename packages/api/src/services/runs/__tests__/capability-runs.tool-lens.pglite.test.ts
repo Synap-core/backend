@@ -40,6 +40,7 @@ import {
   events,
   workspaces,
   workspaceMembers,
+  apiKeys,
   podMembers,
   users,
   projectMembers,
@@ -48,6 +49,7 @@ import {
   capabilities,
   links,
 } from "@synap/database/schema";
+import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import { listRuns } from "../index.js";
 import { resolveToolSkillIds } from "../tool-lens.js";
 
@@ -116,7 +118,9 @@ const BOX_B = randomUUID();
 /** A capture.graph proposal: a ledger that names no skill. */
 const CORR_CAPTURE = randomUUID();
 
-const t = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+// Relative to now (inside the runs feed window): midnight UTC yesterday.
+const BASE_MS = Math.floor(Date.now() / DAY_MS) * DAY_MS - DAY_MS;
+const t = (n: number) => new Date(BASE_MS + n * MINUTE_MS).toISOString();
 
 async function insertProposal(row: {
   id: string;
@@ -183,6 +187,7 @@ beforeAll(async () => {
   for (const table of [
     workspaces,
     workspaceMembers,
+    apiKeys,
     proposals,
     events,
     podMembers,

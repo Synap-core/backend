@@ -1,0 +1,221 @@
+/* @theme menteo @version 2 */
+/* Menteo, as a pod-admin theme file. ONE stylesheet re-skins the console (see README.md).
+   Values are ported from Menteo's app/brand.css + app/menteo-tokens.css (the founder's mockups):
+   paper and ink, BLACK (ink) as the one filled action, pastels that classify state (each with its ink),
+   Apple-style rounded type, big concentric radii, iOS easing, Liquid-Glass materials.
+   Colours the console derives its palette from are #hex / rgba() only (HeroUI cannot parse color-mix()). */
+
+:root {
+  /* Every other corner (580 fixed ones in the console) scales with this: 8px becomes 14px. */
+  --pa-radius-scale: 1.75;
+
+  /* Radii: Menteo --r-s / --r-m / --r-l (HeroUI small / medium / large). */
+  --pa-radius-small: 12px;
+  --pa-radius-medium: 18px;
+  --pa-radius-large: 24px;
+
+  /* Type: SF on Apple devices, a rounded face for headings (Menteo --font-text / --font-round). */
+  --pa-font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+    sans-serif;
+  --pa-font-heading:
+    ui-rounded, "SF Pro Rounded", Nunito, system-ui, -apple-system, sans-serif;
+  --pa-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Motion: --ease-ios, --dur-fast/base/slow, --press-scale-card. */
+  --pa-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --pa-ease-spring: linear(
+    0,
+    0.049,
+    0.157,
+    0.285,
+    0.411,
+    0.526,
+    0.624,
+    0.706,
+    0.772,
+    0.825,
+    0.867,
+    0.899,
+    0.924,
+    0.943,
+    0.957,
+    0.968,
+    0.976,
+    0.983,
+    0.987,
+    0.99,
+    0.993,
+    0.995,
+    0.996,
+    0.997,
+    1
+  );
+  --pa-dur-fast: 160ms;
+  --pa-dur-base: 260ms;
+  --pa-dur-slow: 420ms;
+  --pa-press-scale: 0.98;
+
+  /* Glass: Menteo --glass-blur / --glass-saturate. */
+  --pa-glass-blur: 26px;
+  --pa-glass-saturate: 170%;
+}
+
+.light {
+  /* Menteo's pastel field (peach, sky, sage, lilac) behind everything, and glass chrome over it. */
+  --pa-bloom:
+    radial-gradient(
+      60% 50% at 12% 0%,
+      rgba(245, 216, 196, 0.75) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 45% at 92% 8%,
+      rgba(207, 224, 238, 0.75) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 50% at 85% 100%,
+      rgba(207, 226, 211, 0.7) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 45% at 4% 95%,
+      rgba(227, 220, 244, 0.7) 0%,
+      transparent 70%
+    );
+  --pa-chrome-fill: rgba(251, 250, 246, 0.55);
+  --synap-background: #f3f0e9;
+  --synap-paper: #fbfaf6;
+  --synap-color: #1d1c19;
+  --synap-color-secondary: #67635b;
+  --synap-muted: #6f6a60;
+
+  /* BLACK is the one filled action, never a hue (Menteo's rule). */
+  --synap-primary: #1d1c19;
+  --synap-primary-hover: #000000;
+  --synap-primary-light: rgba(29, 28, 25, 0.06);
+  --synap-primary-button: #1d1c19;
+  --synap-primary-button-text: #ffffff;
+  --synap-primary-ink: #1d1c19;
+
+  --synap-secondary: #35617f;
+  --synap-secondary-hover: #2c5069;
+  --synap-secondary-light: rgba(207, 224, 238, 0.6);
+
+  /* Pastels classify state; each has its ink for text (sage done, peach needs-you, clay error, sky info, lilac AI). */
+  --synap-success: #3f6b4e;
+  --synap-success-light: rgba(207, 226, 211, 0.6);
+  --synap-success-ink: #34583f;
+  --synap-warning: #9a5530;
+  --synap-warning-light: rgba(245, 216, 196, 0.6);
+  --synap-warning-ink: #7e4425;
+  --synap-error: #b4442c;
+  --synap-error-light: rgba(217, 83, 59, 0.12);
+  --synap-error-ink: #943823;
+  --synap-info: #35617f;
+  --synap-info-light: rgba(207, 224, 238, 0.6);
+  --synap-info-ink: #2c5069;
+  --synap-ai: #5b4b8a;
+  --synap-ai-light: rgba(227, 220, 244, 0.7);
+  --synap-ai-hover: #33294f;
+  --synap-ai-ink: #5b4b8a;
+
+  --synap-background-surface: rgba(29, 28, 25, 0.03);
+  --synap-background-hover: rgba(29, 28, 25, 0.05);
+  --synap-background-press: rgba(29, 28, 25, 0.09);
+  --synap-border-color: rgba(29, 28, 25, 0.1);
+  --synap-border-color-hover: rgba(29, 28, 25, 0.16);
+  --synap-border-color-subtle: rgba(29, 28, 25, 0.06);
+  --synap-border-color-focus: #35617f;
+  --synap-focus-ring: #35617f;
+
+  --synap-glass-background: rgba(255, 255, 255, 0.55);
+  --synap-glass-border: rgba(255, 255, 255, 0.8);
+  --synap-overlay-background: rgba(40, 35, 28, 0.22);
+  --synap-theme-shadow-base: rgba(52, 40, 25, 1);
+
+  --synap-elevation-card: 0 1px 2px rgba(52, 40, 25, 0.06);
+  --synap-elevation-card-hover:
+    0 10px 30px rgba(52, 40, 25, 0.09), 0 1px 2px rgba(52, 40, 25, 0.06);
+  --synap-elevation-overlay: 0 14px 34px rgba(52, 40, 25, 0.12);
+  --synap-elevation-floating: 0 30px 80px rgba(40, 30, 20, 0.25);
+}
+
+.dark {
+  --pa-bloom:
+    radial-gradient(
+      60% 50% at 12% 0%,
+      rgba(74, 51, 36, 0.85) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 45% at 92% 8%,
+      rgba(38, 57, 74, 0.85) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 50% at 85% 100%,
+      rgba(46, 66, 52, 0.8) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 45% at 4% 95%,
+      rgba(53, 46, 77, 0.8) 0%,
+      transparent 70%
+    );
+  --pa-chrome-fill: rgba(42, 40, 36, 0.55);
+  --synap-background: #1b1a17;
+  --synap-paper: #24221f;
+  --synap-color: #f3f0e9;
+  --synap-color-secondary: #b7b2a8;
+  --synap-muted: #8f8a7f;
+
+  --synap-primary: #f3f0e9;
+  --synap-primary-hover: #ffffff;
+  --synap-primary-light: rgba(243, 240, 233, 0.1);
+  --synap-primary-button: #f3f0e9;
+  --synap-primary-button-text: #1b1a17;
+  --synap-primary-ink: #f3f0e9;
+
+  --synap-secondary: #a6c6e0;
+  --synap-secondary-hover: #bcd5ea;
+  --synap-secondary-light: rgba(166, 198, 224, 0.14);
+
+  --synap-success: #a9cdb2;
+  --synap-success-light: rgba(169, 205, 178, 0.14);
+  --synap-success-ink: #bfdcc6;
+  --synap-warning: #e8b08a;
+  --synap-warning-light: rgba(232, 176, 138, 0.16);
+  --synap-warning-ink: #f0c3a4;
+  --synap-error: #e08a72;
+  --synap-error-light: rgba(224, 138, 114, 0.14);
+  --synap-error-ink: #ea9e88;
+  --synap-info: #a6c6e0;
+  --synap-info-light: rgba(166, 198, 224, 0.14);
+  --synap-info-ink: #bcd5ea;
+  --synap-ai: #c6b8ef;
+  --synap-ai-light: rgba(198, 184, 239, 0.16);
+  --synap-ai-hover: #e3dcf4;
+  --synap-ai-ink: #c6b8ef;
+
+  --synap-background-surface: rgba(255, 255, 255, 0.04);
+  --synap-background-hover: rgba(255, 255, 255, 0.07);
+  --synap-background-press: rgba(255, 255, 255, 0.11);
+  --synap-border-color: rgba(255, 255, 255, 0.1);
+  --synap-border-color-hover: rgba(255, 255, 255, 0.16);
+  --synap-border-color-subtle: rgba(255, 255, 255, 0.06);
+  --synap-border-color-focus: #a6c6e0;
+  --synap-focus-ring: #a6c6e0;
+
+  --synap-glass-background: rgba(42, 40, 36, 0.75);
+  --synap-glass-border: rgba(255, 255, 255, 0.08);
+  --synap-overlay-background: rgba(0, 0, 0, 0.4);
+  --synap-theme-shadow-base: rgba(0, 0, 0, 1);
+
+  --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --synap-elevation-card-hover:
+    0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --synap-elevation-overlay: 0 14px 34px rgba(0, 0, 0, 0.35);
+  --synap-elevation-floating: 0 30px 80px rgba(0, 0, 0, 0.5);
+}

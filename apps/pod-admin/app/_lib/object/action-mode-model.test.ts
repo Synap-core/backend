@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { actionModeChoices, isActionRunMode } from "./action-mode-model";
+import {
+  actionModeChoices,
+  isActionRunMode,
+  isEveryoneValue,
+} from "./action-mode-model";
 
 describe("actionModeChoices — how one action runs, as a tool's page offers it", () => {
   it("offers the three modes in the pod's order, in the vocabulary's words", () => {
     const choices = actionModeChoices({ type: "read", mayRunOnItsOwn: true });
     expect(choices.map((c) => [c.mode, c.label])).toEqual([
-      ["auto", "Runs on its own"],
+      ["auto", "Goes ahead"],
       ["ask", "Asks first"],
       ["never", "Never"],
     ]);
@@ -37,5 +41,41 @@ describe("actionModeChoices — how one action runs, as a tool's page offers it"
     expect(["auto", "ask", "never"].every(isActionRunMode)).toBe(true);
     expect(isActionRunMode("propose")).toBe(false);
     expect(isActionRunMode(undefined)).toBe(false);
+  });
+});
+
+describe("actionModeChoices — an action whose tool has its own row", () => {
+  it("offers 'as the whole tool' first, named with the tool's mode", () => {
+    const choices = actionModeChoices({
+      type: "read",
+      mayRunOnItsOwn: true,
+      toolMode: "auto",
+    });
+    expect(choices.map((c) => c.mode)).toEqual([
+      "tool",
+      "auto",
+      "ask",
+      "never",
+    ]);
+    expect(choices[0]?.label).toBe("Same as the tool");
+    expect(choices[0]?.line).toBe("It follows the whole tool: goes ahead.");
+  });
+
+  it("no tool row: no 'as the tool' choice", () => {
+    for (const toolMode of [null, undefined]) {
+      const choices = actionModeChoices({
+        type: "read",
+        mayRunOnItsOwn: true,
+        toolMode,
+      });
+      expect(choices.map((c) => c.mode)).toEqual(["auto", "ask", "never"]);
+    }
+  });
+
+  it("isEveryoneValue accepts the modes and 'tool' only", () => {
+    expect(
+      ["auto", "ask", "never", "tool"].every((v) => isEveryoneValue(v))
+    ).toBe(true);
+    expect(isEveryoneValue("propose")).toBe(false);
   });
 });

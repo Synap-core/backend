@@ -15,8 +15,10 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
+import { withoutAlwaysAsks } from "@synap-core/types/grants";
 import { db } from "../client-pg.js";
 import { grants, type GrantRecord } from "../schema/grants.js";
+import { users } from "../schema/users.js";
 import type { KeyGrant } from "../utils/request-write-context.js";
 
 export interface AttachGrantInput {
@@ -31,9 +33,26 @@ export interface AttachGrantInput {
   expiresAt: Date | null;
   label?: string | null;
   clientId?: string | null;
-  /** The role it was minted from (lineage). */
+  /** The stored role it was minted from (lineage). */
   roleId?: string | null;
+  /** The built-in role (`GRANT_PRESETS` id) it was given from (lineage). */
+  presetId?: string | null;
   createdBy: string;
+}
+
+/**
+ * A grant's role lineage (`role_id` / `preset_id`), as a copy of the row
+ * must carry it: the ONE way a grant row is rewritten with its lineage kept
+ * (the hosted-agent clip, an approved ask, a narrowed connect, a preset
+ * upgrade, a rotation). A copy that spelled `roleId: row.roleId` alone lost
+ * a built-in role's lineage; the tripwire `grant-lineage-one-door` refuses
+ * that spelling.
+ */
+export function grantLineage(row: {
+  readonly roleId?: string | null;
+  readonly presetId?: string | null;
+}): { roleId: string | null; presetId: string | null } {
+  return { roleId: row.roleId ?? null, presetId: row.presetId ?? null };
 }
 
 /**
@@ -75,6 +94,7 @@ export interface KeyReach {
       | "label"
       | "expiresAt"
       | "roleId"
+      | "presetId"
     >
   >;
 }
@@ -107,6 +127,12 @@ export class GrantRepository {
       throw new Error("attachMany attaches grants to ONE key");
     }
     for (const input of inputs) assertPermissions(input.permissions);
+    const personHeld = await this.personPrincipals(inputs);
+    const stored = inputs.map((input) =>
+      input.clientId == null && personHeld.has(input.principalUserId)
+        ? withoutAlwaysAsks(input.permissions)
+        : input.permissions
+    );
     const pinned = inputs.map((input) => ({
       workspaceIds: pinning("workspaceIds", input.workspaceIds),
       projectIds: pinning("projectIds", input.projectIds),
@@ -124,17 +150,50 @@ export class GrantRepository {
             apiKeyId: input.apiKeyId,
             principalUserId: input.principalUserId,
             onBehalfOf: input.onBehalfOf,
-            permissions: [...new Set(input.permissions.map((p) => p.trim()))],
+            permissions: [...new Set(stored[i]!.map((p) => p.trim()))],
             ...pinned[i],
             expiresAt: input.expiresAt,
             label: input.label ?? null,
             clientId: input.clientId ?? null,
             roleId: input.roleId ?? null,
+            presetId: input.presetId ?? null,
             createdBy: input.createdBy,
           }))
         )
         .returning();
     });
+  }
+
+  /**
+   * The holders among `inputs` that are NOT agents (a person, or a key with no
+   * user row): their grant leaves out the acts that always ask
+   * (`withoutAlwaysAsks`). Governance makes those a proposal only for an
+   * agent principal; a person's own key would run them (review of #2225,
+   * founder rule "never widen anyone silently"). An app's grant (`clientId`)
+   * keeps what its app declared and is not passed through this.
+   */
+  private async personPrincipals(
+    inputs: readonly AttachGrantInput[]
+  ): Promise<Set<string>> {
+    // Read only when one names such an act: most grants name none.
+    const ids = [
+      ...new Set(
+        inputs
+          .filter(
+            (i) =>
+              i.clientId == null &&
+              withoutAlwaysAsks(i.permissions).length < i.permissions.length
+          )
+          .map((i) => i.principalUserId)
+      ),
+    ];
+    if (ids.length === 0) return new Set();
+    const agents = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(inArray(users.id, ids), eq(users.userType, "agent")));
+    const agentIds = new Set(agents.map((r) => r.id));
+    return new Set(ids.filter((id) => !agentIds.has(id)));
   }
 
   /**
@@ -195,6 +254,7 @@ export class GrantRepository {
         label: grants.label,
         expiresAt: grants.expiresAt,
         roleId: grants.roleId,
+        presetId: grants.presetId,
         revokedAt: grants.revokedAt,
       })
       .from(grants)
@@ -280,7 +340,7 @@ export class GrantRepository {
         expiresAt: r.expiresAt,
         label: r.label,
         clientId: r.clientId,
-        roleId: r.roleId,
+        ...grantLineage(r),
         createdBy: args.by,
         revokedAt: r.revokedAt,
         revokedBy: r.revokedBy,

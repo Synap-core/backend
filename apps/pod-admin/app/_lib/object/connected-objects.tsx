@@ -11,7 +11,7 @@
  */
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { ObjectPageLink } from "../beside/beside-door";
 import { ArrowLeft, Box } from "lucide-react";
 import { Button, Chip } from "@heroui/react";
 import {
@@ -33,7 +33,6 @@ import { objectPage } from "./content/markdown-model";
 import { HtmlPagePreview } from "./content/html-preview";
 import { DocumentContentSection } from "./content/content-block";
 import { useDocumentContent } from "./content/use-document-content";
-import { OpenInAppLink } from "./open-in-app-link";
 import {
   GROUP_CAP,
   collapsedItems,
@@ -97,9 +96,9 @@ function Door({
     <span className="flex min-h-6 min-w-0 items-center gap-2 py-0.5">
       <Icon aria-hidden className="h-4 w-4 shrink-0 text-foreground/50" />
       {href ? (
-        <Link href={href} className={DOOR}>
+        <ObjectPageLink href={href} className={DOOR}>
           {name}
-        </Link>
+        </ObjectPageLink>
       ) : (
         <span className="text-[13px] text-foreground/60 [overflow-wrap:anywhere]">
           {name}
@@ -198,19 +197,11 @@ function Group({
                   showKind={showKind}
                 />
                 {p?.state === "failed" && (
-                  <>
-                    <span className="text-[12px] text-status-down">
-                      {t("connected.previewFailed")}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="light"
-                      radius="md"
-                      onPress={p.retry}
-                    >
-                      {t("connected.retry")}
-                    </Button>
-                  </>
+                  <ResourceRowError
+                    compact
+                    message={t("connected.previewFailed")}
+                    onRetry={p.retry}
+                  />
                 )}
               </li>
             );
@@ -371,7 +362,6 @@ export function ConnectedObjects({
               {s.label}
             </Chip>
           ))}
-          <OpenInAppLink type="entity" id={entityId} />
         </div>
       </SectionCard>
     );

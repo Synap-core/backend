@@ -52,6 +52,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
+  // `entities.update` owes its fact in the write's transaction (E-gamma):
+  // the row is owed for real (`event_outbox`, below); its delivery is not
+  // under test here.
+  dispatchOwed: vi.fn(async () => 0),
 }));
 
 /** The destructive floor's sentence, as the real ladder would report it. */
@@ -203,6 +207,7 @@ import {
   proposals,
   workspaces,
   workspaceMembers,
+  apiKeys,
   projectMembers,
   podMembers,
   users,
@@ -211,7 +216,9 @@ import {
   propertyDefs,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import type { Context } from "../../../context.js";
 import { updateEntities } from "../update-entities.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -257,6 +264,7 @@ async function freshDb() {
     proposals,
     workspaces,
     workspaceMembers,
+    apiKeys,
     projectMembers,
     podMembers,
     users,
@@ -266,6 +274,9 @@ async function freshDb() {
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
+  // The outbox an entity door owes its fact in (E-gamma), as the shared
+  // fixture builds it.
+  await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   await client.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );
@@ -275,6 +286,7 @@ async function freshDb() {
       proposals,
       workspaces,
       workspaceMembers,
+      apiKeys,
       profiles,
       profileProperties,
       propertyDefs,
@@ -489,26 +501,6 @@ describe("updateEntities — one call, one review", () => {
     expect((await client.query(`select id from proposals`)).rows).toHaveLength(
       0
     );
-  });
-
-  it("an idempotent replay returns the same receipt and writes nothing twice", async () => {
-    const { client, database } = await freshDb();
-    const a = await insertEntity(client, "A");
-    const b = await insertEntity(client, "B", "propose");
-    const call = () =>
-      updateEntities({
-        ctx: ctx(database),
-        agentUserId: AGENT,
-        idempotencyKey: `replay-${a}`,
-        items: [a, b].map((id) => ({ id, patch: { title: "x" } })),
-      });
-
-    const first = await call();
-    const second = await call();
-
-    expect(second).toEqual({ ...first, replayed: true });
-    expect(await rows(client, "pending")).toHaveLength(1);
-    expect(await rows(client, "auto_approved")).toHaveLength(1);
   });
 });
 

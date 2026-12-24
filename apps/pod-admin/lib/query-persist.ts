@@ -8,8 +8,12 @@
  *
  *   - ONE stored cache, stamped with the signed-in identity id. Another
  *     identity never reads it: a mismatch discards it.
- *   - Only queries that succeeded, only tRPC queries, and never a path that
- *     names a secret or a security surface (`mayPersistQueryKey`).
+ *   - Only queries holding an answer the pod gave (one that succeeded, or a
+ *     frame read whose refresh failed and still holds its answer), only tRPC
+ *     queries, and never a path (or a frame read's op) that names a secret
+ *     or a security surface, or holds code the pod may replace
+ *     (`mayStoreQuery`, `mayPersistQueryKey`). A frame read answer over
+ *     `STORED_ANSWER_MAX_CHARS` stays in memory.
  *   - Dropped after 24 h, and when a new build ships (`QUERY_CACHE_BUSTER`).
  *   - Written at most once a second while the cache changes.
  *   - Wiped on sign-out and when a 401 turns out to be a lost session
@@ -69,6 +73,57 @@ const NEVER_PERSIST_PATH_WORDS = [
 ] as const;
 
 /**
+ * tRPC paths kept off disk because a stored copy would RUN OLD CODE, not
+ * because they are secret. `renderers.hostModules` is the pod's renderer
+ * bundle (React, the kit and its layers: megabytes), read once per page life
+ * (`staleTime: Infinity`, `use-host-modules.ts`; the page-life cache answers
+ * `notModified` within it). A copy restored from disk was never asked again,
+ * so after the pod updated its bundle every frame ran the previous code until
+ * a new console build or 24 h (3 Dec 2026: the document editor kept a seed
+ * loop the pod had already fixed). `renderers.hostModuleManifest` (decision
+ * a2e3315c: each module's sha, its source then read at an immutable URL) is
+ * kept off for the same reason: a manifest of a set the pod has since
+ * replaced would point every frame at modules the pod answers 404 for. The
+ * modules themselves need no copy here: the browser's HTTP cache keeps them.
+ * Every query this console reads with `staleTime: Infinity` belongs here;
+ * `query-persist.test.ts` derives them from the source. Compared whole and
+ * case-insensitive.
+ */
+const NEVER_PERSIST_PATHS = [
+  "renderers.hostModules",
+  "renderers.hostModuleManifest",
+] as const;
+
+/**
+ * Frame reads kept in memory only: the whole graph (`graph.skeleton`, the
+ * Entities map) is megabytes (1.7 MB for 18,700 things), and the stored cache
+ * is written whole, at most once a second, while any query changes. A
+ * revisit in the same page life draws it from memory (`frame-read-cache.ts`);
+ * after a reload it is asked again.
+ */
+const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
+  "graph.skeleton",
+]);
+
+/**
+ * A frame read is one path (`surfaces.frameRead`) for every op, so the words
+ * that keep a console path off disk are matched against its OP too
+ * (`connections.list` stays off). Except `session`: every frame op named
+ * `sessions.*` reads WORK sessions (focus sessions), never a sign-in
+ * session, and a page over live work (the Builder work page: 20 reads, all
+ * but two `sessions.get`) is the page a reload most needs to draw at once.
+ */
+const NEVER_PERSIST_FRAME_OP_WORDS: readonly string[] =
+  NEVER_PERSIST_PATH_WORDS.filter((word) => word !== "session");
+
+/** The op of a `surfaces.frameRead` query key, or null for any other key. */
+function frameReadOpOf(queryKey: readonly unknown[]): string | null {
+  const second = queryKey[1] as { input?: { op?: unknown } } | undefined;
+  const op = second?.input?.op;
+  return typeof op === "string" ? op : null;
+}
+
+/**
  * The tRPC path of a query key (`[["apiKeys", "list"], { input, type }]` →
  * `"apiKeys.list"`), or null for a key that is not a tRPC one.
  */
@@ -92,6 +147,11 @@ export function trpcPathOf(queryKey: readonly unknown[]): string | null {
 export function mayPersistQueryKey(queryKey: readonly unknown[]): boolean {
   const path = trpcPathOf(queryKey)?.toLowerCase();
   if (!path) return false;
+  if (NEVER_PERSIST_PATHS.some((p) => p.toLowerCase() === path)) return false;
+  if (path === "surfaces.frameread") {
+    const op = frameReadOpOf(queryKey);
+    if (op !== null && NEVER_PERSIST_FRAME_OPS.has(op)) return false;
+  }
   return !NEVER_PERSIST_PATH_WORDS.some((word) => path.includes(word));
 }
 
@@ -118,12 +178,67 @@ export interface PersistScope {
 /** What `restoreQueryCache` found. Only `unreadable` means the store failed. */
 export type RestoreOutcome = "restored" | "empty" | "discarded" | "unreadable";
 
+/**
+ * The largest frame read answer this browser writes to its stored cache, in
+ * characters of its serialized form. The stored cache is written whole, at
+ * most once a second, so one big answer would be rewritten on every change:
+ * a bigger one is kept in memory only, and a reload asks it again.
+ */
+export const STORED_ANSWER_MAX_CHARS = 256_000;
+
+/** Query hashes of frame read answers too big for the stored cache. */
+const tooBigToStore = new Set<string>();
+
+/**
+ * Note a frame read answer's size as it is fetched
+ * (`kept-page-reads.ts`): one too big is kept off disk; the note clears when
+ * a later answer to the same read is small again.
+ */
+export function noteStoredAnswerSize(queryHash: string, answer: unknown): void {
+  let size: number;
+  try {
+    size = SuperJSON.stringify(answer).length;
+  } catch {
+    size = Number.POSITIVE_INFINITY;
+  }
+  if (size > STORED_ANSWER_MAX_CHARS) tooBigToStore.add(queryHash);
+  else tooBigToStore.delete(queryHash);
+}
+
+/**
+ * May this query go to disk? A persistable key with an answer the pod gave:
+ * a query whose last fetch succeeded, or a frame read whose REFRESH failed
+ * and still holds the answer it had (the page draws it as old; dropping it
+ * from disk would blank the page after a reload on a struggling pod). A
+ * frame read answer noted too big stays in memory.
+ */
+export function mayStoreQuery(query: {
+  queryKey: readonly unknown[];
+  queryHash: string;
+  state: { status: string; data: unknown };
+}): boolean {
+  if (!mayPersistQueryKey(query.queryKey)) return false;
+  const frameRead = trpcPathOf(query.queryKey) === "surfaces.frameRead";
+  if (frameRead) {
+    if (tooBigToStore.has(query.queryHash)) return false;
+    const op = frameReadOpOf(query.queryKey)?.toLowerCase() ?? "";
+    if (NEVER_PERSIST_FRAME_OP_WORDS.some((word) => op.includes(word))) {
+      return false;
+    }
+  }
+  if (query.state.status === "success") return true;
+  return (
+    frameRead &&
+    query.state.status === "error" &&
+    query.state.data !== undefined
+  );
+}
+
 /** What may leave memory: successful, persistable queries, no mutations. */
 export function snapshotQueryCache(client: QueryClient): string {
   return SuperJSON.stringify(
     dehydrate(client, {
-      shouldDehydrateQuery: (query) =>
-        query.state.status === "success" && mayPersistQueryKey(query.queryKey),
+      shouldDehydrateQuery: (query) => mayStoreQuery(query),
       shouldDehydrateMutation: () => false,
     })
   );

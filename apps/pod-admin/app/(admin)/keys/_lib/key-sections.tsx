@@ -56,12 +56,14 @@ import {
   type KeyDraftValidation,
 } from "@synap-core/types/grants";
 import { resolveKeyUseLabel } from "@synap-core/types/vocabulary";
+import { AgentPresetsLine } from "../../../_lib/access/access-preset-radio";
 import {
   cellAllowed,
   lifetimeChoices,
   lifetimeLabel,
   keyUseAllowed,
 } from "./key-form-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const SECTION_LABEL = Object.fromEntries(
   KEY_DRAFT_SECTIONS.map((s) => [s.id, s.label])
@@ -255,6 +257,7 @@ function KeySectionsBody(props: KeySectionsProps) {
                 <span className="text-[11.5px] text-foreground/65">
                   {KEY_AGENT_DOOR.description}
                 </span>
+                <AgentPresetsLine />
               </Link>
             </li>
             <li>
@@ -273,15 +276,10 @@ function KeySectionsBody(props: KeySectionsProps) {
             </li>
           </ul>
           {rolesFailed ? (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-2 text-[12px] text-danger"
-            >
-              <span>Your saved roles couldn&apos;t be loaded.</span>
-              <Button size="sm" variant="flat" onPress={rolesFailed.retry}>
-                Retry
-              </Button>
-            </div>
+            <ResourceRowError
+              message="Your saved roles couldn't be loaded."
+              onRetry={rolesFailed.retry}
+            />
           ) : null}
         </Section>
       ) : null}
@@ -471,15 +469,10 @@ function KeySectionsBody(props: KeySectionsProps) {
             key made for a space never reaches another.
           </p>
         ) : placesFailed ? (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-2 text-[12px] text-danger"
-          >
-            <span>Your spaces and projects couldn&apos;t be loaded.</span>
-            <Button size="sm" variant="flat" onPress={placesFailed.retry}>
-              Retry
-            </Button>
-          </div>
+          <ResourceRowError
+            message="Your spaces and projects couldn't be loaded."
+            onRetry={placesFailed.retry}
+          />
         ) : (
           <>
             <p className="text-[12.5px] text-foreground/80">

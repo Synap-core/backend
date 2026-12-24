@@ -210,6 +210,12 @@ export interface IsFailureEnvelope {
     | "credits_empty"
     /** IS account gate: the account's subscription payment failed (past due / paused). */
     | "access_suspended"
+    /**
+     * IS account gate: the pod reached the monthly AI spending limit its
+     * owner set (Control Plane billing state `limit_reached`). Chat and
+     * agents are refused; capture still runs. The payer raises the limit.
+     */
+    | "spend_limit_reached"
     /** IS auth middleware: this account's AI access is switched off. */
     | "account_inactive"
     /** IS spend guard: the shared monthly LLM budget is used up (not the provider's quota). */
@@ -243,12 +249,32 @@ export interface IsFailureEnvelope {
    * (`lib/billing-state.ts` `BILLING_ACTIONS`). `none` = no user action exists.
    */
   action?: IsFailureAction;
+  /**
+   * The failing provider call used the pod's OWN provider credential (a key
+   * the owner brought), not Synap's. A provider refusal then is the owner's
+   * to fix in their provider account, never a Synap credit state. Absent =
+   * not stated (an older IS), read as Synap's key.
+   */
+  ownKey?: boolean;
 }
 
 export type IsFailureActor = "payer" | "operator";
 
-export type IsFailureAction =
-  "top_up" | "upgrade" | "ask_admin" | "fix_payment" | "none";
+/**
+ * WHAT the actor does: the ONE list (the CP's `BILLING_ACTIONS` order). Every
+ * reader that checks an action on the wire (the run report, the pod's pull,
+ * a client's stream error) reads this list, never a copy of its own.
+ */
+export const IS_FAILURE_ACTIONS = [
+  "top_up",
+  "upgrade",
+  "ask_admin",
+  "fix_payment",
+  "raise_limit",
+  "none",
+] as const;
+
+export type IsFailureAction = (typeof IS_FAILURE_ACTIONS)[number];
 
 // =============================================================================
 // AI Step Types (Contract)

@@ -33,14 +33,17 @@
 
 import {
   humanizeToken,
+  isMachineToken,
   normalizeObjectKind,
   resolveObjectNoun,
+  resolvePrivateObjectLabel,
   sentenceCaseLabel,
 } from "../vocabulary/index.js";
 
 export * from "./wire.js";
 export * from "./neighbourhood.js";
 export * from "./dependency.js";
+export * from "./edge-view.js";
 export * from "./neighbour-state.js";
 export * from "./graph-health.js";
 import { isProvenanceRole } from "./neighbourhood.js";
@@ -93,6 +96,12 @@ export interface ConnectionItem {
   edgeType: string;
   direction: ConnectionDirection;
   via: string | null;
+  /**
+   * The far end is on the edge but the reader cannot see it: `name` is the
+   * private placeholder (`resolvePrivateObjectLabel`), and the item has no
+   * door. Never a provenance line's session or capture.
+   */
+  hidden?: true;
 }
 
 export interface ConnectionGroup {
@@ -150,6 +159,14 @@ export interface GroupedConnections {
  * provenance line and the node neighbourhood can never disagree.
  */
 const PRODUCED_EDGE = "produced";
+/**
+ * `<anchor> --attaches--> view|document|cell_instance`: a screen put on the
+ * object. Its own page lists it under Surfaces (`surfaces.forObject`), so the
+ * object's Connected never lists it a second time (founder review e870b7f6:
+ * a design's page listed twice). Seen from the screen (incoming), the object
+ * it hangs on stays a connection.
+ */
+const SURFACE_ATTACH_EDGE = "attaches";
 const CAPTURE_KIND = "capture";
 
 export function isProvenanceEdge(n: ConnectionNeighbor): boolean {
@@ -191,16 +208,30 @@ export function drawnNameKey(text: string | null | undefined): string | null {
   return norm ? `name:${norm}` : null;
 }
 
+/**
+ * The ONE name pass for a connection: what a reader may see, never an id. A
+ * hidden far end is named by the private placeholder (an older pod sends its
+ * id as its name); a name that is a machine token (`isMachineToken`: a uuid,
+ * a build tag) gives way to the object's noun. An EMPTY name stays empty:
+ * the host owns its empty copy.
+ */
+function readableName(n: ConnectionNeighbor, kind: string): string {
+  if (n.hidden) return resolvePrivateObjectLabel(kind);
+  return isMachineToken(n.name ?? "") ? resolveObjectNoun(kind) : n.name;
+}
+
 function toItem(n: ConnectionNeighbor): ConnectionItem {
   const subtype = n.subtype?.trim();
+  const kind = n.kind === "entity" && subtype ? subtype : n.kind;
   return {
     id: n.id,
-    name: n.name,
-    kind: n.kind === "entity" && subtype ? subtype : n.kind,
+    name: readableName(n, kind),
+    kind,
     graphKind: n.kind,
     edgeType: n.edgeType,
     direction: n.direction,
     via: n.via ?? null,
+    ...(n.hidden ? { hidden: true as const } : {}),
   };
 }
 
@@ -294,6 +325,10 @@ export function groupConnections(
     if (isProvenanceEdge(n)) {
       const item = toItem(n);
       provenance.all.push(item);
+      // The provenance LINE names only what the reader can open: a hidden
+      // capture or session stays in `all` (the Why pane), never "in Private
+      // session" on the header.
+      if (n.hidden) continue;
       if (
         n.edgeType === PRODUCED_EDGE &&
         n.direction === "incoming" &&
@@ -315,6 +350,9 @@ export function groupConnections(
   // Pass 2 — data edges.
   for (const n of input.neighbors) {
     if (isProvenanceEdge(n) || provenanceIds.has(n.id)) continue;
+    if (n.edgeType === SURFACE_ATTACH_EDGE && n.direction === "outgoing") {
+      continue;
+    }
     if (keyFacts.has(n.id)) continue;
     const nameKey = n.kind === "entity" ? drawnNameKey(n.name) : null;
     if (nameKey && keyFacts.has(nameKey)) continue;

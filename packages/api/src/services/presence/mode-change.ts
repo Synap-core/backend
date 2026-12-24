@@ -4,7 +4,6 @@
  * reads, so the read path imports no notification graph.
  */
 import { createLogger } from "@synap-core/core";
-import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import {
   PRESENCE_ENFORCE_MIN_WAYS,
   PRESENCE_NEEDS_TWO_WAYS,
@@ -13,8 +12,7 @@ import {
   presenceWaysIn,
   type PresenceProof,
 } from "@synap-core/types/presence";
-import { and, db, eq, inArray, isNull } from "@synap/database";
-import { workspaceMembers, workspaces } from "@synap/database/schema";
+import { db, podAdmins } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { auditLog } from "../../utils/audit-log.js";
@@ -44,25 +42,14 @@ export async function notifyPodAdmins(args: {
 }): Promise<void> {
   const { type, byUserId } = args;
   try {
-    const podAdminWorkspace = await db.query.workspaces.findFirst({
-      where: and(
-        eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
-        isNull(workspaces.archivedAt)
-      ),
-      columns: { id: true },
-    });
-    if (!podAdminWorkspace) return;
-    const admins = await db.query.workspaceMembers.findMany({
-      where: and(
-        eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-        inArray(workspaceMembers.role, ["admin", "owner"])
-      ),
-      columns: { userId: true },
-    });
+    // THE reader of the pod role (R3 W2). The notice is still homed in the
+    // Pod Admin space until it is retired (W5: pod-level).
+    const { spaceId, admins } = await podAdmins(db);
+    if (!spaceId) return;
     for (const admin of admins) {
       await NotificationService.create({
         type,
-        workspaceId: podAdminWorkspace.id,
+        workspaceId: spaceId,
         userId: admin.userId,
         sourceType: "system",
         sourceId: byUserId,

@@ -3,7 +3,8 @@
 /**
  * Marketplace — what the catalog offers, what changed in what you installed,
  * and where the catalog comes from. One page, three views on `?tab=`
- * (UrlTabs): `catalog` (default), `updates` and `sources`.
+ * (UrlTabs): `catalog` (default), `updates` and `catalogs` (where the catalog comes
+ * from; `?tab=sources`, its old name, still lands on it).
  * What is already ON the pod (installed capabilities, their actions, skills)
  * is the Tools page (`/tools`); the old `?tab=installed` and `?tab=tools`
  * links redirect there (`console-nav.ts`).
@@ -24,7 +25,9 @@ import {
 } from "./updates/_lib/use-package-updates";
 import { waitingUpdates } from "./updates/_lib/updates-model";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./updates/_lib/copy";
+import { CATALOGS_TAB_CATALOGS } from "./_lib/sources-copy";
 
 const UPDATES_CATALOGS = { en, fr };
 
@@ -40,37 +43,51 @@ export default function MarketplacePage() {
   });
   // The updates waiting are counted from the same read the tab, the Review
   // page and Home use: the number on the tab is the number of rows waiting.
-  const updates = usePackageUpdateList();
-  const { holds } = useUpdateHolds();
+  // Updates and Sources are a pod admin's views (pod admin reads): a member
+  // gets the Catalog only, where their install is a request (Lane M).
+  const isAdmin = useConsoleRole() === "admin";
+  const updates = usePackageUpdateList({ enabled: isAdmin });
+  const { holds } = useUpdateHolds({ enabled: isAdmin });
   const t = useT(UPDATES_CATALOGS);
+  const tCatalogs = useT(CATALOGS_TAB_CATALOGS);
+  const catalog = {
+    key: "catalog",
+    label: "Catalog",
+    content: <CatalogTab />,
+  };
 
   return (
     <PageShell>
       <PageHeader title={TITLE} description={DESCRIPTION} />
       {/* `UrlTabs` and the tabs' `?focus=` receivers read the URL. */}
       <Suspense fallback={<ResourceRowSkeleton count={4} />}>
-        <UrlTabs
-          param="tab"
-          ariaLabel="Marketplace sections"
-          tabs={[
-            { key: "catalog", label: "Catalog", content: <CatalogTab /> },
-            {
-              key: "updates",
-              label: tabLabel(
-                t("tab.updates"),
-                updates.data
-                  ? waitingUpdates(updates.data.updates, holds).length
-                  : undefined
-              ),
-              content: <UpdatesTab />,
-            },
-            {
-              key: "sources",
-              label: tabLabel("Sources", sources.data?.length),
-              content: <SourcesTab />,
-            },
-          ]}
-        />
+        {isAdmin ? (
+          <UrlTabs
+            param="tab"
+            aliases={{ sources: "catalogs" }}
+            ariaLabel="Marketplace sections"
+            tabs={[
+              catalog,
+              {
+                key: "updates",
+                label: tabLabel(
+                  t("tab.updates"),
+                  updates.data
+                    ? waitingUpdates(updates.data.updates, holds).length
+                    : undefined
+                ),
+                content: <UpdatesTab />,
+              },
+              {
+                key: "catalogs",
+                label: tabLabel(tCatalogs("tab.label"), sources.data?.length),
+                content: <SourcesTab />,
+              },
+            ]}
+          />
+        ) : (
+          catalog.content
+        )}
       </Suspense>
     </PageShell>
   );

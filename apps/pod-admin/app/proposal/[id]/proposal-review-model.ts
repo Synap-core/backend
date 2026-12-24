@@ -13,17 +13,81 @@
  *                  will not need to showcase that"); `revertable: false` AND
  *                  an unmeasured one are marked (founder default D6, 16 Nov
  *                  2026: nobody checked, so nobody can promise an undo).
+ *   `changeBadge` — the header's corner mark: what approving does to the
+ *                  object whose glyph it sits on (adds, edits, removes,
+ *                  archives, merges, moves, runs), warning-toned when the
+ *                  pod's destructive floor names the verb (founder, 29 Nov
+ *                  2026: the object's icon carries the kind, the badge the
+ *                  change, so neither is written twice).
+ *   `aboutObject` / `madeRows` — the objects the request names: what it is
+ *                  about until it applies (`proposalObjectsOf`), then each
+ *                  object the pod's landed read names, with its next step.
  *
  * The change itself is `proposal-record-model.ts`.
  */
 
-import { isUuid } from "../../../lib/format";
+import {
+  LANDED_ROLE_VERB,
+  isProposalApplied,
+  proposalObjectsOf,
+  type ProposalLandedRole,
+  type ProposalLandedRow,
+  type ProposalObject,
+} from "@synap-core/types/proposals/landed";
+import type { ObjectNext, UnitTone } from "@synap-core/types/units";
+import {
+  resolveActionLabel,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
+import { nextStepOf, type NextStep } from "../../_lib/object/next-step-model";
 import { objectReadsWide } from "../../_lib/object/object-width";
 import { governanceReasonMark } from "@synap-core/types/proposals";
 import { GOVERNANCE_REASON_RULE_REACH } from "@synap-core/types/trust-ladder";
 import { needsYouRisk } from "@synap-core/types/needs-you";
+import { isDestructiveAction } from "@synap/governance-policy";
 import { proposalPageT } from "./copy";
-import type { UnitTone } from "@synap-core/types/units";
+import { isApplied } from "@synap-core/types/proposals/readings";
+
+/** The change a header badge draws: one glyph per shape of change. */
+export type ChangeBadgeShape =
+  "add" | "edit" | "remove" | "archive" | "merge" | "move" | "run";
+
+/**
+ * The verbs read as each SHAPE of change. A verb in none is an edit: the badge
+ * never claims more than "this changes it". It only picks a glyph: the verb's
+ * words are the title's (`resolveActionLabel`, through the title door).
+ */
+const BADGE_SHAPES: ReadonlyArray<[ChangeBadgeShape, readonly string[]]> = [
+  ["add", ["create", "add", "define", "install", "attach", "import"]],
+  ["remove", ["delete", "purge", "detach", "remove", "revoke"]],
+  ["archive", ["archive", "retire"]],
+  ["merge", ["merge"]],
+  ["move", ["move", "transition"]],
+  ["run", ["run", "execute", "send", "trigger"]],
+];
+
+export interface ChangeBadge {
+  shape: ChangeBadgeShape;
+  tone: ReviewTone;
+}
+
+/**
+ * The header badge for a proposal's verb (`resolveProposalAction`). Its tone
+ * is the pod's ONE destructive predicate (`isDestructiveAction`: delete,
+ * archive, purge, merge, and compounds of them), never a second list; a verb
+ * the floor does not name stays quiet.
+ */
+export function changeBadge(action: string): ChangeBadge {
+  const tokens = action.toLowerCase().split(/[_.]/);
+  const shape =
+    BADGE_SHAPES.find(([, verbs]) =>
+      tokens.some((t) => verbs.includes(t))
+    )?.[0] ?? "edit";
+  return {
+    shape,
+    tone: isDestructiveAction(action) ? "warning" : "textSecondary",
+  };
+}
 
 /** One field of the pod's diff, read structurally. */
 export interface ProposalChangeInput {
@@ -119,85 +183,108 @@ export function reviewReadsWide(drawn: {
   );
 }
 
-/** The object an approved create made, named so the page can open it. */
-export interface CreatedObject {
-  /** The object kind `openIn` opens (`document`, `entity`). */
-  kind: string;
+/**
+ * What the request is ABOUT until it applies (a pending update's object, a
+ * merge's survivor, a facet's entity): one door, at every status. Once
+ * applied, what it names comes only from the pod's landed read (`madeRows`),
+ * never from its target.
+ */
+export function aboutObject(row: ProposalLandedRow): ProposalObject | null {
+  if (isProposalApplied(row)) return null;
+  return proposalObjectsOf(row).find((o) => o.role === null) ?? null;
+}
+
+/** One object a proposal landed, as the read row carries it (`landed`). */
+export interface LandedInput {
   id: string;
-  title: string | null;
-}
-
-/** Target types the review can open after a create: id known, page hosted. */
-const OPENABLE_CREATED: ReadonlySet<string> = new Set(["document", "entity"]);
-
-/**
- * What an approved create made, when the page can open it: the proposal's own
- * `targetId` + `targetType` (the id the document was written under), so it
- * reads the same when the page is reopened later. A capture graph's target id
- * is not one object's, so it names nothing. `null` for anything else.
- */
-export function createdObject(input: {
-  status: string;
-  action: string;
-  targetType: string | null | undefined;
-  targetId: string | null | undefined;
-  title: string | null | undefined;
-  graph: boolean;
-}): CreatedObject | null {
-  if (input.status !== "approved" && input.status !== "auto_approved") {
-    return null;
-  }
-  if (input.action !== "create" || input.graph) return null;
-  const kind = input.targetType ?? "";
-  if (!OPENABLE_CREATED.has(kind)) return null;
-  const id = input.targetId ?? "";
-  if (!isUuid(id)) return null;
-  return { kind, id, title: input.title?.trim() || null };
-}
-
-/** The object an update changes, named so the page can open it. */
-export interface UpdatedObject {
-  /** The object kind `openIn` opens (`document`, `session`, …). */
   kind: string;
+  name: string | null;
+  role: ProposalLandedRole;
+  profileSlug?: string;
+  next?: ObjectNext | null;
+}
+
+export interface MadeRow {
+  /** What it is: an entity's profile slug, else its object kind. */
+  kind: string;
+  /** The route kind it opens under. */
+  openKind: string;
   id: string;
-  title: string | null;
+  title: string;
+  /** What approving did to it, in the past mood ("Created"). */
+  done: string;
+  step: NextStep | null;
+}
+
+/** The "Made" rows: each landed object, the ones that need the person first. */
+export function madeRows(
+  landed: readonly LandedInput[] | undefined
+): MadeRow[] {
+  const rows = (landed ?? []).map((o) => ({
+    kind: o.profileSlug || o.kind,
+    openKind: o.kind,
+    id: o.id,
+    title: o.name?.trim() || resolveObjectNoun(o.profileSlug || o.kind),
+    done: resolveActionLabel(LANDED_ROLE_VERB[o.role], "past"),
+    step: nextStepOf(o, o.next, "row"),
+  }));
+  const first = (r: MadeRow) => (r.step?.measured ? 0 : 1);
+  return [...rows].sort((a, b) => first(a) - first(b));
 }
 
 /**
- * A proposal's `targetType` is its own word for what it changes; `/open` hosts
- * the same objects under its own. Only the kinds seen on real update proposals
- * are listed (document, entity, playbook, skill, and a session as
- * `focus_session`): a kind not here gets no door, never a guessed route.
+ * The one landed row that only repeats the object the header already names
+ * (founder, 29 Nov 2026: "What it made" listed "lab/dev-flow-lab#7 … ·
+ * Updated · Open" under a title naming it). Returned when what the proposal
+ * landed is exactly its own subject and that row asks nothing of the person
+ * (no step to take, no measured state): the outcome then carries its one door, and no
+ * "What it made" section is drawn. Anything else (another object, several,
+ * a next step to turn on) keeps the section. Null otherwise.
  */
-const OPEN_KIND_OF_TARGET: ReadonlyMap<string, string> = new Map([
-  ["document", "document"],
-  ["entity", "entity"],
-  ["playbook", "playbook"],
-  ["skill", "skill"],
-  ["focus_session", "session"],
-]);
+export function landedOnlySubject(
+  landed: readonly LandedInput[] | undefined,
+  subjectId: string | null | undefined
+): MadeRow | null {
+  if (!subjectId) return null;
+  const rows = madeRows(landed);
+  if (rows.length !== 1) return null;
+  const only = rows[0]!;
+  if (only.id !== subjectId) return null;
+  // Its row says something the outcome would not: a step to take, or a
+  // state the pod measured. An unmeasured mark ("Not checked") says nothing.
+  if (only.step?.act || only.step?.measured) return null;
+  return only;
+}
 
 /**
- * The existing object an UPDATE changes, when the page can open it. Unlike a
- * create (`createdObject`, which names something only once approved), an update
- * names its object at every status: the reviewer wants to open the thing being
- * changed BEFORE deciding, and the review page is not the object's page. A
- * create has no object yet, a delete may have none left, and a capture graph's
- * target id is not one object's, so those name nothing.
+ * The entity an approved request landed on, drawn live in its place (founder,
+ * 1 Dec 2026: "after we validate, this page should transform into the entity
+ * itself"): the ONE object the pod's landed read names, when it is an entity
+ * (a create, an update, a status move). Only from the landed read, never from
+ * the target: a removal lands nothing, so nothing is drawn. Null while it has
+ * not applied, or when it landed several objects or another kind (they stay
+ * "What it made" rows).
  */
-export function updatedObject(input: {
-  action: string;
-  targetType: string | null | undefined;
-  targetId: string | null | undefined;
-  title: string | null | undefined;
-  graph: boolean;
-}): UpdatedObject | null {
-  if (input.action !== "update" || input.graph) return null;
-  // A Map, not an object: `targetType` comes from a stored row, and an object
-  // literal answers "constructor" or "toString" with an inherited function.
-  const kind = OPEN_KIND_OF_TARGET.get(input.targetType ?? "");
-  if (!kind) return null;
-  const id = input.targetId ?? "";
-  if (!isUuid(id)) return null;
-  return { kind, id, title: input.title?.trim() || null };
+export function landedEntityOf(
+  status: string,
+  landed: readonly LandedInput[] | undefined
+): { id: string; profileSlug: string | null; name: string | null } | null {
+  if (!isApplied(status)) return null;
+  if (landed?.length !== 1) return null;
+  const only = landed[0]!;
+  if (only.kind !== "entity") return null;
+  return {
+    id: only.id,
+    profileSlug: only.profileSlug?.trim() || null,
+    name: only.name?.trim() || null,
+  };
+}
+
+/** The stored payload's capture-graph operations, when it is a graph. */
+export function isGraphPayload(payload: unknown): boolean {
+  return (
+    !!payload &&
+    typeof payload === "object" &&
+    Array.isArray((payload as { operations?: unknown }).operations)
+  );
 }

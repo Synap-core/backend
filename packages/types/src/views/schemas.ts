@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { STRUCTURED_VIEW_TYPES } from "../renderables/views.js";
 import type { ViewTypeKey } from "../renderables/types.js";
+import { getViewCategory } from "./types.js";
 
 // =============================================================================
 // Entity Query Schemas
@@ -321,11 +322,5 @@ export function validateContentCategoryForViewType(
   viewType: string,
   content: z.infer<typeof ViewContentSchema>
 ): boolean {
-  // Map view types to expected categories
-  const canvasTypes = ["whiteboard", "mindmap"];
-  const expectedCategory = canvasTypes.includes(viewType)
-    ? "canvas"
-    : "structured";
-
-  return content.category === expectedCategory;
+  return content.category === getViewCategory(viewType);
 }

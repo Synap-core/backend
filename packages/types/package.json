@@ -1,6 +1,6 @@
 {
   "name": "@synap-core/types",
-  "version": "1.12.14",
+  "version": "1.12.17",
   "description": "Shared TypeScript types and Zod schemas for the Synap platform",
   "type": "module",
   "publishConfig": {
@@ -33,6 +33,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./form-spec": {
+      "types": "./dist/form-spec/index.d.ts",
+      "import": "./dist/form-spec/index.js"
+    },
     "./*": {
       "types": "./dist/*/index.d.ts",
       "import": "./dist/*/index.js"
@@ -61,6 +65,10 @@
       "types": "./dist/value-format/index.d.ts",
       "import": "./dist/value-format/index.js"
     },
+    "./document-template": {
+      "types": "./dist/document-template/index.d.ts",
+      "import": "./dist/document-template/index.js"
+    },
     "./grants/grammar": {
       "types": "./dist/grants/grammar.data.d.ts",
       "import": "./dist/grants/grammar.data.js"
@@ -80,6 +88,10 @@
     "./surfaces": {
       "types": "./dist/surfaces/index.d.ts",
       "import": "./dist/surfaces/index.js"
+    },
+    "./hosts": {
+      "types": "./dist/hosts/index.d.ts",
+      "import": "./dist/hosts/index.js"
     },
     "./intake-route": {
       "types": "./dist/intake-route/index.d.ts",
@@ -190,6 +202,10 @@
       "types": "./dist/views/index.d.ts",
       "import": "./dist/views/index.js"
     },
+    "./whiteboard": {
+      "types": "./dist/whiteboard/index.d.ts",
+      "import": "./dist/whiteboard/index.js"
+    },
     "./relations": {
       "types": "./dist/relations/index.d.ts",
       "import": "./dist/relations/index.js"
@@ -238,6 +254,14 @@
       "types": "./dist/proposals/ended.d.ts",
       "import": "./dist/proposals/ended.js"
     },
+    "./proposals/landed": {
+      "types": "./dist/proposals/landed.d.ts",
+      "import": "./dist/proposals/landed.js"
+    },
+    "./proposals/cannot-apply": {
+      "types": "./dist/proposals/cannot-apply.d.ts",
+      "import": "./dist/proposals/cannot-apply.js"
+    },
     "./proposals/item-pack": {
       "types": "./dist/proposals/item-pack.d.ts",
       "import": "./dist/proposals/item-pack.js"
@@ -250,6 +274,10 @@
       "types": "./dist/proposals/attention.d.ts",
       "import": "./dist/proposals/attention.js"
     },
+    "./proposals/failure-handling": {
+      "types": "./dist/proposals/failure-handling.d.ts",
+      "import": "./dist/proposals/failure-handling.js"
+    },
     "./proposals/capability-run": {
       "types": "./dist/proposals/capability-run.d.ts",
       "import": "./dist/proposals/capability-run.js"
@@ -261,6 +289,14 @@
     "./proposals/review-package": {
       "types": "./dist/proposals/review-package.d.ts",
       "import": "./dist/proposals/review-package.js"
+    },
+    "./proposals/readings": {
+      "types": "./dist/proposals/readings/index.d.ts",
+      "import": "./dist/proposals/readings/index.js"
+    },
+    "./proposals/card": {
+      "types": "./dist/proposals/card.d.ts",
+      "import": "./dist/proposals/card.js"
     },
     "./text": {
       "types": "./dist/text/index.d.ts",
@@ -354,6 +390,14 @@
       "types": "./dist/ask/index.d.ts",
       "import": "./dist/ask/index.js"
     },
+    "./actions": {
+      "types": "./dist/actions/index.d.ts",
+      "import": "./dist/actions/index.js"
+    },
+    "./ask/envelope": {
+      "types": "./dist/ask/envelope.d.ts",
+      "import": "./dist/ask/envelope.js"
+    },
     "./landed": {
       "types": "./dist/landed/index.d.ts",
       "import": "./dist/landed/index.js"
@@ -366,9 +410,17 @@
       "types": "./dist/run-activity/index.d.ts",
       "import": "./dist/run-activity/index.js"
     },
+    "./session-room": {
+      "types": "./dist/session-room/index.d.ts",
+      "import": "./dist/session-room/index.js"
+    },
     "./space-brief": {
       "types": "./dist/space-brief/index.d.ts",
       "import": "./dist/space-brief/index.js"
+    },
+    "./blocked": {
+      "types": "./dist/blocked/index.d.ts",
+      "import": "./dist/blocked/index.js"
     },
     "./needs-you": {
       "types": "./dist/needs-you/index.d.ts",
@@ -481,6 +533,10 @@
     "./profiles/ai-posture": {
       "types": "./dist/profiles/ai-posture.d.ts",
       "import": "./dist/profiles/ai-posture.js"
+    },
+    "./profiles/space-relevance": {
+      "types": "./dist/profiles/space-relevance.d.ts",
+      "import": "./dist/profiles/space-relevance.js"
     },
     "./templates/rows": {
       "types": "./dist/templates/rows.d.ts",

@@ -12,6 +12,12 @@
  * handles its own click-stop so it doesn't bubble. A clickable row without
  * actions ends in a chevron — a cue, not a second control.
  *
+ * The row is NOT a `role="button"`: a button's content is presentational to
+ * a screen reader, so a link or a button inside it (a run's door in the
+ * actions slot, an origin link in the subline) would be unreachable. Its
+ * one keyboard and screen-reader control is the primary line, a real
+ * `<button>`; a pointer click anywhere else on the row presses it too.
+ *
  * Rows carry no border of their own: the list container draws the rules
  * with `divide-y divide-foreground/[0.05]`, so a row never needs to know
  * whether it is last.
@@ -21,100 +27,146 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { ChevronRight } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import { Button } from "@heroui/react";
-import type { ReactNode, MouseEvent } from "react";
-import type { StatusKind } from "./status-pill";
-import { StatusPill } from "./status-pill";
+import { useId, type ReactNode, type MouseEvent } from "react";
+import { StatusPill, type StatusMark } from "./status-pill";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
 
 interface ResourceRowProps {
-  Icon: LucideIcon;
+  /** The type's glyph; `leading` draws the row's own mark instead. */
+  Icon?: LucideIcon;
+  /** The object's own mark in the glyph's place (an agent's `AgentMark`). */
+  leading?: ReactNode;
+  /** The type's identity colour token (`objectMark(...).color`); none = quiet. */
+  color?: string;
   primary: string;
   /** The line under it: words, or words holding a door (an origin link). */
   secondary?: ReactNode;
   /** Optional right-aligned status. Absent = healthy / no-op. */
-  status?: { kind: StatusKind; label: string };
+  status?: StatusMark;
+  /**
+   * Read-only marks at the row's end (a holder stack). Unlike `actions` they
+   * are not controls, so a clickable row keeps its chevron.
+   */
+  marks?: ReactNode;
   /** Optional click handler — called when the body (not actions) is clicked. */
   onSelect?: () => void;
+  /** The row opens its own details in place: whether they show now. */
+  expanded?: boolean;
   /** Optional actions slot (buttons or a popover trigger) at the row's end. */
   actions?: ReactNode;
   /**
    * Let a long primary line wrap to two lines instead of truncating, and the
    * row grow to fit. Off by default so every other list keeps its fixed 56px.
-   * The status pill then shows from `sm` up only: below it the headline needs
-   * the width more than the pill does, and the actions drop to their own line
-   * under the text so a phone row never squeezes the headline to a sliver.
+   * Below `sm` the status pill moves to its own line under the subline (a
+   * state mark shows at every width) and the actions drop to their own line
+   * under the text, so a phone row never squeezes the headline to a sliver.
    */
   wrap?: boolean;
 }
 
 export function ResourceRow({
   Icon,
+  leading,
+  color,
   primary,
   secondary,
   status,
+  marks,
   onSelect,
+  expanded,
   actions,
   wrap = false,
 }: ResourceRowProps) {
   const interactive = !!onSelect;
+  // The primary button is described by the row's subline and its mark, so
+  // a screen reader hears the whole row on the one control.
+  const id = useId();
+  const subId = secondary ? `${id}-sub` : null;
+  const statusId = status ? `${id}-status` : null;
+  const describedBy = [subId, statusId].filter(Boolean).join(" ") || undefined;
 
   const handleClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (!interactive) return;
-    // The actions slot lives inside the row but has its own click-stop —
-    // anything that bubbles up here is a body click.
-    e.preventDefault();
-    onSelect?.();
+    if (interactive && rowClickSelects(e.target, e.currentTarget)) onSelect?.();
   };
 
   return (
     <div
-      role={interactive ? "button" : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      onClick={handleClick}
-      onKeyDown={(e) => {
-        if (!interactive) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect?.();
-        }
-      }}
+      onClick={interactive ? handleClick : undefined}
       className={[
         "group flex items-center gap-3 px-3",
         wrap ? "min-h-14 flex-wrap py-2" : "h-14",
         interactive
-          ? "cursor-pointer transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+          ? "cursor-pointer transition-colors hover:bg-content2/50"
           : "",
       ].join(" ")}
     >
-      <Icon
-        className="h-4 w-4 shrink-0 text-foreground/40"
-        strokeWidth={2}
-        aria-hidden
-      />
+      {leading ??
+        (Icon ? (
+          <Icon
+            className={`h-4 w-4 shrink-0 ${color ? "" : "text-foreground/40"}`}
+            style={color ? { color } : undefined}
+            strokeWidth={2}
+            aria-hidden
+          />
+        ) : null)}
 
       <div className="min-w-0 flex-1 flex flex-col">
-        <span
-          className={`${wrap ? "line-clamp-2" : "truncate"} text-[13px] font-medium text-foreground`}
-        >
-          {primary}
-        </span>
+        {interactive ? (
+          <button
+            type="button"
+            aria-describedby={describedBy}
+            aria-expanded={expanded}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect?.();
+            }}
+            className="block w-full min-w-0 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <span
+              className={`${wrap ? "line-clamp-2" : "block truncate"} text-[13px] font-medium text-foreground`}
+            >
+              {primary}
+            </span>
+          </button>
+        ) : (
+          <span
+            className={`${wrap ? "line-clamp-2" : "truncate"} text-[13px] font-medium text-foreground`}
+          >
+            {primary}
+          </span>
+        )}
         {secondary && (
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span
+            id={subId ?? undefined}
+            className="truncate text-[11.5px] text-foreground/65"
+          >
             {secondary}
           </span>
+        )}
+        {/* A state mark shows at every width: below `sm` a wrapping row
+            puts it on its own line under the subline, not beside it. */}
+        {status && wrap && (
+          <div className="mt-1 sm:hidden">
+            <StatusPill {...status} />
+          </div>
         )}
       </div>
 
       {status && (
-        <div className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}>
-          <StatusPill kind={status.kind} label={status.label} />
+        <div
+          id={statusId ?? undefined}
+          className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}
+        >
+          <StatusPill {...status} />
         </div>
       )}
+
+      {marks && <div className="shrink-0">{marks}</div>}
 
       {actions && (
         <div
@@ -136,6 +188,24 @@ export function ResourceRow({
       )}
     </div>
   );
+}
+
+/** The controls of a row's own (a link in the subline, a button in the slot). */
+const ROW_CONTROLS =
+  "a,button,input,select,textarea,[role=button],[role=link],[role=switch],[role=menuitem]";
+
+/**
+ * Whether a pointer click on a row selects it: a click on the row's body
+ * does; a click on a control of its own (the primary button, a link in the
+ * subline, the actions slot) is that control's.
+ */
+export function rowClickSelects(
+  target: EventTarget | null,
+  row: EventTarget | null
+): boolean {
+  const el = target as { closest?: (sel: string) => unknown } | null;
+  const control = el?.closest?.(ROW_CONTROLS) ?? null;
+  return !control || control === row;
 }
 
 // ─── Standardized states ────────────────────────────────────────────
@@ -169,19 +239,73 @@ export function ResourceRowEmpty({
   );
 }
 
+/**
+ * THE failed read (founder, 16 Dec): an inline banner, the words on the left
+ * and Retry on the right. `compact` is the same thing inside a row or a card:
+ * one small line, no box. `message` is readable words (a catalog sentence or
+ * `personError`), never a raw `error.message`. No `onRetry` = a refusal with
+ * nothing to press. Every page draws this one; the tripwire
+ * `no-hand-rolled-failed-read` refuses a second layout.
+ */
 export function ResourceRowError({
   message,
+  hint,
   onRetry,
+  retrying = false,
+  compact = false,
 }: {
-  message: string;
+  message: ReactNode;
+  /** Under the message: what failed, in quieter words. */
+  hint?: ReactNode;
   onRetry?: () => void;
+  /** The read is running again: Retry shows it. */
+  retrying?: boolean;
+  compact?: boolean;
 }) {
   const t = useT(CATALOGS);
+  if (compact) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
+        {/* A failed read is announced when it appears, not only drawn. */}
+        <span role="alert">{message}</span>
+        {hint}
+        {onRetry && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="h-7 min-w-0 px-2"
+            isLoading={retrying}
+            onPress={onRetry}
+          >
+            {t("retry")}
+          </Button>
+        )}
+      </span>
+    );
+  }
   return (
-    <div className="flex flex-col items-center gap-2 px-3 py-8">
-      <p className="text-[12.5px] text-status-down">{message}</p>
+    <div className="flex items-center gap-3 rounded-medium bg-status-down/[0.06] px-3 py-2.5 ring-1 ring-inset ring-status-down/30">
+      <AlertTriangle
+        className="h-3.5 w-3.5 shrink-0 text-status-down"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <div className="min-w-0 flex-1">
+        <p role="alert" className="text-[12.5px] font-medium text-status-down">
+          {message}
+        </p>
+        {hint}
+      </div>
       {onRetry && (
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="shrink-0"
+          isLoading={retrying}
+          onPress={onRetry}
+        >
           {t("retry")}
         </Button>
       )}

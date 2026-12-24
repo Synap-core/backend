@@ -8,6 +8,9 @@
 
 import { z } from "zod";
 import { decodeHtmlEntities } from "@synap-core/types/text";
+import type { CellBridgeDeclaredReads } from "@synap-core/types/cell-bridge";
+import { assertHtmlPage } from "../../services/document-patch/html-page-check.js";
+import { placeHtmlPage } from "../../services/cells/create-cell-instance.js";
 import { randomUUID } from "crypto";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
@@ -25,15 +28,14 @@ import {
   DocumentRepository,
   eventRepository,
   createDocumentWithContent,
+  createHtmlPage,
   namedDocumentBody,
   documents,
-  and,
   eq,
-  desc,
-  drizzleSql,
   type CreateDocumentInput,
+  holdsAskDefinition,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
-import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
 import { emitSideEffects } from "@synap/events";
 import {
@@ -41,10 +43,7 @@ import {
   type PermissionCheckOpts,
 } from "../../utils/permission-check.js";
 import { assertQuestionMayBeFiled } from "../../services/document-patch/ask-governance.js";
-import {
-  resolveWriteIdempotencyKey,
-  idempotencyWindowSeconds,
-} from "../../utils/write-door-idempotency.js";
+import { resolveWriteIdempotencyKey } from "../../utils/write-door-idempotency.js";
 
 import {
   recordSessionArtifact,
@@ -58,28 +57,75 @@ import {
 import {
   applyDocumentPatch,
   loadPatchDocument,
+  type DiagnosticsOutcome,
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
-import {
-  holdsAskDefinition,
-  materializeAskDefinitions,
-} from "../../services/document-patch/materialize-asks.js";
+import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
-import { diagnoseHtmlPage } from "../../services/document-patch/document-diagnostics.js";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
 } from "../../services/document-scope/document-scope.js";
 import {
   DOCUMENT_READ_FORMATS,
+  type DocumentReadFormat,
   currentDiagnostics,
   projectAgentDocument,
+  projectAgentDocumentAt,
   readsAsMarkdown,
   readsAsPage,
   unparsedDiagnostics,
 } from "../../services/document-patch/read-document.js";
+import { DOCUMENT_AT_MAX_LENGTH } from "../../services/document-patch/document-at.js";
+import { readDocumentAt } from "../../services/document-patch/read-document-at.js";
 
-const logger = createLogger({ module: "hub-documents" });
+/**
+ * The agent read AT a state (`at`): the same projection as the plain read,
+ * on the same read floor (`readDocumentAt` → `loadReadableDocument`, the
+ * floor `documents.get` applies). A past state is served as it was stored:
+ * its diagnostics are not checked (they describe what renders NOW), and a
+ * binary past state names no file door (that door signs the current bytes).
+ */
+async function readAgentDocumentAt(
+  userId: string,
+  input: { documentId: string; format: DocumentReadFormat; at: string }
+) {
+  const read = await readDocumentAt(userId, input.documentId, input.at);
+  const { document: doc, content: raw } = read;
+  const omitted = read.omitted
+    ? {
+        fileUrlPath: read.at.isLatest
+          ? await readableFileEntityIdForDocument(userId, doc).then(
+              (entityId) => (entityId ? `/api/hub/files/${entityId}/url` : null)
+            )
+          : null,
+      }
+    : undefined;
+  const diagnostics: DiagnosticsOutcome = !read.at.isLatest
+    ? {
+        items: null,
+        error: "Not checked: a past version is read as it was stored.",
+      }
+    : readsAsMarkdown(doc, raw) || readsAsPage(doc, raw)
+      ? await currentDiagnostics({
+          documentId: doc.id,
+          workspaceId: doc.workspaceId ?? null,
+          type: doc.type,
+          metadata: doc.metadata,
+          revision: doc.contentRevision,
+          content: raw,
+          readerUserId: userId,
+        })
+      : unparsedDiagnostics(doc, raw);
+  return projectAgentDocumentAt(
+    doc,
+    raw,
+    input.format,
+    diagnostics,
+    omitted,
+    read.at
+  );
+}
 
 export const documentsRouter = router({
   /**
@@ -117,8 +163,8 @@ export const documentsRouter = router({
         // agentUserId: the per-human agent user acting on behalf of userId.
         agentUserId: z.string().uuid().optional(),
         // Optional caller idempotency key. Absent → derived from the document's
-        // stable content (title + type + content/url + workspace). A retry with
-        // the same content returns the prior document instead of a second row.
+        // stable content; stamped on the proposal + document. A retry itself is
+        // held by the write wrapper.
         idempotencyKey: z.string().optional(),
         /**
          * The declared session-output slot this document fulfils, exactly as
@@ -143,6 +189,36 @@ export const documentsRouter = router({
         scope: z.record(z.string(), z.unknown()).nullable().optional(),
         /** The automation bound to refresh it (0387, decision D4). */
         refreshAutomationId: z.string().uuid().nullable().optional(),
+        /**
+         * An html page's DECLARED reads (`CellBridgeDeclaredReads`): a subset
+         * of `CELL_BRIDGE_READ_OPS`, stored in `metadata.reads` and enforced
+         * by the frame read door (`surfaces.frameRead`). Only a
+         * `type: "html"` page takes it. Absent = it declares none: stored
+         * `[]`, so the frame read door refuses every read it makes.
+         */
+        reads: z.unknown().optional(),
+        /**
+         * Place the page as an html-embed CELL too (the cell routes,
+         * `POST /cell-instances/html`): the cell only points at this page.
+         * Auto-applied: placed at once (`cellInstanceId` on the receipt).
+         * Proposed: carried by the proposal and placed on its approval, under
+         * a cell id THIS door reserves. Only a `type: "html"` page in a space
+         * takes it, and only the caller's own html page of that space is
+         * placed (`placeHtmlPage`).
+         */
+        placeAs: z
+          .object({
+            kind: z.literal("html-embed-cell"),
+            /**
+             * IGNORED (kept so earlier callers still parse): the server
+             * reserves the cell id itself, as `POST /cell-instances` does. A
+             * caller-chosen id could name an existing cell and learn from the
+             * reply that it exists (review of backend#1357).
+             */
+            cellId: z.string().uuid().optional(),
+            name: z.string().optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -153,6 +229,31 @@ export const documentsRouter = router({
           code: "BAD_REQUEST",
           message:
             'A `type: "html"` page is not taken with `url`: send the page itself as `content`, or drop `type` to keep a reference to the url.',
+        });
+      }
+      // An html page through the HTML page door's checks (size cap, declared
+      // reads inside the ceiling), refused before anything is filed; its
+      // warnings (what will not run) ride on the receipt.
+      if (input.reads !== undefined && input.reads !== null) {
+        if (input.type !== "html") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              '`reads` declares what an html page reads: only a `type: "html"` document takes it.',
+          });
+        }
+      }
+      const page =
+        input.type === "html"
+          ? assertHtmlPage({ content: input.content, reads: input.reads })
+          : null;
+      const declaredReads: CellBridgeDeclaredReads | undefined =
+        page?.reads ?? undefined;
+      if (input.placeAs && (input.type !== "html" || !input.workspaceId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            'Only a `type: "html"` page in a space is placed as a cell (`placeAs`).',
         });
       }
       // Decode an agent's XML-escaped title once, at the one door both MCP
@@ -172,6 +273,39 @@ export const documentsRouter = router({
         }).content;
       }
       const userId = ctx.userId!;
+      const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
+      const agentUserId = actingAgent ?? userId;
+      // The page placed as a cell (`placeAs`), once the page exists: under an
+      // id reserved HERE (a caller's `cellId` is ignored), or the cell that
+      // already places this page. `placeHtmlPage` refuses any page but the
+      // caller's own html page of this space (a replayed `proposedDocumentId`
+      // may name a page of another space).
+      const placeAs = input.placeAs
+        ? {
+            kind: input.placeAs.kind,
+            cellId: randomUUID(),
+            ...(input.placeAs.name !== undefined
+              ? { name: input.placeAs.name }
+              : {}),
+          }
+        : undefined;
+      const placeCell = async (
+        pageId: string
+      ): Promise<{ cellInstanceId?: string }> =>
+        placeAs && input.workspaceId
+          ? {
+              cellInstanceId: (
+                await placeHtmlPage({
+                  id: placeAs.cellId,
+                  documentId: pageId,
+                  workspaceId: input.workspaceId,
+                  userId,
+                  name: placeAs.name,
+                  agentUserId: actingAgent ?? null,
+                })
+              ).id,
+            }
+          : {};
       // A caller-named id that already names a row: the caller's own live
       // document ⇒ this create already landed (a replay run twice): return
       // it; any other row ⇒ not ours to reuse: mint a fresh id.
@@ -194,13 +328,12 @@ export const documentsRouter = router({
               status: "created" as const,
               ackState: "duplicate-ignored" as const,
               priorDocumentId: taken.id,
+              ...(await placeCell(taken.id)),
             };
           }
           documentId = randomUUID();
         }
       }
-      const actingAgent = await actingAgentUserId(ctx, input.agentUserId);
-      const agentUserId = actingAgent ?? userId;
       const correlationId = randomUUID();
       // Scope + refresher: read and floored (as the principal) BEFORE the
       // gate, so a proposal never carries a scope its author could not read.
@@ -209,13 +342,10 @@ export const documentsRouter = router({
         podDocumentScopeFloor(userId)
       );
 
-      // ── ACK INTEGRITY (C1) — content-hash idempotency ─────────────────────────
-      // The auto-approved path writes a real `documents` row with no proposal to
-      // hash-dedup against, so a client-perceived-failure retry duplicated it.
-      // Derive a stable key from the write's content and (best-effort) return a
-      // prior row created under the same key within the window. The proposed path
-      // is separately covered by the proposal SSOT's own agent hash-dedup; the key
-      // is still stamped into the proposal + document so both are traceable.
+      // A client retry is held by the write wrapper (`guarded-write.ts`,
+      // write_receipts); this door looks up no prior row. The key is still
+      // derived: it is stamped into the proposal + document (the proposal SSOT
+      // hash-dedups identical agent proposals on it).
       const idempotencyKey = resolveWriteIdempotencyKey(
         input.idempotencyKey,
         "create_document",
@@ -228,33 +358,19 @@ export const documentsRouter = router({
           url: input.url ?? null,
         }
       );
-      try {
-        const [priorDoc] = await db
-          .select({ id: documents.id })
-          .from(documents)
-          .where(
-            and(
-              eq(documents.userId, userId),
-              // In-DB cutoff (no bound JS Date — postgres.js 3.4.8 crashes on the
-              // pod image; this lookup is best-effort so it would silently degrade).
-              drizzleSql`${documents.createdAt} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')`,
-              drizzleSql`${documents.metadata} ->> 'idempotencyKey' = ${idempotencyKey}`
-            )
-          )
-          .orderBy(desc(documents.createdAt))
-          .limit(1);
-        if (priorDoc) {
-          return {
-            id: priorDoc.id,
-            documentId: priorDoc.id,
-            status: "created" as const,
-            ackState: "duplicate-ignored" as const,
-            priorDocumentId: priorDoc.id,
-          };
-        }
-      } catch (err) {
-        // Best-effort — a lookup hiccup must never block a real write.
-        logger.warn({ err, userId }, "document dedup lookup failed — writing");
+      // The markdown a question can live in (no url, markdown type): ONE place.
+      // A question there is filed for an agent (below, once governance's dry
+      // run passes); anyone else who cannot file one (an unattributed key) is
+      // refused HERE, before anything is recorded or proposed; a person's
+      // write keeps its bytes (`ask-definition-guard.ts`).
+      const askText =
+        !input.url &&
+        normalizeDocumentType(input.type, "markdown") === "markdown" &&
+        input.content
+          ? input.content
+          : null;
+      if (askText !== null && !actingAgent) {
+        assertNoUnfiledAskDefinition([askText], null, "write", "document");
       }
       const requestedEvent = await auditLog({
         subjectType: "document",
@@ -305,6 +421,18 @@ export const documentsRouter = router({
           // The living document's scope / refresher, as read above; the
           // approval re-reads them through the floor.
           ...scoped,
+          // The page's declared reads: the approval stores them in metadata.
+          ...(declaredReads ? { reads: declaredReads } : {}),
+          // The page placed as an html-embed cell on approval (the cell
+          // routes): the reserved cell id and who placed it.
+          ...(placeAs
+            ? {
+                placeAs: {
+                  ...placeAs,
+                  ...(actingAgent ? { agentUserId: actingAgent } : {}),
+                },
+              }
+            : {}),
         },
       } satisfies PermissionCheckOpts;
       // A question DEFINITION in an agent's markdown (`:::synap-ask` + `ask`)
@@ -313,15 +441,9 @@ export const documentsRouter = router({
       // (`materialize-asks.ts`). Filed only once a dry run of governance (and
       // the agent's proposal cap) does not refuse the write; a replay that
       // already landed returned above and files nothing.
-      if (
-        actingAgent &&
-        !input.url &&
-        normalizeDocumentType(input.type, "markdown") === "markdown" &&
-        input.content &&
-        holdsAskDefinition([input.content])
-      ) {
+      if (askText !== null && actingAgent && holdsAskDefinition([askText])) {
         await assertQuestionMayBeFiled(gateOpts, actingAgent);
-        const materialized = await materializeAskDefinitions([input.content], {
+        const materialized = await materializeAskDefinitions([askText], {
           userId,
           agentUserId: actingAgent,
           sessionId: ambientSessionOf(ctx),
@@ -349,10 +471,7 @@ export const documentsRouter = router({
       // written (the frame policy names no remote origin, so readers' hosts
       // would not run it): the same sentence `synap_get_document` returns in
       // `diagnostics`.
-      const pageWarnings =
-        input.type === "html" && !input.url
-          ? diagnoseHtmlPage(input.content).map((d) => `${d.message} ${d.fix}`)
-          : [];
+      const pageWarnings = page && !input.url ? page.warnings : [];
       const warnings = [
         ...(slotClaimWarning ? [slotClaimWarning] : []),
         ...pageWarnings,
@@ -375,16 +494,11 @@ export const documentsRouter = router({
         // MinIO upload happens in proposals.approve when the user accepts.
         // `deduped` = the proposal SSOT returned an existing identical proposal
         // (an idempotent replay), so report duplicate-ignored, not a fresh propose.
-        const { isJoinGate, proposedMessageFor } =
+        const { proposedMessageFor } =
           await import("../../utils/permission-check.js");
-        // JOIN GATE: no document proposal was filed at all (a workspace-join
-        // request was filed instead), so the pre-allocated `documentId` can
-        // never resolve. Same family as the PHANTOM ENVELOPE ID FIX in
-        // `entities/create.ts`: an id that cannot resolve is worse than an
-        // absent field.
-        const joinGate = isJoinGate(perm.proposalType);
         return {
-          ...(joinGate ? {} : { id: documentId, documentId }),
+          id: documentId,
+          documentId,
           status: "proposed" as const,
           proposalType: perm.proposalType,
           ackState: perm.deduped
@@ -397,10 +511,9 @@ export const documentsRouter = router({
           reviewUrl: perm.reviewUrl,
           message: proposedMessageFor(
             perm.proposalType,
-            "Document creation proposed, awaiting approval",
-            perm.deferred
+            "Document creation proposed, awaiting approval"
           ),
-          // Join gate that KEPT the write: replayed once the join is approved.
+          // KEPT on today's held-writes pack: replayed once it is approved.
           ...(perm.deferred
             ? { deferred: true as const, ref: perm.deferredRef }
             : {}),
@@ -486,23 +599,35 @@ export const documentsRouter = router({
       // create door writes the body (fresh key), the row and the v1 checkpoint
       // (authored `ai` — provenance), and emits `document.create.completed`, so
       // no manual auditLog(completed). Typesense emitSideEffects kept.
-      const created = await createDocumentWithContent(db, eventRepository, {
+      // An html page: the HTML page door (`createHtmlPage`: checked again,
+      // stored as `html` / `text/html`, its reads on `metadata.reads`).
+      const createInput = {
         id: documentId,
         ownerUserId: userId,
         workspaceId: input.workspaceId ?? null,
         title: input.title,
-        type: normalizeDocumentType(input.type, "markdown"),
         content: input.content || "",
-        mimeType: "text/markdown",
-        metadata: { idempotencyKey },
         ...scoped,
         provenance: {
-          createdByKind: "ai_agent",
+          createdByKind: "ai_agent" as const,
           createdByUserId: userId,
           agentUserId: actingAgent,
           correlationId,
         },
-      });
+      };
+      const created = page
+        ? await createHtmlPage(db, eventRepository, {
+            ...createInput,
+            metadata: { idempotencyKey },
+            reads: declaredReads,
+          })
+        : await createDocumentWithContent(db, eventRepository, {
+            ...createInput,
+            type: normalizeDocumentType(input.type, "markdown"),
+            mimeType: "text/markdown",
+            metadata: { idempotencyKey },
+          });
+      const placedCell = await placeCell(created.id);
 
       emitSideEffects({
         subjectType: "document",
@@ -526,7 +651,12 @@ export const documentsRouter = router({
       // never the receipt's pre-minted `targetId` (see the helper).
       await stampAutoApprovedCreate({
         receiptId: "granted" in perm ? perm.autoApprovedProposalId : undefined,
-        record: { documentIds: [created.id] },
+        record: {
+          documentIds: [created.id],
+          ...(placedCell.cellInstanceId
+            ? { cellIds: [placedCell.cellInstanceId] }
+            : {}),
+        },
         door: "hub.documents.create",
       });
 
@@ -535,6 +665,7 @@ export const documentsRouter = router({
         documentId: created.id,
         status: "created" as const,
         ackState: "applied" as const,
+        ...placedCell,
         ...receiptWarnings,
       };
     }),
@@ -552,9 +683,25 @@ export const documentsRouter = router({
         documentId: z.string().uuid(),
         userId: z.string(),
         format: z.enum(DOCUMENT_READ_FORMATS).default("raw"),
+        /**
+         * Which state to read (`document-at.ts`): `latest` (default), `released`,
+         * a release number, a version id or a release label. Only `latest`
+         * carries `revision`; the answer's `at` says which ref resolved.
+         * Absent, the answer is exactly the one this door always gave.
+         */
+        at: z.string().trim().max(DOCUMENT_AT_MAX_LENGTH).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
+      if (input.at !== undefined) {
+        return {
+          document: await readAgentDocumentAt(ctx.userId!, {
+            documentId: input.documentId,
+            format: input.format,
+            at: input.at,
+          }),
+        };
+      }
       const callerContext = await createHubProtocolCallerContext(
         ctx.userId!,
         ctx.scopes || []

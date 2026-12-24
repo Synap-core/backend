@@ -106,6 +106,30 @@ export interface Context {
    */
   personRoster?: boolean;
   /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * Hub app chat turn door (`POST /api/hub/chat/turns`) on the person context it
+   * builds: an app started this turn. The app's grant decided only whether it
+   * may start it; the turn itself reads under the person's Synap AI ceiling
+   * (`ceilingRequired` on its IS delegation, founder 2 Dec 2026,
+   * "chat-turn-grant-model"), and a delegation that cannot be signed refuses
+   * the turn instead of falling back to the stored key.
+   */
+  appTurn?: boolean;
+  /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
+   * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
+   * persisted and sent fenced as untrusted data, and its grant
+   * (`callerGrant`, null for a key with no grant) bounds the turn with the
+   * ceiling (`caller_grant` on the IS delegation).
+   */
+  outsideAgentTurn?: {
+    agentUserId: string;
+    /** The agent as a person reads it (the fence's source line). */
+    agentName: string;
+    callerGrant: import("@synap/database").KeyGrant | null;
+  };
+  /**
    * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
    * its workspace binding, threaded from api-key-auth middleware. They let the
    * hub-protocol tRPC surface apply the SAME service-key workspace confinement
@@ -165,6 +189,18 @@ export interface Context {
   governanceProposalId?: string;
   /**
    * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+   * A door that materializes an IMPORT graph (the approval of a proposal
+   * carrying `PROJECT_PLACEMENT_EXPLICIT_ONLY`, `/import/apply`) sets it so
+   * `entities.create` resolves project placement with `explicitOnly`: a record
+   * files into a project only when its op named one, never into the project of
+   * `ctx.sessionId` (the import's run inherits its parent's project; a vault
+   * import of 31 records leaked into the founder's real project, finding
+   * 53961544). Absent everywhere else: an agent's own capture still files into
+   * its session's project.
+   */
+  projectPlacementExplicitOnly?: true;
+  /**
+   * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
    * A proposal executor calling a router through `createCaller` sets it when
    * `applyProposalApproval` already checked the proof of presence for this
    * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -172,6 +208,13 @@ export interface Context {
    * which files set it.
    */
   presenceChecked?: "applyProposalApproval";
+  /**
+   * INTERNAL CHANNEL — never from a request. An approval executor replaying an
+   * agent's create sets it to the agent that wrote the proposal: the row
+   * records it as its actor. Governance never reads it (the replay carries no
+   * `agentUserId`, so it applies instead of proposing again).
+   */
+  approvedAuthorAgentUserId?: string | null;
   /**
    * The message ID that triggered this hub-protocol request.
    * When set, proposals created during this request are linked to this message.
@@ -198,4 +241,19 @@ export interface Context {
    * exempt entities from the edit check.
    */
   revertPass?: import("../services/reversibility/safe-revert.js").RevertPass;
+  /**
+   * The open-PR read of the enclosing needs-you read (`readAttention`,
+   * `sharedOpenPrRead`), so `proposals.groups` classifies its pending rows
+   * from the SAME one read the owed half and the clusters' order use.
+   * INTERNAL composite-caller channel — createContext never sets it from HTTP.
+   */
+  openPrRead?: import("../services/dev-loop/open-pr-blocking.js").OpenPrBlockingRead;
+  /**
+   * INTERNAL CHANNEL — never from a request. Set by a read that must see the
+   * writes made just before it (a KPI graded on `attention.count` right after
+   * its run's own writes: `measure-check-read.ts`): the needs-you read then
+   * computes afresh instead of answering from a kept one
+   * (`services/signals/attention-share.ts`).
+   */
+  freshAttention?: true;
 }

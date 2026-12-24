@@ -17,6 +17,7 @@ import {
   workspaceDecisionRecordSchema,
 } from "../../../../lib/workspace-decision.js";
 import { uuidQueryParam } from "./_openapi.js";
+import { SOURCE_ROOT_ID_PATTERN } from "../../../../import/import-stable-identity.js";
 
 /**
  * Optional original-input descriptor carried with a proposal-first graph
@@ -483,7 +484,9 @@ export const CaptureStructureResponseSchema = z
     degraded: z.boolean().optional(),
     /**
      * WHY it degraded. Either one of the pod's plumbing reasons
-     * (`is_auth_error` | `is_invalid_response` | `is_empty_result`) or — and
+     * (`is_auth_error` | `is_invalid_response` | `is_empty_result`), the IS
+     * code of a refusal for an AI availability state (`credits_empty`,
+     * `account_quota_exceeded`, `llm_budget_exceeded`, …), or — and
      * this is the one that matters — an Intelligence Service extraction reason
      * (`vision_provider_not_configured`, `pdf_scanned_needs_ocr`,
      * `transcription_provider_not_configured`, `unsupported_type`, …). Kept an
@@ -495,8 +498,11 @@ export const CaptureStructureResponseSchema = z
      * Why it degraded, beside `degradedReason` (which keeps its value):
      * `cause` (`http` | `stream` | `network` | `timeout` | `empty` |
      * `unknown`), the IS `status` when it answered, the structure `attempts`
-     * made, and `failureClass` — the pod's AI failure class (`quota`,
-     * `bad_request`, `upstream`, …) that says whether retrying can help.
+     * made, `failureClass` — the pod's AI failure class (`quota`,
+     * `bad_request`, `upstream`, …) that says whether retrying can help — and
+     * `action`, the payer action the IS stated on an account refusal
+     * (`top_up` | `upgrade` | `fix_payment` | `raise_limit` | `ask_admin` |
+     * `none`).
      * Never the IS body. Open strings: the vocabularies may grow.
      */
     degradedDetail: z
@@ -505,6 +511,7 @@ export const CaptureStructureResponseSchema = z
         status: z.number().int().optional(),
         attempts: z.number().int(),
         failureClass: z.string(),
+        action: z.string().optional(),
       })
       .optional(),
     /**
@@ -704,6 +711,13 @@ export const ImportRequestSchema = z
           /** Source-relative path, e.g. "Projects/Launch.md". */
           path: z.string().min(1).max(1024),
           content: z.string().max(200_000),
+          /**
+           * The space this item goes to (the CLI's `--home-map`). Wins over
+           * the AI's pick and a folder match; refused (403) when it is not a
+           * space the caller may import into with this key. Omitted: the item
+           * follows the request's `workspaceId`, else its folder's space.
+           */
+          workspaceId: z.string().uuid().optional(),
         })
       )
       .min(1)
@@ -717,6 +731,13 @@ export const ImportRequestSchema = z
      * CLI `--dry-run` and pure previews set this so the inbox is not spammed.
      */
     previewOnly: z.boolean().optional(),
+    /**
+     * The source root, the same on every run of it (the CLI's id for a folder
+     * or vault). Each file then keeps one identity across runs: a re-run skips
+     * unchanged files, updates changed ones and reports the missing ones
+     * (`reimport` in the answer). Send it only with the whole root.
+     */
+    sourceRootId: z.string().regex(SOURCE_ROOT_ID_PATTERN).optional(),
   })
   .openapi("ImportRequest");
 

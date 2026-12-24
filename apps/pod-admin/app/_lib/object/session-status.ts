@@ -30,42 +30,35 @@
  */
 
 import {
+  closedNotDoneRecorded,
+  isPlannedSessionStatus,
   isSuspendedSessionStatus,
   isTerminalSessionStatus,
-  type SessionStatus,
 } from "@synap-core/types/focus-sessions";
 import { getEnumTone } from "@synap-core/types/property-render";
 import {
-  isDeliverableDelivered,
-  type DeliverableFacts,
+  statusMark,
+  type CriterionRow,
+  type DeliverableRow,
+  type StatusGlyph,
 } from "@synap-core/types/units";
 import {
+  humanizeToken,
   resolveActionLabel,
   resolveProvenanceLabel,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
+  machinePill,
   statusKindForTone,
-  statusPillFor,
+  statusMarkPill,
 } from "../../(admin)/components/status-tone";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 
 // ─── The mark ────────────────────────────────────────────────────────────────
 
-/** Which glyph the mark wears; the page maps each to its icon. */
-export type SessionGlyph =
-  "draft" | "moving" | "paused" | "scheduled" | "done" | "stopped" | "failed";
-
-const GLYPH: Record<SessionStatus, SessionGlyph> = {
-  active: "moving",
-  forming: "moving",
-  paused: "paused",
-  stale: "paused",
-  scheduled: "scheduled",
-  closed: "done",
-  cancelled: "stopped",
-  failed: "failed",
-};
+/** Which glyph the mark wears (`statusMark`'s, or a draft's); the page maps each to its icon. */
+export type SessionGlyph = StatusGlyph | "draft";
 
 export interface SessionStatusMark {
   kind: StatusKind;
@@ -78,6 +71,8 @@ export interface SessionStatusMark {
 /** The fields the mark and the moves read off a `focusSessions.get` row. */
 export interface SessionStatusFacts {
   status: string;
+  /** Holds the close door's not-done record when it closed with work open. */
+  verificationReport?: unknown;
   triage?: { pending?: boolean | null } | null;
   /** `owner` | `member` — a member reads, never writes (decision C). */
   viewerRole?: string | null;
@@ -103,13 +98,14 @@ export function sessionStatusMark(
       draft: true,
     };
   }
-  const pill = statusPillFor(s.status);
-  if (!pill) return null;
+  const mark = statusMark("session", s.status, {
+    closedNotDone: closedNotDoneRecorded(s.verificationReport),
+  });
+  if (!mark) return null;
   return {
-    ...pill,
-    glyph: Object.hasOwn(GLYPH, s.status)
-      ? GLYPH[s.status as SessionStatus]
-      : null,
+    ...statusMarkPill(mark),
+    // An undeclared word keeps the pill's dot.
+    glyph: mark.category ? mark.glyph : null,
     draft: false,
   };
 }
@@ -148,9 +144,12 @@ function move(key: SessionMoveKey): SessionMove {
   return { key, label: resolveActionLabel(key), ...MOVES[key] };
 }
 
-/** In motion and not yet ended — a person can pause it. */
+/**
+ * In motion and not yet ended — a person can pause it. A planned step
+ * (`forming`) has not started: it is started, like an appointment (P1).
+ */
 export function canPause(status: string): boolean {
-  return status === "active" || status === "forming";
+  return status === "active";
 }
 
 /** Suspended (by a person or by the reaper) — a person can pick it up. */
@@ -170,9 +169,10 @@ const NONE: SessionMoves = { primary: null, more: [] };
 /**
  * The moves from where the session stands:
  *   draft              → Accept · Discard (nothing else until it is decided)
- *   active / forming   → Close · Pause, Cancel
+ *   active             → Close · Pause, Cancel
  *   paused / stale     → Resume · Close, Cancel
- *   scheduled          → Start · Cancel
+ *   scheduled / forming → Start · Cancel (not started: an appointment, a
+ *                        planned step)
  *   closed / cancelled / failed → none
  * A member of a shared session gets none: only its owner changes it.
  */
@@ -184,9 +184,34 @@ export function sessionMoves(s: SessionStatusFacts): SessionMoves {
     return { primary: move("close"), more: [move("pause"), move("cancel")] };
   if (canResume(s.status))
     return { primary: move("resume"), more: [move("close"), move("cancel")] };
-  if (s.status === "scheduled")
+  if (s.status === "scheduled" || isPlannedSessionStatus(s.status))
     return { primary: move("start"), more: [move("cancel")] };
   return NONE;
+}
+
+/**
+ * Whether the header's primary move is the page's ONE filled button. It
+ * steps back (flat) whenever something else on the page is the next move:
+ * getting the work run (nobody runs it), reviewing an import run's items,
+ * a change open on the page (its Approve; review 0d30741a: Close and Approve
+ * were both filled), an agent's hand-back leading the page (answering it is
+ * the next move, decision 79eb0b7b), or a question waiting on the person (its
+ * answer; review 8a3cf0d7: Close and three "Send answer" were filled at rest).
+ */
+export function primaryMoveFilled(input: {
+  runIsTheNextMove: boolean;
+  changeOpen: boolean;
+  handBackOpen?: boolean;
+  reviewIsTheNextMove: boolean;
+  askWaits: boolean;
+}): boolean {
+  return (
+    !input.runIsTheNextMove &&
+    !input.changeOpen &&
+    !input.handBackOpen &&
+    !input.reviewIsTheNextMove &&
+    !input.askWaits
+  );
 }
 
 // ─── Who started it ──────────────────────────────────────────────────────────
@@ -266,33 +291,72 @@ export function draftSummary(
 
 // ─── What it owes ────────────────────────────────────────────────────────────
 
-export interface DeliverableRow {
-  key: string;
-  label: string;
-  done: boolean;
+// The deliverable and criterion rows are read by ONE reader each, in
+// `@synap-core/types/units` (moved 4 Dec 2026, wave 7 slice 6a: the pending
+// session layer reads them too).
+export {
+  criterionRows,
+  deliverableRows,
+  type CriterionRow,
+  type CriterionVerdict,
+  type DeliverableDoor,
+  type DeliverableRow,
+} from "@synap-core/types/units";
+
+/**
+ * Which lanes deliver which output (W7): each child spawned FOR one of this
+ * session's outputs (`forOutput`, from the packet's `children`), grouped by
+ * that output's key. The packet carries the first few children only; a lane
+ * past that cut is named on its own page, not here.
+ */
+export function outputLanes(
+  children: SessionChildren
+): ReadonlyMap<string, LineageRow[]> {
+  const byKey = new Map<string, LineageRow[]>();
+  if (children.state !== "ok") return byKey;
+  for (const row of children.rows) {
+    if (!row.forOutput) continue;
+    const list = byKey.get(row.forOutput) ?? [];
+    list.push(row);
+    byKey.set(row.forOutput, list);
+  }
+  return byKey;
 }
 
 /**
- * The session's declared deliverables (`expectedOutputs`, a JSONB list whose
- * SSOT is `ExpectedOutput` in `@synap/playbooks`). `done` is THE delivered
- * rule (`isDeliverableDelivered`): the pod's own stamp (`status: "done"`), or a
- * confirm / choose the person answered whose decision the pod filed. An
- * agent's `claimedDone` is NOT delivery.
+ * The name of the parent output a lane fills: the label the pod named on the
+ * packet (`forOutputLabel`), else the deliverable's own label (a row read
+ * without it), else its key in words (an output since withdrawn) — never the
+ * raw key. Null for a child spawned for no output.
  */
-export function deliverableRows(raw: unknown): DeliverableRow[] {
-  if (!Array.isArray(raw)) return [];
-  const rows: DeliverableRow[] = [];
-  raw.forEach((item, i) => {
-    if (!item || typeof item !== "object") return;
-    const o = item as DeliverableFacts & { key?: unknown; label?: unknown };
-    if (typeof o.label !== "string" || !o.label.trim()) return;
-    rows.push({
-      key: typeof o.key === "string" && o.key ? o.key : `${i}`,
-      label: o.label.trim(),
-      done: isDeliverableDelivered(o),
-    });
-  });
-  return rows;
+export function fillsOutputLabel(
+  row: Pick<LineageRow, "forOutput" | "forOutputLabel">,
+  deliverables: ReadonlyArray<Pick<DeliverableRow, "key" | "label">>
+): string | null {
+  if (!row.forOutput) return null;
+  return (
+    row.forOutputLabel ??
+    deliverables.find((d) => d.key === row.forOutput)?.label ??
+    (humanizeToken(row.forOutput) || null)
+  );
+}
+
+/**
+ * What the session made (`focusSessions.outputs`), as the page draws it:
+ * nothing yet and a failed read are two facts. A failed read is a section
+ * with its retry, never an omitted one (an EMPTY result and a FAILED read are
+ * different facts). Still loading draws nothing, as before.
+ */
+export type MadeSection<T> =
+  { state: "none" } | { state: "failed" } | { state: "ok"; items: T[] };
+
+export function madeSection<T>(read: {
+  error: unknown;
+  data?: { outputs: T[] } | null;
+}): MadeSection<T> {
+  if (read.error) return { state: "failed" };
+  const items = read.data?.outputs ?? [];
+  return items.length > 0 ? { state: "ok", items } : { state: "none" };
 }
 
 /** The fields of the pod's session verdict (`SessionVerdict`) a mark reads. */
@@ -326,37 +390,6 @@ export function criteriaVerdictMark(
     label: `${v.passed} of ${v.total} ${v.total === 1 ? "criterion" : "criteria"} met`,
     state: resolveStatusLabel(v.state),
   };
-}
-
-export type CriterionVerdict = "pass" | "fail" | "unmeasured" | null;
-
-export interface CriterionRow {
-  key: string;
-  statement: string;
-  /** The CURRENT verdict (the pod picks it: a person's wins); null = not checked yet. */
-  verdict: CriterionVerdict;
-  required: boolean;
-}
-
-/** Criteria + the current evaluation per criterion → one row each. */
-export function criterionRows(
-  criteria: ReadonlyArray<{
-    key: string;
-    statement: string;
-    required?: boolean;
-  }>,
-  evaluations: ReadonlyArray<{
-    criterionKey: string;
-    verdict: "pass" | "fail" | "unmeasured";
-  }>
-): CriterionRow[] {
-  const byKey = new Map(evaluations.map((e) => [e.criterionKey, e.verdict]));
-  return criteria.map((c) => ({
-    key: c.key,
-    statement: c.statement,
-    verdict: byKey.get(c.key) ?? null,
-    required: c.required !== false,
-  }));
 }
 
 /**
@@ -463,6 +496,12 @@ interface LinkedSessionLike {
   title: string;
   status: string;
   statusLabel?: string;
+  /** How it ended (`sessionClosedAs`), when the packet says. */
+  closedAs?: string | null;
+  /** The parent output it was spawned to deliver (W7), on a child. */
+  forOutput?: string | null;
+  /** That output's label on the parent, as the pod named it. */
+  forOutputLabel?: string | null;
 }
 
 /** A linked session as a row: its name, its status mark, its id for the door. */
@@ -471,6 +510,10 @@ export interface LineageRow {
   id: string;
   title: string;
   mark: { kind: StatusKind; label: string } | null;
+  /** The parent output key it delivers (a lane, W7); null otherwise. */
+  forOutput: string | null;
+  /** That output's label as the pod named it; null when it did not. */
+  forOutputLabel: string | null;
 }
 
 export type SessionParent =
@@ -487,7 +530,11 @@ export function lineageRow(s: LinkedSessionLike): LineageRow {
     key: s.id,
     id: s.id,
     title: s.title.trim() || "Untitled session",
-    mark: statusPillFor(s.status),
+    mark: machinePill("session", s.status, {
+      closedNotDone: s.closedAs === "not_done",
+    }),
+    forOutput: s.forOutput?.trim() || null,
+    forOutputLabel: s.forOutputLabel?.trim() || null,
   };
 }
 

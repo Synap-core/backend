@@ -17,8 +17,18 @@
  *     on that computer (from the marketplace when the pod does not have it);
  *     approving it lets the waiting install go right after.
  *
- * The proposer is the computer (its machine agent), the author the pod
- * (`system:installation-self-heal`); the person decides.
+ * The pod files each in its own name (`agentUserId: null`, author
+ * `system:installation-self-heal`; `filedByPod` forces a proposal), never as
+ * the computer's agent: that agent is not the actor, and its action
+ * allow-list (CBAC rung 1) may lack installation.request, which refused the
+ * ask outright (10 Dec 2026). The person decides.
+ *
+ * An ask the pod cannot file is never silent, whatever refused it: settings
+ * nobody gave (a required setting with no default, decision 8023c577), a
+ * definition that no longer passes the computer contract, a computer that
+ * cannot take it (the switch off, a key without the permission), or any
+ * other refusal. Its reason is written on the installation the person looks
+ * at (`statusDetail`, read on the computer page), see {@link noteUnaskable}.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -51,6 +61,25 @@ const defaultDeps: SelfHealAskDeps = {
 async function computerOf(row: InstallationRow) {
   const { loadPersonsComputer } = await import("./installations.js");
   return loadPersonsComputer(row.userId, row.machineUserId);
+}
+
+/**
+ * The pod could not file the ask: say why on the installation the person
+ * looks at, never only in a log. Every refusal (`ask.error` is its sentence,
+ * naming what to do): a self-heal ask that was not filed leaves the
+ * installation stuck, and a stuck state is never silent.
+ */
+async function noteUnaskable(
+  installationId: string,
+  ask: InstallationAsk,
+  sentence: (error: string) => string
+): Promise<boolean> {
+  if (ask.status !== "refused") return false;
+  await db
+    .update(installations)
+    .set({ statusDetail: sentence(ask.error), updatedAt: new Date() })
+    .where(eq(installations.id, installationId));
+  return true;
 }
 
 /** A failure sentence a person reads: the stored one, never a raw blank. */
@@ -107,7 +136,7 @@ export async function askToTryAgainIfStopped(
     if (!computer) return false;
     const ask = await deps.request({
       userId: row.userId,
-      agentUserId: row.machineUserId,
+      agentUserId: null,
       computer,
       capabilityKey: row.capabilityKey,
       action: row.desiredState === "removed" ? "remove" : "install",
@@ -121,11 +150,18 @@ export async function askToTryAgainIfStopped(
         ),
       },
     });
-    if (ask.status !== "proposed")
+    if (ask.status !== "proposed") {
       logger.warn(
         { installationId, status: ask.status },
         "Self-heal try-again ask was not filed as a proposal"
       );
+      await noteUnaskable(
+        installationId,
+        ask,
+        (error) =>
+          `${plainError(row)} The pod could not ask you to try again: ${error}`
+      );
+    }
     return ask.status === "proposed";
   } catch (err) {
     logger.warn(
@@ -153,7 +189,7 @@ export async function askForPrerequisites(
     for (const key of missing) {
       const ask = await deps.request({
         userId: row.userId,
-        agentUserId: row.machineUserId,
+        agentUserId: null,
         computer,
         capabilityKey: key,
         action: "install",
@@ -164,11 +200,18 @@ export async function askForPrerequisites(
         },
       });
       if (ask.status === "proposed") filed += 1;
-      else
+      else {
         logger.warn(
           { installationId: row.id, prerequisite: key, status: ask.status },
           "Prerequisite ask was not filed as a proposal"
         );
+        await noteUnaskable(
+          row.id,
+          ask,
+          (error) =>
+            `It waits for ${key}, which the pod could not ask you for: ${error}`
+        );
+      }
     }
   } catch (err) {
     logger.warn(

@@ -1,0 +1,275 @@
+"use client";
+
+/**
+ * `OpenReader` — big content on `/open/<type>/<id>` read in the whole window
+ * (founder, 27 Nov 2026), instead of inside the receiver card: a view, a
+ * bento, a whiteboard, a document, an HTML page. Which objects read here is
+ * decided ONCE, in `reader-model.ts`; every other object and every other state
+ * keeps the card (`open-shell.tsx`).
+ *
+ *   bar   left: the Synap mark (Home, only for a member or an admin:
+ *         `canGoHome`), then the trail back when the page opened from
+ *         another object (its parents, each a door: a surface opened on its
+ *         object), then the title and its kind noun, then the page's MODES
+ *         when it has some (a document's Read · Source switch, founder 4 Dec
+ *         2026, design V1 f742f9cc: on the title row, at every width).
+ *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
+ *         who the link reaches and copies it, and for a document holds
+ *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
+ *         app"), and ⋯. The title is never a door: the mark is.
+ *   ⋯     what the card showed around the content: its sentence, its facts,
+ *         who is signed in and on which pod, and Advanced. Below `sm` it also
+ *         holds Share and the doors, which leave the bar to the title.
+ *   body  the rest of the window, owning its scroll: no card, no box inside a
+ *         box, no second scrollbar. A view and a stored HTML page fill the
+ *         width; a document the console reads reads at the document frame
+ *         (page grammar §2).
+ *
+ * Keyboard: the bar's order is mark → modes → actions → ⋯ (the title is
+ * text); the modes are one radio group (one tab stop, arrows move the
+ * choice); the ⋯ popover closes on Esc and gives focus back to its button
+ * (React Aria).
+ */
+
+import Link from "next/link";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
+import { MoreHorizontal } from "lucide-react";
+import { StatusPill } from "../(admin)/components/status-pill";
+import {
+  SegmentedChoice,
+  type SegmentedOption,
+} from "../(admin)/components/segmented-choice";
+import { HostName } from "../_lib/host-name";
+import { SynapLockup } from "../_lib/brand/synap-mark";
+import { useReceiverIdentity } from "../_lib/receiver-shell";
+import { AdvancedPanel } from "../_lib/object/advanced-panel";
+import { FactsGrid } from "../_lib/object/facts-grid";
+import { kindLabel } from "../_lib/object/kind-icon";
+import type { ObjectPageProps } from "../_lib/object/object-page";
+import { FillBottomGapContext } from "../_lib/object/content/fill-height";
+import type { PersonSubject } from "../_lib/object/share/person-section";
+import {
+  ShareLiveRegion,
+  ShareMenuView,
+  WithShare,
+  currentShareLink,
+  type ShareState,
+} from "../_lib/object/share/share-menu";
+import { navHref } from "../../lib/console-nav";
+import { openT } from "./copy";
+import {
+  READER_FILL_BOTTOM_GAP,
+  readerBodyClass,
+  type ReaderLayout,
+} from "./reader-model";
+
+/**
+ * How the page's body can be looked at (a document: Read · Source): exactly
+ * one chosen, drawn on the title row as one radio group. Words come from the
+ * page's catalog.
+ */
+export interface ReaderModes {
+  /** The group's accessible name. */
+  label: string;
+  options: readonly SegmentedOption<string>[];
+  active: string;
+  onSelect: (key: string) => void;
+}
+
+type OpenReaderProps = Pick<
+  ObjectPageProps,
+  "header" | "facts" | "advanced" | "children"
+> & {
+  layout: ReaderLayout;
+  modes?: ReaderModes | null;
+  /** The document a copy is made of (Share's Download section); none: a link only. */
+  shareDocumentId?: string | null;
+  /** The view a person can be invited to read (Share with a person). */
+  shareSubject?: PersonSubject | null;
+};
+
+export function OpenReader(props: OpenReaderProps) {
+  // ONE Share state for the page, held here, outside both popovers that
+  // draw the button (the bar, and ⋯ below `sm`): closing ⋯ unmounts its
+  // copy of the button, never a PDF run, its mark or the live region.
+  return (
+    <WithShare
+      documentId={props.shareDocumentId ?? null}
+      subject={props.shareSubject ?? null}
+    >
+      {(share) => <ReaderFrame {...props} share={share} />}
+    </WithShare>
+  );
+}
+
+function ReaderFrame({
+  layout,
+  header,
+  facts,
+  advanced,
+  modes,
+  shareDocumentId,
+  share: shareState,
+  children,
+}: OpenReaderProps & { share: ShareState }) {
+  const t = openT();
+  const { podHost, identity, canGoHome } = useReceiverIdentity();
+  const noun = header.noun ?? kindLabel(header.kind);
+  // The trail's last crumb is this page (its title is the h1).
+  const parents = (header.breadcrumb ?? []).slice(0, -1);
+  const doors =
+    header.primaryAction || header.secondaryActions ? (
+      <>
+        {header.primaryAction}
+        {header.secondaryActions}
+      </>
+    ) : null;
+  const statusPill = header.status ? (
+    <StatusPill
+      kind={header.status.kind}
+      label={header.status.label}
+      icon={header.status.icon}
+      className="shrink-0"
+    />
+  ) : null;
+  const share = (
+    <ShareMenuView
+      link={currentShareLink(null)}
+      audience={shareDocumentId ? "document" : "page"}
+      share={shareState}
+    />
+  );
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-foreground/[0.06] px-3 sm:gap-3 sm:px-4">
+        <SynapLockup
+          href={canGoHome ? navHref("home") : undefined}
+          compactWordmark
+        />
+        <ShareLiveRegion share={shareState} />
+        <span aria-hidden className="h-4 w-px shrink-0 bg-foreground/10" />
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {parents.length > 0 && (
+            <nav
+              aria-label={t("reader.trail.aria")}
+              className="flex min-w-0 max-w-[45%] shrink items-center gap-2"
+            >
+              {parents.map((crumb, i) => (
+                <span
+                  key={`${crumb.label}-${i}`}
+                  className="flex min-w-0 items-center gap-2"
+                >
+                  {crumb.href ? (
+                    <Link
+                      href={crumb.href}
+                      className="min-w-0 truncate rounded-sm text-[13px] text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                      {crumb.label}
+                    </Link>
+                  ) : (
+                    <span className="min-w-0 truncate text-[13px] text-foreground/65">
+                      {crumb.label}
+                    </span>
+                  )}
+                  <span aria-hidden className="shrink-0 text-foreground/35">
+                    /
+                  </span>
+                </span>
+              ))}
+            </nav>
+          )}
+          {/* The title is the part that gives way: it truncates, never below
+              a readable minimum, and keeps its whole text for assistive
+              technology (truncation is visual) and on hover. */}
+          <h1
+            title={header.title}
+            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+          >
+            {header.title}
+          </h1>
+          {header.title !== noun && (
+            <span className="hidden shrink-0 text-[12.5px] text-foreground/60 sm:inline">
+              {noun}
+            </span>
+          )}
+          {/* Below `sm` the state mark folds into ⋯ (with Share and the
+              doors), so a phone's bar keeps the title and the modes. */}
+          {statusPill && (
+            <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
+          )}
+          {modes && (
+            <SegmentedChoice
+              radio
+              ariaLabel={modes.label}
+              options={modes.options}
+              active={modes.active}
+              onSelect={modes.onSelect}
+              className="shrink-0"
+            />
+          )}
+        </div>
+        <div className="hidden shrink-0 items-center gap-2 sm:flex">
+          {share}
+          {doors}
+        </div>
+        <Popover placement="bottom-end">
+          <PopoverTrigger>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="md"
+              aria-label={t("reader.more.aria", { title: header.title })}
+              className="shrink-0"
+            >
+              <MoreHorizontal className="h-4 w-4" aria-hidden />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="min-w-[260px] max-w-[min(92vw,420px)] p-0">
+            <div className="flex w-full flex-col gap-4 p-4">
+              <div className="flex flex-wrap items-center gap-2 sm:hidden">
+                {statusPill}
+                {share}
+                {doors}
+              </div>
+              {header.summary && (
+                <p className="text-[13px] leading-relaxed text-foreground/70">
+                  {header.summary}
+                </p>
+              )}
+              {facts && facts.length > 0 && (
+                <FactsGrid facts={facts} columns={2} />
+              )}
+              {(podHost || identity) && (
+                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 text-[12px] text-foreground/65">
+                  {podHost && <HostName host={podHost} />}
+                  {identity && (
+                    <span className="truncate">
+                      {t("reader.signedInAs", { who: identity })}
+                    </span>
+                  )}
+                </div>
+              )}
+              {advanced && (
+                <div className="border-t border-foreground/[0.06]">
+                  <AdvancedPanel {...advanced} />
+                </div>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </header>
+      <main className="min-h-0 flex-1 overflow-auto" data-reader={layout}>
+        <div className={readerBodyClass(layout)}>
+          {layout === "fill" ? (
+            <FillBottomGapContext.Provider value={READER_FILL_BOTTOM_GAP}>
+              {children}
+            </FillBottomGapContext.Provider>
+          ) : (
+            children
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
 /**
  * The playbook scorecard on PGlite — the real SQL (owner floor, playbook
- * filter, close-event count subquery) feeding the real projection.
+ * filter, time-bounded close-event count) feeding the real projection.
  *
  * Every fixture session exists to DISCRIMINATE one rule; the comment on each
  * says which wrong rule it would expose.
@@ -36,6 +36,7 @@ import {
   computePlaybookScorecard,
   loadPlaybookScorecardRows,
   findOverrides,
+  successfulRunIds,
 } from "./playbook-scorecard.js";
 
 const BASIC =
@@ -91,6 +92,8 @@ async function session(opts: {
   closes?: number;
   /** Stamps `metadata.followedVia` — the ATTACHED marker the SQL reads. */
   attached?: boolean;
+  /** Criteria copied from the session's goal, beside the playbook's. */
+  goalCriteria?: unknown[];
 }): Promise<string> {
   const id = randomUUID();
   await q(
@@ -101,7 +104,7 @@ async function session(opts: {
       opts.userId ?? "user-1",
       opts.status ?? "closed",
       opts.playbookId ?? PLAYBOOK,
-      JSON.stringify(CRITERIA),
+      JSON.stringify([...CRITERIA, ...(opts.goalCriteria ?? [])]),
       JSON.stringify(opts.slots ?? []),
       JSON.stringify(
         opts.attached ? { followedVia: "attach", followedAt: "2026-09-20" } : {}
@@ -174,6 +177,51 @@ beforeAll(async () => {
   await row(ids.other, "copy", "fail", "judge");
   ids.otherPb = await session({ playbookId: OTHER_PLAYBOOK });
   await row(ids.otherPb, "copy", "fail", "judge");
+});
+
+describe("a criterion copied from the run's goal is not the playbook's", () => {
+  it("failed, overridden or alone in being graded, it leaves the scorecard as it was", async () => {
+    const card = async (goalCriteria: unknown[]) => {
+      const playbookId = randomUUID();
+      const good = await session({ playbookId, goalCriteria });
+      await row(good, "tsc", "pass", "evidence");
+      await row(good, "copy", "pass", "judge");
+      const ungraded = await session({ playbookId, goalCriteria });
+      if (goalCriteria.length > 0) {
+        await row(good, "pages", "pass", "judge");
+        await row(good, "pages", "fail", "human", "two pages are missing");
+        await row(ungraded, "pages", "fail", "judge");
+      }
+      const rows = await loadPlaybookScorecardRows(db, {
+        playbookIds: [playbookId],
+        userId: "user-1",
+      });
+      return {
+        card: await computePlaybookScorecard(db, {
+          playbookId,
+          userId: "user-1",
+        }),
+        successful: successfulRunIds(rows.sessions, rows.evaluations).length,
+        // What the weekly lessons scanner turns into proposed lessons.
+        overrides: findOverrides(rows.evaluations).length,
+      };
+    };
+    const without = await card([]);
+    const withGoal = await card([
+      {
+        key: "pages",
+        statement: "All 12 pages migrated",
+        required: false,
+        check: { kind: "judge" },
+        about: "method",
+        fromGoal: randomUUID(),
+      },
+    ]);
+    expect(withGoal).toEqual(without);
+    // Non-vacuous: the good run counts, and only it was evaluated.
+    expect(without.successful).toBe(1);
+    expect(without.card.runs).toMatchObject({ closed: 2, evaluated: 1 });
+  });
 });
 
 describe("playbook scorecard on real SQL", () => {
@@ -274,5 +322,49 @@ describe("playbook scorecard on real SQL", () => {
     });
     expect(card.runs.closed).toBe(1);
     expect(card.criteria.map((c) => c.passRate)).toEqual([null, null]);
+  });
+
+  it("close events are counted PER SESSION, by one events read bounded below by the sessions' creation", async () => {
+    // Each session discriminates a mapping slip: twice (a count collapsed to
+    // "has one"), never (a missing entry read as undefined/NaN, not 0), once.
+    const pb = randomUUID();
+    const twice = await session({ playbookId: pb, closes: 2 });
+    const never = await session({
+      playbookId: pb,
+      status: "active",
+      closes: 0,
+    });
+    const once = await session({ playbookId: pb });
+    // A close event stamped BEFORE its session existed, which the close door
+    // cannot write (`logEvent` stamps the close time). An unbounded read
+    // counts it (2); the bounded read leaves it out (1). This row is what
+    // tells the bounded read apart from the unbounded one.
+    const stray = await session({ playbookId: pb });
+    await q(
+      `insert into events (type, subject_id, subject_type, data, user_id, source, timestamp)
+       values ('focus_session.closed.completed', $1, 'focus_session', '{}'::jsonb, 'user-1', 'api', '2000-01-01T00:00:00Z')`,
+      [stray]
+    );
+
+    // The SQL is copied out BEFORE the restore: `mockRestore` also clears
+    // `mock.calls`.
+    const spy = vi.spyOn(h.client!, "query");
+    const seenSql: string[] = [];
+    const { sessions } = await loadPlaybookScorecardRows(db, {
+      playbookIds: [pb],
+      userId: "user-1",
+    }).finally(() => {
+      seenSql.push(...spy.mock.calls.map((c) => String(c[0])));
+      spy.mockRestore();
+    });
+    expect(
+      Object.fromEntries(sessions.map((s) => [s.id, s.closeEvents]))
+    ).toEqual({ [twice]: 2, [never]: 0, [once]: 1, [stray]: 1 });
+
+    // The events read carries a lower `timestamp` bound: that bound is what
+    // lets TimescaleDB skip the chunks older than the sessions.
+    const eventsReads = seenSql.filter((s) => /from "events"/i.test(s));
+    expect(eventsReads.length).toBeGreaterThan(0);
+    for (const s of eventsReads) expect(s).toMatch(/"timestamp" >= /);
   });
 });

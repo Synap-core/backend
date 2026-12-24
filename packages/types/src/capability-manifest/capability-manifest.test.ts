@@ -14,6 +14,7 @@ import {
   pickComputerSpec,
   normalizeRecipeValues,
   placementRefusal,
+  recipeEffect,
   recipeSchema,
   renderRecipe,
 } from "./index.js";
@@ -200,5 +201,62 @@ describe("renderRecipe — a time given as a number of seconds", () => {
     // Refused before this change and after it.
     expect(() => argv({ start: -2 })).toThrow(/start must be/);
     expect(() => argv({ start: Number.NaN })).toThrow(/start must be a string/);
+  });
+});
+
+describe("recipe effect — what a recipe changes", () => {
+  const SEARCH = {
+    name: "sfx-search",
+    description: "Search the local sound index.",
+    params: {
+      query: { type: "string", description: "Words.", required: true },
+      out: { type: "output", description: "Matches.", required: true },
+    },
+    steps: [{ program: "sfx-index", args: ["search", "{query}", "{out}"] }],
+    gotchas: ["Reads the index only."],
+  };
+
+  it("a recipe may declare it only reads", () => {
+    const r = recipeSchema.parse({ ...SEARCH, effect: "read" });
+    expect(recipeEffect(r)).toBe("read");
+  });
+
+  it("a recipe that declares nothing is a write: every recipe written before the field asks as before", () => {
+    const r = recipeSchema.parse(SEARCH);
+    expect(r).not.toHaveProperty("effect");
+    expect(recipeEffect(r)).toBe("write");
+    expect(
+      recipeEffect(recipeSchema.parse({ ...SEARCH, effect: "write" }))
+    ).toBe("write");
+  });
+
+  it("an effect other than read or write is refused", () => {
+    expect(
+      recipeSchema.safeParse({ ...SEARCH, effect: "readonly" }).success
+    ).toBe(false);
+    expect(recipeSchema.safeParse({ ...SEARCH, effect: true }).success).toBe(
+      false
+    );
+  });
+});
+
+describe("recipe answer — what a run sends back", () => {
+  const ADD = {
+    name: "library-add",
+    description: "Index one file into the library.",
+    params: { path: { type: "string", description: "File.", required: true } },
+    steps: [{ program: "screenlib", args: ["add", "{path}"] }],
+    gotchas: ["Moves the file."],
+  };
+
+  it("a recipe may declare its printed JSON is its answer", () => {
+    expect(recipeSchema.parse({ ...ADD, answer: "json" }).answer).toBe("json");
+  });
+
+  it("a recipe that declares nothing sends no answer, and only json is a value", () => {
+    expect(recipeSchema.parse(ADD)).not.toHaveProperty("answer");
+    expect(recipeSchema.safeParse({ ...ADD, answer: "text" }).success).toBe(
+      false
+    );
   });
 });

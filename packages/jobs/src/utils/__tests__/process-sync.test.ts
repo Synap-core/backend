@@ -8,6 +8,7 @@
  * the proposal, `from` / `to` flat in `data`).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   sessions: [] as Array<Record<string, unknown>>,
@@ -52,75 +53,77 @@ vi.mock("../worker-backlog-release.js", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: () => ({
-      from: (t: { __t: string }) => {
-        const rows = () =>
-          t.__t === "p"
-            ? h.proposal
-              ? [h.proposal]
-              : []
-            : t.__t === "e"
-              ? [{ properties: h.subject }]
-              : t.__t === "f"
-                ? [{ status: h.facetStatus }]
-                : t.__t === "u"
-                  ? h.lastUserLookup && h.userTypes[h.lastUserLookup]
-                    ? [{ userType: h.userTypes[h.lastUserLookup] }]
-                    : []
-                  : h.sessions;
-        const q = {
-          where: () => q,
-          limit: async () => rows(),
-          then: (res: (v: unknown) => unknown) =>
-            Promise.resolve(rows()).then(res),
-        };
-        return q;
-      },
-    }),
-    update: () => ({
-      set: (v: Record<string, unknown>) => {
-        h.updates.push(v);
-        return { where: () => ({ returning: async () => [{ id: "s" }] }) };
-      },
-    }),
-  },
-  focusSessions: h.T.focusSessions,
-  proposals: h.T.proposals,
-  entities: h.T.entities,
-  entityFacets: h.T.entityFacets,
-  users: h.T.users,
-  // The users lookup is by id: remember which id was asked for.
-  eq: (col: unknown, v: unknown) => {
-    if (col === h.T.users.id) h.lastUserLookup = v as string;
-    return {};
-  },
-  and: () => ({}),
-  inArray: () => ({}),
-  isNotNull: () => ({}),
-  listOpenWorkerTargetSessions: async () =>
-    h.targets.filter((t) => !h.stamps.has(`${t.sessionId}:post-1`)),
-  stampWorkerTargetResult: async (i: Record<string, unknown>) => {
-    const key = `${i.sessionId}:${i.entityId}`;
-    if (h.stamps.has(key)) return false;
-    h.stamps.set(key, i);
-    return true;
-  },
-  insertChannelMessage: async (m: Record<string, unknown>) => {
-    h.posts.push(m);
-    return { messageId: "m-1", mirrored: false };
-  },
-  // The one session status write: records the status and columns it writes,
-  // and its compare-and-set (`from`).
-  setSessionStatus: async (
-    _db: unknown,
-    i: { from: unknown; to: string; set?: Record<string, unknown> }
-  ) => {
-    h.updates.push({ ...i.set, status: i.to, from: i.from });
-    return { rows: [{ id: "s" }], transitions: [] };
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: () => ({
+        from: (t: { __t: string }) => {
+          const rows = () =>
+            t.__t === "p"
+              ? h.proposal
+                ? [h.proposal]
+                : []
+              : t.__t === "e"
+                ? [{ properties: h.subject }]
+                : t.__t === "f"
+                  ? [{ status: h.facetStatus }]
+                  : t.__t === "u"
+                    ? h.lastUserLookup && h.userTypes[h.lastUserLookup]
+                      ? [{ userType: h.userTypes[h.lastUserLookup] }]
+                      : []
+                    : h.sessions;
+          const q = {
+            where: () => q,
+            limit: async () => rows(),
+            then: (res: (v: unknown) => unknown) =>
+              Promise.resolve(rows()).then(res),
+          };
+          return q;
+        },
+      }),
+      update: () => ({
+        set: (v: Record<string, unknown>) => {
+          h.updates.push(v);
+          return { where: () => ({ returning: async () => [{ id: "s" }] }) };
+        },
+      }),
+    },
+    focusSessions: h.T.focusSessions,
+    proposals: h.T.proposals,
+    entities: h.T.entities,
+    entityFacets: h.T.entityFacets,
+    users: h.T.users,
+    // The users lookup is by id: remember which id was asked for.
+    eq: (col: unknown, v: unknown) => {
+      if (col === h.T.users.id) h.lastUserLookup = v as string;
+      return {};
+    },
+    and: () => ({}),
+    inArray: () => ({}),
+    isNotNull: () => ({}),
+    listOpenWorkerTargetSessions: async () =>
+      h.targets.filter((t) => !h.stamps.has(`${t.sessionId}:post-1`)),
+    stampWorkerTargetResult: async (i: Record<string, unknown>) => {
+      const key = `${i.sessionId}:${i.entityId}`;
+      if (h.stamps.has(key)) return false;
+      h.stamps.set(key, i);
+      return true;
+    },
+    insertChannelMessage: async (m: Record<string, unknown>) => {
+      h.posts.push(m);
+      return { messageId: "m-1", mirrored: false };
+    },
+    // The one session status write: records the status and columns it writes,
+    // and its compare-and-set (`from`).
+    setSessionStatus: async (
+      _db: unknown,
+      i: { from: unknown; to: string; set?: Record<string, unknown> }
+    ) => {
+      h.updates.push({ ...i.set, status: i.to, from: i.from });
+      return { rows: [{ id: "s" }], transitions: [] };
+    },
+  })
+);
 // The REAL event name and dual-emit rule (lifecycle-transition.ts), so this
 // suite follows the emitter, never a copy of it.
 vi.mock("@synap/events", async () => {
@@ -132,7 +135,8 @@ vi.mock("@synap/events", async () => {
     isDualEmittedStatusUpdate: actual.isDualEmittedStatusUpdate,
   };
 });
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("../stage-advance.js", () => ({

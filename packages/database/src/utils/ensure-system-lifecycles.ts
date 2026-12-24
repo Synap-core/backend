@@ -59,14 +59,19 @@ export const SYSTEM_LIFECYCLES: ReadonlyArray<{
       { key: "cancelled", category: "lost" },
     ],
   },
+  // Decision — accepting or rejecting one is the person's call (founder D1,
+  // 21 Dec 2026, plan aad5dabc S5): an agent's move there is always a
+  // proposal, and a proposed decision's next step is the person's, taken in
+  // place on its own page. `superseded` stays open to agents (a newer
+  // decision replaces an older one).
   {
     profileSlug: "decision",
     propertySlug: "decisionStatus",
     options: [
       { key: "proposed", category: "open" },
-      { key: "accepted", category: "done" },
+      { key: "accepted", category: "done", humanOnly: true },
       { key: "superseded", category: "lost" },
-      { key: "rejected", category: "lost" },
+      { key: "rejected", category: "lost", humanOnly: true },
     ],
   },
   {
@@ -110,6 +115,21 @@ export const SYSTEM_LIFECYCLES: ReadonlyArray<{
       { key: "retired", category: "lost", humanOnly: true },
     ],
   },
+  // App — an app made ON the pod (a site, a private app, a landing page;
+  // design 490b7334, Lane D1b). A draft is what the Website Factory or a
+  // playbook just made; `live` is entered only by a person: the publish step's
+  // move (after its check) reaches it as a proposal the person approves, and a
+  // playbook app is born live in the bundle the person approves (founder,
+  // 7 Dec 2026). `retired` ends it, also a person's call.
+  {
+    profileSlug: "app",
+    propertySlug: "appStatus",
+    options: [
+      { key: "draft", category: "open" },
+      { key: "live", category: "done", humanOnly: true },
+      { key: "retired", category: "lost", humanOnly: true },
+    ],
+  },
 ];
 
 /**
@@ -123,6 +143,25 @@ export function systemLifecycleKeys(propertySlug: string): string[] {
     throw new Error(`No system lifecycle declares "${propertySlug}"`);
   }
   return decl.options.map((o) => o.key);
+}
+
+/**
+ * The first option key of the core lifecycle on `propertySlug` in one
+ * category (e.g. the `done` option of `appStatus`), so a caller names a state
+ * by its meaning, never by a word typed again.
+ */
+export function systemLifecycleKeyIn(
+  propertySlug: string,
+  category: LifecycleOption["category"]
+): string {
+  const decl = SYSTEM_LIFECYCLES.find((d) => d.propertySlug === propertySlug);
+  const option = decl?.options.find((o) => o.category === category);
+  if (!option) {
+    throw new Error(
+      `No system lifecycle option "${category}" on "${propertySlug}"`
+    );
+  }
+  return option.key;
 }
 
 export interface EnsureSystemLifecyclesResult {

@@ -39,6 +39,7 @@ import {
 import {
   LIFECYCLE_CATEGORY_TONE,
   holdDevRefLabel,
+  holdResumesAt,
   parseHoldDevRef,
   parseHoldMovesRef,
   parseHoldWaitRef,
@@ -342,7 +343,7 @@ const HOLD_SUBJECT_NOUN: Readonly<Record<string, string>> = {
   entity: "entity",
 };
 
-/** What resumes a hold on a dev fact (`pr:` / `main:` / `job:`), or null when `moves` names none. */
+/** What resumes a hold on a dev fact (`pr:` / `main:` / `job:` / `ai:`), or null when `moves` names none. */
 function devHoldResumes(
   moves: string,
   to: string | null | undefined
@@ -354,7 +355,13 @@ function devHoldResumes(
     case "pr":
       return to === "closed"
         ? `resumes when ${name} is closed`
-        : `resumes when ${name} merges`;
+        : to === "checks_failed"
+          ? `resumes when the checks of ${name} fail`
+          : to === "checks_green"
+            ? `resumes when the checks of ${name} pass`
+            : to === "settles"
+              ? `resumes when ${name} fails its checks, merges or is closed`
+              : `resumes when ${name} merges`;
     case "main":
       return `resumes when ${name} is green`;
     // A person reads the tests, never a devbox job's name (D-R4).
@@ -364,6 +371,8 @@ function devHoldResumes(
         : to === "failed"
           ? "resumes when the tests fail"
           : "resumes when the tests finish";
+    case "ai":
+      return "resumes when AI is available again";
   }
 }
 
@@ -372,11 +381,14 @@ function devHoldResumes(
  * long, and what resumes it — "Review slot frees up · for 3h · resumes
  * tomorrow", "for 2h · resumes when backend#539 merges". `null` when the hold
  * says none of it. The status words come from the vocabulary; the times from
- * the one value format.
+ * the one value format. A dated hold resumes when the sweep resumes it
+ * (`holdResumesAt`: the start of its day in the owner's zone `timeZone`, the
+ * sweep's default zone when none is known), never at midnight UTC.
  */
 export function holdLine(
   hold: Pick<RecordedHold, "since" | "until" | "reason"> | null | undefined,
-  now: number = Date.now()
+  now: number = Date.now(),
+  timeZone?: string | null
 ): string | null {
   if (!hold) return null;
   const parts: string[] = [];
@@ -386,7 +398,10 @@ export function holdLine(
   if (held) parts.push(`for ${held}`);
   const until = hold.until;
   if (until && "date" in until) {
-    const when = formatUntil(until.date, now);
+    const at = holdResumesAt({ until }, timeZone);
+    // As epoch ms: an ISO string at midnight UTC would be read as a whole day
+    // in the process's zone by the value format.
+    const when = at ? formatUntil(Date.parse(at), now) : "";
     if (when) parts.push(`resumes ${when}`);
   } else if (until && "moves" in until) {
     const dev = devHoldResumes(until.moves, until.to);

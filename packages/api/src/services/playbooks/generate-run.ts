@@ -41,8 +41,10 @@ import {
   entities,
   getDb,
   isNull,
+  insertPlaybookRun,
   playbookRuns,
   proposals,
+  runHolder,
 } from "@synap/database";
 import type {
   Playbook,
@@ -702,22 +704,20 @@ export async function executeGenerateRun(
       });
       if (open) return { kind: "open" as const, run: open };
     }
-    const [inserted] = await tx
-      .insert(playbookRuns)
-      .values({
-        workspaceId: input.workspaceId,
-        playbookId: playbook.id,
-        sessionId: null,
-        executor: "generate",
-        ...(input.runOn ? { runOn: input.runOn } : {}),
-        status: "running",
-        input: resolution.values,
-        createdBy: input.userId,
-        definitionSnapshot: buildDefinitionSnapshot(playbook),
-        generation: base,
-      })
-      .returning();
-    return { kind: "new" as const, run: inserted! as PlaybookRun };
+    const inserted = await insertPlaybookRun(tx, {
+      workspaceId: input.workspaceId,
+      playbookId: playbook.id,
+      sessionId: null,
+      executor: "generate",
+      ...(input.runOn ? { runOn: input.runOn } : {}),
+      // The pod makes the one call itself, now: it holds the run at once.
+      holder: runHolder("machine", null, true),
+      input: resolution.values,
+      writerUserId: input.userId,
+      definitionSnapshot: buildDefinitionSnapshot(playbook),
+      generation: base,
+    });
+    return { kind: "new" as const, run: inserted as PlaybookRun };
   });
   if (claimed.kind === "open") {
     const open = claimed.run;

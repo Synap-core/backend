@@ -55,6 +55,23 @@ export function isLiveKey(key: Pick<ComputerKeyLike, "state"> | null): boolean {
   return key?.state === "active" || key?.state === "expiring";
 }
 
+/**
+ * A computer's name as a person says it: trimmed, without the `.local` a Mac
+ * puts on its hostname. The CLI drops `.local` from the label a key carries
+ * (`api_keys.instance_label`) while the enrolled computer keeps
+ * `os.hostname()`, so one Mac read as two names ("MacBook-Pro" and
+ * "MacBook-Pro.local"). Every reader that SHOWS or MATCHES a computer name by
+ * its words goes through this one rule.
+ */
+export function plainComputerName(name: string | null | undefined): string {
+  return (name ?? "").trim().replace(/\.local$/i, "");
+}
+
+/** The key two computer names are compared on: {@link plainComputerName}, any case. */
+export function computerNameKey(name: string | null | undefined): string {
+  return plainComputerName(name).toLowerCase();
+}
+
 /** The word for a computer that holds no key. */
 export const NO_KEY_LABEL = "No key";
 

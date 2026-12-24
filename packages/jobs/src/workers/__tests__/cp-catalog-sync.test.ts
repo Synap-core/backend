@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * Boundary test for cp-catalog-sync. We mock the DB layer and stub global
@@ -63,15 +64,17 @@ const sourcesMock = vi.hoisted(() => ({
   syncThirdParty: vi.fn(async () => ({ state: "ok" })),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: dbMock,
-  drizzleSql: { raw: vi.fn() },
-  and: vi.fn(),
-  eq: vi.fn(),
-  notInArray: vi.fn(),
-  recordCatalogSyncStamp: recordStampMock,
-  readMarketplaceSources: sourcesMock.read,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: dbMock,
+    drizzleSql: { raw: vi.fn() },
+    and: vi.fn(),
+    eq: vi.fn(),
+    notInArray: vi.fn(),
+    recordCatalogSyncStamp: recordStampMock,
+    readMarketplaceSources: sourcesMock.read,
+  })
+);
 
 vi.mock("../marketplace-source-sync.js", () => ({
   syncThirdPartySource: sourcesMock.syncThirdParty,
@@ -85,7 +88,8 @@ vi.mock("@synap/database/schema", () => ({
   },
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => loggerMock,
 }));
 

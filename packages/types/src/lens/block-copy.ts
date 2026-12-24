@@ -13,6 +13,9 @@
  *                    is the phone's.
  *   block.placeholder.*  the ONE placeholder of a block a client cannot draw
  *                    ({@link BLOCK_PLACEHOLDER_STATES}, `./block-placeholder`).
+ *   block.door.*, block.image.*  the door of a block a client opens elsewhere
+ *                    and knows why, and an image it names instead of showing
+ *                    (`./block-door`).
  *
  * DRAFT French, awaiting the founder's review with the vocabulary's.
  */
@@ -47,6 +50,25 @@ export const en = {
   "block.placeholder.open": "Open in app",
   /** The act of a failed block. */
   "block.placeholder.retry": "Try again",
+
+  /** The door's why: a live block whose data the client cannot read yet. */
+  "block.door.why.needsRead": "Its data doesn’t reach this page yet.",
+  /** The door's why: a block that runs as its own page (a generated or installed cell: a frame cannot hold a frame). */
+  "block.door.why.ownPage": "It runs as its own page.",
+  /** The door's why: an embedded web page (the client loads nothing from the web). */
+  "block.door.why.webPage": "Web pages don’t load inside a document.",
+  /** The door's why: a view whose layout this client does not draw. */
+  "block.door.why.layout": "This layout draws in the app.",
+  /** The door's act for a web page: open it (the host asks first). */
+  "block.door.openPage": "Open the page",
+  /** An image from the web: why it is named, not shown. */
+  "block.image.why.web": "Images from the web don’t load in this page.",
+  /** The act of an image that is named, not shown. */
+  "block.image.open": "Open image",
+  /** A stored image whose read failed: retryable. */
+  "block.image.failed": "Couldn’t load this image",
+  /** A stored image the reader may not read. No retry. */
+  "block.image.noAccess": "This image isn’t shared with you",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -70,6 +92,19 @@ export const fr: Catalog<typeof en> = {
   "block.placeholder.failed.title": "Impossible de charger ce bloc",
   "block.placeholder.open": "Ouvrir dans l’app",
   "block.placeholder.retry": "Réessayer",
+
+  "block.door.why.needsRead":
+    "Ses données n’arrivent pas encore jusqu’à cette page.",
+  "block.door.why.ownPage": "Ce bloc s’ouvre dans sa propre page.",
+  "block.door.why.webPage":
+    "Les pages web ne se chargent pas dans un document.",
+  "block.door.why.layout": "Cette disposition s’affiche dans l’app.",
+  "block.door.openPage": "Ouvrir la page",
+  "block.image.why.web":
+    "Les images du web ne se chargent pas dans cette page.",
+  "block.image.open": "Ouvrir l’image",
+  "block.image.failed": "Impossible de charger cette image",
+  "block.image.noAccess": "Cette image n’est pas partagée avec vous",
 };
 
 /** The key of each attention class's empty title: a new class without its words fails the build. */

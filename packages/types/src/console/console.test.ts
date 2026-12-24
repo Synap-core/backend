@@ -1,22 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
   CONSOLE_DOORS_PATH,
+  CONSOLE_FEATURE_MARKS,
+  CONSOLE_PAGE_FEATURES,
   CONSOLE_PAGES,
   DESKTOP_PLACE_CONSOLE_PAGE,
   POD_ADMIN_SYSTEM_SLUG,
   accessRequestConsoleTarget,
   consoleLink,
   consoleRoleFromWorkspaces,
+  consoleViewFor,
   desktopPlaceConsoleTarget,
   isPodAdminMembership,
   consoleHref,
+  consolePageServed,
   consolePath,
   consoleTargetAudience,
   consoleTargetVisibleTo,
   consoleVerbLabel,
   publishedConsoleOrigin,
+  showsOperations,
   type ConsoleTarget,
 } from "./index.js";
+import { UIPreferencesSchema } from "../preferences/schemas.js";
 
 const ORIGIN = "https://pod-admin.example.org";
 
@@ -84,7 +90,7 @@ describe("consoleHref", () => {
 
   it("builds object pages with encoded segments", () => {
     expect(consoleHref(ORIGIN, { page: "computer", id: "m/1" })).toBe(
-      `${ORIGIN}/computers/m%2F1`
+      `${ORIGIN}/devices/m%2F1`
     );
     expect(consoleHref(ORIGIN, { page: "agent", id: "a/1" })).toBe(
       `${ORIGIN}/agents/a%2F1`
@@ -170,6 +176,16 @@ describe("access requests", () => {
     expect(consoleVerbLabel(t!)).toBe("Review in console");
   });
 
+  // Access P3: a refused key's request to widen it is decided on its own
+  // Review page, by the key's owner or a pod admin (a member opens theirs).
+  it("routes a widen request to its review page (member)", () => {
+    const t = accessRequestConsoleTarget({ kind: "access-request", id: "a1" });
+    expect(t).toEqual({ page: "accessRequest", id: "a1" });
+    expect(consoleHref(ORIGIN, t!)).toBe(`${ORIGIN}/access/requests/a1`);
+    expect(consoleTargetVisibleTo(t!, "member")).toBe(true);
+    expect(consoleVerbLabel(t!)).toBe("Review in console");
+  });
+
   it("is null for anything else", () => {
     expect(accessRequestConsoleTarget({ kind: "entity", id: "e" })).toBeNull();
     expect(accessRequestConsoleTarget({ kind: "issuer", id: "" })).toBeNull();
@@ -184,6 +200,16 @@ describe("audience (admin links for admins only)", () => {
       { page: "review" },
       { page: "review", type: "changes" },
       { page: "accountSecurity" },
+      // Read-only for a member (decision 8ec6b558): reads floored on them.
+      { page: "tools" },
+      { page: "tools", focus: "c" },
+      { page: "rules" },
+      // Lane M: read-only lists floored on them; an install is a request.
+      { page: "automations" },
+      { page: "members", focus: "u" },
+      { page: "marketplace" },
+      // Their own sources (`connectors.sources` mine).
+      { page: "sources" },
     ] as ConsoleTarget[]) {
       expect(consoleTargetVisibleTo(t, "member"), t.page).toBe(true);
     }
@@ -191,7 +217,6 @@ describe("audience (admin links for admins only)", () => {
 
   it("hides admin pages, Review's Access view and object pages from members", () => {
     for (const t of [
-      { page: "members" },
       { page: "keys", focus: "k" },
       { page: "review", type: "access", focus: "i" },
       { page: "computer", id: "m" },
@@ -262,19 +287,19 @@ describe("consoleLink", () => {
   });
 
   // L8 (focus wave, 5 Nov): a member's desktop computer row had no door,
-  // though /my-computers/<id> is where a member manages their own computer.
+  // though /my-devices/<id> is where a member manages their own computer.
   it("sends a member's computer to its member page, an admin's to the admin one", () => {
     for (const role of ["member", null, undefined] as const) {
       expect(
         consoleLink(ORIGIN, role, { page: "computer", id: "m/1" })
       ).toEqual({
-        href: `${ORIGIN}/my-computers/m%2F1`,
+        href: `${ORIGIN}/my-devices/m%2F1`,
         label: "Manage in console",
       });
     }
     expect(
       consoleLink(ORIGIN, "admin", { page: "computer", id: "m/1" })?.href
-    ).toBe(`${ORIGIN}/computers/m%2F1`);
+    ).toBe(`${ORIGIN}/devices/m%2F1`);
     expect(
       consoleLink(ORIGIN, "member", { page: "computer", id: " " })
     ).toBeNull();
@@ -347,5 +372,92 @@ describe("isPodAdminMembership / consoleRoleFromWorkspaces", () => {
         { systemSlug: "pod-admin", role: "admin" },
       ])
     ).toBe("admin");
+  });
+});
+
+describe("consoleViewFor (founder, 15 Dec 2026: the owner sees the member console by default)", () => {
+  it("always gives a pod admin the admin console, whatever their choice", () => {
+    expect(consoleViewFor("admin", false)).toBe("admin");
+    expect(consoleViewFor("admin", true)).toBe("admin");
+  });
+
+  it("gives the owner the member console until they turn operations on", () => {
+    expect(consoleViewFor("owner", false)).toBe("member");
+    expect(consoleViewFor("owner", true)).toBe("admin");
+  });
+
+  it("never gives anyone else the admin console", () => {
+    expect(consoleViewFor(null, false)).toBe("member");
+    expect(consoleViewFor(null, true)).toBe("member");
+  });
+});
+
+describe("showsOperations (the owner's own choice, in uiPreferences.console)", () => {
+  it("is on only when the person saved true", () => {
+    expect(showsOperations({ console: { showOperations: true } })).toBe(true);
+    expect(showsOperations({ console: { showOperations: false } })).toBe(false);
+  });
+
+  it("survives a whole uiPreferences write (the schema strips unknown keys)", () => {
+    const parsed = UIPreferencesSchema.parse({
+      console: { showOperations: true },
+      sidebarCollapsed: true,
+    });
+    expect(showsOperations(parsed)).toBe(true);
+  });
+
+  it("is off for a row with no choice or a malformed one", () => {
+    for (const prefs of [
+      null,
+      undefined,
+      {},
+      { console: null },
+      { console: "on" },
+      { console: { showOperations: "true" } },
+      { review: { groupBy: "package" } },
+    ]) {
+      expect(showsOperations(prefs), JSON.stringify(prefs)).toBe(false);
+    }
+  });
+});
+
+describe("console page feature marks (an older pod does not serve every page)", () => {
+  it("keeps the wire names a client compares", () => {
+    expect(CONSOLE_PAGE_FEATURES).toEqual({
+      governance: "approvals-page",
+      writeLimits: "approvals-limits-calibration",
+      calibration: "approvals-limits-calibration",
+    });
+    expect([...CONSOLE_FEATURE_MARKS].sort()).toEqual([
+      "approvals-limits-calibration",
+      "approvals-page",
+    ]);
+  });
+
+  it("names Approvals' tuning pages and the review settings", () => {
+    expect(consolePath({ page: "writeLimits" })).toBe("/approvals/limits");
+    expect(consolePath({ page: "calibration" })).toBe("/approvals/calibration");
+    expect(consolePath({ page: "reviewSettings" })).toBe("/settings/review");
+    expect(CONSOLE_PAGES.reviewSettings.audience).toBe("member");
+  });
+
+  it("serves a marked page only where the pod lists its mark", () => {
+    const newer = ["agent-seats", "approvals-page"];
+    expect(consolePageServed("governance", newer)).toBe(true);
+    expect(consolePageServed("writeLimits", newer)).toBe(false);
+    expect(
+      consolePageServed("calibration", [
+        ...newer,
+        "approvals-limits-calibration",
+      ])
+    ).toBe(true);
+    // An older pod: no `features`, or only the agent seats.
+    expect(consolePageServed("governance", undefined)).toBe(false);
+    expect(consolePageServed("governance", ["agent-seats"])).toBe(false);
+  });
+
+  it("serves an unmarked page on every pod", () => {
+    expect(consolePageServed("reviewSettings", undefined)).toBe(true);
+    expect(consolePageServed("tools", null)).toBe(true);
   });
 });

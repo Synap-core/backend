@@ -71,6 +71,23 @@ describe("renderer binding scope reaches the resolver", () => {
     );
   });
 
+  it("the scope carries the project context only through the visibility floor (0487)", () => {
+    expect(body, "the door accepts the host's project").toMatch(
+      /projectId:\s*z\.string\(\)\.uuid\(\)\.optional\(\)/
+    );
+    const scope = /const scope = \{([\s\S]*?)\};/.exec(body)?.[1] ?? "";
+    expect(
+      scope,
+      "an unchecked projectId hands a project's looks to someone who cannot read the project"
+    ).toMatch(/projectId:\s*await readableBindingProject\(/);
+    const hub = read("../routers/hub-protocol/profiles.ts");
+    expect(procedure(hub, "getEffectiveRenderers")).toMatch(
+      /projectId:\s*input\.projectId/
+    );
+    const rest = read("../routers/hub-protocol/rest/profiles.ts");
+    expect(rest).toMatch(/c\.req\.query\("projectId"\)/);
+  });
+
   it("both Hub Protocol doors forward subjectId to the same procedure", () => {
     const hub = read("../routers/hub-protocol/profiles.ts");
     const hubBody = procedure(hub, "getEffectiveRenderers");

@@ -25,7 +25,6 @@ export const adminInvitations = pgTable(
   },
   (table) => ({
     emailIdx: index("idx_admin_invitations_email").on(table.email),
-    tokenHashIdx: index("idx_admin_invitations_token_hash").on(table.tokenHash),
   })
 );
 

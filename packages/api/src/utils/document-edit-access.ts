@@ -69,6 +69,7 @@ import {
   livePodMemberWhere,
   views,
   getWorkspaceMembership,
+  membershipHolderIds,
 } from "@synap/database";
 import { AccessContext, scopedDb } from "../access/index.js";
 // The access index registers the object-room floors
@@ -92,7 +93,8 @@ const PROJECT_WRITE_ROLES = ["owner", "admin", "editor"];
  */
 const POD_WRITE_ROLES = ["owner", "admin", "member"];
 
-export type DocumentRow = typeof documents.$inferSelect;
+/** A documents row as the API reads it: never `workingState` (the live room's Y.Doc; `scopedDb` leaves it out). */
+export type DocumentRow = Omit<typeof documents.$inferSelect, "workingState">;
 type ViewRow = typeof views.$inferSelect;
 
 /**
@@ -144,7 +146,10 @@ export async function loadReadableDocument(
   ).findFirst<ViewRow>(views, { where: eq(views.documentId, documentId) });
   const owned = view
     ? await db.query.documents.findFirst({
-        where: eq(documents.id, documentId),
+        columns: { workingState: false },
+        // A deleted document is no one's: the scoped read above hides it, and
+        // so does this widening.
+        where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
       })
     : undefined;
   if (!owned) {
@@ -189,7 +194,7 @@ export async function loadReadableDocumentTitles(
   const owned = await db
     .select({ id: documents.id, title: documents.title })
     .from(documents)
-    .where(inArray(documents.id, viaView));
+    .where(and(inArray(documents.id, viaView), isNull(documents.deletedAt)));
   for (const d of owned) out.set(d.id, d.title);
   return out;
 }
@@ -409,7 +414,7 @@ async function isProjectMemberOf(
       and(
         eq(entities.documentId, documentId),
         isNull(entities.deletedAt),
-        eq(projectMembers.userId, userId),
+        inArray(projectMembers.userId, membershipHolderIds(userId)),
         roles ? inArray(projectMembers.role, roles) : undefined
       )
     )
@@ -432,6 +437,7 @@ async function isPodSharedDocument(
     .where(
       and(
         eq(documents.id, documentId),
+        isNull(documents.deletedAt),
         podSharedDocumentWhere(documents.workspaceId, documents.id, userId)
       )
     )

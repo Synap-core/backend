@@ -199,6 +199,19 @@ describe("goal marks", () => {
     expect(mark).toMatchObject({ reason: "approval", count: 2, refs: [] });
   });
 
+  it("a day hold counts to the start of that day in the owner's zone, not UTC midnight", () => {
+    const now = new Date("2026-10-19T12:00:00.000Z").getTime();
+    const since = new Date(now - 3_600_000).toISOString();
+    const until = { date: "2026-10-20" };
+    // Tokyo (UTC+9): the day starts 2026-10-19T15:00Z, 3h away (UTC midnight is 12h away).
+    expect(holdLine({ since, until }, now, "Asia/Tokyo")).toBe(
+      "for 1h · resumes in 3h"
+    );
+    expect(holdLine({ since, until }, now, "UTC")).toBe(
+      "for 1h · resumes in 12h"
+    );
+  });
+
   it("the hold line: why, for how long, what resumes it — or nothing when the hold says none", () => {
     const now = NOW.getTime();
     const since = new Date(now - 3 * 3_600_000).toISOString();
@@ -230,12 +243,24 @@ describe("goal marks", () => {
     expect(line("pr:synap-core/backend#539", "closed")).toBe(
       "for 2h · resumes when backend#539 is closed"
     );
+    expect(line("pr:synap-core/backend#539", "checks_failed")).toBe(
+      "for 2h · resumes when the checks of backend#539 fail"
+    );
+    expect(line("pr:synap-core/backend#539", "checks_green")).toBe(
+      "for 2h · resumes when the checks of backend#539 pass"
+    );
+    expect(line("pr:synap-core/backend#539", "settles")).toBe(
+      "for 2h · resumes when backend#539 fails its checks, merges or is closed"
+    );
     expect(line("main:synap-core/app-bases")).toBe(
       "for 2h · resumes when app-bases main is green"
     );
     expect(line("job:kit-h")).toBe("for 2h · resumes when the tests finish");
     expect(line("job:kit-h", "failed")).toBe(
       "for 2h · resumes when the tests fail"
+    );
+    expect(line("ai:available")).toBe(
+      "for 2h · resumes when AI is available again"
     );
   });
 
@@ -389,6 +414,43 @@ describe("Done when", () => {
     });
   });
 
+  it("a claim of another check tells the judge what was checked instead; the same check, or an older pod, says nothing", () => {
+    const noteOf = (over: object) =>
+      goalCriterionRows(
+        goal({
+          criteria: [
+            crit("c", "claimed", {
+              claim: {
+                by: null,
+                byName: "Ana",
+                sessionId: "s",
+                sessionTitle: "Run",
+                evidence: null,
+                note: "60 %",
+                at: "2026-10-23T06:00:00.000Z",
+                ...over,
+              },
+            }),
+          ],
+        }),
+        person(JUDGE)
+      )[0]!.claim!.note;
+    expect(
+      noteOf({
+        sameCheck: false,
+        checkedAs: "threshold 50",
+        askedAs: "threshold 90",
+      })
+    ).toBe(
+      "Passed “threshold 50”, but this asks “threshold 90”. Accept it only if it also meets this one. 60 %"
+    );
+    expect(noteOf({ sameCheck: false, checkedAs: null })).toMatch(
+      /^Passed another check than the one asked here\. 60 %$/
+    );
+    expect(noteOf({ sameCheck: true })).toBe("60 %");
+    expect(noteOf({})).toBe("60 %");
+  });
+
   it("a claim says who claimed it, from which run (a door) and the evidence bag's own words — nothing when the pod sends none", () => {
     const claimed = crit("c", "claimed", {
       claim: {
@@ -498,6 +560,8 @@ describe("Done when", () => {
       expect(Object.keys(goalCopy.en)).toEqual([
         "goal.criterion.servedBy.nobody",
         "goal.criterion.servedBy.more",
+        "goal.criterion.claim.otherCheck",
+        "goal.criterion.claim.otherCheckUnknown",
       ]);
     });
   });

@@ -6,6 +6,7 @@
  * the rest), the needs-you push, the event append, and the decision entity
  * door (CAPTURED — the update an answer makes is asserted).
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -28,8 +29,12 @@ const h = vi.hoisted(() => ({
   notified: [] as Array<Record<string, unknown>>,
   closed: [] as Array<Record<string, unknown>>,
   asked: [] as Array<Record<string, unknown>>,
+  roomLines: [] as string[],
 }));
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -50,7 +55,16 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
+  // `slot_asked` is OWED and delivered by the outbox (durable-events E2,
+  // FULL): captured at the real door.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      if (f.type.includes("slot_asked")) h.asked.push(f.data);
+    }),
+    emitSideEffects: async () => undefined,
+  };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
   logEvent: async (_u: string, type: string, data: Record<string, unknown>) => {
@@ -91,6 +105,17 @@ vi.mock("../../focus-sessions/complete-session.js", () => ({
     return { session: { id: p.sessionId } };
   },
 }));
+// The key's channel floor has its own suite; here the room is readable.
+vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canUserSeeChannel: async () => true,
+}));
+vi.mock("../../messaging/post-message.js", () => ({
+  postChannelMessage: async (p: { content: string }) => {
+    h.roomLines.push(p.content);
+    return { messageId: "m" };
+  },
+}));
 vi.mock("../decision-entity-door.js", () => ({
   createDecisionEntity: async () => {
     throw new Error("must not CREATE — the slot names its decision");
@@ -109,8 +134,12 @@ import {
   focusSessions,
   entities,
   podSettings,
+  messages,
+  eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
+import { readFileSync } from "node:fs";
+import { citedAnswerProperties } from "../cited-answer.js";
 import { decisionAskReactor } from "../decision-ask-reactor.js";
 import { retireUnaskedDecisionAsks } from "../retire-unasked-decision-asks.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
@@ -131,10 +160,28 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const AGENT = "22222222-2222-4222-8222-222222222222";
+const OPTIONS = [
+  { label: "Per seat", value: "seat" },
+  { label: "Usage based", value: "usage" },
+];
+/**
+ * A decision row. A `proposed` one carries real alternatives (`OPTIONS`)
+ * unless it names its own or is `bare`: the reactor asks only those (founder
+ * D1, 21 Dec 2026).
+ */
 async function decision(
   props: Record<string, unknown>,
-  createdByKind: string | null = "ai_agent"
+  createdByKind: string | null = "ai_agent",
+  opts: { bare?: boolean } = {}
 ) {
+  if (
+    props.decisionStatus === "proposed" &&
+    !opts.bare &&
+    !("decisionOptions" in props) &&
+    !("alternatives" in props)
+  ) {
+    props = { ...props, decisionOptions: OPTIONS };
+  }
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, properties, system_data, created_by_kind, agent_user_id, created_at, updated_at)
@@ -192,21 +239,20 @@ const slotsCarrying = async (decisionId: string) =>
       .map((o) => ({ sessionId: r.id, ...o }) as Record<string, unknown>)
   );
 
-const OPTIONS = [
-  { label: "Per seat", value: "seat" },
-  { label: "Usage based", value: "usage" },
-];
-
 describe("a proposed decision asks the person (W3)", () => {
   beforeAll(async () => {
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       entities,
       podSettings,
+      messages,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    await h.client!.exec(pgliteWaitsDdl());
   }, 120_000);
   afterAll(async () => h.client?.close());
   beforeEach(() => {
@@ -215,6 +261,136 @@ describe("a proposed decision asks the person (W3)", () => {
     h.notified.length = 0;
     h.closed.length = 0;
     h.asked.length = 0;
+    h.roomLines.length = 0;
+  });
+
+  // ── Recorded from the person's answer (`cited-answer.ts`, B5) ────────────
+
+  async function room(agent = AGENT) {
+    const id = await session();
+    const channelId = randomUUID();
+    await q(
+      `update focus_sessions set channel_id = $2, agent_ids = $3 where id = $1`,
+      [id, channelId, `{${agent}}`]
+    );
+    return { sessionId: id, channelId };
+  }
+  async function said(
+    channelId: string,
+    content: string,
+    userId = OWNER,
+    authorType = "human"
+  ) {
+    const id = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, timestamp)
+       values ($1, $2, 'user', $3, $4, $5, now())`,
+      [id, channelId, authorType, content, userId]
+    );
+    return id;
+  }
+  const cite = (fromAnswer: { messageId?: string; quote?: string }) =>
+    citedAnswerProperties({ userId: OWNER, agentUserId: AGENT, fromAnswer });
+  async function record(fromAnswer: { messageId?: string; quote?: string }) {
+    const cited = await cite(fromAnswer);
+    if (cited.status !== "cited") throw new Error(cited.reasonCode);
+    return decision(cited.properties);
+  }
+  const tap = (sessionId: string, confirmed: boolean) =>
+    answerExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Pricing model",
+      text: confirmed ? "Yes" : "No",
+      messageId: null,
+      value: { type: "confirm", confirmed },
+    });
+
+  it("a cited message: ONE confirm card with the words the pod read, nothing decided", async () => {
+    const { sessionId, channelId } = await room();
+    const messageId = await said(channelId, "Go per seat");
+    const id = await record({ messageId });
+    await fire(id, "create");
+    const slots = await slotsCarrying(id);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      sessionId,
+      why: "From a room message under your name: “Go per seat”",
+      ask: {
+        mode: "confirm",
+        prompt: "Pricing model",
+        yes: { label: "Accept" },
+        no: { label: "Not what I said" },
+      },
+    });
+    expect(h.updates).toEqual([]);
+  });
+
+  it("a terminal quote: the card says the agent relays it; Accept by the person accepts", async () => {
+    const sid = await session();
+    const id = await record({ quote: "per seat for now" });
+    await fire(id, "create", sid);
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.why).toBe(
+      "Your words, as the agent relays them: “per seat for now”"
+    );
+    expect(h.updates).toEqual([]);
+    await tap(sid, true);
+    expect(h.updates).toEqual([
+      expect.objectContaining({
+        id,
+        properties: expect.objectContaining({ decisionStatus: "accepted" }),
+      }),
+    ]);
+    expect(h.roomLines).toEqual([]);
+  });
+
+  it("“Not what I said” rejects it and says so in the session room", async () => {
+    const { sessionId, channelId } = await room();
+    const id = await record({ messageId: await said(channelId, "not sure") });
+    await fire(id, "create");
+    await tap(sessionId, false);
+    expect(h.updates[0]!.properties.decisionStatus).toBe("rejected");
+    expect(h.roomLines).toEqual([
+      "Not what I said. The decision “Pricing model” is rejected.",
+    ]);
+  });
+
+  it("a message id written by hand that holds no words of theirs is shown as relayed", async () => {
+    const sid = await session();
+    const { channelId } = await room();
+    const messageId = await said(channelId, "agent text", OWNER, "ai_agent");
+    const id = await decision({
+      decisionStatus: "proposed",
+      answerMessageId: messageId,
+      answerQuote: "I agree",
+    });
+    await fire(id, "create", sid);
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.why).toBe("Your words, as the agent relays them: “I agree”");
+  });
+
+  it("refuses another person's message, and a room the agent is not on", async () => {
+    const mine = await room();
+    const theirs = await said(mine.channelId, "yes", randomUUID());
+    expect(await cite({ messageId: theirs })).toMatchObject({
+      reasonCode: "FROM_ANSWER_NOT_THE_PERSONS",
+    });
+    const other = await room("33333333-3333-4333-8333-333333333333");
+    expect(
+      await cite({ messageId: await said(other.channelId, "yes") })
+    ).toMatchObject({ reasonCode: "FROM_ANSWER_ROOM_NOT_YOURS" });
+  });
+
+  it("tripwire: the citing module writes no status but `proposed`", () => {
+    const src = readFileSync(
+      new URL("../cited-answer.ts", import.meta.url),
+      "utf8"
+    );
+    expect(src).not.toContain("decision-entity-door");
+    expect(
+      [...src.matchAll(/decisionStatus:\s*"(\w+)"/g)].map((m) => m[1])
+    ).toEqual(["proposed"]);
   });
 
   it("homes the ask in the writing session, as a choose with the recommendation marked", async () => {
@@ -268,7 +444,7 @@ describe("a proposed decision asks the person (W3)", () => {
     expect(await slotsCarrying(id)).toHaveLength(1);
   });
 
-  it("no known session ⇒ a one-slot session named after it; no options ⇒ a confirm that says what each answer does", async () => {
+  it("no known session ⇒ a one-slot session named after it, its title the slot's label", async () => {
     const id = await decision({
       decisionStatus: "proposed",
       summary: "Pricing model",
@@ -282,16 +458,53 @@ describe("a proposed decision asks the person (W3)", () => {
     // only restates the title is not repeated as the why.
     expect(slot!.label).toBe("Pricing model");
     expect(slot).not.toHaveProperty("why");
-    // No prompt: the title heads the card, the answers say what they do.
-    expect(slot!.ask).toEqual({
-      mode: "confirm",
-      yes: { label: "Accept", description: "Marks it accepted" },
-      no: { label: "Reject", description: "Marks it rejected" },
-    });
     // The asker and the cause, stamped server-side: the card's door.
     expect(slot).toMatchObject({
       askedBy: AGENT,
       askCause: { kind: "decision", ref: { kind: "entity", id } },
+    });
+  });
+
+  // Founder D1 (21 Dec 2026, plan aad5dabc S5): a card only when there is
+  // something to choose between. Accept / Reject is a person-only status
+  // move on the decision itself, its needs-you row derived from its status.
+  it("NO real alternatives ⇒ no card and no session: the person decides on the decision itself", async () => {
+    const sid = await session();
+    const homed = await decision(
+      { decisionStatus: "proposed", summary: "Seats until usage data." },
+      "ai_agent",
+      { bare: true }
+    );
+    // One option is not a choice; prose alternatives list nothing.
+    const one = await decision({
+      decisionStatus: "proposed",
+      decisionOptions: [OPTIONS[0]],
+      alternatives: "We looked at usage pricing but it was too early.",
+    });
+    await fire(homed, "create", sid);
+    await fire(one, "create");
+    expect(await slotsCarrying(homed)).toEqual([]);
+    expect(await slotsCarrying(one)).toEqual([]);
+    expect(h.createdSessions).toEqual([]);
+    expect(h.notified).toEqual([]);
+  });
+
+  it("an `alternatives` LIST ⇒ a choose: the decision itself (recommended) against each listed alternative", async () => {
+    const id = await decision({
+      decisionStatus: "proposed",
+      alternatives:
+        "- Usage based — Bills by API call (recommended)\n* Flat fee\nnot a list line\n2. Free tier only — No revenue yet",
+    });
+    await fire(id, "create");
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.ask).toEqual({
+      mode: "choose",
+      options: [
+        { label: "Pricing model", recommended: true },
+        { label: "Usage based", description: "Bills by API call" },
+        { label: "Flat fee" },
+        { label: "Free tier only", description: "No revenue yet" },
+      ],
     });
   });
 
@@ -390,7 +603,10 @@ describe("a proposed decision asks the person (W3)", () => {
   it("a MOVE into proposed asks on its transition; the move's dual-emitted update is not matched", async () => {
     const sid = await session();
     const id = await decision({ decisionStatus: "accepted" });
-    await setProps(id, { decisionStatus: "proposed" });
+    await setProps(id, {
+      decisionStatus: "proposed",
+      decisionOptions: OPTIONS,
+    });
     const tr = { ...move(id, "accepted", "proposed"), sessionId: sid };
     expect(decisionAskReactor.match!(tr)).toBe(true);
     await decisionAskReactor.handler(tr, { boss: {} as never });
@@ -481,14 +697,14 @@ describe("a proposed decision asks the person (W3)", () => {
       sessionId: sid,
       userId: OWNER,
       expectedLabel: slot!.label as string,
-      text: "No — not before the October data",
+      text: "Per seat — not before the October data",
       messageId: null,
-      value: { type: "confirm", confirmed: false },
+      value: { type: "chip", chip: { label: "Per seat", value: "seat" } },
     });
     const [update] = h.updates;
     expect(update!.properties).toMatchObject({
-      decisionStatus: "rejected",
-      chosenOption: "no",
+      decisionStatus: "accepted",
+      chosenOption: "seat",
       rationale:
         "Dated, falsifiable.\n\nWhen deciding: not before the October data",
     });
@@ -720,6 +936,92 @@ describe("a proposed decision asks the person (W3)", () => {
       for (const id of [reasked, named, filed]) {
         expect((await slotsCarrying(id))[0]).not.toHaveProperty("retiredAt");
       }
+    });
+  });
+
+  describe("who set a decision's default (the timeout arm, P5)", () => {
+    // The write's audit row is where the author comes from: `events` stands
+    // since the suite's setup (`pgliteWaitsDdl`, a question's Wait appends there).
+    const stampOf = async (id: string) =>
+      (
+        await q<{ system_data: Record<string, unknown> }>(
+          `select system_data from entities where id = $1`,
+          [id]
+        )
+      ).rows[0]!.system_data.defaultOptionBy as
+        Record<string, unknown> | undefined;
+    const auditRow = async (id: string, agentUserId: string | null) => {
+      const eventId = randomUUID();
+      await q(
+        `insert into events (id, type, subject_id, subject_type, data, user_id, agent_user_id)
+         values ($1, 'entities.update.completed', $2, 'entity', '{}'::jsonb, $3, $4)`,
+        [eventId, id, OWNER, agentUserId]
+      );
+      return eventId;
+    };
+
+    it("an update that changed defaultOption is stamped from ITS audit row: person, or agent", async () => {
+      const mine = await decision(
+        {
+          decisionStatus: "proposed",
+          decisionOptions: OPTIONS,
+          defaultOption: "seat",
+        },
+        null
+      );
+      const payload = (id: string, eventId: string) => ({
+        subjectType: "entity",
+        action: "update",
+        subjectId: id,
+        userId: OWNER,
+        eventId,
+        data: { profileSlug: "decision", "changed.defaultOption": true },
+      });
+      await decisionAskReactor.handler(
+        payload(mine, await auditRow(mine, null)) as never,
+        { boss: {} as never }
+      );
+      expect(await stampOf(mine)).toMatchObject({
+        option: "seat",
+        kind: "person",
+      });
+
+      const theirs = await decision(
+        {
+          decisionStatus: "proposed",
+          decisionOptions: OPTIONS,
+          defaultOption: "seat",
+        },
+        null
+      );
+      await decisionAskReactor.handler(
+        payload(theirs, await auditRow(theirs, AGENT)) as never,
+        { boss: {} as never }
+      );
+      expect(await stampOf(theirs)).toMatchObject({ kind: "agent" });
+    });
+
+    it("CONTROL: an edit that did not touch defaultOption stamps nothing (rules out 'the last writer of anything owns the default')", async () => {
+      const id = await decision(
+        {
+          decisionStatus: "proposed",
+          decisionOptions: OPTIONS,
+          defaultOption: "seat",
+        },
+        null
+      );
+      await decisionAskReactor.handler(
+        {
+          subjectType: "entity",
+          action: "update",
+          subjectId: id,
+          userId: OWNER,
+          eventId: await auditRow(id, null),
+          data: { profileSlug: "decision", "changed.title": true },
+        } as never,
+        { boss: {} as never }
+      );
+      expect(await stampOf(id)).toBeUndefined();
     });
   });
 });

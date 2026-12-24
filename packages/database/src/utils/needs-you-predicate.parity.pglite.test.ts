@@ -17,7 +17,18 @@
  *   - a cause read by truthiness (`askCause: {}`, an array, an empty asker);
  *   - `owedSince` aged off a non-canonical stamp (a SQL cast would THROW on
  *     `0000-00-00`; the rule keeps it);
- *   - a commitment aged into Review later (stakes, a secret, a gate, a relay).
+ *   - a commitment aged into Review later (stakes, a secret, a gate, a relay);
+ *   - a PLANNED step (forming, P2) read as owing: every class on it is NULL,
+ *     before the machine and commitment arms (a gate, a decision ask no
+ *     agent filed, a person deliverable, a stopped session);
+ *   - the clocks' time bound (the Stopped cutoff: the page clocks' `since`,
+ *     and the per-row reads' default) moving a class: an old clock beside a
+ *     recent start must still read live, an old clock beside an old start
+ *     stopped; every row runs bounded, per row and through the page clocks.
+ *     `started_at` is NOT NULL, as in the schema (0114): a session with no
+ *     start is the rule's case only (`rule.test.ts`), never a stored row;
+ *   - an ask on ended work that blocks an open PR read as Review later
+ *     (lead, 8 Dec 2026: an open PR is live work, it stays in the headline).
  *
  * TEST-ONLY relative import of the authored rule, the
  * `owed-slot-predicate.parity.pglite.test.ts` pattern.
@@ -32,19 +43,32 @@ import { PGlite } from "@electric-sql/pglite";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import {
+  needsYouSessionClassSql,
   needsYouSlotClassSql,
+  openSessionStoppedSql,
+  sessionAgentEventClocks,
+  sessionLastAgentActivitySql,
+  sessionLastAgentWorkSql,
   sessionStoppedOnItsAsksWhere,
   SLOT_ENDS_WITH_SESSION_SQL,
+  SLOT_HAS_ASK_SQL,
 } from "./needs-you-predicate.js";
+import { SESSION_AGENT_CLOCK_SQL } from "../testing/event-projections.js";
 import {
   classifyOwedAsk,
+  needsYouSessionClass,
   type NeedsYouSlotFacts,
 } from "../../../types/src/needs-you/rule.js";
-import { askEndsWithSession } from "../../../types/src/ask/index.js";
+import {
+  askEndsWithSession,
+  effectiveSlotAsk,
+} from "../../../types/src/ask/index.js";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAY = 24 * 3_600_000;
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+/** A per-row read from here reads every row: the exact clock. */
+const EPOCH = new Date(0);
 
 let client: PGlite;
 const dialect = new PgDialect();
@@ -73,6 +97,11 @@ interface SessionFixture {
   /** The ASKING itself: an agent question post / its `slot_asked` event. */
   agentQuestionAt?: string;
   agentAskEventAt?: string;
+  /**
+   * An agent post ANOTHER session sent into this room (`sessionPost` stamp, a
+   * lead writing to a lane) — must never count as this session's agent.
+   */
+  coordinationPostAt?: string;
   /** The session holds an open PR outcome (`blocksOpenPr`, folded in TS). */
   blocksOpenPr?: boolean;
 }
@@ -137,6 +166,18 @@ async function insertSession(
   if (s.agentPostAt) await msg("ai_agent", s.agentPostAt);
   if (s.humanPostAt) await msg("user", s.humanPostAt);
   if (s.agentQuestionAt) await msg("ai_agent", s.agentQuestionAt, "question");
+  if (s.coordinationPostAt)
+    await client.query(
+      `insert into messages (id, channel_id, author_type, timestamp, metadata) values ($1, $2, 'ai_agent', $3, $4::jsonb)`,
+      [
+        randomUUID(),
+        channel,
+        s.coordinationPostAt,
+        JSON.stringify({
+          sessionPost: { intent: "fyi", from: { sessionId: randomUUID() } },
+        }),
+      ]
+    );
   if (s.turnAt || s.turnRunning) {
     await client.query(
       `insert into chat_turns (id, channel_id, status, updated_at) values ($1, $2, $3, $4)`,
@@ -185,6 +226,47 @@ async function sqlClass(
     from focus_sessions fs, jsonb_array_elements(fs.expected_outputs) as slot
     where fs.id = ${id}::uuid`);
   return (rows[0]?.c as string | null) ?? null;
+}
+
+/**
+ * The class of every session of a PAGE in ONE query, its agent events read by
+ * the joined clocks (`sessionAgentEventClocks`, the many-session readers'
+ * form) instead of the per-session `events` reads. `ids` is the clocks'
+ * session source as the readers pass it: a list, or a query.
+ */
+async function sqlClassesOnePage(
+  page: ReadonlyArray<{ id: string; blocksOpenPr: boolean }>,
+  source: "list" | "query" | "bounded"
+): Promise<Map<string, string | null>> {
+  const list = (ids: readonly string[]) =>
+    drizzleSql.join(
+      ids.map((id) => drizzleSql`${id}::uuid`),
+      drizzleSql`, `
+    );
+  const ids = page.map((p) => p.id);
+  const blocking = page.filter((p) => p.blocksOpenPr).map((p) => p.id);
+  // `bounded` is the count's form: events and posts since the stopped clock.
+  const clocks = sessionAgentEventClocks(
+    "fs",
+    source === "query" ? drizzleSql`SELECT id FROM focus_sessions` : ids,
+    source === "bounded"
+      ? { since: new Date(NOW.getTime() - 7 * DAY) }
+      : undefined
+  );
+  const blocks =
+    blocking.length > 0
+      ? drizzleSql`fs.id IN (${list(blocking)})`
+      : drizzleSql`false`;
+  const rows = await run(drizzleSql`
+    select fs.id::text as id,
+           ${needsYouSlotClassSql("fs", NOW, blocks, clocks)} as c
+    from focus_sessions fs
+    left join ${clocks.table} on ${clocks.on},
+    jsonb_array_elements(fs.expected_outputs) as slot
+    where fs.id in (${list(ids)})`);
+  return new Map(
+    rows.map((r) => [r.id as string, (r.c as string | null) ?? null])
+  );
 }
 
 const ASK: NeedsYouSlotFacts = {
@@ -359,13 +441,33 @@ const ROWS: ReadonlyArray<{
     slot: ASK,
   },
   {
-    rulesOut: "no clock at all read as stopped (fails toward keeping)",
-    session: { startedAt: null },
+    rulesOut: "8-day-old evidence read as live",
+    session: { startedAt: ago(20 * DAY), agentPostAt: ago(8 * DAY) },
     slot: ASK,
   },
   {
-    rulesOut: "8-day-old evidence read as live",
-    session: { startedAt: ago(20 * DAY), agentPostAt: ago(8 * DAY) },
+    rulesOut: "an 8-day-old agent event read as live",
+    session: { startedAt: ago(20 * DAY), agentEventAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  // ── an OLD clock: the time bound must not move the class ───────────────
+  {
+    rulesOut: "an 8-day-old agent event before a recent start read as stopped",
+    session: { startedAt: ago(2 * DAY), agentEventAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "an 8-day-old agent post before a recent start read as stopped",
+    session: { startedAt: ago(2 * DAY), agentPostAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "an old event and a fresh post read as stopped",
+    session: {
+      startedAt: ago(20 * DAY),
+      agentEventAt: ago(9 * DAY),
+      agentPostAt: ago(DAY),
+    },
     slot: ASK,
   },
   ...[
@@ -383,6 +485,29 @@ const ROWS: ReadonlyArray<{
     session: { ...LIVE, status },
     slot: ASK,
   })),
+  ...(
+    [
+      [
+        "a planned gate read as a commitment",
+        { askCause: { kind: "gate" }, askedBy: undefined },
+      ],
+      [
+        "a planned machine ask read as From the system",
+        { askCause: { kind: "decision" }, askedBy: undefined },
+      ],
+      ["a planned person deliverable read as owed", { ask: { mode: "act" } }],
+      ["a planned old ask read as Review later", { owedSince: ago(9 * DAY) }],
+    ] as const
+  ).map(([rulesOut, over]) => ({
+    rulesOut,
+    session: { ...LIVE, status: "forming" },
+    slot: { ...ASK, ...over },
+  })),
+  {
+    rulesOut: "a planned step on a quiet session read as Stopped",
+    session: { startedAt: ago(20 * DAY), status: "forming" },
+    slot: ASK,
+  },
   {
     rulesOut: "machine beaten by stopped",
     session: { startedAt: ago(20 * DAY) },
@@ -423,6 +548,27 @@ const ROWS: ReadonlyArray<{
     session: { ...LIVE, status: "closed" },
     slot: { ...ASK, keptOwedAt: ago(DAY) },
   },
+  // ── ended work is never the headline (decision a93a7086) ────────────────
+  ...["closed", "failed", "cancelled"].map((status) => ({
+    rulesOut: `a fresh secret provide (a commitment) on a ${status} session kept in the headline`,
+    session: { ...LIVE, status },
+    slot: {
+      ...ASK,
+      owedSince: ago(DAY),
+      ask: { mode: "provide", provide: { kind: "secret" } },
+    },
+  })),
+  {
+    rulesOut:
+      "an ask blocking an open PR on a closed session kept in the headline",
+    session: { ...LIVE, status: "closed", blocksOpenPr: true },
+    slot: ASK,
+  },
+  {
+    rulesOut: "a stale session read as ended",
+    session: { ...LIVE, status: "stale" },
+    slot: { ...ASK, ask: { mode: "provide", provide: { kind: "secret" } } },
+  },
   // ── working ─────────────────────────────────────────────────────────────
   {
     rulesOut: "running turn ignored",
@@ -452,6 +598,17 @@ const ROWS: ReadonlyArray<{
   {
     rulesOut: "an agent's question not counted as it moving the session",
     session: { startedAt: ago(20 * DAY), agentQuestionAt: ago(2 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "another session's coordination post read as this agent working",
+    session: { agentPostAt: ago(2 * DAY), coordinationPostAt: ago(60_000) },
+    slot: ASK,
+  },
+  {
+    rulesOut:
+      "another session's coordination post read as this agent moving the session",
+    session: { startedAt: ago(20 * DAY), coordinationPostAt: ago(DAY) },
     slot: ASK,
   },
   {
@@ -574,6 +731,18 @@ const ROWS: ReadonlyArray<{
     slot: { ...ASK, status: "done" },
   },
   {
+    rulesOut:
+      "a person's act on CLOSED work blocking an open PR left the headline",
+    session: { ...LIVE, status: "closed", blocksOpenPr: true },
+    slot: { ...ASK, ask: { mode: "act" } },
+  },
+  {
+    rulesOut:
+      "an agent's confirm on CLOSED work blocking an open PR read as Stopped",
+    session: { ...LIVE, status: "closed", blocksOpenPr: true },
+    slot: ASK,
+  },
+  {
     rulesOut: "an open PR rescued a system ask",
     session: { ...LIVE, blocksOpenPr: true },
     slot: { owner: "human", askCause: { kind: "decision" } },
@@ -583,12 +752,15 @@ const ROWS: ReadonlyArray<{
 beforeAll(async () => {
   client = new PGlite();
   await client.exec(`
-    create table focus_sessions (id uuid primary key, status text, expected_outputs jsonb, channel_id uuid, started_at timestamptz, updated_at timestamptz);
+    create table focus_sessions (id uuid primary key, status text, expected_outputs jsonb, channel_id uuid, started_at timestamptz not null, updated_at timestamptz);
     create table messages (id uuid primary key, channel_id uuid, author_type text, timestamp timestamptz, metadata jsonb);
     create table chat_turns (id uuid primary key, channel_id uuid, status text, updated_at timestamptz);
-    create table proposals (id uuid primary key, session_id uuid, agent_user_id text, created_at timestamptz, status text, proposal_type text);
+    create table proposals (id uuid primary key, session_id uuid, agent_user_id text, created_at timestamptz, status text, proposal_type text, target_type text);
     create table events (id uuid primary key, session_id uuid, agent_user_id text, timestamp timestamptz, type text);
   `);
+  // The unbounded page clocks read the agent clock's projection (0550): its
+  // table and triggers from the migration, as on a pod.
+  await client.exec(SESSION_AGENT_CLOCK_SQL);
 }, 60_000);
 
 afterAll(async () => {
@@ -623,6 +795,220 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
         cls: classifyOwedAsk(slot, factsOf(session), NOW),
       });
     }
+  });
+
+  it("one page read (the joined event clocks) agrees on every row", async () => {
+    const page: Array<{
+      id: string;
+      blocksOpenPr: boolean;
+      rulesOut: string;
+      want: string | null;
+    }> = [];
+    for (const { rulesOut, session, slot } of ROWS) {
+      page.push({
+        id: await insertSession(session, [slot]),
+        blocksOpenPr: session.blocksOpenPr === true,
+        rulesOut,
+        want: classifyOwedAsk(slot, factsOf(session), NOW),
+      });
+    }
+    for (const source of ["list", "query", "bounded"] as const) {
+      const got = await sqlClassesOnePage(page, source);
+      expect(
+        page.map((p) => ({ source, rulesOut: p.rulesOut, cls: got.get(p.id) }))
+      ).toEqual(
+        page.map((p) => ({ source, rulesOut: p.rulesOut, cls: p.want }))
+      );
+    }
+  });
+
+  it("the joined clocks read a room many sessions share for each of them", async () => {
+    // The GitHub dev-loop runs share ONE room: the room terms are grouped by
+    // channel and must fan back out to every session of the page in it. Rules
+    // out a room clock keyed by session (the second session reads NULL), a
+    // question counted as work, and a session with no room reading another's.
+    const room = randomUUID();
+    const post = (author: string, ts: string, kind: string) =>
+      client.query(
+        `insert into messages (id, channel_id, author_type, timestamp, metadata) values ($1, $2, $3, $4, $5::jsonb)`,
+        [randomUUID(), room, author, ts, JSON.stringify({ roomPost: { kind } })]
+      );
+    await post("ai_agent", ago(5 * DAY), "update");
+    await post("ai_agent", ago(2 * DAY), "question");
+    await post("bot", ago(DAY), "update");
+    const ids: string[] = [];
+    for (const channel of [room, room, null]) {
+      const id = randomUUID();
+      await client.query(
+        `insert into focus_sessions (id, status, expected_outputs, channel_id, started_at, updated_at)
+         values ($1, 'active', '[]'::jsonb, $2, $3, $4)`,
+        [id, channel, ago(10 * DAY), NOW.toISOString()]
+      );
+      ids.push(id);
+    }
+    const list = drizzleSql.join(
+      ids.map((id) => drizzleSql`${id}::uuid`),
+      drizzleSql`, `
+    );
+    // Per row from the epoch: every row, the exact clock.
+    const read = async (clocks?: ReturnType<typeof sessionAgentEventClocks>) =>
+      run(drizzleSql`
+        select fs.id::text as id,
+               (${sessionLastAgentActivitySql("fs", clocks ?? { since: EPOCH })})::text as activity,
+               (${sessionLastAgentWorkSql("fs", clocks ?? { since: EPOCH })})::text as work
+        from focus_sessions fs
+        ${clocks ? drizzleSql`left join ${clocks.table} on ${clocks.on}` : drizzleSql``}
+        where fs.id in (${list})
+        order by fs.id`);
+    const perRow = await read();
+    // Non-vacuity: both sessions in the room read its posts, and they differ.
+    const inRoom = perRow.filter((r) => r.id !== ids[2]);
+    expect(inRoom).toHaveLength(2);
+    for (const r of inRoom) {
+      expect(r.activity).not.toBeNull();
+      expect(r.work).not.toBeNull();
+      expect(r.activity).not.toBe(r.work);
+    }
+    expect(perRow.find((r) => r.id === ids[2])).toMatchObject({
+      activity: null,
+      work: null,
+    });
+    expect(await read(sessionAgentEventClocks("fs", ids))).toEqual(perRow);
+  });
+
+  it("a grade waiting on its output is in no list; delivered, it needs you (W5)", async () => {
+    const grade = {
+      kind: "criterion",
+      label: "Check: the copy reads well",
+      criterionKey: "copy-reads-well",
+      owner: "human",
+      owedSince: ago(DAY),
+      outputKey: "landing-copy",
+    };
+    const copy = { key: "landing-copy", label: "Landing copy", owner: "agent" };
+    for (const [slots, want] of [
+      [[grade, copy], null],
+      [[grade, { ...copy, status: "done" }], "needs_you"],
+    ] as const) {
+      const id = await insertSession(LIVE, [...slots]);
+      const cls = classifyOwedAsk(
+        grade,
+        { ...factsOf(LIVE), expectedOutputs: slots },
+        NOW
+      );
+      expect(cls).toBe(want);
+      expect(await sqlClass(id)).toBe(cls);
+    }
+  });
+
+  it("a folded question has no card while its head is asked; when the head closes the EARLIEST folded one becomes the head (A5)", async () => {
+    const ask = { mode: "confirm" };
+    const head = {
+      key: "head",
+      label: "Head?",
+      owner: "human",
+      owedSince: ago(DAY),
+      askedBy: "agent-1",
+      ask,
+    };
+    const fold = (key: string, since: string) => ({
+      key,
+      label: `${key}?`,
+      owner: "human",
+      owedSince: since,
+      askedBy: "agent-1",
+      ask,
+      foldedInto: { key: "head", at: since },
+    });
+    const f1 = fold("first", ago(DAY / 2));
+    const f2 = fold("second", ago(DAY / 4));
+    const answered = {
+      ...head,
+      answer: {
+        text: "Yes",
+        messageId: null,
+        answeredBy: "p",
+        answeredAt: ago(DAY / 8),
+      },
+    };
+    const slotClassSql = async (id: string, key: string) =>
+      ((
+        await run(drizzleSql`
+          select ${needsYouSlotClassSql("fs", NOW)} as c
+          from focus_sessions fs, jsonb_array_elements(fs.expected_outputs) as slot
+          where fs.id = ${id}::uuid and slot->>'key' = ${key}`)
+      )[0]?.c as string | null) ?? null;
+    for (const [slots, hidden] of [
+      [[head, f1, f2], { first: true, second: true }],
+      // Promotion: the head answered, the earliest folded one is the head now.
+      [[answered, f1, f2], { first: false, second: true }],
+      // …and once it is answered too, the next one.
+      [
+        [
+          answered,
+          { ...f1, retiredAt: ago(DAY / 9), retiredReason: "lapsed" },
+          f2,
+        ],
+        { first: null, second: false },
+      ],
+    ] as const) {
+      const id = await insertSession(LIVE, [...slots]);
+      for (const slot of slots) {
+        if (!("foldedInto" in slot)) continue;
+        const cls = classifyOwedAsk(
+          slot,
+          { ...factsOf(LIVE), expectedOutputs: slots },
+          NOW
+        );
+        const want = (hidden as Record<string, boolean | null>)[slot.key];
+        if (want === true) expect(cls, slot.key).toBeNull();
+        if (want === false) expect(cls, slot.key).not.toBeNull();
+        expect(await slotClassSql(id, slot.key), slot.key).toBe(cls);
+      }
+    }
+  });
+});
+
+// TRIPWIRE: `openSessionStoppedSql` is the bounded second spelling of "is
+// this open session Stopped?" (the reaper's stopped-on-asks arm reads it).
+// It must say exactly what the rule says (`needsYouSessionClass`) and what
+// the one class derivation says (`needsYouSessionClassSql`) on every open
+// fixture: a change to the Activity clock that misses
+// `sessionAgentActedSinceSql` goes red here.
+describe("openSessionStoppedSql === needsYouSessionClass 'stopped' (open sessions)", () => {
+  const OPEN = ROWS.map((r) => r.session).filter(
+    (s) => !["closed", "cancelled", "failed"].includes(s.status ?? "active")
+  );
+  // The edges of the bounded arm: the cutoff itself (`>=` against `<`), an
+  // old clock beside a recent start, an old proposal (read whole).
+  const EDGES: SessionFixture[] = [
+    { startedAt: ago(30 * DAY), agentPostAt: ago(7 * DAY) },
+    { startedAt: ago(30 * DAY), agentEventAt: ago(7 * DAY + 1) },
+    { startedAt: ago(7 * DAY) },
+    { startedAt: ago(DAY), agentEventAt: ago(10 * DAY) },
+    { startedAt: ago(30 * DAY), agentProposalAt: ago(10 * DAY) },
+    { startedAt: ago(30 * DAY) },
+    { startedAt: ago(30 * DAY), agentQuestionAt: ago(DAY) },
+    { startedAt: ago(30 * DAY), coordinationPostAt: ago(DAY) },
+    { startedAt: ago(30 * DAY), humanPostAt: ago(DAY) },
+  ];
+
+  it("agrees with the rule and the class on every open fixture and edge", async () => {
+    const seen = new Set<boolean>();
+    for (const session of [...OPEN, ...EDGES]) {
+      const id = await insertSession(session, []);
+      const [row] = await run(drizzleSql`
+        select ${openSessionStoppedSql("fs", NOW)} as bounded,
+               (${needsYouSessionClassSql("fs", NOW)} = 'stopped') as class_stopped
+          from focus_sessions fs where fs.id = ${id}::uuid`);
+      const rule = needsYouSessionClass(factsOf(session), NOW) === "stopped";
+      seen.add(rule);
+      expect(
+        { session, bounded: row!.bounded, cls: row!.class_stopped },
+        JSON.stringify(session)
+      ).toEqual({ session, bounded: rule, cls: rule });
+    }
+    expect([...seen].sort()).toEqual([false, true]);
   });
 });
 
@@ -676,6 +1062,53 @@ describe("SLOT_ENDS_WITH_SESSION_SQL === askEndsWithSession", () => {
     }
     // Non-vacuity: both answers occur.
     const answers = SLOTS.map((s) => askEndsWithSession(s as never));
+    expect(answers).toContain(true);
+    expect(answers).toContain(false);
+  });
+});
+
+// THE count (`countNeedsYouOwed`, decision a93a7086) keeps a draft's slot by
+// this; the owed page keeps it by `effectiveSlotAsk` read truthy
+// (`projectOwedSlots` stamps `ask` only when truthy, then `ask != null`).
+// The rows are where a truthiness reading and a JSON-type reading disagree.
+describe("SLOT_HAS_ASK_SQL === effectiveSlotAsk read truthy", () => {
+  const SLOTS: Array<Record<string, unknown>> = [
+    { label: "a", owner: "human", ask: { mode: "confirm" } },
+    { label: "a", owner: "human", ask: {} },
+    { label: "a", owner: "human", ask: [] },
+    { label: "a", owner: "human", ask: "confirm" },
+    { label: "a", owner: "human", ask: "" },
+    { label: "a", owner: "human", ask: 1 },
+    { label: "a", owner: "human", ask: 0 },
+    { label: "a", owner: "human", ask: true },
+    { label: "a", owner: "human", ask: false },
+    // A stored falsy ask is not nullish: no decision confirm is derived.
+    { label: "a", owner: "human", ask: false, blockedReason: "decision" },
+    { label: "a", owner: "human", ask: null, blockedReason: "decision" },
+    { label: "a", owner: "human", blockedReason: "decision" },
+    {
+      label: "a",
+      owner: "human",
+      blockedReason: "decision",
+      kind: "playbook_param",
+    },
+    { label: "a", owner: "human", blockedReason: "credential" },
+    { label: "a", owner: "agent", blockedReason: "decision" },
+    { label: "a", owner: "human" },
+  ];
+
+  it("agrees on every slot", async () => {
+    for (const slot of SLOTS) {
+      const rows = await run(drizzleSql`
+        select ${SLOT_HAS_ASK_SQL} as a
+        from (select ${JSON.stringify(slot)}::jsonb as slot) t`);
+      expect({ slot, asks: rows[0]!.a }).toEqual({
+        slot,
+        asks: !!effectiveSlotAsk(slot as never),
+      });
+    }
+    // Non-vacuity: both answers occur.
+    const answers = SLOTS.map((s) => !!effectiveSlotAsk(s as never));
     expect(answers).toContain(true);
     expect(answers).toContain(false);
   });

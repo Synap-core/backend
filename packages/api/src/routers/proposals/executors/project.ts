@@ -16,15 +16,18 @@ import {
   focusSessions,
   getWorkspaceMembership,
   transitionProposal,
+  holdEchoes,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { auditLog } from "../../../utils/audit-log.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { projectsRouter } from "../../projects.js";
 import { startTrack } from "../../../services/tracks/tracks-service.js";
 import type { Context } from "../../../context.js";
 import type { UsedWorkspaceOutcome } from "../../../services/projects/create-project.js";
+import { assertMayApproveParent } from "../../../services/projects/project-parent.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 
@@ -117,6 +120,12 @@ export function registerProjectExecutors(): void {
           message: "No workspace access",
         });
       }
+      if (typeof innerData.parentProjectId === "string") {
+        await assertMayApproveParent({
+          parentProjectId: innerData.parentProjectId,
+          userId,
+        });
+      }
       const projectCaller = projectsRouter.createCaller({
         db,
         authenticated: true as const,
@@ -155,6 +164,11 @@ export function registerProjectExecutors(): void {
                 (id): id is string => typeof id === "string"
               ),
             }
+          : {}),
+        // Re-checked by the create itself, today: still visible, still room
+        // for a level, the name still free.
+        ...(typeof innerData.parentProjectId === "string"
+          ? { parentProjectId: innerData.parentProjectId }
           : {}),
       });
       assertApplied(created);
@@ -270,6 +284,14 @@ export function registerProjectExecutors(): void {
         });
       }
 
+      if (typeof innerData.parentProjectId === "string") {
+        await assertMayApproveParent({
+          parentProjectId: innerData.parentProjectId,
+          projectId,
+          userId,
+        });
+      }
+
       // Act as the project's OWNER, not the approver — the same choice
       // `project/archive` below makes, and for the same reason:
       // `ProjectRepository.update` gates `.where(eq(projects.userId, userId))`,
@@ -362,11 +384,24 @@ export function registerProjectExecutors(): void {
             ...("mainGoalId" in innerData
               ? { mainGoalId: innerData.mainGoalId as string | null }
               : {}),
+            // `in`: `null` CLEARS the parent. Re-checked by the update.
+            ...("parentProjectId" in innerData
+              ? { parentProjectId: innerData.parentProjectId as string | null }
+              : {}),
             ...("settings" in innerData
               ? { settings: innerData.settings as Record<string, unknown> }
               : {}),
             ...("metadata" in innerData
               ? { metadata: innerData.metadata as Record<string, unknown> }
+              : {}),
+            // `in`: `null` REMOVES the link. Merged against the project's
+            // metadata now, at approval; the door re-parses its shape.
+            ...("hostedOn" in innerData
+              ? {
+                  hostedOn: innerData.hostedOn as Parameters<
+                    typeof projectCaller.update
+                  >[0]["hostedOn"],
+                }
               : {}),
           })
         );
@@ -572,17 +607,35 @@ export function registerProjectExecutors(): void {
       const gravityAppeared = Number(linkCount) > 0 || Number(memberCount) > 0;
 
       if (!gravityAppeared && project.status !== "archived") {
-        const eventRepo = new EventRepository(sql);
-        const projectRepo = new ProjectRepository(db, eventRepo);
-        // Act as the OWNER — ProjectRepository.update gates on userId, and
-        // pod-wide projects are owned by their creator.
-        await projectRepo.update(
-          projectId,
-          { status: "archived" },
-          project.userId
-        );
+        // The archive and its fact commit together (durable events W-d1).
+        // The fact's id and time are shared by the repository's echo and the
+        // owed fact: the delivery adopts the echo as its ONE events row.
+        const fact = { id: randomUUID(), at: new Date() };
+        const echoes = holdEchoes(new EventRepository(sql));
+        const owed = await db.transaction(async (tx) => {
+          // Act as the OWNER — ProjectRepository.update gates on userId, and
+          // pod-wide projects are owned by their creator.
+          await new ProjectRepository(tx, echoes.repo).update(
+            projectId,
+            { status: "archived" },
+            project.userId,
+            fact
+          );
+          return oweEvent(tx, {
+            id: fact.id,
+            at: fact.at,
+            subjectType: "project",
+            action: "update",
+            subjectId: projectId,
+            userId: project.userId,
+            workspaceId: project.workspaceId ?? null,
+            data: {},
+            delivery: "full",
+          });
+        });
+        await echoes.flush();
 
-        auditLog({
+        await auditLog({
           subjectType: "project",
           action: "update",
           phase: "completed",
@@ -591,13 +644,7 @@ export function registerProjectExecutors(): void {
           workspaceId: project.workspaceId ?? undefined,
         });
 
-        emitSideEffects({
-          subjectType: "project",
-          action: "update",
-          subjectId: projectId,
-          userId: project.userId,
-          workspaceId: project.workspaceId ?? undefined,
-        });
+        await dispatchOwed(owed);
       }
 
       await transitionProposal(db, {

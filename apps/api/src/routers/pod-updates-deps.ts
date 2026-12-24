@@ -7,10 +7,13 @@
 
 import { authMiddleware } from "@synap/auth";
 import { refuseGuestSession } from "@synap/api";
-import { drizzleSql, eq, getDb } from "@synap/database";
+import { drizzleSql, eq, getDb, readControlPlaneLink } from "@synap/database";
 import { podSettings } from "@synap/database/schema";
+import { createLogger } from "@synap-core/core";
 import {
+  readHostAutoUpdate,
   readLastUpdate,
+  writeHostUpdateSetting,
   type PodUpdateSettings,
 } from "../pod-updates/index.js";
 import {
@@ -57,6 +60,8 @@ async function writePodUpdateSettings(next: PodUpdateSettings): Promise<void> {
   }
 }
 
+const logger = createLogger({ module: "pod-updates" });
+
 export const podUpdatesDeps: PodUpdatesDeps = {
   authenticate: [authMiddleware, refuseGuestSession],
   resolveUserId: async (identityId) =>
@@ -65,5 +70,9 @@ export const podUpdatesDeps: PodUpdatesDeps = {
   readSettingsRaw: readPodUpdateSettingsRaw,
   writeSettings: writePodUpdateSettings,
   readLastUpdate: () => readLastUpdate(),
+  readHostAutoUpdate: () => readHostAutoUpdate(),
+  writeHostSetting: (setting) => writeHostUpdateSetting(setting),
+  readCpLinked: async () => (await readControlPlaneLink()) !== null,
+  warn: (obj, msg) => logger.warn(obj, msg),
   audit,
 };

@@ -50,6 +50,7 @@ import { facetProcs } from "./entities/facets.js";
 import { mutateProcs } from "./entities/mutate.js";
 import { adminProcs } from "./entities/admin.js";
 import { bodyProcs } from "./entities/body.js";
+import { windowProcs } from "./entities/window.js";
 
 export {
   mergeSystemData,
@@ -68,6 +69,7 @@ export const entitiesRouter = router({
   countByProfile: readProcs.countByProfile,
   countByProfileAll: readProcs.countByProfileAll,
   countWithoutProject: readProcs.countWithoutProject,
+  count: readProcs.count,
   groupByFacetStatus: readProcs.groupByFacetStatus,
   create: createProcs.create,
   list: readProcs.list,
@@ -76,6 +78,7 @@ export const entitiesRouter = router({
   listSavedUrls: readProcs.listSavedUrls,
   search: readProcs.search,
   searchAll: readProcs.searchAll,
+  named: readProcs.named,
   getByDocumentId: readProcs.getByDocumentId,
 
   /**
@@ -247,6 +250,8 @@ export const entitiesRouter = router({
   detachFacet: facetProcs.detachFacet,
   delete: mutateProcs.delete,
   restore: mutateProcs.restore,
+  // Delete for good, by approval only (founder decision 3): files an
+  // `entity/purge` proposal, never deletes (hub `deleteEntity` `permanent`).
   moveToWorkspace: mutateProcs.moveToWorkspace,
   setEntityViewMode: mutateProcs.setEntityViewMode,
   setEntityRenderer: mutateProcs.setEntityRenderer,
@@ -258,4 +263,5 @@ export const entitiesRouter = router({
   adminDelete: adminProcs.adminDelete,
   adminBatchDelete: adminProcs.adminBatchDelete,
   adminListProfiles: adminProcs.adminListProfiles,
+  window: windowProcs.window,
 });

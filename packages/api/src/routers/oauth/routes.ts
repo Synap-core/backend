@@ -616,6 +616,9 @@ function appTokenResponse(minted: AppOAuthAccessKey, refreshToken: string) {
     synap_app: {
       id: minted.publicId,
       manageUrl: appManageUrl(minted.publicId),
+      // Additive: a pod admin marked this app trusted (it may open the pod's
+      // confirm sheet). It never means the token may approve.
+      trusted: minted.trusted === true,
     },
     // Who the token acts as (`podAppActsAs`): "person" — every pod app; the
     // token is the person's own, their clicks write as them, directly, "via

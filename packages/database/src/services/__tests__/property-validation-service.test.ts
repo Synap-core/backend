@@ -3,7 +3,10 @@ import {
   ProfileResolutionService,
   type EffectiveProperty,
 } from "../profile-resolution-service.js";
-import { PropertyValidationService } from "../property-validation-service.js";
+import {
+  PropertyValidationService,
+  moveMisnamedLifecycle,
+} from "../property-validation-service.js";
 import { PropertyValueType } from "../../schema/property-defs.js";
 
 /** Minimal EffectiveProperty for the validator (only the fields it reads). */
@@ -103,6 +106,27 @@ describe("PropertyValidationService.validateEntityCreateForProposal", () => {
 
     expect(res.valid).toBe(true);
     expect(res.unmodeled.map((u) => u.key)).toEqual(["knowledgeform"]);
+  });
+
+  it("keeps the server-derived workedIn keys (0468) and never reports them as unmodeled", async () => {
+    vi.spyOn(
+      ProfileResolutionService.prototype,
+      "getEffectiveProperties"
+    ).mockResolvedValue([prop("knowledgeForm", { required: false })]);
+
+    const res = await svc.validateEntityCreateForProposal(
+      {
+        workedIn: "claude-code:3ea0b8f5",
+        workedInAll: ["claude-code:3ea0b8f5"],
+        inventd: 1,
+      },
+      "p",
+      "ws-1",
+      { title: "A worked task" }
+    );
+
+    expect(res.valid).toBe(true);
+    expect(res.unmodeled.map((u) => u.key)).toEqual(["inventd"]);
   });
 
   it("does NOT false-flag a required `title` def satisfied by the entity-level title", async () => {
@@ -248,6 +272,47 @@ describe("PropertyValidationService tells the writer what the kind models", () =
     expect(res.unmodeled).toEqual([
       { key: "status", didYouMean: "decisionStatus" },
     ]);
+  });
+
+  it("validates the kind's status sent under another key as its field, and says it moved", async () => {
+    const res = await svc.validateEntityCreateForProposal(
+      { status: "Accepted_", sumary: "x" },
+      "p",
+      "ws-1",
+      { title: "Ship it" }
+    );
+    expect(res.moved).toEqual([{ key: "status", field: "decisionStatus" }]);
+    // Checked as `decisionStatus`: the near-miss value is caught there.
+    expect(res.issues[0]).toMatchObject({
+      key: "decisionStatus",
+      kind: "not_in_options",
+    });
+    expect(res.unmodeled).toContainEqual({
+      key: "status",
+      didYouMean: "decisionStatus",
+      movedTo: "decisionStatus",
+    });
+    // Another near miss (not the lifecycle) stays advisory, unmoved.
+    expect(res.unmodeled).toContainEqual({
+      key: "sumary",
+      didYouMean: "summary",
+    });
+  });
+
+  it("never moves over a value the status field already has", async () => {
+    const res = await svc.validateEntityCreateForProposal(
+      { status: "accepted", decisionStatus: "proposed" },
+      "p",
+      "ws-1",
+      { title: "Ship it" }
+    );
+    expect(res.moved).toEqual([]);
+    expect(
+      moveMisnamedLifecycle(
+        { status: "accepted", decisionStatus: "proposed" },
+        [{ key: "status", field: "decisionStatus" }]
+      ).properties
+    ).toEqual({ status: "accepted", decisionStatus: "proposed" });
   });
 
   it("suggests nothing when the bare key matches two fields", async () => {

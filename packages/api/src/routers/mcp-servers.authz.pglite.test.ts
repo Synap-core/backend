@@ -72,6 +72,7 @@ import {
   mcpServers,
   workspaces,
   workspaceMembers,
+  apiKeys,
   podMembers,
   projectMembers,
   users,
@@ -138,6 +139,7 @@ beforeAll(async () => {
   await h.client!.exec(ddlFor(mcpServers as never));
   await h.client!.exec(ddlFor(workspaces as never));
   await h.client!.exec(ddlFor(workspaceMembers as never));
+  await h.client!.exec(ddlFor(apiKeys as never));
   // Read by the scopedDb visibility predicate (`list` / `listTools`).
   await h.client!.exec(ddlFor(podMembers as never));
   await h.client!.exec(ddlFor(projectMembers as never));
@@ -246,6 +248,18 @@ describe("workspace MCP server keeps its workspace gate", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect((await row(id)).approved).toBe(false);
     await caller(WS_OWNER).setApproved({ id, approved: true });
+    expect((await row(id)).approved).toBe(true);
+  });
+
+  // A managed pod's operator is a pod admin, seated in spaces as `admin` (here
+  // not seated at all): they approve a space's server like its owner does.
+  it("a pod admin approves a workspace server; a plain workspace admin still cannot", async () => {
+    const id = await seedServer(WS);
+    await expect(
+      caller(WS_ADMIN).setApproved({ id, approved: true })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await row(id)).approved).toBe(false);
+    await caller(POD_ADMIN).setApproved({ id, approved: true });
     expect((await row(id)).approved).toBe(true);
   });
 

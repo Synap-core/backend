@@ -21,6 +21,7 @@ import {
   type AgentWakeInput,
 } from "../agent-wake.js";
 import type { InstalledAgentTemplate } from "../../agent-templates/installed.js";
+import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 
 const CLAUDE = resolveAgentTemplate({ agentType: "claude-code" })!;
 const CLAUDE_WAKE: AgentTemplateWake = {
@@ -34,7 +35,21 @@ const HERMES_WAKE: AgentTemplateWake = {
   args: ["chat", "-q", "{prompt}"],
   params: { prompt: { type: "text", required: true } },
 };
+/** How a Claude Code run is read, as an installed template carries it. */
+const CLAUDE_RUN = {
+  output: "stream-json" as const,
+  verdict: "worker-result-line" as const,
+  mcpArgs: ["--mcp-config", "{mcpConfig}"],
+};
 const CURSOR = resolveAgentTemplate({ agentType: "cursor" })!;
+
+/** A runner online, on a current CLI, allowed to start its agents. */
+const WAKER = {
+  online: true,
+  wakesAgents: true,
+  version: "1.13.1",
+  outdated: false,
+};
 
 /** A pull agent on a computer whose runner can start it: `can_wake`. */
 const WAKEABLE: AgentWakeInput = {
@@ -44,7 +59,7 @@ const WAKEABLE: AgentWakeInput = {
   nobodyRuns: true,
   template: CLAUDE,
   onComputer: true,
-  waker: { online: true, wakesAgents: true },
+  waker: WAKER,
 };
 const wake = (over: Partial<AgentWakeInput>): AgentWake =>
   deriveAgentWake({ ...WAKEABLE, ...over });
@@ -56,12 +71,31 @@ describe("resolveAgentTemplate — the one template seam", () => {
       label: "Claude Code",
       version: null,
       wakes: true,
-      // Built in: the pod holds no wake block to serve a runner.
-      wake: null,
+      // Built in: the official template's wake, as the catalog publishes it
+      // (a runner needs no copy of its own).
+      wake: officialAgentTemplateOf("claude-code")!.spec.wake,
+      run: null,
+      // Built in: declares no accepts, so every work protocol.
+      accepts: null,
+      // Built in: the official template's own wake, so Synap's own.
+      official: true,
     });
+    expect(CLAUDE.wake?.program).toBe("claude");
     expect(resolveAgentTemplate({ agentType: "codex" })).toMatchObject({
       label: "Codex",
       wakes: true,
+      wake: { program: "codex" },
+    });
+  });
+
+  it("whether a built-in template wakes is the official yaml's wake, not a hand list", () => {
+    // Hermes: official, never in the old hand list of wakeable harnesses.
+    expect(resolveAgentTemplate({ agentType: "hermes" })).toMatchObject({
+      slug: "hermes",
+      label: "Hermes Agent",
+      version: null,
+      wakes: true,
+      wake: { program: "hermes" },
     });
   });
 
@@ -80,7 +114,13 @@ describe("resolveAgentTemplate — the one template seam", () => {
         worker: true,
         wakes: true,
         wake: CLAUDE_WAKE,
+        run: CLAUDE_RUN,
+        accepts: ["code"],
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-0123456789ab",
+        official: true,
       },
       {
         slug: "hermes",
@@ -90,7 +130,13 @@ describe("resolveAgentTemplate — the one template seam", () => {
         worker: true,
         wakes: true,
         wake: HERMES_WAKE,
+        run: null,
+        accepts: null,
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-ba9876543210",
+        official: false,
       },
     ];
     expect(
@@ -101,12 +147,21 @@ describe("resolveAgentTemplate — the one template seam", () => {
       version: "h-0123456789ab",
       wakes: true,
       wake: CLAUDE_WAKE,
+      // How its run is read is served with its wake: a runner needs no copy.
+      run: CLAUDE_RUN,
+      // What it accepts is the installed template's.
+      accepts: ["code"],
+      // Whether it is Synap's own is the installed row's (0526).
+      official: true,
     });
-    // A type the built-in registry never had: only the catalog names it.
-    expect(resolveAgentTemplate({ agentType: "hermes" })).toBeNull();
-    expect(resolveAgentTemplate({ agentType: "hermes" }, installed)?.slug).toBe(
-      "hermes"
-    );
+    // A third-party installed template is served as not official.
+    expect(
+      resolveAgentTemplate({ agentType: "hermes" }, installed)?.official
+    ).toBe(false);
+    // Installed, its catalog version names it, over the floor's built-in row.
+    expect(
+      resolveAgentTemplate({ agentType: "hermes" }, installed)
+    ).toMatchObject({ slug: "hermes", version: "h-ba9876543210" });
     // The wake block a runner starts the agent with is the installed one, as installed.
     expect(
       resolveAgentTemplate({ agentType: "hermes" }, installed)?.wake
@@ -123,7 +178,13 @@ describe("resolveAgentTemplate — the one template seam", () => {
         worker: true,
         wakes: true,
         wake: CLAUDE_WAKE,
+        run: CLAUDE_RUN,
+        accepts: ["code"],
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-0123456789ab",
+        official: true,
       },
     ];
     expect(
@@ -205,12 +266,13 @@ describe("deriveAgentWake — cant_wake, one reason each, first match", () => {
     ["no_template_wake", { template: CURSOR }, null],
     ["no_computer", { onComputer: false }, "runner"],
     ["no_waker", { waker: null }, "runner"],
+    ["computer_offline", { waker: { ...WAKER, online: false } }, "runner"],
     [
-      "computer_offline",
-      { waker: { online: false, wakesAgents: true } },
+      "cli_outdated",
+      { waker: { ...WAKER, version: "1.12.0", outdated: true } },
       "runner",
     ],
-    ["wakes_off", { waker: { online: true, wakesAgents: false } }, "runner"],
+    ["wakes_off", { waker: { ...WAKER, wakesAgents: false } }, "runner"],
   ];
 
   it.each(cases)("%s", (why, over, how) => {
@@ -238,8 +300,17 @@ describe("deriveAgentWake — cant_wake, one reason each, first match", () => {
       "no_template_wake"
     );
     expect(wake({ onComputer: false, waker: null }).why).toBe("no_computer");
-    expect(wake({ waker: { online: false, wakesAgents: false } }).why).toBe(
-      "computer_offline"
-    );
+    expect(
+      wake({ waker: { ...WAKER, online: false, wakesAgents: false } }).why
+    ).toBe("computer_offline");
+  });
+
+  it("an offline computer reads offline before outdated; outdated before the switch off", () => {
+    expect(
+      wake({ waker: { ...WAKER, online: false, outdated: true } }).why
+    ).toBe("computer_offline");
+    expect(
+      wake({ waker: { ...WAKER, outdated: true, wakesAgents: false } }).why
+    ).toBe("cli_outdated");
   });
 });

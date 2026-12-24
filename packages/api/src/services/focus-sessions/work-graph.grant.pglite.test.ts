@@ -74,7 +74,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
@@ -219,6 +224,11 @@ describe("the work graph for a key narrowed by its grant (a pod app, D1)", () =>
     expect(g.sections.interactions).toEqual(withheld);
     expect(g.sections.pullRequests).toEqual(withheld);
     expect(g.sections.goals).toEqual(withheld);
+    // The pathway parts (B4) read entities and goals: withheld too.
+    for (const k of ["crossKind", "serves", "decisions", "entities"] as const)
+      expect(g.sections[k]).toEqual(withheld);
+    expect(g.decisions).toEqual([]);
+    expect(g.entities).toEqual([]);
     expect(g.sections.blockedBy).toEqual({ status: "ok" });
     for (const n of g.nodes) {
       expect(n.nextMove).toMatchObject({ kind: "unknown", actor: "none" });

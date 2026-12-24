@@ -2,8 +2,11 @@
  * Agent Templates (0404) — ONE row per AI program the pod knows (Claude Code,
  * Codex, Hermes…), installed pod-wide by the catalog kind `agent` (founder
  * decision D8). Each column is a field of the catalog's `definition.agent`
- * (`AgentTemplateSpec`, @synap-core/types/agents), so a template update is a
- * per-field keep/drop diff against `metadata.marketSource.baseline`.
+ * (`AgentTemplateSpec`, @synap-core/types/agent-template), so a template
+ * update is a per-field keep/drop diff against
+ * `metadata.marketSource.baseline`. 0496 stores the fields a computer needs
+ * to run it (mcp, accepts, run, requires, timeout, launch, reopen, doors) and
+ * where "tried" stands on this pod (`tried_hash`, `tried_at`).
  *
  * An agent links to its template by `users.agent_template_slug` (= `slug`,
  * no FK: an agent can exist before its template is installed). `harness` is
@@ -13,6 +16,7 @@
 import {
   boolean,
   index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -21,8 +25,18 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type {
+  AgentAccept,
   AgentTemplateDetect,
+  AgentTemplateHome,
+  AgentTemplateLaunch,
+  AgentTemplateMcp,
+  AgentTemplateReopen,
+  AgentTemplateRequires,
+  AgentTemplateRun,
   AgentTemplateWake,
+} from "@synap-core/types/agent-template";
+import type {
+  HarnessDoor,
   McpToolGroupName,
   McpToolProfile,
 } from "@synap-core/types/agents";
@@ -42,6 +56,16 @@ export const agentTemplates = pgTable(
     worker: boolean("worker").notNull().default(false),
     /** false = its wake was never run on a real computer (a stub). */
     tried: boolean("tried").notNull().default(false),
+    /**
+     * One of Synap's own templates: installed from the official source AND
+     * published by the official vendor (`isOfficialAgentTemplate`, the one
+     * predicate), written at install and re-stamped by the official catalog
+     * pass (0526). A worker re-pins a changed wake of an official template
+     * without a terminal; any other template's change asks. NULL = installed
+     * before 0526, not yet settled by the pass (served false); every install
+     * writes true or false, and a supplied definition writes false.
+     */
+    official: boolean("official"),
     detect: jsonb("detect").$type<AgentTemplateDetect | null>(),
     /** How a computer starts it on handed work; null = it cannot be started. */
     wake: jsonb("wake").$type<AgentTemplateWake | null>(),
@@ -59,6 +83,34 @@ export const agentTemplates = pgTable(
       .$type<McpToolGroupName[]>()
       .notNull()
       .default([]),
+    /** Where its program reads its MCP servers (0496). */
+    mcp: jsonb("mcp").$type<AgentTemplateMcp | null>(),
+    /** The work it takes: code | work-folder | playbook; null = not declared (0496). */
+    accepts: jsonb("accepts").$type<AgentAccept[] | null>(),
+    /** How a run of its wake is read (0496). */
+    run: jsonb("run").$type<AgentTemplateRun | null>(),
+    /** What must hold before a run: its sign-in check (0496). */
+    requires: jsonb("requires").$type<AgentTemplateRequires | null>(),
+    /** How long one run may last (0496). */
+    timeoutSeconds: integer("timeout_seconds"),
+    /** How a person starts a new conversation with it (0496). */
+    launch: jsonb("launch").$type<AgentTemplateLaunch | null>(),
+    /** How one of its conversations is reopened (0496). */
+    reopen: jsonb("reopen").$type<AgentTemplateReopen | null>(),
+    /** How it reaches the pod: account | pod; null = not declared (0496). */
+    doors: jsonb("doors").$type<HarnessDoor[] | null>(),
+    /**
+     * The variable that gives each agent its own program home
+     * (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); null = none (0512).
+     */
+    home: jsonb("home").$type<AgentTemplateHome | null>(),
+    /**
+     * The `templateRunHash` (wake + run) of the run that proved it on THIS
+     * pod, and when (0496, decision 99fec634): tried per pod, per template,
+     * per run mark. Written by the first run that settles done; null = never.
+     */
+    triedHash: text("tried_hash"),
+    triedAt: timestamp("tried_at", { withTimezone: true }),
     /** Holds `marketSource` (the catalog source link + install baseline). */
     metadata: jsonb("metadata")
       .$type<Record<string, unknown>>()

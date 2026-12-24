@@ -3,6 +3,7 @@ import plugin from "tailwindcss/plugin";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { heroUIColors, readTokens } from "./lib/ochre-theme";
+import { typeScaleUtilities } from "./lib/type-scale";
 // HeroUI v2 plugin — wires CSS variables + tailwind-variants strings.
 // We import via require() so Next.js's TS loader handles it cleanly.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -53,6 +54,28 @@ const config: Config = {
           "monospace",
         ],
       },
+      // Motion is part of a theme file's look (--pa-ease, --pa-dur-fast): every
+      // bare `transition-*` follows it; the fallbacks are Tailwind's own defaults.
+      transitionTimingFunction: {
+        DEFAULT: "var(--pa-ease, cubic-bezier(0.4, 0, 0.2, 1))",
+      },
+      transitionDuration: { DEFAULT: "var(--pa-dur-fast, 150ms)" },
+      // ONE dial (--pa-radius-scale, a theme file's) for every corner that is not a
+      // HeroUI radius: the values are Tailwind's own, times the scale (default 1).
+      borderRadius: Object.fromEntries(
+        Object.entries({
+          sm: 0.125,
+          DEFAULT: 0.25,
+          md: 0.375,
+          lg: 0.5,
+          xl: 0.75,
+          "2xl": 1,
+          "3xl": 1.5,
+        }).map(([key, rem]) => [
+          key,
+          `calc(${rem}rem * var(--pa-radius-scale, 1))`,
+        ])
+      ),
       letterSpacing: {
         tightest: "-0.025em",
       },
@@ -102,6 +125,9 @@ const config: Config = {
         dark: { colors: heroUIColors(readTokens(tokensCss, "dark")) },
       },
     }),
+    // Named text sizes (`type-meta`, `type-caption`, …: `lib/type-scale.ts`).
+    // Registered AFTER heroui so a named size wins over a component's own.
+    plugin(({ addUtilities }) => addUtilities(typeScaleUtilities)),
   ],
 };
 

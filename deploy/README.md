@@ -114,10 +114,34 @@ refused before anything runs, and the refusal is recorded.
 | pod      | `synap update --release <main-<sha7>\|vX.Y.Z\|fast\|stable>`: CI-built, signed, by digest |
 | dev host | `synap update --from-source`: tagged `synap-dev/*:<sha>`, never pushed                    |
 
-To get a change onto a pod, land it on `main`. The nightly publishes the newest
-all-green main commit as `main-<sha7>` (channel fast); "Run workflow" on
-`docker-publish.yml` publishes main's head at once (after the `production`
-approval). Then, on the pod: `synap update --release main-<sha7>`. The release
+To get a change onto a pod, land it on `main`. CI publishes every main commit
+whose post-merge run is all green as `main-<sha7>` (channel fast), about 30 min
+after the merge; the nightly publishes the newest such commit if none did, and
+"Run workflow" on `docker-publish.yml` publishes main's head (after the
+`production` approval). Then, on the pod: `synap update --release main-<sha7>`.
+`synap update --from-source` of a clean checkout whose commit has such a
+release applies that release instead of building (pull first,
+`SYNAP_SOURCE_PULL_FIRST=0` to always build); without one it says so and
+builds, each image bounded by `SYNAP_BUILD_TIMEOUT_SEC` (default 2400) and by
+disk: the build is stopped when less than `SYNAP_BUILD_MIN_FREE_MB` (default 3072) stays free where the pod writes, so a build never fills the disk the
+database and search live on.
+
+A build is refused, before anything is built or changed, when the host cannot
+carry it: under `SYNAP_BUILD_MIN_AVAIL_MB` (default 6144) of available memory,
+or memory pressure above `SYNAP_BUILD_MAX_MEM_PRESSURE` percent (default 20,
+the `some avg60` of `/proc/pressure/memory`, which an LXC reads from its host).
+It names the release path instead. Setting either to `0` switches that check
+off. BuildKit has no memory cap, so not starting is the only protection: on
+3 Dec 2026 a 34-minute build inside a 16 GB container pushed the running
+backend into swap and the pod stopped answering.
+
+Disk hygiene runs by itself: once a day the heal timer does what
+`synap clean images` does (release images older than the current and previous
+release, this pod's dangling images, the build cache down to 2 GB, pre-update
+dumps beyond the newest 2), only while no update holds the lock, and records a
+`pod.clean` event. `SYNAP_DISK_HYGIENE_INTERVAL_SEC` (seconds, default 86400;
+0 = off). Other stacks' images, volumes, scheduled dumps and files a person put
+in `backups/` are never touched. The release
 manifest is signed by CI's own identity (keyless cosign), and the pod refuses
 an unsigned one, so an image built on the devbox and pushed to GHCR by hand
 cannot become a release a pod accepts. Build on the devbox to test a change;
@@ -157,6 +181,33 @@ synap config set KEY=VALUE      # then `synap apply` to recreate services with i
 synap users list                # pod users (also add-admin, reset-password, delete)
 ```
 
+### Self-heal
+
+`synap heal` (`synap-heal.timer`, every 2 minutes) restarts a container
+Docker marks **unhealthy**, at most 3 times in 30 minutes per service (never
+`postgres` or `postgres-backup`), and the backend tells the pod's owner and
+admins about each restart, or that it gave up. A healthcheck therefore has to
+test that the service can do its job, not only that its port is open:
+Typesense's asks `GET /health` for `{"ok":true}` (on 1 Dec 2026 a full disk
+left it running with its port open and every search failing for two days).
+The backend also reads search readiness itself: `/health` reports `search`
+(`not_ready` makes `status` "degraded"), and Pod health raises a critical
+**Search** alert after about 6 minutes down. Index writes missed meanwhile
+are recorded in the database and reindexed once search is ready again.
+
+The console reports its own usability too: `GET /api/health` on pod admin
+answers 503 `degraded: "render-errors"` while it has failed 3 or more server
+renders in the last 60 s (`POD_ADMIN_HEALTH_ERROR_THRESHOLD`; it recovers by
+itself when the window passes), with `errors.renderLast60s`, `lastDigest` and
+`lastAt`, never a message. The container healthcheck reads
+`/api/health?probe=liveness` (always 200), so this signal never makes heal
+restart the console: a restart does not fix a render bug.
+
+The disk is guarded the same way: a host image build (`--from-source`) stops
+itself when less than `SYNAP_BUILD_MIN_FREE_MB` (3072) would stay free, and
+when less than `SYNAP_DISK_LOW_MB` (5120) is free the heal tick runs the disk
+hygiene below at once (at most every 30 minutes) instead of once a day.
+
 ### Host resources and clean-ups
 
 Every `synap heal` tick (`synap-heal.timer`, every 2 minutes) also writes
@@ -194,7 +245,13 @@ Measured with the image's `timescaledb-tune` 0.19: a 4 GB host gets
 measure the whole host, as it always did. The Control Plane sends nothing:
 `synap install`, which a managed pod's cloud-init runs, computes it on the host.
 
-An update never changes a running pod's Postgres settings. To re-size an
+An update never changes a running pod's Postgres sizing. It does apply the
+settings `docker-compose.yml` passes as `-c` on the postgres command
+(`max_connections`; `shared_preload_libraries=timescaledb,pg_stat_statements`,
+which lets anyone read per-query cost from `pg_stat_statements`, with
+`pg_stat_statements.track_planning=on` and `pg_stat_statements.max=20000`
+so planning time counts and rare statements are kept): when they
+change, the update recreates Postgres, a few seconds of downtime. To re-size an
 existing pod (installed before this, or moved to a host of another size):
 
 ```bash
@@ -213,10 +270,26 @@ synap update                     # SYNAP_UPDATE_CHANNEL from deploy/.env, else s
 synap update --release fast      # the latest green main build
 synap update --release v1.1.3    # one specific release
 synap update --from-source       # build this checkout, apply it as a release (heavy; warns)
+synap update --status            # is an update running, in which phase, can it be stopped
+synap update --follow            # watch the running update again
+synap update --cancel            # stop it while that changes nothing on the pod
+synap update --release fast --replace   # stop a running update, then run this one
+synap update --release fast --no-smoke  # skip the console render smoke (below), this run only
 ```
 
+A person's `synap update` runs on its own and the terminal only watches it
+(Ctrl-C stops the watching, never the update). The engine writes
+`deploy/state/update-run` with its phase: `resolve`, `build`, `checks`, `pull`,
+`smoke` and `backup` change nothing on the pod, so `--cancel` (and `--replace`) stop
+the update there and record `stopped by an operator`. From `apply` (migrations,
+swap) on, a stop is a rollback, which the engine does by itself on a failure:
+`--cancel` refuses, and says so. A word that is not a release id or a channel
+(`synap update help`, a typo) is refused before anything starts, and
+`synap update --help` never waits for the lock. When another operation holds
+the lock, the message names the phase and the commands above.
+
 Every update takes a lock, reads the release manifest, runs preflight checks,
-pulls images by digest, takes a verified backup, runs the migrations, starts a
+pulls images by digest, smokes the new console, takes a verified backup, runs the migrations, starts a
 canary, swaps services, and verifies. Any failure rolls back to the previous
 images and deploy files; it never restores data. The database keeps the schema
 the migrations left (migrations are forward-only, see CONTRIBUTING.md), and the
@@ -224,26 +297,122 @@ engine prints the `synap restore <pre-update dump>` command for an operator who
 chooses to discard what was written since. The outcome is recorded in
 `deploy/state/last-update.json` (`dbRestored: false`, `schema`, `backup`).
 
+**The console render smoke** (phase `smoke`, after the pull, before anything
+changes; incident of 10 Dec 2026). When the release brings a new pod admin
+image, the engine runs that image once in a throwaway container: `docker run
+--rm <pod-admin image> node scripts/ci/pod-admin-smoke.mjs --server
+apps/pod-admin/server.js`. The smoke ships inside the image, starts a stub pod
+and the console on the container's own loopback, and checks that signed-in
+pages render (200, with the pod address), `/` redirects and a signed-out visit
+goes to `/login`. It never touches the running console, its port or the data.
+
+| Smoke result                                                                            | What the update does                                                                                                         |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| passed (exit 0)                                                                         | goes on                                                                                                                      |
+| a page failed (exit 3)                                                                  | refuses the release: the failed pages are printed, recorded `aborted` ("the new console failed its render smoke: …"), exit 1 |
+| did not run (any other exit, or no verdict in `SYNAP_CONSOLE_SMOKE_TIMEOUT_SEC`, 420 s) | refuses the release as unknown, never as a broken console: "console render smoke did not run: …", exit 1                     |
+
+Either way nothing was changed: the previous console never stopped serving, and
+the message names it with its health. The whole smoke output is in
+`deploy/state/update/console-smoke.log`. An unchanged console image is not
+smoked. `synap update … --no-smoke` (or `SYNAP_UPDATE_CONSOLE_SMOKE=0` in the
+environment) installs the release without the smoke, with a warning: needed for
+a release whose console image predates the smoke (it ships no smoke script, so
+the smoke "did not run").
+
+Started from a terminal, the update runs on its own and the terminal only
+watches its log (`deploy/state/runs/update-*.log`). Ctrl-C, a closed SSH session
+or a terminal that stopped reading (a laptop gone to sleep) stop the watching,
+never the update, which frees the update lock when it ends; `synap update
+--follow` watches again. An agent, the update unit or a pipe runs it in the
+foreground as before, and so does `SYNAP_UPDATE_FOREGROUND=1`.
+
 ### Automatic updates (owner setting) and failed updates
 
 Each pod stores its owner's choice in `pod_settings.settings.updates`:
 `auto` (default **on**) and `channel` (`stable` = tagged `v*` releases, the
 default; `fast` = every green `main` build). A pod admin changes it with
 `PUT /api/pod-updates/settings` (`{ "auto": false }`), and reads it with
-`GET /api/pod-updates`. The pod is the one source of truth: the Control Plane
-only reads it (`GET /api/provision/status` → `updates`) and, when `auto` is
-off, sends an "update available" email instead of pushing the release.
+`GET /api/pod-updates`. The pod is the one source of truth, and two readers
+follow it:
+
+- **The host.** The backend writes the setting to
+  `state/update-setting/updates.json` (its own writable folder; on every save,
+  and every 10 minutes if the file drifted from the database):
+  `{"version":1,"auto":…,"channel":…,"explicit":…,"updatedAt":…}`, where
+  `explicit` says the owner chose it. Each heal tick turns `synap-update.timer`
+  on or off to match, and the nightly run (03:00–05:00) uses its channel,
+  when `explicit` is true. A pod whose owner never chose follows the pod's
+  default, **auto on**: heal turns the timer on (founder, 2026-12-21: nobody
+  has to go on the server), never off; to keep it off, write `"auto": false`
+  in `state/update-policy.json` or mask the timer. The operator's own
+  `state/update-policy.json` (`auto`, `channel`, `window`, `pinned`) wins over
+  the pod setting key by key; nothing in the pod writes it, and
+  `synap units install --enable-auto-update` writes `auto: true` into it.
+  From the operator's file heal only ever turns the timer **off**
+  (`"auto": false`); its `"auto": true` never turns it on (enable it yourself:
+  `--enable-auto-update`, or `systemctl enable --now synap-update.timer`).
+  `pinned` may be `true` or `"true"`.
+  Channel order: operator `channel`, the pod's channel (when chosen),
+  `SYNAP_UPDATE_CHANNEL` in `.env`, `stable`.
+- **The Control Plane** reads it (`GET /api/provision/status` → `updates`) and,
+  when `auto` is off, sends an "update available" email instead of pushing the
+  release.
+
+What the host does, and why, shows on the pod: every heal tick writes
+`state/auto-update.json` (the timer's state, the effective auto, channel,
+window and pinned, and where each came from: `operator`, `pod`, `env` or
+`default`), which the backend returns as `updates.host` in
+`GET /api/pod-updates` and `GET /api/provision/status` (`read: "absent"`
+before the first tick, `"unreadable"` when the file cannot be read).
+`synap doctor` says the same on its `units` line.
 
 Every `synap update` writes its outcome to `state/last-update.json`. The
 backend reads it through its read-only deploy mount; after a rollback
 (`rolled_back`, `rollback_failed`, `failed`) every pod admin gets one in-app
 notification per update, and a managed pod's owner also gets one email from
-the Control Plane. `SYNAP_UPDATE_CHANNEL` in `.env` remains only the default
-for an operator typing a bare `synap update`.
+the Control Plane. A bare `synap update` typed by a person keeps
+`SYNAP_UPDATE_CHANNEL` in `.env` (else `stable`) as its default.
 
 ### Upgrade notes
 
 What changes for an operator when a pod updates past a release. Newest first.
+
+#### The host follows the pod's update setting (2026-12)
+
+- **Heal moves `synap-update.timer`.** Each heal tick (every 2 min) turns the
+  timer on or off from the pod's **explicit** update setting (the owner chose
+  it in the pod, `state/update-setting/updates.json` with `explicit: true`),
+  and turns it **off** when the operator's `state/update-policy.json` says
+  `"auto": false`. A pod whose owner never chose follows the pod's default,
+  auto on: heal turns its timer on (from 2026-12-21; before, it stayed off as
+  installed, so an untouched pod never updated itself). A masked timer is
+  never touched.
+- **A host set up with `--enable-auto-update` before this release is turned
+  off** when the pod's owner explicitly chose auto off: that older install
+  enabled the timer but wrote nothing into `update-policy.json`, so the pod's
+  choice decides. From this release `--enable-auto-update` also writes
+  `"auto": true` there, and the operator's file then wins over the pod's
+  setting (heal leaves the timer on, the nightly run goes ahead).
+- **The operator's file can no longer turn the timer on.** `"auto": true` in
+  `update-policy.json` (as in the example policy in the `synap` script's
+  header) does nothing on its own, as before the pod setting: a timer you
+  disabled with `systemctl disable synap-update.timer` stays off. Heal turns
+  it on only from the pod's explicit setting, and only when the operator's
+  file sets no `auto` of its own (an operator `auto` always decides first).
+- **`"pinned": "true"` pins again.** The string form was briefly read as not
+  pinned by the first release of the pod setting; both `true` and `"true"`
+  stop the nightly run.
+- **A pod managed by the Control Plane:** the host follows the pod's own
+  setting only. The Control Plane's fleet freeze (`pinned`) and its canary do
+  **not** reach the host: a CP-managed pod whose owner explicitly chose auto
+  on updates itself nightly from its timer even while the Control Plane holds
+  the fleet or canaries a release. This is a known gap, pending a founder
+  decision.
+- **To opt out on a host:** `sudo systemctl mask synap-update.timer` (heal
+  never touches a masked timer), or `{"auto": false}` in
+  `state/update-policy.json` (heal turns the timer off and the nightly run does
+  nothing). `synap doctor`'s `units` line says who decided.
 
 #### Pod Console (2026-10)
 
@@ -259,7 +428,7 @@ What changes for an operator when a pod updates past a release. Newest first.
   [`docs/marketplace-source.md`](../docs/marketplace-source.md).
 - **Synap's catalog signature.** The pod checks Synap's catalog against a
   signed index once its release carries Synap's root keys; until then it says
-  "Synap's catalog isn't signed yet" in Marketplace › Sources and blocks
+  "Synap's catalog isn't signed yet" in Marketplace › Catalogs and blocks
   nothing. The check only reports until `SYNAP_CATALOG_ENFORCE_SIGNATURE=1`.
   A private mirror or re-signed catalog sets its own index keys in
   `SYNAP_CATALOG_PUBLIC_KEYS` (logged at boot); an air-gapped pod whose
@@ -355,7 +524,7 @@ If provisioning/update fails, inspect packet metadata first in pod diagnostics, 
 | Data                             | Where                                                                                                     | Survives `prune --volumes` / `down -v`? |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | Postgres cluster (synap, kratos) | volume `<project>_postgres_data` mounted at `/home/postgres/pgdata` (`PGDATA=/home/postgres/pgdata/data`) | No — that is why dumps exist            |
-| Scheduled dumps (hourly)         | `deploy/backups/postgres/<UTC>-auto/<db>.dump` (host directory; older ones are `-daily`)                  | Yes                                     |
+| Scheduled dumps (every 6 h)      | `deploy/backups/postgres/<UTC>-auto/<db>.dump` (host directory; older ones are `-daily`)                  | Yes                                     |
 | Pre-update / manual dumps        | `deploy/backups/postgres/<UTC>-pre-update/…`                                                              | Yes                                     |
 | "This pod has data" marker       | `deploy/state/postgres-initialized` (host directory)                                                      | Yes                                     |
 | Files (MinIO)                    | volume `minio_data`; exported to `deploy/backups/postgres/.minio-mirror` and pushed off-host              | No — the off-host snapshot has them     |
@@ -375,7 +544,7 @@ that — see the header of `pgdata-safety.sh`:
    dumped, committed to a `pgdata-rescue/*` image, copied onto the volume and
    verified by row counts before anything is recreated. Updates also take a
    verified `pre-update` dump of every database before migrations.
-4. `postgres-backup` runs `pgdata-safety.sh loop`: it dumps every database hourly
+4. `postgres-backup` runs `pgdata-safety.sh loop`: it dumps every database every 6 hours by default (the backup plan sets another cadence)
    (`PG_BACKUP_INTERVAL_SECONDS`, default 3600), keeps the newest `PG_BACKUP_KEEP`
    (6) plus one per day for `PG_BACKUP_KEEP_DAILY` (7) days, sets a dump of an
    emptied pod aside as `SUSPECT` (nothing pruned, nothing pushed, `.alarm`), pushes
@@ -388,7 +557,7 @@ that — see the header of `pgdata-safety.sh`:
 ```bash
 ./synap backup [label]                         # every database → backups/postgres/<ts>-<label>/ (local only)
 ./synap backup init                            # create the off-host repository, print the recovery kit ONCE
-./synap backup push                            # dump + encrypted snapshot now (the service does it hourly)
+./synap backup push                            # dump + encrypted snapshot now (the service does it every 6 h by default)
 ./synap backup drill [snapshot]                # restore into a throwaway postgres, compare fingerprints
 ./synap backup retention [--dry-run]           # forget + prune per the ladder below (--dry-run reads only)
 ./synap backup status                          # repository, last runs, alarms (also GET /status/backup)

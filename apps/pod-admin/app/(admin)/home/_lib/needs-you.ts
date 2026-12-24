@@ -8,14 +8,18 @@
  *
  * Section `detail` is `Record<string, unknown>` on the wire (types.ts in
  * services/diagnose), so every field is read through a narrowing helper: a
- * renamed or missing field degrades the row to its server headline, never to
- * a crash or a fabricated number. An unknown section key renders the same way
- * — headline, no link — because a link we have not verified is worse than none.
+ * renamed or missing field degrades the row to one plain line ("A check needs
+ * a look"), never to a crash or a fabricated number. The server's own headline
+ * is written for operators, so it sits behind the row's Details. An unknown
+ * section key renders the same way, with no link, because a link we have not
+ * verified is worse than none.
  *
  * Where a row goes is decided by `DIAGNOSE_DESTINATION` (lib/console-nav.ts),
- * the one table that places a section on a console page; a section whose work
- * moved to the desktop app (`DIAGNOSE_IN_APP`) opens Work there, on the
- * reading it names.
+ * the one table that places a section on a console page. A section with no
+ * console page of its own (`DIAGNOSE_IN_APP`: failing flows, stuck runs)
+ * opens in place to list what it names, each a door to its own page here
+ * (a flow's, a run's): pod admin is where what needs you is handled
+ * (founder, 4 and 7 Dec 2026), so no row sends the reader to another app.
  */
 
 import {
@@ -28,8 +32,12 @@ import {
   type NavAudience,
   type NavId,
 } from "../../../../lib/console-nav";
-import { openIn, WORK_EXIT, type Exit } from "../../../../lib/open-in";
+import { openIn, type Exit } from "../../../../lib/open-in";
+import { isRunFlowType } from "../../../open/open-model";
 import type { UpdateIssue } from "../../updates/_lib/updates-model";
+import { readableError } from "../../../../lib/format";
+import { podHealthT } from "../../../_lib/pod-health/copy";
+import { homeT } from "./copy";
 
 export type HealthStatus = "ok" | "attention" | "degraded";
 
@@ -71,6 +79,8 @@ export interface NeedsYouRow {
   tone: Exclude<HealthStatus, "ok">;
   headline: string;
   secondary?: string;
+  /** The server's own sentence, drawn behind Details, never on the face. */
+  details?: string;
   action: NeedsYouAction;
   items: NeedsYouItem[];
 }
@@ -118,11 +128,27 @@ const SEVERITY: Record<NeedsYouRow["tone"], number> = {
 };
 
 function consoleRoute(href: string): Exit {
-  return { href, isDesktopLink: false };
+  return { href };
 }
 
 /** The one queue every decision lands in. */
 const REVIEW_QUEUE: Exit = consoleRoute(navHref("review"));
+
+/** A console page, under the row's own verb. */
+function openPageAs(id: NavId, label: string): NeedsYouAction {
+  return { kind: "link", label, exit: consoleRoute(navHref(id)) };
+}
+
+/**
+ * A page's name mid-sentence: lower case, an acronym kept ("Open AI
+ * providers", never "Open ai providers").
+ */
+function midSentence(label: string): string {
+  return label
+    .split(" ")
+    .map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase()))
+    .join(" ");
+}
 
 /** "Open <page>" to the console page a section belongs to. */
 function openPage(
@@ -131,30 +157,27 @@ function openPage(
 ): NeedsYouAction {
   return {
     kind: "link",
-    label: `Open ${navLabel(id).toLowerCase()}`,
+    label: homeT()("open.page", { page: midSentence(navLabel(id)) }),
     exit: consoleRoute(navHref(id, params)),
   };
 }
 
-/**
- * Jobs and Runs left the console (`WORK_MOVED_TO_APP`): a failing flow opens
- * Work › Activity's Failed list, a stuck run Moving now, in the desktop app.
- */
-const IN_APP_ACTION = {
-  failed_flows: {
-    kind: "link",
-    label: "Open in the desktop app",
-    exit: WORK_EXIT.failed,
-  },
-  stuck_runs: {
-    kind: "link",
-    label: "Open in the desktop app",
-    exit: WORK_EXIT.moving,
-  },
-} as const satisfies Record<string, NeedsYouAction>;
+/** A flow's own page here (an automation's or a playbook's), when it has one. */
+function flowExit(flow: unknown): Exit | undefined {
+  const type = str(flow, "flowType");
+  const id = str(flow, "flowId");
+  return id && (type === "automation" || type === "playbook")
+    ? openIn({ kind: "object", objectKind: type, id })
+    : undefined;
+}
 
-function inAppAction(key: string): NeedsYouAction | undefined {
-  return (IN_APP_ACTION as Record<string, NeedsYouAction | undefined>)[key];
+/** A run's own page here: a run is addressed by its id AND its flow type. */
+function runExit(run: unknown): Exit | undefined {
+  const id = str(run, "id");
+  const flowType = str(run, "flowType");
+  return id && isRunFlowType(flowType)
+    ? openIn({ kind: "object", objectKind: "run", id, params: { flowType } })
+    : undefined;
 }
 
 // ── Narrowing readers for `detail` ──────────────────────────────────────────
@@ -177,15 +200,12 @@ function list(obj: unknown, key: string): unknown[] {
   return Array.isArray(v) ? v : [];
 }
 
-function plural(n: number, one: string, many: string = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
 /** "under an hour" / "5h" / "8 days" — an age a person reads at a glance. */
 export function formatAgeHours(hours: number): string {
-  if (hours < 1) return "under an hour";
-  if (hours < 48) return `${Math.round(hours)}h`;
-  return `${Math.floor(hours / 24)} days`;
+  const t = homeT();
+  if (hours < 1) return t("age.underHour");
+  if (hours < 48) return t("age.hours", { n: Math.round(hours) });
+  return t("age.days", { n: Math.floor(hours / 24) });
 }
 
 // ── One section → one row ───────────────────────────────────────────────────
@@ -200,6 +220,7 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
   review_backlog(s) {
     const pending = num(s.detail, "pending");
     if (pending === null) return null;
+    const t = homeT();
     // The lensed and author-floored oldest ages range over different
     // populations (global.ts); the older of the two is the honest "oldest".
     const ages = [
@@ -210,13 +231,18 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
     const outside = num(s.detail, "mineOutsideLens") ?? 0;
     return {
       headline:
-        `${plural(pending, "change")} waiting for review` +
-        (oldest !== null ? ` · oldest ${formatAgeHours(oldest)}` : ""),
-      secondary:
-        outside > 0
-          ? `${outside} more of yours sit outside your spaces`
-          : undefined,
-      action: { kind: "link", label: "Review", exit: REVIEW_QUEUE },
+        oldest !== null
+          ? t("backlog.headlineOldest", {
+              n: pending,
+              age: formatAgeHours(oldest),
+            })
+          : t("backlog.headline", { n: pending }),
+      secondary: outside > 0 ? t("backlog.outside", { n: outside }) : undefined,
+      action: {
+        kind: "link",
+        label: t("backlog.action"),
+        exit: REVIEW_QUEUE,
+      },
       items: [],
     };
   },
@@ -226,16 +252,13 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
     // reads (D5) — the container flag the section used to count gated nothing.
     const verbs = num(s.detail, "verbsAwaitingEnable");
     if (verbs === null) return null;
-    const caps = num(s.detail, "capabilitiesAwaitingEnable");
+    const t = homeT();
     return {
-      headline: `${plural(verbs, "installed verb")} not turned on`,
-      secondary:
-        (caps !== null
-          ? `In ${plural(caps, "capability", "capabilities")}. `
-          : "") + "Anything that calls them is refused until you turn them on.",
+      headline: t("tools.headline", { n: verbs }),
+      secondary: t("tools.secondary"),
       action: {
         kind: "link",
-        label: "Turn on in Tools",
+        label: t("tools.action"),
         exit: consoleRoute(navHref("tools", { type: "capabilities" })),
       },
       items: [],
@@ -245,56 +268,109 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
   failed_flows(s) {
     const failing = num(s.detail, "failingFlows");
     if (failing === null) return null;
+    const t = homeT();
     const windowDays = num(s.detail, "windowDays");
     const failedTotal = num(s.detail, "failedTotal");
     // The worst flow by name, so the row says WHAT is failing before the
     // reader opens Runs (which lists every flow and its failures).
     let worstName: string | null = null;
     let worstFailed: number | null = null;
-    for (const f of list(s.detail, "flows")) {
+    const items: NeedsYouItem[] = [];
+    for (const [i, f] of list(s.detail, "flows").entries()) {
       const name = str(f, "flowName");
       const failed = num(f, "failedCount");
       if (name && failed !== null && failed > (worstFailed ?? -1)) {
         worstName = name;
         worstFailed = failed;
       }
+      if (name) {
+        items.push({
+          id: str(f, "flowId") ?? `flow-${i}`,
+          label: name,
+          meta:
+            failed !== null ? t("flows.itemFailed", { n: failed }) : undefined,
+          exit: flowExit(f),
+        });
+      }
     }
     return {
       headline:
-        `${plural(failing, "flow")} failing` +
-        (windowDays !== null ? ` in the last ${windowDays} days` : ""),
+        windowDays !== null
+          ? t("flows.headlineWindow", { n: failing, days: windowDays })
+          : t("flows.headline", { n: failing }),
       secondary:
         worstName && worstFailed !== null
-          ? `“${worstName}” failed ${plural(worstFailed, "time")}`
+          ? t("flows.worst", { name: worstName, n: worstFailed })
           : failedTotal !== null
-            ? plural(failedTotal, "failed run")
+            ? t("flows.failedRuns", { n: failedTotal })
             : undefined,
-      action: IN_APP_ACTION.failed_flows,
-      items: [],
+      // Each failing flow opens its own page here, where its runs are.
+      action: expandOrNone(t("flows.action"), items),
+      items,
     };
   },
 
   stuck_runs(s) {
+    const t = homeT();
     const aged = num(s.detail, "count") ?? 0;
     const idle = num(s.detail, "idleCount") ?? 0;
-    const threshold = num(s.detail, "thresholdHours");
+    const hours = num(s.detail, "thresholdHours");
     const oldest = list(s.detail, "oldest")[0];
     const oldestName = str(oldest, "flowName");
     const oldestAge = num(oldest, "ageHours");
-    const headline =
-      aged > 0
-        ? `${plural(aged, "run")} still going` +
-          (threshold !== null ? ` after ${threshold}h` : "") +
-          (idle > 0 ? `, ${idle} more idle` : "")
-        : `${plural(idle, "run")} running but idle`;
+    let headline = t("runs.idle", { n: idle });
+    if (aged > 0) {
+      if (hours !== null) {
+        headline =
+          idle > 0
+            ? t("runs.agedAfterIdle", { n: aged, hours, idle })
+            : t("runs.agedAfter", { n: aged, hours });
+      } else {
+        headline =
+          idle > 0
+            ? t("runs.agedIdle", { n: aged, idle })
+            : t("runs.aged", { n: aged });
+      }
+    }
+    // The aged runs, then the idle ones, each opening its own run page here.
+    const seen = new Set<string>();
+    const items: NeedsYouItem[] = [];
+    const add = (r: unknown, meta: string) => {
+      const id = str(r, "id");
+      const name = str(r, "flowName");
+      if (!id || !name || seen.has(id)) return;
+      seen.add(id);
+      items.push({ id, label: name, meta, exit: runExit(r) });
+    };
+    for (const r of list(s.detail, "oldest")) {
+      const age = num(r, "ageHours");
+      add(
+        r,
+        age !== null
+          ? t("runs.runningFor", { age: formatAgeHours(age) })
+          : t("runs.running")
+      );
+    }
+    for (const r of list(s.detail, "idlest")) {
+      const idleFor = num(r, "idleMinutes");
+      add(
+        r,
+        idleFor !== null
+          ? t("runs.idleFor", { n: Math.round(idleFor) })
+          : t("runs.idleItem")
+      );
+    }
     return {
       headline,
       secondary:
         oldestName && oldestAge !== null
-          ? `Oldest: “${oldestName}”, ${formatAgeHours(oldestAge)}`
+          ? t("runs.oldest", {
+              name: oldestName,
+              age: formatAgeHours(oldestAge),
+            })
           : undefined,
-      action: IN_APP_ACTION.stuck_runs,
-      items: [],
+      action: expandOrNone(t("runs.action"), items),
+      items,
     };
   },
 
@@ -302,12 +378,13 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
     const over = list(s.detail, "overCap").length;
     const near = list(s.detail, "nearCap").length;
     if (over === 0 && near === 0) return null;
+    const ph = podHealthT();
     return {
       headline:
         over > 0
-          ? `${plural(over, "agent")} hit the daily proposal limit`
-          : `${plural(near, "agent")} close to the daily proposal limit`,
-      secondary: "Reviewing their proposals frees the queue",
+          ? ph("agents.over", { n: over })
+          : ph("agents.near", { n: near }),
+      secondary: ph("agents.secondary"),
       action: openPage("agents"),
       items: [],
     };
@@ -316,9 +393,14 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
   duplicate_proposals(s) {
     const clusters = list(s.detail, "clusters");
     if (clusters.length === 0) return null;
+    const t = homeT();
     return {
-      headline: `${plural(clusters.length, "group")} of similar proposals to review together`,
-      action: { kind: "link", label: "Review", exit: REVIEW_QUEUE },
+      headline: t("twice.headline", { n: clusters.length }),
+      action: {
+        kind: "link",
+        label: t("backlog.action"),
+        exit: REVIEW_QUEUE,
+      },
       items: [],
     };
   },
@@ -326,33 +408,37 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
   review_queue(s) {
     const rate = num(s.detail, "approveRateOfReviewed");
     const reviewed = num(s.detail, "reviewed");
+    const t = homeT();
     return {
-      headline: "You approve almost everything the pod asks you",
+      headline: t("approve.headline"),
       secondary:
         rate !== null && reviewed !== null
-          ? `${Math.round(rate * 100)}% of ${reviewed} reviewed — the review rules may be asking too much`
+          ? t("approve.secondary", {
+              pct: Math.round(rate * 100),
+              n: reviewed,
+            })
           : undefined,
-      action: {
-        kind: "link",
-        label: "Tune rules",
-        exit: openIn({ kind: "settings", section: "ai-governance" }),
-      },
+      // How the person reviews and the pod's defaults for how agents act:
+      // Settings › Review, a page every reader of this row may open.
+      action: openPageAs("settings", t("approve.action")),
       items: [],
     };
   },
 
   schema_hygiene(s) {
+    const ph = podHealthT();
     const items: NeedsYouItem[] = [
-      ...list(s.detail, "zeroEntityKinds").flatMap((k, i) => {
+      ...list(s.detail, "zeroEntityKinds").flatMap((k) => {
         const name = str(k, "displayName") ?? str(k, "slug");
+        const id = str(k, "profileId");
         return name
           ? [
               {
-                id: str(k, "profileId") ?? `kind-${i}`,
+                id: id ?? `kind-${name}`,
                 label: name,
-                meta: "no records",
+                meta: ph("tidy.noRecords"),
                 exit: consoleRoute(
-                  navHref("kinds", { focus: str(k, "profileId") ?? undefined })
+                  navHref("kinds", { focus: id ?? undefined })
                 ),
               },
             ]
@@ -366,7 +452,7 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
               {
                 id,
                 label: name,
-                meta: "rule never ran",
+                meta: ph("tidy.neverRan"),
                 exit: consoleRoute(
                   navHref("automations", { filter: "never-ran", focus: id })
                 ),
@@ -376,24 +462,47 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
       }),
     ];
     return {
-      headline: "Some of the pod could be tidied up",
-      secondary: s.headline,
+      headline: ph("tidy.headline"),
+      details: s.headline,
       // Two pages own these (empty kinds → Kinds, idle rules → Rules), so the
       // row opens in place and each item links to its own page.
-      action: expandOrNone("Show items", items),
+      action: expandOrNone(ph("tidy.action"), items),
       items,
     };
   },
 
   schema_contract(s) {
-    // Kinds lists the schema differences field by field; the row only says
-    // that they exist and takes the reader there.
+    // Kinds lists the differences field by field; the row only says that
+    // they exist and takes the reader there.
     return {
-      headline: "The system schema differs from the seed",
-      secondary: s.headline,
+      headline: homeT()("types.headline"),
+      details: s.headline,
       action: openPage("kinds"),
       items: [],
     };
+  },
+
+  resources(s) {
+    const t = homeT();
+    const ph = podHealthT();
+    const action = openPage("health");
+    if (s.detail.available === false) {
+      return { headline: ph("resources.unread"), action, items: [] };
+    }
+    // A failing console render carries an error digest: behind Details.
+    if (s.detail.consoleRenderErrors) {
+      return {
+        headline:
+          list(s.detail, "alerts").length > 0
+            ? ph("resources.short")
+            : t("console.headline"),
+        details: s.headline,
+        action,
+        items: [],
+      };
+    }
+    // A resource alert's sentence is written for people (`pod-health`).
+    return { headline: s.headline, action, items: [] };
   },
 };
 
@@ -402,20 +511,55 @@ function sectionRow(s: DiagnoseSection): NeedsYouRow {
   const page = DIAGNOSE_DESTINATION[s.key];
   const body = SECTION_ROWS[s.key]?.(s) ?? {
     // Unknown key, or a known key whose detail no longer has the fields we
-    // read: the server's own headline — linked to the page that owns the
-    // section when the nav places it, otherwise not linked at all.
-    headline: s.headline,
-    action: page
-      ? openPage(page)
-      : (inAppAction(s.key) ?? ({ kind: "none" } as const)),
+    // read: one plain line, the server's sentence behind Details, linked to
+    // the page that owns the section when the nav places it.
+    headline: homeT()("check.unknown"),
+    details: s.headline,
+    action: page ? openPage(page) : ({ kind: "none" } as const),
     items: [],
   };
   return { key: s.key, tone, ...body };
 }
 
+/** The line for a check that passes: ours, never the server's. */
+function passingLine(s: DiagnoseSection): string {
+  const ph = podHealthT();
+  if (s.key === "resources" && s.detail.hostState === "absent") {
+    return ph("passing.databaseOnly");
+  }
+  switch (s.key) {
+    case "stuck_runs":
+    case "failed_flows":
+    case "review_backlog":
+    case "duplicate_proposals":
+    case "capabilities":
+    case "agent_activity":
+    case "review_queue":
+    case "schema_contract":
+    case "schema_hygiene":
+    case "resources":
+    case "quality_by_prompt_version":
+      return ph(`passing.${s.key}`);
+    default:
+      return homeT()("check.passed");
+  }
+}
+
+/**
+ * Rows a member may open but cannot act on (founder, 15 Dec 2026, managed
+ * pods U5): `capabilities` asks to turn tools on (only an admin turns one
+ * on), `review_queue` to tune the pod's review rules (an admin's). A member,
+ * and an owner who keeps operations off, never get these dead ends.
+ */
+const ADMIN_ACTS_ON: ReadonlySet<string> = new Set([
+  "capabilities",
+  "review_queue",
+]);
+
 /** Whether a viewer may open the page this section's row would lead to. */
 function sectionVisibleTo(key: string, audience: NavAudience): boolean {
   if (DIAGNOSE_IN_APP.has(key)) return audience === "admin";
+  if (ADMIN_ACTS_ON.has(key)) return audience === "admin";
   const page = DIAGNOSE_DESTINATION[key];
   // A key the nav does not place has no link, so any viewer may read it.
   return !page || navVisibleTo(navItem(page), audience);
@@ -426,17 +570,22 @@ function sectionVisibleTo(key: string, audience: NavAudience): boolean {
 function syncRow(errors: SyncError[]): NeedsYouRow | null {
   if (errors.length === 0) return null;
   const only = errors.length === 1 ? errors[0] : undefined;
+  const ph = podHealthT();
   return {
     key: "sync_error",
     tone: "degraded",
     headline: only
-      ? `Sync with ${only.label} is failing`
-      : `${errors.length} sync peers are failing`,
-    secondary: only ? only.error.slice(0, 80) : undefined,
+      ? ph("sync.one", { name: only.label })
+      : ph("sync.many", { n: errors.length }),
+    secondary: only ? readableError(only.error) : undefined,
     // Sources lists connector connections, not sync peers, so no page
     // owns a peer: the row opens in place to show who is failing and why.
-    action: { kind: "expand", label: "Show peers" },
-    items: errors.map((e) => ({ id: e.id, label: e.label, meta: e.error })),
+    action: { kind: "expand", label: ph("sync.action") },
+    items: errors.map((e) => ({
+      id: e.id,
+      label: e.label,
+      meta: readableError(e.error),
+    })),
   };
 }
 
@@ -516,7 +665,7 @@ export function buildNeedsYou({
     hiddenRows: rows.slice(NEEDS_YOU_CAP),
     passing: sections
       .filter((s) => s.status === "ok" && sectionVisibleTo(s.key, audience))
-      .map((s) => ({ key: s.key, headline: s.headline })),
+      .map((s) => ({ key: s.key, headline: passingLine(s) })),
   };
 }
 
@@ -541,7 +690,7 @@ export function statusLine(
     tone,
     sentence:
       count === 0
-        ? "All good — nothing needs you right now."
-        : `${plural(count, "thing")} ${count === 1 ? "needs" : "need"} you.`,
+        ? homeT()("status.ok")
+        : homeT()("status.count", { n: count }),
   };
 }

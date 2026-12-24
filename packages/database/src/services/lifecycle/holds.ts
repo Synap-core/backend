@@ -14,11 +14,13 @@
  *
  * ONE helper, five questions: the holds of given subjects (a read, the
  * carried hold of a `paused → paused` move), the holds whose `until.date` has
- * come (the hourly resume sweep), the holds waiting on a thing that just
+ * come (the resume sweep), the holds waiting on a thing that just
  * moved (the `until.moves` resume), the holds waiting on a dev fact
- * (`pr:` / `main:` / `job:`, the hourly sweep's second half), and the holds
- * whose `reviewBy` has passed (the status watcher, W6). A passed `reviewBy`
- * never moves anything.
+ * (`pr:` / `main:` / `job:` / `ai:`, the sweep's second half), every
+ * hold waiting on a thing's move (the sweep's safety net for a lost wake, read
+ * with that thing's moves, `listSubjectMoves`), and the holds whose `reviewBy`
+ * has passed (the status watcher, W6). A passed `reviewBy` never moves
+ * anything.
  */
 import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -26,13 +28,17 @@ import { createLogger } from "@synap-core/core";
 import { ISO_STAMP_PATTERN } from "@synap-core/types/needs-you/rule";
 import {
   HOLD_WAIT_NOT_YOURS_MESSAGE,
+  holdResumesAt,
   holdWaitSlotMatches,
+  parseHoldMovesRef,
   parseHoldWaitRef,
   type Hold,
   type MoveHoldDecision,
   type RecordedHold,
   type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
+import { dateNeedsZone, startsAtIn } from "@synap-core/types/time";
+import { personTimeZone } from "../../utils/person-time-zone.js";
 import type * as schema from "../../schema/index.js";
 import { lifecycleTransitionOutbox } from "../../schema/lifecycle-transition-outbox.js";
 import { entities } from "../../schema/entities.js";
@@ -64,7 +70,13 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
   /** The person the paused thing's move was attributed to. */
   userId: string;
   workspaceId: string | null;
-  /** `until.date` has come: the hourly sweep resumes it. */
+  /**
+   * When a dated hold resumes, as an instant (ISO): the start of its day in
+   * the owner's zone (THE TRIGGER rule, `holdResumesAt`), a time at its
+   * instant. Null when nothing resumes it on a date.
+   */
+  resumesAt: string | null;
+  /** `until.date` has come: the resume sweep resumes it. */
   resumeDue: boolean;
   /** `reviewBy` has passed: a signal for the watcher, never a move. */
   reviewDue: boolean;
@@ -151,6 +163,11 @@ export type HoldFilter =
   | { awaitingDevFacts: true }
   /** Every hold whose `until.moves` names an answer or a proposal (`HoldWaitRef`). */
   | { awaitingWaitRefs: true }
+  /**
+   * Every hold whose `until.moves` names a transition subject
+   * (`parseHoldMovesRef`: `entity:<id>`, `focus_session:<id>`, ...).
+   */
+  | { awaitingSubjects: true }
   /** Every current hold (the status watcher's wait episodes ask about each). */
   | { current: true };
 
@@ -189,10 +206,15 @@ function filterSql(filter: HoldFilter): SQL {
   }
   if ("current" in filter) return sql`TRUE`;
   if ("awaitingDevFacts" in filter) {
-    return sql`(o.transition->'hold'->'until'->>'moves') ~ '^(pr|main|job):'`;
+    return sql`(o.transition->'hold'->'until'->>'moves') ~ '^(pr|main|job|ai):'`;
   }
   if ("awaitingWaitRefs" in filter) {
     return sql`(o.transition->'hold'->'until'->>'moves') ~ '^(answer|proposal):'`;
+  }
+  if ("awaitingSubjects" in filter) {
+    // The partial index's own predicate (0374); which `moves` name a subject
+    // is decided by `parseHoldMovesRef` below, never a second list here.
+    return sql`(o.transition->'hold'->'until'->>'moves') IS NOT NULL`;
   }
   return sql`o.transition->'hold'->'until'->>'moves' = ${`${filter.awaiting.subjectType}:${filter.awaiting.subjectId}`}`;
 }
@@ -235,6 +257,7 @@ export async function listHolds(
   const raw = (
     Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? [])
   ) as Array<{ transition: HeldTransition | string }>;
+  const zones = new Map<string, string>();
   let held = raw.map((r) =>
     typeof r.transition === "string"
       ? (JSON.parse(r.transition) as HeldTransition)
@@ -250,45 +273,138 @@ export async function listHolds(
       wanted.has(`${t.subjectType}:${t.subjectId}:${t.facetId ?? ""}`)
     );
   }
-  if ("resumeDueBy" in filter) held = dueByDate(held, filter.resumeDueBy);
+  if ("resumeDueBy" in filter) {
+    held = dueByDate(
+      held,
+      filter.resumeDueBy,
+      await ownerZones(db, held, zones)
+    );
+  }
+  if ("awaitingSubjects" in filter) {
+    held = held.filter((t) => {
+      const until = t.hold.until;
+      return (
+        until != null &&
+        "moves" in until &&
+        parseHoldMovesRef(until.moves) != null
+      );
+    });
+  }
   const standing = await statusesNow(db, held);
   const nowMs = now.getTime();
-  return held
-    .filter((t) => standing.get(keyOf(t)) === t.to)
-    .map((t) => {
-      const until = t.hold.until;
-      return {
-        subjectType: t.subjectType,
-        subjectId: t.subjectId,
-        facetId: t.facetId ?? null,
-        role: t.role ?? null,
-        status: t.to,
-        hold: t.hold,
-        transitionId: t.transitionId,
-        userId: t.userId,
-        workspaceId: t.workspaceId ?? null,
-        resumeDue:
-          until != null && "date" in until && Date.parse(until.date) <= nowMs,
-        reviewDue:
-          t.hold.reviewBy != null && Date.parse(t.hold.reviewBy) <= nowMs,
-      };
-    });
+  const current = held.filter((t) => standing.get(keyOf(t)) === t.to);
+  await ownerZones(db, current, zones);
+  return current.map((t) => {
+    const resumesAt = holdResumesAt(t.hold, zones.get(t.userId));
+    return {
+      subjectType: t.subjectType,
+      subjectId: t.subjectId,
+      facetId: t.facetId ?? null,
+      role: t.role ?? null,
+      status: t.to,
+      hold: t.hold,
+      transitionId: t.transitionId,
+      userId: t.userId,
+      workspaceId: t.workspaceId ?? null,
+      resumesAt,
+      resumeDue: resumesAt !== null && Date.parse(resumesAt) <= nowMs,
+      reviewDue:
+        t.hold.reviewBy != null && Date.parse(t.hold.reviewBy) <= nowMs,
+    };
+  });
+}
+
+/** One move of an awaited thing, as the transition log recorded it. */
+export interface SubjectMove {
+  subjectType: TransitionSubjectType;
+  subjectId: string;
+  transitionId: string;
+  to: string;
+  category: string;
+  /** When it was recorded (ISO): the order the reactor saw the moves in. */
+  recordedAt: string;
 }
 
 /**
- * The dated holds whose `until.date` has come. A date that does not parse is
- * one bad row, not a failed sweep: it is skipped and logged with its subject,
- * and every other hold still resumes.
+ * Every move the transition log recorded for these things, oldest first: what
+ * a hold on a thing's move (`until.moves` = `entity:<id>`, ...) is decided on
+ * when the move's own delivery to the hold-resume reactor was not seen (the
+ * sweep, a pause recorded after the move). Read by the subject index
+ * (0374); one thing has few moves. A failed read throws: it is never "no move".
+ */
+export async function listSubjectMoves(
+  db: Db | Tx,
+  subjects: readonly { subjectType: string; subjectId: string }[]
+): Promise<SubjectMove[]> {
+  if (subjects.length === 0) return [];
+  const ids = [...new Set(subjects.map((s) => s.subjectId))];
+  const res = await db.execute(sql`
+    SELECT ${SUBJECT_TYPE("o")} AS "subjectType",
+           ${SUBJECT_ID("o")} AS "subjectId",
+           o.transition_id AS "transitionId",
+           o.transition->>'to' AS "to",
+           o.transition->>'category' AS "category",
+           coalesce(o.transition->>'recordedAt', to_json(o.created_at) #>> '{}') AS "recordedAt"
+      FROM ${lifecycleTransitionOutbox} o
+     WHERE ${SUBJECT_ID("o")} IN (${sql.join(
+       ids.map((id) => sql`${id}`),
+       sql`, `
+     )})
+     ORDER BY ${RECORDED("o")}, o.created_at, o.transition_id`);
+  const raw = (
+    Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? [])
+  ) as SubjectMove[];
+  const wanted = new Set(
+    subjects.map((s) => `${s.subjectType}:${s.subjectId}`)
+  );
+  return raw.filter((m) => wanted.has(`${m.subjectType}:${m.subjectId}`));
+}
+
+/**
+ * The owners' zones of the dated holds whose date needs one (a whole day, a
+ * time with no offset): one read per owner, never per hold.
+ */
+async function ownerZones(
+  db: Db | Tx,
+  held: readonly HeldTransition[],
+  /** Zones already read in this call: an owner is read once, never twice. */
+  zones: Map<string, string> = new Map()
+): Promise<Map<string, string>> {
+  const owners = new Set(
+    held
+      .filter((t) => {
+        const until = t.hold.until;
+        return until != null && "date" in until && dateNeedsZone(until.date);
+      })
+      .map((t) => t.userId)
+  );
+  for (const userId of owners) {
+    if (zones.has(userId)) continue;
+    zones.set(userId, await personTimeZone(db, userId));
+  }
+  return zones;
+}
+
+/**
+ * The dated holds whose `until.date` has come. A hold's date is a TRIGGER
+ * (THE ONE DATE RULE, `startsAtIn`): a whole day (`2026-12-20`, recorded as
+ * `2026-12-20T00:00:00.000Z`) resumes at the START of that day in its
+ * owner's zone, never at midnight UTC; a time at its instant. A date that
+ * does not parse is one bad row, not a failed sweep: it is skipped and
+ * logged with its subject, and every other hold still resumes.
  */
 function dueByDate(
   held: readonly HeldTransition[],
-  dueBy: Date
+  dueBy: Date,
+  zones: ReadonlyMap<string, string>
 ): HeldTransition[] {
   const dueMs = dueBy.getTime();
   return held.filter((t) => {
     const until = t.hold.until;
     const at =
-      until != null && "date" in until ? Date.parse(String(until.date)) : NaN;
+      until != null && "date" in until
+        ? (startsAtIn(String(until.date), zones.get(t.userId)) ?? NaN)
+        : NaN;
     if (Number.isNaN(at)) {
       logger.warn(
         {

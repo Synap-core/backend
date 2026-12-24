@@ -55,11 +55,13 @@ const BASELINE: Readonly<Record<string, number>> = {
   "packages/types/src/grants/presets.ts": 1,
   "packages/types/src/grants/summary.ts": 1,
   "packages/api/src/access/grant-door-fence.ts": 2,
-  "packages/api/src/routers/api-keys.ts": 2,
   "packages/api/src/routers/grant-roles.ts": 1,
   "packages/api/src/routers/hub-protocol/rest/setup.ts": 1,
   "packages/api/src/services/agent-connect.ts": 2,
   "packages/api/src/services/app-connect.ts": 2,
+  // Moved, not added: apiKeys.setGrants' body (its 2 raw reads) became
+  // key-grant-change.ts (Access P1); api-keys.ts left the baseline with it.
+  "packages/api/src/services/key-grant-change.ts": 2,
   "packages/api/src/services/key-grant.ts": 6,
   "packages/api/src/services/key-requests.ts": 8,
   "apps/pod-admin/app/(admin)/keys/_lib/key-sections.tsx": 2,

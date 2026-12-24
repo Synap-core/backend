@@ -4,7 +4,8 @@
  *    (`writeStageSubjectStatus`) and reports it;
  *  - a HUMAN gate holds that write (the approval does it);
  *  - a HOLDING check gate on a stage that declares `onFail` returns the run to
- *    that stage — un-paused, through the same door, never re-routed again;
+ *    that stage — un-paused, through the same door, never re-routed again —
+ *    unless it held only because the AI judge could not run (it stays held);
  *  - STEP = STATUS: a door advance the subject leads moves the subject and
  *    does NOT write `current_stage` (the follow does).
  */
@@ -41,6 +42,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       return { rows: [{ id: "sess-1" }], transitions: [] };
     },
     db: {
+      // The advance's stage write and its owed event share one transaction
+      // (plan E2): the same fake, as the transaction handle.
+      transaction: async (fn: (tx: unknown) => unknown) =>
+        fn((await import("@synap/database")).db),
       select: () => ({
         from: () => ({
           where: () => ({ limit: async () => [{ status: h.sessionStatus }] }),
@@ -65,6 +70,19 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: vi.fn(async (e: Record<string, unknown>) => {
     h.emits.push(e);
   }),
+  // The durable event door (plan E2, FULL): the advance's `stage_changed`
+  // is owed in its transaction and dispatched after it; the owed fact IS
+  // the event, recorded beside any other emit.
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.emits.push(fact);
+    return {
+      id: "owed-1",
+      at: new Date(0),
+      type: "focus_session.stage_changed.completed",
+      duplicate: false,
+    };
+  },
+  dispatchOwed: async () => 0,
 }));
 vi.mock("../../playbooks/stage-gate.js", () => ({
   applyStageGateOnAdvance: async () => h.gates.shift() ?? null,
@@ -204,6 +222,31 @@ describe("advanceSessionStage — process hooks", () => {
     );
     // The return advance wrote draft's status (ungated); review's never was.
     expect(h.writes.map((w) => w.toStage)).toEqual(["draft"]);
+  });
+
+  it("a check gate held because the AI judge could not run stays held: no onFail", async () => {
+    (h.proc as { stages: Array<Record<string, unknown>> }).stages[1]!.gate = {
+      kind: "check",
+    };
+    h.gates.push({
+      kind: "check",
+      stageKey: "review",
+      passed: false,
+      failing: ["k"],
+      paused: true,
+      notJudged: true,
+    });
+    const r = await advanceSessionStage({
+      session: SESSION,
+      toStage: "review",
+      userId: "u",
+      stageWrite: "door",
+    });
+    expect(r).toMatchObject({ gated: true, paused: true });
+    expect(r.onFail).toBeUndefined();
+    // Never un-paused, never moved back to "draft".
+    expect(h.updates.some((u) => u.status === "active")).toBe(false);
+    expect(h.writes).toEqual([]);
   });
 
   it("a holding check gate WITHOUT onFail just holds (today's behaviour)", async () => {

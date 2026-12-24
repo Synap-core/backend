@@ -9,6 +9,10 @@
  */
 
 import {
+  readHostedOn,
+  type HostedOn,
+} from "../../../services/projects/hosted-on.js";
+import {
   db,
   workspaces,
   projects,
@@ -19,6 +23,7 @@ import {
   entities,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import type { NearTwinPosture } from "@synap-core/types/profiles/ai-posture";
 import { listProjectsUsingWorkspaces } from "../../../utils/project-workspace.js";
 import { setProjectWorkspaceMembershipGoverned } from "../../../services/projects/project-workspace-membership.js";
 import { projectToSuitePackageDefinition } from "../../../services/project-to-suite-package-definition.js";
@@ -26,6 +31,7 @@ import { summarizePackageContents } from "../../../services/package-contents-sum
 import { updateSpaceBriefGoverned } from "../../../services/space-brief-door.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
 import { getUserMemberWorkspaceIds } from "../../hub-protocol/rest/_shared.js";
+import { spacesWithinRequestGrant } from "../../../utils/grant-spaces.js";
 import {
   setAgentFocusWorkspace,
   setAgentFocusProject,
@@ -37,18 +43,24 @@ import { matchFocusTarget, isClearFocusArg } from "./focus-target-match.js";
 import { projectsRouter } from "../../projects.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { requestWorkspaceJoin } from "../../../utils/permission-check.js";
-import { fullUuidError } from "../tool-errors.js";
+import { fullUuidError, toolError } from "../tool-errors.js";
 import {
   archiveWorkspaceDoor,
   fileIntoProjectDoor,
   grantProfileAccessDoor,
+  moveObjectsDoor,
+  shareWithSpaceDoor,
   moveEntitiesDoor,
   renameWorkspaceDoor,
   setStartPageDoor,
+  setExtensionDoor,
+  setHealthIgnoreDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
   requireScope,
   readReasoning,
   rejectMissingWriteWorkspace,
@@ -56,24 +68,18 @@ import {
   LIST_PAGE_DEFAULT,
   LIST_PAGE_MAX,
   type McpToolContext,
-  type CallToolResult,
   type McpHandlerMap,
 } from "./shared.js";
 
-export const workspaceHandlers: McpHandlerMap = {
-  synap_orient: async (ctx: McpToolContext): Promise<CallToolResult> => {
+export const workspaceHandlers = {
+  synap_orient: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     // The narrow read a worker polls (every 30 s): the sessions handed to this
     // agent, nothing else. The whole briefing is far over the reply cap
     // (`reply-cap.ts`), and a capped reply cannot carry the block a machine
     // needs whole. The SAME read the briefing's `startHere.handedToYou` makes.
-    if (args.only !== undefined) {
-      if (args.only !== "handedToYou") {
-        return ok({
-          error: `Unknown only '${String(args.only)}'. Valid value: handedToYou.`,
-        });
-      }
+    if (args.only === "handedToYou") {
       if (!agentUserId) {
         return ok({
           error:
@@ -85,6 +91,18 @@ export const workspaceHandlers: McpHandlerMap = {
       return ok({ handedToYou: await readHandedToYou(userId, agentUserId) });
     }
     const { discover } = await import("../../../services/discover/discover.js");
+    // The brand card of the project in focus (orient's projectId, else the
+    // session's project, else the agent's project focus): read beside the
+    // briefing, so it adds no wait; absent when there is no project or the
+    // project has no brand of its own.
+    const { readOrientBrand } =
+      await import("../../../services/brand/brand-card.js");
+    const brandRead = readOrientBrand({
+      userId,
+      projectId: args.projectId ?? null,
+      sessionId: ctx.sessionId ?? null,
+      agentUserId: agentUserId ?? null,
+    });
     const { statusOfIncludeInput, statusOfInput } =
       await import("../../../services/status/status-read.js");
     // More than 10 ids, or a part `statusOf` does not know, is refused (a
@@ -96,20 +114,29 @@ export const workspaceHandlers: McpHandlerMap = {
       userId,
       agentUserId: agentUserId ?? null,
       authScopes: apiKeyScopes,
-      detail: (args.detail as "light" | "full" | undefined) ?? "light",
-      scope: args.scope as
-        Array<"workspaces" | "projects" | "profiles"> | undefined,
-      workspaceId: args.workspaceId as string | undefined,
-      projectId: args.projectId as string | undefined,
+      detail: args.detail ?? "light",
+      scope: args.scope,
+      workspaceId: args.workspaceId,
+      projectId: args.projectId,
       statusOf,
       ...(statusOfInclude?.length ? { statusOfInclude } : {}),
       explain: args.explain === true,
     });
-    return ok(result);
+    // AI availability (W3): what the person must do about AI, so an agent
+    // points them at it instead of retrying, paying or filing a card. A read
+    // that failed says so, never "available".
+    const { readAiAvailabilityFor } =
+      await import("../../../services/ai-availability/read.js");
+    const { aiAvailabilityForAgents } =
+      await import("../../../services/ai-availability/for-agents.js");
+    const aiAvailability = await readAiAvailabilityFor(userId).then(
+      (view) => aiAvailabilityForAgents(view),
+      () => ({ status: "unavailable" as const })
+    );
+    const brand = await brandRead;
+    return ok({ ...result, ...(brand ? { brand } : {}), aiAvailability });
   },
-  synap_set_workspace_focus: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_set_workspace_focus: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
     if (!agentUserId) {
@@ -118,7 +145,7 @@ export const workspaceHandlers: McpHandlerMap = {
           "No agent identity on this key — workspace focus is per-agent and this call isn't authenticated as one.",
       });
     }
-    const raw = typeof args.workspace === "string" ? args.workspace.trim() : "";
+    const raw = args.workspace?.trim() ?? "";
     if (raw === "" || /^(none|clear|null)$/i.test(raw)) {
       const scope = await setAgentFocusWorkspace(agentUserId, null);
       return ok({
@@ -131,9 +158,18 @@ export const workspaceHandlers: McpHandlerMap = {
 
     // The user's own workspaces are the only valid targets (mirrors the
     // membership-only fallback the rest of the MCP adapter uses).
-    const memberIds = await getUserMemberWorkspaceIds(userId);
+    // A key's grant is a fence: a space it does not name is not its own to
+    // focus (its brief is read below), and is answered as one that is absent.
+    const allMemberIds = await getUserMemberWorkspaceIds(userId);
+    const memberIds = spacesWithinRequestGrant(allMemberIds);
     if (memberIds.length === 0) {
-      return ok({ error: "You have no workspaces to focus on yet." });
+      // Say which: a fresh pod, or a key whose grant names none of them.
+      return ok({
+        error:
+          allMemberIds.length === 0
+            ? "You have no workspaces to focus on yet."
+            : "This key's grant names no space you can focus on.",
+      });
     }
     const memberRows = await db
       .select({ id: workspaces.id, name: workspaces.name })
@@ -240,9 +276,7 @@ export const workspaceHandlers: McpHandlerMap = {
    *
    * Ambiguity is reported, never guessed — see `focus-target-match.ts`.
    */
-  synap_set_project_focus: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_set_project_focus: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
     if (!agentUserId) {
@@ -251,7 +285,7 @@ export const workspaceHandlers: McpHandlerMap = {
           "No agent identity on this key — project focus is per-agent and this call isn't authenticated as one.",
       });
     }
-    const raw = typeof args.project === "string" ? args.project.trim() : "";
+    const raw = args.project?.trim() ?? "";
     if (isClearFocusArg(raw)) {
       const scope = await setAgentFocusProject(agentUserId, null);
       return ok({
@@ -302,13 +336,12 @@ export const workspaceHandlers: McpHandlerMap = {
       message: `Focused on project ${match.target.name} — writes that don't pin their own project will declare it until you clear it.`,
     });
   },
-  synap_create_workspace: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_create_workspace: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const name = args.name as string | undefined;
-    if (typeof name !== "string" || name.trim() === "") {
+    const { name } = args;
+    // The input takes "": a blank name is refused here.
+    if (name.trim() === "") {
       return ok({ error: "name is required" });
     }
     const definition = (args.definition ?? {}) as object;
@@ -331,8 +364,7 @@ export const workspaceHandlers: McpHandlerMap = {
       typeof metaSlug === "string" && metaSlug.trim()
         ? metaSlug.trim()
         : undefined;
-    const idempotencyKey =
-      (args.proposalId as string | undefined) ?? packageSlug;
+    const idempotencyKey = args.proposalId ?? packageSlug;
     // One space per domain — BEFORE governance: a second space of a domain is
     // refused (typed `exists`) for every caller.
     const { checkOneSpacePerDomain } =
@@ -432,13 +464,12 @@ export const workspaceHandlers: McpHandlerMap = {
       ...(applied.warning ? { templateApplyWarning: applied.warning } : {}),
     });
   },
-  synap_declare_workspace_source: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_declare_workspace_source: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const workspaceId = args.workspaceId as string | undefined;
-    if (typeof workspaceId !== "string" || workspaceId.trim() === "") {
+    const { workspaceId } = args;
+    // The input takes "": a blank id is refused here.
+    if (workspaceId.trim() === "") {
       return ok({ error: "workspaceId is required" });
     }
     const { WorkspaceSourceEdgeInputSchema, mergeWorkspaceSourceEdges } =
@@ -513,9 +544,7 @@ export const workspaceHandlers: McpHandlerMap = {
     );
     return ok({ status: "updated", workspaceId, ...result });
   },
-  synap_create_project: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_create_project: async (ctx) => {
     const {
       toolName,
       args,
@@ -526,7 +555,8 @@ export const workspaceHandlers: McpHandlerMap = {
       requestedWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    if (typeof args.name !== "string" || args.name.trim() === "") {
+    // The input takes "": a blank name is refused here.
+    if (args.name.trim() === "") {
       return ok({ error: "name is required" });
     }
     // WRITE: confined/explicit lens or advisory focus only — never membership[0].
@@ -544,30 +574,28 @@ export const workspaceHandlers: McpHandlerMap = {
     );
     const projectCaller = projectsRouter.createCaller(projectCtx);
     const result = await projectCaller.create({
-      name: args.name as string,
-      description: args.description as string | undefined,
+      name: args.name,
+      description: args.description,
+      ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
       // Provenance: this create came through the MCP door.
       door: "mcp",
-      // Gravity evidence — the tRPC create enforces ≥5 caller-visible ids for
-      // agent callers (projectCtx carries the agent identity).
-      evidenceEntityIds: Array.isArray(args.evidenceEntityIds)
-        ? (args.evidenceEntityIds as string[])
-        : undefined,
+      // Gravity evidence: below the pod's evidence count the tRPC create
+      // files an agent's project for review, marked (projectCtx carries the
+      // agent identity).
+      evidenceEntityIds: args.evidenceEntityIds,
       // The place's look and parts — validated by the tRPC create's schema.
-      ...(typeof args.colorSlot === "number"
-        ? { colorSlot: args.colorSlot }
-        : {}),
-      ...(typeof args.icon === "string" ? { icon: args.icon } : {}),
-      ...(Array.isArray(args.usedWorkspaceIds)
-        ? { usedWorkspaceIds: args.usedWorkspaceIds as string[] }
-        : {}),
+      colorSlot: args.colorSlot,
+      icon: args.icon,
+      usedWorkspaceIds: args.usedWorkspaceIds,
+      parentProjectId: args.parentProjectId,
     });
-    return ok(result);
+    return ok(withNextSurface(result, NEXT_SURFACE.createProject));
   },
-  synap_get_project: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_project: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const projectId = args.projectId as string;
+    const { projectId } = args;
+    // The input takes "": an empty id is refused here.
     if (!projectId) return ok({ error: "projectId is required" });
     const projectCtx = await createHubProtocolCallerContext(
       userId,
@@ -598,7 +626,7 @@ export const workspaceHandlers: McpHandlerMap = {
    * settings blob, nor the deprecated `projects` duplicate of `items`.
    * `synap_get_project` is the full read.
    */
-  synap_list_projects: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_list_projects: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     const projectCtx = await createHubProtocolCallerContext(
@@ -612,13 +640,9 @@ export const workspaceHandlers: McpHandlerMap = {
     const projectCaller = projectsRouter.createCaller(projectCtx);
     try {
       const result = await projectCaller.list({
-        ...(args.status === "active" ||
-        args.status === "archived" ||
-        args.status === "completed"
-          ? { status: args.status }
-          : {}),
-        ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
-        ...(typeof args.offset === "number" ? { offset: args.offset } : {}),
+        status: args.status,
+        limit: args.limit,
+        offset: args.offset,
       });
       return ok({
         items: result.items.map((p) => ({
@@ -631,8 +655,13 @@ export const workspaceHandlers: McpHandlerMap = {
           targetDate: p.targetDate,
           // 0347: a sample (demo) project — its records leave every listing.
           sample: p.sample,
+          // The link to the project that lives in another pod (a team pod), or
+          // null: an AI in this pod learns here where the project is worked.
+          hostedOn: readHostedOn(p.metadata),
           homeWorkspaceId: p.workspaceId,
           usedWorkspaceIds: p.usedWorkspaceIds,
+          parent: p.parent,
+          children: p.children,
           subject: p.subject
             ? {
                 entityId: p.subject.entityId,
@@ -655,9 +684,7 @@ export const workspaceHandlers: McpHandlerMap = {
    * settings projection (layouts, bento ids, renderer maps) is withheld — it
    * is UI state, and it is what made a workspace list too large to reason over.
    */
-  synap_list_workspaces: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_list_workspaces: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     const wsCtx = await createHubProtocolCallerContext(
@@ -670,10 +697,16 @@ export const workspaceHandlers: McpHandlerMap = {
     );
     const workspacesCaller = workspacesRouter.createCaller(wsCtx);
     try {
-      const rows = await workspacesCaller.list({
+      // Each row carries a space's description and counts: a key's grant
+      // names which spaces it lists (no grant, or an unpinned one: all).
+      const listed = await workspacesCaller.list({
         includeArchived: args.includeArchived === true,
-        ...(typeof args.appId === "string" ? { appId: args.appId } : {}),
+        appId: args.appId,
       });
+      const granted = new Set(
+        spacesWithinRequestGrant(listed.map((w) => w.id))
+      );
+      const rows = listed.filter((w) => granted.has(w.id));
       const { page: pageRows, paging } = pageSlice(
         rows,
         args,
@@ -721,9 +754,7 @@ export const workspaceHandlers: McpHandlerMap = {
       });
     }
   },
-  synap_update_project: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_update_project: async (ctx) => {
     const {
       toolName,
       args,
@@ -734,7 +765,8 @@ export const workspaceHandlers: McpHandlerMap = {
       requestedWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const projectId = args.projectId as string;
+    const { projectId } = args;
+    // The input takes "": an empty id is refused here.
     if (!projectId) return ok({ error: "projectId is required" });
     // podProcedure update — home workspace may be null. Prefer focus, else null.
     const projectCtx = await createHubProtocolCallerContext(
@@ -748,64 +780,46 @@ export const workspaceHandlers: McpHandlerMap = {
     const projectCaller = projectsRouter.createCaller(projectCtx);
     const result = await projectCaller.update({
       id: projectId,
-      ...(typeof args.name === "string" ? { name: args.name } : {}),
-      ...(typeof args.description === "string"
-        ? { description: args.description }
-        : {}),
-      ...(args.status === "active" ||
-      args.status === "archived" ||
-      args.status === "completed"
-        ? { status: args.status }
-        : {}),
+      name: args.name,
+      description: args.description,
+      status: args.status,
       // Two-state: omitted = untouched, explicit null = clear.
-      ...(typeof args.phase === "string" || args.phase === null
-        ? { phase: args.phase as string | null }
-        : {}),
-      ...(typeof args.targetDate === "string" || args.targetDate === null
-        ? { targetDate: args.targetDate as unknown as Date | null }
-        : {}),
+      phase: args.phase,
+      // The tRPC input coerces the date string (`z.coerce.date()`).
+      targetDate: args.targetDate as unknown as Date | null | undefined,
       // 0347: sample (demo) data — governed with the rest of the patch.
-      ...(typeof args.sample === "boolean" ? { sample: args.sample } : {}),
+      sample: args.sample,
       // D6: governed home change (target write-checked in projects.update).
-      ...(typeof args.homeWorkspaceId === "string"
-        ? { homeWorkspaceId: args.homeWorkspaceId }
-        : {}),
+      homeWorkspaceId: args.homeWorkspaceId,
       // The project's main goal (0423): a goal id, or null to clear.
-      ...(typeof args.mainGoalId === "string" || args.mainGoalId === null
-        ? { mainGoalId: args.mainGoalId as string | null }
-        : {}),
+      mainGoalId: args.mainGoalId,
+      // The project it sits inside: an id, or null to clear.
+      parentProjectId: args.parentProjectId,
+      // The link to the project in another pod (`metadata.hostedOn`): null
+      // removes it, omitted leaves it.
+      // Loose on the wire (a lean tool definition); the router's schema is the
+      // strict door and refuses a malformed link.
+      hostedOn: args.hostedOn as HostedOn | null | undefined,
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
   },
-  // Ask on purpose for the workspace JOIN the gate files on a first write
-  // (ticket 4790c862): the gate's own join, so later writes ride on it.
-  synap_request_workspace_access: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
-    const { toolName, userId, apiKeyScopes, agentUserId, sessionId } = ctx;
+  // An agent works where its person is a member: answers that membership.
+  synap_request_workspace_access: async (ctx) => {
+    const { toolName, userId, agentUserId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
     // The confined value: a bound service key cannot name another space.
     const workspaceId = ctx.confinedWorkspaceId ?? "";
     const badId = fullUuidError(toolName, "workspaceId", workspaceId);
     if (badId) return badId;
-    return ok(
-      await requestWorkspaceJoin({
-        userId,
-        agentUserId,
-        workspaceId,
-        ...(sessionId ? { sessionId } : {}),
-      })
-    );
+    return ok(await requestWorkspaceJoin({ userId, agentUserId, workspaceId }));
   },
-  synap_project_use_workspace: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_project_use_workspace: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, sessionId } =
       ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const projectId = args.projectId as string;
-    const workspaceId = args.workspaceId as string;
+    const { projectId, workspaceId } = args;
+    // The input takes "": an empty id is refused here.
     if (!projectId || !workspaceId) {
       return ok({ error: "projectId and workspaceId are required" });
     }
@@ -813,10 +827,7 @@ export const workspaceHandlers: McpHandlerMap = {
     // DESTRUCTIVE verb: an agent's removal always proposes). Approval replays
     // it through `executors/link.ts` → `unlinkProjectFromWorkspace`.
     const remove = args.remove === true;
-    const purpose =
-      typeof args.purpose === "string" || args.purpose === null
-        ? (args.purpose as string | null)
-        : undefined;
+    const purpose = args.purpose;
     // THE governed `uses` writer (`services/projects/
     // project-workspace-membership.ts`), shared with tRPC
     // `projects.setWorkspaceMembership` and `projects.create`: the project
@@ -865,13 +876,12 @@ export const workspaceHandlers: McpHandlerMap = {
   },
   // ── Governed workspace operations (R8a) — thin: `workspace-ops-doors.ts`
   // forwards to the governed tRPC procedures; nothing is re-checked here.
-  synap_archive_workspace: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_archive_workspace: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const workspaceId = args.workspaceId;
-    if (typeof workspaceId !== "string" || !workspaceId) {
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
     return ok(
@@ -882,17 +892,16 @@ export const workspaceHandlers: McpHandlerMap = {
       })
     );
   },
-  synap_retire_workspace: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_retire_workspace: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(
       apiKeyScopes,
       args.dryRun === true ? "mcp.read" : "mcp.write",
       toolName
     );
-    const workspaceId = args.workspaceId;
-    if (typeof workspaceId !== "string" || !workspaceId) {
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
     const { retireIntoGoverned } =
@@ -910,20 +919,33 @@ export const workspaceHandlers: McpHandlerMap = {
         : result
     );
   },
-  synap_update_workspace: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_update_workspace: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const workspaceId = args.workspaceId;
-    if (typeof workspaceId !== "string" || !workspaceId) {
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
-    const name = typeof args.name === "string" ? args.name : undefined;
-    const description =
-      typeof args.description === "string" ? args.description : undefined;
-    if (name === undefined && description === undefined) {
-      return ok({ error: "Provide name and/or description" });
+    const { name, description, extension } = args;
+    const renames = name !== undefined || description !== undefined;
+    // Cross-field: a rename, or one extension's switch, never both.
+    if (extension) {
+      if (renames)
+        return ok({
+          error: "Send extension alone, not with name or description",
+        });
+      return ok(
+        await setExtensionDoor(opsActor(ctx), {
+          workspaceId,
+          slug: extension.slug,
+          on: extension.on,
+          reasoning: readReasoning(args),
+        })
+      );
+    }
+    if (!renames) {
+      return ok({ error: "Provide name and/or description, or extension" });
     }
     return ok(
       await renameWorkspaceDoor(opsActor(ctx), {
@@ -934,30 +956,47 @@ export const workspaceHandlers: McpHandlerMap = {
     );
   },
   /**
-   * Set what a space opens on: a stored cell (`cellKey`), a website (`url`,
-   * optionally a pod app's `podAppClientId`), or `clear` for the space's own
-   * home. One door: `workspacesRouter.setPrimarySurface` (the browser's tRPC
-   * route), which checks the surface opens in the space before its gate.
+   * Set what a space, a project or a goal opens on, its Home: a view (`viewId`), a
+   * document (`documentId`: a markdown or HTML page), a stored cell
+   * (`cellKey`, a space only), a website (`url`, optionally a pod app's
+   * `podAppClientId`, a space only), or `clear` for none. A space: one door,
+   * `workspacesRouter.setPrimarySurface` (the browser's tRPC route), which
+   * checks the surface opens in the space before its gate. A project or a goal:
+   * `setProjectHome`, the surface door's own attach in the `detail` slot.
    */
-  synap_set_start_page: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_set_start_page: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const workspaceId = args.workspaceId;
-    if (typeof workspaceId !== "string" || !workspaceId) {
-      return ok({ error: "workspaceId is required" });
+    // The inputs take "" and blanks: a blank value counts as not given.
+    const str = (v: string | undefined) => v?.trim() || undefined;
+    const workspaceId = str(args.workspaceId);
+    const projectId = str(args.projectId);
+    const trackId = str(args.trackId);
+    const owners = [workspaceId, projectId, trackId].filter(Boolean).length;
+    if (owners !== 1) {
+      return ok({
+        error:
+          owners > 1
+            ? "Name the space (workspaceId), the project (projectId) or the goal (trackId), not both."
+            : "workspaceId or projectId or trackId is required: the space, the project or the goal that opens on this page.",
+      });
     }
-    const str = (v: unknown) =>
-      typeof v === "string" && v.trim() ? v.trim() : undefined;
+    const viewId = str(args.viewId);
+    const documentId = str(args.documentId);
     const cellKey = str(args.cellKey);
     const url = str(args.url);
     const clear = args.clear === true;
-    const chosen = [cellKey, url, clear || undefined].filter(Boolean).length;
+    const chosen = [
+      viewId,
+      documentId,
+      cellKey,
+      url,
+      clear || undefined,
+    ].filter(Boolean).length;
     if (chosen !== 1) {
       return ok({
         error:
-          "Name exactly one start page: cellKey (a cell from synap_list_widgets), url (a website, with podAppClientId when it is a pod app), or clear: true (the space's own home).",
+          "Name exactly one start page: viewId (a bento, board or whiteboard), documentId (a markdown or HTML document), cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (no Home).",
       });
     }
     const title = str(args.title);
@@ -967,35 +1006,98 @@ export const workspaceHandlers: McpHandlerMap = {
         error: "podAppClientId goes with url: the site it signs in to.",
       });
     }
+    if (projectId || trackId) {
+      if (cellKey || url) {
+        return ok({
+          error: `A ${trackId ? "goal" : "project"}'s Home is a view (viewId), a document (documentId) or none (clear). For a cell use synap_promote_cell_to_renderer with target {kind: '${trackId ? "track" : "home"}'}; a website is a space's start page (workspaceId).`,
+        });
+      }
+      const owner = trackId ? { trackId } : { projectId: projectId! };
+      const { setProjectHome } =
+        await import("../../../services/surfaces/project-home.js");
+      const outcome = await setProjectHome(
+        {
+          userId: ctx.userId,
+          agentUserId: ctx.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+          door: toolName,
+        },
+        {
+          ...owner,
+          keyWorkspaceId: ctx.keyWorkspaceId ?? null,
+          choice: viewId
+            ? { kind: "view", viewId, ...(title ? { title } : {}) }
+            : documentId
+              ? { kind: "document", documentId, ...(title ? { title } : {}) }
+              : null,
+        }
+      );
+      if (outcome.status === "refused") {
+        return toolError(`Tool '${toolName}': ${outcome.error}`);
+      }
+      if (outcome.status === "denied") {
+        return toolError(`Tool '${toolName}': ${outcome.reason}`);
+      }
+      return ok({ ...outcome, ...owner });
+    }
     const primarySurface = clear
       ? null
-      : cellKey
-        ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
-        : {
-            kind: "url" as const,
-            url: url!,
-            ...(title ? { title } : {}),
-            ...(podAppClientId ? { podApp: { clientId: podAppClientId } } : {}),
-          };
+      : viewId
+        ? { kind: "view" as const, viewId, ...(title ? { title } : {}) }
+        : documentId
+          ? {
+              kind: "document" as const,
+              documentId,
+              ...(title ? { title } : {}),
+            }
+          : cellKey
+            ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
+            : {
+                kind: "url" as const,
+                url: url!,
+                ...(title ? { title } : {}),
+                ...(podAppClientId
+                  ? { podApp: { clientId: podAppClientId } }
+                  : {}),
+              };
     return ok(
       await setStartPageDoor(opsActor(ctx), {
-        workspaceId,
+        workspaceId: workspaceId!,
         primarySurface,
         reasoning: readReasoning(args),
       })
     );
   },
-  synap_update_space_brief: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  /**
+   * Record or remove a space health ignore. One door:
+   * `workspacesRouter.setHealthIgnore` (the browser's tRPC route).
+   */
+  synap_ignore_health_finding: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const workspaceId = args.workspaceId;
-    if (typeof workspaceId !== "string" || !workspaceId) {
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
-    if (!args.brief || typeof args.brief !== "object") {
-      return ok({ error: "brief is required: the fields to change" });
+    return ok(
+      await setHealthIgnoreDoor(opsActor(ctx), {
+        workspaceId,
+        key: args.key,
+        ...(args.reason !== undefined ? { reason: args.reason } : {}),
+        ...(args.clear === true ? { clear: true } : {}),
+        reasoning: readReasoning(args),
+      })
+    );
+  },
+  synap_update_space_brief: async (ctx) => {
+    const { toolName, args, apiKeyScopes } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
+      return ok({ error: "workspaceId is required" });
     }
     return ok(
       await updateSpaceBriefGoverned({
@@ -1007,17 +1109,32 @@ export const workspaceHandlers: McpHandlerMap = {
       })
     );
   },
-  synap_move_entities: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_move_entities: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const entityIds = Array.isArray(args.entityIds)
-      ? args.entityIds.filter((v): v is string => typeof v === "string")
-      : [];
-    const workspaceId = args.workspaceId;
-    if (entityIds.length === 0 || typeof workspaceId !== "string") {
+    const entityIds = args.entityIds ?? [];
+    const playbookIds = args.playbookIds ?? [];
+    const automationIds = args.automationIds ?? [];
+    const { workspaceId } = args;
+    // Cross-field: exactly one of the three lists, non-empty.
+    const named = [entityIds, playbookIds, automationIds].filter(
+      (ids) => ids.length > 0
+    );
+    if (named.length !== 1) {
       return ok({
-        error: "entityIds (non-empty) and workspaceId are required",
+        error:
+          "workspaceId and exactly one of entityIds, playbookIds or automationIds (non-empty) are required",
       });
+    }
+    if (entityIds.length === 0) {
+      return ok(
+        await moveObjectsDoor(opsActor(ctx), {
+          objectType: playbookIds.length > 0 ? "playbook" : "automation",
+          objectIds: playbookIds.length > 0 ? playbookIds : automationIds,
+          workspaceId,
+          reasoning: readReasoning(args),
+        })
+      );
     }
     return ok(
       await moveEntitiesDoor(opsActor(ctx), {
@@ -1027,16 +1144,12 @@ export const workspaceHandlers: McpHandlerMap = {
       })
     );
   },
-  synap_file_into_project: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_file_into_project: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const projectId = args.projectId;
-    const entityIds = Array.isArray(args.entityIds)
-      ? args.entityIds.filter((v): v is string => typeof v === "string")
-      : [];
-    if (typeof projectId !== "string" || !projectId || entityIds.length === 0) {
+    const { projectId, entityIds } = args;
+    // The input takes "" and []: both are refused here.
+    if (!projectId || entityIds.length === 0) {
       return ok({ error: "projectId and entityIds (non-empty) are required" });
     }
     return ok(
@@ -1048,25 +1161,36 @@ export const workspaceHandlers: McpHandlerMap = {
       })
     );
   },
-  synap_grant_profile_access: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_grant_profile_access: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const profileId = args.profileId;
-    const targetWorkspaceId = args.targetWorkspaceId;
-    if (
-      typeof profileId !== "string" ||
-      typeof targetWorkspaceId !== "string"
-    ) {
-      return ok({ error: "profileId and targetWorkspaceId are required" });
+    const { profileId, playbookId, skillId, targetWorkspaceId } = args;
+    // Cross-field: exactly one object is named.
+    const named = [profileId, playbookId, skillId].filter(
+      (v) => v !== undefined
+    );
+    if (named.length !== 1) {
+      return ok({
+        error:
+          "targetWorkspaceId and exactly one of profileId, playbookId or skillId are required",
+      });
+    }
+    if (profileId === undefined) {
+      return ok(
+        await shareWithSpaceDoor(opsActor(ctx), {
+          objectType: playbookId !== undefined ? "playbook" : "skill",
+          objectId: named[0]!,
+          targetWorkspaceId,
+          revoke: args.revoke === true,
+          reasoning: readReasoning(args),
+        })
+      );
     }
     return ok(
       await grantProfileAccessDoor(opsActor(ctx), {
         profileId,
         targetWorkspaceId,
-        workspaceId:
-          typeof args.workspaceId === "string" ? args.workspaceId : undefined,
+        workspaceId: args.workspaceId,
         reasoning: readReasoning(args),
       })
     );
@@ -1075,45 +1199,32 @@ export const workspaceHandlers: McpHandlerMap = {
    * Rescope a kind (D13): which Spaces see it, and where its NEW records live.
    * Always a proposal for an agent (`changeKindScope` owns the gate).
    */
-  synap_change_kind_scope: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_change_kind_scope: async (ctx) => {
     const { toolName, args, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    if (typeof args.profileId !== "string") {
-      return ok({ error: "profileId is required" });
-    }
-    const scope =
-      args.scope === "shared" || args.scope === "workspace"
-        ? args.scope
-        : undefined;
-    const entityScope =
-      args.entityScope === "pod" || args.entityScope === "workspace"
-        ? args.entityScope
-        : undefined;
-    const allowedWorkspaceIds = Array.isArray(args.allowedWorkspaceIds)
-      ? args.allowedWorkspaceIds.filter(
-          (id): id is string => typeof id === "string"
-        )
-      : undefined;
     return ok(
       await changeKindScope(opsActor(ctx), {
         profileId: args.profileId,
-        scope,
-        allowedWorkspaceIds,
-        entityScope,
-        workspaceId:
-          typeof args.workspaceId === "string" ? args.workspaceId : undefined,
+        scope: args.scope,
+        allowedWorkspaceIds: args.allowedWorkspaceIds,
+        entityScope: args.entityScope,
+        ...(args.aiPosture !== undefined
+          ? {
+              aiPosture: args.aiPosture as {
+                nearTwin: NearTwinPosture | null;
+              },
+            }
+          : {}),
+        workspaceId: args.workspaceId,
         reasoning: readReasoning(args),
       })
     );
   },
-  synap_export_project_pack: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_export_project_pack: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const projectId = args.projectId as string;
+    const { projectId } = args;
+    // The input takes "": an empty id is refused here.
     if (!projectId) return ok({ error: "projectId is required" });
     try {
       const pack = await projectToSuitePackageDefinition({
@@ -1143,7 +1254,7 @@ export const workspaceHandlers: McpHandlerMap = {
       });
     }
   },
-};
+} satisfies McpHandlerMap;
 
 /** The acting principal for a workspace-ops door, from the MCP context. */
 function opsActor(ctx: McpToolContext): WorkspaceOpsActor {

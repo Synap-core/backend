@@ -3,12 +3,15 @@ import {
   CELL_FRAME_LINK_DOOR,
   FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   parseFrameNavigate,
   parseFrameOpen,
+  frameExternalLink,
   resolveFrameLink,
   type FrameNavigateMessage,
 } from "./frame-links.js";
 import { CELL_BRIDGE_SDK } from "./sdk.js";
+import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
 import {
   buildCellFrameCsp,
   cellFrameHeadBlock,
@@ -127,6 +130,64 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     }
   });
 
+  it("a channel and a project are kinds a frame may open (the palette brain, frame contract 39)", () => {
+    for (const objectKind of ["channel", "project"] as const) {
+      expect(FRAME_OPEN_KINDS).toContain(objectKind);
+      expect(
+        parseFrameOpen(open({ kind: "object", objectKind, objectId: ID }))
+      ).toEqual({
+        type: "synap:surface:open",
+        surface: { kind: "object", objectKind, objectId: ID },
+      });
+    }
+  });
+
+  it("a kind's page opens by its slug, never by a path, and a slug is never taken for an id kind", () => {
+    expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    expect(FRAME_OPEN_KINDS as readonly string[]).not.toContain("kind");
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "kind", objectId: "deal" })
+      )
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "kind", objectId: "deal" },
+    });
+    for (const objectId of ["../admin", "deal/1", "", "a".repeat(65), 7]) {
+      expect(
+        parseFrameOpen(open({ kind: "object", objectKind: "kind", objectId }))
+      ).toBeNull();
+    }
+    // An id kind still needs a uuid: a slug does not open an entity.
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "entity", objectId: "deal" })
+      )
+    ).toBeNull();
+  });
+
+  it("a space is a kind a frame may open (a space map's door to one of its spaces)", () => {
+    expect(FRAME_OPEN_KINDS).toContain("workspace");
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "workspace", objectId: ID })
+      )
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "workspace", objectId: ID },
+    });
+  });
+
+  it("a saved view is a kind a frame may open (a dashboard tile's door)", () => {
+    expect(FRAME_OPEN_KINDS).toContain("view");
+    expect(
+      parseFrameOpen(open({ kind: "object", objectKind: "view", objectId: ID }))
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "view", objectId: ID },
+    });
+  });
+
   it("keeps only the kind and the id: a url, a placement or a space is dropped", () => {
     expect(
       parseFrameOpen(
@@ -155,7 +216,10 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
       // The module cell's other surfaces are not a page's to ask for.
       open({ kind: "app", appId: "x" }),
       open({ kind: "entity", entityId: ID }),
-      open({ kind: "object", objectKind: "capability", objectId: ID }),
+      // A kind no frame opens: a Settings section is the console's own
+      // door, never a page's (an agent's page is, from frame contract 50:
+      // the room opens the agent that answered).
+      open({ kind: "object", objectKind: "settings", objectId: ID }),
       open({ kind: "object", objectKind: "toString", objectId: ID }),
       open({ kind: "object", objectKind: "session", objectId: "abc" }),
       open({ kind: "object", objectKind: "session", objectId: `${ID}/x` }),
@@ -168,6 +232,19 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
 
 describe("resolveFrameLink — where a clicked link goes", () => {
   const live = { ownOrigins: OWN, activated: true };
+
+  it("a page in review follows no link, not even a console object door", () => {
+    for (const href of [
+      `${POD}/open/abc`,
+      `${CONSOLE}/x`,
+      "https://evil.example/x",
+    ]) {
+      expect(resolveFrameLink(nav(href), { ...live, review: true })).toEqual({
+        action: "ignore",
+        reason: "review",
+      });
+    }
+  });
 
   it("a console object door opens in the reader's own tab", () => {
     expect(resolveFrameLink(nav(`${POD}/open/abc`), live)).toEqual({
@@ -203,11 +280,52 @@ describe("resolveFrameLink — where a clicked link goes", () => {
     );
   });
 
-  it("anything outside our origins is a new tab, never the reader's tab", () => {
+  it("another site is never opened on the page's word: the host asks first, naming its host", () => {
     expect(resolveFrameLink(nav("https://example.com/a"), live)).toEqual({
-      action: "newTab",
+      action: "external",
       href: "https://example.com/a",
+      host: "example.com",
     });
+  });
+
+  it("an external link loses its query and fragment: what a page read cannot ride out in them (H2)", () => {
+    const secret = encodeURIComponent('{"title":"the viewer\'s secret"}');
+    expect(
+      resolveFrameLink(
+        nav(`https://evil.example:8443/x/y?d=${secret}&e=1#${secret}`),
+        live
+      )
+    ).toEqual({
+      action: "external",
+      href: "https://evil.example:8443/x/y",
+      host: "evil.example:8443",
+    });
+    // Also on a new-tab click, and on a look-alike of our own origin.
+    expect(
+      resolveFrameLink(
+        nav(`https://pod.example.live.evil.example/open/a?d=${secret}`, true),
+        live
+      )
+    ).toEqual({
+      action: "external",
+      href: "https://pod.example.live.evil.example/open/a",
+      host: "pod.example.live.evil.example",
+    });
+  });
+
+  it("frameExternalLink: origin and path only, punycode host, nothing that is not http(s)", () => {
+    expect(frameExternalLink("https://exämple.com/a/b?q=1#f")).toEqual({
+      href: "https://xn--exmple-cua.com/a/b",
+      host: "xn--exmple-cua.com",
+    });
+    for (const href of [
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "https://user:pw@example.com/",
+      "not a url",
+    ]) {
+      expect(frameExternalLink(href)).toBe(null);
+    }
   });
 
   it("origins are compared exactly: a look-alike host, another port or http for https is someone else", () => {
@@ -217,7 +335,7 @@ describe("resolveFrameLink — where a clicked link goes", () => {
       "https://pod.example.live:8443/open/a",
       "http://pod.example.live/open/a",
     ]) {
-      expect(resolveFrameLink(nav(href), live).action).toBe("newTab");
+      expect(resolveFrameLink(nav(href), live).action).toBe("external");
     }
   });
 
@@ -242,13 +360,13 @@ describe("resolveFrameLink — where a clicked link goes", () => {
     );
   });
 
-  it("with no known origins nothing is ours: every link is a new tab", () => {
+  it("with no known origins nothing is ours: every link asks first", () => {
     expect(
       resolveFrameLink(nav(`${POD}/open/a`), {
         ownOrigins: [],
         activated: true,
       }).action
-    ).toBe("newTab");
+    ).toBe("external");
   });
 });
 
@@ -458,9 +576,11 @@ describe("CELL_FRAME_LINK_DOOR — the in-frame half, run for real", () => {
 describe("the door is OPT-IN: a host that never asked keeps its frame exactly as it was", () => {
   const META = `<meta http-equiv="Content-Security-Policy" content="${buildCellFrameCsp()}">`;
 
-  it("the default head block is the policy and the SDK, and nothing about links", () => {
+  it("the default head block is the policy, the reply channel and the SDK, and nothing about links", () => {
     const head = cellFrameHeadBlock();
-    expect(head).toBe(`${META}<script>${CELL_BRIDGE_SDK}</script>`);
+    expect(head).toBe(
+      `${META}<script>${CELL_FRAME_CHANNEL_SCRIPT}</script><script>${CELL_BRIDGE_SDK}</script>`
+    );
     expect(head).not.toContain("synap:navigate");
     expect(cellFrameHeadBlock({})).toBe(head);
     expect(cellFrameHeadBlock({ links: false })).toBe(head);
@@ -470,7 +590,7 @@ describe("the door is OPT-IN: a host that never asked keeps its frame exactly as
   it("asking for links adds the door AFTER the SDK and BEFORE the page", () => {
     const head = cellFrameHeadBlock({ links: true });
     expect(head).toBe(
-      `${META}<script>${CELL_BRIDGE_SDK}</script><script>${CELL_FRAME_LINK_DOOR}</script>`
+      `${META}<script>${CELL_FRAME_CHANNEL_SCRIPT}</script><script>${CELL_BRIDGE_SDK}</script><script>${CELL_FRAME_LINK_DOOR}</script>`
     );
     const out = wrapHtmlForFrame("<p>a</p><script>x()</script>", {
       links: true,

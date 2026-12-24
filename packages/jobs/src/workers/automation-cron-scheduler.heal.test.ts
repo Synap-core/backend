@@ -7,7 +7,7 @@
  * row that never got its `nextRunAt` stamped is structurally invisible to the
  * scheduler for the rest of time (two live crons had fired ZERO times in 8
  * days). The scheduler now repairs such rows itself, using the SAME
- * `computeNextRunAt` parser as the post-run update.
+ * `nextCronRunAt` clock as the post-run update.
  *
  * Locked semantics:
  *  - the heal SELECT is narrowed by `isNull(automations.next_run_at)`. Without
@@ -29,6 +29,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 const updateSet = vi.fn();
@@ -80,7 +81,8 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -89,29 +91,39 @@ vi.mock("@synap-core/core", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: (...args: unknown[]) => selectSpy(...args),
-    insert: () => makeThenable([{ id: "run-1" }]),
-    update: () => makeThenable(undefined),
-  },
-  // Operators return inspectable markers so the predicate SHAPE is assertable
-  // (same technique as automation-trigger-matcher.pod-wide.test.ts).
-  eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
-  and: (...args: unknown[]) => ({ op: "and", args }),
-  lte: (col: unknown, val: unknown) => ({ op: "lte", col, val }),
-  isNull: (col: unknown) => ({ op: "isNull", col }),
-  drizzleSql: () => ({}),
-  automations: {
-    id: "id",
-    status: "status",
-    triggerType: "trigger_type",
-    nextRunAt: "next_run_at",
-    triggerConfig: "trigger_config",
-    runCount: 0,
-  },
-  automationRuns: { id: "id" },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: (...args: unknown[]) => selectSpy(...args),
+      insert: () => makeThenable([{ id: "run-1" }]),
+      update: () => makeThenable(undefined),
+    },
+    // Operators return inspectable markers so the predicate SHAPE is assertable
+    // (same technique as automation-trigger-matcher.pod-wide.test.ts).
+    eq: (col: unknown, val: unknown) => ({ op: "eq", col, val }),
+    and: (...args: unknown[]) => ({ op: "and", args }),
+    lte: (col: unknown, val: unknown) => ({ op: "lte", col, val }),
+    isNull: (col: unknown) => ({ op: "isNull", col }),
+    drizzleSql: () => ({}),
+    automations: {
+      id: "id",
+      status: "status",
+      triggerType: "trigger_type",
+      nextRunAt: "next_run_at",
+      triggerConfig: "trigger_config",
+      runCount: 0,
+    },
+    automationRuns: { id: "id" },
+    // The status door: recorded like a raw write, its CAS left to its own test.
+    setAutomationStatus: async (
+      _db: unknown,
+      input: { to: string; set?: Record<string, unknown> }
+    ) => {
+      updateSet({ ...input.set, status: input.to });
+      return [];
+    },
+  })
+);
 
 const { handleAutomationCronScheduler } =
   await import("./automation-cron-scheduler.js");
@@ -184,10 +196,12 @@ describe("cron scheduler — NULL nextRunAt self-healing", () => {
     expect(patch.nextRunAt).toBeInstanceOf(Date);
     // Strictly in the FUTURE — never a replay of the missed 8am slots.
     expect(patch.nextRunAt.getTime()).toBeGreaterThan(before);
-    // ...and it is the automation's own slot: 08:00 local, zero seconds.
-    expect(patch.nextRunAt.getHours()).toBe(8);
-    expect(patch.nextRunAt.getMinutes()).toBe(0);
-    expect(patch.nextRunAt.getSeconds()).toBe(0);
+    // ...and it is the automation's own slot: 08:00 in its zone, which is UTC
+    // when the trigger names none (never the worker's own clock: a machine in
+    // Paris used to read this row at 08:00 Paris, ticket 592930c8).
+    expect(patch.nextRunAt.getUTCHours()).toBe(8);
+    expect(patch.nextRunAt.getUTCMinutes()).toBe(0);
+    expect(patch.nextRunAt.getUTCSeconds()).toBe(0);
   });
 
   it("parks a row with a missing or unparseable cron expression in status=error instead of re-warning forever", async () => {

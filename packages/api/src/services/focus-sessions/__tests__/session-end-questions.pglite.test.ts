@@ -21,6 +21,7 @@
  * governed `addOutput` door: the stub appends the slot it was asked for, so
  * the retirement that follows reads a real row).
  */
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -35,6 +36,9 @@ const h = vi.hoisted(() => ({
   perm: null as null | Record<string, unknown>,
 }));
 
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -111,6 +115,7 @@ vi.mock("../update-session.js", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   messages,
   playbookRuns,
@@ -118,6 +123,7 @@ import {
   proposals,
   notifications,
   sessionEvaluations,
+  sessionRunners,
 } from "@synap/database";
 import {
   completeFocusSession,
@@ -149,7 +155,10 @@ const q = <T>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   for (const t of [
     focusSessions,
+    eventOutbox,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     messages,
     playbookRuns,
     playbooks,
@@ -158,6 +167,8 @@ beforeAll(async () => {
     sessionEvaluations,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
 }, 120_000);
 
 afterAll(async () => {

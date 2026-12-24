@@ -62,13 +62,19 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: () => undefined,
+  // The door owes its fact for real (`event_outbox`); the after-commit
+  // delivery is not run.
+  dispatchOwed: async () => 0,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   workspaces,
   workspaceMembers,
+  users,
+  apiKeys,
   syncGeneration,
+  eventOutbox,
 } from "@synap/database/schema";
 import { workspacesRouter } from "./workspaces.js";
 
@@ -137,7 +143,14 @@ const caller = () =>
 beforeAll(async () => {
   // `syncGeneration`: the mutation middleware's replica guard reads it (an
   // empty table = this pod is not a read-only replica).
-  for (const t of [workspaces, workspaceMembers, syncGeneration])
+  for (const t of [
+    workspaces,
+    workspaceMembers,
+    users,
+    apiKeys,
+    syncGeneration,
+    eventOutbox,
+  ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.query(
     `insert into workspaces (id, name, owner_id, settings, created_at, updated_at)

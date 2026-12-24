@@ -6,7 +6,8 @@
  *     row is refused;
  *   - ONE host-module set per pod: a second slug's `react` is refused;
  *   - deleting a bundle removes its modules;
- *   - the baseline carries the same lines; the boot coherence list names them.
+ *   - the baseline carries the same lines (but the one-set index, which 0503
+ *     drops); the boot coherence list names them.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -83,11 +84,18 @@ describe("migration 0436 — renderer bundles", () => {
       'CREATE TABLE IF NOT EXISTS "renderer_bundles" (',
       'CREATE TABLE IF NOT EXISTS "renderer_host_modules" (',
       "ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;",
-      'CREATE UNIQUE INDEX IF NOT EXISTS "renderer_host_modules_one_set"',
     ]) {
       expect(M0436).toContain(line);
       expect(BASELINE).toContain(line);
     }
+    // The one-set index is 0436's alone: 0503 drops it (several packs per
+    // pod), and the baseline never creates it (migrations-0503.pglite.test.ts).
+    expect(M0436).toContain(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "renderer_host_modules_one_set"'
+    );
+    expect(BASELINE).not.toContain(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "renderer_host_modules_one_set"'
+    );
     for (const table of ["renderer_bundles", "renderer_host_modules"]) {
       expect(REQUIRED_COLUMNS).toContainEqual(
         expect.objectContaining({ table, addedBy: FILE })

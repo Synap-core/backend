@@ -9,7 +9,7 @@ the pod backend. The marketplace is that **package layer**, and the catalog
 | ------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | **workspace**             | a whole domain (profiles + views + bento + its caps/automations)                               | ✅ `createWorkspaceFromDefinitionIdempotent`                                     |
 | **capability**            | a credentialed tool pack (+ embedded skills/playbooks)                                         | ✅ `createCapabilityFromDefinition`                                              |
-| **cell**                  | a renderer — the code that draws an entity/widget                                              | ✅ `installCellFromDefinition` (needs a cache row)                               |
+| **cell**                  | a renderer — the code that draws an entity/cell                                                | ✅ `installCellFromDefinition` (needs a cache row)                               |
 | **view**                  | a saved view/layout                                                                            | ✅ `viewsRouter.create` (needs a `workspaceId`)                                  |
 | **skill**                 | agent know-how                                                                                 | ✅ `skillsRouter.create` (pod-wide if no ws)                                     |
 | **workflow / automation** | a WHEN→ACTION flow                                                                             | ✅ `automationsRouter.create` into acting ws                                     |
@@ -30,7 +30,6 @@ catalog installs all of them on every pod, an agent links to its template by its
 type (on connect, by itself when the type is clear, or after one question to the
 person), and linking attaches the template's `practices.skills`. Whether the pod
 can get an agent working is its wake (`synap_list_agents`, `agentUsers.roster`).
-Guide: pod document `645e384c-1dfb-4dca-957c-422245f2e5af` ("Connect your own agent").
 
 **Words** (template, pack, workspace/work/track/rule template) are defined once
 in the `synap` skill's `concepts` topic. In short: a template's kind is DERIVED
@@ -95,13 +94,14 @@ not the marketplace. Publish it as a package.
    template to a random file and call it "published," and don't stand up a
    local list of "known templates" — search the real catalog every time.
 
-## The four things this skill teaches
+## The five things this skill teaches
 
 | Task                                                      | Doc                         |
 | --------------------------------------------------------- | --------------------------- |
 | Search/browse/fetch a package (any kind)                  | `discover-and-fetch.md`     |
 | Install a package into a pod                              | `install.md`                |
 | Author a new template and publish it (the ONE write door) | `author-and-publish.md`     |
+| Connect a capability to a service (API key, OAuth, MCP)   | `connect-a-capability.md`   |
 | Governance rules + the one-catalog principle              | `governance-and-catalog.md` |
 
 ## Package kinds

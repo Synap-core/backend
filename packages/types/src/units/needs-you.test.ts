@@ -7,6 +7,7 @@ import {
   sessionNeedsYou,
   tallyNeedsYou,
   waitsOnYouAtTerminal,
+  waitsOnYouToRun,
   type NeedsYouFacts,
 } from "./needs-you.js";
 import { projectAggregateInput } from "./session.js";
@@ -266,5 +267,37 @@ describe("the terminal wait — an agent stopped on the person (D-R1, review M1)
     );
     expect(needsYouItems({ ...calm })).toBe(0);
     expect(waitsOnYouAtTerminal(undefined)).toBe(false);
+  });
+});
+
+describe("a session nobody runs (0497): the same permission item the Inbox draws", () => {
+  const idle = { status: "active", runnerState: null };
+  it("counts one item, reason permission, never twice beside a terminal wait", () => {
+    const handed: NeedsYouFacts = {
+      ...calm,
+      runnerWait: idle,
+      notRunning: true,
+    };
+    expect(needsYouReason(handed)).toBe("permission");
+    expect(needsYouItems(handed)).toBe(1);
+    expect(
+      needsYouItems({
+        ...handed,
+        runnerWait: { status: "active", runnerState: "needs_permission" },
+      })
+    ).toBe(1);
+    expect(waitsOnYouToRun({ runnerWait: idle, notRunning: false })).toBe(
+      false
+    );
+    const tally = tallyNeedsYou([handed, { ...calm, notRunning: false }]);
+    expect(tally).toMatchObject({ permission: 1, sessions: 1, total: 1 });
+  });
+
+  it("a FAILED read is unknown; an unread one is no claim", () => {
+    expect(needsYouItems({ ...calm, notRunning: null })).toBeNull();
+    expect(tallyNeedsYou([{ ...calm, notRunning: null }]).unreadable).toBe(
+      true
+    );
+    expect(needsYouItems({ ...calm })).toBe(0);
   });
 });

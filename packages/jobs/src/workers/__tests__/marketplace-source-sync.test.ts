@@ -13,6 +13,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 import {
   FIXTURE_ORIGIN,
   makeKey,
@@ -52,22 +53,25 @@ const m = vi.hoisted(() => {
   };
 });
 
-vi.mock("@synap/database", () => ({
-  db: {
-    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(m.tx),
-    delete: () => ({ where: m.where }),
-  },
-  drizzleSql: Object.assign(() => "sql", { raw: vi.fn() }),
-  and: vi.fn((...a: unknown[]) => ({ and: a })),
-  eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
-  notInArray: vi.fn((a: unknown, b: unknown) => ({ notIn: [a, b] })),
-  recordMarketplaceSourceStatus: m.record,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(m.tx),
+      delete: () => ({ where: m.where }),
+    },
+    drizzleSql: Object.assign(() => "sql", { raw: vi.fn() }),
+    and: vi.fn((...a: unknown[]) => ({ and: a })),
+    eq: vi.fn((a: unknown, b: unknown) => ({ eq: [a, b] })),
+    notInArray: vi.fn((a: unknown, b: unknown) => ({ notIn: [a, b] })),
+    recordMarketplaceSourceStatus: m.record,
+  })
+);
 vi.mock("@synap/database/schema", () => ({
   cpCatalogCache: { source: "source", kind: "kind", slug: "slug" },
   podSettings: { settings: "settings", createdAt: "created_at" },
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 

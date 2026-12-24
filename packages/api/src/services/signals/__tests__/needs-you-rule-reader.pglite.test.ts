@@ -68,11 +68,13 @@ import {
   proposals,
   proposalSnoozes,
 } from "@synap/database";
-import { listNeedsYouOwed } from "../needs-you-owed.js";
+import { listNeedsYouOwed, readNeedsYouOwed } from "../needs-you-owed.js";
+import { foldNeedsYouCounts } from "@synap-core/types/needs-you/rule";
 import { countNeedsYou } from "../needs-you-union.js";
 import { attachPathSections } from "../../focus-sessions/session-path-sections.js";
 import { classifyPendingProposals } from "../../proposals/proposal-needs-you.js";
 import { resolveScope } from "../../../utils/scope-filter.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAY = 24 * 3_600_000;
@@ -110,12 +112,13 @@ async function session(p: {
   humanPostAt?: string;
   turnRunning?: boolean;
   agentEventAt?: string;
+  status?: string;
 }): Promise<string> {
   const id = randomUUID();
   const channel = randomUUID();
   await q(
     `insert into focus_sessions (id, user_id, goal, status, expected_outputs, metadata, channel_id, started_at, created_at, updated_at)
-     values ($1, $2, 'Work', 'active', $3::jsonb, '{}'::jsonb, $4, $5, $5, $6)`,
+     values ($1, $2, 'Work', $7, $3::jsonb, '{}'::jsonb, $4, $5, $5, $6)`,
     [
       id,
       OWNER,
@@ -123,6 +126,7 @@ async function session(p: {
       channel,
       ago(20 * DAY),
       NOW.toISOString(),
+      p.status ?? "active",
     ]
   );
   if (p.agentPostAt)
@@ -164,6 +168,9 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
     const hour = 3_600_000;
     ids.live = await session({ slots: [ask()], agentPostAt: ago(hour) });
     ids.human = await session({ slots: [ask()], humanPostAt: ago(hour) });
@@ -202,6 +209,13 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
           askCause: { kind: "gate" },
         }),
       ],
+      agentPostAt: ago(hour),
+    });
+    // P2: a PLANNED step (forming) owes nothing until it starts — even a
+    // live agent's ask and a gate (a commitment) on it are in no list.
+    ids.planned = await session({
+      status: "forming",
+      slots: [ask(), ask({ askedBy: undefined, askCause: { kind: "gate" } })],
       agentPostAt: ago(hour),
     });
   }, 120_000);
@@ -255,6 +269,58 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     expect(count.blocked + count.reviewLater).toBe(slots.length);
   });
 
+  it("a page bounded by `limit` classifies each of its slots as the whole read does", async () => {
+    const read = (limit: number) =>
+      listNeedsYouOwed({
+        userId: OWNER,
+        scope: resolveScope({}, { workspaceId: [] }),
+        limit,
+        now: NOW,
+      });
+    const whole = await read(100);
+    const classOf = new Map(
+      whole.map((s) => [`${s.sessionId}/${s.label}`, s.needsYouClass])
+    );
+    for (const limit of [1, 3, 5]) {
+      const page = await read(limit);
+      expect(page).toHaveLength(limit);
+      for (const s of page) {
+        expect(s.needsYouClass).toBe(classOf.get(`${s.sessionId}/${s.label}`));
+      }
+    }
+  });
+
+  it("chooses the page ONCE: the candidates' WHERE renders once, the clocks read the page", async () => {
+    const spy = vi.spyOn(h.client!, "query");
+    try {
+      await listNeedsYouOwed({
+        userId: OWNER,
+        scope: resolveScope({}, { workspaceId: [] }),
+        limit: 3,
+        now: NOW,
+      });
+      const owedRead = spy.mock.calls
+        .map((c) => String(c[0]))
+        .filter((text) => text.includes("ny_ev"));
+      expect(owedRead).toHaveLength(1);
+      const text = owedRead[0]!;
+      const count = (needle: string) => text.split(needle).length - 1;
+      // `owedSlotPrefilter`, one of the candidates' conditions: in the
+      // `ny_page` CTE only, never again in the clocks or the page.
+      expect(count(`@> '[{"owner": "human"}]'::jsonb`)).toBe(1);
+      expect(count(`with "ny_page" as`)).toBe(1);
+      // The events, rooms, proposals and turns passes and the page rows each
+      // read the CTE, and the caller's page once more: 6 reads (4 before the
+      // proposal and turn maxima moved into the page). The bounded clocks
+      // have no no-start arm any more (`started_at` is NOT NULL, so that arm
+      // read no row and planned every events chunk). Still a read of the CTE,
+      // never its query.
+      expect(count("SELECT ny_page.id FROM ny_page")).toBe(6);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("U1: the rows' unitFacts count the SAME headline, proposals included", async () => {
     const pending = (id: string, proposalType: string, data: unknown) =>
       q(
@@ -295,6 +361,7 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
       grade: [1, 0],
       old: [0, 0],
       deploy: [1, 0],
+      planned: [0, 0],
     });
 
     // One number, one source: the same pod through the signals count.
@@ -341,5 +408,109 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     );
     expect(sum).toBe(count.folds.needsYou);
     expect(sum).toBe(4);
+  });
+
+  // Decision a93a7086 (founder, 8 Dec 2026). Live: about 262 asks owed, the
+  // page kept the 100 OLDEST, and the headline read 1 while 112 needed the
+  // person. The number is counted in SQL over every owed ask; the page holds
+  // the headline first. Runs LAST: it adds sessions the census above does
+  // not expect.
+  it("THE count is counted in SQL over every owed ask; a page cut at `limit` keeps the headline", async () => {
+    const scope = resolveScope({}, { workspaceId: [] });
+    // Before the backlog: the SQL count IS the rows' tally (one rule).
+    const whole = await listNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 100,
+      now: NOW,
+    });
+    const before = await readNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 100,
+      now: NOW,
+    });
+    const tally = foldNeedsYouCounts(
+      whole.map((s) => ({
+        needsYouClass: s.needsYouClass!,
+        sessionId: s.sessionId,
+      }))
+    );
+    expect(before.counts.folds).toEqual(tally);
+    expect(before.counts.total).toBe(whole.length);
+    expect(before.counts.folds.needsYou).toBe(3); // non-vacuity: live, grade, deploy
+
+    // A backlog OLDER than every headline ask (Review later), and a fresh
+    // commitment on a CLOSED session (never the headline, still counted).
+    for (let i = 0; i < 4; i++) {
+      await session({
+        slots: [ask({ owedSince: ago((20 + i) * DAY) })],
+        agentPostAt: ago(3_600_000),
+      });
+    }
+    const closed = await session({
+      status: "closed",
+      slots: [
+        ask({
+          label: "A pod Hub key",
+          ask: { mode: "provide", provide: { kind: "secret", name: "KEY" } },
+        }),
+      ],
+      agentPostAt: ago(3_600_000),
+    });
+
+    const cut = await readNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 2,
+      now: NOW,
+    });
+    // The number is whole, whatever the page holds.
+    expect(cut.counts.folds.needsYou).toBe(3);
+    expect(cut.counts.folds.reviewLater).toBe(
+      before.counts.folds.reviewLater + 5
+    );
+    expect(cut.counts.total).toBe(before.counts.total + 5);
+    expect(cut.counts.headline.size).toBe(3);
+    // The page is the headline's asks, never the old backlog.
+    expect(cut.slots).toHaveLength(2);
+    for (const s of cut.slots) expect(s.needsYouClass).toBe("needs_you");
+    // The control: the oldest-first page of the same size holds none of them.
+    const oldest = await listNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 2,
+      now: NOW,
+    });
+    expect(oldest.filter((s) => s.needsYouClass === "needs_you")).toHaveLength(
+      0
+    );
+
+    // The ended session's commitment is in Review later, not the headline.
+    const all = await listNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 100,
+      now: NOW,
+    });
+    expect(all.find((s) => s.sessionId === closed)?.needsYouClass).toBe(
+      "review_later"
+    );
+
+    // The count door reads the SQL number: the cut page makes it no floor.
+    const count = countNeedsYou({
+      distinctClusters: 0,
+      clustersTruncated: false,
+      notifications: [],
+      clusters: [],
+      notificationsTruncated: false,
+      owedSlots: cut.slots,
+      owedTruncated: true,
+      owedCounts: cut.counts,
+      now: NOW,
+    });
+    expect(count.blocked).toBe(3);
+    expect(count.folds.reviewLater).toBe(cut.counts.folds.reviewLater);
+    expect(count.truncated).toBe(false);
   });
 });

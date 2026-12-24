@@ -180,6 +180,24 @@ describe("the human-section floor", () => {
     );
     expect(out.replacedSections).toEqual([]);
   });
+
+  it("a section written through a request also names its author and that request, so its time mark says who and opens it", () => {
+    const out = render(
+      DOC,
+      [
+        {
+          op: "upsert_section",
+          id: "risks",
+          title: "Risks",
+          body: "None yet.",
+        },
+      ],
+      { ...AGENT, authorName: "Claude Code", proposal: "prop-1" }
+    );
+    expect(out.markdown).toContain(
+      `::::synap-section{id="risks" owner="ai" author="agent-1" writtenAt="${NOW}" authorName="Claude Code" proposal="prop-1"}`
+    );
+  });
 });
 
 describe("the embed floor (Notion MCP #171)", () => {

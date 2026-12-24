@@ -8,6 +8,11 @@
  */
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
+import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
+import {
+  toolMethodRowSpecSchema,
+  writeToolMethodRows,
+} from "../services/capabilities/tool-methods.js";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
@@ -21,6 +26,8 @@ import {
   isNotNull,
   inArray,
   desc,
+  ownerAndActor,
+  getActingAgentUserId,
 } from "@synap/database";
 import {
   tools,
@@ -32,7 +39,10 @@ import {
 import type { Tool } from "@synap/database/schema";
 import { requireUserId } from "../utils/user-scoped.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
-import { toolNotRetiredWhere } from "../services/tools/visibility.js";
+import {
+  toolNotMethodRowWhere,
+  toolNotRetiredWhere,
+} from "../services/tools/visibility.js";
 import { toolCapabilityForReader } from "../services/tools/tool-capability.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -45,7 +55,7 @@ import {
   refuseFormRow,
   setToolApproved,
 } from "../services/capabilities/set-tool-approved.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { provisionInboundWebhook } from "../services/webhooks/provision-inbound-webhook.js";
 import { inboundWebhookProviderForTool } from "../services/webhooks/inbound-webhook-providers.js";
 
@@ -112,7 +122,10 @@ export const toolsRouter = router({
           and(
             lens,
             userVisibleWhere(tools.workspaceId, userId),
-            toolNotRetiredWhere()
+            toolNotRetiredWhere(),
+            // A way to connect of a tool (0491) is part of its anchor, never
+            // its own tool in the list.
+            toolNotMethodRowWhere()
           )
         )
         .orderBy(desc(tools.createdAt))
@@ -166,6 +179,19 @@ export const toolsRouter = router({
         description: z.string().optional(),
         inputSchema: z.record(z.string(), z.unknown()).optional(),
         credentialRef: z.string().optional(),
+        /**
+         * Whose credential the tool runs with (a capability tool's declared
+         * `authBinding`). Omitted = "static", the column default.
+         */
+        authBinding: toolAuthBindingSchema.optional(),
+        /**
+         * Several ways to connect (a capability tool's `methods[]`, design
+         * 26e884d9): this row becomes the ANCHOR (no credential of its own)
+         * and one row per method is written beside it, in the same
+         * transaction or, when proposed, at the approval
+         * (`services/capabilities/tool-methods.ts`).
+         */
+        methods: z.array(toolMethodRowSpecSchema).min(1).optional(),
         executor: z.enum(EXECUTORS).default("is-agent"),
         config: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
@@ -179,6 +205,12 @@ export const toolsRouter = router({
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       refuseFormRow(input.metadata);
+      if (input.methods && (input.credentialRef || input.authBinding))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A tool with methods holds no credential of its own: each method carries its credentialRef and authBinding. Remove credentialRef and authBinding, or remove methods.",
+        });
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,
@@ -199,10 +231,12 @@ export const toolsRouter = router({
           description: input.description ?? null,
           inputSchema: input.inputSchema ?? {},
           credentialRef: input.credentialRef ?? null,
+          authBinding: input.authBinding ?? "static",
           executor: input.executor,
           config: input.config ?? {},
           metadata: input.metadata ?? {},
           workspaceId: input.workspaceId ?? null,
+          ...(input.methods ? { methods: input.methods } : {}),
         },
       });
       if ("denied" in perm && perm.denied)
@@ -214,28 +248,47 @@ export const toolsRouter = router({
           proposalId: perm.proposalId,
         };
 
-      const [tool] = await db
-        .insert(tools)
-        .values({
+      const owner = await ownerAndActor(db, userId, input.agentUserId);
+      // With methods the anchor and its method rows land together (one
+      // transaction); a plain tool is the one insert it always was.
+      const methods = input.methods;
+      const insertTool = async (database: typeof db) => {
+        const [row] = await database
+          .insert(tools)
+          .values({
+            workspaceId: input.workspaceId ?? null,
+            createdBy: owner.ownerId,
+            agentUserId: owner.agentUserId,
+            name: input.name,
+            description: input.description,
+            kind: input.kind,
+            inputSchema: input.inputSchema ?? {},
+            credentialRef: input.credentialRef,
+            ...(input.authBinding ? { authBinding: input.authBinding } : {}),
+            executor: input.executor,
+            config: input.config ?? {},
+            metadata: input.metadata ?? {},
+          })
+          .returning();
+        return row!;
+      };
+      // The row (and its method rows) and its fact commit together
+      // (durable events W-d2).
+      const { tool, owed } = await db.transaction(async (tx) => {
+        const row = await insertTool(tx as unknown as typeof db);
+        if (methods) await writeToolMethodRows(tx, row, methods);
+        const owedFact = await oweEvent(tx, {
+          subjectType: "tool",
+          action: "create",
+          subjectId: row.id,
+          userId,
           workspaceId: input.workspaceId ?? null,
-          createdBy: input.agentUserId ?? userId,
-          name: input.name,
-          description: input.description,
-          kind: input.kind,
-          inputSchema: input.inputSchema ?? {},
-          credentialRef: input.credentialRef,
-          executor: input.executor,
-          config: input.config ?? {},
-          metadata: input.metadata ?? {},
-        })
-        .returning();
-      emitSideEffects({
-        subjectType: "tool",
-        action: "create",
-        subjectId: tool.id,
-        userId,
-        workspaceId: input.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+        return { tool: row, owed: owedFact };
       });
+      await dispatchOwed(owed);
       return {
         tool: tool as Tool,
         status: "created" as const,
@@ -429,7 +482,7 @@ export const toolsRouter = router({
     .input(
       z.object({
         id: z.string().uuid(),
-        authBinding: z.enum(["static", "per_user", "per_agent", "per_entity"]),
+        authBinding: toolAuthBindingSchema,
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -718,16 +771,32 @@ export const toolsRouter = router({
    * Mint (or return) this tool's inbound webhook token and its full URL — for
    * the token-in-path providers (`/api/webhooks/<provider>/:token`). The one
    * door is `provisionInboundWebhook`; `rotate` replaces the token.
+   * `signingSecret` stores the provider's webhook signing secret in the vault
+   * and points the tool at it (`webhook.secretVaultRef`); it is never echoed.
    */
   provisionWebhook: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
         rotate: z.boolean().optional(),
+        signingSecret: z.string().min(1).max(1024).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
+      // A signing secret is a person's to give. An agent call would be filed
+      // as a proposal (below), and a proposal must never carry a secret — so
+      // an agent is refused before anything is filed, never proposed.
+      if (
+        input.signingSecret !== undefined &&
+        (ctx.agentUserId ?? getActingAgentUserId())
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "An agent cannot set a webhook signing secret: a person sets it, so it never travels through a proposal.",
+        });
+      }
 
       // Governed (CP ticket 7c01a8b7): minting hands out the secret URL a
       // provider posts to, and `rotate` breaks the live integration, so an
@@ -774,6 +843,9 @@ export const toolsRouter = router({
         userId,
         toolId: input.id,
         rotate: input.rotate,
+        ...(input.signingSecret !== undefined
+          ? { signingSecret: input.signingSecret }
+          : {}),
       });
       return { ...provisioned, status: "provisioned" as const };
     }),
@@ -811,9 +883,22 @@ export const toolsRouter = router({
       if ("proposalId" in perm)
         return { status: "proposed" as const, proposalId: perm.proposalId };
 
-      await db.delete(tools).where(eq(tools.id, input.id));
+      // The delete and its fact commit together (durable events W-d2).
+      const owed = await db.transaction(async (tx) => {
+        await tx.delete(tools).where(eq(tools.id, input.id));
+        return oweEvent(tx, {
+          subjectType: "tool",
+          action: "delete",
+          subjectId: input.id,
+          userId,
+          workspaceId: existing.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "tool",
         action: "delete",
         phase: "completed",
@@ -821,15 +906,10 @@ export const toolsRouter = router({
         userId,
         workspaceId: existing.workspaceId ?? undefined,
         data: { id: input.id },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "tool",
-        action: "delete",
-        subjectId: input.id,
-        userId,
-        workspaceId: existing.workspaceId ?? undefined,
-      });
+      await dispatchOwed(owed);
 
       return { status: "deleted" as const, proposalId: null as string | null };
     }),

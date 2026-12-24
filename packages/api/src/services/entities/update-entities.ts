@@ -30,7 +30,7 @@
  *        deny    → reported with the rung's reason.
  *
  * `validate: true` stops after step 3 and writes nothing. A call-level
- * `idempotencyKey` replays the first call's receipt instead of acting twice.
+ * A retry is held by the write wrapper, not here.
  */
 
 import { randomUUID } from "node:crypto";
@@ -66,22 +66,12 @@ import type { Context } from "../../context.js";
 import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import {
   checkPermissionOrPropose,
-  HELD_WRITES_PROPOSAL_TYPE,
-  isJoinGate,
   previewPermissionDecision,
   type PermissionDecisionPreview,
 } from "../../utils/permission-check.js";
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
 import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import {
-  computeWriteContentHash,
-  deterministicUuidFromKey,
-} from "../../utils/write-door-idempotency.js";
-import {
-  recallIdempotentResult,
-  rememberIdempotentResult,
-} from "../../routers/hub-protocol/_middleware/idempotency.js";
 import { moveHoldInputShape } from "../lifecycle/hold-input.js";
 
 export const UPDATE_ENTITIES_MAX = UPDATE_PACK_MAX_ITEMS;
@@ -108,7 +98,7 @@ export const UpdateEntitiesItemSchema = z.object({
 
 export const UpdateEntitiesInputSchema = z.object({
   items: z.array(UpdateEntitiesItemSchema).min(1).max(UPDATE_ENTITIES_MAX),
-  /** Replays the first call's receipt instead of acting twice. */
+  /** Read by the write wrapper (it pins a retry to the first answer). */
   idempotencyKey: z.string().min(8).max(256).optional(),
   /** Dry run: the per-item verdict, nothing written. */
   validate: z.boolean().optional(),
@@ -137,8 +127,6 @@ export interface UpdateEntitiesResult {
   batchId: string;
   /** Present on a dry run: nothing was written. */
   validated?: true;
-  /** Present when this answer is the receipt of an earlier identical call. */
-  replayed?: true;
   /** Every item in request order, with the verdict it got (and why, when not executed). */
   items: Array<{ id: string; verdict: UpdateEntitiesVerdict; reason?: string }>;
   /** Written now, in request order. Empty on a dry run. */
@@ -152,8 +140,8 @@ export interface UpdateEntitiesResult {
   } | null;
   denied: Array<{ id: string; reason: string }>;
   /**
-   * `deferred: true` = the write was KEPT on a workspace-join request and is
-   * replayed for the caller once the join is approved — never resend it.
+   * `deferred: true` = the write was KEPT on today's held-writes pack and is
+   * replayed for the caller once it is approved — never resend it.
    */
   skipped: Array<{
     id: string;
@@ -237,22 +225,9 @@ export async function updateEntities(
   }
   const agentUserId = params.agentUserId ?? ctx.agentUserId ?? undefined;
 
-  // Idempotency: the key is partitioned by principal AND payload, so a reused
-  // key with a different body is a different call, never a stale answer.
-  const contentHash = computeWriteContentHash("entities.updateMany", {
-    items: params.items,
-  });
-  const idemKey =
-    params.idempotencyKey && !params.validate
-      ? `body:entities.updateMany:${userId}:${params.idempotencyKey}:${contentHash}`
-      : undefined;
-  if (idemKey) {
-    const prior = await recallIdempotentResult(idemKey);
-    if (prior) {
-      return { ...(JSON.parse(prior) as UpdateEntitiesResult), replayed: true };
-    }
-  }
-  const batchId = idemKey ? deterministicUuidFromKey(idemKey) : randomUUID();
+  // A retry of the call is held by the write wrapper (MCP tool / Hub route,
+  // write_receipts); the service keeps no store of its own.
+  const batchId = randomUUID();
 
   const plan = await planItems({ ...params, userId, agentUserId });
   const result: UpdateEntitiesResult = {
@@ -335,7 +310,6 @@ export async function updateEntities(
     });
   }
 
-  if (idemKey) await rememberIdempotentResult(idemKey, JSON.stringify(result));
   return result;
 }
 
@@ -678,17 +652,13 @@ async function fileAlone(params: {
       noteUnmodeled(result, item.id, written);
       return;
     }
-    const kept = (written as { deferred?: true }).deferred;
-    if (kept || isJoinGate(written.proposalType)) {
+    if ((written as { deferred?: true }).deferred) {
       result.skipped.push({
         id: item.id,
-        reason: !kept
-          ? "Needs access to its space first — approve the join request, then send it again"
-          : written.proposalType === HELD_WRITES_PROPOSAL_TYPE
-            ? "Held with today's writes past your daily limit — replayed for you once approved; do not resend it"
-            : "Kept on a request to join its space — replayed for you once approved; do not resend it",
+        reason:
+          "Held with today's writes past your daily limit — replayed for you once approved; do not resend it",
         proposalId: written.proposalId,
-        ...(kept ? { deferred: true as const } : {}),
+        deferred: true as const,
       });
       return;
     }
@@ -768,13 +738,6 @@ async function filePack(
     return;
   }
   if ("proposalId" in perm) {
-    if (isJoinGate(perm.proposalType)) {
-      notFiled(
-        "Needs access to its space first — approve the join request, then send these items again",
-        perm.proposalId
-      );
-      return;
-    }
     result.proposed = {
       proposalId: perm.proposalId,
       count: ids.length,

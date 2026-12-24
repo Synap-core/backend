@@ -8,6 +8,7 @@
  * before the privileged `governance_rules` insert (see the comment inline).
  */
 
+import { isImportGraphProposalType } from "../../services/import/import-graph-proposal-types.js";
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { settleGenerateRunOnDecision } from "../../services/playbooks/generate-run-decision.js";
 import { TRPCError } from "@trpc/server";
@@ -40,12 +41,17 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   canTransitionProposal,
   APPLIED_PROPOSAL_STATUSES,
+  listUndeliveredOwedOf,
+  proposalReviewFactType,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import type { PropertyDecisionMap } from "@synap/database";
-import { storedSessionSource } from "@synap/database";
+import {
+  storedSessionSource,
+  proposalProjectExplicitOnly,
+} from "@synap/database";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -71,10 +77,14 @@ import {
 import {
   classifyThrownFailure,
   failureRecord,
+  safeFailureSentence,
 } from "./failure-classification.js";
 import { recordProposalFault } from "../../services/server-faults/record.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
-import { assertPresenceForApproval } from "../../services/presence/gate.js";
+import {
+  assertPresenceForApproval,
+  type ApprovalSetProof,
+} from "../../services/presence/gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -114,15 +124,21 @@ import { AI_KIND } from "../../lib/ai-events.js";
 import {
   CompositePlanApplyError,
   materializeCompositeGraph,
+  readPartialMaterialization,
   type MaterializeOptions,
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
+import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
   buildMaterializedRecord,
+  resumeStoppedOperations,
   stampMaterialized,
+  stoppedRunRecordOf,
 } from "../../services/proposals/stamp-materialized.js";
+import { partialApplyOf } from "../../services/proposals/member-fixes.js";
+import { stampLanded } from "../../services/proposals/stamp-landed.js";
 import {
   attachSourceBlob,
   discardProposalSourceBlob,
@@ -141,7 +157,7 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -192,6 +208,7 @@ async function stampProjectMembership(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (!placement.projectId) return;
   for (const entityId of entityIds) {
@@ -218,6 +235,12 @@ export function emitProposalReviewed(
   // A one-shot run moves with its draft's decision (approved → completed,
   // discarded → cancelled), whichever door decided it.
   void settleGenerateRunOnDecision(proposalId, status);
+  // The review's fact (`proposal.approved` / `.rejected.completed`) was OWED
+  // by the move itself (`transitionProposal`, same statement), pod-wide ones
+  // too: delivered here, inline.
+  if (status === "approved" || status === "rejected") {
+    void deliverOwedReview(proposalId, status);
+  }
   // A null-workspace (pod-wide) proposal still needs its reviewed event so the
   // bell clears — route it to the user's room instead of a workspace room.
   // Workspace is an optional lens, never a delivery requirement.
@@ -238,18 +261,6 @@ export function emitProposalReviewed(
     markProposalNotificationsActioned([proposalId]);
     return;
   }
-  // Automation side-effects (proposal.approved/rejected.completed) are
-  // workspace-scoped triggers; only emit them when a workspace is present.
-  if (workspaceId) {
-    emitSideEffects({
-      subjectType: "proposal",
-      action: status,
-      subjectId: proposalId,
-      userId: userId ?? "",
-      workspaceId,
-      data: { proposalStatus: status },
-    });
-  }
   // Mark the corresponding notification as actioned (fire-and-forget)
   markProposalNotificationsActioned([proposalId]);
   // Notify the originating channel so waiting agents can continue (fire-and-forget)
@@ -257,6 +268,36 @@ export function emitProposalReviewed(
   // A pause that waits on this decision (`until.moves: proposal:<id>`) is
   // checked by hold-resume on the proposal's transition, which every move
   // owes (an expiry and a withdrawal too): one check per move, not two.
+}
+
+/**
+ * Deliver the review fact `transitionProposal` owed with the move, right
+ * after it (durable events W-d, E-β2). The move's statement does not hand
+ * the outbox row's id back, so it is read by its subject and type, bounded
+ * to the last minutes. Never throws, and never the floor: a fact this misses
+ * (a crash, a failed read) stays owed and the outbox sweeper delivers it
+ * within a minute. Not awaited by `emitProposalReviewed`, a synchronous
+ * helper with ~150 callers: the fact is durable already, only its latency
+ * rides on this.
+ */
+export async function deliverOwedReview(
+  proposalId: string,
+  status: "approved" | "rejected"
+): Promise<number> {
+  try {
+    const ids = await listUndeliveredOwedOf(
+      db,
+      `proposal:${proposalId}`,
+      proposalReviewFactType(status)
+    );
+    return ids.length > 0 ? await dispatchOwed(ids) : 0;
+  } catch (err) {
+    logger.warn(
+      { err, proposalId, status },
+      "review fact not delivered inline — left owed for the sweeper"
+    );
+    return 0;
+  }
 }
 
 /**
@@ -601,6 +642,8 @@ export async function applyProposalApproval(args: {
     identityResolutionByRef?: Record<string, IdentityResolutionInput>;
     /** Composite: one answer for every twin no per-ref choice covers. */
     identityResolutionForTwins?: "keep_existing" | "separate";
+    /** A path status move: approve up to this step (`entity/transition`). */
+    stopAt?: string;
   };
   ctx: Context;
   /**
@@ -618,14 +661,28 @@ export async function applyProposalApproval(args: {
    * (`services/presence/gate.ts`); ignored for an everyday one.
    */
   presence?: PresenceProof | null;
+  /**
+   * ONE proof the batch door verified for a set of approvals, when it covers
+   * THIS one (`setProofCovers`, decision d3bf0b7b). Only `batchApprove`
+   * passes it.
+   */
+  presenceSet?: ApprovalSetProof | null;
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
+   * `oauth.podApproved`: the same door, for an app a pod admin approved for
+   * the whole pod; the admin's approval was the setup act (consent.ts).
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
+  /**
+   * The approval also sets the run mode the person ticked ("allow without
+   * review" on an agent-made verb, `services/governance/verb-allow.ts`): the
+   * presence gate then asks what `governanceRules.setActionMode` asks.
+   */
+  setsActionMode?: boolean;
 }): Promise<ProposalExecutorResult> {
   // Approval is the human step — an agent caller (agent key, the IS internal
   // key, or an acting agent in the ALS) never applies one, whichever door.
@@ -650,20 +707,36 @@ export async function applyProposalApproval(args: {
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
-  if (args.presenceChecked !== "oauth.consent") {
+  if (
+    args.presenceChecked !== "oauth.consent" &&
+    args.presenceChecked !== "oauth.podApproved"
+  ) {
     await assertPresenceForApproval({
       userId: args.userId,
       proposal: args.proposal,
       proof: args.presence,
       door: args.door ?? "applyProposalApproval",
+      ...(args.setsActionMode ? { setsActionMode: true } : {}),
+      ...(args.presenceSet ? { setProof: args.presenceSet } : {}),
     });
   }
 
-  // A LARGE graph is applied by the background job — every gate above has
-  // already run, here, in the request. A graph that is being applied right
-  // now is joined (background caller) or refused (synchronous caller), never
-  // applied a second time alongside.
-  if (isCompositeProposalData(args.proposal.data as StoredProposalData)) {
+  // A PERSON'S APPROVAL STARTS FRESH: the approval a failed request kept for
+  // a run without them (`data.autoApply`, `auto-apply-failed.ts`: who, with
+  // what input, how many retries) is the previous approval's, and only the
+  // pod writes it. Dropped before anything applies, so a failure of THIS
+  // approval keeps this one, and nothing else in `data` can pose as it.
+  args = await withoutKeptApproval(args);
+
+  // A LARGE graph, or a run of a verb that declares itself async (report
+  // 48dbf93b: the run outlived the approve request), is applied by the
+  // background job — every gate above has already run, here, in the request.
+  // One being applied right now is joined (background caller) or refused
+  // (synchronous caller), never applied a second time alongside.
+  if (
+    isCompositeProposalData(args.proposal.data as StoredProposalData) ||
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
+  ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,
       userId: args.userId,
@@ -676,6 +749,20 @@ export async function applyProposalApproval(args: {
   }
 
   return completeProposalApproval(args, viaApp);
+}
+
+/** {@link applyProposalApproval}'s args, the row without `data.autoApply`. */
+async function withoutKeptApproval<
+  A extends { proposal: { id: string; data: unknown } },
+>(args: A): Promise<A> {
+  const data = args.proposal.data as Record<string, unknown> | null;
+  if (!data || typeof data !== "object" || !("autoApply" in data)) return args;
+  const { autoApply: _kept, ...rest } = data;
+  await db
+    .update(proposals)
+    .set({ data: drizzleSql`${proposals.data} - 'autoApply'` })
+    .where(eq(proposals.id, args.proposal.id));
+  return { ...args, proposal: { ...args.proposal, data: rest } };
 }
 
 /**
@@ -697,6 +784,7 @@ export async function completeProposalApproval(
   // before the stamps below, so a failure here stamps no deliverable.
   if (result.success && !result.queued) {
     await assertApprovalLanded(args.proposal, args.userId);
+    await stampLanded(args.proposal.id, result);
   }
 
   // VISIBLE: an approval made inside an app is recorded as such on the
@@ -792,12 +880,57 @@ export async function completeProposalApproval(
         expectedLabel: readProposalExpectedLabel(args.proposal.data),
         expectedKey: readProposalExpectedKey(args.proposal.data),
       });
+      // A FILE an agent attached to another thing while working here is also
+      // what this session MADE (decision 79eb0b7b, L3): the attach door
+      // records its document when it applies at once (`agent-upload.ts`), so
+      // the approved attach records it too. Above, the session got the thing
+      // the file was attached TO; without this its own "Made" never shows the
+      // file. Same non-fatal contract; the insert is keyed, so a re-run heals.
+      const attachedFile = stagedSourceBlobFrom(
+        proposalPatchOf(args.proposal.data)
+      );
+      if (attachedFile) {
+        await recordSessionArtifact({
+          sessionId: args.proposal.sessionId,
+          workspaceId: args.ctx.workspaceId ?? null,
+          userId: args.userId,
+          kind: "document",
+          refId: attachedFile.documentId,
+          title: attachedFile.filename ?? approvedOutputTitle(args.proposal),
+          agentUserId: args.ctx.agentUserId ?? null,
+          // The slot the attach was filed against names the FILE (the
+          // immediate attach records it with the same claim).
+          expectedLabel: readProposalExpectedLabel(args.proposal.data),
+          expectedKey: readProposalExpectedKey(args.proposal.data),
+        });
+      }
     } catch (err) {
       logger.warn(
         { err, proposalId: args.proposal.id },
         "expected-output stamp failed after a successful approval"
       );
     }
+  }
+
+  // AN IMPORT RUN REACHES ITS LAST STAGE when its last graph is decided and
+  // one applied (the Import playbook's `commit`), and its `items-accounted`
+  // criterion is graded across the run's graphs. Only a run the import door
+  // minted moves (`run-stage.ts` checks the session); never throws.
+  if (
+    result.success &&
+    !result.queued &&
+    args.proposal.sessionId &&
+    isImportGraphProposalType(args.proposal.proposalType)
+  ) {
+    const { commitImportRun } =
+      await import("../../services/import/run-commit.js");
+    await commitImportRun({
+      sessionId: args.proposal.sessionId,
+      approved: {
+        proposalId: args.proposal.id,
+        dispositions: args.input.dispositions ?? null,
+      },
+    });
   }
 
   return result;
@@ -813,11 +946,20 @@ export function assertProposalMayBeApproved(proposal: {
 }): void {
   const status = proposal.status as ProposalStatus | null | undefined;
   if (!status || canTransitionProposal(status, ProposalStatus.APPROVED)) return;
+  throw alreadyDecidedApprovalError(status);
+}
+
+/**
+ * THE refusal of approving a request someone already decided (CONFLICT): the
+ * status door's (`assertProposalMayBeApproved`) and an in-place approval's
+ * (`proposals.approve` `requireUndecided`), one sentence.
+ */
+export function alreadyDecidedApprovalError(status: string): TRPCError {
   const reopen =
     status === ProposalStatus.REJECTED || status === ProposalStatus.REVERTED
       ? " Reopen it first."
       : "";
-  throw new TRPCError({
+  return new TRPCError({
     code: "CONFLICT",
     message: `This proposal was already decided (${resolveStatusLabel(status)}), so it cannot be approved.${reopen}`,
   });
@@ -882,6 +1024,15 @@ export async function assertApprovalLanded(
  * The stored title of the session output an approval records: the slot claim,
  * else the name the proposal gives its target, else "Untitled output".
  */
+/**
+ * The stored patch of a proposal: request-shaped (`data.data`) first, flat for
+ * proposals filed before that shape (the entity executors read it the same way).
+ */
+function proposalPatchOf(data: unknown): unknown {
+  if (!data || typeof data !== "object") return undefined;
+  return (data as { data?: unknown }).data ?? data;
+}
+
 function approvedOutputTitle(proposal: Proposal): string {
   const label = readProposalExpectedLabel(proposal.data);
   if (label) return label;
@@ -892,6 +1043,64 @@ function approvedOutputTitle(proposal: Proposal): string {
       : undefined;
   const named = request.targetName?.trim() || displayLabelFromRecord(payload);
   return named || "Untitled output";
+}
+
+/**
+ * A capture that applied part of itself on approval (`applyWhatItCan`): the
+ * request is recorded as `approval_failed` (the existing "partly applied"
+ * state: undecided, so its failed members stay pending on it) with what
+ * landed, every member that could not be filed (each with its class and the
+ * inputs of its fix) and the links waiting on them, then handed to whoever
+ * fixes it (`handBackFailedApproval`). The approver gets `success: false`
+ * with `partial`, so the receipt says what landed and what needs them,
+ * never "nothing changed".
+ */
+async function recordPartialApply(args: {
+  proposal: { id: string; data: unknown; agentUserId?: string | null };
+  userId: string;
+  err: unknown;
+  older: unknown;
+  /** The approve input, kept for a run without the person (`auto-apply-failed.ts`). */
+  input: unknown;
+}): Promise<ProposalExecutorResult> {
+  const { proposal, userId, err } = args;
+  const meta = classifyThrownFailure(err);
+  const sentence = safeFailureSentence(err, meta);
+  const materialized = stoppedRunRecordOf(err, meta, sentence, args.older);
+  const errorId = await recordProposalFault({
+    proposalId: proposal.id,
+    err,
+    meta,
+    userId,
+    agentUserId: proposal.agentUserId,
+  });
+  const data = {
+    ...((proposal.data as Record<string, unknown> | null) ?? {}),
+    ...(materialized ? { materialized } : {}),
+    failure: failureRecord({ ...meta, errorId }),
+  };
+  await transitionProposal(db, {
+    to: ProposalStatus.APPROVAL_FAILED,
+    set: {
+      rejectionReason: sentence,
+      data: data as never,
+      reviewedBy: userId,
+      reviewedAt: new Date(),
+      updatedAt: new Date(),
+    },
+    where: and(
+      eq(proposals.id, proposal.id),
+      ne(proposals.status, ProposalStatus.APPROVED)
+    ),
+  });
+  await (
+    await import("../../services/proposals/hand-back-failure.js")
+  ).handBackFailedApproval(proposal.id, { approvedWith: args.input });
+  const partial = partialApplyOf(data);
+  return {
+    success: false,
+    ...(partial ? { partial } : {}),
+  };
 }
 
 async function applyProposalApprovalInner(
@@ -941,7 +1150,13 @@ async function applyProposalApprovalInner(
       // `Context.agentUserId` already exists (types/context.ts:95) and
       // `entities.create` already reads it — this only stops dropping it.
       agentUserId: string | null;
+      // An import graph's records file only into the projects their ops name
+      // (see `Context.projectPlacementExplicitOnly`).
+      projectPlacementExplicitOnly?: true;
     };
+    const explicitOnlyCtx = proposalProjectExplicitOnly(proposal.data)
+      ? ({ projectPlacementExplicitOnly: true } as const)
+      : {};
     if (proposal.workspaceId) {
       const membership = await getWorkspaceMembership(
         db,
@@ -963,6 +1178,7 @@ async function applyProposalApprovalInner(
         sessionId: proposal.sessionId ?? null,
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
+        ...explicitOnlyCtx,
       };
     } else {
       compositeCtx = {
@@ -974,6 +1190,7 @@ async function applyProposalApprovalInner(
         sessionId: proposal.sessionId ?? null,
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
+        ...explicitOnlyCtx,
       };
     }
 
@@ -1019,10 +1236,27 @@ async function applyProposalApprovalInner(
           "This proposal is a connected plan: it applies as a whole, so individual steps cannot be rejected or edited at approval. Ask for the plan to be revised (it stays pending and is re-validated), then approve it.",
       });
     }
+    // A capture applies what it can (founder, 3 Dec 2026): a member that
+    // cannot be filed is recorded with its fix, every member that does not
+    // depend on it lands, and a link to it waits. This revises "stop at the
+    // first failure" (decision D2) for captures only; a connected plan stays
+    // all-or-none (above), and other graphs (imports, rebuilds) keep it.
+    const appliesWhatItCan =
+      !isPlanApproval && proposal.proposalType === "capture.graph";
+    // Approved again after part of it landed: what landed is LINKED by the id
+    // its record names, and only what failed or waited is filed now. Keyed by
+    // the record, not by an idempotency key (the auto-apply door keys its rows
+    // differently), so nothing is created twice.
+    const sourceOperations = isPlanApproval
+      ? payload.operations
+      : resumeStoppedOperations(
+          payload.operations,
+          (payload as { materialized?: unknown }).materialized
+        );
     const operationsToMaterialize =
       !isPlanApproval && dispositions && Object.keys(dispositions).length > 0
-        ? applyGraphDispositions(payload.operations, dispositions)
-        : payload.operations;
+        ? applyGraphDispositions(sourceOperations, dispositions)
+        : sourceOperations;
 
     // Per-ENTITY property reconciliation (composite path) — the SAME orchestrator
     // the single-entity entity/create executor uses. For each ACCEPTED
@@ -1158,6 +1392,7 @@ async function applyProposalApprovalInner(
         // `entityCaller` doubles as facetCaller for op.facets after materialize.
         {
           facetCaller: entityCaller,
+          ...(appliesWhatItCan ? { applyWhatItCan: true } : {}),
           // ── Connected-plan callers ──────────────────────────────────────
           // Sessions belong to — and every session edge floors on — the
           // principal the proposal was filed FOR (`subjectUserId`), never an
@@ -1173,6 +1408,7 @@ async function applyProposalApprovalInner(
             proposal: {
               id: proposal.id,
               sessionId: proposal.sessionId ?? null,
+              agentUserId: compositeCtx.agentUserId,
             },
           }),
           // ── Rule Loop callers (NS1) ─────────────────────────────────────
@@ -1183,18 +1419,26 @@ async function applyProposalApprovalInner(
           ...buildRuleLoopCallers({
             database: db,
             userId,
+            ownerUserId: proposal.subjectUserId,
             workspaceId: compositeCtx.workspaceId,
             auditSource: "rule_loop_approval",
             // The proposal's author (the actor `compositeCtx` already
             // carries), and whether a PERSON is approving (`personIsApproving`,
             // the reading the `skill/create` executor uses too), so an agent's
-            // skill is born approved only by a person's approval of the batch
-            // that carries it. Read only when the batch creates a skill.
+            // skill is born approved, and its automation and playbook born
+            // active, only by a person's approval of the batch that carries
+            // it, and its edit of a skill stays approved. Read only when
+            // the batch carries one.
             skillAuthor: {
               agentUserId: compositeCtx.agentUserId,
               personApproved:
-                reconciledOperations.some((op) => op.op === "create_skill") &&
-                (await personIsApproving(ctx, userId)),
+                reconciledOperations.some(
+                  (op) =>
+                    op.op === "create_skill" ||
+                    op.op === "update_skill" ||
+                    op.op === "create_automation" ||
+                    op.op === "create_playbook"
+                ) && (await personIsApproving(ctx, userId)),
             },
             // A `bind_renderer` op's binding names the proposal that made it.
             sourceProposalId: proposal.id,
@@ -1244,6 +1488,21 @@ async function applyProposalApprovalInner(
         }
       );
     } catch (err) {
+      // Part of a capture landed and some members could not be filed: the
+      // request records exactly that and answers it, instead of throwing a
+      // refusal that reads "nothing changed".
+      const partial = appliesWhatItCan
+        ? readPartialMaterialization(err)
+        : undefined;
+      if (partial?.memberFailures?.length) {
+        return await recordPartialApply({
+          proposal,
+          userId,
+          err,
+          older: (payload as { materialized?: unknown }).materialized,
+          input,
+        });
+      }
       if (!(err instanceof CompositePlanApplyError)) throw err;
       // ALL-OR-NONE failed: every step that had applied was compensated. The
       // proposal is recorded APPROVAL_FAILED (the actionable queue — a retry is
@@ -1298,6 +1557,12 @@ async function applyProposalApprovalInner(
           ne(proposals.status, ProposalStatus.APPROVED)
         ),
       });
+      // Who fixes it now: the AI that filed it, or the person (decision A2).
+      // Awaited, so the approver's refreshed page already reads the answer;
+      // it never throws.
+      await (
+        await import("../../services/proposals/hand-back-failure.js")
+      ).handBackFailedApproval(proposal.id, { approvedWith: input });
       // Same redacted sentence the row stores — one derivation, so the
       // approver's screen and the queue row can never disagree, and neither
       // carries the raw text.
@@ -1578,6 +1843,7 @@ async function applyProposalApprovalInner(
     const { documents } = await import("@synap/database/schema");
 
     const document = await db.query.documents.findFirst({
+      columns: { workingState: false },
       where: eq(documents.id, proposal.targetId),
     });
 
@@ -1609,8 +1875,9 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    const claimed = await db.transaction((tx) =>
-      claimDocumentRevision(
+    // The new text and its fact commit together (durable events W-d1).
+    const { claimed, owed } = await db.transaction(async (tx) => {
+      const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
         baseRevision,
@@ -1627,8 +1894,20 @@ async function applyProposalApprovalInner(
               : "Edit accepted",
           },
         }
-      )
-    );
+      );
+      return {
+        claimed: revision,
+        owed: await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: revision.documentId,
+          userId,
+          workspaceId: revision.workspaceId,
+          data: { id: revision.documentId, title: document.title },
+          delivery: "full",
+        }),
+      };
+    });
 
     // Open editors hold the pre-approval text and would autosave it over this
     // edit; tell them (D-open: they block their autosave and offer reload).
@@ -1645,15 +1924,8 @@ async function applyProposalApprovalInner(
       );
     }
     // Re-index the new text (search reads the stored body) — the same
-    // side effect a person's save emits.
-    void emitSideEffects({
-      subjectType: "document",
-      action: "update",
-      subjectId: claimed.documentId,
-      userId,
-      workspaceId: claimed.workspaceId,
-      data: { id: claimed.documentId, title: document.title },
-    });
+    // side effect a person's save emits: the owed fact's delivery.
+    await dispatchOwed(owed);
 
     await transitionProposal(db, {
       to: ProposalStatus.APPROVED,
@@ -1733,15 +2005,19 @@ async function applyProposalApprovalInner(
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // @deprecated — LEGACY `governance.*` executors (B4a–B4g). SUPERSEDED by the
-  // unified `settings.update` door (B5 below), which routes through the ONE
-  // store-write `applyGovConfigChange` (`services/proposals/gov-config.ts`).
+  // The `governance.*` executors (B4a–B4g) beside the unified `settings.update`
+  // door (B5 below, the ONE store-write `applyGovConfigChange`,
+  // `services/proposals/gov-config.ts`).
   //
-  // Kept ONLY to apply proposals of these types that were already PENDING when
-  // the unified door shipped. Their recommenders now file `settings.update`.
-  // DELETE these branches (and their `Governance*ProposalData` types above)
-  // once no PENDING proposals of these types remain — see the engineering-memory
-  // record "gov-config executors B4a–B4g deprecated 2026-09-15".
+  // LIVE, not only for old pending rows: their recommenders still FILE these
+  // types — `recommend-tighten.ts` (`governance.tighten_lane`,
+  // `governance.advisory`), `recommend-raise-ceiling.ts`
+  // (`governance.raise_ceiling`), `recommend-tighten-posture.ts`
+  // (`governance.tighten_posture`), the blocked-slot recurrence and
+  // structure guideline scanners in @synap/jobs (`governance.work_guideline`,
+  // `governance.structure_guideline`).
+  // Only the proposal-cap raise files `settings.update` today. Move a
+  // recommender to `settings.update` before deleting its branch here.
   // ═══════════════════════════════════════════════════════════════════════
 
   // B4: governance.widen_lane is RETIRED (structural plan S3, founder Q3).
@@ -2463,6 +2739,12 @@ async function applyProposalApprovalInner(
           ne(proposals.status, ProposalStatus.APPROVED)
         ),
       });
+      // Who fixes it now: the AI that filed it, or the person (decision A2,
+      // `hand-back-failure.ts`). Awaited, so the approver's refreshed page
+      // already reads the answer; it never throws.
+      await (
+        await import("../../services/proposals/hand-back-failure.js")
+      ).handBackFailedApproval(proposalId, { approvedWith: input });
     }
   );
 }

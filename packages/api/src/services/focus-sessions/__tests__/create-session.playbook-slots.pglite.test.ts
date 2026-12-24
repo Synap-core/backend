@@ -333,3 +333,88 @@ describe("the method a binding door returns", () => {
     expect(method.text).not.toContain("## Current stage");
   });
 });
+
+// Findings ff3e5706, 466ea662 (lane R1, 1 Dec 2026): a start that declared
+// its own criteria AND named a 12-criteria playbook stored the merged list,
+// and every reader cut it at 12: the PLAYBOOK's last criteria (its merge,
+// deploy, dogfood checks) vanished. Now the session keeps both, and a merge
+// past what a session stores is refused before anything is written.
+describe("start_session with templateId — the playbook's criteria and the session's own", () => {
+  const criterion = (key: string) => ({
+    key,
+    statement: `Criterion ${key}`,
+    check: { kind: "judge" },
+  });
+  async function playbookWithStageCriteria(count: number): Promise<string> {
+    const id = randomUUID();
+    const stages = ["shape", "build", "pr", "checks", "merge"].map((key) => ({
+      key,
+      name: key,
+      criteria: [] as unknown[],
+    }));
+    for (let i = 0; i < count; i++) {
+      stages[Math.floor((i * stages.length) / count)]!.criteria.push(
+        criterion(`pb-${i}`)
+      );
+    }
+    await q(
+      `insert into playbooks
+         (id, workspace_id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
+       values ($1, null, $2, 'Ship it', 'Ship it', 'is-agent',
+               $3::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, 1, 'active', now(), now())`,
+      [id, USER, JSON.stringify(stages)]
+    );
+    return id;
+  }
+  const storedKeys = async (id: string) => {
+    const { readCriteria } = await import("@synap/playbooks");
+    const { rows } = await q<{ criteria: unknown }>(
+      `select criteria from focus_sessions where id = $1`,
+      [id]
+    );
+    return readCriteria(rows[0]!.criteria).map((c) => c.key);
+  };
+
+  it("keeps the session's own AND every criterion of a 12-criteria playbook", async () => {
+    const templateId = await playbookWithStageCriteria(12);
+    const res = await start({
+      templateId,
+      criteria: [criterion("own-a"), criterion("own-b"), criterion("own-c")],
+    });
+    expect(res.status).toBe("created");
+    if (res.status !== "created") return;
+    const keys = await storedKeys(res.session.id);
+    expect(keys).toHaveLength(15);
+    expect(keys.slice(0, 3)).toEqual(["own-a", "own-b", "own-c"]);
+    expect(keys).toContain("pb-11");
+  });
+
+  it("refuses a start whose merged list passes what a session stores, writing nothing", async () => {
+    const templateId = await playbookWithStageCriteria(13);
+    const goal = `Refused start ${randomUUID()}`;
+    await expect(
+      start({
+        templateId,
+        goal,
+        criteria: Array.from({ length: 12 }, (_, i) => criterion(`own-${i}`)),
+      })
+    ).rejects.toThrow(
+      /at most 24 criteria: its playbook brings 13 and it declares 12/
+    );
+    const { rows } = await q(`select id from focus_sessions where goal = $1`, [
+      goal,
+    ]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("a run of a playbook carrying more than a session stores is refused, not cut", async () => {
+    const { instantiateSessionRow } =
+      await import("../../playbooks/playbook-lifecycle.js");
+    const playbookId = await playbookWithStageCriteria(25);
+    await expect(
+      instantiateSessionRow({ playbookId, userId: USER } as never)
+    ).rejects.toThrow(
+      /would give this session 25 criteria; a session stores at most 24/
+    );
+  });
+});

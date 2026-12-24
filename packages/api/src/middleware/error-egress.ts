@@ -56,6 +56,7 @@
 import { randomUUID } from "crypto";
 import type { MiddlewareHandler } from "hono";
 import { redactSecretPath } from "./redact-secret-path.js";
+import { REQUEST_TIMEOUT, hubTimeoutBody } from "./hub-request-guard.js";
 import { describeFault } from "../services/server-faults/describe-fault.js";
 import {
   faultCauseUrl,
@@ -154,22 +155,69 @@ export function sanitizeErrorEgress(opts: {
       `5xx body redacted before egress: ${fault.name}: ${fault.message.split("\n")[0]}`
     );
 
+    // The request guard's timeout is not a fault with a cause to hide: its
+    // message is the guard's own constant, and it is the one thing a caller
+    // needs to know: the write may still finish, so check before retrying.
+    // Replaced by the generic fault message, an agent read "failed", retried
+    // part of a capture that had landed, and filed duplicates (finding
+    // 3cbfd0fa). Rebuilt from the guard's constant, never copied from the body.
+    // Hub REST carries `timeoutMs` at the top; MCP's JSON-RPC answer under
+    // `error.data` (`routers/mcp/http-handler.ts` `jsonRpcTimedOut`).
+    const rpcData = (parsed?.error as { data?: { timeoutMs?: unknown } } | null)
+      ?.data;
+    const timeoutMs =
+      typeof parsed?.timeoutMs === "number"
+        ? parsed.timeoutMs
+        : typeof rpcData?.timeoutMs === "number"
+          ? rpcData.timeoutMs
+          : null;
+    const timedOut =
+      parsed?.code === REQUEST_TIMEOUT && timeoutMs !== null
+        ? hubTimeoutBody(timeoutMs)
+        : null;
+
+    // An MCP client reads a JSON-RPC error, never a REST envelope: keep it.
+    const rpcTimedOut =
+      timedOut && parsed?.jsonrpc === "2.0"
+        ? {
+            jsonrpc: "2.0",
+            id: parsed.id ?? null,
+            code: REQUEST_TIMEOUT,
+            error: {
+              code: -32000,
+              message: timedOut.message,
+              data: {
+                code: REQUEST_TIMEOUT,
+                outcome: timedOut.outcome,
+                timeoutMs: timedOut.timeoutMs,
+                errorId,
+              },
+            },
+            errorId,
+          }
+        : null;
+
     c.res = new Response(
-      JSON.stringify({
-        // `error` is NOT preserved: on the ~265 hub-REST handlers it holds the
-        // raw driver message — the leak itself. `code` is a closed vocabulary
-        // clients branch on, so it survives.
-        error: "ServerError",
-        code:
-          typeof parsed?.code === "string"
-            ? parsed.code
-            : "INTERNAL_SERVER_ERROR",
-        message: SERVER_FAULT_MESSAGE,
-        errorId,
-        // Where a pod admin reads the cause: a link; the content stays behind
-        // the pod-admin floor (services/server-faults/read.ts).
-        causeUrl: faultCauseUrl(errorId, c.req.url),
-      }),
+      JSON.stringify(
+        rpcTimedOut ?? {
+          // `error` is NOT preserved: on the ~265 hub-REST handlers it holds the
+          // raw driver message — the leak itself. `code` is a closed vocabulary
+          // clients branch on, so it survives.
+          error: "ServerError",
+          code:
+            typeof parsed?.code === "string"
+              ? parsed.code
+              : "INTERNAL_SERVER_ERROR",
+          message: timedOut?.message ?? SERVER_FAULT_MESSAGE,
+          ...(timedOut
+            ? { outcome: timedOut.outcome, timeoutMs: timedOut.timeoutMs }
+            : {}),
+          errorId,
+          // Where a pod admin reads the cause: a link; the content stays behind
+          // the pod-admin floor (services/server-faults/read.ts).
+          causeUrl: faultCauseUrl(errorId, c.req.url),
+        }
+      ),
       { status, headers: { "content-type": "application/json" } }
     );
     // Hono's `set res` copies the previous response's headers onto the new one

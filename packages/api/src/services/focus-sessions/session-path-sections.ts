@@ -32,7 +32,12 @@
  * what the next move reads. `runnerWait` carries the session's live runners'
  * folded word (`foldRunnerState`), so the rule's fourth population — an agent
  * waiting on the person at the terminal (D-R1, `waitsOnYouAtTerminal`) — is
- * counted on the row as the Inbox counts it (`permission-sessions.ts`).
+ * counted on the row as the Inbox counts it (`permission-sessions.ts`);
+ * `notRunning` carries the other half of that population, a session handed to
+ * an agent nobody runs (0497, `listSessionsNobodyRuns`, the Inbox's own read);
+ * `droppedDependency` a dependency of an open session dropped by its PR
+ * closing unmerged (`droppedPrDependency` over the dependencies section, the
+ * rule the Inbox's `listSessionsWithDroppedDependency` asks).
  *
  * ── A FAILED READ IS NOT AN EMPTY ONE ───────────────────────────────────────
  * A batched section that fails marks that section `unavailable` on every row
@@ -44,6 +49,7 @@ import {
   focusSessions,
   proposals,
   links,
+  liveLinkWhere,
   artifacts,
   and,
   eq,
@@ -52,10 +58,13 @@ import {
   lte,
   drizzleSql,
   ProposalStatus,
+  needsYouClassSince,
+  sessionAgentEventClocks,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
   sessionTurnInFlightSql,
   listHolds,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   buildObjectActionTitle,
@@ -64,6 +73,7 @@ import {
 import type { SessionReader } from "../../access/session-visibility.js";
 import {
   resolveSessionTitle,
+  sessionClosedAs,
   sessionStatusCategory,
   type SessionVerdict,
 } from "@synap-core/types/focus-sessions";
@@ -88,14 +98,24 @@ import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
 import { attachSessionVerdicts } from "./evaluations/record.js";
 import { isNeedsYou } from "@synap-core/types/needs-you/rule";
 import { foldRunnerState, loadSessionRunnersFor } from "./session-runners.js";
+import { listSessionsNobodyRuns } from "../agent-dispatch/nobody-running.js";
 import { owedSlotClassOf } from "../signals/needs-you-union.js";
 import { classifyPendingProposals } from "../proposals/proposal-needs-you.js";
 import { sessionIdsBlockingOpenPr } from "../dev-loop/open-pr-blocking.js";
 import { readDependencyFacts } from "../links/dependency-links.js";
 import { readOpenInboxes } from "./session-inbox.js";
-import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
+import {
+  OPEN_SESSION_STATUSES,
+  isTerminalSessionStatus,
+} from "./session-statuses.js";
+import { droppedPrDependency } from "@synap-core/types/connections";
+import {
+  closedNotDoneRecordedSql,
+  notTakenRecordedSql,
+} from "./session-closed-as.js";
 import { projectTriage } from "./triage.js";
 import { stagesLeft } from "../runs/stages-left.js";
+import { readRunReplacedBy } from "../import/run-replaced.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 
 const logger = createLogger({ module: "session-path-sections" });
@@ -129,6 +149,12 @@ export interface PathSourceRow {
    */
   userId: string;
   criteria: unknown;
+  /**
+   * When the session began: bounds the page's work-unit state read in time
+   * (`WorkUnitStatesReadOpts.sessionsCreatedAt`). A row without it leaves
+   * the read unbounded.
+   */
+  createdAt?: Date | string | null;
   /**
    * THE verdict, when the caller already attached it (`focusSessions.list`
    * rows come through `attachSessionVerdicts`): reused, never read twice.
@@ -191,6 +217,23 @@ export interface SessionUnitCounts {
     runnerState: string | null;
     status: string;
   } | null;
+  /**
+   * Handed to an agent nobody runs (0497, `listSessionsNobodyRuns`, the
+   * Inbox's own read, wait kind `agent_not_running`): THE rule's other
+   * permission input (`waitsOnYouToRun`). `null` = that read FAILED. Always
+   * set by `attachPathSections`; absent on a member row (`withViewerRole`):
+   * starting the agent is the owner's.
+   */
+  notRunning?: boolean | null;
+  /**
+   * An open session whose PR-released dependency was closed without merging
+   * (`droppedPrDependency` over its dependencies section): THE rule's other
+   * permission input (`waitsOnYouToRun`), as the Inbox counts it
+   * (`listSessionsWithDroppedDependency`). `null` = the dependency read
+   * FAILED. Always set by `attachPathSections`; absent on a member row
+   * (`withViewerRole`): re-planning is the owner's.
+   */
+  droppedDependency?: boolean | null;
 }
 
 /**
@@ -300,6 +343,8 @@ async function readEdges(
       title: focusSessions.title,
       goal: focusSessions.goal,
       status: focusSessions.status,
+      closedNotDone: closedNotDoneRecordedSql().as("closed_not_done"),
+      skipped: notTakenRecordedSql().as("not_taken"),
       rn: drizzleSql<number>`row_number() over (partition by ${anchor}, ${links.linkType} order by ${statusOrder}, ${focusSessions.createdAt} asc)`.as(
         "rn"
       ),
@@ -309,12 +354,21 @@ async function readEdges(
         ),
     })
     .from(links)
-    .innerJoin(focusSessions, eq(drizzleSql`${focusSessions.id}::text`, other))
+    // The key is probed with the value cast, never the key cast to text: a
+    // cast key cannot use the primary-key index (rule read-performance;
+    // MEASURED 13 Dec 2026 on the founder's pod: 124,720 calls at 124 ms,
+    // 5.2% of all statement time, 59 ms with a seq scan of 54,815 sessions,
+    // 3 ms as a key probe).
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${other}`))
+    )
     .where(
       and(
         eq(links.fromType, "session"),
         eq(links.toType, "session"),
         inArray(links.linkType, ["blocked_by", "spawned_from"]),
+        liveLinkWhere(),
         inArray(anchor, ids),
         eq(focusSessions.userId, userId)
       )
@@ -333,6 +387,8 @@ async function readEdges(
       title: resolveSessionTitle(r),
       status: r.status,
       statusLabel: resolveStatusLabel(r.status),
+      closedAs: sessionClosedAs(r.status, r.closedNotDone),
+      ...(r.skipped ? { skipped: true as const } : {}),
     })
   );
 }
@@ -410,6 +466,17 @@ async function readPageNeedsYou<R extends PathSourceRow>(
 ): Promise<PageNeedsYou> {
   const { userId } = reader;
   const ids = rows.map((r) => r.id);
+  // The page's agent events and room posts, read in ONE grouped pass and
+  // joined in: read per row they decompressed the events hypertable, and
+  // walked a room many sessions share, once per session each. The facts feed
+  // only the rule's class (`projectOwedSlots`, counted), so they are read from
+  // the Stopped cutoff on (`needsYouClassSince`): a constant time bound on the
+  // hypertable that moves no class.
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    ids,
+    needsYouClassSince(now)
+  );
   const [facts, pending, blocking] = await Promise.all([
     database
       .select({
@@ -418,12 +485,13 @@ async function readPageNeedsYou<R extends PathSourceRow>(
         turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
         lastAgentActivityAt: drizzleSql<
           Date | string | null
-        >`${sessionLastAgentActivitySql("focus_sessions")}`,
+        >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
         lastAgentWorkAt: drizzleSql<
           Date | string | null
-        >`${sessionLastAgentWorkSql("focus_sessions")}`,
+        >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
       })
       .from(focusSessions)
+      .leftJoin(clocks.table, clocks.on)
       .where(inArray(focusSessions.id, ids)),
     database
       .select({
@@ -558,6 +626,7 @@ export async function attachPathSections<R extends PathSourceRow>(
     workUnits,
     holds,
     runners,
+    notRunning,
   ] = await Promise.all([
     settle(
       ctx,
@@ -637,7 +706,8 @@ export async function attachPathSections<R extends PathSourceRow>(
     withPullRequestStatesFor(
       rows.map((r) => workUnitsSection(slotsOf(r), { uncapped: true })),
       { userId: opts.userId, roster: opts.roster, lens: opts.lens },
-      database
+      database,
+      { sessionsCreatedAt: rows.map((r) => r.createdAt) }
     ),
     // The current holds of the page's PAUSED sessions (rung 2c), one read.
     settle(
@@ -670,6 +740,25 @@ export async function attachPathSections<R extends PathSourceRow>(
         return new Map(
           [...all].map(([id, list]) => [id, foldRunnerState(list).state])
         );
+      }
+    ),
+    // The page's sessions handed to an agent nobody runs (0497): the same
+    // read the Inbox counts, narrowed to the page.
+    settle(
+      ctx,
+      "notRunning",
+      "Whether an agent waits to be started in these sessions could not be read.",
+      async () => {
+        const read = await listSessionsNobodyRuns({
+          userId: opts.userId,
+          sessionIds: ids,
+          database,
+          now,
+        });
+        return {
+          ids: new Set(read.sessions.map((s) => s.id)),
+          truncated: read.truncated,
+        };
       }
     ),
   ]);
@@ -762,6 +851,7 @@ export async function attachPathSections<R extends PathSourceRow>(
           ? { status: "ok", hold: holds.value.get(row.id) ?? null }
           : holds,
       stagesLeft: stagesLeft(row.stages, row.currentStage),
+      replacedBy: readRunReplacedBy(row.metadata),
     });
     return {
       ...row,
@@ -792,6 +882,20 @@ export async function attachPathSections<R extends PathSourceRow>(
                 status: row.status,
                 runnerState: runners.value.get(row.id) ?? null,
               }
+            : null,
+        // Past the scan's limit a row not found is not known: unread.
+        notRunning:
+          notRunning.status !== "ok"
+            ? null
+            : notRunning.value.ids.has(row.id)
+              ? true
+              : notRunning.value.truncated
+                ? null
+                : false,
+        droppedDependency: isTerminalSessionStatus(row.status)
+          ? false
+          : blockers.status === "ok"
+            ? droppedPrDependency(blockers.items) !== null
             : null,
       },
     };

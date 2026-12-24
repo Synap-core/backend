@@ -31,7 +31,6 @@ import {
   stampPlaybookMarketSource,
 } from "./playbooks/playbook-market-source.js";
 import {
-  findOwnerArchivedPlaybook,
   reconcileInstalledPlaybook,
   type InstalledPlaybookReconcileResult,
 } from "./playbooks/reconcile-installed-playbooks.js";
@@ -405,6 +404,9 @@ export interface PackagePostWorkspaceBody {
   }>;
   playbooks?: Array<{
     name: string;
+    /** What the playbook is known by whatever its name (`marketSource.key`). */
+    key?: string;
+    formerNames?: string[];
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -527,17 +529,6 @@ export interface ApplyPackagePostWorkspaceInput {
   body: PackagePostWorkspaceBody;
   userId: string;
   agentUserId?: string;
-  /**
-   * An agent to ENROLL in the workspace without making it the acting identity
-   * of the layer writes. The approve executor passes the proposing agent here
-   * and NO `agentUserId`: a person approved the package — its capabilities,
-   * playbooks and automations included — so the layers apply under that
-   * approval instead of each re-filing a proposal of its own (which left an
-   * approved template update with its new playbook still pending). The agent
-   * is still enrolled, so its follow-on writes do not collapse to join
-   * proposals. Defaults to `agentUserId`.
-   */
-  enrollAgentUserId?: string;
   /** Hub API scopes; approve path may pass []. */
   scopes?: string[];
 }
@@ -554,41 +545,26 @@ export interface ApplyPackagePostWorkspaceInput {
 export async function applyPackagePostWorkspace(
   input: ApplyPackagePostWorkspaceInput
 ): Promise<Record<string, unknown>> {
-  const { workspaceId, body, userId, agentUserId } = input;
-  const enrollAgentUserId = input.enrollAgentUserId ?? agentUserId;
+  const { workspaceId, userId, agentUserId } = input;
+  const { withLivePlaybookNames, withSureFormerNames } =
+    await import("./playbooks/template-playbook-names.js");
+  const declaredPlaybooks = await withSureFormerNames(
+    input.body.playbooks ?? []
+  );
+  // A playbook the person calls otherwise is still the one the template's
+  // automations and buttons name.
+  const body: PackagePostWorkspaceBody = {
+    ...(workspaceId
+      ? await withLivePlaybookNames(input.body, {
+          workspaceId,
+          packageSlug: input.body._meta?.slug,
+          playbooks: declaredPlaybooks,
+        })
+      : input.body),
+    ...(input.body.playbooks ? { playbooks: declaredPlaybooks } : {}),
+  };
   const scopes = input.scopes ?? [];
   const result: Record<string, unknown> = {};
-
-  // ── Enroll acting agent ─────────────────────────────────────────────────
-  // createWorkspaceFromDefinition adds ONLY the human owner. Without this,
-  // the agent's follow-on writes collapse into contentless workspace.join
-  // proposals. Idempotent; only for the brand-new workspace this apply owns.
-  if (enrollAgentUserId) {
-    try {
-      const { db, workspaces, eq } = await import("@synap/database");
-      const [ws] = await db
-        .select({ settings: workspaces.settings })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1);
-      const governanceMode = (
-        ws?.settings as { governanceMode?: string } | undefined
-      )?.governanceMode;
-      const role = governanceMode === "agent-owned" ? "owner" : "editor";
-      const { enrollAgentInWorkspace } =
-        await import("./enroll-agent-in-workspace.js");
-      result.agentMembership = await enrollAgentInWorkspace({
-        workspaceId,
-        agentUserId: enrollAgentUserId,
-        role,
-      });
-    } catch (e) {
-      result.agentMembership = {
-        status: "error",
-        message: (e as Error).message,
-      };
-    }
-  }
 
   const ctx = await createHubProtocolCallerContext(
     userId,
@@ -669,15 +645,8 @@ export async function applyPackagePostWorkspace(
   // ── Automations ─────────────────────────────────────────────────────────
   if (body.automations?.length) {
     const { automationsRouter } = await import("../routers/automations.js");
-    const {
-      db,
-      and,
-      or,
-      eq,
-      isNull,
-      drizzleSql,
-      automations: automationsTable,
-    } = await import("@synap/database");
+    const { findTemplateAutomationRow } =
+      await import("./automations/template-automation-row.js");
     const { withoutServerOwnedAutomationMetadata, stampInstalledByPackage } =
       await import("./automations/server-metadata.js");
     const caller = automationsRouter.createCaller(ctx as never);
@@ -694,30 +663,17 @@ export async function applyPackagePostWorkspace(
         metadata: withoutServerOwnedAutomationMetadata(definition.metadata),
       };
       try {
-        const [existing] = await db
-          .select({
-            id: automationsTable.id,
-            metadata: automationsTable.metadata,
-          })
-          .from(automationsTable)
-          .where(
-            and(
-              a.key
-                ? or(
-                    eq(automationsTable.name, a.name),
-                    drizzleSql`${automationsTable.metadata}->>'templateKey' = ${a.key}`
-                  )
-                : eq(automationsTable.name, a.name),
-              workspaceId
-                ? eq(automationsTable.workspaceId, workspaceId)
-                : isNull(automationsTable.workspaceId)
-            )
-          )
-          .limit(1);
+        // The ONE lookup a space update's preview reads too
+        // (`findTemplateAutomationRow`): the row this apply overwrites.
+        const existing = await findTemplateAutomationRow(workspaceId, a);
         if (existing) {
           // Template definitions are declarative ownership, not a one-time
           // seed. Reconcile refreshes the same workflow row so a pod never
           // silently keeps an obsolete graph after a template upgrade.
+          // Never `status`: the template's is where a row is BORN (`create`
+          // below). On an existing row it belongs to whoever set it — a
+          // person's pause, a `draft` or an `error` waiting for them — and no
+          // stamp can tell an untouched status from a chosen one.
           const updated = await caller.update({
             id: existing.id,
             workspaceId,
@@ -726,7 +682,6 @@ export async function applyPackagePostWorkspace(
             triggerType: a.triggerType,
             triggerConfig: a.triggerConfig,
             flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
-            status: a.status,
             // Merge author metadata (e.g. `metadata.kind`) with the system
             // `templateKey` stamp. The system provenance wins LAST and
             // unconditionally: the row's existing templateKey (or the incoming
@@ -840,9 +795,10 @@ export async function applyPackagePostWorkspace(
   // ── Playbooks ───────────────────────────────────────────────────────────
   if (body.playbooks?.length) {
     const { playbooksRouter } = await import("../routers/playbooks.js");
+    const { findTemplatePlaybookRow, findArchivedTemplatePlaybookRow } =
+      await import("./playbooks/template-playbook-names.js");
     const {
       db,
-      and,
       eq,
       playbooks: playbooksTable,
     } = await import("@synap/database");
@@ -909,21 +865,11 @@ export async function applyPackagePostWorkspace(
     for (const p of body.playbooks) {
       try {
         if (workspaceId) {
-          // Match playbooks_workspace_name_active_uq (0227): case-insensitive,
-          // non-archived, oldest-wins. create's 23505 recovery closes the race.
-          const { ne, asc, drizzleSql } = await import("@synap/database");
-          const [existing] = await db
-            .select({ id: playbooksTable.id })
-            .from(playbooksTable)
-            .where(
-              and(
-                drizzleSql`lower(${playbooksTable.name}) = lower(${p.name})`,
-                eq(playbooksTable.workspaceId, workspaceId),
-                ne(playbooksTable.status, "archived")
-              )
-            )
-            .orderBy(asc(playbooksTable.createdAt), asc(playbooksTable.id))
-            .limit(1);
+          // By the ONE lookup (`template-playbook-names.ts`): what it is
+          // called now, or was by this template. create's 23505 recovery
+          // closes the race.
+          const ref = { workspaceId, packageSlug, element: p };
+          const existing = await findTemplatePlaybookRow(ref);
           if (existing) {
             // Reuse still ensures grants idempotently — a re-applied package
             // must not leave a pre-existing playbook's grants unwired.
@@ -966,7 +912,7 @@ export async function applyPackagePostWorkspace(
           // The owner archived this template playbook: a re-apply / update
           // never brings it back (the same predicate boot uses to keep it out
           // of `missing`).
-          const archived = await findOwnerArchivedPlaybook(workspaceId, p.name);
+          const archived = await findArchivedTemplatePlaybookRow(ref);
           if (archived) {
             pbs.push({
               name: p.name,
@@ -1013,13 +959,15 @@ export async function applyPackagePostWorkspace(
                 packageSlug,
                 packageVersion,
                 installedAt: new Date().toISOString(),
+                name: p.name,
+                key: p.key,
               })
             : p.metadata,
           status: p.status as PlaybookCreateInput["status"],
           agentUserId,
           // AI provenance only when an agent acts. With no agent the write is
           // the person's: a person applying on pod admin, or the approver of
-          // an agent's update (`enrollAgentUserId`, no `agentUserId`). Branded
+          // an agent's update (no `agentUserId`). Branded
           // "intelligence" anyway, `playbooks.create` took it for an
           // unattributed AI write, and the gate's anonymous path floored it
           // (2.09 AGENT_STRUCTURE_WRITE): the template's NEW playbook was
@@ -1064,7 +1012,49 @@ export async function applyPackagePostWorkspace(
         });
       }
     }
+    // A link ("when a run of X ends") declared before X in this same package
+    // was refused when its playbook was written: X was not there yet. Compile
+    // it now that everything is, under this apply's yes; a pod start no longer
+    // creates it (`applyPlaybookActivators`, `atStart`).
+    const linking = body.playbooks.flatMap((p, i) => {
+      const id = (pbs[i] as { playbookId?: string } | undefined)?.playbookId;
+      const declared =
+        p.activators ??
+        (p.subjectProfile as { activators?: unknown } | null | undefined)
+          ?.activators;
+      const links =
+        Array.isArray(declared) &&
+        declared.some((a) => (a as { on?: unknown })?.on === "run_ended");
+      return id && links ? [id] : [];
+    });
+    if (linking.length > 0) {
+      const { convergePlaybookActivatorsSafely } =
+        await import("./playbooks/playbook-activators.js");
+      for (const playbookId of linking) {
+        await convergePlaybookActivatorsSafely({
+          playbookId,
+          userId,
+          ...(agentUserId ? { agentUserId } : {}),
+        });
+      }
+    }
     result.playbooks = pbs;
+    // The template's name and key, on the rows it found here (one it just
+    // created was born with them): no rename.
+    const { readTemplateNames, stampTemplateNames } =
+      await import("@synap/database");
+    if (
+      packageSlug &&
+      pbs.some((p) => (p as { status?: string }).status === "reused")
+    )
+      await stampTemplateNames(
+        db,
+        await readTemplateNames(db, {
+          workspaceId,
+          packageSlug,
+          template: { playbooks: body.playbooks },
+        })
+      );
   }
 
   // ── Loops ───────────────────────────────────────────────────────────────

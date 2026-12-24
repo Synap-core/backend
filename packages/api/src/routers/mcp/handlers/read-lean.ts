@@ -42,7 +42,8 @@ export const PROFILE_DESCRIPTION_CAP = 120;
 export function toProfileDigest(
   p: Record<string, unknown>,
   description: string | null,
-  workspaceId?: string
+  /** The kind's home space, `null` when it has none. Omitted = not said. */
+  workspaceId?: string | null
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {
     id: p.id,
@@ -58,6 +59,7 @@ export function toProfileDigest(
     out.description = capString(description, PROFILE_DESCRIPTION_CAP);
   }
   if (workspaceId !== undefined) out.workspaceId = workspaceId;
+  if (p.relevance) out.relevance = p.relevance;
   return out;
 }
 
@@ -110,6 +112,11 @@ export const PROFILES_DIGEST_NOTE =
   "detail:'full' for complete profile rows and full relation-type rows (displayName, " +
   "description, isDirectional, inverseLabel). Exposure edges are not listed: file an " +
   "entity into a project with synap_file_into_project.";
+
+/** Rides a list read through ONE space only: its rows are in this order. */
+export const PROFILES_RELEVANCE_NOTE =
+  "relevance = how a kind matters to this space: own (brought or worked by it), used (it " +
+  "holds records or a view of it), other (neither; still usable here). Absent = not told.";
 
 /** Picks `keys` that are present and non-null — a digest never invents a field. */
 function pick(
@@ -184,7 +191,30 @@ export function toViewDigest(
   if (typeof row.description === "string" && row.description) {
     out.description = capString(row.description, ENTITY_STRING_CAP);
   }
+  const anchor = viewMetadataAnchor(row);
+  if (anchor) out.anchor = anchor;
   return out;
+}
+
+/**
+ * The object a view's METADATA anchors it to, so a session's board or a
+ * space's home is told apart from an ordinary view (`synap_find_surfaces`
+ * reads the same marks): `metadata.sessionId` → the session;
+ * `metadata.homeScope` or a scoped board → its project, else its space.
+ * `null` for an ordinary view.
+ */
+function viewMetadataAnchor(
+  row: Record<string, unknown>
+): { kind: "session" | "project" | "workspace"; id: string } | null {
+  const m = (row.metadata ?? {}) as Record<string, unknown>;
+  if (typeof m.sessionId === "string" && m.sessionId)
+    return { kind: "session", id: m.sessionId };
+  if (!m.homeScope && m.scopedSurface !== true) return null;
+  if (typeof row.projectId === "string" && row.projectId)
+    return { kind: "project", id: row.projectId };
+  if (typeof row.workspaceId === "string" && row.workspaceId)
+    return { kind: "workspace", id: row.workspaceId };
+  return null;
 }
 
 export const VIEWS_DIGEST_NOTE =

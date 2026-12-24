@@ -1,7 +1,8 @@
 name: Monorepo layout + dependencies
 description: >
   Lays out ../synap-control-plane-api and ../synap-app beside this checkout
-  (the cross-repo tripwires read them) through the layout resolver
+  (the cross-repo tripwires read them), each at its sibling-pins.json pin,
+  through the layout resolver
   (scripts/layout/layout.mjs), then sets up Node + pnpm, installs, and builds
   the workspace dependencies through the turbo cache. Shared by every ci.yml
   job that installs, so they can never set up differently. The repository
@@ -34,6 +35,16 @@ inputs:
       body's `Companion:` lines (scripts/layout/layout.mjs companionRefs).
     required: false
     default: ""
+  read-pins:
+    description: >
+      "true": a sibling this checkout pins (sibling-pins.json) is laid out at
+      its pin unless a `refs` entry or a pending Depends-On names another ref.
+      "false": the pins are not read, so each sibling is at its `refs` entry,
+      its pending Depends-On or its main. Only ci.yml's "Dependent repos
+      typecheck" sets it: it measures this head against the dependents as
+      they are on main, never at a pin that lags.
+    required: false
+    default: "true"
   restore-turbo-cache:
     description: >
       "true": restore the newest turbo cache before building. "false": build
@@ -89,8 +100,9 @@ runs:
     # a `refs` input; the test ref of this PR body's `Depends-On:` line for it
     # that has not landed (GitHub's test merge of the PR, or the commit), so the
     # change is tested WITH what it depends on; its pin in this checkout's
-    # sibling-pins.json (control-plane-api: a sibling's moving main must not
-    # turn this tree red, plan b5820982 §2); else its main. A merge-queue or
+    # sibling-pins.json (control-plane-api and app-bases: a sibling's moving
+    # main must not turn this tree red, plan b5820982 §2), unless `read-pins`
+    # is "false"; else its main. A merge-queue or
     # main run has no PR body: pinned siblings at the pin, the others at main.
     # Plain node before setup-node: the resolver needs no install. The token
     # reaches git as a per-command header, never a remote URL, and is not
@@ -101,10 +113,16 @@ runs:
         LAYOUT_TOKEN: ${{ steps.app-token.outputs.token || inputs.cross-repo-token }}
         PR_BODY: ${{ github.event.pull_request.body }}
         REFS: ${{ inputs.refs }}
+        READ_PINS: ${{ inputs.read-pins }}
       run: |
         set -euo pipefail
         ref_args=()
         for kv in $REFS; do ref_args+=(--ref "$kv"); done
+        if [ "${READ_PINS}" = "false" ]; then
+          # an empty pins file: no sibling is pinned for this job
+          printf '{"repos": []}\n' > "${RUNNER_TEMP}/no-sibling-pins.json"
+          ref_args+=(--pins "${RUNNER_TEMP}/no-sibling-pins.json")
+        fi
         node "${GITHUB_WORKSPACE}/scripts/layout/layout.mjs" materialize backend-ci \
           --root "${GITHUB_WORKSPACE}/.." --self-path "${GITHUB_WORKSPACE}" --body-env PR_BODY "${ref_args[@]}"
         test -f "${GITHUB_WORKSPACE}/../synap-control-plane-api/src/routes/packages.ts"

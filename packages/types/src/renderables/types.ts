@@ -186,6 +186,20 @@ export const VIEW_TYPE_KEYS = [
 /** A structured view type — derived from {@link VIEW_TYPE_KEYS}. */
 export type ViewTypeKey = (typeof VIEW_TYPE_KEYS)[number];
 
+/**
+ * View types whose key is also an everyday word ("a list of tasks", "map the
+ * risks"): a search names one of them only in its plural ("maps"). Read by
+ * the kind-word parser (`vocabulary/kind-words.ts`); declared here, typed
+ * against {@link VIEW_TYPE_KEYS}, so it never drifts from the catalog.
+ */
+export const VIEW_TYPE_COMMON_WORDS = [
+  "list",
+  "map",
+  "graph",
+  "flow",
+  "grid",
+] as const satisfies readonly ViewTypeKey[];
+
 // ─── Widget config interfaces ─────────────────────────────────────────────────
 
 export interface GreetingConfig {
@@ -1039,6 +1053,8 @@ export interface CalendarViewConfig {
   dateField: string;
   endDateField?: string;
   colorField?: string;
+  /** How it opens (`CalendarViewConfigSchema`, views/config-schemas). */
+  layout?: "month" | "week" | "day" | "agenda";
 }
 
 export interface MatrixViewConfig {
@@ -1089,6 +1105,11 @@ export interface FlowViewConfig {
 export interface BentoViewConfig {
   layout?: "bento" | "grid" | "flow";
   breakpoints?: Record<string, unknown>;
+  /**
+   * Stored tiles. This module is a leaf (no import outside it), so the typed
+   * shape is `StoredBentoBlock` (`@synap-core/types/views`, the bento schema
+   * built on the one Block); read each tile with `readLegacyBlock`.
+   */
   blocks?: unknown[];
 }
 
@@ -1171,7 +1192,19 @@ export interface ViewConfigByType {
   bento: BentoViewConfig;
   whiteboard: EmptyViewConfig;
   mindmap: EmptyViewConfig;
-  map: { locationField?: string; showRoutes?: boolean };
+  /**
+   * The keys of `MapViewConfigSchema` (views/config-schemas; this leaf
+   * imports only its own files, so they are written here too).
+   */
+  map: {
+    latitudeField?: string;
+    longitudeField?: string;
+    locationField?: string;
+    colorField?: string;
+    sizeField?: string;
+    showRoutes?: boolean;
+    basemap?: "blank" | "outline" | "none";
+  };
   /** Prototype (D10): nothing to configure — the map reads structure itself. */
   zoom_map: EmptyViewConfig;
 }
@@ -1203,8 +1236,15 @@ export type SemanticSectionKey =
   | "automate-govern" // AI actions and governance: Proposals, Automations
   | "layout-compose"; // Structure: Section Header, Link Grid, Iframe
 
+/**
+ * A cell TYPE in the code catalog (`WIDGET_DEFINITIONS`): the word is Cell.
+ * Same shape as the stored `widget_definitions` row now carries `status`,
+ * `fallback`, `placements` and `anchor_kinds` (migration 0457).
+ */
+export type CellTypeDef = WidgetCapabilityDef;
+
 export interface WidgetCapabilityDef {
-  /** Registry key used in bento block widgetType */
+  /** Registry key used in a bento cell block (`cellKey`, legacy `widgetType`) */
   key: WidgetTypeKey;
   name: string;
   description: string;
@@ -1594,16 +1634,20 @@ export interface CapabilitiesManifest {
 
 // ─── Template authoring helpers ───────────────────────────────────────────────
 
-/** Type-safe bento block definition for use in workspace templates. */
+/**
+ * Type-safe bento block definition for use in workspace templates: the legacy
+ * spelling (a cell by `widgetType` + `config`, its place inline), the catalog
+ * wire shape. Read it with `readLegacyBlock` (`@synap-core/types/blocks`).
+ */
 export interface BentoBlockDef {
   id?: string;
-  /** Widget type key */
+  /** Cell type key */
   widgetType: WidgetTypeKey;
   x: number;
   y: number;
   w: number;
   h: number;
-  /** Widget-specific config */
+  /** Cell-specific config */
   config?: Partial<WidgetConfigByType[WidgetTypeKey]>;
 }
 

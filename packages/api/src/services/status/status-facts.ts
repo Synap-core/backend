@@ -27,8 +27,9 @@ import {
   proposals,
   ProposalStatus,
   type HoldSubjectRef,
+  uuidFromTextSql,
 } from "@synap/database";
-import { profiles } from "@synap/database/schema";
+import { profiles, subjectEnteredStatus } from "@synap/database/schema";
 import type { AnyColumn, SQL } from "drizzle-orm";
 import {
   findLifecycleOption,
@@ -56,7 +57,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
-import type { OpenBlocker } from "@synap-core/types/connections";
+import {
+  releaseOnWords,
+  type OpenBlocker,
+} from "@synap-core/types/connections";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   buildObjectActionTitle,
@@ -75,12 +79,14 @@ import { OPEN_SESSION_STATUSES } from "../focus-sessions/session-statuses.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import type { HeldSend } from "../channels/held-sends.js";
 import type { ResolvedScope } from "../../utils/scope-filter.js";
+import { readPodOwnerAiAvailability } from "../ai-availability/read.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   readRequirementSources,
   requirementAskKey,
   type RequirementAsk,
 } from "./requirement-sources.js";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** Counts per lifecycle category; a category with none is left out. */
 export type CategoryCounts = Partial<Record<LifecycleCategory, number>>;
@@ -101,36 +107,60 @@ export function addCount(
 }
 
 /**
+ * A transition that ENTERED a status: not a re-hold, the move to the same
+ * status that only re-dates the hold of a thing still paused (a check gate
+ * whose AI judge still cannot run, `setSessionStatus` `rehold`). An event with
+ * no `from` (written before moves carried it) counts. Read by both readers
+ * below, so a held thing's "since" and its "moved" stay true.
+ */
+function enteredStatusSql(data: SQL | AnyColumn): SQL {
+  return drizzleSql`NOT coalesce((${data}->>'from') = (${data}->>'to'), false)`;
+}
+
+/** `xs` as ONE Postgres array literal: each element quoted, `\` and `"` escaped. */
+function textArrayLiteral(xs: readonly string[]): string {
+  return `{${xs.map((x) => `"${x.replace(/[\\"]/g, "\\$&")}"`).join(",")}}`;
+}
+
+/**
  * When each subject last ENTERED its status: its latest transition event
  * (`<subject>.transition.completed`), an entity's own lifecycle only (a role's
  * move is the facet's). A subject with none is absent: the caller falls back
  * to a stored date and says the time was not measured. Goal and session
  * events carry their DELIVERY time (the sweeper, up to ~90 s after the move).
+ * A re-hold is not an entry ({@link enteredStatusSql}).
+ *
+ * Read from the projection `subject_entered_status` (0556, keyed since 0558
+ * by role and status): the subject's "any status" row (`role_key` '' and
+ * `to_status` ''), kept by a trigger on `events` under this same rule, one key
+ * lookup per subject. Read from the
+ * log, the newest move ever has no time bound, and every call planned every
+ * chunk of the hypertable (about 75 ms of planning, founder's pod, 19 Dec
+ * 2026). The ids go as ONE `text[]` parameter, so no page of subjects can
+ * reach the bind-parameter ceiling.
  */
 export async function lastTransitionAt(
   refs: ReadonlyArray<{ type: TransitionSubjectType; id: string }>
 ): Promise<Map<string, Date>> {
   const out = new Map<string, Date>();
   if (refs.length === 0) return out;
-  const { TRANSITION_EVENT_TYPES } = await import("@synap/events");
+  const types = [...new Set(refs.map((r) => r.type))];
+  const ids = [...new Set(refs.map((r) => r.id))];
   const rows = await db
     .select({
-      subjectType: events.subjectType,
-      subjectId: events.subjectId,
-      at: drizzleSql<Date | string>`max(${events.timestamp})`,
+      subjectType: subjectEnteredStatus.subjectType,
+      subjectId: subjectEnteredStatus.subjectId,
+      at: subjectEnteredStatus.enteredAt,
     })
-    .from(events)
+    .from(subjectEnteredStatus)
     .where(
       and(
-        inArray(events.type, Object.values(TRANSITION_EVENT_TYPES)),
-        // Both key columns, so the (subject_type, subject_id, timestamp)
-        // index answers it: orient must never scan the event log.
-        inArray(events.subjectType, [...new Set(refs.map((r) => r.type))]),
-        inArray(events.subjectId, [...new Set(refs.map((r) => r.id))]),
-        drizzleSql`(${events.subjectType} <> 'entity' OR ${events.data}->>'role' IS NULL)`
+        inArray(subjectEnteredStatus.subjectType, types),
+        eq(subjectEnteredStatus.roleKey, ""),
+        eq(subjectEnteredStatus.toStatus, ""),
+        drizzleSql`${subjectEnteredStatus.subjectId} = ANY(${textArrayLiteral(ids)}::text[])`
       )
-    )
-    .groupBy(events.subjectType, events.subjectId);
+    );
   for (const r of rows) {
     out.set(`${r.subjectType}:${r.subjectId}`, new Date(r.at));
   }
@@ -142,7 +172,10 @@ export async function lastTransitionAt(
  * transition event of its type on the same log `lastTransitionAt` reads, on
  * the (subject_type, subject_id, timestamp) index. Any move in the window
  * counts; for a subject whose status is NOW `stale`, its latest move is the one
- * INTO `stale`, so for it this reads "went stale inside the window".
+ * INTO `stale`, so for it this reads "went stale inside the window". The
+ * window starts at an instant computed here, never `now()`: to the planner a
+ * clock bound is no constant, and `events` (a hypertable) then plans every
+ * chunk (176 ms of planning against 1.2 ms, founder's pod, 19 Dec 2026).
  */
 export async function movedWithinDaysSql(
   subjectType: TransitionSubjectType,
@@ -155,7 +188,8 @@ export async function movedWithinDaysSql(
     WHERE mw_e.subject_type = ${subjectType}
       AND mw_e.subject_id = ${subjectId}::text
       AND mw_e.type = ${TRANSITION_EVENT_TYPES[subjectType]}
-      AND mw_e.timestamp >= now() - (${days}::int * interval '1 day')
+      AND mw_e.timestamp >= ${new Date(Date.now() - days * DAY_MS).toISOString()}::timestamptz
+      AND ${enteredStatusSql(drizzleSql.raw("mw_e.data"))}
   )`;
 }
 
@@ -557,7 +591,8 @@ export async function readWaitingOnSourcesFor<K>(
 
   // Which of the sessions behind a source the reader may READ: only those
   // are named. A hold's `until.moves` session is one too.
-  const readable = await readableSessionIds(reader, [
+  // Both read only what the fan-out above returned: run together.
+  const readableRead = readableSessionIds(reader, [
     ...owedContainerIds,
     ...unitSessionIds,
     ...unitContainerIds,
@@ -571,6 +606,20 @@ export async function readWaitingOnSourcesFor<K>(
       ];
     }),
   ]);
+
+  // An `ai:` hold's wait kind is whose move AI is NOW (the pod owner's view:
+  // a payer's state, or the AI service's): read once, only when one waits.
+  const aiRead = holds.some((h) => {
+    const until = h.hold.until;
+    return (
+      until != null &&
+      "moves" in until &&
+      parseHoldDevRef(until.moves)?.kind === "ai"
+    );
+  })
+    ? readPodOwnerAiAvailability().then((v) => v.availability?.kind ?? null)
+    : Promise.resolve(null);
+  const [readable, aiKind] = await Promise.all([readableRead, aiRead]);
 
   const holdOf = new Map(holds.map((h) => [holdKey(h), h]));
   const out = new Map<K, WaitingOnSource[]>();
@@ -651,11 +700,14 @@ export async function readWaitingOnSourcesFor<K>(
         held.hold.until && "moves" in held.hold.until
           ? held.hold.until.moves
           : null;
-      // The dev fact it waits on (pr / main / job) names its wait kind.
+      // The dev fact it waits on (pr / main / job / ai) names its wait kind;
+      // for AI, with whose move it is now.
+      const devRef = moves ? (parseHoldDevRef(moves)?.kind ?? null) : null;
       const source: WaitingOnSource = {
         kind: "hold",
         on: held.hold.on,
-        devRef: moves ? (parseHoldDevRef(moves)?.kind ?? null) : null,
+        devRef,
+        ...(devRef === "ai" ? { aiKind } : {}),
       };
       sources.push(
         h.subjectType === "focus_session" && !readable.has(h.subjectId)
@@ -832,10 +884,14 @@ function blockerRef(b: OpenBlocker): WaitingOnRef {
       label: resolveWaitingOnReasonLabel("another_work"),
     };
   }
+  const name = b.title?.trim() || resolveWaitingOnReasonLabel("another_work");
   return {
     kind: b.kind === "session" ? "session" : "thing",
     id: b.id,
-    label: b.title?.trim() || resolveWaitingOnReasonLabel("another_work"),
+    // Released by a PR's merge: the label says so ("waits on backend#12 merging").
+    label: b.releaseOn
+      ? `${name}: ${releaseOnWords(b.releaseOn, b.dropped)}`
+      : name,
   };
 }
 
@@ -862,15 +918,18 @@ export async function readOpenWorkUnits(
     Array<{ url: string; label: string; facts: PullRequestStateFacts }>
   >();
   if (sessionIds.length + containerIds.length === 0) return out;
-  const [{ workUnitsSection }, { readPullRequestStates, pullRequestKey }] =
-    await Promise.all([
-      import("../focus-sessions/continuation-packet.js"),
-      import("../dev-loop/pr-state.js"),
-    ]);
+  const [
+    { workUnitsSection },
+    { readPullRequestStates, pullRequestKey, prFactsSinceFor },
+  ] = await Promise.all([
+    import("../focus-sessions/continuation-packet.js"),
+    import("../dev-loop/pr-state.js"),
+  ]);
   const rows = await db
     .select({
       id: focusSessions.id,
       expectedOutputs: focusSessions.expectedOutputs,
+      createdAt: focusSessions.createdAt,
     })
     .from(focusSessions)
     .where(
@@ -894,6 +953,7 @@ export async function readOpenWorkUnits(
     url: string;
     label: string;
     ref: PullRequestRef;
+    createdAt: Date | string | null;
   }> = [];
   for (const row of rows) {
     const all = Array.isArray(row.expectedOutputs)
@@ -907,7 +967,13 @@ export async function readOpenWorkUnits(
       if (u.state === "met" || u.state === "retired" || !u.url) continue;
       const ref = parsePullRequestRef(u.url);
       if (ref)
-        open.push({ sessionId: row.id, url: u.url, label: u.label, ref });
+        open.push({
+          sessionId: row.id,
+          url: u.url,
+          label: u.label,
+          ref,
+          createdAt: row.createdAt,
+        });
     }
   }
   if (open.length === 0) return out;
@@ -917,7 +983,9 @@ export async function readOpenWorkUnits(
       userId: reader.userId,
       roster: reader.roster ?? false,
       ...(reader.lens !== undefined ? { lens: reader.lens } : {}),
-    }
+    },
+    undefined,
+    { since: prFactsSinceFor(open.map((o) => o.createdAt)) }
   );
   for (const o of open) {
     const facts = states.get(pullRequestKey(o.ref));
@@ -1130,7 +1198,7 @@ async function readOpenChildren(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(

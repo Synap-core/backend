@@ -10,6 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const recordInboundMessage = vi.fn();
 const resolveIdentity = vi.fn();
@@ -18,12 +19,15 @@ vi.mock("./inbound-recorder.js", () => ({
   recordInboundMessage: (...args: unknown[]) => recordInboundMessage(...args),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {},
-  resolveIdentity: (...args: unknown[]) => resolveIdentity(...args),
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {},
+    resolveIdentity: (...args: unknown[]) => resolveIdentity(...args),
+  })
+);
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),

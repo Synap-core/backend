@@ -131,17 +131,84 @@ describe("buildProposalChanges — a playbook update reads before → after", ()
     });
   });
 
-  it("each stage carries its own goal now, matched by key; a new stage has none", () => {
+  it("a changed stage carries its own goal now, matched by key; a new stage is a create with none", () => {
     expect(byPath.get("stages.draft")).toMatchObject({
+      operation: "update",
       before: "Draft one follow-up each.",
       after: "Draft one follow-up each, in the campaign's angle.",
     });
-    expect(byPath.get("stages.send")?.before).toBe("The person sends.");
+    expect(byPath.get("stages.nurture")).toMatchObject({
+      operation: "create",
+      after: "Propose nurturing.",
+    });
     expect(byPath.get("stages.nurture")?.before).toBeUndefined();
   });
 
   it("without the target read, nothing is invented", () => {
     const bare = buildProposalChanges(update, "update");
     expect(bare.every((c) => c.before === undefined)).toBe(true);
+    // Nothing to compare with: every stage is shown.
+    expect(bare.filter((c) => c.path.startsWith("stages."))).toHaveLength(3);
+  });
+});
+
+/**
+ * Ticket 492d93: a `stageEdits` update touching 6 of 14 stages listed all 14
+ * as "update", the 8 untouched ones with identical before and after, so the
+ * reviewer could not see which stages changed. The proposal carries the
+ * WHOLE edited list (`applyStageEdits` over the stored stages); only the
+ * stages that differ from the stored ones get a row.
+ */
+describe("buildProposalChanges — a playbook update lists only the stages it changes", () => {
+  const now = {
+    stages: [
+      { key: "open", name: "Open", category: "planned", goal: "Anchor it." },
+      { key: "build", name: "Build", category: "started", goal: "Build it." },
+      {
+        key: "check",
+        name: "Check",
+        category: "started",
+        goal: "Check it.",
+        criteria: [{ key: "ok", statement: "It works." }],
+      },
+      { key: "ship", name: "Ship", category: "completed", goal: "Ship it." },
+      { key: "old", name: "Old", category: "started", goal: "Retired step." },
+    ],
+  };
+  const proposed = {
+    id: "pb-1",
+    stages: [
+      now.stages[0],
+      { ...now.stages[1], goal: "Build it, tested." },
+      // Same goal, a changed criterion: still a change.
+      { ...now.stages[2], criteria: [{ key: "ok", statement: "It ships." }] },
+      now.stages[3],
+      { key: "new", name: "New", category: "started", goal: "A new step." },
+    ],
+  };
+  const changes = buildProposalChanges(
+    proposed,
+    "update",
+    undefined,
+    undefined,
+    { targetBefore: now }
+  );
+  const stageRows = changes.filter((c) => c.path.startsWith("stages."));
+
+  it("an untouched stage gets no row; changed, added and removed ones do", () => {
+    expect(stageRows.map((c) => [c.path, c.operation])).toEqual([
+      ["stages.build", "update"],
+      ["stages.check", "update"],
+      ["stages.new", "create"],
+      ["stages.old", "delete"],
+    ]);
+  });
+
+  it("a removed stage reads what it removes", () => {
+    expect(stageRows.find((c) => c.path === "stages.old")).toMatchObject({
+      label: "Old",
+      before: "Retired step.",
+      after: undefined,
+    });
   });
 });

@@ -47,6 +47,8 @@ const CLASSIFIED: Record<string, string> = {
     "declared write-back keys; the kind's lifecycle property is skipped by name",
   "api/src/services/event-sync/run-gcal-import.ts":
     "VOLATILE_EVENT_PROPERTIES only (dates, location, links, description)",
+  "api/src/services/event-sync/gmail-thread-sync.ts":
+    "a mail record's refresh: REFRESHED_MAIL_PROPERTIES only (body, sender, recipients, sentAt, threadId, direction); mail declares no lifecycle property",
   "api/src/routers/devplane.ts": "a vault reference (secret) property",
   "database/src/services/team-person-bridge.ts": "linkedUserId only",
   "api/src/services/entity-body/promote-property-to-body.ts":
@@ -59,6 +61,12 @@ const CLASSIFIED: Record<string, string> = {
   // A person's LinkedIn reach (CRM wave 2, S4a): two machine-written keys.
   "api/src/services/connectors/linkedin-reach.ts":
     "merges only linkedinConnection + linkedinInvitedAt (machine-written reach facts) and fills an empty linkedinProviderId (an id); never a kind's lifecycle key",
+  // A library's count after an add (`library.add`, Libraries L2): one statement.
+  "api/src/services/libraries/add.ts":
+    "sets only itemCount (+1) and indexedAt on the `library` role's facet; the library role declares no lifecycle (ensure-library-role.ts)",
+  // The Storybook sync's refresh (components as pod entities, plan 48854969).
+  "api/src/services/event-sync/storybook-sync.ts":
+    "merges only SYNC_OWNED_PROPERTIES (code facts) and review-state; the ui kinds' status moves through moveStatus",
 };
 
 const ROOT = join(__dirname, "../../..");

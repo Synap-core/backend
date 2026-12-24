@@ -14,7 +14,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { nonWidenableFloorFor } from "@synap/governance-policy";
+import { isRootSwitchRule } from "@synap-core/types/governance-rules";
 import {
   db,
   and,
@@ -24,6 +24,12 @@ import {
   governanceCeilings,
   createGuideline,
   revokeGuideline,
+  nonWidenableFloorAtPod,
+  writePodNumberSetting,
+  writePodChoiceSetting,
+  isPodChoiceSettingKey,
+  type PodNumberSettingKey,
+  type PodChoiceSettingKey,
   type GovernanceCeilingAxis,
   type ConfigScopeKind,
 } from "@synap/database";
@@ -62,6 +68,14 @@ export interface SettingsUpdateProposalData {
   capabilityId?: string | null;
   text?: string;
   posture?: "auto" | "propose";
+  /**
+   * A pod setting the governance reads, versioned: a number
+   * (`POD_NUMBER_SETTINGS`) or one of a choice's options
+   * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
+   */
+  podSetting?:
+    | { key: PodNumberSettingKey; value: number }
+    | { key: PodChoiceSettingKey; value: string };
   // revoke: the id of the row to soft-delete.
   targetId?: string;
   // DISPLAY-ONLY evidence, written by `recommend-raise-proposal-cap.ts` and read
@@ -76,6 +90,22 @@ export interface SettingsUpdateProposalData {
   // (`services/proposals/next-rung.ts`) when the caller may not grant the rule
   // themselves: the card the next rung was asked for from. Never read here.
   nextRungFromProposalId?: string;
+  // AUDIT lineage, written by the cleanup pack's `widen_auto_approve` item
+  // (`services/pod-hygiene/actions/widen-auto-approve.ts`): the rule this
+  // request writes on approval names it as `sourceProposalId`, so the rule
+  // reads back to the pack item, and the agent, that asked for it. Never
+  // read here.
+  fromCleanupPack?: CleanupPackRuleLineage;
+}
+
+/** Which cleanup pack item asked for a rule (`SettingsUpdateProposalData.fromCleanupPack`). */
+export interface CleanupPackRuleLineage {
+  packId: string;
+  itemRef: string;
+  /** `analysis` = an agent's analysis found it; `scan` = the hygiene cron. */
+  origin: "scan" | "analysis";
+  /** The agent that filed the pack, when one did. */
+  filedByAgentUserId: string | null;
 }
 
 /** The store-specific fields, sans the `store`/`op` discriminator. */
@@ -197,13 +227,27 @@ export async function applyGovConfigChange(
       const targetKind = spec.targetKind ?? "action";
       const targetPattern = spec.targetPattern ?? "*";
       const verdict = spec.verdict ?? "propose";
+      // A Settings switch owns its pod row: never a second one through here.
+      if (
+        isRootSwitchRule({
+          principalKind: spec.principalKind ?? "any",
+          scopeKind: spec.scopeKind ?? "pod",
+          targetKind,
+          targetPattern,
+        })
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `ROOT_SWITCH: "${targetPattern}" is a Settings switch; switch it in Settings › Approvals.`,
+        });
+      }
       // A rule that can never fire is refused, not stored — the SAME refusal
       // `governanceRules.create` (B3) gives. The unified door is now the ONE every recommender
       // files through, so the check has to live HERE: an exact action key behind
       // a non-widenable floor resolves ABOVE the rule store (rung 2.8), so an
       // `auto` row there is a success receipt for a grant that does nothing.
       if (verdict === "auto" && targetKind === "action") {
-        const floor = nonWidenableFloorFor(targetPattern);
+        const floor = await nonWidenableFloorAtPod(db, targetPattern);
         if (floor) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -245,6 +289,31 @@ export async function applyGovConfigChange(
       const revoked = await revokeGuideline({ db, id: spec.targetId });
       ids = revoked ? [revoked.id] : [];
       rows = revoked ? 1 : 0;
+    } else if (spec.podSetting) {
+      const source = sourceProposalId ? `proposal:${sourceProposalId}` : "user";
+      const setting = spec.podSetting;
+      try {
+        const written = isPodChoiceSettingKey(setting.key)
+          ? await writePodChoiceSetting(db, {
+              key: setting.key,
+              value: String(setting.value),
+              createdBy,
+              source,
+            })
+          : await writePodNumberSetting(db, {
+              key: setting.key,
+              value: Number(setting.value),
+              createdBy,
+              source,
+            });
+        ids = [written.id];
+        rows = 1;
+      } catch (err) {
+        if (err instanceof RangeError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
     } else {
       const created = await createGuideline({
         db,

@@ -18,43 +18,33 @@
 export type ViewCategory = "structured" | "canvas" | "composite";
 
 /**
- * Map view types to their categories
- */
-export const VIEW_TYPE_CATEGORIES: Record<string, ViewCategory> = {
-  // Structured (query-based, interchangeable layouts)
-  table: "structured",
-  kanban: "structured",
-  list: "structured",
-  grid: "structured",
-  gallery: "structured",
-  calendar: "structured",
-  gantt: "structured",
-  timeline: "structured",
-  graph: "structured", // Graph is also query-based!
-  flow: "structured",
-
-  // Composite (views that compose other views)
-  bento: "composite",
-  // Reads `lifecycle.board`, not an entity query — never validated as structured.
-  pipeline: "composite",
-
-  // Canvas (freeform drawing)
-  whiteboard: "canvas",
-  mindmap: "canvas",
-};
-
-/**
- * Get category for a view type
+ * Get the storage/content category of a view type: THE one derivation.
+ *
+ * The catalog (`VIEW_BY_KEY`, `renderables/views.ts`) is the single source:
+ * its `category` says what a view type is, and this maps it to the stored
+ * vocabulary: `canvas` stays `canvas`, `special` (pipeline, bento,
+ * branch_tree: they read no entity query of their own) is `composite`, and
+ * everything else is `structured`. A type the catalog does not know is
+ * `structured`. Every reader (the stored `views.category`, content
+ * validation, realtime rooms) calls this; never keep a second table.
  *
  * @param type - The view type
  * @returns The category of the view type
  */
 export function getViewCategory(type: string): ViewCategory {
-  return VIEW_TYPE_CATEGORIES[type] || "structured"; // Default fallback
+  switch (VIEW_BY_KEY[type]?.category) {
+    case "canvas":
+      return "canvas";
+    case "special":
+      return "composite";
+    default:
+      return "structured";
+  }
 }
 
 // ... imports
 import { type EntityQuery } from "./query.js";
+import { VIEW_BY_KEY } from "../renderables/views.js";
 
 // ... (keep View Categories)
 
@@ -201,5 +191,5 @@ export function isCanvasContent(
  * Get content type for view type
  */
 export function getContentCategoryForViewType(type: string): ViewCategory {
-  return VIEW_TYPE_CATEGORIES[type] || "structured";
+  return getViewCategory(type);
 }

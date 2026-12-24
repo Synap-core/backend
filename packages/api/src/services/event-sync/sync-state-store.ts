@@ -2,13 +2,18 @@
  * Connection-sync persistence — where the runner reads WHICH tool row and
  * connections a run covers, and writes its per-connection state.
  *
- * State lives on the provider tool row at
- * `metadata.sync.kinds.<kind>.connections.<connectionId>`, written through ONE
- * jsonb path expression that creates missing parents and merges the patch over
- * the existing leaf — so config keys the template/user own beside it
- * (`enabled`, `windowDays`, …) are never rewritten by a run.
+ * The tool row carries the kind's CONFIG (`metadata.sync.kinds.<kind>`:
+ * `enabled`, `windowDays`, `mapping`, `suggestedRules`…), shared by every
+ * member the row serves. What belongs to ONE person's connection — its run
+ * state and their intake rules — lives in `connection_sync_state` (0547), one
+ * row per tool × kind × connection, never on the tool row: `tools.list` /
+ * `tools.get` and every other door that returns a tool row would show it to
+ * every member (finding b2c546a4). No door returns these rows: the runner reads
+ * them, and the doors that show them check the connection's owner first
+ * (`getConnectionSyncStatus({ userId })`, `connection-intake.ts`).
  */
 
+import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
 import {
   db,
   tools,
@@ -24,14 +29,21 @@ import {
   desc,
   drizzleSql,
 } from "@synap/database";
+import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
+import { rowsOf } from "../../utils/execute-rows.js";
+import { SYNC_LEASE_MS } from "./sync-phase.js";
+import { DAY_MS } from "@synap-core/types/time";
+import type { IntakeRules } from "./sync-mapping.js";
+import type { SkipSamples } from "./skip-samples.js";
+import type { SyncPace } from "./sync-pacing.js";
 import type {
   SyncCounts,
   SyncFailure,
   SyncPhase,
 } from "./sync-kind-registry.js";
 
-const LEASE_MS = 15 * 60_000;
+const LEASE_MS = SYNC_LEASE_MS;
 
 /** Per-connection run state for one kind. */
 export interface KindSyncState {
@@ -52,6 +64,61 @@ export interface KindSyncState {
    */
   failure?: SyncFailure | null;
   leaseUntil?: string | null;
+  /**
+   * What the next read takes, when the handler reads a source named per run
+   * rather than a fixed provider account (the storybook sync: the bundle file
+   * or the Storybook URL `storybook.sync` was given). Handler-owned: the runner
+   * never reads or clears it.
+   */
+  input?: Record<string, unknown> | null;
+  /**
+   * A kind whose items land as their own channel records (`writesRecords`):
+   * the earliest time whose records are not stored yet. Set by a run that
+   * cannot write them (the first import, held for review; a steady run under
+   * `propose`); the next run under `auto` reads from it, and clears it (null)
+   * once its read is complete. Absent = no run of this kind ever wrote its
+   * records (a connection synced before mail landed as records): the next
+   * `auto` run reads the first-import window.
+   */
+  recordsSince?: string | null;
+  /**
+   * Set by a re-read ({@link rereadState}): the date the person chose. The
+   * next read lists EVERY item of the window from it, with no steady-only
+   * filter (`steadyParams`: an unedited item is never listed by a "changed
+   * since" filter, so a re-read would never reach it). Cleared (null) by the
+   * run that reads to the last page; ordinary steady runs follow.
+   */
+  rereadFrom?: string | null;
+  /**
+   * The run the state belongs to (`SyncKindContext.runId`): written with
+   * every phase, kept by a read that resumes its page.
+   */
+  runId?: string | null;
+  /**
+   * The newest items each skip reason took, per reason key (the keys of
+   * `counts.skippedBy`), newest first, at most 20 per reason: the feed's
+   * "skipped" rows (`skip-samples.ts`, founder decision "Skipped items in the
+   * feed"). Kept across runs; absent until a run skipped an item.
+   */
+  skipSamples?: SkipSamples | null;
+  /**
+   * The first import stopped at the item limit: its window was not covered
+   * (Sources wave 9783abbc, A7). Set by the first import, kept until a later
+   * first import of the same kind covers its window (null).
+   */
+  firstImportTruncated?: { itemLimit: number; windowDays: number } | null;
+  /**
+   * When an enqueue marked the kind `fetching` for its job (ISO), before any
+   * run holds its lease: a status read tells a queued kind from one whose
+   * run stopped (`interruptedRun`).
+   */
+  queuedAt?: string | null;
+  /**
+   * How the kind paces its provider (`sync-pacing.ts`): rate-limited runs in a
+   * row and how many full-content reads run at once. Kept across runs (an
+   * enqueue never clears it); absent = the initial pace.
+   */
+  pace?: SyncPace | null;
 }
 
 export interface KindStateKey {
@@ -68,41 +135,67 @@ export function isProviderSyncEnabled(metadata: unknown): boolean {
   return (metadata as { sync?: { enabled?: boolean } })?.sync?.enabled === true;
 }
 
-export function readKindState(
-  metadata: unknown,
-  kind: string,
-  connectionId: string
-): KindSyncState {
-  const sync = (
-    metadata as {
-      sync?: {
-        kinds?: Record<string, { connections?: Record<string, KindSyncState> }>;
-      };
-    } | null
-  )?.sync;
-  return sync?.kinds?.[kind]?.connections?.[connectionId] ?? {};
+/**
+ * One connection's private sync record for one kind: its run state and the
+ * person's stored intake rules (`IntakeRules`, validated by the reader,
+ * `readKindMapping`; undefined = none stored).
+ */
+export interface ConnectionSyncRecord {
+  state: KindSyncState;
+  intake?: unknown;
 }
 
-function withKindState(
-  kind: string,
-  connectionId: string,
-  patch: KindSyncState
-) {
-  const m = tools.metadata;
-  return drizzleSql`jsonb_set(
-    jsonb_set(
-      jsonb_set(
-        jsonb_set(
-          jsonb_set(COALESCE(${m}, '{}'::jsonb), '{sync}', COALESCE(${m}#>'{sync}', '{}'::jsonb), true),
-          '{sync,kinds}', COALESCE(${m}#>'{sync,kinds}', '{}'::jsonb), true),
-        ARRAY['sync','kinds',${kind}]::text[],
-        COALESCE(${m}#>ARRAY['sync','kinds',${kind}]::text[], '{}'::jsonb), true),
-      ARRAY['sync','kinds',${kind},'connections']::text[],
-      COALESCE(${m}#>ARRAY['sync','kinds',${kind},'connections']::text[], '{}'::jsonb), true),
-    ARRAY['sync','kinds',${kind},'connections',${connectionId}]::text[],
-    COALESCE(${m}#>ARRAY['sync','kinds',${kind},'connections',${connectionId}]::text[], '{}'::jsonb)
-      || ${JSON.stringify(patch)}::jsonb,
-    true)`;
+const S = connectionSyncState;
+
+/**
+ * Every kind's record of ONE connection on a tool row, by kind. A kind with no
+ * row is absent (no state, no rules).
+ */
+export async function readConnectionSync(
+  toolId: string,
+  connectionId: string
+): Promise<Map<string, ConnectionSyncRecord>> {
+  const rows = await db
+    .select({ kind: S.kind, state: S.state, intake: S.intake })
+    .from(S)
+    .where(and(eq(S.toolId, toolId), eq(S.connectionId, connectionId)));
+  return new Map(
+    rows.map((r) => [
+      r.kind,
+      {
+        state: (r.state ?? {}) as unknown as KindSyncState,
+        ...(r.intake != null ? { intake: r.intake } : {}),
+      },
+    ])
+  );
+}
+
+/**
+ * The run state of every connection of a tool row: kind → connection id →
+ * state. Rules alone (a cleared run state) are not listed: the status reads it
+ * as "which connections ran".
+ */
+export async function readToolKindStates(
+  toolId: string
+): Promise<Map<string, Map<string, KindSyncState>>> {
+  const rows = await db
+    .select({
+      kind: S.kind,
+      connectionId: S.connectionId,
+      state: S.state,
+    })
+    .from(S)
+    .where(and(eq(S.toolId, toolId), isNotNull(S.state)));
+  const out = new Map<string, Map<string, KindSyncState>>();
+  for (const r of rows) {
+    let byConnection = out.get(r.kind);
+    if (!byConnection) out.set(r.kind, (byConnection = new Map()));
+    byConnection.set(
+      r.connectionId,
+      (r.state ?? {}) as unknown as KindSyncState
+    );
+  }
+  return out;
 }
 
 /**
@@ -117,43 +210,234 @@ export function normalizeKindStatePatch(patch: KindSyncState): KindSyncState {
     : patch;
 }
 
+/** The record's run state with `patch` merged over it (a missing state is `{}`). */
+const mergedState = (patch: KindSyncState) =>
+  drizzleSql`COALESCE(${S.state}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`;
+
+/**
+ * Merge `patch` over one connection's run state for a kind, creating its
+ * record when there is none. Keys the patch does not name are kept.
+ *
+ * Only for a LIVE connection (its registry row is not deleted): a run that
+ * outlives its connection (removed mid-read, its state cleared) must not
+ * write the state back as a ghost row (Sources wave 9783abbc, A7). One
+ * statement: the insert reads the connection in the same snapshot. Returns
+ * false when nothing was written because the connection is gone.
+ */
 export async function patchKindState(
   key: KindStateKey,
   patch: KindSyncState
-): Promise<void> {
+): Promise<boolean> {
   const normalized = normalizeKindStatePatch(patch);
-  await db
-    .update(tools)
-    .set({ metadata: withKindState(key.kind, key.connectionId, normalized) })
-    .where(eq(tools.id, key.toolId));
+  const json = JSON.stringify(normalized);
+  const written = rowsOf<{ connectionId: string }>(
+    await db.execute(drizzleSql`
+      INSERT INTO ${S} (tool_id, kind, connection_id, state, updated_at)
+      SELECT ${key.toolId}::uuid, ${key.kind}, ${key.connectionId}::uuid, ${json}::jsonb, now()
+       WHERE EXISTS (
+         SELECT 1 FROM ${secrets}
+          WHERE ${secrets.id} = ${key.connectionId}::uuid
+            AND ${secrets.deletedAt} IS NULL
+       )
+      ON CONFLICT (tool_id, kind, connection_id) DO UPDATE
+        SET state = COALESCE(${S}.state, '{}'::jsonb) || EXCLUDED.state,
+            updated_at = now()
+      RETURNING connection_id AS "connectionId"`)
+  );
+  return written.length > 0;
 }
 
 /**
- * Atomic lease: returns the row's metadata when acquired, null while another
- * run holds it. An expired lease (a crashed run) is simply taken over.
+ * Replace ONE connection's intake rules for a kind, in one statement: its run
+ * state and every other connection's rules stay as they are. Kept beside the
+ * run state, never inside it, so a disconnect that clears the run state does
+ * not take the person's rules with it. The caller validates `rules`
+ * (`intakeRulesSchema`); false = no such tool row.
  */
-export async function acquireLease(key: KindStateKey): Promise<unknown | null> {
-  const leaseUntil = new Date(Date.now() + LEASE_MS).toISOString();
+export async function setKindIntake(
+  key: KindStateKey,
+  rules: IntakeRules
+): Promise<boolean> {
+  const [tool] = await db
+    .select({ id: tools.id })
+    .from(tools)
+    .where(eq(tools.id, key.toolId))
+    .limit(1);
+  if (!tool) return false;
+  const stored = rules as unknown as Record<string, unknown>;
+  await db
+    .insert(S)
+    .values({
+      toolId: key.toolId,
+      kind: key.kind,
+      connectionId: key.connectionId,
+      intake: stored,
+    })
+    .onConflictDoUpdate({
+      target: [S.toolId, S.kind, S.connectionId],
+      set: { intake: stored, updatedAt: new Date() },
+    });
+  return true;
+}
+
+/**
+ * Atomic lease: returns the connection's record for the kind when acquired,
+ * null while another run holds it. An expired lease (a crashed run) is simply
+ * taken over.
+ */
+export async function acquireLease(
+  key: KindStateKey
+): Promise<ConnectionSyncRecord | null> {
+  const patch: KindSyncState = {
+    leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
+  };
   const rows = await db
-    .update(tools)
+    .insert(S)
+    .values({
+      toolId: key.toolId,
+      kind: key.kind,
+      connectionId: key.connectionId,
+      state: patch as unknown as Record<string, unknown>,
+    })
+    .onConflictDoUpdate({
+      target: [S.toolId, S.kind, S.connectionId],
+      set: { state: mergedState(patch), updatedAt: new Date() },
+      setWhere: drizzleSql`COALESCE((${S.state} ->> 'leaseUntil')::timestamptz, 'epoch'::timestamptz) < now()`,
+    })
+    .returning({ state: S.state, intake: S.intake });
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    state: (row.state ?? {}) as unknown as KindSyncState,
+    ...(row.intake != null ? { intake: row.intake } : {}),
+  };
+}
+
+/**
+ * Extend a held lease, so a long run is not taken over while it is still
+ * working. False = the connection is gone (nothing written): stop the run.
+ */
+export async function renewLease(key: KindStateKey): Promise<boolean> {
+  return patchKindState(key, {
+    leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
+  });
+}
+
+/**
+ * A skip reason that names a RULE (the person's `intake_rule:<key>`, the
+ * tool's `skip_when:<condition>`): its samples are the evidence for that rule
+ * and stay when a kind is read again. Any other reason is a cause the read
+ * decided (`nothing_to_write`, `no_identity`…): a re-read decides it again.
+ */
+function isRuleReason(reason: string): boolean {
+  return reason.startsWith("intake_rule:") || reason.startsWith("skip_when:");
+}
+
+/**
+ * The run state of a kind brought in again from `since` (`connectors.rereadKind`,
+ * Sources wave 9783abbc S-B): its run position moves back to `since` and
+ * nothing else of the person's changes. Pure.
+ *
+ *  - `cursor` and `recordsSince` = `since`: the next steady run reads from it
+ *    (a kind that writes its own records reads from the earlier of the two);
+ *  - `pageToken` and `runStartedAt` cleared: no interrupted page resumes over
+ *    the new position;
+ *  - the samples of the causes a read decided are dropped (a re-read decides
+ *    them again); the rules' samples stay;
+ *  - `firstImportTruncated` is cleared when the re-read reaches back to the
+ *    start of the window the first import did not cover.
+ *
+ * Phase, counts, error and lease are left as they are: the run that takes the
+ * kind writes its own. The person's intake rules are not in the run state.
+ * Re-reading is safe: a sync write matches by its external link (no
+ * duplicate), and a write that changes nothing owes no fact (defect 4).
+ */
+export function rereadState(
+  state: KindSyncState,
+  since: string,
+  now: number = Date.now()
+): KindSyncState {
+  const next: KindSyncState = {
+    ...state,
+    cursor: since,
+    recordsSince: since,
+    rereadFrom: since,
+    pageToken: null,
+    runStartedAt: null,
+  };
+  if (state.skipSamples) {
+    const kept = Object.fromEntries(
+      Object.entries(state.skipSamples).filter(([reason]) =>
+        isRuleReason(reason)
+      )
+    );
+    next.skipSamples = Object.keys(kept).length > 0 ? kept : null;
+  }
+  const truncated = state.firstImportTruncated;
+  if (
+    truncated &&
+    Date.parse(since) <= now - truncated.windowDays * DAY_MS + DAY_MS
+  ) {
+    next.firstImportTruncated = null;
+  }
+  return next;
+}
+
+export type RereadKindOutcome =
+  /** The position moved: `state` is what the next run reads. */
+  | { ok: true; state: KindSyncState }
+  /** No completed run to move back: its first import comes first. */
+  | { ok: false; reason: "never_ran" }
+  /** A run holds the kind (or its state moved meanwhile): nothing was written. */
+  | { ok: false; reason: "busy" };
+
+/**
+ * Move ONE connection's run position for a kind back to `since`
+ * ({@link rereadState}), through this store only. A compare-and-set on the
+ * state read: a run that took the lease, or any write meanwhile, makes it
+ * `busy` and writes nothing (a held run would overwrite the position with its
+ * own checkpoint). The intake rules (`intake`) are another column: untouched.
+ */
+export async function rereadKindFrom(
+  key: KindStateKey,
+  since: string
+): Promise<RereadKindOutcome> {
+  const [row] = await db
+    .select({ state: S.state })
+    .from(S)
+    .where(
+      and(
+        eq(S.toolId, key.toolId),
+        eq(S.kind, key.kind),
+        eq(S.connectionId, key.connectionId)
+      )
+    )
+    .limit(1);
+  const state = (row?.state ?? null) as KindSyncState | null;
+  if (!state?.cursor) return { ok: false, reason: "never_ran" };
+  const lease = state.leaseUntil ? Date.parse(state.leaseUntil) : Number.NaN;
+  if (!Number.isNaN(lease) && lease > Date.now()) {
+    return { ok: false, reason: "busy" };
+  }
+  const next = rereadState(state, since);
+  const written = await db
+    .update(S)
     .set({
-      metadata: withKindState(key.kind, key.connectionId, { leaseUntil }),
+      state: next as unknown as Record<string, unknown>,
+      updatedAt: new Date(),
     })
     .where(
       and(
-        eq(tools.id, key.toolId),
-        drizzleSql`COALESCE((${tools.metadata}#>>ARRAY['sync','kinds',${key.kind},'connections',${key.connectionId},'leaseUntil']::text[])::timestamptz, 'epoch'::timestamptz) < now()`
+        eq(S.toolId, key.toolId),
+        eq(S.kind, key.kind),
+        eq(S.connectionId, key.connectionId),
+        drizzleSql`${S.state} = ${JSON.stringify(state)}::jsonb`
       )
     )
-    .returning({ metadata: tools.metadata });
-  return rows.length > 0 ? (rows[0]!.metadata ?? {}) : null;
-}
-
-/** Extend a held lease, so a long run is not taken over while it is still working. */
-export async function renewLease(key: KindStateKey): Promise<void> {
-  await patchKindState(key, {
-    leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
-  });
+    .returning({ connectionId: S.connectionId });
+  return written.length > 0
+    ? { ok: true, state: next }
+    : { ok: false, reason: "busy" };
 }
 
 export interface SyncToolRow {
@@ -258,34 +542,26 @@ function runnableConnection() {
 }
 
 /**
- * Remove the run state of connections that are gone from every provider tool
- * and every kind (`metadata.sync.kinds.<kind>.connections.<id>`). Config keys
- * beside the state (`enabled`, `windowDays`, …) are left as they are.
+ * Remove the run state of connections that are gone, from every tool and every
+ * kind. The person's intake rules stay (a reconnect keeps them); a record left
+ * with neither is deleted.
  */
 export async function clearConnectionSyncState(
   connectionIds: string[]
 ): Promise<void> {
   if (connectionIds.length === 0) return;
-  const ids = drizzleSql`ARRAY[${drizzleSql.join(
-    connectionIds.map((id) => drizzleSql`${id}`),
-    drizzleSql`, `
-  )}]::text[]`;
-  const kinds = drizzleSql`jsonb_each(${tools.metadata}#>'{sync,kinds}') AS e(k, v)`;
   await db
-    .update(tools)
-    .set({
-      metadata: drizzleSql`jsonb_set(${tools.metadata}, '{sync,kinds}', (
-        SELECT jsonb_object_agg(k, CASE
-          WHEN jsonb_typeof(v->'connections') = 'object'
-            THEN jsonb_set(v, '{connections}', (v->'connections') - ${ids})
-          ELSE v END)
-        FROM ${kinds}))`,
-    })
+    .update(S)
+    .set({ state: null, updatedAt: new Date() })
+    .where(and(inArray(S.connectionId, connectionIds), isNotNull(S.state)));
+  await db
+    .delete(S)
     .where(
-      drizzleSql`jsonb_typeof(${tools.metadata}#>'{sync,kinds}') = 'object'
-        AND EXISTS (SELECT 1 FROM ${kinds}
-          WHERE jsonb_typeof(v->'connections') = 'object'
-            AND jsonb_exists_any(v->'connections', ${ids}))`
+      and(
+        inArray(S.connectionId, connectionIds),
+        isNull(S.state),
+        isNull(S.intake)
+      )
     );
 }
 
@@ -323,7 +599,7 @@ export async function findApprovedConnectionImport(
     .from(proposals)
     .where(
       and(
-        inArray(proposals.proposalType, ["capture.graph", "import.graph"]),
+        inArray(proposals.proposalType, [...IMPORT_GRAPH_PROPOSAL_TYPES]),
         eq(proposals.status, "approved"),
         drizzleSql`${proposals.data} -> 'connectionSync' ->> 'connectionId' = ${connectionId}`
       )

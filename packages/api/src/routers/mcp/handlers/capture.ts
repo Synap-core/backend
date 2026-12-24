@@ -13,9 +13,9 @@ import {
   deriveWorkspacePlacementView,
   type CapturePlacement,
   type CaptureStructureRouting,
+  type IsFailureAction,
 } from "@synap-core/types";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
-import { createHash } from "crypto";
 import { shortenTitle } from "@synap-core/types/titles";
 import {
   TITLE_HARD_MAX,
@@ -39,10 +39,8 @@ import {
 import { resolveCaptureProjectRef } from "../../../services/capture-agent/resolve-capture-project.js";
 import { logger } from "../../hub-protocol/rest/_shared.js";
 import { toolError } from "../tool-errors.js";
-import {
-  describeAiFailure,
-  type AiFailureClass,
-} from "../../../utils/ai-failure.js";
+import type { AiFailureClass } from "../../../utils/ai-failure.js";
+import { describeDegradedCapture } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
 import { accessScopeWhere } from "../../../utils/project-scope.js";
 import { validateCaptureGraphRefs } from "../../hub-protocol/rest/_capture-graph-dedup.js";
@@ -68,8 +66,8 @@ import {
   type McpToolContext,
   type CallToolResult,
   type McpHandlerMap,
-  type McpToolHandler,
 } from "./shared.js";
+import type { ToolArgs } from "../define-tool.js";
 // Static, NOT part of the dynamic `submit-capture-graph` import in the graph
 // branch: a pure helper there would be stubbed away by any `vi.mock` of that
 // module, exactly where a test believes it is exercising the door.
@@ -83,7 +81,10 @@ import {
   captureStatusForCreateState,
 } from "../../../services/capture-agent/single-entity-create.js";
 import { createEntityData } from "./entity.js";
-import { captureSkillStepProblems } from "../../../services/capture-agent/capture-plan.js";
+import {
+  CAPTURE_PLAN_KEYS,
+  captureSkillStepProblems,
+} from "../../../services/capture-agent/capture-plan.js";
 import { findLinkByMatches } from "../../../services/capture-agent/capture-table-links.js";
 import {
   expandCaptureTable,
@@ -94,6 +95,7 @@ import {
 } from "../../../services/capture-agent/capture-table.js";
 import { buildImportTitle } from "../../../import/import-title.js";
 import type { PendingTextMatch } from "../../../utils/pending-capture-dedup.js";
+import type { StartWorkOffers } from "../../../services/routing/start-work-offers.js";
 
 /** How many new entity titles the pending text scan reads, and how many matches it returns. */
 const PENDING_MATCH_TITLES = 5;
@@ -102,20 +104,27 @@ const PENDING_MATCH_LIMIT = 5;
 /**
  * The caller's own pending proposals whose text looks like the graph's new
  * entities: one scan per titled new entity (the first
- * {@link PENDING_MATCH_TITLES}), each proposal kept once at its best score.
+ * {@link PENDING_MATCH_TITLES}), each proposal kept once at its best score,
+ * and only a pending create of the same kind as the scanned entity.
  */
 export async function findCapturePendingMatches(
   scan: (query: string) => Promise<PendingTextMatch[]>,
   graphEntities: Array<Record<string, unknown>>
 ): Promise<PendingTextMatch[]> {
-  const titles = graphEntities
+  const scanned = graphEntities
     .filter((e) => !e.existingEntityId)
-    .map((e) => (typeof e.title === "string" ? e.title.trim() : ""))
-    .filter((t) => t.length > 0)
+    .map((e) => ({
+      title: typeof e.title === "string" ? e.title.trim() : "",
+      profileSlug: typeof e.profileSlug === "string" ? e.profileSlug : null,
+    }))
+    .filter((e) => e.title.length > 0)
     .slice(0, PENDING_MATCH_TITLES);
   const best = new Map<string, PendingTextMatch>();
-  for (const title of titles) {
+  for (const { title, profileSlug } of scanned) {
     for (const match of await scan(title)) {
+      // A twin is a pending create of the same kind: a summary-only row (a
+      // deploy approval) or another kind's create sharing one word is noise.
+      if (match.profileSlug !== profileSlug) continue;
       const seen = best.get(match.proposalId);
       if (!seen || match.score > seen.score) best.set(match.proposalId, match);
     }
@@ -175,8 +184,52 @@ function misnamedFieldHint(e: Record<string, unknown>): string {
   return hints.length > 0 ? ` (${hints.join("; ")})` : "";
 }
 
-const captureHandler: McpToolHandler = async (
-  ctx: McpToolContext
+/**
+ * What work can start from what this capture LANDED (plan 1fb5ec9a §3.3, D6):
+ * the best-matching process, then a blank job about it, read within the
+ * caller's floor (`services/routing/start-work-offers.ts`). Only for a capture
+ * that landed; a proposed one gets its offers on approval. Never throws.
+ */
+async function landedCaptureOffers(
+  ctx: McpToolContext,
+  input: {
+    entityIds: readonly string[];
+    workspaceId: string | null | undefined;
+    intentText?: string;
+    callerCtx?: Record<string, unknown>;
+  }
+): Promise<StartWorkOffers> {
+  const { loadStartWorkOffers } =
+    await import("../../../services/routing/start-work-offers.js");
+  // A service key stays in its space: its lens is the one the matcher reads.
+  const lens = ctx.confinedWorkspaceId ?? input.workspaceId ?? null;
+  const callerCtx =
+    input.callerCtx ??
+    ((await createHubProtocolCallerContext(
+      ctx.userId,
+      ctx.apiKeyScopes,
+      lens,
+      undefined,
+      ctx.sessionId,
+      ctx.agentUserId,
+      ctx.keyType,
+      ctx.keyWorkspaceId
+    )) as unknown as Record<string, unknown>);
+  return loadStartWorkOffers({
+    ctx: callerCtx,
+    viewer: { userId: ctx.userId, roster: false },
+    landed: input.entityIds.map((id) => ({
+      kind: "entity",
+      id,
+      role: "created" as const,
+    })),
+    workspaceId: lens,
+    ...(input.intentText ? { intentText: input.intentText } : {}),
+  });
+}
+
+const captureHandler = async (
+  ctx: McpToolContext<ToolArgs<"synap_capture">>
 ): Promise<CallToolResult> => {
   const {
     toolName,
@@ -191,7 +244,7 @@ const captureHandler: McpToolHandler = async (
   } = ctx;
   requireScope(apiKeyScopes, "mcp.write", toolName);
 
-  const captureRawText = typeof args.text === "string" ? args.text : "";
+  const captureRawText = args.text ?? "";
   const captureNormalizedText = normalizeCaptureText(captureRawText);
   // `table` (ticket a8884743): rows of ONE kind as columns, expanded here into
   // the SAME entities[] + relations[] graph (one proposal); `linkBy` cells
@@ -232,61 +285,25 @@ const captureHandler: McpToolHandler = async (
       }
     : {};
   const captureEntities: Array<Record<string, unknown>> = [
-    ...(Array.isArray(args.entities)
-      ? (args.entities as Array<Record<string, unknown>>)
-      : []),
+    ...(args.entities ?? []),
     ...(captureTable?.entities ?? []),
   ];
   const captureRelations: Array<Record<string, unknown>> = [
-    ...(Array.isArray(args.relations)
-      ? (args.relations as Array<Record<string, unknown>>)
-      : []),
+    ...(args.relations ?? []),
     ...(captureTable?.relations ?? []),
   ];
-  // CONNECTED PLAN steps (sessions / documents / projects / links) and the
-  // Rule Loop config steps (skills / automations / rules). Each is
-  // shape-checked door-locally (an object), then validated in full — refs,
+  // Every plan step array (`CAPTURE_PLAN_KEYS`, the list the REST door reads
+  // too): each item is an object (the input parse), validated in full — refs,
   // cycles, limits, ownership, evidence — by the shared preflight.
-  const planArg = (
-    key:
-      | "sessions"
-      | "documents"
-      | "projects"
-      | "links"
-      | "skills"
-      | "automations"
-      | "rules"
-  ) => (Array.isArray(args[key]) ? (args[key] as unknown[]) : []);
-  const capturePlanRaw = {
-    sessions: planArg("sessions"),
-    documents: planArg("documents"),
-    projects: planArg("projects"),
-    links: planArg("links"),
-    skills: planArg("skills"),
-    automations: planArg("automations"),
-    rules: planArg("rules"),
-  };
-  const capturePlanShapeProblems: string[] = [];
-  for (const [key, items] of Object.entries(capturePlanRaw)) {
-    items.forEach((item, i) => {
-      if (!item || typeof item !== "object" || Array.isArray(item)) {
-        capturePlanShapeProblems.push(`${key}[${i}] must be an object`);
-      }
-    });
-  }
+  const capturePlanRaw = Object.fromEntries(
+    CAPTURE_PLAN_KEYS.map((key) => [key, args[key] ?? []])
+  ) as Record<(typeof CAPTURE_PLAN_KEYS)[number], unknown[]>;
   // A teaching skill needs its `slug` — the ONE authoring rule
   // `synap_create_skill` applies — or nothing is filed.
-  capturePlanShapeProblems.push(
-    ...captureSkillStepProblems(capturePlanRaw.skills)
+  const capturePlanShapeProblems: string[] = captureSkillStepProblems(
+    capturePlanRaw.skills
   );
-  const capturePlan = Object.fromEntries(
-    Object.entries(capturePlanRaw).map(([key, items]) => [
-      key,
-      items.filter(
-        (item) => !!item && typeof item === "object" && !Array.isArray(item)
-      ),
-    ])
-  ) as unknown as NonNullable<
+  const capturePlan = capturePlanRaw as unknown as NonNullable<
     Parameters<
       typeof import("../../../services/capture-agent/submit-capture-graph.js").submitCaptureGraph
     >[0]["plan"]
@@ -303,26 +320,18 @@ const captureHandler: McpToolHandler = async (
   // an unknown projectId gets (B9e); it used to write everything unlinked (the
   // graph lane) or drop the name silently (the text lane). An explicit
   // `projectId` wins over a name.
-  const captureProjectName =
-    typeof args.projectName === "string" && args.projectName.trim()
-      ? args.projectName
-      : args.project &&
-          typeof args.project === "object" &&
-          typeof (args.project as { name?: unknown }).name === "string" &&
-          (args.project as { name: string }).name.trim()
-        ? (args.project as { name: string }).name
-        : null;
-  const captureProjectId =
-    typeof args.projectId === "string" && args.projectId
-      ? args.projectId
-      : captureProjectName
-        ? (
-            await resolveCaptureProjectRef(db, {
-              userId,
-              projectName: captureProjectName,
-            })
-          ).projectId
-        : null;
+  // A blank name ("" is a string to the schema) names no project.
+  const captureProjectName = args.projectName?.trim() ? args.projectName : null;
+  const captureProjectId = args.projectId
+    ? args.projectId
+    : captureProjectName
+      ? (
+          await resolveCaptureProjectRef(db, {
+            userId,
+            projectName: captureProjectName,
+          })
+        ).projectId
+      : null;
 
   /**
    * THE SCOPE THE RECEIPT REPORTS on the project axis.
@@ -362,6 +371,29 @@ const captureHandler: McpToolHandler = async (
       error:
         "global:true is the pod-wide runbook lane and takes `text` only. Send the runbook text on its own call, or drop `global` to capture entities[].",
     });
+  }
+
+  // `fromAnswer` rides ONE decision through the typed door, or nothing is
+  // written: the other lanes would drop the person's words.
+  if (args.fromAnswer) {
+    const route = routeSingleEntityCapture({
+      entities: captureEntities as Parameters<
+        typeof routeSingleEntityCapture
+      >[0]["entities"],
+      relationCount: captureRelations.length,
+      planStepCount: capturePlanStepCount,
+      text: captureNormalizedText,
+    });
+    if (
+      args.validate === true ||
+      args.global === true ||
+      route.route !== "typed-create" ||
+      route.args.profileSlug !== "decision"
+    ) {
+      const { refuseCitedAnswer } =
+        await import("../../../services/decisions/cited-answer.js");
+      return ok({ ...refuseCitedAnswer("FROM_ANSWER_INVALID") });
+    }
   }
 
   // ══ STRUCTURED / GRAPH BRANCH ═══════════════════════════════════════════
@@ -764,11 +796,13 @@ const captureHandler: McpToolHandler = async (
           ],
         })),
       ];
-      const { relationsFailed, planProblems, planSteps } = checked;
+      const { relationsFailed, planProblems, planSteps, fenceRefusal } =
+        checked;
       const clean =
         relationsFailed.length === 0 &&
         invalidEntities.length === 0 &&
-        planProblems.length === 0;
+        planProblems.length === 0 &&
+        !fenceRefusal;
       return ok({
         status: clean ? "valid" : "invalid",
         dryRun: true,
@@ -780,9 +814,7 @@ const captureHandler: McpToolHandler = async (
         relationCount: checked.relationCount,
         ...tableReply,
         // What the review card will be titled when the caller sent no summary.
-        ...(tableSummary && !(typeof args.summary === "string" && args.summary)
-          ? { summary: tableSummary }
-          : {}),
+        ...(tableSummary && !args.summary ? { summary: tableSummary } : {}),
         ...(relationsFailed.length ? { relationsFailed } : {}),
         ...(invalidEntities.length ? { invalidEntities } : {}),
         // Advisory: a title the rubric flags still writes, so it never makes
@@ -792,13 +824,15 @@ const captureHandler: McpToolHandler = async (
         // as they would be filed (a project step's evidence verdict included).
         ...(planProblems.length ? { planProblems } : {}),
         ...(planSteps ? { planSteps } : {}),
+        // The key's fence refused the whole graph, as filing would.
+        ...(fenceRefusal ? { fenceRefusal } : {}),
         // Advisory, never part of `clean`: these keys WOULD be stored, verbatim
         // and unread. Named so a misspelled key is fixed before it lands.
         ...(checked.unmodeledProperties.length
           ? {
               unmodeledProperties: checked.unmodeledProperties,
               unmodeledHint:
-                "These property keys are not modelled by their profile: they would be stored verbatim and nothing reads them. Rename each to its `didYouMean` where one is given, or to a key from `modeledFields`.",
+                "These property keys are not modelled by their profile: they would be stored verbatim and nothing reads them. Rename each to its `didYouMean` where one is given, or to a key from `modeledFields`. A `movedTo` key is already stored under that field.",
             }
           : {}),
         // What each kind in the graph DOES model (key, type, options, limits,
@@ -836,11 +870,11 @@ const captureHandler: McpToolHandler = async (
           ...singleRoute.args,
           // The typed door files into a project only for a truthy id.
           projectId: captureProjectId ?? undefined,
-          ...(typeof args.summary === "string" && args.summary
-            ? { reasoning: args.summary }
-            : {}),
+          ...(args.summary ? { reasoning: args.summary } : {}),
+          ...(args.fromAnswer ? { fromAnswer: args.fromAnswer } : {}),
         },
       });
+      if (created.status === "refused") return ok(created);
       const createReceipt = (created.writeReceipt ?? {}) as {
         state?: "pending" | "applied" | "partial" | "no_effect";
         projectId?: string;
@@ -880,6 +914,14 @@ const captureHandler: McpToolHandler = async (
       } catch (err) {
         logger.warn({ err, userId }, "capture: pending text scan failed");
       }
+      const createOffers =
+        createdId && (state === "applied" || state === "partial")
+          ? await landedCaptureOffers(ctx, {
+              entityIds: [createdId],
+              workspaceId: createdScope.workspaceId,
+              intentText: captureRawText,
+            })
+          : null;
       return ok({
         ...created,
         status: captureStatusForCreateState(state),
@@ -897,22 +939,25 @@ const captureHandler: McpToolHandler = async (
           : {}),
         ...(titleLint.length ? { titleLint } : {}),
         ...pendingMatchesAdvice(createPendingMatches, createdProposalId),
+        // What work can start from it: only once it landed.
+        ...(createOffers ? { offers: createOffers } : {}),
       });
     }
 
     const { submitCaptureGraph } =
       await import("../../../services/capture-agent/submit-capture-graph.js");
+    const { FencedPlanStepError } =
+      await import("../../../services/capture-agent/fenced-capture-graph.js");
     const { buildCaptureNarrativeSummary } =
       await import("../../../services/capture-agent/capture-narrative.js");
-    const graphSummary =
-      typeof args.summary === "string" && args.summary
-        ? args.summary
-        : tableSummary
-          ? tableSummary
-          : buildCaptureNarrativeSummary({
-              sourceLabel: "Agent capture",
-              instruction: captureRawText,
-            });
+    const graphSummary = args.summary
+      ? args.summary
+      : tableSummary
+        ? tableSummary
+        : buildCaptureNarrativeSummary({
+            sourceLabel: "Agent capture",
+            instruction: captureRawText,
+          });
 
     // AGENT-MODE routing (piece A): submitCaptureGraph derives the terminal
     // from identity + policy. We pass the acting `agentUserId` so the core
@@ -1029,6 +1074,11 @@ const captureHandler: McpToolHandler = async (
     } catch (err) {
       logger.warn({ err, userId }, "capture: pending text scan failed");
     }
+    // A key limited to spaces that files a step outside them is refused at
+    // filing (`FencedPlanStepError`): the step and its failure class named,
+    // nothing filed. Caught on the call, never by a `try` block around it: the
+    // field-parity and intake-wiring tripwires read the block that CONTAINS
+    // this call as the door that forwards its result.
     const graphResult = await submitCaptureGraph({
       ...(graphIntake.intake.sourceDocumentIds.length
         ? { sourceDocumentIds: graphIntake.intake.sourceDocumentIds }
@@ -1063,7 +1113,14 @@ const captureHandler: McpToolHandler = async (
       ...(captureNormalizedText
         ? { rawSource: { rawText: captureRawText } }
         : {}),
+    }).catch((err: unknown) => {
+      if (err instanceof FencedPlanStepError) return err;
+      throw err;
     });
+    if (graphResult instanceof FencedPlanStepError)
+      return toolError(
+        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others.`
+      );
     // The terminal is policy-derived: `applied` (materialized now, whitelisted
     // graph), `partial` (entities landed, at least one submitted relation did
     // NOT) or `proposed` (pending review).
@@ -1075,6 +1132,19 @@ const captureHandler: McpToolHandler = async (
     // reported defect: `status: "applied"` alongside `relationCount: 0` and
     // every edge sitting in `relationsFailed[]` — a caller that did not read
     // that array believed the graph landed.
+    const graphLandedIds =
+      graphResult.writeReceipt.state === "applied" ||
+      graphResult.writeReceipt.state === "partial"
+        ? (graphResult.writeReceipt.entityIds ?? [])
+        : [];
+    const graphOffers =
+      graphLandedIds.length > 0
+        ? await landedCaptureOffers(ctx, {
+            entityIds: graphLandedIds,
+            workspaceId: graphResult.scope.workspaceId,
+            intentText: captureRawText,
+          })
+        : null;
     return ok({
       status: captureStatusForReceiptState(graphResult.writeReceipt.state),
       ...graphResult,
@@ -1091,6 +1161,8 @@ const captureHandler: McpToolHandler = async (
       ...(crossKindLinks.length ? { links: { proposed: crossKindLinks } } : {}),
       ...(titleLint.length ? { titleLint } : {}),
       ...pendingMatchesAdvice(pendingMatches, graphResult.proposalId),
+      // What work can start from it: only once it landed.
+      ...(graphOffers ? { offers: graphOffers } : {}),
       ...(captureNormalizedText
         ? {
             provenance:
@@ -1167,9 +1239,10 @@ const captureHandler: McpToolHandler = async (
       projectId: null,
       sessionId: null,
     };
-    const text = args.text as string;
+    // Non-empty here: `hasDurableText` refused a blank one above.
+    const text = captureRawText;
     const key =
-      (args.key as string | undefined) ||
+      args.key ||
       `note:${text
         .slice(0, 48)
         .toLowerCase()
@@ -1219,16 +1292,16 @@ const captureHandler: McpToolHandler = async (
   );
   // Step 1 — structure the free text into entity proposals.
   const structured = await captureCaller.structure({
-    text: args.text as string,
+    text: captureRawText,
     context: args.profileSlug
       ? `Hint: profile is ${args.profileSlug}`
       : undefined,
     // Honoured by the degraded fallback: an outage files the caller's kind,
     // not a note.
-    ...(typeof args.profileSlug === "string"
+    ...(args.profileSlug !== undefined
       ? { profileSlug: args.profileSlug }
       : {}),
-    dedupMode: args.dedupMode as "title" | "semantic" | "both" | undefined,
+    dedupMode: args.dedupMode,
   });
   // Step 2 — ACTUALLY WRITE. structure() only previews; without execute()
   // the capture tool returns proposals that are never materialized — the
@@ -1264,22 +1337,18 @@ const captureHandler: McpToolHandler = async (
     (structured as { degraded?: boolean }).degraded === true;
   const degradedReason = (structured as { degradedReason?: string })
     .degradedReason;
-  // `degradedDetail.failureClass` is the class the pod read off the failure
-  // itself (a 402 is `quota`, never retried). A plan the IS itself marked
-  // degraded carries only `degradedReason`, mapped onto the shared failure
-  // classes rather than re-deriving one.
-  const degradedFailureClass = (
-    structured as { degradedDetail?: { failureClass?: AiFailureClass } }
-  ).degradedDetail?.failureClass;
+  // The words and the retry verdict: the one composer every capture door uses.
   const degradedFailure = degradedCapture
-    ? describeAiFailure(
-        degradedFailureClass ??
-          (degradedReason === "is_auth_error"
-            ? "auth"
-            : degradedReason === "is_invalid_response" ||
-                degradedReason === "is_empty_result"
-              ? "invalid_response"
-              : "unknown")
+    ? describeDegradedCapture(
+        degradedReason,
+        (
+          structured as {
+            degradedDetail?: {
+              failureClass?: AiFailureClass;
+              action?: IsFailureAction;
+            };
+          }
+        ).degradedDetail
       )
     : null;
   // The records the raw text names by email or phone, matched on the degraded
@@ -1477,38 +1546,10 @@ const captureHandler: McpToolHandler = async (
     ],
   });
   const executed = await captureCaller.execute({
-    // Idempotency keyed on the RAW TEXT, because this door is the only place
-    // that still holds it. Everything below has already passed through the
-    // structurer, whose output is LLM-generated and therefore not stable across
-    // a re-run: a key derived from the structured proposals would fail to
-    // collapse a genuine retry of the same capture, which is the one property
-    // idempotency exists for. The raw text is the capture's real identity.
-    //
-    // Without this the router falls back to hashing the structured payload
-    // (capture.ts) — a correct last resort for callers with no stable identity,
-    // but strictly weaker than what this caller can supply.
-    //
-    // Known trade-off, accepted: two DELIBERATE captures of byte-identical text
-    // by the same user collapse into one. That is also what the dedup pass would
-    // have proposed, and it is far cheaper than the failure this replaces —
-    // where a retry that re-structured differently created a second entity.
-    // NORMALIZED, not raw: `normalizeCaptureText` only collapses whitespace runs
-    // and trims, so it cannot merge two meaningfully different captures — but it
-    // DOES survive a client that retries with different line wrapping or a
-    // trailing newline, which the raw string would not. Retry-robustness is the
-    // whole point, so the key takes the more stable of the two.
-    // Day-bucketed, for the same reason the router's fallback is: the external
-    // link lookup has no time predicate and the row is permanent, so an unbounded
-    // key would make a recurring capture with a stable phrase ("Standup: no
-    // blockers") link day 1's entity forever while reporting success. A retry
-    // arrives within seconds; a UTC-day grain is ample.
-    idempotencyKey: captureNormalizedText
-      ? `cap-text:${new Date().toISOString().slice(0, 10)}:${createHash(
-          "sha256"
-        )
-          .update(captureNormalizedText)
-          .digest("hex")}`
-      : undefined,
+    // No text-derived idempotency key: a retry of this call is held by the
+    // write wrapper (`routers/mcp/write-receipt.ts`, write_receipts) BEFORE the
+    // structurer runs, so the LLM-generated structure is never re-derived for
+    // it. `captureCaller.execute` keeps its own content-hash fallback key.
     entities: mergedProposals as Parameters<
       typeof captureCaller.execute
     >[0]["entities"],
@@ -1516,8 +1557,7 @@ const captureHandler: McpToolHandler = async (
       ((structured as { relations?: unknown[] }).relations as Parameters<
         typeof captureCaller.execute
       >[0]["relations"]) ?? [],
-    workspaceRouting: args.workspaceRouting as
-      "auto" | "ask" | "locked" | undefined,
+    workspaceRouting: args.workspaceRouting,
     // The ambient session, forwarded explicitly. `execute` reads `input.sessionId`
     // (capture.ts:1753) to run the `session --produced--> entity` link pass for
     // entities that were MERGED into an existing row — the create-side stamp only
@@ -1710,6 +1750,23 @@ const captureHandler: McpToolHandler = async (
     ...(ex.project ? { project: ex.project } : {}),
     source: "agent",
   };
+  // What work can start from what it created (an entity it only linked to
+  // already existed: not what this capture made).
+  const textCreatedIds = (
+    (executed as { created?: Array<{ entityId?: unknown; linked?: unknown }> })
+      .created ?? []
+  )
+    .filter((c) => !c.linked && typeof c.entityId === "string")
+    .map((c) => c.entityId as string);
+  const textOffers =
+    textCreatedIds.length > 0
+      ? await landedCaptureOffers(ctx, {
+          entityIds: textCreatedIds,
+          workspaceId: landedWsId,
+          intentText: captureRawText,
+          callerCtx: captureCtx as unknown as Record<string, unknown>,
+        })
+      : null;
   return ok({
     // Reached only when execute() actually materialized — the `proposed`
     // branch above returns early. (This comment used to claim capture is
@@ -1742,6 +1799,7 @@ const captureHandler: McpToolHandler = async (
       : {}),
     structured,
     executed,
+    ...(textOffers ? { offers: textOffers } : {}),
     // The AI's pending "move to X?" — NOTHING was moved (this door never
     // applies a suggestion). Confirm it by re-calling with `workspaceId`.
     ...(ex.pendingWorkspaceSwitch
@@ -1770,7 +1828,7 @@ const captureHandler: McpToolHandler = async (
  * (`library/organize`, always a proposal for an agent).
  */
 const organizeLibraryHandler = async (
-  ctx: McpToolContext
+  ctx: McpToolContext<ToolArgs<"synap_organize_library">>
 ): Promise<CallToolResult> => {
   const { toolName, args, apiKeyScopes, userId } = ctx;
   if (args.ops === undefined) {
@@ -1798,11 +1856,11 @@ const organizeLibraryHandler = async (
   requireScope(apiKeyScopes, "mcp.write", toolName);
   const { LibraryProposeInputSchema, proposeLibraryOrganize } =
     await import("../../../services/library/organize.js");
+  // The per-op shape (which fields each `op` needs, 1-50 ops) is the
+  // service's own rule; the wire schema advertises only the field names.
   const parsed = LibraryProposeInputSchema.safeParse({
     ops: args.ops,
-    ...(typeof args.reasoning === "string"
-      ? { reasoning: args.reasoning }
-      : {}),
+    ...(args.reasoning !== undefined ? { reasoning: args.reasoning } : {}),
   });
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -1827,8 +1885,7 @@ const organizeLibraryHandler = async (
   );
 };
 
-export const captureHandlers: McpHandlerMap = {
+export const captureHandlers = {
   synap_capture: captureHandler,
-  synap_capture_graph: captureHandler,
   synap_organize_library: organizeLibraryHandler,
-};
+} satisfies McpHandlerMap;

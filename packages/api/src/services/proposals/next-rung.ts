@@ -34,13 +34,15 @@ import {
   governanceRules,
   insertPendingProposal,
   authoredCreatedBy,
+  readPodFloorsYield,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
-  OWN_ORGANISE_CLASS_PATTERN,
-  REVERSIBLE_CLASS_PATTERN,
+  POD_CLASS_PATTERNS,
   isReversibleWrite,
   nonWidenableFloorFor,
+  floorClassOf,
+  internalYieldsFloorOf,
 } from "@synap/governance-policy";
 import {
   earnedStreak,
@@ -68,7 +70,10 @@ import {
   assertProposalVisibleTo,
   visibleProposalIds,
 } from "../../utils/proposal-visibility.js";
-import { applyGovConfigChange } from "./gov-config.js";
+import {
+  applyGovConfigChange,
+  type CleanupPackRuleLineage,
+} from "./gov-config.js";
 import { notifyProposalCreatedOrdered } from "../../notifications/notify-proposal-created-ordered.js";
 
 /** A batch read is per card on one screen, never a scan. */
@@ -122,15 +127,15 @@ function receiptRuleId(
  * "do + tell", not "a rule you set" (FB1020 w2 plan FBD-3: `@own-organise`
  * receipts read as the person's own rule).
  */
-const POD_DEFAULT_CLASS_PATTERNS: ReadonlySet<string> = new Set([
-  REVERSIBLE_CLASS_PATTERN,
-  OWN_ORGANISE_CLASS_PATTERN,
-]);
+const POD_DEFAULT_CLASS_PATTERNS: ReadonlySet<string> = new Set(
+  POD_CLASS_PATTERNS
+);
 
 /**
  * Stamp `grantedByRule` on receipts: TRUE when the rule that executed it is a
  * person's standing rule ("just do it"), FALSE when it was a pod default's
- * class row (`@reversible`, `@own-organise`) or no rule at all ("do + tell").
+ * class row (`POD_CLASS_PATTERNS`: `@reversible`, `@own-organise`, the
+ * optimistic pod's `@internal`) or no rule at all ("do + tell").
  * A rule since revoked still counts — the receipt records what decided it THEN.
  */
 export async function resolveGrantedByRule(
@@ -216,7 +221,27 @@ export interface NextRungProjection {
  * key the engine floors can never get an offer even if a reason code was never
  * stored on the row.
  */
-export function projectNextRung(row: NextRungRow): NextRungProjection {
+/**
+ * The pod's floor switches, read only when one of these cards is a write a
+ * switch can yield (`floorClassOf`, or the optimistic pod's `@internal`:
+ * `internalYieldsFloorOf`); otherwise no floor yields.
+ */
+export async function floorsYieldFor(
+  rows: readonly NextRungRow[]
+): Promise<Parameters<typeof nonWidenableFloorFor>[1]> {
+  return rows.some((row) => {
+    const key = proposalEventKey(row);
+    return floorClassOf(key) !== null || internalYieldsFloorOf(key);
+  })
+    ? readPodFloorsYield(db)
+    : undefined;
+}
+
+export function projectNextRung(
+  row: NextRungRow,
+  /** The pod's floor switches (`readPodFloorsYield`); absent = every floor holds. */
+  floorsYield?: Parameters<typeof nonWidenableFloorFor>[1]
+): NextRungProjection {
   const item = {
     kind: "proposal" as const,
     status: row.status,
@@ -239,7 +264,7 @@ export function projectNextRung(row: NextRungRow): NextRungProjection {
   // scope that still FIRES. `null` ⇒ the gate saw no space ⇒ pod reach, which
   // the offer states (`reach: "pod"`) instead of applying silently.
   const offer =
-    nonWidenableFloorFor(eventKey) === null
+    nonWidenableFloorFor(eventKey, floorsYield) === null
       ? nextRung({
           item,
           agentUserId: row.agentUserId,
@@ -300,7 +325,10 @@ export async function readNextRungs(params: {
     .select(ROW_COLUMNS)
     .from(proposals)
     .where(inArray(proposals.id, [...visible]))) as NextRungRow[];
-  const projections = (await resolveGrantedByRule(rows)).map(projectNextRung);
+  const floorsYield = await floorsYieldFor(rows);
+  const projections = (await resolveGrantedByRule(rows)).map((row) =>
+    projectNextRung(row, floorsYield)
+  );
   const covering = await findCoveringRules(
     projections.flatMap((p) => (p.rule ? [p.rule] : []))
   );
@@ -348,6 +376,71 @@ function draftOfRow(r: {
 
 type EarnedEvidence = { streak: EarnedStreak; paused: NextRungPaused | null };
 
+/** `proposalEventKey` in SQL: a receipt's dotted type, a pending row's bare verb. */
+const proposalEventKeySql = () =>
+  drizzleSql<string>`case when left(${proposals.proposalType}, length(${proposals.targetType}) + 1) = ${proposals.targetType} || '.' then ${proposals.proposalType} else ${proposals.targetType} || '.' || ${proposals.proposalType} end`;
+/**
+ * The kind the GATE saw (`gateProfileSlug`): a receipt — a reverted one too —
+ * spreads it flat; a reviewed row nests it in the request envelope.
+ */
+const gateProfileSlugSql = () =>
+  drizzleSql<
+    string | null
+  >`nullif(case when ${proposals.data} ? '_autoApprove' then ${proposals.data}->>'profileSlug' else ${proposals.data}->'data'->>'profileSlug' end, '')`;
+const decidedAtSql = () =>
+  drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt}, ${proposals.createdAt})`;
+
+/**
+ * The decisions on ONE grant key (agent × space × exact action × the kind the
+ * gate saw — what the draft would grant), decided since `since`, newest
+ * first, at most `limit`. Only rows that COUNT or BREAK in `earnedStreak`
+ * (approved, rejected, reverted, or undone and re-proposed), as
+ * {@link readEarnedEvidence} reads them. A failed read throws.
+ */
+export async function readGrantKeyDecisions(
+  draft: RuleGrantDraft,
+  since: Date,
+  limit: number
+): Promise<StreakDecision[]> {
+  if (!draft.agentUserId) return [];
+  const eventKey = proposalEventKeySql();
+  const profileSlug = gateProfileSlugSql();
+  const decidedAt = decidedAtSql();
+  const workspaceId =
+    draft.scopeKind === "workspace" ? (draft.workspaceId ?? null) : null;
+  return db
+    .select({
+      status: proposals.status,
+      // Only the keys earnedStreak reads (revertedAt, dispositions), never the
+      // whole payload (rules/read-performance).
+      data: drizzleSql<unknown>`jsonb_build_object('revertedAt', ${proposals.data}->'revertedAt', 'dispositions', ${proposals.data}->'dispositions')`,
+      revisionHistory: proposals.revisionHistory,
+      createdAt: proposals.createdAt,
+      reviewedAt: proposals.reviewedAt,
+      reviewedBy: proposals.reviewedBy,
+    })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.agentUserId, draft.agentUserId),
+        workspaceId
+          ? eq(proposals.workspaceId, workspaceId)
+          : isNull(proposals.workspaceId),
+        drizzleSql`${eventKey} = ${draft.targetPattern}`,
+        draft.targetProfile
+          ? drizzleSql`${profileSlug} = ${draft.targetProfile}`
+          : drizzleSql`${profileSlug} is null`,
+        drizzleSql`${decidedAt} >= ${since.toISOString()}::timestamptz`,
+        or(
+          inArray(proposals.status, ["approved", "rejected", "reverted"]),
+          drizzleSql`${proposals.data} ? 'revertedAt'`
+        )
+      )
+    )
+    .orderBy(drizzleSql`${decidedAt} desc`)
+    .limit(limit);
+}
+
 /**
  * The streak and the pause for each drafted grant, in TWO queries whatever the
  * batch: the newest {@link STREAK_LOOKBACK} decisions per grant key (agent ×
@@ -372,14 +465,9 @@ async function readEarnedEvidence(
   ];
   if (agentIds.length === 0) return new Map();
   try {
-    // `proposalEventKey`: a receipt's dotted type, a pending row's bare verb.
-    const eventKey = drizzleSql<string>`case when left(${proposals.proposalType}, length(${proposals.targetType}) + 1) = ${proposals.targetType} || '.' then ${proposals.proposalType} else ${proposals.targetType} || '.' || ${proposals.proposalType} end`;
-    // The kind the GATE saw (`gateProfileSlug`): a receipt — a reverted one
-    // too — spreads it flat; a reviewed row nests it in the request envelope.
-    const profileSlug = drizzleSql<
-      string | null
-    >`nullif(case when ${proposals.data} ? '_autoApprove' then ${proposals.data}->>'profileSlug' else ${proposals.data}->'data'->>'profileSlug' end, '')`;
-    const decidedAt = drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt}, ${proposals.createdAt})`;
+    const eventKey = proposalEventKeySql();
+    const profileSlug = gateProfileSlugSql();
+    const decidedAt = decidedAtSql();
     const ranked = db
       .select({
         agentUserId: proposals.agentUserId,
@@ -513,9 +601,10 @@ export async function readAlwaysApproved(params: {
     params.userId
   );
   const exemplars = new Map<string, NextRungProjection>();
+  const floorsYield = await floorsYieldFor(recent);
   for (const row of recent) {
     if (!visible.has(row.id)) continue;
-    const p = projectNextRung(row);
+    const p = projectNextRung(row, floorsYield);
     if (!p.offer || !p.rule) continue;
     const key = ruleKey(p.rule);
     if (!exemplars.has(key)) exemplars.set(key, p);
@@ -538,7 +627,7 @@ export async function readAlwaysApproved(params: {
 }
 
 /** The identity of a drafted rule — what "already covered" compares. */
-function ruleKey(rule: RuleGrantDraft): string {
+export function ruleKey(rule: RuleGrantDraft): string {
   return [
     rule.agentUserId ?? "",
     rule.scopeKind,
@@ -553,7 +642,7 @@ function ruleKey(rule: RuleGrantDraft): string {
  * would — ONE query for the whole batch (the drafts' agents), matched in
  * memory by {@link ruleKey}. Returns draft key → covering rule id.
  */
-async function findCoveringRules(
+export async function findCoveringRules(
   drafts: readonly RuleGrantDraft[]
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
@@ -682,7 +771,10 @@ export async function fileNextRung(params: {
   row: NextRungRow;
   mayGrant: boolean;
 }): Promise<FileNextRungResult> {
-  const projection = projectNextRung(params.row);
+  const projection = projectNextRung(
+    params.row,
+    await floorsYieldFor([params.row])
+  );
   if (!projection.offer || !projection.rule) {
     throw noNextRung(
       "this item has no next rung to grant (a floor routed it, the write cannot be undone, its kind is unknown, it was declined, or no agent made it)."
@@ -711,12 +803,15 @@ export type RuleGrantResult =
  * now through `applyGovConfigChange`; otherwise a pending `settings.update` is
  * filed for the agent's OWNER, applied by that same write on approval.
  * `fromProposalId` is the card it was asked from (lineage), `null` when none.
+ * `fromCleanupPack`: the cleanup pack item that asked for it (`mayGrant`
+ * false only), stored on the request the rule will name as its source.
  */
 export async function fileRuleGrant(params: {
   userId: string;
   rule: RuleGrantDraft;
   mayGrant: boolean;
   fromProposalId: string | null;
+  fromCleanupPack?: CleanupPackRuleLineage;
 }): Promise<RuleGrantResult> {
   const { rule } = params;
   const covering = (await findCoveringRules([rule])).get(ruleKey(rule));
@@ -783,6 +878,9 @@ export async function fileRuleGrant(params: {
       ...(params.fromProposalId
         ? { nextRungFromProposalId: params.fromProposalId }
         : {}),
+      ...(params.fromCleanupPack
+        ? { fromCleanupPack: params.fromCleanupPack }
+        : {}),
     } as Record<string, unknown>,
     createdBy: params.userId,
     proposedByUserId: params.userId,
@@ -797,15 +895,7 @@ export async function fileRuleGrant(params: {
           description: nextRungRequestLine(rule),
           agentUserId: rule.agentUserId!,
         },
-    sideEffect: {
-      subjectId: proposal.id,
-      userId: owner,
-      data: {
-        proposalStatus: "created",
-        targetType: "settings",
-        changeType: "settings.update",
-      },
-    },
+    proposalId: proposal.id,
   });
   return callerIsOwner
     ? { outcome: "needs_admin", proposalId: proposal.id }

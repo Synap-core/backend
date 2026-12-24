@@ -50,6 +50,8 @@ import type { SyncConnectorConnection } from "../../connectors/SyncConnector.js"
 import { enqueueConnectionSync } from "../event-sync/connection-sync.js";
 import { staleConnectionIds } from "../../connectors/stale-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "./capability-provider-resolution.js";
+import { isSourceAccountHint } from "./source-account-hint.js";
+import { refreshConnectionScopes } from "./connection-scopes.js";
 
 const logger = createLogger({ module: "capability-nango-sync" });
 
@@ -114,10 +116,25 @@ export async function syncNangoConnectionsToRegistry(
         isNull(secrets.deletedAt)
       )
     );
+  // A source row (no secret, `storybook:…`) is no broker connection: never
+  // read as one Nango stopped reporting.
   const known = new Set(
-    existing.map((r) => r.accountHint).filter((h): h is string => !!h)
+    existing
+      .map((r) => r.accountHint)
+      .filter((h): h is string => !!h && !isSourceAccountHint(h))
   );
   let needsDefault = !existing.some((r) => r.isDefault);
+
+  // The broker for the first scope read of a newly mirrored connection,
+  // resolved once and only when a connection is new.
+  let scopeBroker: ConnectionBroker | null | undefined;
+  const brokerForScopes = async (): Promise<ConnectionBroker | null> => {
+    if (scopeBroker === undefined) {
+      const resolved = await resolveBroker("nango").catch(() => null);
+      scopeBroker = resolved?.ok ? resolved.broker : null;
+    }
+    return scopeBroker;
+  };
 
   // 3. Live Nango connections for the actor (read above, or supplied), filtered
   //    to this capability's providers. A broker HTTP error / truncated page
@@ -187,6 +204,23 @@ export async function syncNangoConnectionsToRegistry(
       // undo the mirror, but it is logged — the connection would otherwise sit
       // unsynced with nothing saying why.
       if (created) {
+        // What the new connection may reach: read once, by id. Never throws;
+        // a failed read leaves the scopes unread (NULL), never `[]`.
+        const broker = await brokerForScopes();
+        if (broker) {
+          await refreshConnectionScopes({
+            broker,
+            registryConnectionId: created.id,
+            userId: actorUserId,
+            providerConfigKey,
+            brokerConnectionId: conn.connectionId,
+          }).catch((err: unknown) =>
+            logger.warn(
+              { err, capabilityId, connectionId: created.id },
+              "Could not store a newly observed connection's granted scopes"
+            )
+          );
+        }
         await enqueueConnectionSync({
           provider: providerConfigKey,
           connectionId: created.id,
@@ -207,6 +241,22 @@ export async function syncNangoConnectionsToRegistry(
           provider: providerConfigKey,
           connectionId: created.id,
         });
+        // ...or the one a failed request of theirs was waiting for (decision
+        // A6): it applies by itself with their approval, no second click.
+        // Never throws: the mirror stands either way.
+        await import("../proposals/auto-apply-failed.js")
+          .then((m) =>
+            m.applyRequestsWaitingOnConnection({
+              userId: actorUserId,
+              provider: providerConfigKey,
+            })
+          )
+          .catch((err: unknown) =>
+            logger.warn(
+              { err, capabilityId },
+              "requests waiting on this connection were not looked up"
+            )
+          );
       }
     }
   }
@@ -518,7 +568,7 @@ async function supersedeStaleConnections(
  * (the same join the sync door runs). With `wanted`, only that provider is
  * considered. `null` = the row has no sync tool for any (or that) provider.
  */
-async function resolveRowSyncProvider(
+export async function resolveRowSyncProvider(
   capabilityId: string,
   connectionId: string,
   wanted?: string
@@ -789,8 +839,8 @@ export async function disconnectOwnedConnection(input: {
 
 /**
  * What a gone connection leaves behind besides its registry rows: its
- * governance rules (no longer able to govern anything) and its run state on the
- * provider tools. Cleared BEFORE the rows are soft-deleted, so a failure leaves
+ * governance rules (no longer able to govern anything) and its sync run state
+ * (`connection_sync_state`; the person's intake rules stay). Cleared BEFORE the rows are soft-deleted, so a failure leaves
  * the rows live and a retry finds them again.
  */
 async function retireConnectionRows(rowIds: string[]): Promise<void> {

@@ -7,23 +7,36 @@
  * (`app/_lib/object`), one file each under `../../_views/`. Every other known
  * kind is a BOUNCE: a card that names the object (from
  * `diagnose.resolveOpen`, the same user-floored resolver the desktop uses)
- * and hands it to the app. This file keeps only the parse outcome, the
- * identity frame and the routing.
+ * and hands it to the app, except a space this reader sees, whose map is
+ * drawn here (`MapView`, decision 2fc8b713). A project is hosted: its page
+ * opens on its Home (`ProjectView`, lane G2). This file keeps
+ * only the parse outcome, the identity frame and the routing.
  */
 
 import { ConsoleRoleProvider } from "../../../(admin)/components/side-nav-role";
+import { ReceiverBeside } from "../../../_lib/beside/beside-panel";
 import { ReceiverIdentityProvider } from "../../../_lib/receiver-shell";
-import { labelForOpenType, type ParsedOpen } from "../../open-params";
+import {
+  labelForOpenType,
+  surfaceAnchorOf,
+  type ParsedOpen,
+} from "../../open-params";
+import { AttachedSurfaceView } from "../../_views/attached-surface-view";
 import { OpenMessage } from "../../open-shell";
 import { AgentView } from "../../_views/agent-view";
 import { AutomationView } from "../../_views/automation-view";
 import { BounceView } from "../../_views/bounce-view";
+import { MapView } from "../../_views/map-view";
+import { opensOnMap } from "../../open-model";
+import type { SpaceMapLayer } from "../../../_lib/space-map/layer";
 import { CapabilityView } from "../../_views/capability-view";
 import { CellView } from "../../_views/cell-view";
 import { ChannelView } from "../../_views/channel-view";
 import { DocumentView } from "../../_views/document-view";
+import { DocumentPrintView } from "../../_views/document-print-view";
 import { EntityView } from "../../_views/entity-view";
 import { PlaybookView } from "../../_views/playbook-view";
+import { ProjectView } from "../../_views/project-view";
 import { RunView } from "../../_views/run-view";
 import { SessionView } from "../../_views/session-view";
 import { SkillView } from "../../_views/skill-view";
@@ -37,27 +50,74 @@ interface SurfaceProps {
   flowType?: string;
   /** Shapes what is OFFERED (a space's console page, pod-wide verbs); never a gate. */
   viewerIsPodAdmin: boolean;
+  /**
+   * `?surface=` off the link (`parseOpenSurfaceParam`): one surface attached
+   * to the object, which the page opens on (Surfaces P3).
+   */
+  surface?: string | null;
+  /**
+   * `?layer=` off the link (`parseMapLayer`): the focus of a space's or a
+   * project's map.
+   */
+  layer?: SpaceMapLayer | null;
+  /**
+   * `?print=1` off the link (`parseOpenPrintParam`): a document opens in its
+   * print view (Share → Download a copy: "Print", or "PDF" when the pod
+   * does not make it).
+   */
+  print?: boolean;
 }
 
 /**
- * The role is provided too, so every exit on the page offers a phone only the
- * console pages this viewer may open (`usePlacedExit`).
+ * The role is provided too, so every door on the page offers only the
+ * console pages this viewer may open.
  */
 export function OpenSurface({
   podHost,
   identity,
+  canGoHome,
   ...props
-}: SurfaceProps & { podHost?: string; identity?: string }) {
+}: SurfaceProps & {
+  podHost?: string;
+  identity?: string;
+  /** The reader is a member or an admin: the mark leads Home. */
+  canGoHome?: boolean;
+}) {
   return (
-    <ReceiverIdentityProvider podHost={podHost} identity={identity}>
+    <ReceiverIdentityProvider
+      podHost={podHost}
+      identity={identity}
+      canGoHome={canGoHome}
+    >
       <ConsoleRoleProvider role={props.viewerIsPodAdmin ? "admin" : "member"}>
-        <OpenSurfaceBody {...props} />
+        {/* A frame on this page opens an object beside it, as in the
+            console (`app/_lib/beside`). */}
+        <ReceiverBeside email={identity} canSwitchOff={canGoHome === true}>
+          <OpenSurfaceBody {...props} />
+        </ReceiverBeside>
       </ConsoleRoleProvider>
     </ReceiverIdentityProvider>
   );
 }
 
-function OpenSurfaceBody({ parsed, flowType, viewerIsPodAdmin }: SurfaceProps) {
+function OpenSurfaceBody({
+  parsed,
+  flowType,
+  viewerIsPodAdmin,
+  surface,
+  layer = null,
+  print = false,
+}: SurfaceProps) {
+  const anchor = surface ? surfaceAnchorOf(parsed) : null;
+  if (surface && anchor) {
+    return <AttachedSurfaceView anchor={anchor} surfaceId={surface} />;
+  }
+  // `?print=1` on a document: its print view, a rung beside the document's
+  // page (like an attached surface above), so the switch below keeps ONE
+  // component per kind (the proposal-object-pages tripwire reads it).
+  if (print && parsed.status === "host" && parsed.type === "document") {
+    return <DocumentPrintView id={parsed.id} />;
+  }
   switch (parsed.status) {
     case "invalid-id":
       return (
@@ -78,6 +138,16 @@ function OpenSurfaceBody({ parsed, flowType, viewerIsPodAdmin }: SurfaceProps) {
         />
       );
     case "bounce":
+      if (opensOnMap(parsed)) {
+        return (
+          <MapView
+            type={parsed.type}
+            id={parsed.id}
+            layer={layer}
+            viewerIsPodAdmin={viewerIsPodAdmin}
+          />
+        );
+      }
       return (
         <BounceView
           type={parsed.type}
@@ -124,6 +194,8 @@ function OpenSurfaceBody({ parsed, flowType, viewerIsPodAdmin }: SurfaceProps) {
           return <ToolView id={parsed.id} />;
         case "cell":
           return <CellView id={parsed.id} />;
+        case "project":
+          return <ProjectView id={parsed.id} layer={layer} />;
       }
   }
 }

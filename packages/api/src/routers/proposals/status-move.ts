@@ -26,6 +26,11 @@ import {
 import type { EffectiveLifecycle, LifecycleCategory } from "@synap/database";
 import { resolveProposalAction } from "@synap-core/types/proposals";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
+import {
+  movePathOf,
+  planPathApproval,
+  type ForwardRefusal,
+} from "@synap-core/types/lifecycle";
 
 export interface ProposalStatusOption {
   key: string;
@@ -44,6 +49,24 @@ export interface ProposalStatusMove {
    */
   from?: ProposalStatusOption | null;
   to: ProposalStatusOption;
+  /**
+   * Every step, in order, the last one `to`: present only for a move of
+   * several steps (two moves an AI asked one after the other, merged at
+   * filing, `merge-pending-move.ts`).
+   */
+  path?: ProposalStatusOption[];
+  /**
+   * A PENDING request whose subject moved after it was filed (its status is
+   * no longer `from`): where it stands now, and whether approving still
+   * applies from there (`planPathApproval`, the decision the approval itself
+   * takes). `remaining`: the steps approving would still take, in order.
+   */
+  movedSince?: {
+    now: ProposalStatusOption | null;
+    applies: boolean;
+    refusal?: ForwardRefusal;
+    remaining?: string[];
+  };
   /** The role slug for a facet move, else the entity's kind (profile slug). */
   subjectKind: string | null;
   subjectName: string | null;
@@ -60,6 +83,8 @@ export interface StatusMoveCandidate {
   workspaceId: string | null;
   /** The subject as the viewer may read it under this row's lens; absent ⇒ skip. */
   subject?: { name: string | null };
+  /** Still to decide: only then is where the subject stands NOW compared. */
+  pending?: boolean;
 }
 
 const str = (v: unknown): string | null =>
@@ -107,6 +132,8 @@ export async function resolveStatusMoves(
       to,
       hasFrom: !!c.payload && "expectedFrom" in c.payload,
       from: str(c.payload?.expectedFrom),
+      path: movePathOf({ to, path: c.payload?.path }),
+      pending: c.pending === true,
       subjectName: c.subject.name,
     };
   });
@@ -129,15 +156,38 @@ export async function resolveStatusMoves(
     if (!plan) return undefined;
     const hit = resolved.get(plan.key);
     if (!hit?.ok) return undefined;
-    const { lifecycle, role, entityType } = hit.target;
+    const { lifecycle, role, entityType, current } = hit.target;
     return {
       property: lifecycle.propertySlug,
       ...(plan.hasFrom
         ? { from: plan.from ? optionOf(lifecycle, plan.from) : null }
         : {}),
       to: optionOf(lifecycle, plan.to),
+      ...(plan.path.length > 1
+        ? { path: plan.path.map((key) => optionOf(lifecycle, key)) }
+        : {}),
+      ...(plan.pending && plan.hasFrom && current !== plan.from
+        ? { movedSince: movedSinceOf(lifecycle, plan, current) }
+        : {}),
       subjectKind: role ?? entityType ?? null,
       subjectName: plan.subjectName,
     };
   });
+}
+
+/** Where a pending move's subject stands now, read as its approval would. */
+function movedSinceOf(
+  lifecycle: EffectiveLifecycle,
+  plan: { from: string | null; path: string[] },
+  current: string | null
+): NonNullable<ProposalStatusMove["movedSince"]> {
+  const now = current === null ? null : optionOf(lifecycle, current);
+  const decided = planPathApproval(lifecycle, {
+    filedFrom: plan.from,
+    current,
+    path: plan.path,
+  });
+  return decided.ok
+    ? { now, applies: true, remaining: decided.steps }
+    : { now, applies: false, refusal: decided.reason };
 }

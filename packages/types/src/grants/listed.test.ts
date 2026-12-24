@@ -39,9 +39,26 @@ describe("grantToDraft", () => {
     });
   });
 
+  // Rules out: a key edit that saves a grant given from a built-in role
+  // (`access.change {kind:'role'}`) without its `presetId`, so "Normal,
+  // then customised" read as hand-made.
+  it("keeps a built-in role's presetId through the round trip", () => {
+    const d = grantToDraft({
+      permissions: ["entity.*.read"],
+      presetId: "agent-read-propose",
+      expiresAt: null,
+    });
+    expect(d.presetId).toBe("agent-read-propose");
+    expect(draftToGrantInput(d)).toEqual({
+      permissions: ["entity.*.read"],
+      presetId: "agent-read-propose",
+    });
+  });
+
   it("a grant with no role sends none", () => {
     const d = grantToDraft({ permissions: ["*"], expiresAt: null });
     expect("roleId" in d).toBe(false);
+    expect("presetId" in d).toBe(false);
     expect(draftToGrantInput(d)).toEqual({ permissions: ["*"] });
   });
 });

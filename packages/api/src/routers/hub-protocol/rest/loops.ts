@@ -71,8 +71,9 @@ const ScheduleSchema = z.object({
 
 // The ONE playbook definition schema (schemas/playbook-definition.ts), extended
 // only with the loop's own shape: a `ref` triggers point at, grants as resolved
-// `{kind, id}` pairs, and the loop applier's `{cron, enabled}` schedule. The
-// local copy it replaces had no `scope` / `criteria` / `metadata`.
+// `{kind, id}` pairs, and the RETIRED `{cron, enabled}` schedule (the write door
+// folds it into a schedule activator). The local copy it replaces had no
+// `scope` / `criteria` / `metadata`.
 export const LoopPlaybookDefSchema = playbookDefinitionSchema.extend({
   ref: z.string().min(1),
   // The loop contract (`LoopPlaybookDef.params`) is typed; keep it strict here.
@@ -142,8 +143,9 @@ export function registerLoopsRoutes(app: HubHono): void {
       "descriptor (inline `definition` or a seed `templateKey`) + `params`. " +
       "`{{param}}` placeholders are interpolated; each playbook/trigger is " +
       "created through the governed routers (proposal-gated — proposal ids are " +
-      "surfaced in `proposals`). A playbook's inline `schedule` materializes its " +
-      "backing cron automation for free. Requires hub-protocol.write scope.",
+      "surfaced in `proposals`). A playbook's schedule is a `schedule` activator " +
+      "(subjectProfile.activators); a `cron` trigger is folded into one (status " +
+      "`folded`), never a cron automation. Requires hub-protocol.write scope.",
     request: { body: ApplyLoopRequestSchema },
     responses: {
       200: {

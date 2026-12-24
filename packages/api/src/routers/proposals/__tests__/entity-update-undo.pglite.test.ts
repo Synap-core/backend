@@ -43,6 +43,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  // Not about events: the fact the door owes is stubbed (E-gamma); the undo
+  // stamp under test is written on the proposal row, as before.
+  ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -99,11 +102,13 @@ import {
   proposals,
   workspaces,
   workspaceMembers,
+  apiKeys,
   projectMembers,
   podMembers,
   users,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { isSwipeSafe } from "@synap-core/types/proposals/intent";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -142,6 +147,7 @@ async function freshDb() {
   const client = new PGlite();
   for (const table of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     entities,
     relations,
     entityFacets,
@@ -149,6 +155,7 @@ async function freshDb() {
     proposals,
     workspaces,
     workspaceMembers,
+    apiKeys,
     projectMembers,
     podMembers,
     users,

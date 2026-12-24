@@ -9,6 +9,7 @@ import {
   hasVerbRunHeading,
   maskPodRegistrationCodes,
   POD_REGISTRATION_CODE_MASK,
+  reviewToolRun,
   toolRunActionLabel,
   toolRunEdits,
 } from "./capability-run.js";
@@ -23,6 +24,16 @@ const hcloudParameters = {
   userData: "#cloud-config\npackage_update: true\n",
   serverType: "cx23",
 };
+
+describe("reviewToolRun", () => {
+  it("reads the call from the review, or nothing", () => {
+    const run = { action: "Create server", parameters: [] };
+    expect(reviewToolRun({ toolRun: run })).toBe(run);
+    expect(reviewToolRun({})).toBeNull();
+    expect(reviewToolRun({ toolRun: { action: 1 } })).toBeNull();
+    expect(reviewToolRun(undefined)).toBeNull();
+  });
+});
 
 describe("toolRunActionLabel", () => {
   it("reads a vendor-prefixed verb as its action", () => {

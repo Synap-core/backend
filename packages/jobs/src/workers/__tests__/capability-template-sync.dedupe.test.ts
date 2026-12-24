@@ -5,13 +5,15 @@
  * CP serves the owning (official) row first, so the FIRST occurrence is kept.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   inserted: [] as Array<Record<string, unknown>>,
   warn: vi.fn(),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: () => {},
     warn: h.warn,
@@ -24,22 +26,24 @@ vi.mock("@synap/database/schema", () => ({
   capabilityTemplateCache: { key: "key" },
 }));
 
-vi.mock("@synap/database", () => ({
-  drizzleSql: { raw: (s: string) => s },
-  notInArray: () => "not-in",
-  recordCatalogSyncStamp: async () => {},
-  db: {
-    insert: () => ({
-      values: (rows: Array<Record<string, unknown>>) => {
-        h.inserted.push(...rows);
-        return { onConflictDoUpdate: async () => {} };
-      },
-    }),
-    delete: () => ({
-      where: () => ({ returning: async () => [] }),
-    }),
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    drizzleSql: { raw: (s: string) => s },
+    notInArray: () => "not-in",
+    recordCatalogSyncStamp: async () => {},
+    db: {
+      insert: () => ({
+        values: (rows: Array<Record<string, unknown>>) => {
+          h.inserted.push(...rows);
+          return { onConflictDoUpdate: async () => {} };
+        },
+      }),
+      delete: () => ({
+        where: () => ({ returning: async () => [] }),
+      }),
+    },
+  })
+);
 
 const { handleCapabilityTemplateSync } =
   await import("../capability-template-sync.js");

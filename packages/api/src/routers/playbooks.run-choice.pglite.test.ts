@@ -61,6 +61,9 @@ const h = vi.hoisted(() => ({
   gateAnswer: null as null | Record<string, unknown>,
 }));
 
+vi.mock("../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -193,7 +196,7 @@ const lastRun = () =>
   });
 const choiceEdges = () =>
   q<{ from_type: string; from_id: string }>(
-    `select from_type, from_id from links where link_type = 'assigned_to' and to_id = $1`,
+    `select from_type, from_id from links where link_type = 'assigned_to' and to_id = $1 and state = 'active'`,
     [PLAYBOOK]
   ).then((r) => r.rows);
 
@@ -206,13 +209,19 @@ beforeAll(async () => {
     seen.add(name);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   expect(seen.size).toBeGreaterThan(50);
   await h.client!.exec(
-    `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
+    `create unique index on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );
-  // 0329: one choice per person per target.
+  // 0329: one choice per person per target (ACTIVE: 0535, an ended choice
+  // is released and kept).
   await h.client!.exec(
-    `create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to'`
+    `create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to' and state = 'active'`
   );
   await q(
     `insert into users (id, email, name, user_type, agent_type, created_by_user_id) values
@@ -295,8 +304,8 @@ describe("nothing remembered yet", () => {
       .map((o) => [o.label, o.wakeLabel]);
     expect(agentLabels).toEqual(
       expect.arrayContaining([
-        [expect.stringMatching(/^Claude Code · devbox$/i), "Awake"],
-        [expect.stringMatching(/^Claude Code · Studio$/i), "Awake"],
+        [expect.stringMatching(/^Claude Code · devbox$/i), "Ready"],
+        [expect.stringMatching(/^Claude Code · Studio$/i), "Ready"],
       ])
     );
     expect(new Set(read.options.map((o) => o.label)).size).toBe(
@@ -389,7 +398,9 @@ describe("answer once with an agent, remembered", () => {
         executor: "is-agent",
         agentUserId: null,
         via: "fallback",
-        passedOver: { agentUserId: IDLE, name: "Codex", why: "no_waker" },
+        // Codex has no host computer (only a key labelled "MacBook"): a key
+        // label is not a computer, so no_computer (bug b876ff78).
+        passedOver: { agentUserId: IDLE, name: "Codex", why: "no_computer" },
       },
     });
     const read = await asPerson().runChoice({ playbookId: PLAYBOOK });
@@ -517,8 +528,9 @@ describe("only agents that can run it are offered; the others are hidden with wh
     expect(read.options.every((o) => o.wake?.state !== "cant_wake")).toBe(true);
     expect(read.hidden).toEqual([
       {
-        why: "no_waker",
-        label: "Nothing can start it yet",
+        // No host computer (a key label only): no_computer (bug b876ff78).
+        why: "no_computer",
+        label: "No computer",
         count: 1,
         names: ["Codex"],
         agentUserIds: [IDLE],

@@ -22,7 +22,9 @@ import {
   inArray,
   isNull,
   drizzleSql,
+  ne,
   notAnAppAgent,
+  pauseAutomationsOfAgents,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { isPodAdmin } from "../utils/workspace-role.js";
@@ -53,19 +55,18 @@ import {
 import { readReversibleDefault } from "@synap/database";
 import { assertCanManageRule } from "./governance-rules.js";
 import {
+  AGENT_DUTY_LABEL_MAX,
+  AGENT_DUTY_SENTENCE_MAX,
+  AGENT_DUTY_SKILLS_MAX,
   AGENT_WRITE_MODE_LINE,
   MACHINE_AGENT_TYPE,
+  isAgentRoleSlug,
   resolveAgentDirection,
   resolveAgentWriteMode,
   type AgentDirection,
 } from "@synap-core/types/agents";
 import { AccessContext, scopedDb } from "../access/index.js";
-import {
-  InvalidPermissionError,
-  MAX_GRANT_PERMISSIONS,
-  agentKeyGrantPermissions,
-  parsePermission,
-} from "@synap-core/types/grants";
+import { assertAgentCapabilities } from "../services/agent-capabilities-check.js";
 import {
   AGENT_PUSH_DAILY_LIMIT_MAX,
   normalizeAgentPushDailyLimit,
@@ -81,12 +82,31 @@ import {
   pendingAgentConnectProposals,
 } from "../services/agent-connect.js";
 import { links, tools } from "@synap/database/schema";
+import {
+  agentAddsOf,
+  closeOpenAgentAdds,
+} from "../services/host-jobs/host-jobs.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { setAgentJob } from "../services/agent-job.js";
+import {
+  addAgentDuty,
+  listAgentDuties,
+  resolveAgentDutyForTrpc,
+} from "../services/agent-duties.js";
+import {
+  agentMoveTargets,
+  moveAgentToComputer,
+  type AgentMoveRefusalCode,
+} from "../services/agent-move.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { AGENT_POSTURE_NAMES } from "@synap/governance-policy/postures";
-import { createLink } from "../services/links/links-service.js";
+import {
+  commitLinkWrite,
+  insertLinks,
+  mergeLinkWrites,
+  releaseLinks,
+} from "../services/links/links-service.js";
 import { redispatchAfterAgentBound } from "../services/agent-dispatch/redispatch-on-choice.js";
 import {
   loadAgentAssignments,
@@ -94,6 +114,7 @@ import {
   setAgentPaused,
   setAgentPushDailyLimit,
 } from "../services/agent-dispatch/agent-assignment.js";
+import { setOrchestrator } from "../services/agent-dispatch/orchestrator.js";
 import { ASSIGNMENT_TARGETS } from "../services/agent-dispatch/route.js";
 import { createLogger } from "@synap-core/core";
 
@@ -104,15 +125,30 @@ import {
   parseAgentBindingTool,
 } from "../services/agent-dispatch/agent-binding.js";
 
+/** A refused move (`moveAgentToComputer`), as tRPC says it. */
+const AGENT_MOVE_TRPC_CODE: Record<
+  AgentMoveRefusalCode,
+  "NOT_FOUND" | "BAD_REQUEST" | "FORBIDDEN" | "CONFLICT"
+> = {
+  NOT_FOUND: "NOT_FOUND",
+  WRONG_TYPE: "BAD_REQUEST",
+  ALREADY_ON_A_COMPUTER: "CONFLICT",
+  NOT_ALLOWED: "FORBIDDEN",
+  SYNAP_ACCOUNT_AGENT: "BAD_REQUEST",
+  TAKEN: "CONFLICT",
+};
+
 /**
  * Floor-first agent-user fetch backing `list`.
  *
- * Floor = (every agent that is a member of a workspace the caller can see —
- * `userVisibleWhere` is the security boundary) UNION (pod-wide agents — agent
- * users with NO membership row anywhere, which belong to the whole pod and so
- * surface in every lens state). The workspace lens only NARROWS the
- * membership-tied half; pod-wide agents are ALWAYS included, except when the
- * lens is `null` (= pod-wide only). The lens can never widen past the floor.
+ * An agent is never a space member: it is where its person is
+ * (`users.created_by_user_id`, `membershipHolderIds`). Floor = (every agent
+ * whose person is a member of a workspace the caller can see —
+ * `userVisibleWhere` is the security boundary) UNION (pod-wide agents — those
+ * whose person holds no membership anywhere, or that nobody owns, which
+ * surface in every lens state). The workspace lens only NARROWS the tied
+ * half; pod-wide agents are ALWAYS included, except when the lens is `null`
+ * (= pod-wide only). The lens can never widen past the floor.
  */
 /**
  * The caller's agent roster — the ONE visibility floor for "which agents can
@@ -122,17 +158,21 @@ import {
  * `machine`): a surface with its own Computers page lists them there. The
  * default keeps them, because the desktop resolves a computer's page through
  * this roster (`object-nav` sends `machine` to the agent holder page).
+ *
+ * `ids` narrows the floor to those users (a reader that needs a few agents'
+ * rows, `readAgentWakes`): the same floor, fewer rows, never a wider one.
  */
 export async function queryAgentUsers(
   ctx: { userId: string },
   workspaceLens: Lens,
-  opts: { includeComputers?: boolean } = {}
+  opts: { includeComputers?: boolean; ids?: readonly string[] } = {}
 ) {
   const notAComputer =
     opts.includeComputers === false
       ? [drizzleSql`${users.agentType} IS DISTINCT FROM ${MACHINE_AGENT_TYPE}`]
       : [];
-  // Membership-tied agents — the caller's accessible agents. `userVisibleWhere`
+  const onlyIds = opts.ids ? [inArray(users.id, [...opts.ids])] : [];
+  // Agents tied by their person's memberships. `userVisibleWhere`
   // is the structural floor (only workspaces the caller can see); the lens
   // narrows within it. `null` lens = no tied rows (pod-wide only).
   const tiedConditions = [
@@ -141,6 +181,7 @@ export async function queryAgentUsers(
     notAnAppAgent(users.id),
     userVisibleWhere(workspaceMembers.workspaceId, ctx.userId),
     ...notAComputer,
+    ...onlyIds,
   ];
 
   let includeTied = true;
@@ -175,13 +216,16 @@ export async function queryAgentUsers(
           joinedAt: workspaceMembers.joinedAt,
         })
         .from(users)
-        .innerJoin(workspaceMembers, eq(workspaceMembers.userId, users.id))
+        .innerJoin(
+          workspaceMembers,
+          eq(workspaceMembers.userId, users.createdByUserId)
+        )
         .where(and(...tiedConditions))
     : [];
 
-  // Pod-wide agents — agent users with NO workspace membership anywhere. These
-  // shared helpers (e.g. a pod-level Twin) belong to the whole pod and appear
-  // in every workspace; their role/joinedAt are null (no membership row).
+  // Pod-wide agents — their person holds no workspace membership anywhere (or
+  // nobody owns them). They appear in every workspace; their role/joinedAt
+  // are null (no membership row).
   const podWideRows = await db
     .select({
       id: users.id,
@@ -202,8 +246,9 @@ export async function queryAgentUsers(
       and(
         eq(users.userType, "agent"),
         notAnAppAgent(users.id),
-        drizzleSql`NOT EXISTS (SELECT 1 FROM ${workspaceMembers} WHERE ${workspaceMembers.userId} = ${users.id})`,
-        ...notAComputer
+        drizzleSql`NOT EXISTS (SELECT 1 FROM ${workspaceMembers} WHERE ${workspaceMembers.userId} = ${users.createdByUserId})`,
+        ...notAComputer,
+        ...onlyIds
       )
     );
 
@@ -213,8 +258,8 @@ export async function queryAgentUsers(
     joinedAt: null as Date | null,
   }));
 
-  // An agent that is a member of several visible workspaces joins once per
-  // membership; the roster is one row per AGENT (the first membership wins).
+  // An agent whose person is a member of several visible workspaces joins once
+  // per membership; the roster is one row per AGENT (the first one wins).
   const seen = new Set<string>();
   const unique = tied.filter((r) => !seen.has(r.id) && !!seen.add(r.id));
   return [...unique, ...podWide];
@@ -369,41 +414,20 @@ async function applyAskFirstScope(input: {
   }
 }
 
-/**
- * Capabilities are the agent's key grant (`agentKeyGrantPermissions`), so they
- * must be grant patterns and fit one grant. `*.*` is the legacy full-access
- * spelling and stays accepted. 400 before anything is written or proposed.
- */
-function assertAgentCapabilities(capabilities: readonly string[]): void {
-  const patterns = capabilities.filter((c) => c.trim() !== "*.*");
-  try {
-    for (const p of patterns) parsePermission(p);
-  } catch (err) {
-    if (err instanceof InvalidPermissionError)
-      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-    throw err;
-  }
-  const count = agentKeyGrantPermissions(capabilities).permissions.length;
-  if (count > MAX_GRANT_PERMISSIONS)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `These limits come to ${count} separate permissions; an agent holds at most ${MAX_GRANT_PERMISSIONS}. Tick a broader row instead of many single ones.`,
-    });
-}
-
 export const agentUsersRouter = router({
   /**
-   * Create an AI agent user and add it to a workspace
+   * Create an AI agent user. It holds no space seat: it works through its
+   * creator's membership.
    */
   create: credentialProcedure
     .input(presenceInput)
     .input(
       z.object({
-        // Required for a workspace agent; omit for a pod-wide agent (no
-        // membership row — visible in every workspace). Guarded in the handler.
+        // Required for a workspace agent (the space its creator manages it
+        // from); omit for a pod-wide agent. Guarded in the handler.
         workspaceId: z.string().uuid().optional(),
-        // Opt-in: mint a pod-wide agent-user (no workspace membership, governed
-        // as its own principal). Pod-admin only. Mutually exclusive with a twin.
+        // Opt-in: mint a pod-wide agent-user. Pod-admin only. Mutually
+        // exclusive with a twin.
         podWide: z.boolean().optional(),
         agentType: z.string().min(1).max(50).optional(),
         name: z.string().min(1).max(100),
@@ -567,17 +591,6 @@ export const agentUsersRouter = router({
         locale: "en",
       });
 
-      // Add to workspace with resolved role — pod-wide agents get NO membership
-      // row (that absence is exactly what marks them pod-wide in `list`).
-      if (!podWide) {
-        await db.insert(workspaceMembers).values({
-          workspaceId: input.workspaceId!,
-          userId: agentId,
-          role: resolvedRole,
-          invitedBy: ctx.userId,
-        });
-      }
-
       auditLog({
         subjectType: "agent_user",
         action: "create",
@@ -609,10 +622,10 @@ export const agentUsersRouter = router({
   /**
    * THE one door for agent users (collapses the old list/listAll split).
    *
-   * Floor = the caller's accessible agents (members of any workspace the caller
-   * can see, via `userVisibleWhere`) UNION pod-wide agents (no membership row —
-   * pod-level helpers that appear everywhere). The workspace lens then NARROWS
-   * the membership-tied half; pod-wide agents are always included:
+   * Floor = the caller's accessible agents (whose person is a member of any
+   * workspace the caller can see, via `userVisibleWhere`) UNION pod-wide agents
+   * (whose person holds no membership). The workspace lens then NARROWS the
+   * tied half; pod-wide agents are always included:
    *   - no `workspaceId` (and no active-ws header) → ALL my agents + pod-wide
    *   - active-ws header / a `workspaceId` → that workspace's agents + pod-wide
    *   - `workspaceId: null` → pod-wide agents only
@@ -830,7 +843,6 @@ export const agentUsersRouter = router({
         workspaceId: z.string().uuid(),
         agentUserId: z.string().uuid(),
         name: z.string().min(1).max(100).optional(),
-        role: z.enum(["admin", "editor", "viewer"]).optional(),
         description: z.string().optional(),
         capabilities: z.array(z.string()).optional(),
         writesRequireProposal: z.boolean().optional(),
@@ -996,19 +1008,6 @@ export const agentUsersRouter = router({
         });
       }
 
-      // Update role if changed
-      if (input.role) {
-        await db
-          .update(workspaceMembers)
-          .set({ role: input.role })
-          .where(
-            and(
-              eq(workspaceMembers.userId, input.agentUserId),
-              eq(workspaceMembers.workspaceId, input.workspaceId)
-            )
-          );
-      }
-
       auditLog({
         subjectType: "agent_user",
         action: "update",
@@ -1018,7 +1017,6 @@ export const agentUsersRouter = router({
         workspaceId: input.workspaceId,
         data: {
           name: input.name,
-          role: input.role,
           writesRequireProposal: input.writesRequireProposal,
           ...(input.askFirst !== undefined ? { askFirst: input.askFirst } : {}),
         },
@@ -1261,25 +1259,35 @@ export const agentUsersRouter = router({
         toolWorkspaceId = tool.workspaceId;
       }
 
-      // Replace, as ONE transaction: drop every existing binding edge of this
-      // agent, then write the new one through the links write door. A create
-      // that fails rolls the delete back — the agent keeps its old binding
-      // rather than silently losing it.
+      // Replace, as ONE transaction through the links write door: RELEASE
+      // every other live binding edge of this agent (links plan L7a: the old
+      // binding's row stays, with who, when and why), then write the new one.
+      // A create that fails rolls the release back — the agent keeps its old
+      // binding rather than silently losing it. Re-binding the same tool keeps
+      // its edge as it is.
       const toolId = input.toolId;
-      const removed = await db.transaction(async (tx) => {
-        const dropped = await tx
-          .delete(links)
-          .where(
-            and(
+      const actor = { userId: callerId };
+      const removed = await commitLinkWrite(async (tx) => {
+        const ended = await releaseLinks(
+          tx,
+          {
+            where: and(
               eq(links.fromType, "participant"),
               eq(links.fromId, agent.id),
               eq(links.toType, "tool"),
-              eq(links.linkType, "dispatched_via")
-            )
-          )
-          .returning({ toId: links.toId });
-        if (toolId) {
-          await createLink(
+              eq(links.linkType, "dispatched_via"),
+              ...(toolId ? [ne(links.toId, toolId)] : [])
+            )!,
+          },
+          {
+            actor,
+            reason: toolId ? "Bound to another tool" : "Unbound",
+          }
+        );
+        if (!toolId) return ended;
+        const created = await insertLinks(
+          tx,
+          [
             {
               workspaceId: toolWorkspaceId,
               fromType: "participant",
@@ -1289,11 +1297,11 @@ export const agentUsersRouter = router({
               linkType: "dispatched_via",
               metadata: { boundBy: callerId },
             },
-            tx
-          );
-        }
-        return dropped;
-      });
+          ],
+          actor
+        );
+        return mergeLinkWrites(ended, created);
+      }).then((write) => write.rows.filter((r) => r.state !== "active"));
 
       await auditLog({
         subjectType: "link",
@@ -1422,38 +1430,195 @@ export const agentUsersRouter = router({
     }),
 
   /**
-   * The Job door (0395, plan "Computer once, agents inside" §7): what an
-   * agent on a computer is FOR — its job (role slug), its name, and, for an
-   * agent made before seats, the OS user it runs as. Same agent, same key:
-   * nothing is re-keyed. PERSON-ONLY, signed in: every key is refused (an
-   * agent must never re-label itself or another). Owner only. A combination
-   * another agent holds is refused (CONFLICT).
+   * Name (or clear with `null`, back to Synap AI) the agent that
+   * orchestrates the caller's work (0534, founder decisions of 15 Dec 2026):
+   * any agent they own, not paused, one at a time. HUMAN-ONLY: an AI never
+   * appoints the orchestrator, so every agent credential is refused before
+   * anything is read. The roster then marks the row (`orchestrator: true`).
+   */
+  setOrchestrator: protectedProcedure
+    .input(z.object({ agentUserId: z.string().uuid().nullable() }))
+    .mutation(async ({ input, ctx }) => {
+      if (
+        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Who orchestrates your work is your choice, never an agent's.",
+        });
+      }
+      await assertKeyMayWrite({ subjectType: "agent", action: "update" });
+      return setOrchestrator({
+        callerId: ctx.userId,
+        agentUserId: input.agentUserId,
+      });
+    }),
+
+  /**
+   * The pod's duties (`agent_duties`, 0469): what an agent can be FOR, with
+   * one sentence each, official ones first. The one list every duty picker
+   * (the agent page, the move dialog, the device approval row, the CLI's
+   * `--as`) shows. Read by any signed-in caller or key: a duty grants nothing.
+   */
+  duties: protectedProcedure.query(async () => {
+    return { duties: await listAgentDuties() };
+  }),
+
+  /**
+   * Add a pod-local duty ("Add a duty…"): a person or a pod admin adds it at
+   * once; an AGENT's key only files an `agentDuty/create` proposal its
+   * person approves (founder, 30 Nov 2026). A name the pod already has is
+   * refused (CONFLICT).
+   */
+  addDuty: protectedProcedure
+    .input(
+      z.object({
+        label: z.string().trim().min(1).max(AGENT_DUTY_LABEL_MAX),
+        sentence: z.string().trim().min(1).max(AGENT_DUTY_SENTENCE_MAX),
+        skills: z
+          .array(z.string().trim().min(1).max(200))
+          .max(AGENT_DUTY_SKILLS_MAX)
+          .optional(),
+        writeMode: z.enum(["ask-first", "create-with-undo"]).nullish(),
+        worker: z.boolean().optional(),
+        reason: z.string().trim().max(500).nullish(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const agentUserId = ctx.agentUserId ?? null;
+      if (!agentUserId)
+        assertSignedInPerson(
+          ctx,
+          "Only you, signed in, add a duty. An agent's key files it for your review."
+        );
+      return addAgentDuty({
+        userId: ctx.userId,
+        agentUserId,
+        draft: {
+          label: input.label,
+          sentence: input.sentence,
+          skills: input.skills ?? [],
+          writeMode: input.writeMode ?? null,
+          worker: input.worker ?? false,
+        },
+        reason: input.reason ?? null,
+      });
+    }),
+
+  /**
+   * The Duty door (0395, plan "Computer once, agents inside" §7; duties,
+   * 30 Nov 2026): what an agent is FOR — a duty of the pod's catalog (`role`,
+   * its slug; null = General) — and, for an agent made before seats, the OS
+   * user it runs as. Never free text: a value the pod does not list is
+   * refused with the list (`UNKNOWN_AGENT_DUTY`). Never renames the agent.
+   * Same agent, same key: nothing is re-keyed. PERSON-ONLY, signed in: every
+   * key is refused (an agent must never re-label itself or another). Owner
+   * only. A combination another agent holds is refused (CONFLICT).
    */
   setJob: protectedProcedure
     .input(
       z.object({
         agentUserId: z.string().uuid(),
         role: z.string().trim().max(63).nullable(),
-        label: z.string().trim().max(80).nullish(),
         seat: z.string().trim().max(64).nullish(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       assertSignedInPerson(
         ctx,
-        "Only you, signed in, can change an agent's job. A key cannot."
+        "Only you, signed in, can change an agent's duty. A key cannot."
       );
       return setAgentJob({
         callerId: ctx.userId,
         agentUserId: input.agentUserId,
         role: input.role,
-        label: input.label ?? null,
         seat: input.seat ?? null,
       });
     }),
 
   /**
-   * Remove an AI agent user from a workspace (and delete the user record)
+   * Move an agent onto one of its person's computers — the SAME agent (id,
+   * history, rules, posture, keys), never a new one (`moveAgentToComputer`,
+   * the one re-host door; founder-approved 29 Nov 2026). Its keys are
+   * clipped to the computer's reach; an agent already in that place on the
+   * computer is refused by name (CONFLICT). PERSON-ONLY, signed in: every
+   * key is refused (a computer binds a computer-less agent through its own
+   * door, `POST /computers/me/agents/move`). Its owner or a pod admin; the
+   * person is present, so the move applies at once. It rewrites the agent's
+   * key grants (the clip), so a Synap app's device token needs a fresh
+   * sign-in (`credentialProcedure`).
+   *
+   * `role`: a duty it takes in the same write (a slug of the pod's duty
+   * catalog, its owner only; never renames it), so a place its plain agent
+   * cannot take (another agent of its engine already runs there: CONFLICT,
+   * `AGENT_MOVE_TAKEN`) is taken under that duty. A refused move leaves its
+   * duty as it was; an unknown duty is refused with the list.
+   */
+  move: credentialProcedure
+    .input(
+      z.object({
+        agentUserId: z.string().uuid(),
+        computerId: z.string().uuid(),
+        role: z
+          .string()
+          .trim()
+          .max(63)
+          .refine((v) => isAgentRoleSlug(v), {
+            message:
+              "A duty is one of the pod's duties, by its slug (e.g. reviewer).",
+          })
+          .optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a person, signed in, can move an agent to another computer. A key cannot."
+      );
+      // Only a duty the pod lists: refused with the list (UNKNOWN_AGENT_DUTY).
+      if (input.role) await resolveAgentDutyForTrpc({ role: input.role });
+      const moved = await moveAgentToComputer({
+        machineUserId: input.computerId,
+        agentUserId: input.agentUserId,
+        door: { kind: "person", callerId: ctx.userId },
+        job: input.role ? { role: input.role } : null,
+      });
+      if (!moved.ok)
+        throw new TRPCError({
+          code: AGENT_MOVE_TRPC_CODE[moved.code],
+          message: moved.message,
+          // The page tells a held place from any other refusal by code.
+          cause: { reasonCode: `AGENT_MOVE_${moved.code}` },
+        });
+      return {
+        agentUserId: moved.agentUserId,
+        computer: { id: moved.machineUserId, name: moved.computerName },
+        moved: moved.moved,
+        fromComputerId: moved.fromMachineUserId,
+        clippedKeys: moved.clippedKeys,
+      };
+    }),
+
+  /**
+   * Where `move` may take this agent: its person's computers, minus the one
+   * it runs on. NOT_FOUND for an agent the caller may not move (neither its
+   * owner nor a pod admin), the same answer as a missing one.
+   */
+  moveTargets: protectedProcedure
+    .input(z.object({ agentUserId: z.string().uuid() }))
+    .query(async ({ input, ctx }) => {
+      const targets = await agentMoveTargets({
+        callerId: ctx.userId,
+        agentUserId: input.agentUserId,
+      });
+      if (!targets)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Agent not found." });
+      return targets;
+    }),
+
+  /**
+   * Delete an AI agent user (a workspace manager may; the space is the scope of the check)
    */
   remove: protectedProcedure
     .input(
@@ -1496,18 +1661,22 @@ export const agentUsersRouter = router({
         });
       }
 
-      // Remove workspace membership
-      await db
-        .delete(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.userId, input.agentUserId),
-            eq(workspaceMembers.workspaceId, input.workspaceId)
-          )
+      await db.transaction(async (tx) => {
+        // Before the delete nulls their actor (`pauseAutomationsOfAgents`).
+        await pauseAutomationsOfAgents(tx, [input.agentUserId]);
+        // An add of this agent waiting for its computer never runs now.
+        await closeOpenAgentAdds(
+          agentAddsOf([input.agentUserId]),
+          "The agent was removed.",
+          tx
         );
-
-      // Delete the agent user record (agents are workspace-scoped)
-      await db.delete(users).where(eq(users.id, input.agentUserId));
+        await tx.delete(users).where(eq(users.id, input.agentUserId));
+      });
+      // 0530: a removed agent may have been the last second agent of a place;
+      // the place index then replaces 0395's (a no-op once it holds).
+      void import("@synap/database")
+        .then((m) => m.ensureAgentPlaceIndex(m.db))
+        .catch(() => undefined);
 
       auditLog({
         subjectType: "agent_user",
@@ -1570,7 +1739,8 @@ export const agentUsersRouter = router({
       const revokeReason =
         input.reason ?? "Cascade revoke: agent user removed by pod admin";
 
-      // Cascade: revoke every active API key owned by these agents in one shot.
+      // Cascade: revoke every active API key owned by these agents in one shot
+      // (outside the transaction: the revocation cache must not re-cache).
       const revokedKeys = await revokeApiKeys(db, {
         where: and(
           inArray(apiKeys.userId, ownedIds),
@@ -1580,13 +1750,16 @@ export const agentUsersRouter = router({
         reason: revokeReason,
       });
 
-      // Remove workspace memberships for every owned agent.
-      await db
-        .delete(workspaceMembers)
-        .where(inArray(workspaceMembers.userId, ownedIds));
-
-      // Delete the agent user rows.
-      await db.delete(users).where(inArray(users.id, ownedIds));
+      await db.transaction(async (tx) => {
+        // Before the delete nulls their actor (`pauseAutomationsOfAgents`).
+        await pauseAutomationsOfAgents(tx, ownedIds);
+        await closeOpenAgentAdds(
+          agentAddsOf(ownedIds),
+          "The agent was removed.",
+          tx
+        );
+        await tx.delete(users).where(inArray(users.id, ownedIds));
+      });
 
       auditLog({
         subjectType: "agent_user",

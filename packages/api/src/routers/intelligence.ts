@@ -51,6 +51,7 @@ import {
   type SelectionContext,
 } from "../utils/command-template.js";
 import { authoringMisses } from "../utils/template-diagnostics.js";
+import { checkEmbeddingModelChoice } from "../services/retrieval/embedding-model-choice.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { publicServiceRow } from "../utils/intelligence-service-projection.js";
@@ -180,7 +181,7 @@ const DEFAULT_SERVICE_MANIFEST = {
   ] as string[],
 };
 
-const selectionContextSchema = z.object({
+export const selectionContextSchema = z.object({
   type: z.enum(["entities", "viewRows", "documents", "text"]),
   entityIds: z.array(z.string().uuid()).optional(),
   viewId: z.string().uuid().optional(),
@@ -207,6 +208,10 @@ async function assertCommandWrite(
     ownerId: cmd.createdBy,
   });
 }
+
+/** Why an untrusted framed view's `run_command` is refused (frame contract 39). */
+export const UNTRUSTED_VIEW_RUN_COMMAND =
+  "This view is not trusted to run a command for you: run it from the command's own page.";
 
 export const intelligenceRouter = router({
   /** List commands for workspace */
@@ -418,11 +423,41 @@ export const intelligenceRouter = router({
         argumentValues: z.record(z.string(), z.string()).default({}),
         selectionContext: selectionContextSchema.optional(),
         currentUrl: z.string().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
+         * renderer cell runs a command, `run_command`), as pod admin's frame
+         * host stamps it: an IDENTITY, never a trust claim. A run starts an
+         * AI turn as the person at once and has no review to wait in, so only
+         * a view the pod proves trusted (`resolveViewTrust`) runs one; an
+         * untrusted view is refused before anything is written.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const workspaceId = ctx.workspaceId!;
+
+      if (input.viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          input.viewContext,
+          userId,
+          workspaceId
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_RUN_COMMAND,
+          });
+        }
+      }
 
       // Load-for-authz through the sharedScope-aware rule: a teammate cannot run
       // another user's private (sharedScope='user') command by id.
@@ -452,15 +487,29 @@ export const intelligenceRouter = router({
         });
       }
 
-      // Resolve static entity refs (@{entity:ID:name}) from the DB
-      const resolvedEntities: Record<string, string> = {};
-      for (const ref of parsedTemplate.staticRefs) {
-        const entity = await db.query.entities.findFirst({
+      // The entities the prompt names are read AS THE CALLER, through the
+      // access layer: the person's floor AND the request's grant (an app's
+      // key, `runWithGrant`, reads only what its grant reads; Hub
+      // `POST /commands/:id/run`). An id the caller may not read resolves
+      // exactly like a missing one (a static ref keeps its authored name, the
+      // context ref stays empty and is logged as a miss below): never a title
+      // past the grant, and never a tell that the row exists.
+      const readEntity = (id: string) =>
+        scopedDb(accessFor(ctx)).findFirst<{
+          title: string | null;
+          type: string;
+        }>(entities, {
           where: and(
-            eq(entities.id, ref.entityId),
+            eq(entities.id, id),
             eq(entities.workspaceId, workspaceId)
           ),
+          columns: { title: true, type: true },
         });
+
+      // Resolve static entity refs (@{entity:ID:name})
+      const resolvedEntities: Record<string, string> = {};
+      for (const ref of parsedTemplate.staticRefs) {
+        const entity = await readEntity(ref.entityId);
         resolvedEntities[ref.entityId] = entity
           ? `${entity.title ?? entity.type} (${entity.type})`
           : ref.displayName;
@@ -472,12 +521,7 @@ export const intelligenceRouter = router({
       );
       if (hasEntityContext && input.selectionContext?.entityIds?.[0]) {
         const ctxEntityId = input.selectionContext.entityIds[0];
-        const ctxEntity = await db.query.entities.findFirst({
-          where: and(
-            eq(entities.id, ctxEntityId),
-            eq(entities.workspaceId, workspaceId)
-          ),
-        });
+        const ctxEntity = await readEntity(ctxEntityId);
         if (ctxEntity) {
           resolvedEntities["__context_entity"] =
             `${ctxEntity.title ?? ctxEntity.type} (${ctxEntity.type})`;
@@ -505,6 +549,13 @@ export const intelligenceRouter = router({
         );
       }
 
+      // A thread answers only when an agent is assigned (sendMessage's
+      // isAiChannel gate): without one the prompt is posted and no AI turn
+      // starts. Same default agent as a run's channel (ensureRunChannel); a
+      // pod whose AI has not synced yet has none, and the thread opens
+      // agent-less, as there.
+      const orchestratorId = await getAgentIdBySlug("orchestrator");
+
       const [thread] = await db
         .insert(channels)
         .values({
@@ -512,6 +563,7 @@ export const intelligenceRouter = router({
           workspaceId,
           channelType: ChannelType.THREAD,
           status: ChannelStatus.ACTIVE,
+          ...(orchestratorId ? { assignedAgentId: orchestratorId } : {}),
         })
         .returning();
       if (!thread) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -1789,10 +1841,11 @@ export const intelligenceRouter = router({
   /**
    * getPodDefaults
    *
-   * Returns the pod-wide tier-based AI model defaults (chat / reasoning /
-   * embedding / vision). Workspaces inherit from these when their own
-   * `workspace.settings.intelligenceServiceId` is unset; null fields fall
-   * through to the active IS's own defaults.
+   * Returns the pod-wide AI model defaults: the embedding model (run on the
+   * pod's own provider that lists it, BYOK) and the preferred vision model.
+   * null = the active IS chooses. Chat and reasoning defaults were dropped
+   * (founder, 28 Nov 2026): an old row may still hold them; they are not
+   * returned.
    *
    * Singleton-by-convention: reads the first row from pod_settings ordered by
    * created_at. If no row exists yet, returns the static default (all nulls).
@@ -1804,12 +1857,16 @@ export const intelligenceRouter = router({
       .orderBy(podSettings.createdAt)
       .limit(1);
     const blob = (row?.settings ?? {}) as { intelligenceDefaults?: unknown };
-    const stored = blob.intelligenceDefaults as ReturnType<
-      typeof getDefaultPodIntelligenceDefaults
-    > | null;
-    const defaults = {
+    const stored =
+      blob.intelligenceDefaults && typeof blob.intelligenceDefaults === "object"
+        ? (blob.intelligenceDefaults as Record<string, unknown>)
+        : {};
+    const pick = (key: string): string | null =>
+      typeof stored[key] === "string" ? (stored[key] as string) : null;
+    const defaults: ReturnType<typeof getDefaultPodIntelligenceDefaults> = {
       ...getDefaultPodIntelligenceDefaults(),
-      ...(stored ?? {}),
+      embeddingModelId: pick("embeddingModelId"),
+      visionModelId: pick("visionModelId"),
     };
     return { defaults };
   }),
@@ -1817,23 +1874,46 @@ export const intelligenceRouter = router({
   /**
    * setPodDefaults
    *
-   * Upserts the pod-wide intelligence defaults. Pass null for any tier to
-   * inherit from the active IS. Pod admins only.
+   * Upserts the pod-wide intelligence defaults. Pass null to let the active
+   * IS choose. Pod admins only.
    *
    * A PATCH over `intelligenceDefaults`: an omitted key keeps its stored
    * value, so saving one field never clears its siblings (the previous body
    * replaced the whole object).
+   *
+   * An embedding model is refused (BAD_REQUEST, a plain sentence) unless one
+   * of the pod's enabled providers with a key lists it AND its vectors match
+   * the stored ones (`services/retrieval/embedding-model-choice.ts`): a wrong
+   * choice would break or silently scramble search.
    */
   setPodDefaults: podAdminProcedure
     .input(
       z.object({
-        chatModelId: z.string().nullable().optional(),
-        reasoningModelId: z.string().nullable().optional(),
-        embeddingModelId: z.string().nullable().optional(),
+        embeddingModelId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .nullable()
+          .optional(),
         visionModelId: z.string().nullable().optional(),
       })
     )
     .mutation(async ({ input }) => {
+      if (typeof input.embeddingModelId === "string") {
+        const problem = await checkEmbeddingModelChoice(
+          input.embeddingModelId,
+          db
+        );
+        if (problem) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: problem.message,
+            cause: { reasonCode: problem.code },
+          });
+        }
+      }
+
       const [existing] = await db
         .select({ id: podSettings.id })
         .from(podSettings)

@@ -87,6 +87,7 @@ import {
   projects,
   proposals,
   users,
+  sessionStarterAgentIdSql,
 } from "@synap/database";
 import {
   ACTIVITY_MAX_LIMIT,
@@ -107,7 +108,10 @@ import {
   type ActivitySource,
   type ParsedActivityActorFilter,
 } from "@synap-core/types/activity";
-import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import {
+  LIVE_RUN_SESSION_STATUSES,
+  resolveSessionTitle,
+} from "@synap-core/types/focus-sessions";
 import {
   buildRequestFromProposal,
   type Proposal,
@@ -126,7 +130,11 @@ import { answeredRowWhere, DECISION_STATUSES } from "./decision-events.js";
 import { proposalPayloadTargetName } from "../../routers/proposals/display.js";
 import { nameRedactedProposals } from "../object-graph/graph-service.js";
 import { redactUnreadableSessionTargets } from "../proposals/session-content-redaction.js";
-import { proposalChangeCountSql } from "../proposals/object-subject.js";
+import {
+  proposalChangeCountSql,
+  proposalSubjectCondition,
+  type ProposalSubjectKind,
+} from "../proposals/object-subject.js";
 import { workAndTrackedRunsWhere } from "../focus-sessions/session-list-conditions.js";
 import { TRACK_STAGE_GATE_TARGET_TYPE } from "../playbooks/stage-gate.js";
 
@@ -147,6 +155,14 @@ export interface ActivityQuery {
    * `signals.list`). Automation runs never are — the same rule as `trackId`.
    */
   sessionId?: string;
+  /**
+   * Only acts ON this one object (its page's history line): the proposals
+   * ABOUT it (targeting it, plus the one that created it) and their
+   * decisions, through the ONE derivation `proposals.list({ subject })` uses
+   * (`proposalSubjectCondition`). Runs and sessions work ON things without
+   * being an act on one: never rows here.
+   */
+  subject?: { kind: ProposalSubjectKind; id: string };
   outcome?: ActivityOutcome;
   source?: ActivitySource;
   since?: string;
@@ -154,6 +170,20 @@ export interface ActivityQuery {
   until?: string;
   cursor?: string;
   limit: number;
+}
+
+/** A query with its subject resolved to ONE predicate, read once per call. */
+type ResolvedQuery = ActivityQuery & { subjectWhere?: SQL };
+
+async function resolveSubject(
+  database: typeof db,
+  q: ActivityQuery
+): Promise<ResolvedQuery> {
+  if (!q.subject) return q;
+  return {
+    ...q,
+    subjectWhere: await proposalSubjectCondition(q.subject, database),
+  };
 }
 
 // ── Cursor ──────────────────────────────────────────────────────────────────
@@ -327,8 +357,6 @@ interface Candidate extends ActivityCursor {
   origin?: string | null;
 }
 
-const LIVE_SESSION_STATUSES = ["active", "paused", "forming"] as const;
-
 /**
  * A proposal filed into one of this track's sessions, or about the track
  * itself — a track stage gate (`target_type = 'track'`, no session), which a
@@ -359,7 +387,7 @@ function proposalFloor(viewer: string, lens: Lens): SQL {
 
 async function readProposalActs<P extends Projection>(
   database: typeof db,
-  q: ActivityQuery,
+  q: ResolvedQuery,
   p: P
 ): Promise<Projected<P>> {
   const none = [] as unknown as Projected<P>;
@@ -384,6 +412,7 @@ async function readProposalActs<P extends Projection>(
     q.projectId ? eq(proposals.projectId, q.projectId) : undefined,
     q.trackId ? proposalInTrack(q.trackId) : undefined,
     q.sessionId ? eq(proposals.sessionId, q.sessionId) : undefined,
+    q.subjectWhere,
     statuses ? inArray(proposals.status, statuses as never[]) : undefined,
     actor,
     ...window("proposal", at, proposals.id, p, q)
@@ -433,7 +462,7 @@ async function readProposalActs<P extends Projection>(
 
 async function readDecisions<P extends Projection>(
   database: typeof db,
-  q: ActivityQuery,
+  q: ResolvedQuery,
   p: P
 ): Promise<Projected<P>> {
   const none = [] as unknown as Projected<P>;
@@ -460,6 +489,7 @@ async function readDecisions<P extends Projection>(
     q.projectId ? eq(proposals.projectId, q.projectId) : undefined,
     q.trackId ? proposalInTrack(q.trackId) : undefined,
     q.sessionId ? eq(proposals.sessionId, q.sessionId) : undefined,
+    q.subjectWhere,
     actor,
     ...window("decision", at, proposals.id, p, q)
   );
@@ -513,8 +543,14 @@ async function readAutomationRuns<P extends Projection>(
 ): Promise<Projected<P>> {
   const none = [] as unknown as Projected<P>;
   // A rule acts on its own: it is never "an agent" or "me", and it has no
-  // project to be filed under.
-  if (q.actor.kind !== "all" || q.projectId || q.trackId || q.sessionId)
+  // project to be filed under. Its run is not an act on one object either.
+  if (
+    q.actor.kind !== "all" ||
+    q.projectId ||
+    q.trackId ||
+    q.sessionId ||
+    q.subject
+  )
     return none;
   const statuses = statusesFor(
     automationRuns.status.enumValues,
@@ -594,6 +630,8 @@ async function readPlaybookRuns<P extends Projection>(
   p: P
 ): Promise<Projected<P>> {
   const none = [] as unknown as Projected<P>;
+  // A run works on things; the acts on one object are its proposals.
+  if (q.subject) return none;
   const viewer = q.access.userId;
   const statuses = statusesFor(
     playbookRuns.status.enumValues,
@@ -684,20 +722,20 @@ async function readSessions<P extends Projection>(
   p: P
 ): Promise<Projected<P>> {
   const none = [] as unknown as Projected<P>;
+  // A session's lifecycle is not an act on the object it worked on.
+  if (q.subject) return none;
   const viewer = q.access.userId;
   const values = focusSessions.status.enumValues.filter(
     (s) => s !== "scheduled"
   );
   const statuses = statusesFor(values, activityOutcomeForSession, q.outcome);
   if (statuses && statuses.length === 0) return none;
-  const agentId = drizzleSql<
-    string | null
-  >`(${focusSessions.metadata}->>'agentUserId')`;
+  const agentId = sessionStarterAgentIdSql();
   const isAgent = drizzleSql<boolean>`(${agentId} is not null or ${focusSessions.origin} = 'agent')`;
   const actorId = drizzleSql<string>`coalesce(${agentId}, ${focusSessions.userId})`;
   const actor = actorWhere(q.actor, viewer, actorId, isAgent);
   if (actor === null) return none;
-  const live = drizzleSql`${focusSessions.status} in ('active', 'paused', 'forming')`;
+  const live = inArray(focusSessions.status, [...LIVE_RUN_SESSION_STATUSES]);
   const at = drizzleSql`case when ${live} then coalesce(${focusSessions.startedAt}, ${focusSessions.createdAt}) else coalesce(${focusSessions.closedAt}, ${focusSessions.updatedAt}) end`;
   const where = and(
     scopedDb(q.access).predicate(focusSessions),
@@ -770,16 +808,19 @@ export async function listActivity(q: ActivityQuery): Promise<ActivityPage> {
   const limit = Math.max(1, Math.min(q.limit, ACTIVITY_MAX_LIMIT));
   const cursor = q.cursor ? decodeActivityCursor(q.cursor) : null;
   assertInstants(q);
-  await assertProjectReadable(database, q);
+  const [, rq] = await Promise.all([
+    assertProjectReadable(database, q),
+    resolveSubject(database, q),
+  ]);
 
   const p: Projection = { kind: "page", cursor, take: limit + 1 };
   const wants = (s: ActivitySource) => !q.source || q.source === s;
   const reads = await Promise.all([
-    wants("proposal") ? readProposalActs(database, q, p) : [],
-    wants("decision") ? readDecisions(database, q, p) : [],
-    wants("run") ? readAutomationRuns(database, q, p) : [],
-    wants("run") ? readPlaybookRuns(database, q, p) : [],
-    wants("session") ? readSessions(database, q, p) : [],
+    wants("proposal") ? readProposalActs(database, rq, p) : [],
+    wants("decision") ? readDecisions(database, rq, p) : [],
+    wants("run") ? readAutomationRuns(database, rq, p) : [],
+    wants("run") ? readPlaybookRuns(database, rq, p) : [],
+    wants("session") ? readSessions(database, rq, p) : [],
   ]);
   const merged = reads.flat().sort(newerFirst);
   const page = merged.slice(0, limit);
@@ -850,16 +891,19 @@ export async function dailyActivity(
     until: activityDayRange(win.to, q.tz).until,
     limit: 0,
   };
-  await assertProjectReadable(database, query);
+  const [, rq] = await Promise.all([
+    assertProjectReadable(database, query),
+    resolveSubject(database, query),
+  ]);
 
   const p: Projection = { kind: "daily", tz: q.tz };
   const wants = (s: ActivitySource) => !q.source || q.source === s;
   const reads = await Promise.all([
-    wants("proposal") ? readProposalActs(database, query, p) : [],
-    wants("decision") ? readDecisions(database, query, p) : [],
-    wants("run") ? readAutomationRuns(database, query, p) : [],
-    wants("run") ? readPlaybookRuns(database, query, p) : [],
-    wants("session") ? readSessions(database, query, p) : [],
+    wants("proposal") ? readProposalActs(database, rq, p) : [],
+    wants("decision") ? readDecisions(database, rq, p) : [],
+    wants("run") ? readAutomationRuns(database, rq, p) : [],
+    wants("run") ? readPlaybookRuns(database, rq, p) : [],
+    wants("session") ? readSessions(database, rq, p) : [],
   ]);
   const byDate = new Map<string, number>();
   for (const d of reads.flat()) {
@@ -1099,7 +1143,7 @@ async function enrich(
     }
 
     // session
-    const live = (LIVE_SESSION_STATUSES as readonly string[]).includes(
+    const live = (LIVE_RUN_SESSION_STATUSES as readonly string[]).includes(
       c.status
     );
     const action = live ? "start" : "close";

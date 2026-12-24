@@ -1,19 +1,46 @@
 import { TRPCError } from "@trpc/server";
-import { db, proposals, eq, transitionProposal } from "@synap/database";
+import {
+  db,
+  drizzleSql,
+  proposals,
+  eq,
+  transitionProposal,
+  resolveStatusMoveTarget,
+} from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
-import { moveStatus } from "../../../services/lifecycle/move-status.js";
+import {
+  movePathOf,
+  planPathApproval,
+  type ForwardRefusal,
+  type Hold,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
+import {
+  moveStatus,
+  type MoveStatusResult,
+} from "../../../services/lifecycle/move-status.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
-import type { Hold, TransitionCause } from "@synap-core/types/lifecycle";
+import { APPLIED_MOVE_KEY } from "../applied-move.js";
 
 /**
  * Approval half of the `moveStatus` door (work model L2): `entity/transition`.
  *
  * REPLAY, never reconstruct: the SAME door, with governance already decided
  * (`approvedProposalId`) and the agent's ORIGINAL belief as `expectedFrom`.
- * Strict compare-and-set — if a person moved the thing since the proposal was
- * filed, the approval fails as STALE (CONFLICT) and nothing is overwritten:
- * a human move wins.
+ * Strict compare-and-set — a person's move meanwhile is never overwritten.
+ *
+ * FORWARD MOVES (founder, 4 Dec 2026, request 4520800f): when the thing moved
+ * FORWARD along its kind's declared path since the request was filed, and the
+ * status asked for is still ahead, the move applies from where it stands now
+ * (`planPathApproval`, `@synap-core/types/lifecycle`), and its transition
+ * records that real `from`. Moved back, off the path, already at or past the
+ * target, or no forward step declared: STALE (CONFLICT), nothing changed.
+ *
+ * A PATH request (two successive moves of one AI merged at filing,
+ * `merge-pending-move.ts`) applies each step through `moveStatus`, in order,
+ * so each step leaves its own transition; `stopAt` ("Stop at Fixed") applies
+ * only the steps up to it.
  */
 export function registerEntityTransitionExecutors(): void {
   registerProposalExecutor({
@@ -43,65 +70,131 @@ export function registerEntityTransitionExecutors(): void {
       }
 
       const agentUserId = proposal.agentUserId ?? null;
-      const result = await moveStatus({
-        entityId,
-        role: typeof inner.role === "string" ? inner.role : null,
-        facetId: typeof inner.facetId === "string" ? inner.facetId : null,
-        expectedFrom:
-          typeof inner.expectedFrom === "string" ? inner.expectedFrom : null,
-        to,
-        actor: agentUserId
-          ? {
-              kind: "agent",
-              userId: proposal.subjectUserId ?? userId,
-              agentUserId,
-            }
-          : { kind: "human", userId },
-        reason: typeof inner.reason === "string" ? inner.reason : null,
-        workspaceId: proposal.workspaceId ?? null,
-        approvedProposalId: input.proposalId,
-        // The approver acts (founder, 17 Nov 2026): what this move sets off
-        // runs as the person who approved it; the agent stays the proposer.
-        approvedBy: userId,
-        // The pause's hold and the move's time, as filed (W4).
-        hold:
-          inner.hold && typeof inner.hold === "object"
-            ? (inner.hold as Hold)
-            : null,
-        occurredAt:
-          typeof inner.occurredAt === "string" ? inner.occurredAt : null,
-        // Moved for the app whose key filed it (0310), not the approver's.
-        appId: proposal.appId ?? null,
-        // A move a reaction proposed (D3) keeps why it was proposed.
-        cause: readFiledCause(inner.cause),
-      });
-
-      if (result.status === "conflict") {
+      const role = typeof inner.role === "string" ? inner.role : null;
+      const facetId = typeof inner.facetId === "string" ? inner.facetId : null;
+      const filedFrom =
+        typeof inner.expectedFrom === "string" ? inner.expectedFrom : null;
+      const path = movePathOf({ to, path: inner.path });
+      const stopAt = input.stopAt ?? null;
+      if (stopAt !== null && !path.includes(stopAt)) {
         throw new TRPCError({
-          code: "CONFLICT",
-          message: `Stale: the status moved meanwhile (expected "${result.expectedFrom ?? "none"}", now "${result.actual ?? "none"}"). Nothing was changed.`,
+          code: "BAD_REQUEST",
+          message: `"${stopAt}" is not a step of this request (${path.join(" → ")}). Nothing was changed.`,
         });
       }
-      if (result.status === "refused" || result.status === "denied") {
+
+      // Where the thing stands NOW, through the move door's own resolution.
+      const resolved = await resolveStatusMoveTarget(db, {
+        entityId,
+        role,
+        facetId,
+        workspaceId: proposal.workspaceId ?? null,
+      });
+      if (!resolved.ok) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message: `${result.reason} Nothing was changed.`,
+          message: `${resolved.reason} Nothing was changed.`,
         });
       }
-      if (result.status === "proposed") {
-        // Unreachable: an approved replay skips governance.
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "An approved status move was proposed again.",
-        });
+      const standing = resolved.target.current;
+      const plan = planPathApproval(resolved.target.lifecycle, {
+        filedFrom,
+        current: standing,
+        path,
+        stopAt,
+      });
+      if (!plan.ok) {
+        throw staleError(filedFrom, standing, plan.reason);
       }
 
+      const replay = (
+        expectedFrom: string | null,
+        step: string,
+        last: boolean
+      ): Promise<MoveStatusResult> =>
+        moveStatus({
+          entityId,
+          role,
+          facetId,
+          expectedFrom,
+          to: step,
+          actor: agentUserId
+            ? {
+                kind: "agent",
+                userId: proposal.subjectUserId ?? userId,
+                agentUserId,
+              }
+            : { kind: "human", userId },
+          reason: typeof inner.reason === "string" ? inner.reason : null,
+          workspaceId: proposal.workspaceId ?? null,
+          approvedProposalId: input.proposalId,
+          // The approver acts (founder, 17 Nov 2026): what this move sets off
+          // runs as the person who approved it; the agent stays the proposer.
+          approvedBy: userId,
+          // The pause's hold, as filed (W4): it belongs to the status asked
+          // for, so only the last step carries it.
+          hold:
+            last && inner.hold && typeof inner.hold === "object"
+              ? (inner.hold as Hold)
+              : null,
+          // The move's time, as filed.
+          occurredAt:
+            typeof inner.occurredAt === "string" ? inner.occurredAt : null,
+          // Moved for the app whose key filed it (0310), not the approver's.
+          appId: proposal.appId ?? null,
+          // A move a reaction proposed (D3) keeps why it was proposed.
+          cause: readFiledCause(inner.cause),
+        });
+
+      // Each step from the one before, starting where the thing stands (or,
+      // when nothing moved, the belief it was filed with: strict as ever).
+      let from = plan.from;
+      let moved = 0;
+      for (const [i, step] of plan.steps.entries()) {
+        const result = await replay(from, step, i === plan.steps.length - 1);
+        if (result.status === "conflict") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `${landedSoFar(moved, from)}Stale: the status moved meanwhile (expected "${result.expectedFrom ?? "none"}", now "${result.actual ?? "none"}"). Nothing ${moved ? "more " : ""}was changed.`,
+          });
+        }
+        if (result.status === "refused" || result.status === "denied") {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `${landedSoFar(moved, from)}${result.reason} Nothing ${moved ? "more " : ""}was changed.`,
+          });
+        }
+        if (result.status === "proposed") {
+          // Unreachable: an approved replay skips governance.
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "An approved status move was proposed again.",
+          });
+        }
+        if (result.status === "moved") moved += 1;
+        from = step;
+      }
+
+      // What the approval REALLY moved (from where it stood, to the last step
+      // taken): Undo moves back over exactly this (`revert.ts`), never over
+      // the belief it was filed with nor a step "Stop at" left untaken.
+      const appliedMove =
+        moved > 0
+          ? JSON.stringify({
+              [APPLIED_MOVE_KEY]: { from: plan.from, to: from },
+            })
+          : null;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
         set: {
           reviewedBy: userId,
           reviewedAt: new Date(),
           updatedAt: new Date(),
+          ...(appliedMove
+            ? {
+                data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${appliedMove}::jsonb`,
+              }
+            : {}),
         },
         where: eq(proposals.id, input.proposalId),
       });
@@ -117,13 +210,39 @@ export function registerEntityTransitionExecutors(): void {
         primaryId: entityId,
         effect: {
           applied: "verified",
-          rows: result.status === "moved" ? 1 : 0,
-          ids: result.status === "moved" ? [entityId] : [],
+          // One row per step the CAS wrote (a path writes the row per step).
+          rows: moved,
+          ids: moved > 0 ? [entityId] : [],
           subject: "entities",
         },
       };
     },
   });
+}
+
+/** Why an approval can no longer apply, and what the person can do. */
+const STALE_REASON: Readonly<Record<ForwardRefusal, string>> = {
+  moved_back: "it moved back since.",
+  other_branch: "it left this path since.",
+  at_or_past_target: "it is already at or past the status asked for.",
+  not_declared:
+    "its lifecycle declares no step forward to the status asked for.",
+};
+
+function staleError(
+  filedFrom: string | null,
+  current: string | null,
+  reason: ForwardRefusal
+): TRPCError {
+  return new TRPCError({
+    code: "CONFLICT",
+    message: `Stale: the status moved meanwhile (expected "${filedFrom ?? "none"}", now "${current ?? "none"}"): ${STALE_REASON[reason]} Nothing was changed. Reject it, or ask for it again.`,
+  });
+}
+
+/** A path stopped part-way: what already landed, said first. */
+function landedSoFar(moved: number, at: string | null): string {
+  return moved > 0 ? `Moved to "${at ?? "none"}", then stopped. ` : "";
 }
 
 /** The `cause` a reaction filed with its proposed move, or null. */

@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "name": "synap-monorepo-ci-slice",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "FSL-1.1-ALv2",
   "pnpm": {
     "onlyBuiltDependencies": [
       "electron",
@@ -19,7 +19,7 @@
       "react-native": "0.86.3",
       "@synap-core/core": "link:synap-backend/packages/core",
       "@synap/database": "link:synap-backend/packages/database",
-      "@synap-core/api-types":"link:synap-backend/packages/api-types",
+      "@synap-core/api-types": "link:synap-backend/packages/api-types",
       "@synap-core/types": "link:synap-backend/packages/types",
       "@synap-core/markdown-core": "link:synap-backend/packages/markdown-core",
       "@synap-core/control-plane-types": "link:synap-app/packages/core/control-plane-types",

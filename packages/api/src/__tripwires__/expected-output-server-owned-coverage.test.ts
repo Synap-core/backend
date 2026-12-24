@@ -60,10 +60,12 @@ const SAMPLE: Required<
   returnedAt: "2026-09-08T11:00:00.000Z",
   owner: "human",
   criterionKey: "no-stale",
+  outputKey: "landing-copy",
   paramName: "channel",
   blockedReason: "credential",
   why: "The Stripe restricted key for the live account",
   unblocks: "Live payments start",
+  unblocksTarget: { output: "deploy" },
   ref: { kind: "entity", id: "33333333-3333-3333-3333-333333333333" },
   ask: {
     mode: "choose",
@@ -125,6 +127,21 @@ const SAMPLE: Required<
     quote: "yes ship it",
     relayedAt: "2026-09-08T14:30:00.000Z",
   },
+  subjectKey: "deploy-target:eu",
+  resolvesWhen: { moves: "pr:synap-core/backend#1694" },
+  lapsesAt: "2026-09-22T09:00:00.000Z",
+  onLapse: "recommended",
+  resolvedBy: {
+    ref: "pr:synap-core/backend#1694",
+    eventId: "99999999-9999-9999-9999-999999999999",
+    at: "2026-09-10T09:00:00.000Z",
+  },
+  mergedInto: {
+    sessionId: "88888888-8888-4888-8888-888888888888",
+    key: "stripe-account",
+  },
+  parkedAt: "2026-09-02T09:00:00.000Z",
+  foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
 };
 
 describe("ExpectedOutput server-owned coverage", () => {

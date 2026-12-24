@@ -4,11 +4,17 @@
  * Matches incoming events against active automation triggers.
  * Creates automation_runs when a match is found and enqueues execution.
  *
- * Circular trigger prevention:
- * 1. Events carry automationContext with chainDepth and chainAutomationIds
- * 2. If chainDepth >= MAX_CHAIN_DEPTH, skip all matching
- * 3. If the automation ID is already in chainAutomationIds, skip (self-cycle)
- * 4. If no automationContext, chainDepth starts at 0 (user-originated event)
+ * Circular trigger prevention. The event carries its chain as THE cause
+ * record (`cause`: a reaction's move, another automation's write), or, for
+ * one release, the older `automationContext` of a job queued before R2
+ * (`chainCauseOf`). The decisions are the ONE dispatcher's
+ * (`decideDispatch`, `utils/reactions.ts`), shared with the reactions worker:
+ * 1. If the next link would go deeper than MAX_AUTOMATION_CHAIN_DEPTH, skip
+ *    all matching (the same gate a reaction's move takes)
+ * 2. If the automation ID is already in its self-cycle list, skip
+ * 3. If nothing caused the event, the chain starts here (a person's or an
+ *    agent's own act)
+ * Every run is started through the one starter (`utils/automation-start.ts`).
  */
 
 import { createHash } from "node:crypto";
@@ -20,8 +26,6 @@ import {
   inArray,
   drizzleSql,
   automations,
-  automationRuns,
-  automationClaims,
   playbookAutomations,
   skills,
   workspaceMembers,
@@ -32,17 +36,24 @@ import {
   actorsOfSamePerson,
   personsOfOwners,
   podWideAutomationAnswersTo,
+  membershipHolderIds,
+  observationTrustClass,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
 import {
-  AUTOMATION_SKIP_REASONS,
-  DAILY_CAP_WINDOW_MS,
-  readMaxRunsPerDay,
   readAutomationAudience,
+  readWebhookFilter,
+  webhookActionOf,
+  webhookDeliveryMatches,
 } from "@synap-core/types/automations";
+import {
+  chainCauseOf,
+  type AutomationChainCause,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
 import {
   DEPENDENCY_LINK_TYPE,
   RELATION_DEPENDENCY_TYPES,
@@ -53,13 +64,34 @@ import {
 export type { MessageEnvelope };
 import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
+// The catalog subpath, not the door: the opt-in rule is catalog data, so a
+// test that stubs `@synap/events` still gets the real rule.
+import {
+  WEBHOOK_OPT_IN_ONLY_TYPES,
+  patternReachesOptInTypes,
+} from "@synap/events/event-types";
+import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
+import { fireAutomationRun } from "../utils/automation-fire.js";
+import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
-const MAX_CHAIN_DEPTH = 3;
+/**
+ * The join rows of the automations COMPOSED into a playbook's runs (they also
+ * fire on its sessions' events): every row but a `starter`. A starter only
+ * STARTS the playbook (its own flow runs it); widening it to the run's events
+ * would let it fire, and start the playbook again, from inside a run.
+ */
+export function composedIntoPlaybookWhere(playbookId: string) {
+  return and(
+    eq(playbookAutomations.playbookId, playbookId),
+    drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE}`
+  );
+}
 
 /**
  * MIRROR of `FOCUS_SESSION_CLOSED_EVENT_TYPE`, whose SSOT is
@@ -75,8 +107,8 @@ const MAX_CHAIN_DEPTH = 3;
  */
 export const FOCUS_SESSION_CLOSED_EVENT_TYPE = "focus_session.closed.completed";
 
-/** Claim namespace for exactly-once event→automation fire (D5). */
-export const AUTOMATION_EVENT_CLAIM_NAMESPACE = "automation-event";
+/** Claim namespace for exactly-once event→automation fire (D5): the run-creation door's. */
+export { AUTOMATION_EVENT_CLAIM_NAMESPACE } from "../utils/automation-fire.js";
 
 /**
  * ── RULE EXPIRY, ENFORCED AT THE FIRING SIDE ───────────────────────────────
@@ -167,7 +199,41 @@ export function resolveAutomationEventFingerprintId(input: {
   eventType: string;
   subjectId: string;
   data?: Record<string, unknown>;
+  /**
+   * A DURABLE event's id (`event_outbox`, durable-events plan E2): the
+   * fact's own id, shared by every emit of the fact, so it IS the
+   * fingerprint and wins over every candidate below. Only an emit marked
+   * `durable` passes it: a plain emit's top-level `eventId` is one log row's
+   * id, provenance that must never change dedupe.
+   */
+  durableEventId?: string | null;
+  /**
+   * An OBSERVATION's fact key (`observationFactKey`): every copy of one fact
+   * (a supersede, another person's copy) names the same fact, whatever its
+   * source, sha, workspace or session, so it IS the fingerprint. Below a
+   * durable id, above every payload candidate.
+   */
+  factKey?: string | null;
+  /**
+   * The observation's trust. Its CLASS joins the fingerprint of a keyed fact:
+   * an automation fires once on the `asserted` copy and once more when the
+   * acting copy supersedes it (a flow branches on `{{trigger.payload.trust}}`).
+   * Acting (or none stamped) keeps the bare key, so history is unchanged.
+   */
+  trust?: string | null;
 }): string {
+  if (
+    typeof input.durableEventId === "string" &&
+    input.durableEventId.trim().length > 0
+  ) {
+    return `event:${input.durableEventId.trim()}`;
+  }
+  if (typeof input.factKey === "string" && input.factKey.trim().length > 0) {
+    const key = input.factKey.trim();
+    return observationTrustClass(input.trust) === "asserted"
+      ? `fact:${key}|asserted`
+      : `fact:${key}`;
+  }
   const data = input.data ?? {};
   const candidates: unknown[] = [
     data.eventId,
@@ -247,13 +313,16 @@ interface TriggerMatchPayload {
    */
   workspaceId: string | null;
   data?: Record<string, unknown>;
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  /**
+   * The chain the event belongs to, as THE cause record: the reaction or the
+   * automation run whose write it is (R2). Absent: nothing caused it.
+   */
+  cause?: TransitionCause;
+  /**
+   * The older wire form of `cause`: READ for one release (jobs queued before
+   * R2), never written. Removed by the R2 follow-up.
+   */
+  automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the matcher resolves the
    * session's playbook and ALSO selects automations linked to that playbook, so
@@ -278,6 +347,24 @@ interface TriggerMatchPayload {
    * fallback provides. Provenance must not change dedupe.
    */
   eventId?: string | null;
+  /**
+   * `eventId` names a DURABLE event (an `event_outbox` row, durable-events
+   * plan E2): the fact's id, shared by every emit of the fact. The claim then
+   * fingerprints the event by it, so a rule fires once per fact whichever
+   * emit arrives first. Unset: `eventId` is provenance only.
+   */
+  durable?: boolean;
+  /**
+   * An observation's fact key: the claim fingerprint when set (see
+   * `resolveAutomationEventFingerprintId`), so a rule fires once per fact
+   * however many copies are recorded.
+   */
+  factKey?: string | null;
+  /**
+   * An observation's trust (`system`, `keyed`, `asserted`): handed to the run
+   * on the trigger payload (`{{trigger.payload.trust}}`), beside `data`, never in it.
+   */
+  trust?: string | null;
   /**
    * CONFUSED-DEPUTY GUARD (the causal-chain producer). The userId of the actor
    * that PRODUCED the triggering event — the agent (or human) whose write/observation
@@ -409,6 +496,23 @@ function matchesMessageAlias(eventType: string, pattern: string): boolean {
  */
 export function matchPattern(eventType: string, pattern?: string): boolean {
   if (!pattern) return false;
+  if (pattern === eventType) return true;
+  // An OPT-IN-ONLY type (what a person wrote or was asked: the catalog's
+  // `webhookOptIn`, decision 712468b1) reaches a wider pattern only when that
+  // pattern names an opt-in-only family (`external_message.*`, the
+  // `message.received` alias), never through `focus_session.*` or `*`
+  // (follow-up F1).
+  if (
+    WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType) &&
+    !patternReachesOptInTypes(pattern, coversByPattern)
+  ) {
+    return false;
+  }
+  return coversByPattern(eventType, pattern);
+}
+
+/** {@link matchPattern} without the opt-in rule: what a pattern covers. */
+function coversByPattern(eventType: string, pattern: string): boolean {
   if (pattern === eventType) return true;
 
   // Synthetic message alias — an ADDITIVE opt-in, checked before the literal
@@ -1031,6 +1135,40 @@ export function matchingTriggerView(
   return null;
 }
 
+/**
+ * THE trigger payload an event-matched run is handed (`automation_runs.
+ * trigger_payload`, what `{{trigger.*}}` reads). One builder for the live loop
+ * and the automation dry run (`@synap/api` services/rules/dry-run.ts), so a
+ * preview's steps resolve the same templates the run will.
+ */
+export function eventTriggerPayload(input: {
+  /** The reading the rule matched ({@link matchingTriggerView}). */
+  view: TriggerEventView;
+  subjectId: string;
+  userId: string;
+  messageEnvelope: MessageEnvelope | undefined;
+  timestamp: string;
+  /** An observation's trust, when the event is one (`TriggerMatchPayload.trust`). */
+  trust?: string | null;
+}): Record<string, unknown> {
+  return {
+    // The reading the rule matched: the real event, or the legacy relation
+    // view of a dependency link (see `legacyDependencyRelationViews`), so
+    // `{{trigger.data.*}}` resolves against the payload the rule was written
+    // for.
+    eventType: input.view.eventType,
+    subjectId: input.subjectId,
+    data: input.view.data ?? {},
+    userId: input.userId,
+    timestamp: input.timestamp,
+    ...(input.trust ? { trust: input.trust } : {}),
+    // Provider-agnostic normalized message for `{{trigger.message.*}}`. Only
+    // present for a message event; additive alongside `data`, which stays
+    // byte-identical so existing `{{trigger.data.*}}` mappings work.
+    ...(input.messageEnvelope ? { message: input.messageEnvelope } : {}),
+  };
+}
+
 function rawTriggerMatches(input: TriggerMatchInput): boolean {
   const { eventType, data, config, messageEnvelope, scopeFacts } = input;
   if (shouldSkipOrigin(input.origin, config)) return false;
@@ -1040,42 +1178,6 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
     return false;
   if (!matchRuleScopeFilters(eventType, config, scopeFacts)) return false;
   return true;
-}
-
-/**
- * DAILY CAP — `triggerConfig.maxRunsPerDay`. Counts this automation's runs in
- * the last rolling day that actually RAN (anything but `skipped`), excluding
- * the run being decided. A malformed stored cap (the create/update doors
- * refuse one, so only a hand-edited row can carry it) is logged and ignored —
- * the rule keeps firing exactly as it did before caps existed.
- */
-async function isOverDailyCap(input: {
-  automationId: string;
-  triggerConfig: unknown;
-  excludeRunId: string;
-}): Promise<{ over: boolean; cap: number | null }> {
-  const read = readMaxRunsPerDay(input.triggerConfig);
-  if (!read.ok) {
-    logger.warn(
-      { automationId: input.automationId, error: read.error },
-      "Ignoring malformed maxRunsPerDay on a stored automation"
-    );
-    return { over: false, cap: null };
-  }
-  if (read.value === null) return { over: false, cap: null };
-  const since = new Date(Date.now() - DAILY_CAP_WINDOW_MS);
-  const [row] = await db
-    .select({ n: drizzleSql<number>`count(*)::int` })
-    .from(automationRuns)
-    .where(
-      and(
-        eq(automationRuns.automationId, input.automationId),
-        drizzleSql`${automationRuns.startedAt} >= ${since}`,
-        drizzleSql`${automationRuns.status} <> 'skipped'`,
-        drizzleSql`${automationRuns.id} <> ${input.excludeRunId}`
-      )
-    );
-  return { over: (row?.n ?? 0) >= read.value, cap: read.value };
 }
 
 /**
@@ -1168,8 +1270,8 @@ export async function resolveEventProjectIds(input: {
 
 /**
  * Workspace-ID floor for a pod-wide (null-workspace) inbound: the acting user's
- * accessible workspaces — explicit memberships PLUS pod-visible / pod-joinable
- * source workspaces. Mirrors `getUserAccessibleWorkspaceIds`
+ * accessible workspaces — explicit memberships (an agent's are its person's,
+ * `membershipHolderIds`) PLUS pod-visible / pod-joinable source workspaces. Mirrors `getUserAccessibleWorkspaceIds`
  * (@synap/api → hub-protocol/rest/_shared), which is NOT importable from
  * @synap/jobs without a circular @synap/api ← @synap/jobs dependency, so the
  * canonical predicate is replicated here against the same tables.
@@ -1178,7 +1280,7 @@ async function getAccessibleWorkspaceFloor(userId: string): Promise<string[]> {
   const memberRows = await db
     .select({ workspaceId: workspaceMembers.workspaceId })
     .from(workspaceMembers)
-    .where(eq(workspaceMembers.userId, userId));
+    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
   const ids = new Set(memberRows.map((r) => r.workspaceId));
 
   const podReadable = await db
@@ -1257,49 +1359,6 @@ export async function dropAudienceOutsideOwnerFloor<
 }
 
 /**
- * Re-derive the automation chain context stamped on a focus session at
- * A2AI-trigger time (executePlaybookRun stores it in
- * `focus_sessions.metadata.automationChainContext`). Returns undefined when the
- * session carries no chain context (a user-originated session) — the caller then
- * treats the event as depth 0, unchanged. Best-effort: a lookup failure degrades
- * to depth 0 rather than blocking matching.
- */
-async function deriveSessionChainContext(
-  sessionId: string
-): Promise<TriggerMatchPayload["automationContext"] | undefined> {
-  try {
-    const session = await db.query.focusSessions.findFirst({
-      where: (f, { eq }) => eq(f.id, sessionId),
-      columns: { metadata: true },
-    });
-    const stamped = (session?.metadata as Record<string, unknown> | undefined)
-      ?.automationChainContext as
-      | {
-          automationRunId?: string;
-          automationId?: string;
-          chainDepth?: number;
-          rootRunId?: string;
-          chainAutomationIds?: string[];
-        }
-      | undefined;
-    if (!stamped?.automationId || !stamped?.automationRunId) return undefined;
-    return {
-      automationRunId: stamped.automationRunId,
-      automationId: stamped.automationId,
-      chainDepth: stamped.chainDepth ?? 0,
-      rootRunId: stamped.rootRunId ?? stamped.automationRunId,
-      chainAutomationIds: stamped.chainAutomationIds ?? [],
-    };
-  } catch (err) {
-    logger.warn(
-      { err, sessionId },
-      "Failed to derive session chain context — proceeding as depth 0"
-    );
-    return undefined;
-  }
-}
-
-/**
  * Main handler: match an event against all active automations in the workspace.
  */
 export async function handleAutomationTriggerMatch(job: {
@@ -1311,7 +1370,6 @@ export async function handleAutomationTriggerMatch(job: {
     userId,
     workspaceId,
     data,
-    automationContext,
     producerAgentUserId,
   } = job.data;
 
@@ -1322,36 +1380,49 @@ export async function handleAutomationTriggerMatch(job: {
     typeof job.data.eventId === "string" && job.data.eventId.trim().length > 0
       ? job.data.eventId.trim()
       : undefined;
+  // A durable event (`event_outbox`, plan E2): its id is the fact's, and the
+  // claim fingerprint (`resolveAutomationEventFingerprintId`).
+  const durable = job.data.durable === true;
+  const factKey =
+    typeof job.data.factKey === "string" && job.data.factKey.trim().length > 0
+      ? job.data.factKey.trim()
+      : null;
 
   // ── F2 depth floor across the agent boundary ───────────────────────────
   // An agent's Hub writes carry the focus session (sessionId) but NO
   // automationContext, so a cron→agent→write→automation chain would reset to
-  // depth 0 and could loop unbounded — the MAX_CHAIN_DEPTH guard is blind across
+  // depth 0 and could loop unbounded — the depth cap is blind across
   // the agent boundary. When the event has a session and no explicit context,
   // re-derive the chain context stamped on that session at A2AI-trigger time
   // (executePlaybookRun) so the depth + cycle guards see the TRUE chain.
-  let effectiveContext = automationContext;
-  if (!effectiveContext && job.data.sessionId) {
-    const derived = await deriveSessionChainContext(job.data.sessionId);
-    if (derived) effectiveContext = derived;
+  // The chain as THE cause record (R2): the event's `cause` (or, one
+  // release, its older `automationContext`), else the one stamped on the
+  // event's session (`utils/run-session-chain.ts`: an automation run's own
+  // session, a playbook session it opened, an agent woken into one).
+  let cause = chainCauseOf(job.data);
+  if (!cause && job.data.sessionId) {
+    cause = await sessionChainCause(job.data.sessionId);
   }
 
   // ── Chain depth check ──────────────────────────────────────────────────
-  const currentDepth = effectiveContext?.chainDepth ?? 0;
-  if (currentDepth >= MAX_CHAIN_DEPTH) {
+  // THE depth gate, the same one a reaction's move takes. Read here for the
+  // whole event, before process sync, as it always was: a chain at the cap
+  // syncs no process and lists no automation. `decideDispatch` reads the same
+  // gate again per candidate below (its own contract, shared with the
+  // reactions worker); here that second read never refuses.
+  const currentDepth = cause?.depth ?? 0;
+  if (!chainAllowsNextLink(cause)) {
     logger.warn(
       {
         eventType,
         workspaceId,
         chainDepth: currentDepth,
-        rootRunId: effectiveContext?.rootRunId,
+        chainId: cause?.chainId,
       },
       "Automation chain depth limit reached — skipping trigger matching"
     );
     return;
   }
-
-  const chainIds = new Set(effectiveContext?.chainAutomationIds ?? []);
 
   // ── Process engine (no automation row involved) ────────────────────────
   // A subject entering a status moves its open runs to the matching stage; a
@@ -1424,11 +1495,12 @@ export async function handleAutomationTriggerMatch(job: {
 
   // A POD-WIDE SUBJECT announced from a space (`podWideSubject`: a shared role
   // such as `client`, attached from the CRM) is matched in that space AND
-  // across the actor's floor, as a pod-wide event is. The lens stays in the set
-  // even when the actor is no member of it (an agent's write), so every rule
-  // that fired before still fires; the floor adds the other spaces that react
-  // to the role (Operations' « Onboard a client »). Each match runs in its own
-  // space (`fireAutomation`), so no space's rule reads another space.
+  // across the actor's floor (an agent's: its person's spaces), as a pod-wide
+  // event is. The lens stays in the set even when the actor's person is no
+  // member of it, so every rule that fired before still fires; the floor adds
+  // the other spaces that react to the role (Operations' « Onboard a
+  // client »). Each match runs in its own space (`fireAutomation`), so no
+  // space's rule reads another space.
   const podWideSubject = job.data.podWideSubject === true;
   const workspaceMatch =
     workspaceId != null && !podWideSubject
@@ -1488,7 +1560,7 @@ export async function handleAutomationTriggerMatch(job: {
         const joinRows = await db
           .select({ automationId: playbookAutomations.automationId })
           .from(playbookAutomations)
-          .where(eq(playbookAutomations.playbookId, playbookId));
+          .where(composedIntoPlaybookWhere(playbookId));
 
         const playbookAutoIds = Array.from(
           new Set(joinRows.map((r) => r.automationId))
@@ -1546,8 +1618,9 @@ export async function handleAutomationTriggerMatch(job: {
   // the caller against the subscription's per-subscription secret. The event
   // carries `data = { subscriptionId, payload, event?, deliveryId? }`. It fires
   // automations with triggerType="webhook" whose
-  // triggerConfig.webhookSubscriptionId equals the delivering subscription. There is no event-pattern/filter grammar for
-  // webhooks — the binding IS the subscription id — so these are selected
+  // triggerConfig.webhookSubscriptionId equals the delivering subscription,
+  // narrowed by its event filter (`webhookEvents` / `webhookActions`, applied
+  // below before any run) — so these are selected
   // separately, but fired through the SAME run-creation door as event/cron/
   // manual runs (see `fireAutomation` below). Scoped by `workspaceMatch`
   // (identical to the event set) so a subscription can only fire automations in
@@ -1686,16 +1759,13 @@ export async function handleAutomationTriggerMatch(job: {
 
   const boss = getBoss();
 
-  const rootRunId =
-    effectiveContext?.rootRunId ?? effectiveContext?.automationRunId;
-
   // ── THE run-creation door ──────────────────────────────────────────────
   // Insert the automation_run row, enqueue automation-execute, bump stats.
   // Shared by BOTH the event-matched loop and the webhook-matched loop below,
   // so a webhook-triggered run is byte-identical to an event/cron/manual run:
   // same executor, same governance, run-as-owner via `triggeredBy` (the
   // subscription owner's userId for an inbound webhook, since it carries no
-  // effectiveContext). Do NOT hand-roll a second insertion path.
+  // chain). Do NOT hand-roll a second insertion path.
   async function fireAutomation(
     automationId: string,
     automationWorkspaceId: string | null,
@@ -1731,14 +1801,15 @@ export async function handleAutomationTriggerMatch(job: {
       return;
     }
 
-    // D5 event fingerprint: claim before side effects (enqueue). owner_run_id
-    // FK requires a run row first — insert run, then claim; loser marks the
-    // run skipped and does NOT enqueue. Unique index on automation_claims is
-    // the concurrency boundary (namespace=automation-event).
+    // D5 event fingerprint: the exactly-once key of this event for this
+    // automation (claimed by the one run-creation door, `fireAutomationRun`).
     const eventFingerprintId = resolveAutomationEventFingerprintId({
       eventType,
       subjectId,
       data,
+      durableEventId: durable ? triggerEventId : null,
+      factKey,
+      trust: typeof job.data.trust === "string" ? job.data.trust : null,
     });
     const claimKey = buildAutomationEventClaimKey({
       automationId,
@@ -1747,135 +1818,61 @@ export async function handleAutomationTriggerMatch(job: {
       eventFingerprintId,
     });
 
-    const [run] = await db
-      .insert(automationRuns)
-      .values({
-        automationId,
-        workspaceId: runWorkspaceId,
-        subjectEntityId: runSubjectEntityId,
-        triggeredBy: effectiveContext ? "system" : userId,
-        triggerEventId,
-        triggerPayload,
-        status: "running",
-      })
-      .returning({ id: automationRuns.id });
-
-    const [claimed] = await db
-      .insert(automationClaims)
-      .values({
-        workspaceId: runWorkspaceId,
-        namespace: AUTOMATION_EVENT_CLAIM_NAMESPACE,
-        claimKey,
-        ownerRunId: run.id,
-      })
-      .onConflictDoNothing()
-      .returning({ id: automationClaims.id });
-
-    if (!claimed) {
-      await db
-        .update(automationRuns)
-        .set({
-          status: "skipped",
-          errorMessage: AUTOMATION_SKIP_REASONS.eventClaimAlreadyHeld,
-          completedAt: new Date(),
-        })
-        .where(eq(automationRuns.id, run.id));
-      logger.info(
-        {
-          automationId,
-          eventType,
-          claimKey,
-          runId: run.id,
-        },
-        "Skipping automation fire — event fingerprint claim already held"
-      );
-      return;
-    }
-
-    // ── Daily cap ────────────────────────────────────────────────────────
-    // After the claim, so a duplicate delivery reads "claim already held"
-    // rather than consuming the cap; the capped run row IS the record (the
-    // Rules trace shows "Daily cap reached").
-    const cap = await isOverDailyCap({
+    await fireAutomationRun({
+      boss,
       automationId,
+      runWorkspaceId,
+      triggerPayload,
+      runSubjectEntityId,
       triggerConfig,
-      excludeRunId: run.id,
-    });
-    if (cap.over) {
-      await db
-        .update(automationRuns)
-        .set({
-          status: "skipped",
-          errorMessage: AUTOMATION_SKIP_REASONS.dailyCapReached,
-          completedAt: new Date(),
-        })
-        .where(eq(automationRuns.id, run.id));
-      logger.info(
-        { automationId, eventType, runId: run.id, maxRunsPerDay: cap.cap },
-        "Skipping automation fire — daily cap reached"
-      );
-      return;
-    }
-
-    // ── Enqueue execution ──────────────────────────────────────────────
-    await boss.send("automation-execute", {
-      runId: run.id,
-      automationId,
-      workspaceId: runWorkspaceId,
-      // Pass chain context so the executor can tag output events
-      automationContext: {
-        automationRunId: run.id,
-        automationId,
-        chainDepth: currentDepth + 1,
-        rootRunId: rootRunId ?? run.id,
-        chainAutomationIds: [...chainIds, automationId],
-        // Provenance ride-along: NOT read by the depth/cycle guard, only carried
-        // so the playbook_run step can stamp it on the spawned session and
-        // back-stamp `events.session_id`. Omitted when there is no event row.
-        ...(triggerEventId ? { triggerEventId } : {}),
-      },
-      // Carry the causal-chain producer so the executor governs THEN-actions
-      // against the agent that fired this trigger (closing the confused-deputy
-      // hole). `null` for a run with no agent producer (manual/webhook/human).
+      claimKey,
+      cause,
+      // A run an automation's chain fired (its write, or a write in a
+      // session it stamped) runs as its owner; any other cause (a
+      // reaction's move, a later engine's) and no cause run as the event's
+      // actor, as before R2 (a reaction's move had no chain then). Named
+      // by the one engine that means "system", so a new cause kind falls
+      // on the actor's side by default.
+      triggeredBy: cause?.by === "automation" ? "system" : userId,
+      triggerEventId,
+      durable,
       producerAgentUserId: producerAgentUserId ?? null,
+      logContext: { eventType },
     });
-
-    // Update automation stats. `runCount` is the executor's: it counts a run
-    // once, when it ends (ticket 85133a81 — counting the dispatch too doubled
-    // every automation's runs).
-    await db
-      .update(automations)
-      .set({
-        lastRunAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(automations.id, automationId));
   }
 
-  for (const automation of allAutomations) {
-    // ── Cycle detection ────────────────────────────────────────────────
-    if (chainIds.has(automation.id)) {
+  // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────
+  // Per automation, in order: chain depth, self-cycle, then THE trigger
+  // decision (sync-origin, pattern, filters, trigger-specific filters, rule
+  // scope: one pure function, shared with suggestions), read only once the
+  // chain gates pass.
+  const eventDecisions = decideDispatch({
+    cause,
+    automations: allAutomations.map((automation) => ({
+      id: automation.id,
+      automation,
+      match: () =>
+        matchingTriggerView({
+          eventType,
+          data,
+          config: automation.triggerConfig as AutomationTriggerConfig,
+          messageEnvelope,
+          scopeFacts,
+          origin: job.data.origin,
+        }),
+    })),
+  });
+  for (const skip of eventDecisions.skippedRuns) {
+    if (skip.code === "cycle") {
       logger.info(
-        { automationId: automation.id, eventType },
+        { automationId: skip.candidate.id, eventType },
         "Skipping automation — already in chain (cycle prevention)"
       );
-      continue;
     }
+  }
 
-    const config = automation.triggerConfig as AutomationTriggerConfig;
-
-    // ── THE trigger decision (sync-origin, pattern, filters, trigger-specific
-    //    filters, rule scope) — one pure function, shared with suggestions ──
-    const view = matchingTriggerView({
-      eventType,
-      data,
-      config,
-      messageEnvelope,
-      scopeFacts,
-      origin: job.data.origin,
-    });
-    if (!view) continue;
-
+  for (const { candidate, view } of eventDecisions.runs) {
+    const { automation } = candidate;
     // ── Create automation run ──────────────────────────────────────────
     logger.info(
       { automationId: automation.id, eventType, chainDepth: currentDepth + 1 },
@@ -1885,21 +1882,14 @@ export async function handleAutomationTriggerMatch(job: {
     await fireAutomation(
       automation.id,
       automation.workspaceId,
-      {
-        // The reading the rule matched: the real event, or the legacy
-        // relation view of a dependency link (see
-        // `legacyDependencyRelationViews`), so `{{trigger.data.*}}` resolves
-        // against the payload the rule was written for.
-        eventType: view.eventType,
+      eventTriggerPayload({
+        view,
         subjectId,
-        data: view.data ?? {},
         userId,
+        messageEnvelope,
         timestamp: new Date().toISOString(),
-        // Provider-agnostic normalized message for `{{trigger.message.*}}`.
-        // Only present for a message event; additive alongside `data`, which
-        // stays byte-identical so existing `{{trigger.data.*}}` mappings work.
-        ...(messageEnvelope ? { message: messageEnvelope } : {}),
-      },
+        trust: typeof job.data.trust === "string" ? job.data.trust : null,
+      }),
       subjectEntityId,
       automation.triggerConfig
     );
@@ -1907,14 +1897,49 @@ export async function handleAutomationTriggerMatch(job: {
 
   // ── Fire webhook-matched automations ───────────────────────────────────
   // These matched by subscription id in the DB query above, so there is no
-  // per-automation pattern/filter gate — only the cycle guard (a no-op for a
-  // genuine inbound webhook, which carries an empty chain). The inbound body is
-  // exposed to the flow as `trigger.payload.body` — DATA, never a URL the engine
-  // fetches. No entity subject exists for an external webhook, so the run
-  // degrades to its per-type feed (the intended `per_entity` fallback).
-  for (const automation of webhookAutomations) {
-    if (chainIds.has(automation.id)) continue;
-
+  // per-automation pattern/filter gate — only the chain gates of the same
+  // dispatcher (a no-op for a genuine inbound webhook, which carries an empty
+  // chain). The inbound body is exposed to the steps as `trigger.payload.body`
+  // — DATA, never a URL the engine fetches. No entity subject exists for an
+  // external webhook, so the run degrades to its per-type feed (the intended
+  // `per_entity` fallback).
+  //
+  // The EVENT FILTER (pollers plan b14ac588, G1): an automation that lists
+  // `webhookEvents` (and per event `webhookActions`) is dropped HERE, before
+  // the dispatcher, so a delivery it does not answer to writes no run row and
+  // queues no job. None listed: every delivery, as before (pod health names
+  // such an automation). A stored filter the reader refuses fails CLOSED.
+  const webhookDelivery = {
+    event: typeof data?.event === "string" ? data.event : null,
+    action: webhookActionOf(data?.payload),
+  };
+  const filteredWebhookAutomations = webhookAutomations.filter((automation) => {
+    const read = readWebhookFilter(automation.triggerConfig);
+    if (!read.ok) {
+      logger.warn(
+        { automationId: automation.id, error: read.error },
+        "Webhook automation skipped — its event filter cannot be read"
+      );
+      return false;
+    }
+    if (read.filter && !webhookDelivery.event) {
+      logger.warn(
+        { automationId: automation.id, webhookSubscriptionId },
+        "Webhook automation skipped — it filters on events and the delivery named none (no event header)"
+      );
+    }
+    return webhookDeliveryMatches(read.filter, webhookDelivery);
+  });
+  const webhookDecisions = decideDispatch({
+    cause,
+    automations: filteredWebhookAutomations.map((automation) => ({
+      id: automation.id,
+      automation,
+      match: () => true as const,
+    })),
+  });
+  for (const { candidate } of webhookDecisions.runs) {
+    const { automation } = candidate;
     logger.info(
       {
         automationId: automation.id,

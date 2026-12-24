@@ -46,16 +46,21 @@ import {
   checkHubRateLimit,
   type HubRateLimitCause,
 } from "../../utils/hub-protocol-rate-limit.js";
-import { tools, openWorldToolNames } from "./tools/index.js";
+import { tools } from "./tools/index.js";
+import { toolUntimed } from "./define-tool.js";
 import { effectiveToolCall } from "./call-tool-name.js";
 import {
-  classifyMcpToolCall,
+  DEADLINE_HEADER,
+  type HubGuardExemption,
+  parseClientDeadlineMs,
   REQUEST_TIMEOUT,
   runGuarded,
   TOO_MANY_IN_FLIGHT,
   UNCOUNTED_KEY_TYPES,
 } from "../../middleware/hub-request-guard.js";
 import { createMCPServer, groundingBudgetBytes } from "./index.js";
+import { readAiAvailabilityFor } from "../../services/ai-availability/read.js";
+import { aiAvailabilityAgentLine } from "../../services/ai-availability/for-agents.js";
 import { resolveUiRendererFromDb } from "./ui-tools.js";
 import { loadKeyToolAccess } from "./tool-access.js";
 import { resolveIssuer } from "../oauth/config.js";
@@ -71,6 +76,8 @@ import {
   runWithCallingKey,
   runWithGrant,
   runWithClientKey,
+  runWithRunReport,
+  getRequestRunReport,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -90,9 +97,14 @@ import {
 } from "@synap/database";
 import { reportRunnerState } from "../../services/focus-sessions/session-runners.js";
 import {
+  fencedProcessesAmong,
+  withFencedHeader,
+} from "../../services/focus-sessions/run-fence.js";
+import {
   loadEntityUsage,
   usageByWorkspace,
 } from "../../services/discover/usage-aggregate.js";
+import { podScopeForInstructions } from "../../services/pod-purpose/pod-purpose.js";
 
 /** Workspaces named individually before collapsing to a summary count. */
 const GROUNDING_WS_LIMIT = 12;
@@ -171,7 +183,9 @@ export function formatGrounding(
 
 /** Exported for the usage-aggregate parity test only. */
 export async function buildGrounding(
-  userId: string
+  userId: string,
+  /** The pod's purpose line, which leads the instructions and so takes room. */
+  scopeLine?: string
 ): Promise<string | undefined> {
   try {
     const memberRows = await db
@@ -180,20 +194,26 @@ export async function buildGrounding(
       .where(eq(workspaceMembers.userId, userId));
     const wsIds = memberRows.map((r) => r.workspaceId);
     // Best-effort project names — grounding is cheap (one extra query, no join).
-    // Projects lead: a project is a company/initiative (the primary lens).
+    // Projects lead: the work the person has going.
     const projRows = await db
       .select({ name: projects.name })
       .from(projects)
       .where(eq(projects.userId, userId));
     const projNames = projRows.map((p) => p.name).filter(Boolean);
+    // AI not available leads (one line, only then): an agent that knows it
+    // points the person at it instead of retrying. Best-effort like the rest.
+    const aiLine = await readAiAvailabilityFor(userId)
+      .then((view) => aiAvailabilityAgentLine(view))
+      .catch(() => "");
     const projPart =
-      projNames.length === 0
+      (aiLine ? `${aiLine} ` : "") +
+      (projNames.length === 0
         ? ""
         : projNames.length <= 6
-          ? `Projects (commitments): ${projNames.join(", ")}. `
-          : `${projNames.length} projects (commitments). `;
+          ? `Projects: ${projNames.join(", ")}. `
+          : `${projNames.length} projects. `);
     if (wsIds.length === 0) {
-      if (projNames.length === 0) return undefined;
+      if (!projPart) return undefined;
       return `${projPart}No workspaces yet. Tools default to pod-wide scope.`;
     }
     const wsRows = await db
@@ -202,7 +222,7 @@ export async function buildGrounding(
       .where(inArray(workspaces.id, wsIds));
     const named = wsRows.filter((w) => Boolean(w.name));
     if (named.length === 0) {
-      if (projNames.length === 0) return undefined;
+      if (!projPart) return undefined;
       return `${projPart}No workspaces yet. Tools default to pod-wide scope.`;
     }
 
@@ -215,7 +235,7 @@ export async function buildGrounding(
       formatGrounding(
         projPart,
         named.map((w) => ({ ...w, n: counts.get(w.id)?.count ?? 0 })),
-        groundingBudgetBytes()
+        groundingBudgetBytes(undefined, scopeLine)
       ) || undefined
     );
   } catch {
@@ -384,18 +404,20 @@ function jsonRpcTimedOut(id: unknown, timeoutMs: number) {
 }
 
 /**
- * The tools that declare `openWorldHint` (static list). A failed read is not
- * cached and not hidden: it is logged, and the call is guarded like any other.
+ * The exemption of one MCP `tools/call`, from the tool's definition
+ * (`toolUntimed`: its `untimed`, or `openWorldHint`). A failed read is not
+ * hidden: it is logged, and the call is guarded like any other.
  */
-let openWorldTools: Promise<Set<string>> | undefined;
-async function mcpOpenWorldTools(): Promise<ReadonlySet<string>> {
+function mcpCallExemption(
+  toolName: string | undefined,
+  args: Record<string, unknown>
+): HubGuardExemption | null {
+  if (!toolName) return null;
   try {
-    openWorldTools ??= openWorldToolNames();
-    return await openWorldTools;
+    return toolUntimed(toolName, args);
   } catch (err) {
-    openWorldTools = undefined;
-    logger.warn({ err }, "could not read the open-world MCP tool list");
-    return new Set();
+    logger.warn({ err }, "could not read the MCP tool definitions");
+    return null;
   }
 }
 
@@ -651,8 +673,13 @@ mcpHttpApp.post("/", async (c) => {
   // (it lands in the server's `instructions`). Fetch it ONLY for initialize — a
   // tools/call request would otherwise pay 2 DB queries for instructions no one
   // re-reads. (Stateless mode rebuilds the server per request, hence the gate.)
+  // What this pod is for (R4) leads the instructions: read at initialize
+  // only, best-effort (a failed read says "unset", today's words).
+  const scopeLine = isInitialize
+    ? (await podScopeForInstructions()).line
+    : undefined;
   const grounding = isInitialize
-    ? await buildGrounding(effectiveUserId)
+    ? await buildGrounding(effectiveUserId, scopeLine)
     : undefined;
   // An ENTRY key's instructions name only the tools it lists (V1 D4). Read at
   // initialize only — the one request whose `instructions` a client reads.
@@ -690,7 +717,9 @@ mcpHttpApp.post("/", async (c) => {
       keyType: keyRecord.keyType,
       linkedUserId: keyRecord.linkedUserId,
       isAgent,
-    }
+    },
+    // R4: what this pod is for, first in the instructions.
+    scopeLine
   );
   await server.connect(transport);
 
@@ -710,14 +739,29 @@ mcpHttpApp.post("/", async (c) => {
                 c.req.header(MODEL_HEADER) ?? metaString(MODEL_META_KEY),
                 c.req.header(MODEL_PROVIDER_HEADER) ??
                   metaString(MODEL_PROVIDER_META_KEY),
-                () => {
-                  // 0384: what the runner says it is doing, recorded off the request path.
-                  void reportRunnerState();
-                  // W1: the key's grant bounds every write gate and scoped read below.
-                  return runWithGrant(grant, () =>
-                    transport.handleRequest(c.req.raw, { parsedBody })
-                  );
-                }
+                () =>
+                  // 0497: what a worker's run says about itself (its session,
+                  // its live runs, its end), parsed once.
+                  runWithRunReport(
+                    (name) => c.req.header(name),
+                    async () => {
+                      // 0384: what the runner says it is doing, recorded off the request path.
+                      void reportRunnerState({
+                        personId: effectiveUserId,
+                        agentUserId: agentUserId ?? null,
+                      });
+                      // 0510: the worker's poll names its live runs; the
+                      // reply names those that were replaced.
+                      const fenced = fencedProcessesAmong(
+                        getRequestRunReport()?.running
+                      );
+                      // W1: the key's grant bounds every write gate and scoped read below.
+                      const res = await runWithGrant(grant, () =>
+                        transport.handleRequest(c.req.raw, { parsedBody })
+                      );
+                      return withFencedHeader(res, await fenced);
+                    }
+                  )
               ),
             c.req.header(CONVERSATION_CWD_HEADER) ??
               metaString(CONVERSATION_CWD_META_KEY),
@@ -739,17 +783,21 @@ mcpHttpApp.post("/", async (c) => {
     method?: string;
     params?: { name?: unknown; arguments?: unknown };
   } | null;
-  const calledName =
+  const called =
     rpc?.method === "tools/call"
-      ? effectiveToolCall(rpc.params?.name, rpc.params?.arguments).name
+      ? effectiveToolCall(rpc.params?.name, rpc.params?.arguments)
       : undefined;
-  const toolName = typeof calledName === "string" ? calledName : undefined;
+  const toolName = typeof called?.name === "string" ? called.name : undefined;
   const rpcId = rpc?.id ?? null;
   return runGuarded(
     {
       key: UNCOUNTED_KEY_TYPES.has(keyRecord.keyType) ? null : keyRecord.id,
       route: `MCP ${rpc?.method ?? "?"}${toolName ? ` ${toolName}` : ""}`,
-      exemption: classifyMcpToolCall(toolName, await mcpOpenWorldTools()),
+      exemption: mcpCallExemption(toolName, called?.args ?? {}),
+      // The caller's budget (the control plane's hop): a timed call answers
+      // before it, a guarded write answers `pending` (write-requests.ts).
+      clientDeadlineMs: parseClientDeadlineMs(c.req.header(DEADLINE_HEADER)),
+      signal: c.req.raw.signal,
     },
     () => mcpCall(),
     {

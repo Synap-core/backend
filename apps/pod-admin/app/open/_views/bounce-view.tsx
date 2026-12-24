@@ -1,40 +1,35 @@
 "use client";
 
 /**
- * A kind the web does not host: a card that NAMES the object and hands it to
- * the app.
+ * A kind pod admin has no page for: a card that NAMES the object.
  *
  * The name comes from `diagnose.resolveOpen` — the one user-floored "what is
  * this id?" body the desktop and the CLI already read — instead of the six
  * per-kind `get` queries this card used to fan out (each with its own return
  * shape to dig the name out of). `bounceReceipt` only trusts the answer when
  * the resolver agrees on the kind. A lookup that fails, is forbidden, or finds
- * nothing leaves the card exactly as it was without one: the exit renders
- * regardless, because a receipt that errors is worse than a bounce that works.
+ * nothing leaves the card exactly as it was without one.
  *
- * `cell` is never looked up: `synap://open/cell/<id>` addresses a registered
+ * `cell` is never looked up: `/open/cell/<id>` addresses a registered
  * cell TYPE KEY, not a row. `settings` addresses a section name. Both fail the
  * uuid gate.
  *
  * A kind the console also has an admin page for (a space, a Settings section
- * the console covers) leads with that page ("See this space here"); the app
- * link is then the second door. A member is not offered the page: it is
- * pod-admin only and would answer /forbidden (`objectWebAlternative` asks the
- * console's audience rule). What the card says and offers is `bounceCard`:
- * never a list of our object kinds, and always the app, where the work is
- * done (decision 94cd8636).
+ * the console covers) leads with that page ("See this space here"). A member
+ * is not offered the page: it is pod-admin only and would answer /forbidden
+ * (`objectWebAlternative` asks the console's audience rule). What the card
+ * says is `bounceCard`: never a list of our object kinds.
  */
 
 import { Button } from "@heroui/react";
 import Link from "next/link";
 
 import { trpc } from "../../../lib/trpc";
-import { bounceAddressParams, bounceCard, bounceReceipt } from "../open-model";
+import { bounceCard, bounceReceipt } from "../open-model";
 import { labelForOpenType, type KnownOpenType } from "../open-params";
 import { formatRelative, isUuid } from "../../../lib/format";
 import { objectWebAlternative } from "../../../lib/open-in";
 import { OpenLoading, OpenObject } from "../open-shell";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 
 const PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000";
@@ -84,13 +79,6 @@ export function BounceView({
     viewerIsPodAdmin ? "admin" : "member"
   );
   const card = bounceCard({ consolePage: !!consolePage });
-  const appLink = (
-    <OpenInAppLink
-      type={type}
-      id={id}
-      params={bounceAddressParams(type, resolved.data)}
-    />
-  );
   return (
     <OpenObject
       header={{
@@ -108,10 +96,7 @@ export function BounceView({
           >
             {consolePage.label}
           </Button>
-        ) : (
-          appLink
-        ),
-        secondaryActions: card.app === "secondary" ? appLink : undefined,
+        ) : undefined,
       }}
       facts={facts.length > 0 ? facts : undefined}
       advanced={

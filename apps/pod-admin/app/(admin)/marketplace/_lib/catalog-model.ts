@@ -11,27 +11,36 @@
  */
 
 import {
-  OBJECT_KINDS,
-  OBJECT_KIND_ALIASES,
   TOOL_KIND_LABELS,
   resolveObjectNoun,
+  resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
+import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { formatRelative } from "../../../../lib/format";
+import type { en as installCopy } from "./install-copy";
 import type { CatalogSource, InstallOutcome } from "./types";
+import { readableError } from "../../../../lib/format";
 
 /** The chip/badge word for a catalog kind, from its registry kind. */
 export function catalogKindLabel(objectKind: string): string {
   return TOOL_KIND_LABELS[objectKind] ?? resolveObjectNoun(objectKind);
 }
 
-/** "1 rule" / "3 rules" — both words from the registry, never `+ "s"`. */
-export function countNoun(kind: string, count: number): string {
-  const canonical = OBJECT_KIND_ALIASES[kind] ?? kind;
-  const entry = OBJECT_KINDS[canonical];
+/**
+ * "1 rule" / "3 rules" — both words from the vocabulary door (never `+ "s"`),
+ * in `locale` when given (the console's), else the ambient catalog locale.
+ */
+export function countNoun(
+  kind: string,
+  count: number,
+  locale?: Locale
+): string {
   const word =
     count === 1
-      ? (entry?.label ?? resolveObjectNoun(kind))
-      : (entry?.labelPlural ?? resolveObjectNoun(kind));
+      ? resolveObjectNoun(kind, locale)
+      : locale
+        ? resolveObjectNounPlural(kind, locale)
+        : resolveObjectNounPlural(kind);
   return `${count} ${word.toLowerCase()}`;
 }
 
@@ -76,29 +85,63 @@ export function catalogFreshness(
 }
 
 /**
- * Why Install is still disabled on a checked plan, in one line — or null when
- * it can be pressed. The first unmet condition wins, in the order the page
- * reads top to bottom.
+ * Why "Add it to my pod" is still disabled on a checked plan, in one line, or
+ * null when it can be pressed. The first unmet condition wins, in the order
+ * the Review step reads top to bottom. Worded in the install's catalog.
  */
-export function installBlockedHint(state: {
-  ok: boolean;
-  /** Labels of the required fields still empty. */
-  missing: string[];
-  unconfirmed: boolean;
-}): string | null {
-  if (!state.ok) {
-    return "It can't install until the problems listed above are fixed.";
+export function installBlockedHint(
+  t: TFunction<typeof installCopy>,
+  state: {
+    ok: boolean;
+    /** Labels of the required fields still empty. */
+    missing: string[];
+    unconfirmed: boolean;
   }
+): string | null {
+  if (!state.ok) return t("review.blocked");
   if (state.missing.length > 0) {
-    return `Fill in ${state.missing.join(", ")} first.`;
+    return t("review.fill", { fields: state.missing.join(", ") });
   }
-  if (state.unconfirmed) {
-    return "Tick each box above to confirm, then install.";
-  }
+  if (state.unconfirmed) return t("review.tick");
   return null;
 }
 
 export type InstallTone = "healthy" | "stale";
+
+/**
+ * Whether a tool just added can reach its service, as the pod's install
+ * result says it (`result.connection`, the installed card's own connection).
+ * `state` is null only when no tool needs a connection; `unverified` is a
+ * connection the pod could not check.
+ */
+export interface InstallConnection {
+  required: boolean;
+  state:
+    "connected" | "missing" | "expired" | "unavailable" | "unverified" | null;
+}
+
+const CONNECTION_STATES = new Set([
+  "connected",
+  "missing",
+  "expired",
+  "unavailable",
+  "unverified",
+]);
+
+/**
+ * The install result's `connection`, read: null when the result carries none
+ * (another kind, or a pod older than the field), so nothing is claimed.
+ */
+export function installConnectionOf(result: unknown): InstallConnection | null {
+  const c = (result as { connection?: unknown } | null)?.connection as
+    { required?: unknown; state?: unknown } | null | undefined;
+  if (!c || typeof c !== "object" || typeof c.required !== "boolean")
+    return null;
+  if (!c.required) return { required: false, state: null };
+  return typeof c.state === "string" && CONNECTION_STATES.has(c.state)
+    ? { required: true, state: c.state as InstallConnection["state"] }
+    : { required: true, state: "unverified" };
+}
 
 export interface InstallSummary {
   tone: InstallTone;
@@ -107,6 +150,11 @@ export interface InstallSummary {
   workspaceId: string | null;
   /** Set when the install became a proposal someone must approve. */
   proposalId: string | null;
+  /**
+   * A tool's connection, as the pod reported it with the install; null for
+   * any other kind (and for a pod that reports none).
+   */
+  connection: InstallConnection | null;
 }
 
 type Bag = Record<string, unknown>;
@@ -123,8 +171,20 @@ function strings(value: unknown): string[] {
     : [];
 }
 
+/** A part that failed, with the pod's sentence only when it is one. */
+function nameAndWhy(name: unknown, why: unknown): string {
+  const words = typeof why === "string" ? readableError(why) : undefined;
+  return words ? `${String(name)} (${words})` : String(name);
+}
+
 function done(sentence: string, tone: InstallTone = "healthy"): InstallSummary {
-  return { tone, sentence, workspaceId: null, proposalId: null };
+  return {
+    tone,
+    sentence,
+    workspaceId: null,
+    proposalId: null,
+    connection: null,
+  };
 }
 
 function describeTemplate(result: Bag): InstallSummary {
@@ -135,10 +195,13 @@ function describeTemplate(result: Bag): InstallSummary {
     return {
       tone: "stale",
       sentence: `The space is there, but part of the package did not apply${
-        typeof failed.message === "string" ? `: ${failed.message}` : "."
+        readableError(String(failed.message ?? ""))
+          ? `: ${readableError(String(failed.message))}`
+          : "."
       } Install again to resume.`,
       workspaceId,
       proposalId: null,
+      connection: null,
     };
   }
   return {
@@ -149,6 +212,7 @@ function describeTemplate(result: Bag): InstallSummary {
         : "Already installed — the pod brought the existing space in line with this package.",
     workspaceId,
     proposalId: null,
+    connection: null,
   };
 }
 
@@ -167,7 +231,7 @@ function describeAutomation(result: Bag): InstallSummary {
   if (errors.length > 0) {
     parts.push(
       `${countNoun("automation", errors.length)} could not be added: ${errors
-        .map((e) => `${String(e.name)} (${String(e.message)})`)
+        .map((e) => nameAndWhy(e.name, e.message))
         .join("; ")}.`
     );
   }
@@ -187,11 +251,49 @@ function describeView(result: Bag): InstallSummary {
   if (failed.length > 0) {
     parts.push(
       `${countNoun("view", failed.length)} could not be added: ${failed
-        .map((f) => `${String(f.name)} (${String(f.error)})`)
+        .map((f) => nameAndWhy(f.name, f.error))
         .join("; ")}.`
     );
   }
   return done(parts.join(" "), failed.length > 0 ? "stale" : "healthy");
+}
+
+/**
+ * A tool: added, or brought up to date, and whether it can reach its service
+ * (`result.connection`, the installed card's own). `created` is the
+ * applier's ledger, never a boolean: the container's own status says whether
+ * it was already there. It reads as working only when the connection is
+ * connected or the tool needs none; a result that says nothing about the
+ * connection (an older pod) claims nothing.
+ */
+function describeCapability(result: Bag): InstallSummary {
+  const container = (result.created as { container?: { status?: unknown } })
+    ?.container;
+  const added =
+    container?.status === "reused"
+      ? "Already on your pod — the install brought it up to date."
+      : "Installed.";
+  const connection = installConnectionOf(result);
+  const summary = (sentence: string, tone: InstallTone): InstallSummary => ({
+    ...done(sentence, tone),
+    connection,
+  });
+  if (!connection) {
+    return summary(`${added} Could not check the connection.`, "stale");
+  }
+  if (!connection.required || connection.state === "connected") {
+    return summary(added, "healthy");
+  }
+  switch (connection.state) {
+    case "missing":
+      return summary(`${added} Not connected yet.`, "stale");
+    case "expired":
+      return summary(`${added} Needs you to reconnect.`, "stale");
+    case "unavailable":
+      return summary(`${added} This pod can't connect it yet.`, "stale");
+    default:
+      return summary(`${added} Could not check the connection.`, "stale");
+  }
 }
 
 /**
@@ -206,6 +308,7 @@ export function describeInstall(outcome: InstallOutcome): InstallSummary {
         "Sent for review. It installs once someone with access approves it.",
       workspaceId: null,
       proposalId: outcome.proposalId,
+      connection: null,
     };
   }
   const result = outcome.result as Bag;
@@ -217,11 +320,7 @@ export function describeInstall(outcome: InstallOutcome): InstallSummary {
     case "view":
       return describeView(result);
     case "capability":
-      return done(
-        result.created === false
-          ? "Already installed — nothing new was added."
-          : "Installed."
-      );
+      return describeCapability(result);
     case "cell":
       return done(
         result.changeType === "updated"

@@ -48,15 +48,24 @@ export const ONBOARDING_PRESETS: ReadonlyArray<{
   },
 ];
 
-/** Should the step show? Only once it is KNOWN there is no saved choice. */
+/**
+ * Should the step show? Only once it is KNOWN there is no saved choice, and
+ * only to whoever is shown the admin console: a member (and a pod owner who
+ * keeps operations off) is never asked, and reviews in the default layout,
+ * by kind of decision (founder, 15 Dec 2026, managed pods U5: no
+ * power-user choice reaches a member; Settings › Review still lets them
+ * change it).
+ */
 export function showReviewOnboarding(args: {
   prefsLoaded: boolean;
   prefsFailed: boolean;
   hasSavedChoice: boolean;
   waiting: number;
   narrowed: boolean;
+  role: "admin" | "member";
 }): boolean {
   return (
+    args.role === "admin" &&
     args.prefsLoaded &&
     !args.prefsFailed &&
     !args.hasSavedChoice &&

@@ -5,7 +5,9 @@ name: Pod observations
 # posted as ONE observation to the pod's Hub door `observations.append`
 # (dev.pr_opened / dev.pr_merged / dev.pr_closed / ci.finished); the pod's
 # PR → session resolver moves the session that recorded the PR. The script
-# holds the event → observation map: scripts/pod-observation.mjs.
+# holds the event → observation map: scripts/pod-observation.mjs. A failed
+# run's ci.finished also carries where it broke (failing job, step and a
+# redacted log tail), read with this job's token: hence `actions: read`.
 #
 # Opt-in. The job runs only when the repo VARIABLE `SYNAP_POD_OBSERVATIONS`
 # is `on`, and it posts only when BOTH repo secrets are set:
@@ -15,24 +17,46 @@ name: Pod observations
 # without it, every CI run on every branch queued one runner here just to
 # print "Nothing posted" (74 such runs waited ahead of PR checks on
 # 2026-10-27). A job skipped by its `if` takes no runner.
-# A fork's PR (or Dependabot's) gets no secrets, so the script prints
-# "Nothing posted" and exits 0. A key the pod refuses (a grant without
-# `event.create`, HTTP 401/403) is a warning and exit 0, not a red check.
+# A fork's PR is never reported: the job `if` skips a run whose head repo is
+# not this repo, and the script refuses one too (Dependabot's gets no Actions
+# secrets, so the script prints "Nothing posted" and exits 0). A key the pod
+# refuses (a grant without `event.create`, HTTP 401/403) is a warning and
+# exit 0, not a red check.
+#
+# SECURITY: why PR events come as a workflow_run of "PR events". On
+# `pull_request` the workflow file AND the checked-out script come from the
+# PR branch, and the job would hold SYNAP_OBS_KEY: anyone able to push a
+# branch could edit either and read the key, which posts any dev.* / ci.*
+# fact to the pod. `pull_request_target` (#2282) is refused by GitHub on
+# this public repository: 200 of 200 of its runs here ended in
+# startup_failure, so no PR fact was posted from 20 Dec (depends-on.yml's
+# header: the same restriction since 2 Dec). So pr-events.yml runs on
+# pull_request with NO secret, no checkout and no PR code, and its finished
+# run wakes this file's default-branch copy (workflow_run), which reads the
+# PR from the API (scripts/pod-observation.mjs prEventObservation) and never
+# anything that run produced. NEVER check out, build, install or execute PR
+# code (head sha, head ref, merge ref) in this workflow: only the default
+# branch's scripts/pod-observation.mjs.
 #
 # workflow_run only fires from the copy of this file on the default branch,
 # so ci.finished starts after this file is merged.
 
 on:
-  pull_request:
-    types: [opened, reopened, closed]
   workflow_run:
-    workflows: ["CI"]
+    # "PR events" (pr-events.yml): a PR opened, reopened or closed.
+    workflows: ["CI", "PR events"]
     types: [completed]
 
 permissions:
   contents: read
-  # ci.finished reads the run's PR body for its `Pod session:` line.
+  # ci.finished reads the run's PR body for its `Pod session:` line; a
+  # "PR events" run reads its whole PR (state, merge, body).
   pull-requests: read
+  # A failed ci.finished reads the run's jobs and the failing job's log
+  # (GET .../actions/runs/{id}/jobs, .../actions/jobs/{id}/logs) for its
+  # `failure` excerpt. A permissions block sets every unlisted scope to none,
+  # so without this both reads are refused.
+  actions: read
 
 # DEBOUNCE (2026-10-29, lane cispeed): ~12 of ~50 queued backend runs at
 # 2026-10-28 22:20Z were this workflow, one per finished CI run, each waiting
@@ -40,13 +64,13 @@ permissions:
 # a PR branch is superseded by the next one for that branch: when a newer CI
 # run of the same branch finishes while the older post is still waiting or
 # running, the older post is cancelled and the newer one is posted. A
-# pull_request event (dev.pr_opened / pr_merged / pr_closed) and every main
-# run keep their own group: they are never dropped.
+# "PR events" run (dev.pr_opened / pr_merged / pr_closed) and every main run
+# keep their own group: they are never dropped.
 # The owner's intent for the rest is unknown, so nothing else changed: every
 # conclusion is still posted (cancelled included, CI_STATUS in
 # scripts/pod-observation.mjs), for every branch.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.name == 'CI' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -56,17 +80,14 @@ jobs:
     timeout-minutes: 3
     # A run of a fork's code is not reported (the script also refuses it).
     if: >-
-      vars.SYNAP_POD_OBSERVATIONS == 'on' && (
-        github.event_name == 'pull_request' ||
-        github.event.workflow_run.head_repository.full_name == github.repository
-      )
+      vars.SYNAP_POD_OBSERVATIONS == 'on' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     steps:
-      # Only the script. A pull_request event checks out the PR head (its
-      # merge ref may be gone once merged); a workflow_run checks out the
-      # default branch, never the run's code.
+      # Only the script, ALWAYS from the default branch.
+      # Never the PR head: this job holds SYNAP_OBS_KEY (see SECURITY above).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/pod-observation.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false

@@ -11,6 +11,15 @@
  * proposed twice.
  */
 
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -27,23 +36,39 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
+  const { automations } = await import("@synap/database/schema");
   return {
     ...actual,
-    getDb: async () => ({
-      query: { automations: { findFirst: async () => h.automation } },
-      update: () => ({
-        set: (v: Record<string, unknown>) => ({
+    getDb: async () => {
+      const handle: Record<string, unknown> = {
+        query: { automations: { findFirst: async () => h.automation } },
+        update: () => ({
+          set: (v: Record<string, unknown>) => ({
+            // Awaited directly, or with `.returning()` (the status door).
+            where: () => {
+              h.updates.push(v);
+              const rows = Promise.resolve([{ id: "row" }]) as Promise<
+                unknown[]
+              > & { returning: () => Promise<unknown[]> };
+              rows.returning = async () => [{ id: "row" }];
+              return rows;
+            },
+          }),
+        }),
+        // Counts the automation's own delete; the `starter` sync's delete on
+        // `playbook_automations` always runs and is not what this test counts.
+        delete: (table: unknown) => ({
           where: async () => {
-            h.updates.push(v);
+            if (table === automations) h.deletes++;
           },
         }),
-      }),
-      delete: () => ({
-        where: async () => {
-          h.deletes++;
-        },
-      }),
-    }),
+      };
+      // The delete and flow-update doors run their write and the `starter`
+      // sync in one transaction (`syncPlaybookRunStarters`).
+      handle.transaction = async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn(handle);
+      return handle;
+    },
   };
 });
 
@@ -182,6 +207,16 @@ describe("a person writes directly", () => {
   });
 });
 
+describe("an archived automation", () => {
+  it("is not revived through update: activate is the way back", async () => {
+    h.automation.status = "archived";
+    await expect(caller().update({ id: ID, status: "active" })).rejects.toThrow(
+      /archived/
+    );
+    expect(h.updates).toEqual([]);
+  });
+});
+
 describe("a key that is not an agent is bounded by its grant", () => {
   it("refuses update / pause / delete / activate the grant does not name", async () => {
     const g = grantOf(["automation.read", "automation.create"]);
@@ -189,7 +224,7 @@ describe("a key that is not an agent is bounded by its grant", () => {
     // person's scoped key is refused before its grant is even read.
     await expect(
       runWithGrant(g, () => caller().update({ id: ID, name: "x" }))
-    ).rejects.toThrow(/unrestricted full access/);
+    ).rejects.toThrow(/acts on everything you own/);
     await expect(
       runWithGrant(g, () => caller().pause({ id: ID }))
     ).rejects.toThrow(/automation\.update/);
@@ -199,7 +234,7 @@ describe("a key that is not an agent is bounded by its grant", () => {
     h.automation.status = "draft";
     await expect(
       runWithGrant(g, () => caller().activate({ id: ID }))
-    ).rejects.toThrow(/unrestricted full access/);
+    ).rejects.toThrow(/acts on everything you own/);
     expect(h.updates).toEqual([]);
     expect(h.deletes).toBe(0);
   });
@@ -210,5 +245,34 @@ describe("a key that is not an agent is bounded by its grant", () => {
     await runWithGrant(g, () => caller().delete({ id: ID }));
     expect(h.updates).toHaveLength(1);
     expect(h.deletes).toBe(1);
+  });
+});
+
+describe("an agent's edit says why (synap_update_automation, Hub PATCH)", () => {
+  it("the reason reaches the gate and stays out of the replayed change", async () => {
+    h.gateResult = {
+      granted: false,
+      proposalId: "proposal-2",
+      proposalType: "automation.update",
+    };
+    const result = await runWithActingAgent(AGENT, () =>
+      caller().update({
+        id: ID,
+        name: "Renamed",
+        reasoning: "The founder asked for a shorter name.",
+      })
+    );
+    expect(result).toMatchObject({
+      status: "proposed",
+      proposalId: "proposal-2",
+    });
+    expect(h.gateCalls[0]).toMatchObject({
+      action: "update",
+      reasoning: "The founder asked for a shorter name.",
+    });
+    const replayed = (
+      h.gateCalls[0]!.data as { update: Record<string, unknown> }
+    ).update;
+    expect(replayed).toEqual({ id: ID, name: "Renamed" });
   });
 });

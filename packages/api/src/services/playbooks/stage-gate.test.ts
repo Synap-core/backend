@@ -105,8 +105,10 @@ import {
   applyStageGateOnAdvance,
   checkGateFailing,
   checkGateHold,
+  checkGatePause,
   findStage,
   CHECK_GATE_UNEVALUATED,
+  JUDGE_RETRY_AFTER_MS,
 } from "./stage-gate.js";
 
 const SESSION_ID = "11111111-2222-4333-8444-555555555555";
@@ -138,7 +140,12 @@ function advance(toStage: string) {
 
 beforeEach(() => {
   evaluateCalls.length = 0;
-  evaluation = { status: "evaluated", criteria: [], evaluations: [] };
+  evaluation = {
+    status: "evaluated",
+    results: [],
+    criteria: [],
+    evaluations: [],
+  };
   updates.length = 0;
   proposalCalls.length = 0;
   updateReturns = [{ id: SESSION_ID }];
@@ -294,6 +301,7 @@ describe("check gate", () => {
   it("evaluates the stage being LEFT, and passes without pausing or filing", async () => {
     evaluation = {
       status: "evaluated",
+      results: [],
       criteria: buildCriteria,
       evaluations: [{ criterionKey: "tests", verdict: "pass" }],
     };
@@ -314,6 +322,7 @@ describe("check gate", () => {
   it("a failing required criterion pauses the session — and files NO proposal", async () => {
     evaluation = {
       status: "evaluated",
+      results: [],
       criteria: buildCriteria,
       evaluations: [{ criterionKey: "tests", verdict: "fail" }],
     };
@@ -324,9 +333,69 @@ describe("check gate", () => {
       failing: ["tests"],
       paused: true,
     });
+    // A verdict: the stage's `onFail` applies (advance-stage.ts).
+    expect(result).not.toHaveProperty("notJudged");
     expect(updates).toHaveLength(1);
     expect(updates[0].status).toBe("paused");
     expect(proposalCalls).toHaveLength(0);
+  });
+
+  // The 20 Nov 2026 stall (findings 881e0b61, 0f4fd344): the judge got an
+  // account-quota 429, its criteria were skipped, and the gate sent the run
+  // back a stage as if the work had failed.
+  const JUDGED = [
+    {
+      key: "audit",
+      statement: "The audit cites file:line",
+      check: { kind: "judge" },
+      stageKey: "build",
+    },
+  ];
+  const QUOTA =
+    "The AI judge could not run: This account has used up its monthly AI quota.";
+  const notJudged = (key: string) => ({
+    key,
+    status: "skipped",
+    reason: QUOTA,
+    failureClass: "account_quota",
+  });
+
+  it("a judge that could not run HOLDS the gate: why, and the owner's way out", async () => {
+    evaluation = {
+      status: "evaluated",
+      results: [notJudged("audit")],
+      criteria: JUDGED,
+      evaluations: [],
+    };
+    const result = await advance("ship");
+    expect(result).toMatchObject({
+      kind: "check",
+      passed: false,
+      failing: ["audit"],
+      paused: true,
+      notJudged: true,
+    });
+    const reason = (result as { reason?: string }).reason ?? "";
+    expect(reason).toContain(QUOTA);
+    expect(reason).toContain('the owner can grade "audit" by hand');
+    expect(updates[0].status).toBe("paused");
+    expect(proposalCalls).toHaveLength(0);
+  });
+
+  it("a real fail beside a criterion the judge could not run is still a miss", async () => {
+    evaluation = {
+      status: "evaluated",
+      results: [notJudged("audit")],
+      criteria: [...JUDGED, ...buildCriteria],
+      evaluations: [{ criterionKey: "tests", verdict: "fail" }],
+    };
+    const result = await advance("ship");
+    expect(result).toMatchObject({ passed: false, paused: true });
+    expect((result as { failing: string[] }).failing.sort()).toEqual([
+      "audit",
+      "tests",
+    ]);
+    expect(result).not.toHaveProperty("notJudged");
   });
 
   it("an evaluation that did not RUN holds the gate — it never reads as clean", async () => {
@@ -482,5 +551,38 @@ describe("checkGateFailing", () => {
     expect(held.reason).toContain(
       'Output "pull-request" is owed here, but "pr-merged" decides it later, so completing it does not meet it now: name it by outputKey "pull-request" in a criterion of this step.'
     );
+  });
+});
+
+describe("checkGatePause: when a held check gate is graded again", () => {
+  const NOW = new Date("2026-11-21T10:00:00.000Z");
+  const retry = new Date(NOW.getTime() + JUDGE_RETRY_AFTER_MS).toISOString();
+  const pause = (measure: Parameters<typeof checkGatePause>[2]) =>
+    checkGatePause("review", "work", measure, NOW).hold;
+
+  it("a payer's AI state waits on AI coming back", () => {
+    expect(
+      pause({ failing: ["audit"], notJudged: true, judgeOut: "payer" })
+    ).toMatchObject({ on: "external", until: { moves: "ai:available" } });
+  });
+
+  it("the AI service's own state retries on a date: the pull cannot see it end", () => {
+    expect(
+      pause({ failing: ["audit"], notJudged: true, judgeOut: "service" })
+    ).toMatchObject({ on: "external", until: { date: retry } });
+  });
+
+  it("another judge fault retries on a date too, the owner's grade still open (decision 8)", () => {
+    expect(pause({ failing: ["audit"], notJudged: true })).toMatchObject({
+      on: "thing",
+      ref: "check:review",
+      until: { date: retry },
+    });
+  });
+
+  it("a real fail has no until: its next move is onFail or the owner's", () => {
+    const hold = pause({ failing: ["audit"] });
+    expect(hold).toMatchObject({ on: "thing", ref: "check:review" });
+    expect(hold).not.toHaveProperty("until");
   });
 });

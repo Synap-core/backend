@@ -25,6 +25,7 @@ import {
   db,
   and,
   eq,
+  inArray,
   or,
   runWithGrant,
   channels,
@@ -190,6 +191,32 @@ async function readRow(
     }>(table, { where: eq(table.id, id), columns, limit: 1 })
   );
   return rows[0] ?? null;
+}
+
+/**
+ * Which of `ids` (uuids; the caller filters the rest) `p` may read in
+ * `table`: ONE read through the table's registered floor and the key's
+ * grant, as `canRead` does for one row. A failed read throws, never "none".
+ */
+export async function readableIds(
+  p: Principal,
+  table: { id: AnyPgColumn },
+  ids: readonly string[]
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const columns: Record<string, boolean> = { id: true };
+  if ("workspaceId" in table) columns.workspaceId = true;
+  const rows = await runWithGrant(p.grant, () =>
+    scopedDb(contextOf(p)).findMany<{
+      id: string;
+      workspaceId?: string | null;
+    }>(table, {
+      where: inArray(table.id, [...ids]),
+      columns,
+      limit: ids.length,
+    })
+  );
+  return new Set(rows.map((r) => r.id));
 }
 
 function keyReachesWorkspace(

@@ -87,6 +87,15 @@ export const pdfToPdfParams = z.object({ fileId }).strict();
 export const pdfToMarkdownParams = z.object({ fileId }).strict();
 export const pdfInfoParams = z.object({ fileId }).strict();
 
+/**
+ * A pod DOCUMENT (not a file) to print as a PDF. Named by `documentId`: the
+ * read floor is the document's own (`loadReadableDocument`), run inside the
+ * handler; the text goes only to the pod's own engine.
+ */
+export const pdfFromDocumentParams = z
+  .object({ documentId: z.string().uuid() })
+  .strict();
+
 /** Every PDF verb and its schema, in one table (the runner reads it). */
 export const PDF_VERB_PARAMS = {
   "pdf.ocr": pdfOcrParams,
@@ -97,12 +106,16 @@ export const PDF_VERB_PARAMS = {
   "pdf.to_pdf": pdfToPdfParams,
   "pdf.to_markdown": pdfToMarkdownParams,
   "pdf.info": pdfInfoParams,
+  "pdf.from_document": pdfFromDocumentParams,
 } as const;
 
 export type PdfVerb = keyof typeof PDF_VERB_PARAMS;
 
 /** The verbs that MAKE a new file (everything but the read-only `pdf.info`). */
 export type PdfTransformVerb = Exclude<PdfVerb, "pdf.info">;
+
+/** The verbs whose sources are pod FILES (`fileId` / `fileIds`). */
+export type PdfFileVerb = Exclude<PdfTransformVerb, "pdf.from_document">;
 
 export type PdfVerbInput<V extends PdfVerb> = z.infer<
   (typeof PDF_VERB_PARAMS)[V]

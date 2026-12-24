@@ -67,19 +67,18 @@ import {
   type WorkspaceSettings,
 } from "@synap/database";
 import { isPackageCellRendererType } from "@synap/database/schema";
+import type { StoredBentoBlock } from "@synap-core/types";
+import { readLegacyBlock } from "@synap-core/types/blocks";
+import { AccessContext } from "../access/context.js";
 import { detachMarketSource } from "./capabilities/market-source.js";
+import { readScopeHome } from "./surfaces/scope-home.js";
+import { startPageDefinitionOfHome } from "./workspace-start-page.js";
 
-/** Home/profile bento block as stored in a bento view's `config.blocks`. */
-interface StoredBentoBlock {
-  id?: string;
-  kind?: "widget" | "view";
-  widgetType?: string;
-  viewId?: string;
-  viewName?: string;
-  pos?: { x: number; y: number; w: number; h: number };
-  config?: Record<string, unknown>;
-  overrides?: Record<string, unknown>;
-}
+/**
+ * A home/profile bento tile as stored (`StoredBentoBlock`, the one Block + its
+ * place), plus the `viewName` an exported view tile names its view by.
+ */
+type ExportedBentoBlock = StoredBentoBlock & { viewName?: string };
 
 /**
  * Serialize a live workspace into a `PackageDefinition`. READ-ONLY. The caller
@@ -227,12 +226,17 @@ export async function workspaceToPackageDefinition(opts: {
     slugForProfileId[id] = slug;
 
   /** viewId → viewName inside a bento block list (for re-appliable references). */
-  const deRefBlocks = (blocks: StoredBentoBlock[]): StoredBentoBlock[] =>
+  const deRefBlocks = (
+    blocks: ExportedBentoBlock[]
+  ): Array<Partial<ExportedBentoBlock>> =>
     blocks.map((b) => {
       if (b.kind === "view" && b.viewId) {
         const nm = viewNameById[b.viewId];
-        const next: StoredBentoBlock = { ...b, viewName: nm ?? b.viewName };
-        delete next.viewId;
+        const next: Partial<ExportedBentoBlock> = {
+          ...b,
+          viewName: nm ?? b.viewName,
+        };
+        delete (next as { viewId?: string }).viewId;
         return next;
       }
       return b;
@@ -246,15 +250,25 @@ export async function workspaceToPackageDefinition(opts: {
       const blocks = Array.isArray(
         (v.config as Record<string, unknown>)?.blocks
       )
-        ? ((v.config as Record<string, unknown>).blocks as StoredBentoBlock[])
+        ? ((v.config as Record<string, unknown>).blocks as ExportedBentoBlock[])
         : [];
-      const widgetBlocks = blocks.filter((b) => b.kind === "widget");
-      const viewBlocks = blocks.filter((b) => b.kind === "view");
-      if (widgetBlocks.length > 0) {
-        def.bentoLayout = widgetBlocks.map((b) => ({
-          widgetType: b.widgetType ?? "empty",
+      // Cell tiles in either spelling (legacy `widget`, canonical `cell`),
+      // written in the package's `bentoLayout` wire shape (`widgetType`).
+      const cellTiles = blocks.flatMap((b) => {
+        const block = readLegacyBlock(b);
+        return block?.kind === "cell" && block.cellKey
+          ? [{ b, cellKey: block.cellKey, props: block.props }]
+          : [];
+      });
+      const viewBlocks = blocks.filter(
+        (b): b is Extract<ExportedBentoBlock, { kind: "view" }> =>
+          b.kind === "view"
+      );
+      if (cellTiles.length > 0) {
+        def.bentoLayout = cellTiles.map(({ b, cellKey, props }) => ({
+          widgetType: cellKey,
           pos: b.pos ?? { x: 0, y: 0, w: 4, h: 2 },
-          config: b.config,
+          config: props,
         }));
       }
       if (viewBlocks.length > 0) {
@@ -280,7 +294,7 @@ export async function workspaceToPackageDefinition(opts: {
     if (config && Array.isArray(config.blocks)) {
       config = {
         ...config,
-        blocks: deRefBlocks(config.blocks as StoredBentoBlock[]),
+        blocks: deRefBlocks(config.blocks as ExportedBentoBlock[]),
       };
     }
     emittedViews.push({
@@ -399,7 +413,6 @@ export async function workspaceToPackageDefinition(opts: {
       executor: playbooksTable.executor,
       inputStrategy: playbooksTable.inputStrategy,
       channelSpec: playbooksTable.channelSpec,
-      schedule: playbooksTable.schedule,
       subjectProfile: playbooksTable.subjectProfile,
       status: playbooksTable.status,
       // The track-template half of a definition. Not selected before, so a
@@ -635,45 +648,27 @@ export async function workspaceToPackageDefinition(opts: {
   if (emittedCells.length > 0) def.cells = emittedCells;
 
   // ── Workspace layout ────────────────────────────────────────────────────
-  // Serialize every persisted layout field, not only workspaces that happen to
-  // have sidebar items. In particular, retain an explicit
-  // `primarySurface: null`: that is a meaningful "return to workspace home"
-  // instruction when this package is later reconciled.
-  if (settings.layout) {
-    const liveLayout = settings.layout;
-    const primarySurface = (() => {
-      if (
-        !Object.prototype.hasOwnProperty.call(liveLayout, "primarySurface") ||
-        liveLayout.primarySurface == null ||
-        liveLayout.primarySurface.kind !== "view"
-      ) {
-        return liveLayout.primarySurface;
-      }
-      const viewName = viewNameById[liveLayout.primarySurface.viewId];
-      if (!viewName) {
-        throw new Error(
-          `Cannot export primary view ${liveLayout.primarySurface.viewId}: workspace view not found`
-        );
-      }
-      return {
-        kind: "view" as const,
-        viewName,
-        ...(viewSlugById[liveLayout.primarySurface.viewId]
-          ? { viewSlug: viewSlugById[liveLayout.primarySurface.viewId] }
-          : {}),
-        ...(liveLayout.primarySurface.title
-          ? { title: liveLayout.primarySurface.title }
-          : {}),
-      };
-    })();
+  // The start page is the space's HOME (the surface attached in its `detail`
+  // slot, the one store), written back as the definition's `primarySurface`:
+  // a link document → a url or an app, a cell → a cell, a view → that view by
+  // NAME (and slug); `settings.layout.primarySurface` is the retired mirror and
+  // is not read. A space with no Home exports no `primarySurface`. A document
+  // Home has no start-page form and is left out (a template cannot carry it).
+  const home = await readScopeHome(AccessContext.operator({ userId }), {
+    kind: "workspace",
+    id: workspaceId,
+  });
+  const homeSurface = home
+    ? startPageDefinitionOfHome(home, viewNameById, viewSlugById)
+    : undefined;
+  if (settings.layout || homeSurface) {
+    const liveLayout = settings.layout ?? {};
     const layoutConfig: NonNullable<PackageDefinition["layoutConfig"]> = {
       ...(liveLayout.pinnedApps ? { pinnedApps: liveLayout.pinnedApps } : {}),
       ...(liveLayout.defaultView
         ? { defaultView: liveLayout.defaultView }
         : {}),
-      ...(Object.prototype.hasOwnProperty.call(liveLayout, "primarySurface")
-        ? { primarySurface }
-        : {}),
+      ...(homeSurface ? { primarySurface: homeSurface } : {}),
       ...(Object.prototype.hasOwnProperty.call(liveLayout, "defaultApp")
         ? { defaultApp: liveLayout.defaultApp }
         : {}),
@@ -726,7 +721,6 @@ export interface ExportedPlaybookRow {
   executor: string;
   inputStrategy: unknown;
   channelSpec: unknown;
-  schedule: unknown;
   subjectProfile: unknown;
   status: string;
   scope: string | null;
@@ -790,7 +784,6 @@ export function playbookRowToPackagePlaybook(
     channelSpec: p.channelSpec as NonNullable<
       PackageDefinition["playbooks"]
     >[number]["channelSpec"],
-    schedule: p.schedule as { cron: string } | null,
     subjectProfile: subjectProfile as
       { profileSlug: string; filter?: Record<string, unknown> } | undefined,
     grants,

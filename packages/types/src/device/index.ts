@@ -23,7 +23,9 @@ import {
   seatLine,
   type AgentWriteMode,
 } from "../agents/index.js";
-import { GRANT_PRESETS, resolveHolderAccess } from "../grants/index.js";
+import { computerNameKey } from "../computers/index.js";
+import { CONSOLE_FEATURE_MARKS } from "../console/index.js";
+import { grantPresetByName, resolveHolderAccess } from "../grants/index.js";
 import { resolveObjectNoun, resolveStatusLabel } from "../vocabulary/index.js";
 
 /** `apiKeys.getDeviceRequest` as it arrives over JSON (dates are ISO strings). */
@@ -63,6 +65,22 @@ export interface DeviceRequest {
    * from a pod older than 0395: read `agents`.
    */
   rows?: DeviceRow[];
+  /**
+   * Per row, the person's agent of that engine and job that runs on NO
+   * computer yet: approving can move it here ("Move your Claude Code
+   * here") instead of adding a second one. Absent from an older pod.
+   */
+  movable?: DeviceMovableAgent[];
+}
+
+/** An agent of the person's that runs on no computer, movable onto this one. */
+export interface DeviceMovableAgent {
+  /** `rowKey(agentType, role)` of the row it answers. */
+  rowKey: string;
+  agentId: string;
+  name: string;
+  agentType: string;
+  lastSeenAt: string | null;
 }
 
 /** One agent a terminal asks for: an engine, with an optional job. */
@@ -93,7 +111,11 @@ export interface DeviceHostedAgent {
   writeMode?: AgentWriteMode | null;
 }
 
-export type DeviceAgentActionKind = "add" | "reconnect" | "skip";
+/**
+ * add a new agent · reconnect one this computer runs · move one that runs on
+ * no computer onto it (the same agent, a new key) · skip.
+ */
+export type DeviceAgentActionKind = "add" | "reconnect" | "move" | "skip";
 
 /** Why a row defaults to what it does, in evidence terms. */
 export type DeviceRecommendationReason =
@@ -107,13 +129,15 @@ export type DeviceRecommendationReason =
   | "in-use"
   /** Only agents of other OS users match: they stay as they are. */
   | "other-seat"
+  /** The person's agent of this engine runs on no computer: it moves here. */
+  | "computerless"
   /** Nothing on this computer matches. */
   | "new";
 
 export interface DeviceRowRecommendation {
   rowKey: string;
-  action: "add" | "reconnect";
-  /** The agent a reconnect re-keys (null for add). */
+  action: "add" | "reconnect" | "move";
+  /** The agent a reconnect re-keys or a move brings here (null for add). */
   agentId: string | null;
   reason: DeviceRecommendationReason;
 }
@@ -137,11 +161,12 @@ export interface DeviceAgentAction {
   role?: string | null;
   roleLabel?: string | null;
   action: DeviceAgentActionKind;
-  /** reconnect: the agent re-keyed. */
+  /** reconnect: the agent re-keyed. move: the agent moved here. */
   agentId?: string | null;
   /**
    * How its changes land. add: omitted = the request's `agentWriteMode`,
-   * else ask-first. reconnect: omitted = KEEP the agent's current one (D6).
+   * else ask-first. reconnect, move: omitted = KEEP the agent's current one
+   * (D6).
    */
   writeMode?: AgentWriteMode | null;
 }
@@ -193,8 +218,29 @@ export const DEVICE_MAX_AGENTS = 8;
  */
 export const AGENT_SEATS_FEATURE = "agent-seats";
 
-/** Every feature mark `GET /health` serves (`features`). */
-export const POD_FEATURES: readonly string[] = [AGENT_SEATS_FEATURE];
+/**
+ * The pod's feature mark for ONE AGENT PER PROGRAM PER COMPUTER (0530): a
+ * role is worn by the engine's agent on this computer and OS user, never a
+ * second agent. A CLI reads it before `synap agents add --as`:
+ * - present: ask `POST /setup/agent` for the ENGINE with `role` and
+ *   `idempotent`, on the engine's own instance: when this OS user's key for
+ *   it already works, the pod mints nothing and the agent wears the role;
+ * - absent: the pod makes a second agent for the role (0395), with its own
+ *   key and instance.
+ * The string is a wire contract: never rename it, add a new mark instead.
+ */
+export const ONE_AGENT_PER_PROGRAM_FEATURE = "one-agent-per-program";
+
+/**
+ * Every feature mark `GET /health` serves (`features`): agents inside a
+ * computer, one agent per program, and the console pages a released pod may not serve yet
+ * (`CONSOLE_PAGE_FEATURES`, read by a client through `consolePageServed`).
+ */
+export const POD_FEATURES: readonly string[] = [
+  AGENT_SEATS_FEATURE,
+  ONE_AGENT_PER_PROGRAM_FEATURE,
+  ...CONSOLE_FEATURE_MARKS,
+];
 
 /** "Computer" — the one noun, from the vocabulary door. */
 export const COMPUTER_NOUN = resolveObjectNoun(MACHINE_AGENT_TYPE);
@@ -347,10 +393,11 @@ export function decidedRead(
  * name as the terminal's hostname (locked decision 2); otherwise a new one.
  */
 export function defaultReuseId(req: DeviceRequest): string | null {
-  const host = req.hostname.trim().toLowerCase();
+  // One Mac is one name, with or without `.local` (the one computer-name rule).
+  const host = computerNameKey(req.hostname);
   return (
-    req.reusableComputers.find((c) => c.name.trim().toLowerCase() === host)
-      ?.id ?? null
+    req.reusableComputers.find((c) => computerNameKey(c.name) === host)?.id ??
+    null
   );
 }
 
@@ -385,12 +432,17 @@ export function agentInUse(a: EvidenceAgent, now: number): boolean {
 
 /**
  * THE default for one row on a known computer (D5: by evidence, never by
- * hostname). In order:
- *   1. this OS user's own agent (same seat, engine, job) → reconnect it;
+ * hostname). The row's job never picks the agent (0530: one agent per
+ * program per computer; the agent found wears the job). In order:
+ *   1. this OS user's own agent (same seat, engine) → reconnect it;
  *   2. an agent made before seats (or by an older CLI) whose NEWEST key this
  *      seat holds → reconnect (and claim) it;
  *   3. such an agent whose key has not been used for 24 h → reconnect it;
- *   4. otherwise → add a new agent: an agent in use, or another OS user's,
+ *   4. otherwise, when the person has an agent of this engine that runs on
+ *      NO computer (`movable`) and nothing on this computer holds its
+ *      place → MOVE it here: the same agent, never a second one (founder,
+ *      29 Nov 2026: no more duplicate agents);
+ *   5. otherwise → add a new agent: an agent in use, or another OS user's,
  *      stays exactly as it is.
  * An older CLI names no seat and holds nothing, so only rule 3 can make it
  * reconnect: it never re-keys an agent used in the last 24 h.
@@ -401,11 +453,34 @@ export function recommendRowAction(input: {
   heldKeyIds: readonly string[];
   agents: readonly EvidenceAgent[];
   now: number;
+  /** The person's agent for this row that runs on no computer, if any. */
+  movable?: { id: string } | null;
 }): Omit<DeviceRowRecommendation, "rowKey"> {
-  const role = input.row.role ?? null;
-  const same = input.agents.filter(
-    (a) => a.agentType === input.row.agentType && (a.role ?? null) === role
-  );
+  const rec = recommendOnComputer(input);
+  // Rule 4: only where the moved agent's place is free — "in-use" means an
+  // agent of no OS user already holds it on this computer.
+  if (
+    input.movable &&
+    rec.action === "add" &&
+    (rec.reason === "new" || rec.reason === "other-seat")
+  )
+    return {
+      action: "move",
+      agentId: input.movable.id,
+      reason: "computerless",
+    };
+  return rec;
+}
+
+/** Rules 1-3 and 5 of {@link recommendRowAction}: this computer's evidence. */
+function recommendOnComputer(input: {
+  row: { agentType: string; role?: string | null };
+  seat: string | null;
+  heldKeyIds: readonly string[];
+  agents: readonly EvidenceAgent[];
+  now: number;
+}): Omit<DeviceRowRecommendation, "rowKey"> {
+  const same = input.agents.filter((a) => a.agentType === input.row.agentType);
   if (input.seat) {
     const own = same.find((a) => a.seat === input.seat);
     if (own)
@@ -455,8 +530,9 @@ export interface DeviceAgentChoice {
 
 /**
  * Every row starts at the pod's recommendation for the computer being
- * reused (by evidence), and at "add" for a new computer. Never a hostname
- * reconnect (`defaultReuseId` only picks the COMPUTER).
+ * reused (by evidence); on a new computer, at "move" when the person has an
+ * agent of that engine and job on no computer (`movable`), else at "add".
+ * Never a hostname reconnect (`defaultReuseId` only picks the COMPUTER).
  */
 export function defaultAgentActions(
   req: DeviceRequest,
@@ -466,16 +542,39 @@ export function defaultAgentActions(
     ? req.reusableComputers.find((c) => c.id === reuseId)
     : undefined;
   return deviceRows(req).map((row) => {
-    const rec = computer?.recommended?.find((r) => r.rowKey === row.key);
+    const rec = computer
+      ? computer.recommended?.find((r) => r.rowKey === row.key)
+      : movableFor(req, row.key)
+        ? {
+            action: "move" as const,
+            agentId: movableFor(req, row.key)!.agentId,
+          }
+        : undefined;
     return {
       rowKey: row.key,
       agentType: row.agentType,
       role: row.role,
       roleLabel: row.roleLabel,
       action: rec?.action ?? "add",
-      agentId: rec?.action === "reconnect" ? rec.agentId : null,
+      agentId:
+        rec?.action === "reconnect" || rec?.action === "move"
+          ? rec.agentId
+          : null,
     };
   });
+}
+
+/** The person's agent on no computer that a row can move here, if any. */
+export function movableFor(
+  req: DeviceRequest,
+  key: string
+): DeviceMovableAgent | null {
+  return req.movable?.find((m) => m.rowKey === key) ?? null;
+}
+
+/** "Move your Claude Code here" — the move row's one sentence, both surfaces. */
+export function moveLine(agent: Pick<DeviceMovableAgent, "name">): string {
+  return `Move your ${agent.name} here`;
 }
 
 /** Two OS users or more on this computer: names then carry the seat. */
@@ -576,7 +675,14 @@ export function deviceTitle(
   const kept = actions.filter((a) => a.action !== "skip");
   const adds = kept.filter((a) => a.action === "add");
   const recs = kept.filter((a) => a.action === "reconnect");
+  const moves = kept.filter((a) => a.action === "move");
   if (kept.length === 0) return `Reconnect ${name}?`;
+  if (moves.length > 0)
+    return moves.length === kept.length
+      ? moves.length === 1
+        ? `Move your agent to ${name}?`
+        : `Move ${moves.length} agents to ${name}?`
+      : `Set up agents on ${name}?`;
   if (recs.length === 0)
     return adds.length === 1
       ? `Add an agent to ${name}?`
@@ -669,7 +775,7 @@ export function accessLine(req: DeviceRequest, computerName: string): string {
  * second; a tap on unknown reach costs nothing to undo only by luck.
  */
 export function deviceApproveIsHold(req: DeviceRequest): boolean {
-  const preset = GRANT_PRESETS.find((p) => p.name === req.accessName);
+  const preset = grantPresetByName(req.accessName);
   if (!preset) return true;
   const access = resolveHolderAccess({
     kind: "agent",
@@ -759,9 +865,10 @@ export function approveDecision(
         role: a.role,
         roleLabel: a.roleLabel,
         action: a.action,
-        agentId: a.action === "reconnect" ? a.agentId : null,
-        // An add takes the page's choice; a reconnect keeps its own unless
-        // the person changed it (D6).
+        agentId:
+          a.action === "reconnect" || a.action === "move" ? a.agentId : null,
+        // An add takes the page's choice; a reconnect or a move keeps its
+        // own unless the person changed it (D6).
         ...(a.writeMode
           ? { writeMode: a.writeMode }
           : a.action === "add" && choice.agentWriteMode

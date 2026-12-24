@@ -31,6 +31,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -50,6 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, {
       schema: {
+        // The kind door of the derived decision rows (`profileSlugRows`).
+        profiles: actual.profiles as never,
         focusSessions: actual.focusSessions as never,
         notifications: actual.notifications as never,
         messages: actual.messages as never,
@@ -81,6 +84,11 @@ vi.mock("../services/signals/access-requests.js", async (orig) => ({
 // (`needs-you-folds.tripwire.test.ts`, `permission-sessions.pglite.test.ts`);
 // none here (this file creates no session_runners table).
 vi.mock("../services/signals/permission-sessions.js", () => ({
+  // 0497: the population read the router calls (terminal waits + nobody runs).
+  listSessionsWaitingOnYouToRun: async () => ({
+    sessions: [],
+    truncated: false,
+  }),
   listSessionsWaitingForPermission: async () => ({
     sessions: [],
     truncated: false,
@@ -88,6 +96,11 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 }));
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
+}));
+// What recent approvals landed that needs the person: pinned by its own
+// PGlite suite (`landed-needs.pglite.test.ts`); none here.
+vi.mock("../services/signals/landed-needs.js", () => ({
+  listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
 }));
 // The viewer's open space invites: pinned by their own PGlite suite
 // (`space-invites.pglite.test.ts`); none here.
@@ -129,12 +142,17 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  apiKeys,
+  accessRequests,
   podMembers,
   projectMembers,
   chatTurns,
   events,
   playbookRuns,
   proposals,
+  entities,
+  profiles,
+  entityFacets,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
 
@@ -222,6 +240,8 @@ describe("signals: an owed decision on a closed, run-kind, null-workspace, proje
       users,
       workspaces,
       workspaceMembers,
+      apiKeys,
+      accessRequests,
       podMembers,
       projectMembers,
       // The needs-you rule's facts (agent evidence, proposal waits).
@@ -229,9 +249,17 @@ describe("signals: an owed decision on a closed, run-kind, null-workspace, proje
       events,
       playbookRuns,
       proposals,
+      // An agent's proposed decisions (derived needs-you rows, read
+      // through the kind door: `proposed-decisions.ts`).
+      entities,
+      profiles,
+      entityFacets,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
   });
   beforeEach(async () => {
     await h.client!.exec(

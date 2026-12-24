@@ -41,8 +41,10 @@ import {
   resolveTemplateCatalog,
   templateInstallWire,
   templateStateWire,
+  packWire,
 } from "../../../services/template-health.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed } from "@synap/events";
+import { purgeWorkspaceOwingFacts } from "../../../services/workspace-purge.js";
 import { storage } from "@synap/storage";
 
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
@@ -65,7 +67,6 @@ import {
   ComposeOverlayError,
   DependencyResolutionError,
 } from "../../../services/workspace-materialization-service.js";
-import { enrollAgentInWorkspace } from "../../../services/enroll-agent-in-workspace.js";
 import { agentBelongsTo } from "../agent-belongs-to.js";
 import {
   buildDigestSummary,
@@ -81,6 +82,7 @@ import {
   refuseStaleDeviceSession,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { spacesWithinRequestGrant } from "../../../utils/grant-spaces.js";
 import { summarizePackageContents } from "../../../services/package-contents-summary.js";
 import {
   listProjectsUsingWorkspace,
@@ -214,14 +216,6 @@ const eveProviderRoutingPolicySchema = z.object({
     .optional(),
   syncToSynap: z.boolean().optional(),
 });
-
-/** Workspace role order for the enroll ceiling (an agent never outranks its enroller). */
-const ENROLL_ROLE_RANK: Record<string, number> = {
-  viewer: 1,
-  editor: 2,
-  admin: 3,
-  owner: 4,
-};
 
 export function registerWorkspacesRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -454,47 +448,13 @@ export function registerWorkspacesRoutes(app: HubHono): void {
 
   registerOpenApi(app, {
     method: "post",
-    path: "/workspaces/enroll-agent",
-    tags: ["Workspaces"],
-    summary: "Enroll an agent user into the caller's workspaces",
-    description:
-      "Adds the given agent user as a member to all workspaces the calling " +
-      "user belongs to (or just one, when workspaceId is supplied). " +
-      "Idempotent — safe to call on reconnect. Used by `synap connect` " +
-      "when 'All workspaces' is selected to give the agent key pod-wide access.",
-    request: {
-      body: zOpenapi.object({
-        agentUserId: zOpenapi.string().uuid(),
-        workspaceId: zOpenapi.string().uuid().optional(),
-        role: zOpenapi.enum(["viewer", "editor", "admin"]).optional(),
-      }),
-    },
-    responses: {
-      200: {
-        description: "List of workspace IDs the agent was enrolled into",
-        schema: zOpenapi.object({
-          enrolled: zOpenapi.array(zOpenapi.string()),
-          skipped: zOpenapi.array(zOpenapi.string()),
-        }),
-      },
-      400: {
-        description: "Invalid body or agentUserId not an agent user",
-        schema: ErrorSchema,
-      },
-      403: { description: "Forbidden", schema: ErrorSchema },
-      500: { description: "Internal error", schema: ErrorSchema },
-    },
-  });
-
-  registerOpenApi(app, {
-    method: "post",
     path: "/workspaces/provision-agent",
     tags: ["Workspaces"],
-    summary: "Provision an agent-owned workspace (idempotent)",
+    summary: "Provision an agent's workspace (idempotent)",
     description:
-      "Idempotently provisions a workspace owned by an agent user. " +
+      "Idempotently provisions a workspace for one of the caller's agents. " +
+      "The calling user owns it; the agent works there through that membership. " +
       "Sets wide autoApproveFor so the agent can write freely within it. " +
-      "The calling user is added as admin so they can see the agent's work. " +
       "Requires hub-protocol.write scope.",
     request: {
       body: zOpenapi.object({
@@ -574,7 +534,11 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       const membershipByWorkspace = new Map(
         memberRows.map((row) => [row.workspaceId, row])
       );
-      const wsIds = await getUserAccessibleWorkspaceIds(userId);
+      // Each row carries a space's description, template state and steps: a
+      // key's grant names which spaces it lists (no grant: all).
+      const wsIds = spacesWithinRequestGrant(
+        await getUserAccessibleWorkspaceIds(userId)
+      );
       // Per-workspace live entity counts + pod-global count, so agent
       // orientation (`synap orient`) reports the truth instead of "empty".
       const [rows, countRows, podCountRows] = await Promise.all([
@@ -694,7 +658,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           // CLI unions this with `packageSlug` to match the browser's
           // `useInstalledPackageSlugs` "installed" set (see that hook's doc).
           installedPacks: (templateState?.packs ?? []).map((p) => ({
-            ...p,
+            ...packWire(p),
             version: p.version ?? "",
           })),
           systemSlug: settings.systemSlug ?? null,
@@ -731,127 +695,11 @@ export function registerWorkspacesRoutes(app: HubHono): void {
   });
 
   /**
-   * POST /workspaces/enroll-agent
-   *
-   * Adds an agent user as a member of all workspaces the calling user belongs
-   * to (or one specific workspace). Idempotent. Called by `synap connect` when
-   * the user picks "All workspaces" so the agent key sees every workspace.
-   *
-   * Registered BEFORE /:workspaceId dynamic routes.
-   */
-  app.post("/workspaces/enroll-agent", async (c) => {
-    const stale = refuseStaleDeviceSession(c);
-    if (stale) return stale;
-    const scopes = c.get("scopes") as string[];
-    if (!hasScope(scopes, "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-
-    const callerId = c.get("userId") as string;
-
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    const parsed = z
-      .object({
-        agentUserId: z.string().uuid(),
-        workspaceId: z.string().uuid().optional(),
-        role: z.enum(["viewer", "editor", "admin"]).default("editor"),
-      })
-      .safeParse(body);
-
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid body", details: parsed.error.issues },
-        400
-      );
-    }
-
-    const { agentUserId, workspaceId, role } = parsed.data;
-
-    // Verify agentUserId is a real agent user
-    const agentRow = await db.query.users.findFirst({
-      where: eq(users.id, agentUserId),
-      columns: { id: true, userType: true },
-    });
-    if (!agentRow || agentRow.userType !== "agent") {
-      return c.json(
-        {
-          error: `agentUserId '${agentUserId}' is not an agent user on this pod`,
-        },
-        400
-      );
-    }
-    // SECURITY — only YOUR agent, and never the acting agent itself. This used
-    // to enroll any agent of the pod into the caller's workspaces, and an
-    // agent key could enroll ITSELF (at admin) into every workspace of its
-    // human. `synap connect` enrolls the human's own freshly provisioned
-    // agent (created by the human), which `agentBelongsTo` admits.
-    if (agentUserId === (c.get("agentUserId") as string | undefined)) {
-      return c.json({ error: "An agent cannot enroll itself." }, 403);
-    }
-    if (!(await agentBelongsTo(callerId, agentUserId))) {
-      return c.json({ error: "This agent is not yours to enroll." }, 403);
-    }
-
-    try {
-      // Resolve target workspaces: one specific workspace or all caller's workspaces
-      const targetIds = workspaceId
-        ? [workspaceId]
-        : await getUserAccessibleWorkspaceIds(callerId);
-
-      const enrolled: string[] = [];
-      const skipped: string[] = [];
-
-      for (const wsId of targetIds) {
-        // Verify caller is a member (skip workspaces they don't belong to),
-        // and never grant above the caller's own role there — a viewer used
-        // to enroll an agent as admin (no escalation by enrolling).
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, wsId),
-            eq(workspaceMembers.userId, callerId)
-          ),
-          columns: { id: true, role: true },
-        });
-        if (
-          !membership ||
-          (ENROLL_ROLE_RANK[membership.role] ?? 0) < ENROLL_ROLE_RANK[role]
-        ) {
-          skipped.push(wsId);
-          continue;
-        }
-
-        await enrollAgentInWorkspace({ workspaceId: wsId, agentUserId, role });
-        enrolled.push(wsId);
-      }
-
-      return c.json({ enrolled, skipped }, 200);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      logger.error(
-        { err, callerId, agentUserId },
-        "POST /workspaces/enroll-agent failed"
-      );
-      return c.json(
-        { error: `Enroll failed: ${message}` },
-        httpStatusForTrpcError(err)
-      );
-    }
-  });
-
-  /**
    * POST /workspaces/provision-agent
    *
-   * Idempotently provisions an agent-owned workspace. The agent user owns it
-   * with a wide autoApproveFor list; the calling human is added as admin.
+   * Idempotently provisions an agent's workspace. The calling person owns it;
+   * the agent works there through that membership, with a wide autoApproveFor
+   * list.
    * Registered BEFORE /workspaces/from-definition and /:workspaceId routes.
    */
   app.post("/workspaces/provision-agent", async (c) => {
@@ -941,12 +789,13 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       // under its key, has no layer 2 to run, and the finisher marks it active.
       const applied = await applyTemplate({
         definition: {} as WorkspaceDefinitionInput,
-        actor: { userId: agentUserId },
+        actor: { userId: callerId },
         source: "hub.workspaces.provision-agent",
         identity: {
           proposalId,
           workspaceName: name,
           workspaceType: "agent",
+          linkedAgentId: agentUserId,
           createdBy: "provisioning",
         },
       });
@@ -955,10 +804,9 @@ export function registerWorkspacesRoutes(app: HubHono): void {
         created: applied.materializeStatus === "created",
       };
 
-      // The wide preset an agent-owned workspace grants its agent. CONTRACT
-      // PHASE (Governance Convergence): this is mirrored into `governance_rules`
-      // (below) — NOT stored in the retired `settings.aiGovernance.autoApproveFor`
-      // JSONB sub-key. Floor-covered verbs (search.*, entity.create, …) are
+      // The wide preset an agent's workspace grants its agent, mirrored into
+      // `governance_rules` (below) — NOT stored in the retired
+      // `settings.aiGovernance.autoApproveFor` JSONB sub-key. Floor-covered verbs (search.*, entity.create, …) are
       // dropped by `syncAutoApproveRules`; only genuine widenings become rows.
       const agentWorkspaceAutoApprove = [
         "search.*",
@@ -1008,18 +856,6 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           actions: agentWorkspaceAutoApprove,
           createdBy: callerId,
         });
-      }
-
-      // Add calling user as admin so they see the agent's work (idempotent)
-      if (callerId !== agentUserId) {
-        await db
-          .insert(workspaceMembers)
-          .values({
-            workspaceId: result.workspaceId,
-            userId: callerId,
-            role: "admin",
-          })
-          .onConflictDoNothing();
       }
 
       return c.json(
@@ -1412,17 +1248,13 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     }
 
     try {
-      const dbConn = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
-
-      // Hard-purge workspace-scoped rows in a tx (returns storageKeys + ids for
-      // post-commit cleanup), then delete the workspace row.
-      const purged = await workspaceRepo.purgeWorkspaceData(workspaceId);
-      await workspaceRepo.delete(workspaceId, userId);
+      // Hard-purge workspace-scoped rows and delete the workspace row in ONE
+      // transaction, owing the facts of what went (returns storageKeys + ids
+      // for post-commit cleanup).
+      const { purged, owed } = await purgeWorkspaceOwingFacts({
+        workspaceId,
+        userId,
+      });
 
       // Post-commit, best-effort cleanup of out-of-DB state (never block delete).
       let blobsDeleted = 0;
@@ -1437,25 +1269,9 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           );
         }
       }
-      // De-index removed entities + documents from Typesense.
-      for (const id of purged.entityIds) {
-        void emitSideEffects({
-          subjectType: "entity",
-          action: "delete",
-          subjectId: id,
-          userId,
-          workspaceId,
-        });
-      }
-      for (const id of purged.documentIds) {
-        void emitSideEffects({
-          subjectType: "document",
-          action: "delete",
-          subjectId: id,
-          userId,
-          workspaceId,
-        });
-      }
+      // De-index the removed entities and documents, and the space's own
+      // delete: the owed facts' delivery (never throws).
+      await dispatchOwed(owed);
 
       logger.warn(
         {
@@ -2017,11 +1833,21 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     try {
       const { getEffectiveGovernance } =
         await import("../../../utils/permission-check.js");
-      const policy = await getEffectiveGovernance(workspaceId);
+      // The same lens `synap_governance` reads: the agent named in the query,
+      // else the calling agent key, else every AI agent.
+      const policy = await getEffectiveGovernance(workspaceId, {
+        agentUserId:
+          dryRun.agentUserId ??
+          (c.get("agentUserId") as string | undefined) ??
+          null,
+        userId,
+      });
 
       if (dryRun.agentUserId && dryRun.subjectType && dryRun.action) {
         const { dryRunAgentGovernanceDecision } =
           await import("@synap/database/agent-governance");
+        const { orchestratorProof } =
+          await import("../../../services/agent-dispatch/orchestrator.js");
         const verdict = await dryRunAgentGovernanceDecision({
           db,
           agentUserId: dryRun.agentUserId,
@@ -2030,6 +1856,8 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           action: dryRun.action,
           profileSlug: dryRun.profileSlug,
           door: dryRun.door ?? "chat",
+          // The preview reads the person's orchestrator switch as the gate does.
+          orchestratorOf: await orchestratorProof(userId, dryRun.agentUserId),
         });
         return c.json({ ...policy, verdict });
       }
@@ -2168,7 +1996,7 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       // Compact summary for agents — just what's present, not full block data
       const blockSummary = blocks.map((b) => ({
         kind: b.kind ?? b.type ?? "unknown",
-        typeKey: b.typeKey ?? b.widgetType ?? b.viewType ?? null,
+        typeKey: b.typeKey ?? b.cellKey ?? b.widgetType ?? b.viewType ?? null,
         label: b.label ?? b.title ?? b.name ?? null,
         id: b.id ?? null,
       }));

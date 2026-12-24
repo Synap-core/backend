@@ -91,9 +91,18 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 // The project update door is governed by the one gate; the gate itself is
 // not under test here (a human owner write is granted).
@@ -220,9 +229,9 @@ beforeAll(async () => {
     [randomUUID(), W, A]
   );
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
-     values ($1,'deal','Deal','kind','system','workspace',true,'{}'::jsonb,null),
-            ($2,'client','Client','role','workspace','workspace',true,'{}'::jsonb,$3)`,
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id, origin)
+     values ($1,'deal','Deal','kind','system','workspace',true,'{}'::jsonb,null,'user'),
+            ($2,'client','Client','role','workspace','workspace',true,'{}'::jsonb,$3,'user')`,
     [DEAL, CLIENT, W]
   );
   for (const [id, sample] of [
@@ -290,6 +299,31 @@ type Fixture =
     }
   | { count: (c: Caller) => Promise<number>; expected: number };
 
+const WIN_FROM = "2026-12-10T00:00:00.000Z";
+const WIN_TO = "2026-12-24T00:00:00.000Z";
+let dated = false;
+/** The deal kind says `closeDate` is when a deal is due; every row has one. */
+async function datedDeals(): Promise<void> {
+  if (dated) return;
+  dated = true;
+  const def = randomUUID();
+  await q(
+    `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'closeDate','date',$2,null)`,
+    [def, DEAL]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role)
+     values ($1,$2,false,0,false,'due')`,
+    [DEAL, def]
+  );
+  for (const id of SEEDED) {
+    await q(
+      `insert into entity_property_index (entity_id, property_def_id, value_ts) values ($1,$2,'2026-12-12T00:00:00Z')`,
+      [id, def]
+    );
+  }
+}
+
 /** LISTING doors, each with the call that exercises it. */
 const LISTING: Record<string, Fixture> = {
   list: {
@@ -304,6 +338,23 @@ const LISTING: Record<string, Fixture> = {
   listGlobal: { ids: (c) => c.listGlobal!({ limit: 50 }) },
   search: { ids: (c) => c.search!({ query: "Deal", limit: 50 }) },
   searchAll: { ids: (c) => c.searchAll!({ query: "Deal", limit: 50 }) },
+  // Who already has a name, for a form about to create a record: the exact
+  // name, and the same one with other accents.
+  named: {
+    ids: async (c) => {
+      const asked = await Promise.all(
+        ["Deal row", "D\u00e9al row"].map((title) =>
+          c.named!({ title, profileSlug: "deal", workspaceId: W })
+        )
+      );
+      return (asked as Array<{ records: Array<{ id: string }> }>).flatMap(
+        (r) => {
+          expect(r.records.length).toBeGreaterThan(0);
+          return r.records;
+        }
+      );
+    },
+  },
   groupByFacetStatus: {
     ids: async (c) => {
       const r = (await c.groupByFacetStatus!({
@@ -340,6 +391,25 @@ const LISTING: Record<string, Fixture> = {
       return (r.counts.deal ?? 0) * 10 + (r.counts.client ?? 0);
     },
     expected: 43,
+  },
+  // The list's own WHERE, counted (`entityListConditions`): the four real
+  // deals, never a demo or probe one.
+  count: {
+    count: async (c) =>
+      ((await c.count!({ profileSlug: "deal" })) as { total: number }).total,
+    expected: 4,
+  },
+  // The time window (decision 34706bfd): every seeded deal is dated in it,
+  // through a `due` role on the deal kind and its index rows.
+  window: {
+    ids: async (c) => {
+      await datedDeals();
+      return c.window!({ workspaceId: W, from: WIN_FROM, to: WIN_TO });
+    },
+    lensed: async (c) => {
+      await datedDeals();
+      return c.window!({ projectId: DEMO_PROJ, from: WIN_FROM, to: WIN_TO });
+    },
   },
   // Not in a project: REAL and REAL_P. DEMO_S is in no filing (only a subject
   // link), so only the sample half of the rule keeps it out of this inbox.
@@ -696,6 +766,8 @@ const MARK_RE =
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
   "access/entity-read-floor.ts": "defines the access floor (never filtered)",
+  "access/grant-read.ts":
+    "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
   "connectors/external-dispatch.ts":
     "per_entity credential: the subject entity, by id",
@@ -717,13 +789,19 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/playbooks.ts": "matchForEntity — reads one subject",
   "routers/projects.ts": "forEntity — one entity's projects",
   "routers/proposals/display.ts": "names entities on proposal cards",
+  "services/proposals/cluster-targets.ts":
+    "names the target of a pending proposal by id for its cluster title (a by-id read under the viewer's floor, like display.ts), never a list",
   "routers/proposals/executors/entity.ts": "comment only",
   "routers/proposals/object-refs.ts": "resolves names of references",
   "routers/relations.ts":
     "a focal object's connections + relation write gates (opening it)",
+  "services/links/relation-writer.ts":
+    "the single link writer: its endpoint-visibility check (by id, under the caller's floor) before writing an edge, never a listing",
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/whiteboards/place-on-board.ts":
+    "reference check by id (entity cards the agent names): not a listing, by-id reads stay open",
   "services/capabilities/capability-run-subject.ts": "proposal title",
   "services/capabilities/verb-write-back.ts": "write target",
   "services/capture-agent/submit-capture-graph.ts":
@@ -742,6 +820,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "one design, by id (design.read / design.apply, GET /designs/:id)",
   "services/diagnose/index.ts": "diagnose one object, by id",
   "services/diagnose/resolve-object-kind.ts": "resolves one id's kind",
+  "services/entities/request-purge.ts":
+    "write target: the ONE record a delete-for-good request names, by id, through the write floor (entityWriteVisibleWhere, the key's grant included): a record the caller cannot see is the same NOT_FOUND as an unknown id",
   "services/entities/update-entities.ts": "batch-update targets",
   "services/entity-body/body-replace-guard.ts": "write target",
   "services/entity-body/promote-property-to-body.ts": "row lock for a write",
@@ -762,12 +842,20 @@ const WITHHELD_FILES: Record<string, string> = {
     "a one-shot run's subject, by id: the one record its prompt reads",
   "services/playbooks/playbook-lifecycle.ts":
     "a run's name: the title of the one object a param names, by id",
+  "services/links/relation-ends.ts":
+    "names an edge's two ends by id, with the floor GET /entities/{id} reads (parity), not a listing",
   "services/postiz/record-postiz-published.ts": "match by external id",
   "services/projects/create-project.ts": "validates evidence ids",
+  "services/proposals/landed-read.ts":
+    "the profile slug of the entities a proposal landed, by id",
+  "services/proposals/outbound.ts":
+    "a message sent outside: the one recipient its send names, by id, under the viewer's access predicate (review.outbound)",
   "services/proposals/redecide-graph-revision.ts":
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
   "services/retrieval/grant-bounded-search-hits.ts":
     "narrows hits a door already passed through withoutUnlistableEntityHits (search.search applies the rule first)",
+  "services/routing/start-work-offers.ts":
+    "the subject of the work an applied request offers: the entities it landed, by id",
   "services/runs/index.ts": "one run's produced records, by id",
   "services/runs/run-record-for-key.ts":
     "a one-shot run's subject, by id: may the key read the run's record",
@@ -775,10 +863,14 @@ const WITHHELD_FILES: Record<string, string> = {
     "a step's wait: the asked things and the one each step names, by id",
   "services/status/status-floor.ts":
     "statusOf's read floor: the named ids, and who a realtime status event about one subject reaches, by id",
+  "services/event-sync/storybook-refs.ts":
+    "the app / brand identity a Storybook sync names, by id (link target gate)",
   "services/surfaces/renderer-usage.ts":
     "renderer-removal impact count: a demo row's override is affected too",
   "services/timeline/read-timeline.ts":
     "one thing's status history (statusOf include=history), by id",
+  "services/workspace-ops-doors.ts":
+    "move: a bound key's write targets' spaces, by id (TF-1)",
   "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
 };
@@ -838,8 +930,12 @@ const JOBS_READ_RE =
 /** Jobs files that read entities for something that is not a listing. */
 const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
+  "utils/enqueue-entity-embeddings.ts":
+    "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
   "workers/ai-workers.ts": "one entity, by id",
+  "workers/automation-dry-run.ts":
+    "an edit's before-state: one entity, by id, in the run's space",
   "workers/cross-channel-notifier.ts": "one subject, by id",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",

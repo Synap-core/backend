@@ -59,6 +59,9 @@ const h = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("../../../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
@@ -542,5 +545,47 @@ describe("synap_ask_person, on PGlite", () => {
     const signal = signalFromOwedSlot(owed!);
     expect(signal.needsYouClass).toBe("needs_you");
     expect(signal.priority).toBe("P0");
+  });
+});
+
+describe("synap_ask_person — the checks before filing say their own status (A4)", () => {
+  it("a confirm about a decision already accepted: not_asked, with no 'wait for the answer'", async () => {
+    const decision = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'decision', 'Adopt the EU plan', $3::jsonb)`,
+      [decision, USER, JSON.stringify({ decisionStatus: "accepted" })]
+    );
+    const out = await askPerson(OUTSIDE, {
+      question: "Adopt the EU plan?",
+      ask: { mode: "confirm", yes: { recommended: true } },
+      why: "The plan is ready",
+      ref: { kind: "entity", id: decision },
+    });
+    expect(out).toMatchObject({
+      status: "not_asked",
+      answeredFrom: `decision:${decision}`,
+    });
+    expect(String(out.next)).not.toMatch(/wait_for_answer/);
+  });
+
+  it("CONTROL: a commitment about the same decision is asked (never answered from the pod)", async () => {
+    const decision = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'decision', 'Ship the EU plan', $3::jsonb)`,
+      [decision, USER, JSON.stringify({ decisionStatus: "accepted" })]
+    );
+    const out = await askPerson(OUTSIDE, {
+      question: "Deploy the EU plan to prod?",
+      ask: {
+        mode: "confirm",
+        stakes: "commitment",
+        yes: { recommended: true },
+      },
+      why: "The plan is accepted; the deploy is yours",
+      ref: { kind: "entity", id: decision },
+    });
+    expect(out).toMatchObject({ status: "asked" });
   });
 });

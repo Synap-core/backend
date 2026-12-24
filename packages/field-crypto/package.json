@@ -19,7 +19,7 @@
     "keyring"
   ],
   "author": "Synap Team",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "FSL-1.1-ALv2",
   "files": [
     "dist",
     "src",

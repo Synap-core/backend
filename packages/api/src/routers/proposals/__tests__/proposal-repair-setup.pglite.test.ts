@@ -194,6 +194,10 @@ async function fileInstall(
         kind: "capability",
         version: null,
         source: "synap",
+        // Stamped as filed: an install that stays in the space, so its
+        // space's admin decides (and repairs) it (the install rung,
+        // finding 15f4851e). Unstamped, it would be a pod admin's.
+        installReach: "space",
         params: {},
         ...(status === "approval_failed"
           ? {
@@ -267,11 +271,17 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
-  for (const u of [OWNER, OTHER]) {
+  // OWNER administers the space: an install is decided (and so repaired) by
+  // an owner or admin of its space (the install rung, decision 8ec6b558),
+  // whatever the space's policy. OTHER stays an editor.
+  for (const [u, role] of [
+    [OWNER, "admin"],
+    [OTHER, "editor"],
+  ] as const) {
     await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
-      [randomUUID(), WS, u]
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+      [randomUUID(), WS, u, role]
     );
   }
   await q(

@@ -157,9 +157,13 @@ export interface NotificationDef {
   dedupeWindowMs?: number;
   /**
    * How an UNREAD row of this type takes part in the needs-you union
-   * (`services/signals/needs-you-union.ts`). Omit ⇒ `"item"`.
+   * (`services/signals/needs-you-union.ts`). Omit ⇒ `"from_system"` (founder
+   * D3, 21 Dec 2026: a notice with nothing to answer leaves Needs you). A
+   * HEADLINE item is opt-in, per type, and pinned by
+   * `__tests__/headline-is-opt-in.tripwire.test.ts`.
    *
-   * - `"item"` — the row is its own needs-you entry until it is read.
+   * - `"item"` — OPT-IN. The row is its own needs-you entry until it is read:
+   *   an ask or a problem only the person can settle.
    * - `"informational"` — the row NEVER counts as needing you. It stays in the
    *   bell; it is not an ask. Use it for news that does not wait on the person.
    * - `"session-pointer"` — the row POINTS AT a session's live need rather than
@@ -169,9 +173,12 @@ export interface NotificationDef {
    *   neither is true, because whatever it announced has been resolved. A
    *   pointer row's `sourceId` must be the session id.
    * - `"from_system"` — no real asker raised it: news the pod wrote on nobody's
-   *   behalf (a blocker closed). Never a headline row: it sits in the needs-you
-   *   rule's `from_system` fold (`needsYouClass: "from_system"`), counted in
-   *   `count.folds.fromSystem`, never dropped.
+   *   behalf (a blocker closed, a status signal, an automation that stopped or
+   *   spoke). Never a headline row: it sits in the needs-you rule's
+   *   `from_system` fold (`needsYouClass: "from_system"`), counted in
+   *   `count.folds.fromSystem`, never dropped, and files under the `heads-up`
+   *   review package, never `questions` (decision a93a7086 Q9: notifications
+   *   leave Needs-you and the questions package for a Heads-up lane).
    * - `"suggestion"` — something an AI offered on its own initiative (a nudge,
    *   an insight, a briefing). It NEVER counts toward needs-you. It goes to
    *   its own sibling bucket instead: `signals.list({ lens: "suggestions" })`
@@ -247,12 +254,21 @@ export const NOTIFICATION_REPEAT_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const STALE_NEWS_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * The AI availability notices' suppression window: their groupKey is the
+ * state, its mark and its reset (one credit period), so an unread notice of
+ * the same state in the same period is the same news. A month and a few days
+ * covers any period; a dismissed one never suppresses the next.
+ */
+export const AI_AVAILABILITY_DEDUPE_WINDOW_MS = 35 * 24 * 60 * 60 * 1000;
+
+/**
  * A STATUS SIGNAL: the status watcher (`services/status/watcher.ts`) noticed
  * that a thing its owner owns is late, nearly due, stuck in its step, or
  * paused past its review date. One row per subject type, so the button opens
  * the right kind of object; the watcher writes the words. Raised once per
- * episode (no dedupe window), an item in needs-you folded per signal and
- * kind, stale after a week; pushes under `late-or-stuck`, inside the cap.
+ * episode (no dedupe window), a heads-up in needs-you's From the system fold
+ * (decision a93a7086 Q9) folded per signal and kind, stale after a week;
+ * pushes under `late-or-stuck`, inside the cap.
  */
 function statusSignalDef(
   type: string,
@@ -268,6 +284,9 @@ function statusSignalDef(
     bodyTemplate: "{{detail}}",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
+    // A heads-up, never a headline item (decision a93a7086 Q9): live, 8 Dec
+    // 2026, "paused longer than planned" ×15 and ×35 sat in the headline.
+    needsYou: "from_system",
     foldBy: "groupKey",
     expiresAfterMs: STALE_NEWS_EXPIRY_MS,
     actions: [
@@ -344,6 +363,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.review_ready",
     category: "data",
+    needsYou: "item",
     label: "Goal ready for your verdict",
     icon: "scale",
     priority: "high",
@@ -375,6 +395,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.criterion_claimed",
     category: "data",
+    needsYou: "item",
     label: "Claim waiting on your decision",
     icon: "scale",
     priority: "high",
@@ -409,6 +430,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.close_proposed",
     category: "governance",
+    needsYou: "item",
     label: "Goal end proposed",
     icon: "scale",
     priority: "high",
@@ -443,6 +465,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.report_unacknowledged",
     category: "data",
+    needsYou: "item",
     label: "Goal report waiting on you",
     icon: "alert-triangle",
     priority: "high",
@@ -477,6 +500,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.commitment_countered",
     category: "data",
+    needsYou: "item",
     label: "Counter-offer",
     icon: "message-square",
     priority: "normal",
@@ -509,6 +533,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.commitment_asked",
     category: "data",
+    needsYou: "item",
     label: "Asked to commit",
     icon: "message-square",
     priority: "normal",
@@ -540,6 +565,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.blocker_ended",
     category: "data",
+    needsYou: "item",
     label: "Goal it waited on ended",
     icon: "unlink",
     priority: "normal",
@@ -571,6 +597,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.loop_stopped",
     category: "ai",
+    needsYou: "item",
     label: "Goal stopped proposing runs",
     icon: "user-check",
     priority: "high",
@@ -592,6 +619,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "proposal.created",
     category: "governance",
+    needsYou: "item",
     label: "AI Proposal",
     icon: "bot",
     priority: "high",
@@ -666,6 +694,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "proposal.approval_failed",
     category: "governance",
+    needsYou: "item",
     label: "Change couldn’t apply",
     icon: "triangle-alert",
     priority: "high",
@@ -696,6 +725,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // live approvals + auth-expired). Deduped per workspace+reason via groupBy.
     type: "governance.proposal_stale",
     category: "governance",
+    needsYou: "item",
     label: "Stale Proposal",
     icon: "clock-alert",
     priority: "normal",
@@ -740,6 +770,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "ai_request.vault_access",
     category: "governance",
+    needsYou: "item",
     label: "Vault Access Request",
     icon: "shield",
     priority: "urgent",
@@ -769,6 +800,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "ai_request.terminal_exec",
     category: "governance",
+    needsYou: "item",
     label: "Terminal Command Request",
     icon: "terminal",
     priority: "urgent",
@@ -819,6 +851,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "connector.sync.failed",
     category: "data",
+    needsYou: "item",
     connectionNotice: "problem",
     label: "Connector Sync Failed",
     icon: "alert-circle",
@@ -846,6 +879,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "connector.auth.expired",
     category: "data",
+    needsYou: "item",
     connectionNotice: "problem",
     label: "Account needs sign-in",
     icon: "key",
@@ -930,6 +964,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "agent.task_failed",
     category: "ai",
+    needsYou: "item",
     label: "Agent Task Failed",
     icon: "alert-triangle",
     priority: "high",
@@ -997,6 +1032,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // automation + its target, so a step that fires every run is one row a
     // day per target, not one per run.
     dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    // What an automation says (a digest, a form's new request) is a heads-up,
+    // never a headline item (decision a93a7086 Q9).
+    needsYou: "from_system",
   },
   {
     // An automation the system flipped to status='error' has silently stopped
@@ -1013,6 +1051,8 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     defaultChannels: ["in_app"],
     ttl: 0,
     groupBy: "automationId",
+    // A heads-up, never a headline item (decision a93a7086 Q9).
+    needsYou: "from_system",
     actions: [
       {
         id: "view",
@@ -1223,7 +1263,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "library.build_suggestion",
     category: "data",
-    label: "Build a Library group",
+    label: "Build a Personal library group",
     icon: "library",
     priority: "low",
     titleTemplate: "Build {{groupName}}?",
@@ -1252,10 +1292,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "library.resurface",
     category: "data",
-    label: "From your Library",
+    label: "From your Personal library",
     icon: "library",
     priority: "low",
-    titleTemplate: "From your Library, for {{projectName}}",
+    titleTemplate: "From your Personal library, for {{projectName}}",
     bodyTemplate: "{{count}} kept item(s) look related: {{titles}}",
     defaultChannels: ["in_app"],
     ttl: 0,
@@ -1276,6 +1316,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "pod.update_available",
     category: "system",
+    needsYou: "item",
     label: "Update Available",
     icon: "download",
     priority: "normal",
@@ -1326,6 +1367,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // pod is broken. Same producer and copy as `pod.update_failed`.
     type: "pod.update_rollback_failed",
     category: "system",
+    needsYou: "item",
     label: "Update Rollback Failed",
     icon: "alert-triangle",
     priority: "high",
@@ -1361,9 +1403,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // its budget allows (3 per 30 min), it is still unhealthy, and heal has
     // stopped restarting it until it is healthy again. Only a person on the
     // host can act ("Run `synap doctor`"), like a failed rollback: the
-    // default needs-you role, no expiry. Once per service per 6 h.
+    // headline item (opt-in), no expiry. Once per service per 6 h.
     type: "pod.service_heal_exhausted",
     category: "system",
+    needsYou: "item",
     label: "Service Keeps Failing",
     icon: "alert-triangle",
     priority: "high",
@@ -1406,6 +1449,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "system.capability_update_available",
     category: "system",
+    needsYou: "item",
     label: "Capability Updates Available",
     icon: "package",
     priority: "normal",
@@ -1469,6 +1513,92 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     needsYou: "informational",
+  },
+  {
+    // A durable event (event_outbox, durable-events plan E2) failed its 12th
+    // delivery try and is PARKED: kept, no longer retried. Its one producer
+    // (`services/event-outbox/parked-events-signal.ts`, from the per-minute
+    // sweeper) raises ONE card per parked fact type per UTC day for the pod's
+    // owner and admins, and BUMPS that card's count on each further park of
+    // the type that day (`bumpOpenByDedupeKey`), never a card per row. The
+    // dedupe window only arms the open-row key (0281): the key carries the
+    // day. In-app only (no push rule needed): an operator notice, not an ask
+    // (`informational`, as `system.intelligence_degraded`).
+    type: "system.events_parked",
+    category: "system",
+    label: "Updates not delivered",
+    icon: "alert-triangle",
+    priority: "high",
+    titleTemplate: "Updates not delivered: {{eventLabel}}",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: 24 * 60 * 60 * 1000,
+    needsYou: "informational",
+  },
+  {
+    // AI AVAILABILITY (W3 C5): the pod's pull saw its credits cross a low
+    // mark (`services/ai-availability/notify.ts`). To the pod's payers (owner
+    // + admins), once per (kind, mark, reset) while unread; dismissed when
+    // the state changes. Health of the pod, not an ask: the status banner.
+    // Words from the ONE deck (`aiAvailabilityCopy`): title and CTA.
+    type: "ai.credits_low",
+    // `system`, as every status-role type: the narrow banner reads that category.
+    category: "system",
+    label: "AI credits running low",
+    icon: "gauge",
+    priority: "normal",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{action}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: AI_AVAILABILITY_DEDUPE_WINDOW_MS,
+    needsYou: "status",
+  },
+  {
+    // AI AVAILABILITY (founder decision 4): the payment failed and the plan
+    // is in its grace period. AI still runs, the payer must fix the payment
+    // before it stops. To the payers, once per period while unread; dismissed
+    // when the state changes. The status banner, like low credits; words from
+    // the ONE deck (`aiAvailabilityCopy`).
+    type: "ai.payment_due",
+    category: "system",
+    label: "Payment needed for AI",
+    icon: "gauge",
+    priority: "normal",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{action}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: AI_AVAILABILITY_DEDUPE_WINDOW_MS,
+    needsYou: "status",
+  },
+  {
+    // AI AVAILABILITY (W3 C5): AI stopped on this pod for a reason only a
+    // payer can change (out of credits, payment needed, no AI on the plan).
+    // To the payers, once per (kind, mark, reset) while unread, pushed;
+    // dismissed when the state changes. Its door is the pod's Credits page,
+    // where the deck's one CTA and the payer's link are. Agents never file
+    // this: they point the person at it.
+    type: "ai.unavailable",
+    category: "ai",
+    needsYou: "item",
+    label: "AI stopped on this pod",
+    icon: "gauge",
+    priority: "high",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{action}}",
+    defaultChannels: ["in_app", "os"],
+    actions: [
+      {
+        id: "open-credits",
+        label: "Open credits",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "credits" },
+      },
+    ],
+    ttl: 0,
+    dedupeWindowMs: AI_AVAILABILITY_DEDUPE_WINDOW_MS,
   },
   {
     type: "system.issuer_pending_approval",
@@ -1549,6 +1679,28 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // Contract b64cc9f4, Pod item 4: the provider this pod federates with
+    // ("Synap Cloud", the pod's `cp` sign-in) asked for a one-time link to
+    // set or reset the person's password (`POST /api/federation/account-
+    // access`, allowed only while the owner's Cloud trust is "sign in and
+    // recover"). Every device hears it, so a link nobody asked for is seen
+    // while it works. Token from `notifyProviderAccountLink`: `intent`
+    // (setup | recover). The link itself is never in a notification.
+    type: "security.provider_link_issued",
+    category: "system",
+    label: "Password link from Synap Cloud",
+    icon: "shield-alert",
+    priority: "high",
+    messageSyntax: "icu",
+    titleTemplate:
+      "{intent, select, setup {Synap Cloud sent you a link to set your password} other {Synap Cloud sent you a link to reset your password}}",
+    bodyTemplate:
+      "It works once, for 15 minutes. If it wasn’t you, turn off recovery by Synap Cloud in pod admin, Security.",
+    defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    needsYou: "informational",
+  },
+  {
     // W3 slice 3: a pod admin switched the proof of presence OFF (back to
     // report mode, which needed their own proof). Every pod admin hears it.
     type: "security.presence_mode_changed",
@@ -1579,8 +1731,25 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // "Change the owner" (founder, 15 Dec 2026): the person the owner invited
+    // accepted and now owns the pod; the old owner stays as an admin. Token
+    // from `notifyPodOwnershipHandedOver`: `ownerName` (a person's name).
+    type: "pod.ownership_transferred",
+    category: "system",
+    label: "Pod owner changed",
+    icon: "shield-check",
+    priority: "high",
+    titleTemplate: "{{ownerName}} now owns this pod",
+    bodyTemplate:
+      "They accepted your invitation. You stay as an admin. See People in pod admin.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    needsYou: "informational",
+  },
+  {
     type: "workspace.invite",
     category: "system",
+    needsYou: "item",
     label: "Workspace Invite",
     icon: "users",
     priority: "high",
@@ -1606,6 +1775,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "inbox.email",
     category: "inbox",
+    needsYou: "item",
     label: "New Email",
     icon: "mail",
     priority: "normal",
@@ -1617,6 +1787,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "inbox.mention",
     category: "inbox",
+    needsYou: "item",
     label: "Mention",
     icon: "at-sign",
     priority: "high",
@@ -1628,6 +1799,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     type: "inbox.priority_item",
     category: "inbox",
+    needsYou: "item",
     label: "Priority Item",
     icon: "star",
     priority: "high",
@@ -1642,6 +1814,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // to an AI, never notify a person). Clicking opens the channel in chat.
     type: "chat.mention",
     category: "inbox",
+    needsYou: "item",
     label: "Mention",
     icon: "at-sign",
     priority: "high",
@@ -1671,6 +1844,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // reply that @mentions the author is a `chat.mention` instead, never both.
     type: "comment.reply",
     category: "inbox",
+    needsYou: "item",
     label: "Reply to your comment",
     icon: "message-square",
     priority: "normal",
@@ -1750,6 +1924,42 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     /**
+     * An ANSWER was stored but could not be fully acted on: the answer
+     * router (`services/reactions/answer-router.ts`) hit a passing fault on
+     * the reactions job's last try (pg-boss's own count), so it gave up. One
+     * kind may have acted and another not: the words say "fully". Without
+     * this the answer would sit on its card with nothing done and nobody
+     * told (effect-contract plan, D6). Producer: `routeAnswerEffect`, once
+     * per answer (`groupKey`: the session and the answer's time). `sourceId`
+     * is the session. It promises no retry: the card's answer door refuses
+     * a slot already answered (`requireOpenAsk`, `answer-slot.ts`), so the
+     * person cannot answer it again from the card; it says what happened and
+     * opens the session.
+     */
+    type: "session.answer_not_acted",
+    category: "system",
+    label: "Answer not fully acted on",
+    icon: "alert-triangle",
+    priority: "high",
+    titleTemplate: 'Your answer to "{{expectedLabel}}" was not fully acted on',
+    bodyTemplate:
+      "Your answer is saved, but Synap could not fully act on it after {{tries}} tries, so some of what waited on it may not have moved. Open the session to see where it stands.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    // The pod writes it on nobody's behalf (as `session.unblocked`).
+    needsYou: "from_system",
+    actions: [
+      {
+        id: "view",
+        label: "Open Session",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "session" },
+      },
+    ],
+  },
+  {
+    /**
      * A GOAL this session waited on (`blocked_by`) was DROPPED: it did not
      * deliver, so the session waits until its owner re-plans. A goal that
      * closed is `session.unblocked` instead, once nothing else holds the
@@ -1759,6 +1969,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "session.blocker_goal_ended",
     category: "system",
+    needsYou: "item",
     label: "Goal it waited on ended",
     icon: "unlink",
     priority: "normal",
@@ -1773,6 +1984,90 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
         label: "Open Session",
         variant: "primary",
         handler: { type: "navigate-object", kind: "session" },
+      },
+    ],
+  },
+  {
+    /**
+     * A decision was ACCEPTED with a choice that NO step names as its arm
+     * (decision arms, P5): nothing was skipped, every arm waits, and the
+     * owner re-plans (add a step for the choice, or change the choice) —
+     * never a silent green. Producer: `resolveDecisionArms`
+     * (`services/focus-sessions/decision-arms.ts`), once per owner per
+     * choice (`groupKey`). `sourceId` is one of the waiting steps.
+     */
+    type: "session.arm_unmatched",
+    category: "system",
+    needsYou: "item",
+    label: "No step for a choice",
+    icon: "split",
+    priority: "high",
+    titleTemplate: 'No step for "{{chosenOption}}" on {{decisionTitle}}',
+    bodyTemplate:
+      "{{sessionTitle}} and the other branches wait: add a step for this choice, or change it.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    actions: [
+      {
+        id: "view",
+        label: "Open Session",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "session" },
+      },
+    ],
+  },
+  {
+    /**
+     * A decision's answer-by date passed and the default the PERSON set was
+     * applied (the timeout arm, P5): it is accepted with that option, so its
+     * arms settle. Producer: `sweepDecisionTimeouts`
+     * (`services/decisions/decision-timeout.ts`), once per due date.
+     * `sourceId` is the decision.
+     */
+    type: "decision.decided_by_timeout",
+    category: "system",
+    label: "Decided by your default",
+    icon: "clock",
+    priority: "normal",
+    titleTemplate: '"{{decisionTitle}}" took your default: {{chosenOption}}',
+    bodyTemplate:
+      "Nobody answered by the date you set. {{waitingSteps}} waiting steps follow this choice.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    actions: [
+      {
+        id: "view",
+        label: "Open Decision",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "entity" },
+      },
+    ],
+  },
+  {
+    /**
+     * A decision's answer-by date passed with no default the person set
+     * (none, an agent's, or one it does not list): nothing was decided, the
+     * steps wait (the timeout arm, P5). Producer: `sweepDecisionTimeouts`
+     * (`services/decisions/decision-timeout.ts`), once per due date.
+     * `sourceId` is the decision.
+     */
+    type: "decision.overdue",
+    category: "system",
+    needsYou: "item",
+    label: "Decision overdue",
+    icon: "clock",
+    priority: "high",
+    titleTemplate: '"{{decisionTitle}}" is past its answer-by date',
+    bodyTemplate:
+      "{{waitingSteps}} steps wait on your answer. Decide it, or set a default.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    actions: [
+      {
+        id: "view",
+        label: "Open Decision",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "entity" },
       },
     ],
   },
@@ -1794,6 +2089,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "handoff.continue",
     category: "system",
+    needsYou: "item",
     label: "Continue on desktop",
     icon: "monitor",
     priority: "normal",
@@ -1869,15 +2165,21 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * ONE per session, not one per criterion — `dedupeWindowMs` on a
      * session-keyed groupKey. A second criterion escalating in the same run is
      * the same news and must not be a second push.
+     *
+     * `spentBy` (from `criterionAttempts`) chooses the words: `clipped` = the
+     * AI judge saw only part of the work each time, which is not a failed
+     * check (finding d294ec18); any other value, or none, = the attempts were
+     * spent and it still does not pass.
      */
     type: "session.criterion_escalated",
     category: "ai",
     label: "Criterion needs your call",
     icon: "user-check",
     priority: "high",
-    titleTemplate: "Needs your call: {{sessionTitle}}",
+    messageSyntax: "icu",
+    titleTemplate: "Needs your call: {sessionTitle}",
     bodyTemplate:
-      "{{criterionStatement}} — checked {{attempts}} times and still not passing. Mark it pass or fail.",
+      "{spentBy, select, clipped {{criterionStatement} — the AI judge could see only part of the work, so it needs your call. Mark it pass or fail.} other {{criterionStatement} — checked {attempts} times and still not passing. Mark it pass or fail.}}",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     groupBy: "sessionId",
@@ -1946,9 +2248,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     /**
      * A session closed with required criteria still unmet. Producer: the
-     * `session-criteria-unmet-notify` reactor
-     * (`session-criteria-unmet-reactor.ts`), off the close door's
-     * `focus_session.closed` emit.
+     * built-in rule `builtin:ended-with-criteria-unmet-told` (its `notify`
+     * effect), on the session's move into closed or failed; its words are
+     * `session-criteria-unmet-notice.ts`.
      *
      * PRIOR ART SAYS THIS SHOULD NOT PUSH, and the founder overrode it
      * knowingly. A finished-but-flagged result is not, by the usual rule, an
@@ -2015,24 +2317,25 @@ export const RETIRED_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   "session.room_update",
 ]);
 
-/**
- * The needs-you role of a notification type — its registry row's `needsYou`,
- * `"item"` when the row omits it. A RETIRED type
- * ({@link RETIRED_NOTIFICATION_TYPES}) is `"informational"`. Any other unknown
- * type is an `"item"`: an unread row nobody can classify stays visible rather
- * than silently dropping out of the count.
- */
 /** How unread rows of `type` fold in needs-you (see `NotificationDef.foldBy`). */
 export function needsYouFoldBy(type: string | undefined): "groupKey" | null {
   if (!type) return null;
   return NOTIFICATION_REGISTRY_MAP.get(type)?.foldBy ?? null;
 }
 
+/**
+ * The needs-you role of a notification type — its registry row's `needsYou`,
+ * `"from_system"` (the heads-up fold) when a registered row omits it: being a
+ * headline `"item"` is opt-in. A RETIRED type
+ * ({@link RETIRED_NOTIFICATION_TYPES}) is `"informational"`. A type that is
+ * NOT in the registry is an `"item"`: an unread row nobody can classify stays
+ * visible rather than silently dropping out of the count.
+ */
 export function needsYouRole(
   type: string | undefined
 ): NotificationNeedsYouRole {
   if (!type) return "item";
   const def = NOTIFICATION_REGISTRY_MAP.get(type);
-  if (def) return def.needsYou ?? "item";
+  if (def) return def.needsYou ?? "from_system";
   return RETIRED_NOTIFICATION_TYPES.has(type) ? "informational" : "item";
 }

@@ -12,10 +12,16 @@
  *                              the Inbox and the rail show
  *
  * Every count keeps "unread" apart from zero: a failed read is `null`, which
- * the brief drops and flags, never a calm 0.
+ * the brief drops and flags, never a calm 0. A read still in flight is
+ * PENDING (`homeBriefSoFar`): its clause waits, nothing is flagged.
  */
 import { lensCountDoorText } from "./header.js";
-import type { HomeBriefCount, HomeBriefInput } from "./home-brief.js";
+import {
+  homeBrief,
+  type HomeBrief,
+  type HomeBriefCount,
+  type HomeBriefInput,
+} from "./home-brief.js";
 import {
   pathRowSessionFact,
   projectAggregateInput,
@@ -41,6 +47,12 @@ export type BriefRead<T> =
   { status: "loading" } | { status: "failed" } | { status: "ready"; data: T };
 
 const UNKNOWN: HomeBriefCount = { count: null };
+const PENDING: HomeBriefCount = { count: null, pending: true };
+
+/** A read that has not answered: failed → unknown, in flight → pending. */
+function unread(read: BriefRead<unknown>): HomeBriefCount {
+  return read.status === "loading" ? PENDING : UNKNOWN;
+}
 
 /** The needs-you page's bucket counts; a full page is a floor ("100+"). */
 function bucketCount(
@@ -49,7 +61,7 @@ function bucketCount(
 ): HomeBriefCount {
   return read.status === "ready"
     ? { count: read.data.counts[bucket], floor: read.data.capped }
-    : UNKNOWN;
+    : unread(read);
 }
 
 export interface HomeBriefReads {
@@ -141,26 +153,42 @@ export function homeBriefSince(
 }
 
 /**
- * The brief's input from Home's reads. A read in flight returns `null`: the
- * sentence waits (a skeleton) rather than speaking from half its counts.
+ * The brief's input from Home's reads. By default a read in flight returns
+ * `null`: the sentence waits (a skeleton) for every count. With
+ * `{ pending: "leave-out" }` a read in flight is a PENDING count instead, so
+ * the brief can be drawn clause by clause (`homeBriefSoFar`).
  */
-export function homeBriefInputOf(reads: HomeBriefReads): HomeBriefInput | null {
+export function homeBriefInputOf(reads: HomeBriefReads): HomeBriefInput | null;
+export function homeBriefInputOf(
+  reads: HomeBriefReads,
+  opts: { pending: "leave-out" }
+): HomeBriefInput;
+export function homeBriefInputOf(
+  reads: HomeBriefReads,
+  opts?: { pending?: "wait" | "leave-out" }
+): HomeBriefInput | null;
+export function homeBriefInputOf(
+  reads: HomeBriefReads,
+  opts: { pending?: "wait" | "leave-out" } = {}
+): HomeBriefInput | null {
   const all = [
     reads.needsYou,
     reads.produced,
     reads.projectCounts,
     reads.moving,
   ];
-  if (all.some((r) => r.status === "loading")) return null;
+  if (opts.pending !== "leave-out" && all.some((r) => r.status === "loading"))
+    return null;
   const projectsHeldUp: HomeBriefCount =
-    reads.projectCounts.status === "ready" &&
-    reads.projectCounts.data.every((r) => r.status === "ok")
-      ? {
-          count: reads.projectCounts.data.filter(
-            (r) => (r.count?.needsYou ?? 0) > 0
-          ).length,
-        }
-      : UNKNOWN;
+    reads.projectCounts.status === "ready"
+      ? reads.projectCounts.data.every((r) => r.status === "ok")
+        ? {
+            count: reads.projectCounts.data.filter(
+              (r) => (r.count?.needsYou ?? 0) > 0
+            ).length,
+          }
+        : UNKNOWN
+      : unread(reads.projectCounts);
   return {
     since: reads.lastSeen ? "last-seen" : "today",
     produced:
@@ -171,7 +199,7 @@ export function homeBriefInputOf(reads: HomeBriefReads): HomeBriefInput | null {
               reads.produced.data.nextCursor !== null ||
               reads.produced.data.truncated,
           }
-        : UNKNOWN,
+        : unread(reads.produced),
     decisions: bucketCount(reads.needsYou, "decision"),
     questions: bucketCount(reads.needsYou, "question"),
     failed: bucketCount(reads.needsYou, "broken"),
@@ -179,8 +207,20 @@ export function homeBriefInputOf(reads: HomeBriefReads): HomeBriefInput | null {
     working:
       reads.moving.status === "ready"
         ? { count: liveSessionCount(reads.moving.data) }
-        : UNKNOWN,
+        : unread(reads.moving),
   };
+}
+
+/**
+ * The brief as far as Home's reads have answered: each clause as soon as
+ * the counts it names are in, a pending read never flagged as failed.
+ * `null` while it has nothing to say only because reads are still in flight
+ * (the host keeps its placeholder); a failed read still answers `unknown`.
+ */
+export function homeBriefSoFar(reads: HomeBriefReads): HomeBrief | null {
+  const brief = homeBrief(homeBriefInputOf(reads, { pending: "leave-out" }));
+  const waitsOnPending = brief.answer === "unknown" && !brief.unknown;
+  return waitsOnPending ? null : brief;
 }
 
 /**

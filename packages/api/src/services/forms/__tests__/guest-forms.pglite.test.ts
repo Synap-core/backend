@@ -5,7 +5,7 @@
  * scrub) and the generic-tools refusals.
  *
  * REAL: the `forms` tRPC router, the form service, the guest door, the public
- * Hono routes under the real hub auth + idempotency middleware, the `tools`
+ * Hono routes under the real hub auth middleware and write wrapper, the `tools`
  * router, identity resolution, the governance RESOLVER + engine (against real
  * `users` / `governance_rules` rows), `resolvePendingProposalCap`, and the
  * expiry sweeper.
@@ -116,7 +116,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { resolvePendingProposalCap } from "@synap/database/agent-governance";
 import { hubAuthMiddleware } from "../../../routers/hub-protocol/_middleware/auth.js";
-import { idempotencyMiddleware } from "../../../routers/hub-protocol/_middleware/idempotency.js";
+import { guardHubWrites } from "../../../routers/hub-protocol/_middleware/guarded-write.js";
 import { registerPublicFormsRoutes } from "../../../routers/hub-protocol/rest/public-forms.js";
 import { formsRouter } from "../../../routers/forms.js";
 import { sharesRouter } from "../../../routers/shares.js";
@@ -198,7 +198,8 @@ async function errOf(p: Promise<unknown>) {
 function makeApp(deps?: GuestDeps) {
   const app = new OpenAPIHono();
   app.use("/*", hubAuthMiddleware as never);
-  app.use("/*", idempotencyMiddleware({ skipPaths: [] }));
+  // The REAL write layer, as the hub installs it (before the routes).
+  guardHubWrites(app);
   registerPublicFormsRoutes(app as never, deps);
   const root = new OpenAPIHono();
   root.route("/api/hub", app);
@@ -339,7 +340,7 @@ describe("the owner door mints a least-privilege, per-form actor", () => {
     expect(everywhere.rows[0]!.n).toBe(0);
   });
 
-  it("the actor: agent, form:<id>, exactly [entity.create], system-made, no key, ONE editor membership", async () => {
+  it("the actor: agent, form:<id>, exactly [entity.create], system-made, no key, no seat (it acts through the person who made it)", async () => {
     const [actor] = (
       await q<Record<string, unknown>>(`select * from users where id=$1`, [
         actorId,
@@ -359,7 +360,7 @@ describe("the owner door mints a least-privilege, per-form actor", () => {
       `select workspace_id, role from workspace_members where user_id=$1`,
       [actorId]
     );
-    expect(members.rows).toEqual([{ workspace_id: W, role: "editor" }]);
+    expect(members.rows).toEqual([]);
     const keys = await q<{ n: number }>(
       `select count(*)::int as n from api_keys where user_id=$1`,
       [actorId]
@@ -431,14 +432,16 @@ describe("the owner door mints a least-privilege, per-form actor", () => {
 
 describe("the generic tools doors refuse form rows", () => {
   it("tools.update / delete / setApproved / setAuthBinding refuse; tools.create refuses metadata.form", async () => {
-    for (const p of [
-      tools(A).update({ id: formId, metadata: { form: { hijacked: true } } }),
-      tools(A).update({ id: formId, name: "renamed" }),
-      tools(A).delete({ id: formId }),
-      tools(A).setApproved({ id: formId, approved: true }),
-      tools(A).setAuthBinding({ id: formId, authBinding: "per_user" }),
+    // One call at a time: a rejection created before its turn is unhandled.
+    for (const call of [
+      () =>
+        tools(A).update({ id: formId, metadata: { form: { hijacked: true } } }),
+      () => tools(A).update({ id: formId, name: "renamed" }),
+      () => tools(A).delete({ id: formId }),
+      () => tools(A).setApproved({ id: formId, approved: true }),
+      () => tools(A).setAuthBinding({ id: formId, authBinding: "per_user" }),
     ]) {
-      expect((await errOf(p))?.code).toBe("FORBIDDEN");
+      expect((await errOf(call()))?.code).toBe("FORBIDDEN");
     }
     expect(
       (
@@ -990,12 +993,12 @@ describe("the actor floor: a dropped or widened actor is REFUSED, never granted"
     }
   });
 
-  it("actor without its workspace membership ⇒ refused (no join-proposal spam)", async () => {
+  it("an actor whose owner left the space ⇒ refused (it holds no seat of its own)", async () => {
     const out = await withActor(
       `update workspace_members set workspace_id=$2 where user_id=$1`,
-      [actorId, randomUUID()],
+      [A, randomUUID()],
       `update workspace_members set workspace_id=$2 where user_id=$1`,
-      [actorId, W]
+      [A, W]
     );
     expect(out).toBe("actor_refused");
   });
@@ -1190,15 +1193,19 @@ describe("expiry: the sweeper honours expires_at for GUEST proposals only", () =
     const guestLapsed = randomUUID();
     const guestLive = randomUUID();
     const agentLapsed = randomUUID();
-    const ins = (id: string, agent: string, expires: string) =>
+    // Guests' rows are 40 days old: older than the 14 days after which an
+    // unanswered request ends, which never applies to a guest's submission
+    // (its own clock is the form's retention). The agent's row is 2 days old,
+    // so only its inert legacy `expires_at` is under test.
+    const ins = (id: string, agent: string, filed: string, expires: string) =>
       q(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, agent_user_id, created_at, expires_at)
-         values ($1::uuid,$2,'entity',$1::text,'create','{}'::jsonb,'pending',$3, now() - interval '40 days', now() + $4::interval)`,
-        [id, W, agent, expires]
+         values ($1::uuid,$2,'entity',$1::text,'create','{}'::jsonb,'pending',$3, now() - $4::interval, now() + $5::interval)`,
+        [id, W, agent, filed, expires]
       );
-    await ins(guestLapsed, actorId, "-1 day");
-    await ins(guestLive, actorId, "5 days");
-    await ins(agentLapsed, AG, "-1 day");
+    await ins(guestLapsed, actorId, "40 days", "-1 day");
+    await ins(guestLive, actorId, "40 days", "5 days");
+    await ins(agentLapsed, AG, "2 days", "-1 day");
     await expireLapsedProposals(new Date());
     const rows = await q<{ id: string; status: string }>(
       `select id, status from proposals where id = any($1::uuid[]) order by id`,

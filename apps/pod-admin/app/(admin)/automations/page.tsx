@@ -16,8 +16,9 @@
  * draws at once; the counts say "…" until both reads are drained, and a pill
  * waits for its health rather than guessing. Each row is identity + one line +
  * one act (`rule-rows.ts` decides which), drawn by the shared
- * `ResponsiveTable`; the row opens `/automations/[id]`. Authoring stays in the
- * desktop app.
+ * `ResponsiveTable`; the row opens `/automations/[id]`. An automation of a
+ * space also has a ⋯ menu with "Move to a space…" (`_lib/move-to-space.tsx`,
+ * the one move door). Authoring is not on this page.
  *
  * Receivers: `?filter=` (active · failing · never-ran · paused · drafts) and
  * `?focus=<automationId>` — Home's "rule never ran" links send both.
@@ -34,16 +35,27 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../lib/console-nav";
+import {
+  navHref,
+  objectHrefFor,
+  type NavAudience,
+} from "../../../lib/console-nav";
+import { useConsoleRole } from "../components/side-nav-role";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
 import { filterBySearch } from "../components/list-search";
 import { ListSearch, useDebouncedQuery } from "../components/list-search-box";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { automationsT } from "./_lib/copy";
+import { CATALOGS as AUTOMATION_CATALOGS } from "../../_lib/object/automation/copy";
+import {
+  startDisplayName,
+  startMark,
+  type StartsProcess,
+} from "../../_lib/object/automation/start-name";
+import { objectPage } from "../../_lib/object/content/markdown-model";
 import { en, fr } from "../components/copy";
-import { openIn } from "../../../lib/open-in";
-import { ExitLink } from "../../../lib/exit-link";
 import { ConfirmModal } from "../components/confirm-modal";
 import { StatusPill, type StatusKind } from "../components/status-pill";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
@@ -83,6 +95,12 @@ import {
   ruleOriginLabel,
   type ReactionRuleWire,
 } from "./_lib/reaction-rule-rows";
+import {
+  AutomationRowMenu,
+  MoveToSpaceSheet,
+  type MovingAutomation,
+} from "./_lib/move-to-space";
+import { personError } from "../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -121,6 +139,10 @@ function RulesInner() {
   const processFilter: ProcessFilter | null =
     searchParams.get("process") === "outside" ? "outside" : null;
   const t = useT(CATALOGS);
+  const ta = automationsT();
+  // A start's name and mark: one copy message per locale (start-name.ts).
+  const ts = useT(AUTOMATION_CATALOGS);
+  const nameOf = (r: RuleRow) => startDisplayName(ts, r, r.startsProcess);
   const search = useDebouncedQuery();
   const utils = trpc.useUtils();
 
@@ -143,9 +165,18 @@ function RulesInner() {
     staleTime: 30_000,
   });
   // Names for space ids; a failed read leaves the column saying "A space".
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+  // Every space for a pod admin, the member's own for a member (Lane M).
+  const role = useConsoleRole();
+  const isAdmin = role === "admin";
+  const adminSpaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
+    enabled: isAdmin,
   });
+  const memberSpaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    enabled: !isAdmin,
+  });
+  const spaces = isAdmin ? adminSpaces : memberSpaces;
   const index = trpc.playbooks.processes.useQuery(
     {},
     { staleTime: 30_000, enabled: processFilter !== null }
@@ -222,7 +253,7 @@ function RulesInner() {
   const visible = filterBySearch(
     scoped.filter((r) => ruleMatches(filter, r, healthOf(r.id))),
     search.query,
-    (r) => [r.name, spaceName(r.workspaceId)]
+    (r) => [nameOf(r), r.name, spaceName(r.workspaceId)]
   );
   const focusId = useFocusRow({ ready: !loading });
   const [expanded, setExpanded] = useState(false);
@@ -235,6 +266,7 @@ function RulesInner() {
   const callout = filter === "never-ran" ? null : neverRanCallout(all);
 
   const [pending, setPending] = useState<PendingAct | null>(null);
+  const [moving, setMoving] = useState<MovingAutomation | null>(null);
   const [actError, setActError] = useState<string | null>(null);
   const refresh = async () => {
     await Promise.all([
@@ -284,23 +316,44 @@ function RulesInner() {
           color: "default",
         });
       }
-      setPending(null);
-      await refresh();
     } catch (err) {
       // The pod's refusal, as it said it — writes to a rule pass only for its
       // creator or a space admin, and guessing that client-side would hide a
       // button the owner may in fact be allowed to press.
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(personError(err, "That didn’t work."));
+      return;
+    }
+    setPending(null);
+    // The write is done: a failed refresh is a notice, never a "failed".
+    try {
+      await refresh();
+    } catch {
+      addToast({ title: ta("list.staleList"), color: "default" });
     }
   }
-
-  const appExit = openIn({ kind: "app", appId: "rules" });
 
   /** One rule's cells, shared by the table and the stacked row. */
   function rowOf(rule: RuleRow): RuleRowView {
     const health = healthOf(rule.id);
     const pod = podById.get(rule.id);
-    const act = pod ? reactionRuleAction(pod) : ruleRowAction(rule, health);
+    // A rule the pod applies itself is the pod's: only a pod admin switches
+    // it (Lane M). A member's own automations keep their acts, re-checked on
+    // the loaded row by the pod.
+    const act = pod
+      ? isAdmin
+        ? reactionRuleAction(pod)
+        : null
+      : ruleRowAction(rule, health);
+    // A space's own automation moves; a pod rule or a pod-wide one does not.
+    const homeId = pod ? null : rule.workspaceId;
+    const menu = homeId ? (
+      <AutomationRowMenu
+        name={rule.name}
+        onMove={() =>
+          setMoving({ id: rule.id, name: rule.name, workspaceId: homeId })
+        }
+      />
+    ) : null;
     return {
       when: pod
         ? pod.when
@@ -309,24 +362,32 @@ function RulesInner() {
             rule.triggerConfig as Record<string, unknown> | null
           ).text,
       runs: pod ? reactionActivityPhrase(pod) : null,
-      origin: ruleOriginLabel(pod ? reactionRuleOrigin(pod) : "yours"),
+      origin:
+        ruleOriginLabel(pod ? reactionRuleOrigin(pod) : "yours") +
+        (pod?.alwaysOnWhy ? " · always on" : ""),
       space: spaceName(rule.workspaceId),
       lastRun: formatRelative(rule.lastRunAt, { empty: "never" }),
       pill: healthReady ? rulePill(rule, health) : undefined,
-      action: act ? (
-        <RuleActButton
-          act={act}
-          onPress={() => {
-            setActError(null);
-            setPending({
-              kind: act,
-              id: rule.id,
-              name: rule.name,
-              ...(pod ? { pod: true as const } : {}),
-            });
-          }}
-        />
-      ) : undefined,
+      action:
+        act || menu ? (
+          <div className="flex items-center justify-end gap-1">
+            {act && (
+              <RuleActButton
+                act={act}
+                onPress={() => {
+                  setActError(null);
+                  setPending({
+                    kind: act,
+                    id: rule.id,
+                    name: rule.name,
+                    ...(pod ? { pod: true as const } : {}),
+                  });
+                }}
+              />
+            )}
+            {menu}
+          </div>
+        ) : undefined,
     };
   }
 
@@ -335,17 +396,13 @@ function RulesInner() {
 
   return (
     <PageShell>
-      <PageHeader
-        title={TITLE}
-        description={DESCRIPTION}
-        actions={<ExitLink exit={appExit} label="Create in app" />}
-      />
+      <PageHeader title={TITLE} description={DESCRIPTION} />
 
       <FilterRow
         filters={
           <>
             <FilterChip
-              label="Show"
+              label={ta("filter.show")}
               allLabel={null}
               param="filter"
               defaultValue="active"
@@ -402,7 +459,7 @@ function RulesInner() {
             variant="flat"
             radius="md"
           >
-            Review never-ran automations
+            {ta("callout.review")}
           </Button>
         </div>
       )}
@@ -427,7 +484,7 @@ function RulesInner() {
           <ResourceRowSkeleton count={4} />
         ) : rules.isError ? (
           <ResourceRowError
-            message="Couldn't load automations."
+            message={ta("loadFailed")}
             onRetry={() => void rules.refetch()}
           />
         ) : outsideFailed ? (
@@ -457,16 +514,41 @@ function RulesInner() {
               rows={shown}
               rowKey={(rule) => rule.id}
               rowId={(rule) => rule.id}
-              href={ruleHref}
+              href={(rule) => ruleHref(role, rule)}
               name={{
                 header: "Name",
                 width: "minmax(0,2fr)",
-                label: (rule) => rule.name,
-                sub: (rule) => (
-                  <span className="text-[12px] text-foreground/65">
-                    {view(rule).origin}
-                  </span>
-                ),
+                label: (rule) => nameOf(rule),
+                sub: (rule) => {
+                  const mark = startMark(ts, rule.startsProcess);
+                  const markHref = mark
+                    ? objectPage("playbook", mark.processId)
+                    : null;
+                  return (
+                    <span className="text-[12px] text-foreground/65">
+                      {view(rule).origin}
+                      {mark && !markHref && (
+                        <>
+                          {" · "}
+                          {mark.label}
+                        </>
+                      )}
+                      {mark && markHref && (
+                        <>
+                          {" · "}
+                          <Link
+                            href={markHref}
+                            data-starts-process=""
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-primary underline-offset-4 hover:underline"
+                          >
+                            {mark.label}
+                          </Link>
+                        </>
+                      )}
+                    </span>
+                  );
+                },
               }}
               columns={[
                 {
@@ -503,7 +585,7 @@ function RulesInner() {
                 },
               ]}
               action={{
-                width: "6.5rem",
+                width: "9rem",
                 cell: (rule) => view(rule).action,
               }}
               phone={(rule) => {
@@ -512,11 +594,14 @@ function RulesInner() {
                   Icon: podById.has(rule.id) ? Cog : Zap,
                   secondary: [
                     row.origin,
+                    startMark(ts, rule.startsProcess)?.label,
                     row.when,
                     row.space,
                     `Last run ${row.lastRun}`,
                     row.runs ?? runsPhrase(rule),
-                  ].join(" · "),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                   status: row.pill,
                 };
               }}
@@ -529,37 +614,33 @@ function RulesInner() {
                   radius="md"
                   onPress={() => setExpanded(true)}
                 >
-                  Show {visible.length - shown.length} more
+                  {ta("showMore", { n: visible.length - shown.length })}
                 </Button>
               </div>
             )}
           </>
         )}
         {podRules.isError && !loading && (
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-3">
-            <p className="text-[12px] text-foreground/65">
-              The pod’s own automations couldn’t be loaded, so they are missing
-              from this list.
-            </p>
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void podRules.refetch()}
-            >
-              Try again
-            </Button>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={ta("podRulesFailed")}
+              onRetry={() => void podRules.refetch()}
+            />
           </div>
         )}
         {groups.isError && !loading && (
-          <p className="px-1 pt-3 text-[12px] text-foreground/65">
-            Run health couldn’t be loaded, so “Failing” may be missing
-            automations.
-          </p>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={ta("healthFailed")}
+              onRetry={() => void groups.refetch()}
+            />
+          </div>
         )}
         {groupDrain.capped && (
           <p className="px-1 pt-3 text-[12px] text-foreground/65">
-            Run health covers the 2,000 most recently run automations.
+            {ta("healthCapped")}
           </p>
         )}
       </SectionCard>
@@ -580,29 +661,15 @@ function RulesInner() {
         }
         consequence={
           pending?.kind === "run" ? (
-            <>
-              It runs its whole flow once, as if its trigger had happened —
-              including anything it sends or changes. If the pod needs someone
-              to approve it, it is proposed instead and waits in Review.
-            </>
+            <>{ta("confirm.run.body")}</>
           ) : pending?.pod && pending.kind === "turn_on" ? (
-            <>
-              From now on the pod applies it, for everyone in this pod, each
-              time its trigger happens. You can pause it here at any time.
-            </>
+            <>{ta("confirm.podTurnOn.body")}</>
           ) : pending?.pod && podById.get(pending.id) ? (
             <>{reactionPauseConsequence(podById.get(pending.id)!)}</>
           ) : pending?.kind === "turn_on" ? (
-            <>
-              From now on it runs on its own each time its trigger happens,
-              including anything it sends or changes. You can pause it here at
-              any time.
-            </>
+            <>{ta("confirm.turnOn.body")}</>
           ) : (
-            <>
-              It won’t start new runs until someone turns it back on. Nothing it
-              already did is undone.
-            </>
+            <>{ta("confirm.pause.body")}</>
           )
         }
         confirmLabel={
@@ -624,6 +691,14 @@ function RulesInner() {
           <p className="text-[12.5px] text-status-down">{actError}</p>
         )}
       </ConfirmModal>
+      <MoveToSpaceSheet
+        moving={moving}
+        spaces={spaces.data ?? []}
+        spacesFailed={spaces.isError}
+        onRetrySpaces={() => void spaces.refetch()}
+        onClose={() => setMoving(null)}
+        onMoved={refresh}
+      />
     </PageShell>
   );
 }
@@ -631,6 +706,8 @@ function RulesInner() {
 type RuleRow = RuleFacts & {
   workspaceId: string | null;
   triggerConfig: unknown;
+  /** The process it starts (`automations.listPage`); absent on pod rules. */
+  startsProcess?: StartsProcess | null;
 };
 
 interface RuleRowView {
@@ -672,25 +749,32 @@ function RuleActButton({
 
 /** A rule's pill, or a placeholder while its run health is read. */
 function RulePill({ pill }: { pill: RuleRowView["pill"] }) {
+  const t = automationsT();
   return pill ? (
     <StatusPill kind={pill.kind} label={pill.label} />
   ) : (
     <span
-      aria-label="Reading run health"
+      aria-label={t("reading")}
       className="inline-block h-4 w-16 rounded bg-foreground/[0.07] shimmer-pulse"
     />
   );
 }
 
-const ruleHref = (rule: { id: string }) =>
-  `/automations/${encodeURIComponent(rule.id)}`;
+/** An automation's page: the console's for an admin, `/open` for a member. */
+const ruleHref = (role: NavAudience, rule: { id: string }) =>
+  objectHrefFor(
+    role,
+    `/automations/${encodeURIComponent(rule.id)}`,
+    "automation",
+    rule.id
+  );
 
 function emptyMessage(
   filter: ReturnType<typeof ruleFilterOf>,
   total: number
 ): string {
   if (total === 0) {
-    return "No automations yet. Automations are made in the Synap app: “when this happens, do that”.";
+    return "No automations yet. An automation runs by itself: “when this happens, do that”.";
   }
   switch (filter) {
     case "active":

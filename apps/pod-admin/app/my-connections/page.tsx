@@ -31,25 +31,25 @@
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
 import { Button, Card, CardBody, Chip, Spinner, addToast } from "@heroui/react";
 import { Ban, ChevronDown, Plug, SquareCode } from "lucide-react";
 import { PageHeader } from "../(admin)/components/page-header";
 import { SignedInAppsSection } from "./_lib/signed-in-apps-section";
+import { CompanyAppsSection } from "./_lib/company-apps-section";
+import { MadeOnPodSection } from "../(admin)/applications/_lib/made-on-pod-section";
 import { ConfirmModal } from "../(admin)/components/confirm-modal";
 import { CopyButton } from "../_lib/copy-button";
-import { HostName } from "../_lib/host-name";
 import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
 import {
   categorize,
-  CATEGORY_LABEL,
+  categoryLabel,
   holderName,
   keyStatus,
   managedKeys,
   type UnifiedKey,
 } from "../(admin)/keys/_lib/key-model";
-import { formatRelative } from "../../lib/format";
+import { formatRelative, readableError } from "../../lib/format";
 import {
   FULL_ACCESS_ACCESSIBLE_NAME,
   FULL_ACCESS_LABEL,
@@ -58,20 +58,17 @@ import {
   type KeyAccessGrant,
 } from "@synap-core/types/grants";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
-import { appHolderAccess, appMode } from "@synap-core/types/apps/app-view";
 import {
   resolveAppConnection,
   resolveAppEndConsequence,
   resolveConnectionAction,
 } from "@synap-core/types/membrane";
-import { chipColor, type AppRow } from "../apps/_lib/app-view";
-import {
-  approvalSentence,
-  podAppOf,
-  podAppRevokeNote,
-  POD_APP_ACCESS_LINE,
-  tierLabel,
-} from "../apps/_lib/pod-app-view";
+import type { AppRow } from "../apps/_lib/app-view";
+import { AppCard } from "./_lib/app-card";
+import { podAppOf, podAppRevokeNote } from "../apps/_lib/pod-app-view";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
+import { StatusPill } from "../(admin)/components/status-pill";
 
 /** How many rows a list shows before it offers "Show all N" (ui-composition §4). */
 const LIST_CAP = 6;
@@ -89,6 +86,7 @@ type ConnectionKey = UnifiedKey & {
 };
 
 /** Human label for a key's `hubId` — mirrors ConnectForm's integration list. */
+
 function connectionLabel(hubId: string | null | undefined): string {
   if (!hubId) return "Personal access token";
   if (hubId === "integration:cli") return "Synap CLI";
@@ -200,7 +198,12 @@ export default function MyConnectionsPage() {
         const b = (await res.json().catch(() => null)) as {
           error?: string;
         } | null;
-        setAppsError(b?.error ?? `Couldn't load your apps (${res.status}).`);
+        setAppsError(
+          personError(
+            { message: b?.error },
+            "Couldn't load your apps. Try again."
+          )
+        );
         return;
       }
       const b = (await res.json()) as { apps?: AppRow[] };
@@ -228,7 +231,7 @@ export default function MyConnectionsPage() {
         } | null;
         addToast({
           title: "Couldn't revoke",
-          description: b?.error ?? "Try again.",
+          description: personError({ message: b?.error }, "Try again."),
           color: "danger",
         });
         return;
@@ -257,7 +260,7 @@ export default function MyConnectionsPage() {
       if ("proposalId" in res && res.proposalId) {
         addToast({
           title: "Approval required",
-          description: "Revoke submitted as a proposal for review.",
+          description: "Your request to remove it is waiting for approval.",
           color: "default",
         });
       } else {
@@ -268,7 +271,7 @@ export default function MyConnectionsPage() {
       setPendingRevoke(null);
       addToast({
         title: "Couldn't revoke",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },
@@ -290,19 +293,12 @@ export default function MyConnectionsPage() {
   }
   if (keys.isError) {
     return (
-      <div className="mx-auto max-w-[900px] px-4 sm:px-6 py-6" role="alert">
-        <p className="text-sm text-danger">
-          Couldn&apos;t load your connections. Try again.
-        </p>
-        <Button
-          size="sm"
-          variant="flat"
-          className="mt-3 min-h-10"
-          isLoading={keys.isFetching}
-          onPress={() => void keys.refetch()}
-        >
-          Retry
-        </Button>
+      <div className="mx-auto max-w-[900px] px-4 sm:px-6 py-6">
+        <ResourceRowError
+          message="Couldn't load your connections. Try again."
+          retrying={keys.isFetching}
+          onRetry={() => void keys.refetch()}
+        />
       </div>
     );
   }
@@ -331,6 +327,14 @@ export default function MyConnectionsPage() {
         description="Every Synap app you're signed in to, every app you connected or registered, and every key you made for this pod, with exactly what each may touch. Signing out or revoking here only affects you."
       />
 
+      {/* What the person made on this pod (their app records and sites), and
+          their connections they may record as theirs. */}
+      <div className="mb-9">
+        <MadeOnPodSection onlyMine />
+      </div>
+
+      <CompanyAppsSection />
+
       <SignedInAppsSection />
 
       <section className="mb-9 space-y-3" aria-labelledby="apps">
@@ -346,20 +350,10 @@ export default function MyConnectionsPage() {
         </div>
 
         {appsError ? (
-          <div
-            role="alert"
-            className="rounded-lg border border-foreground/10 px-4 py-3"
-          >
-            <p className="text-xs text-danger">{appsError}</p>
-            <Button
-              size="sm"
-              variant="flat"
-              className="mt-2 min-h-10"
-              onPress={() => void loadApps()}
-            >
-              Retry
-            </Button>
-          </div>
+          <ResourceRowError
+            message={appsError}
+            onRetry={() => void loadApps()}
+          />
         ) : apps === null ? (
           <div className="flex items-center gap-3 px-1 py-3 text-sm text-foreground/65">
             <Spinner size="sm" /> Loading your apps
@@ -520,12 +514,6 @@ function KeyCard({
   // Honest STATUS (Active / Expiring soon / Expired / Revoked) — separate from
   // the TYPE badge, so an expired key never reads as a green "active" one.
   const status = keyStatus(apiKey);
-  const statusColor =
-    status.kind === "healthy"
-      ? "success"
-      : status.kind === "stale"
-        ? "warning"
-        : "default";
   const meta = [
     apiKey.createdAt ? `created ${formatRelative(apiKey.createdAt)}` : null,
     apiKey.lastUsedAt
@@ -554,11 +542,9 @@ function KeyCard({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Chip size="sm" variant="flat" color="default">
-              {CATEGORY_LABEL[category]}
+              {categoryLabel(category)}
             </Chip>
-            <Chip size="sm" variant="dot" color={statusColor}>
-              {status.label}
-            </Chip>
+            <StatusPill {...status} />
           </div>
         </div>
 
@@ -630,110 +616,6 @@ function EmptyState() {
         Connect a tool
       </Button>
     </div>
-  );
-}
-
-/**
- * One app. The whole row is a DOOR to `/apps/[public_id]` — the name is the
- * real link (its accessible name), stretched over the card; Revoke is the one
- * control that stays above the overlay. A revoked app renders read-only.
- */
-function AppCard({
-  app,
-  isRevoking = false,
-  onRevoke,
-}: {
-  app: AppRow;
-  isRevoking?: boolean;
-  onRevoke?: () => void;
-}) {
-  const view = resolveAppConnection(app);
-  // A pod app (it connected at the pod's sign-in door) is named by its
-  // domain and tier, and its reach is what the person approved per space.
-  const pod = podAppOf(app);
-  const lastUsed = pod ? pod.last_used_at : app.last_used_at;
-  const meta = [
-    pod ? null : appMode(app.mode),
-    pod
-      ? pod.connected_at
-        ? `connected ${formatRelative(pod.connected_at)}`
-        : null
-      : app.created_at
-        ? `created ${formatRelative(app.created_at)}`
-        : null,
-    lastUsed ? `last used ${formatRelative(lastUsed)}` : "never used",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  return (
-    <Card
-      shadow="none"
-      // The whole card is the link (the title's `after:inset-0`): say so on hover.
-      className="relative border border-foreground/10 bg-content1 transition-colors hover:bg-foreground/[0.03]"
-    >
-      <CardBody className="gap-3 p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="break-words text-sm font-medium">
-              <Link
-                href={`/apps/${app.public_id}`}
-                className="rounded-sm after:absolute after:inset-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                {/* A pod app is its DOMAIN; its name is only what it calls itself. */}
-                {pod ? <HostName host={pod.domain} /> : app.name}
-              </Link>
-            </p>
-            <p className="mt-1 text-xs text-foreground/65">
-              {pod ? (
-                <>
-                  Calls itself &ldquo;{app.name}&rdquo; ·{" "}
-                  {tierLabel(pod.verified)}
-                </>
-              ) : (
-                <span className="font-mono">{app.public_id}</span>
-              )}
-            </p>
-          </div>
-          {view.showChip ? (
-            <Chip
-              size="sm"
-              variant="flat"
-              color={chipColor(view.tone)}
-              className="shrink-0"
-            >
-              {view.label}
-            </Chip>
-          ) : null}
-        </div>
-
-        <p className="text-xs text-foreground/70">
-          {pod && !app.revoked_at
-            ? approvalSentence(pod.approved)
-            : appHolderAccess(app).sentence}
-        </p>
-        <p className="text-xs text-foreground/65">{meta}</p>
-        {pod && !app.revoked_at ? (
-          <p className="text-xs text-foreground/65">{POD_APP_ACCESS_LINE}</p>
-        ) : null}
-
-        {onRevoke ? (
-          <div className="relative z-10 pt-1">
-            <Button
-              color="danger"
-              size="sm"
-              className="min-h-10"
-              variant="flat"
-              startContent={<Ban size={14} />}
-              isLoading={isRevoking}
-              onPress={onRevoke}
-            >
-              {resolveConnectionAction("revoke").label}
-            </Button>
-          </div>
-        ) : null}
-      </CardBody>
-    </Card>
   );
 }
 

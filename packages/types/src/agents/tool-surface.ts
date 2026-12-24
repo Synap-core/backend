@@ -7,7 +7,7 @@
  *     `TOOL_GROUPS` as a record over {@link MCP_TOOL_GROUP_NAMES}, so a group
  *     cannot be added or dropped in one place only);
  *   - an agent template's starting surface (`spec.toolProfile`,
- *     `spec.toolGroups`, `agent-template.ts`), which the catalog mirrors.
+ *     `spec.toolGroups`, the `agent-template` leaf), which the catalog mirrors.
  *
  * Pure, no imports: loaded by Node, Electron and React Native alike.
  */

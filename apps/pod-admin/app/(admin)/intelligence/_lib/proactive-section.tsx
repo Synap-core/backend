@@ -17,10 +17,10 @@ import { trpc } from "../../../../lib/trpc";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { SectionCard } from "../../components/section-card";
-import { ErrorBanner } from "./error-banner";
+import { ResourceRowError } from "../../components/resource-row";
 
 /**
- * Pod-wide defaults applied to new workspaces (overridable in Studio).
+ * Pod-wide defaults applied to new workspaces (a space may override them).
  * Backed by `trpc.proactive.getPodDefaults` / `proactive.setPodDefaults`.
  * Edits are debounced via an explicit Save button so toggles don't fire
  * a mutation on every interaction.
@@ -102,7 +102,7 @@ export function ProactiveDefaultsSection() {
   return (
     <SectionCard
       title="Proactive AI defaults"
-      hint="Apply to new spaces — overridable in the app"
+      hint="Apply to new spaces"
       actions={
         dirty && draft ? (
           <div className="flex items-center gap-2">
@@ -133,7 +133,10 @@ export function ProactiveDefaultsSection() {
           <Spinner size="sm" /> Loading proactive defaults…
         </div>
       ) : query.isError ? (
-        <ErrorBanner message="Couldn't load pod-wide proactive defaults." />
+        <ResourceRowError
+          message="Couldn't load pod-wide proactive defaults."
+          onRetry={() => void query.refetch()}
+        />
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3 rounded-medium ring-1 ring-inset ring-foreground/10 bg-foreground/[0.02] px-3 py-2.5">

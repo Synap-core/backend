@@ -8,21 +8,20 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ask } from "../../../services/knowledge/ask.js";
 import {
   echoRecallWindow,
   parseRecallWindow,
 } from "../../../services/retrieval/recall-window.js";
+import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { resolveProfileDescription } from "../../../utils/profile-presentation.js";
 import { leanProposal } from "./proposal-lean.js";
-import {
-  REVIEW_PACKAGES,
-  isReviewPackage,
-} from "@synap-core/types/proposals/review-package";
 import {
   toProfileDigest,
   compactRelationTypes,
   PROFILES_DIGEST_NOTE,
+  PROFILES_RELEVANCE_NOTE,
 } from "./read-lean.js";
 import {
   ENTITIES_LEAN_NOTE,
@@ -30,7 +29,6 @@ import {
   leanListedUnderRole,
 } from "../../../services/entity-lean-list.js";
 import {
-  ASK_DETAILS,
   synthesizeAnswer,
   type AskDetail,
 } from "../../../services/knowledge/synthesize.js";
@@ -47,19 +45,27 @@ import { classifyRoomAuthor } from "../../../services/focus-sessions/room-messag
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import {
   lastInteractionWindowWhere,
-  parseEntityListSort,
   type EntityListOrderBy,
 } from "../../../utils/entity-list-sort.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
+import { parseTimeWindow } from "../tools/time-window-input.js";
 import { fitReply } from "./fit-reply.js";
+import { FIT_NOTICE_ROOM, REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
 import {
   listEffectiveRelationTypes,
   type EffectiveRelationType,
 } from "../../../utils/relation-types.js";
+import {
+  hoistFold,
+  OFFSET_NEEDS_FOLD,
+} from "../../../services/signals/needs-you-page.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { getWriteOperation } from "../../../services/write-receipts/write-requests.js";
+import { mcpReceiptPrincipal, replayedToolResult } from "../write-receipt.js";
+import { reviewSetUrl } from "../../../utils/pod-admin-origin.js";
 import {
   listPersonChannels,
   listProposedMessages,
@@ -87,6 +93,7 @@ import {
   PROFILES_PAGE_DEFAULT,
   ENTITIES_PAGE_MAX,
 } from "./shared.js";
+import type { ToolArgs } from "../define-tool.js";
 
 /**
  * The longest message a thread read carries whole; longer ones keep their
@@ -113,21 +120,70 @@ function isInvalidUuidInput(err: unknown): boolean {
   return false;
 }
 
-export const readHandlers: McpHandlerMap = {
-  synap_ask: async (ctx: McpToolContext): Promise<CallToolResult> => {
+/**
+ * Where a body slice that starts at `start` and was asked to end at `asked`
+ * really ends: the most characters whose JSON still fits the reply cap next to
+ * `rest` (the reply without its content, plus room for the untrusted fence,
+ * the `slice` marks and the link). Never splits a surrogate pair, always moves
+ * on by at least one character.
+ */
+function fitDocumentSlice(
+  body: string,
+  start: number,
+  asked: number,
+  rest: Record<string, unknown>
+): number {
+  const room = Math.max(
+    1_000,
+    REPLY_CAP_CHARS - FIT_NOTICE_ROOM - 1_500 - JSON.stringify(rest).length
+  );
+  let end = Math.min(asked, body.length);
+  while (
+    end > start + 1 &&
+    JSON.stringify(body.slice(start, end)).length > room
+  ) {
+    // The JSON of a slice grows with its length: shrink in proportion.
+    const over = JSON.stringify(body.slice(start, end)).length - room;
+    end = Math.max(start + 1, end - Math.max(1, over));
+  }
+  const last = body.charCodeAt(end - 1);
+  if (
+    end < body.length &&
+    end > start + 1 &&
+    last >= 0xd800 &&
+    last <= 0xdbff
+  ) {
+    end -= 1;
+  }
+  return end;
+}
+
+/**
+ * The typed rows of an edge-list answer. The list door answers `{ relations }`
+ * when it is given ends; any other shape is a contract break, said loudly: an
+ * answer with no rows must never read as "this entity has no typed edges".
+ */
+function edgeRows(edges: unknown): unknown[] {
+  const rows = (edges as { relations?: unknown } | null)?.relations;
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      "synap_get_relations: the edge list answered without `relations`"
+    );
+  }
+  return rows;
+}
+
+export const readHandlers = {
+  synap_ask: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    if (typeof args.query !== "string" || args.query.trim() === "") {
+    // The schema takes "" (a blank question): refused here.
+    if (args.query.trim() === "") {
       return ok({ error: "query is required" });
     }
-    // `detail` (decision B9a): refused when unknown, never read as `full` — a
-    // typo must not silently cost the caller the long answer it tried to avoid.
-    const detail = (args.detail ?? "brief") as AskDetail;
-    if (!ASK_DETAILS.includes(detail)) {
-      return toolError(
-        `detail must be one of ${ASK_DETAILS.join(", ")} (got ${JSON.stringify(args.detail)}).`
-      );
-    }
+    // `detail` (decision B9a): an unknown one is refused at the door, never
+    // read as `full` — a typo must not cost the long answer it tried to avoid.
+    const detail: AskDetail = args.detail ?? "brief";
     // ACCESS + DOOR PARITY, via the ONE helper every knowledge door shares
     // (services/knowledge/resolve-lens.ts):
     //  - the `mcp.read` scope proves "may call recall", NEVER "may see THIS
@@ -141,10 +197,10 @@ export const readHandlers: McpHandlerMap = {
     //    Hub and tRPC doors;
     //  - the agent's declared focus is a BOOST (re-orders, never hides); the
     //    explicit `workspaceId` / `projectId` args stay the filter.
-    const projectId = (args.projectId as string | undefined) ?? null;
+    const projectId = args.projectId ?? null;
     const { workspaceId, catalog, focus } = await resolveKnowledgeLens(
       userId,
-      args.workspaceId as string | undefined,
+      args.workspaceId,
       { projectId, agentUserId }
     );
     const compare = args.compare === true;
@@ -158,12 +214,12 @@ export const readHandlers: McpHandlerMap = {
     if (!windowArg.ok) return toolError(windowArg.error);
     // Retrieve across all substrates (same call as /knowledge/search).
     const retrieved = await ask({
-      query: args.query as string,
+      query: args.query,
       userId,
       workspaceId,
       projectId,
       focus,
-      limit: (args.limit as number) || undefined,
+      limit: args.limit || undefined,
       catalog,
       compare: compare || undefined,
       detail,
@@ -194,7 +250,7 @@ export const readHandlers: McpHandlerMap = {
     // instead of contradicting the pendingBlock surfaced right below it.
     const synthesis = await synthesizeAnswer(
       retrieved.answers,
-      args.query as string,
+      args.query,
       retrieved.routedTo,
       workspaceId,
       retrieved.pending?.matches?.length ?? 0,
@@ -236,6 +292,12 @@ export const readHandlers: McpHandlerMap = {
     // forwarded as-is so an `unavailable` read is never dropped here.
     const spacesBlock =
       keepSpaces && retrieved.spaces ? { spaces: retrieved.spaces } : {};
+    // Which libraries to search for this (`ask`'s libraries pointer): a few
+    // rows and the door, kept under `brief` too — it is what tells an agent a
+    // library exists at all (Libraries design b6ad886c, D5).
+    const librariesBlock = retrieved.libraries
+      ? { libraries: retrieved.libraries }
+      : {};
     // A queue question's answer (what is waiting on the person), additive.
     const queueBlock = retrieved.queue ? { queue: retrieved.queue } : {};
 
@@ -244,13 +306,19 @@ export const readHandlers: McpHandlerMap = {
     if ((synthesis as { error?: string }).error === "synthesis_unavailable") {
       // The WHY comes from the one failure door, classified from the real
       // error — never a stock "temporarily unavailable" that could be telling
-      // the agent to retry a failure no retry can fix.
-      const failure = describeAiFailure(synthesis.failureClass ?? "unknown");
+      // the agent to retry a failure no retry can fix. The IS envelope rides
+      // in so the words end with the payer action the IS stated for this
+      // caller; it is evidence for the sentence, not a field of the reply.
+      const { failure: envelope, ...shown } = synthesis;
+      const failure = describeAiFailure(synthesis.failureClass ?? "unknown", {
+        envelope,
+      });
       return ok({
-        ...synthesis,
+        ...shown,
         ...sourcesBlock,
         ...pendingBlock,
         ...spacesBlock,
+        ...librariesBlock,
         ...queueBlock,
         degraded: retrieved.degraded,
         lens: retrieved.lens,
@@ -260,7 +328,10 @@ export const readHandlers: McpHandlerMap = {
           (failure.retryable
             ? "Retrying may work. "
             : "Do not retry — say so instead. ") +
-          "The matched sources below are real; tell the user the AI answer layer is degraded (not that nothing was found).",
+          "The matched sources below are real; tell the user the AI answer layer is degraded (not that nothing was found)." +
+          (synthesis.excerpts
+            ? " `excerpts` quotes the opening of the matched runbooks: follow them, and fetch a runbook whole by its source id when the excerpt is not enough."
+            : ""),
       });
     }
     // A Library item is a page or file from outside the pod: an answer
@@ -282,49 +353,127 @@ export const readHandlers: McpHandlerMap = {
         ? {
             answer: untrusted(
               synthesis.answer,
-              "an answer built from pages and files kept in the Library"
+              "an answer built from pages and files kept in the Personal library"
             ),
           }
         : {}),
       ...sourcesBlock,
       ...pendingBlock,
       ...spacesBlock,
+      ...librariesBlock,
       ...queueBlock,
       degraded: retrieved.degraded,
       lens: retrieved.lens,
       ...windowBlock,
     });
   },
-  synap_get_entities: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  /**
+   * Search INSIDE one library (or every library of a kind): Libraries design
+   * b6ad886c, P2. The service (`services/libraries/search.ts`) owns the floors,
+   * the filter grammar and the ranking; a caller mistake (no such library, a
+   * field the item kind does not declare) is an error naming what to do,
+   * with `validFields` when a field was wrong.
+   */
+  synap_search_library: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const { searchLibrary } =
+      await import("../../../services/libraries/search.js");
+    const { library, kind, query, filters, limit, hostJobId } = args;
+    const result = await searchLibrary({
+      userId,
+      // A computer library is searched by its read recipe on that computer,
+      // through the capability door as this agent, in this session.
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+      workspaceId: ctx.lensWorkspaceId ?? null,
+      hostJobId,
+      library,
+      kind,
+      query,
+      filters,
+      limit,
+    });
+    if (!result.ok) {
+      return ok({
+        error: result.error,
+        ...(result.validFields ? { validFields: result.validFields } : {}),
+      });
+    }
+    const { ok: _ok, ...reply } = result;
+    return ok(reply);
+  },
+  synap_get_entities: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const profileSlug =
-      (args.profileSlug as string | undefined) ||
-      (args.type as string | undefined);
+    // THE TIME WINDOW (decision 34706bfd): every record dated in [from, to)
+    // across kinds, through the one window door (`entities.window`).
+    if (args.window) {
+      if (args.profileSlug || args.type || args.facetSlug || args.filters) {
+        return ok({
+          error:
+            "window reads every kind at once: drop profileSlug, facetSlug and filters (or list one kind without window).",
+        });
+      }
+      if (!args.workspaceId && !args.projectId) {
+        return ok({
+          error:
+            "window needs a scope: workspaceId (a space), projectId (a project), or both.",
+        });
+      }
+      const parsedWindow = parseTimeWindow(args.window);
+      if (!parsedWindow.ok) return toolError(parsedWindow.error);
+      const window = parsedWindow.window;
+      const from = new Date(window.from);
+      const to = new Date(window.to);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+        return ok({
+          error: "window.from and window.to must be ISO-8601 dates.",
+        });
+      }
+      const result = await caller.entities.windowEntities({
+        userId,
+        ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
+        ...(args.projectId ? { projectId: args.projectId } : {}),
+        from,
+        to,
+        ...(window.statusCategory?.length
+          ? { statusCategory: window.statusCategory }
+          : {}),
+        ...(window.timeZone ? { timeZone: window.timeZone } : {}),
+        limit: pageLimit(args.limit, 200, 1000),
+        ...(args.detail === "full" ? { detail: "full" as const } : {}),
+      });
+      return ok({
+        ...result,
+        count: result.items.length,
+        ...(result.items.length === 0
+          ? {
+              note:
+                result.temporalFields === 0
+                  ? "No kind in this scope declares when its records happen (a temporal role), so nothing can be dated: this is not proof nothing is planned."
+                  : `Nothing dated in this window across ${result.temporalFields} dated field(s).`,
+            }
+          : {}),
+      });
+    }
+    const profileSlug = args.profileSlug || args.type;
     const limit = pageLimit(args.limit, 50, ENTITIES_PAGE_MAX);
     const offset = pageOffset(args.offset);
-    // Sort is applied in SQL before paging. An unknown field or direction is an
-    // error the agent can act on, never a silently unsorted list.
-    const sortBy = args.sortBy as string | undefined;
-    const sortDir = args.sortDir as string | undefined;
-    let orderBy: EntityListOrderBy | undefined;
-    if (sortBy !== undefined || sortDir !== undefined) {
-      const parsed = parseEntityListSort(
-        `${sortBy ?? "createdAt"}${sortDir ? `:${sortDir}` : ""}`
-      );
-      if ("error" in parsed) return ok({ error: parsed.error });
-      orderBy = parsed.orderBy;
-    }
+    // Sort is applied in SQL before paging (both enums, refused at the door).
+    const orderBy: EntityListOrderBy | undefined =
+      args.sortBy !== undefined || args.sortDir !== undefined
+        ? { field: args.sortBy ?? "createdAt", dir: args.sortDir ?? "desc" }
+        : undefined;
     // "Who haven't I spoken to in a month": the last-interaction window. An
     // unparseable or inverted bound is an error, never an empty "nobody".
-    const bound = (key: string): Date | undefined | null => {
-      const raw = args[key];
-      if (raw === undefined || raw === null || raw === "") return undefined;
-      const d = new Date(String(raw));
+    const bound = (raw: string | undefined): Date | undefined | null => {
+      if (!raw) return undefined;
+      const d = new Date(raw);
       return Number.isNaN(d.getTime()) ? null : d;
     };
-    const lastInteractionAfter = bound("lastInteractionAfter");
-    const lastInteractionBefore = bound("lastInteractionBefore");
+    const lastInteractionAfter = bound(args.lastInteractionAfter);
+    const lastInteractionBefore = bound(args.lastInteractionBefore);
     if (lastInteractionAfter === null || lastInteractionBefore === null) {
       return ok({
         error:
@@ -353,18 +502,18 @@ export const readHandlers: McpHandlerMap = {
     // Listed under a ROLE, a lean row's status is that role's facet status:
     // the list loads the facet rows for it (`projectLeanEntityList`).
     const listedUnder =
-      (args.detail as string | undefined) === "full"
+      args.detail === "full"
         ? undefined
         : await leanListedUnderRole(profileSlug || undefined);
     const page = await caller.entities.getEntities({
       userId,
       profileSlug: profileSlug || undefined,
-      ...(args.workspaceId ? { workspaceId: args.workspaceId as string } : {}),
+      ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
       // Project-pinned MCP URL (?projectId=) auto-injects args.projectId, so a
       // focused agent's entity reads narrow to its project — same lens as ask.
-      ...(args.projectId ? { projectId: args.projectId as string } : {}),
+      ...(args.projectId ? { projectId: args.projectId } : {}),
       // Kind + Facets: narrow to entities carrying a live facet of this role.
-      ...(args.facetSlug ? { facetSlug: args.facetSlug as string } : {}),
+      ...(args.facetSlug ? { facetSlug: args.facetSlug } : {}),
       // PAGING (plan 9992207a, c-paging): one row past the page tells whether
       // another page exists — the hub forwarder returns rows, not a total.
       ...(orderBy ? { orderBy } : {}),
@@ -390,9 +539,9 @@ export const readHandlers: McpHandlerMap = {
     // matching get_graph/list_capabilities; ok() forwards it verbatim.)
     const lens = [
       profileSlug ? `profileSlug=${profileSlug}` : null,
-      args.workspaceId ? `workspaceId=${String(args.workspaceId)}` : null,
-      args.projectId ? `projectId=${String(args.projectId)}` : null,
-      args.facetSlug ? `facetSlug=${String(args.facetSlug)}` : null,
+      args.workspaceId ? `workspaceId=${args.workspaceId}` : null,
+      args.projectId ? `projectId=${args.projectId}` : null,
+      args.facetSlug ? `facetSlug=${args.facetSlug}` : null,
       filters ? `filters=${JSON.stringify(filters)}` : null,
     ].filter(Boolean);
     const note =
@@ -401,7 +550,7 @@ export const readHandlers: McpHandlerMap = {
         : undefined;
     // `detail: "full"` = today's rows, unprojected. LEAN (default) — see
     // `read-lean.ts` for the measured reason (70,138 chars for 50 notes).
-    if ((args.detail as string | undefined) === "full") {
+    if (args.detail === "full") {
       return ok({
         entities: result,
         count: result.length,
@@ -411,11 +560,7 @@ export const readHandlers: McpHandlerMap = {
     }
     // `fields`: extra property keys or columns the caller names, returned
     // whole — a lean row never makes a value unreachable.
-    const named = Array.isArray(args.fields)
-      ? (args.fields as unknown[]).filter(
-          (f): f is string => typeof f === "string" && f.length > 0
-        )
-      : [];
+    const named = (args.fields ?? []).filter((f) => f.length > 0);
     // A lean row drops `facets` (it only names it in `omitted`); a caller that
     // asked for them with includeFacets must get them, whole.
     const fields = includeFacets
@@ -437,13 +582,16 @@ export const readHandlers: McpHandlerMap = {
       note: note ?? ENTITIES_LEAN_NOTE,
     });
   },
-  synap_get_document: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_document: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     const fetched = await caller.documents.getDocument({
       userId,
-      documentId: args.documentId as string,
+      documentId: args.documentId,
       ...(args.format === "readable" ? { format: "readable" as const } : {}),
+      // A state (`at`): only `latest` carries `revision`; `at` says which
+      // ref resolved. Absent, the answer is the plain read.
+      ...(typeof args.at === "string" ? { at: args.at } : {}),
     });
     // Body slicing, ONLY when the caller asked for a slice: a default cut would
     // let a read-modify-write (`synap_update_document`) write back half a body.
@@ -452,9 +600,20 @@ export const readHandlers: McpHandlerMap = {
     const body = fetched.document.content;
     const sliceAsked = args.limit !== undefined || args.offset !== undefined;
     const start = pageOffset(args.offset);
-    const end =
+    const asked =
       start +
       pageLimit(args.limit, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+    // The slice is fitted HERE, to the room the reply cap leaves the content,
+    // so the cap never clips it afterwards: a clip the cursor did not know
+    // about made `nextOffset` skip the clipped characters (report 32033cb8).
+    // `end` is both what is returned and where `nextOffset` points.
+    const end =
+      sliceAsked && typeof body === "string"
+        ? fitDocumentSlice(body, start, asked, {
+            ...fetched,
+            document: { ...fetched.document, content: "" },
+          })
+        : asked;
     const result =
       sliceAsked && typeof body === "string"
         ? {
@@ -464,6 +623,12 @@ export const readHandlers: McpHandlerMap = {
               contentTotal: body.length,
               offset: start,
               ...(end < body.length ? { nextOffset: end } : {}),
+              ...(end < Math.min(asked, body.length)
+                ? {
+                    limitApplied: end - start,
+                    note: `Asked ${asked - start} characters; this reply holds ${end - start} (the most one reply carries next to the rest of the document). Read on from \`nextOffset\`.`,
+                  }
+                : {}),
             },
           }
         : fetched;
@@ -489,19 +654,28 @@ export const readHandlers: McpHandlerMap = {
       },
     });
   },
-  synap_get_thread_context: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_get_thread_context: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // An OBJECT's comment threads instead of a thread (plan 48854969 §10.1):
+    // the same listing as tRPC `comments.list` / Hub `GET /comments`, so an
+    // agent reads a pin's place (`anchor.locator`) and whether it is resolved.
+    if (args.object !== undefined) return objectComments(ctx);
+    // threadId or object: one of the two (both optional in the schema).
+    if (args.threadId === undefined) {
+      return toolError(
+        `Tool '${toolName}' needs threadId (a thread) or object (an object's comment threads).`
+      );
+    }
     // `limit` used to reach nothing — every call returned 50 messages.
     // Clamped, not refused: an over-large ask still gets the cap.
+    // A cursor that is not a message id reads from the newest (uuid not enforced).
     const cursor =
-      typeof args.cursor === "string" && isUuid(args.cursor)
+      args.cursor !== undefined && isUuid(args.cursor)
         ? args.cursor
         : undefined;
     const result = await caller.context.getThreadContext({
-      threadId: args.threadId as string,
+      threadId: args.threadId,
       limit: pageLimit(args.limit, 50, 100),
       ...(cursor ? { cursor } : {}),
     });
@@ -569,19 +743,56 @@ export const readHandlers: McpHandlerMap = {
    * projection (`projectProposalRowForViewer`) are the SAME ones every other
    * read door runs; this handler adds no predicate of its own.
    */
-  synap_get_proposal: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  /**
+   * One guarded write's operation (`services/write-receipts/write-requests.ts`),
+   * floored on the caller's own principal (the person and the acting agent,
+   * as the write recorded it): another caller's operation is not found. A
+   * failed read throws to the error door, never "not found".
+   */
+  synap_get_operation: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const raw =
-      typeof args.proposalId === "string" ? args.proposalId.trim() : "";
+    const operationId = args.operationId.trim();
+    if (!isUuid(operationId))
+      return ok({ error: "operationId must be the id of a `pending` answer." });
+    const op = await getWriteOperation(
+      mcpReceiptPrincipal(userId, agentUserId),
+      operationId
+    );
+    if (op.status === "not_found")
+      return ok({
+        operationId,
+        status: "not_found",
+        message: "No operation with this id for this caller (or it expired).",
+      });
+    if (op.status === "running" || op.status === "lost")
+      return ok({ operationId, status: op.status });
+    if (op.status === "failed") {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              operationId,
+              status: "failed",
+              reply: op.answer.body,
+            }),
+          },
+        ],
+      };
+    }
+    return replayedToolResult(op.answer.body, operationId);
+  },
+
+  synap_get_proposal: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    // The schema takes "": a blank id is refused here.
+    const raw = args.proposalId.trim();
     if (!raw) return ok({ error: "proposalId is required." });
     // `lean` (default) is one copy of the payload; `full` is the whole row.
-    const detail = (args.detail as string | undefined) ?? "lean";
-    if (detail !== "lean" && detail !== "full") {
-      return ok({
-        error: `Unknown detail '${detail}'. Valid values: lean (default), full.`,
-      });
-    }
+    const detail = args.detail ?? "lean";
     // Short-id parity with `synap_reject_proposal` / `synap_revise_proposal`:
     // a bare prefix in a `WHERE id = $1` uuid lookup throws.
     const { resolveProposalId } =
@@ -607,23 +818,21 @@ export const readHandlers: McpHandlerMap = {
    * call `signals.needsYou`, so an agent and an outside reader see the same
    * rows by fold and the same count.
    */
-  synap_get_flow: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_flow: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const profileSlug =
-      typeof args.profileSlug === "string" ? args.profileSlug.trim() : "";
+    // The schema takes "": a blank slug is refused here.
+    const profileSlug = args.profileSlug.trim();
     if (!profileSlug)
       return ok({
         error: "profileSlug is required: a kind or role (synap_list_profiles).",
       });
-    const projectId =
-      typeof args.projectId === "string" && args.projectId
-        ? args.projectId
-        : "";
+    // uuid is only advertised by the schema: checked here.
+    const projectId = args.projectId ?? "";
     if (projectId && !isUuid(projectId))
       return ok({ error: `projectId is not a valid id: ${projectId}` });
     const firstN =
-      typeof args.firstN === "number" && Number.isFinite(args.firstN)
+      args.firstN !== undefined
         ? Math.min(50, Math.max(0, Math.floor(args.firstN)))
         : undefined;
     const callerCtx = await createHubProtocolCallerContext(
@@ -653,27 +862,72 @@ export const readHandlers: McpHandlerMap = {
     );
   },
   /**
+   * THE homes reads — the twin of Hub `GET /lifecycle/home` and
+   * `GET /lifecycle/moving`: all call tRPC `lifecycle.home` / `.moving`
+   * (`readHome` / `readMoving`), which narrow a key bounded by a grant
+   * themselves (`homesGrantOf`). Home is every space, so a key bound to one
+   * space is refused it, as on Hub; Moving reads the confined space.
+   */
+  synap_get_home: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const view = args.view ?? "home";
+    // uuid is only advertised by the schema: checked here.
+    const projectId = args.projectId ?? "";
+    if (projectId && !isUuid(projectId))
+      return ok({ error: `projectId is not a valid id: ${projectId}` });
+    if (view === "home" && ctx.keyWorkspaceId)
+      return toolError(
+        `This key is confined to workspace ${ctx.keyWorkspaceId}; the home reads every space. Use view 'moving'.`
+      );
+    const callerCtx = await createHubProtocolCallerContext(
+      userId,
+      apiKeyScopes,
+      undefined,
+      undefined,
+      undefined,
+      agentUserId
+    );
+    const { lifecycleRouter } = await import("../../lifecycle.js");
+    const caller = lifecycleRouter.createCaller(
+      callerCtx as Parameters<typeof lifecycleRouter.createCaller>[0]
+    );
+    if (view === "home")
+      return ok(await caller.home(projectId ? { projectId } : {}));
+    const limit =
+      args.limit !== undefined
+        ? Math.min(100, Math.max(1, Math.floor(args.limit)))
+        : 30;
+    return ok(
+      await caller.moving({
+        ...(projectId ? { projectId } : {}),
+        ...(ctx.confinedWorkspaceId
+          ? { workspaceId: ctx.confinedWorkspaceId }
+          : {}),
+        limit,
+      })
+    );
+  },
+  /**
    * THE board read — the twin of Hub `GET /whiteboards/:viewId/scene`: both
    * call `readBoardScene`. A failed read is a tool error naming its `reason`,
    * never an empty board. Shape and arrow text is what anyone on the board
    * wrote, so it reaches the model fenced as untrusted data.
    */
-  synap_read_board: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_read_board: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, keyWorkspaceId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const viewId = typeof args.viewId === "string" ? args.viewId.trim() : "";
+    // The schema takes "": a blank id is refused here.
+    const viewId = args.viewId.trim();
     if (!viewId)
       return toolError(
         `Tool '${toolName}': viewId is required: the whiteboard view's id (synap_list_views).`
       );
     const badId = fullUuidError(toolName, "viewId", viewId);
     if (badId) return badId;
-    const num = (v: unknown) =>
-      typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : undefined;
-    const frameId =
-      typeof args.frameId === "string" && args.frameId.trim()
-        ? args.frameId.trim()
-        : undefined;
+    const num = (v: number | undefined) =>
+      v === undefined ? undefined : Math.floor(v);
+    const frameId = args.frameId?.trim() || undefined;
     const { readBoardScene, BoardSceneReadError } =
       await import("../../../services/whiteboards/read-board-scene.js");
     const offset = Math.max(0, num(args.offset) ?? 0);
@@ -739,15 +993,165 @@ export const readHandlers: McpHandlerMap = {
       throw err;
     }
   },
-  synap_needs_you: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  /**
+   * THE surface find — the twin of tRPC `surfaces.forObject` and Hub REST
+   * `GET /surfaces`: all three call `surfacesForObject`. A store that could
+   * not be read comes back in `unavailable`, never as "nothing there".
+   * Titles are what people and agents named their surfaces: fenced.
+   */
+  synap_find_surfaces: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const str = (v: unknown) =>
-      typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+    const { kind } = args;
+    // The schema takes "": a blank id is refused here.
+    const id = args.id.trim();
+    if (!id) {
+      return toolError(`Tool '${toolName}': pass the anchor {kind, id}.`);
+    }
+    const requested = args.workspaceId || undefined;
+    if (requested) {
+      const badId = fullUuidError(toolName, "workspaceId", requested);
+      if (badId) return badId;
+    }
+    const { surfacesForObject } =
+      await import("../../../services/surfaces/for-object.js");
+    try {
+      const found = await surfacesForObject(
+        { userId, access: AccessContext.agent({ userId, agentUserId }) },
+        {
+          kind,
+          id,
+          // A key confined to one space reads that space only.
+          workspaceId: ctx.confinedWorkspaceId ?? requested ?? null,
+        }
+      );
+      const fence = "a surface title (anyone who made it may have written it)";
+      return ok({
+        rows: found.rows.map((r) => ({
+          ...r,
+          title: untrusted(r.title, fence),
+        })),
+        unavailable: found.unavailable,
+        ...(found.homeHidden
+          ? {
+              homeHidden: true,
+              homeNote:
+                'It HAS a Home that this person cannot open: not "no Home". Setting another replaces it for everyone, so ask them first.',
+            }
+          : {}),
+        ...(found.hiddenByExtensions
+          ? { hiddenViews: hiddenViewsNote(found.hiddenByExtensions) }
+          : {}),
+      });
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === "NOT_FOUND" || code === "BAD_REQUEST") {
+        return toolError(`Tool '${toolName}': ${(err as Error).message}`);
+      }
+      throw err;
+    }
+  },
+  /**
+   * THE surface inspect — the twin of tRPC `surfaces.inspect` and Hub REST
+   * `GET /surfaces/inspect`: all three call `inspectSurface`. A check that
+   * could not run is `unavailable` with its reason, never an empty pass.
+   * The title and the found text are what an author wrote: fenced.
+   */
+  synap_inspect_surface: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const { inspectSurface } =
+      await import("../../../services/surfaces/inspect.js");
+    const { kind } = args;
+    // The schema takes "": a blank string reads as not given.
+    const str = (v: string | undefined) => v?.trim() || undefined;
+    const id = str(args.id);
+    const typeKey = str(args.typeKey);
+    const requested = str(args.workspaceId);
+    if (!id && !(kind === "cell" && typeKey)) {
+      return toolError(
+        `Tool '${toolName}': pass the surface's id (or, for a cell type, its typeKey).`
+      );
+    }
+    for (const [field, value] of [
+      ["id", id],
+      ["workspaceId", requested],
+    ] as const) {
+      if (value) {
+        const badId = fullUuidError(toolName, field, value);
+        if (badId) return badId;
+      }
+    }
+    try {
+      const inspection = await inspectSurface(
+        { userId, access: AccessContext.agent({ userId, agentUserId }) },
+        {
+          surface: {
+            kind,
+            id,
+            typeKey,
+          },
+          // A key confined to one space reads that space only.
+          workspaceId: ctx.confinedWorkspaceId ?? requested ?? null,
+          days: args.days,
+        }
+      );
+      const fence =
+        "text from the surface (anyone who made it may have written it)";
+      const tokens =
+        inspection.tokens.status === "ok"
+          ? {
+              ...inspection.tokens,
+              findings: inspection.tokens.findings.map((f) => ({
+                ...f,
+                found: untrusted(f.found, fence),
+              })),
+            }
+          : inspection.tokens;
+      const a11y =
+        inspection.a11y.status === "ok"
+          ? {
+              ...inspection.a11y,
+              findings: inspection.a11y.findings.map((f) => ({
+                ...f,
+                element: untrusted(f.element, fence),
+              })),
+            }
+          : inspection.a11y;
+      return ok({
+        ...inspection,
+        surface: {
+          ...inspection.surface,
+          title: untrusted(inspection.surface.title, fence),
+        },
+        tokens,
+        a11y,
+      });
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (
+        code === "NOT_FOUND" ||
+        code === "BAD_REQUEST" ||
+        code === "FORBIDDEN"
+      ) {
+        return toolError(`Tool '${toolName}': ${(err as Error).message}`);
+      }
+      throw err;
+    }
+  },
+  synap_needs_you: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    // The schema takes "": a blank string reads as not given.
+    const str = (v: string | undefined) => v?.trim() || undefined;
     const limit =
-      typeof args.limit === "number" && Number.isFinite(args.limit)
+      args.limit !== undefined
         ? Math.min(200, Math.max(1, Math.floor(args.limit)))
         : undefined;
+    const offset = pageOffset(args.offset);
+    if (offset > 0 && !args.fold) {
+      return toolError(`Tool '${toolName}': ${OFFSET_NEEDS_FOLD}`);
+    }
     const callerCtx = await createHubProtocolCallerContext(
       userId,
       apiKeyScopes,
@@ -760,46 +1164,38 @@ export const readHandlers: McpHandlerMap = {
     const caller = signalsRouter.createCaller(
       callerCtx as Parameters<typeof signalsRouter.createCaller>[0]
     );
-    return ok(
-      await caller.needsYou({
-        ...(str(args.workspaceId)
-          ? { workspaceId: str(args.workspaceId) }
-          : {}),
-        ...(str(args.projectId) ? { projectId: str(args.projectId) } : {}),
-        ...(str(args.trackId) ? { trackId: str(args.trackId) } : {}),
-        ...(str(args.sessionId) ? { sessionId: str(args.sessionId) } : {}),
-        ...(limit ? { limit } : {}),
-      })
-    );
+    const answer = await caller.needsYou({
+      ...(str(args.workspaceId) ? { workspaceId: str(args.workspaceId) } : {}),
+      ...(str(args.projectId) ? { projectId: str(args.projectId) } : {}),
+      ...(str(args.trackId) ? { trackId: str(args.trackId) } : {}),
+      ...(str(args.sessionId) ? { sessionId: str(args.sessionId) } : {}),
+      ...(limit ? { limit } : {}),
+      ...(args.fold ? { fold: args.fold } : {}),
+      ...(args.fold && offset > 0 ? { offset } : {}),
+      ...(args.detail ? { detail: args.detail } : {}),
+    });
+    // A folded read answers with that fold as a TOP-LEVEL list and its
+    // `paging`, the one shape the reply cap can page (a nextOffset it can get
+    // right); every other call is answered exactly as before.
+    return ok(args.fold ? hoistFold(answer) : answer);
   },
-  synap_list_proposals: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_list_proposals: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    // A package nobody knows is refused in words, never read as "no filter".
-    if (args.package !== undefined && !isReviewPackage(args.package)) {
-      return ok({
-        error: `Unknown package '${String(args.package)}'. Valid values: ${REVIEW_PACKAGES.join(", ")}.`,
-      });
-    }
     const { listCreatedProposals } =
       await import("../../../services/proposals/proposals-service.js");
     const result = await listCreatedProposals({
       // `createdBy` is the ONLY user floor this service applies — a
       // model-supplied `args.userId` would list a foreign user's proposals.
       createdBy: userId,
-      workspaceId: args.workspaceId as string | undefined,
-      // Gate 2: session proposal pack filter
-      sessionId:
-        typeof args.sessionId === "string" && args.sessionId.trim() !== ""
-          ? args.sessionId
-          : undefined,
-      status: args.status as string | undefined,
+      workspaceId: args.workspaceId,
+      // Gate 2: session proposal pack filter ("" reads as no filter).
+      sessionId: args.sessionId?.trim() ? args.sessionId : undefined,
+      status: args.status,
       // One row past the page tells whether another page exists.
       limit: pageLimit(args.limit, 20, LIST_PAGE_MAX) + 1,
       offset: pageOffset(args.offset),
-      package: isReviewPackage(args.package) ? args.package : undefined,
+      package: args.package,
     });
     const propLimit = pageLimit(args.limit, 20, LIST_PAGE_MAX);
     const propOffset = pageOffset(args.offset);
@@ -840,17 +1236,29 @@ export const readHandlers: McpHandlerMap = {
     // stamps, owner-only on this agent door (decision D1).
     const { resolveProposalWaits, proposalWaitsFields } =
       await import("../../../services/proposals/proposal-waits.js");
-    const waits = await resolveProposalWaits(rawRows, { userId });
-    const rows = (rawRows as Record<string, unknown>[]).map((row) => ({
-      ...withProposalSetup(row, setups),
+    // FATE with what only this door reads: what waits on it and the newest
+    // Later (the end clock, `unansweredEndsAt`); both views forward it.
+    const { newestSetAsideUntil, proposalFateFields } =
+      await import("../../../services/proposals/proposal-fate.js");
+    const [waits, later] = await Promise.all([
+      resolveProposalWaits(rawRows, { userId }),
+      newestSetAsideUntil(rawRows.map((row) => row.id)),
+    ]);
+    const rows = rawRows.map((row) => ({
+      ...withProposalSetup(row as Record<string, unknown>, setups),
       ...proposalWaitsFields(row.id, waits),
+      ...proposalFateFields({
+        ...row,
+        waits: waits.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: later.get(String(row.id)) ?? null,
+      }),
     }));
     // ONE definition of each view, shared verbatim with the Hub REST
     // `GET /proposals` doors — a second hand-rolled projection here is how
     // the two drifted in the first place.
     const { toProposalBasic, withProposalClass } =
       await import("../../hub-protocol/rest/_codecs/proposal.js");
-    if ((args.detail as string) === "full") {
+    if (args.detail === "full") {
       // `detail:"full"` answers with the whole `data` JSONB, as Hub
       // `view=full`: the class, the fate, and the AGENT-ONLY failure fields
       // stripped (`data.failure.detail` is the redacted raw executor error and
@@ -860,16 +1268,21 @@ export const readHandlers: McpHandlerMap = {
       return ok(rows.map(withProposalClass));
     }
     const summarized = (rows as Record<string, unknown>[]).map(toProposalBasic);
+    // One link the person opens to approve this page of pending proposals in
+    // one press (pod admin's set page; every floor still runs per item).
+    const setUrl =
+      (args.status ?? "pending") === "pending"
+        ? reviewSetUrl(summarized.flatMap((p) => (isUuid(p.id) ? [p.id] : [])))
+        : null;
     return ok({
       proposals: summarized,
       ...propPaging,
+      ...(setUrl ? { reviewSetUrl: setUrl } : {}),
       detail: "summary",
       note: "Compact rows. Call again with detail:'full' (and a small limit) to inspect a proposal's full payload.",
     });
   },
-  synap_template_health: async (
-    ctx: McpToolContext
-  ): Promise<CallToolResult> => {
+  synap_template_health: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     const { listWorkspaceTemplateHealth } =
@@ -886,8 +1299,8 @@ export const readHandlers: McpHandlerMap = {
       total: all.length,
     });
   },
-  synap_diagnose: async (ctx: McpToolContext): Promise<CallToolResult> => {
-    const { toolName, args, userId, apiKeyScopes } = ctx;
+  synap_diagnose: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     // The THIRD door: mode derived from payload shape (like capture), not a
     // caller-chosen tool. {} → whole-pod health · {type} → a class surface ·
@@ -898,44 +1311,31 @@ export const readHandlers: McpHandlerMap = {
       await import("../../../services/diagnose/index.js");
     const result = await diagnoseRouter({
       userId,
-      agentId: args.agentId as string | undefined,
-      id: args.id as string | undefined,
-      type: args.type as
-        | "proposal"
-        | "session"
-        | "capability"
-        | "agent"
-        | "entity"
-        | "run"
-        | "workspace"
-        | "usage"
-        | undefined,
-      workspaceId: (args.workspaceId as string | undefined) ?? undefined,
-      since: args.since as string | undefined,
-      groupBy: args.groupBy as string[] | undefined,
-      apiKeyId: args.apiKeyId as string | undefined,
-      client: args.client as string | undefined,
-      stuckThresholdHours: args.stuckThresholdHours as number | undefined,
-      flowType: args.flowType as
-        | "automation"
-        | "playbook"
-        | "capture"
-        | "capability"
-        | "session"
-        | undefined,
-      flowId: args.flowId as string | undefined,
-      runId: args.runId as string | undefined,
-      limit: (args.limit as number) || undefined,
+      agentUserId: agentUserId ?? null,
+      agentId: args.agentId,
+      id: args.id,
+      type: args.type,
+      workspaceId: args.workspaceId,
+      since: args.since,
+      groupBy: args.groupBy,
+      apiKeyId: args.apiKeyId,
+      client: args.client,
+      stuckThresholdHours: args.stuckThresholdHours,
+      flowType: args.flowType,
+      flowId: args.flowId,
+      runId: args.runId,
+      limit: args.limit || undefined,
     });
     return ok(result);
   },
-  synap_get_entity: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_entity: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
     // Named HERE, by the tool's own input name: past this point it is the
     // router's `id`, and a call without it failed on a field called `id`,
     // which read as "you passed nothing" (ticket 2d61ff7c).
-    if (typeof args.entityId !== "string" || args.entityId.trim() === "") {
+    // The schema takes "": a blank id is refused here, in words.
+    if (args.entityId.trim() === "") {
       return toolError(
         `${toolName} needs \`entityId\`: the entity's id (synap_ask or synap_get_entities find one).`
       );
@@ -944,14 +1344,14 @@ export const readHandlers: McpHandlerMap = {
     const entityCallerCtx = await createHubProtocolCallerContext(
       userId,
       apiKeyScopes,
-      (args.workspaceId as string) || undefined,
+      args.workspaceId || undefined,
       undefined,
       undefined,
       agentUserId
     );
     const entityCaller = regularEntitiesRouter.createCaller(entityCallerCtx);
     const entityResult = await entityCaller.get({
-      id: args.entityId as string,
+      id: args.entityId,
       includeProfile: true,
     });
     // Graph by default: embed a capped typed-neighbour summary so the agent
@@ -963,7 +1363,7 @@ export const readHandlers: McpHandlerMap = {
         userId,
         apiKeyScopes,
         "entity",
-        args.entityId as string,
+        args.entityId,
         20
       );
     } catch {
@@ -971,7 +1371,7 @@ export const readHandlers: McpHandlerMap = {
     }
     // `detail: "full"` returns TODAY'S payload, byte-identical — this is the
     // pre-existing expression, untouched.
-    if ((args.detail as string | undefined) === "full") {
+    if (args.detail === "full") {
       return ok(
         graph
           ? { ...(entityResult as Record<string, unknown>), graph }
@@ -1047,11 +1447,16 @@ export const readHandlers: McpHandlerMap = {
       },
     });
   },
-  synap_list_profiles: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_list_profiles: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const wsId = args.workspaceId as string | undefined;
-    const wantFull = (args.detail as string | undefined) === "full";
+    const wsId = args.workspaceId;
+    const wantFull = args.detail === "full";
+    // Filter to these kind slugs (the Hub `profileSlugs` filter).
+    const slugList = (args.slugs ?? [])
+      .filter((s) => s.length > 0)
+      .slice(0, 50);
+    const slugFilter = slugList.length ? { profileSlugs: slugList } : {};
 
     /**
      * Map a raw profile row to the lightweight digest shape (`read-lean.ts`:
@@ -1059,7 +1464,7 @@ export const readHandlers: McpHandlerMap = {
      */
     const toDigest = (
       p: Record<string, unknown>,
-      workspaceId?: string
+      workspaceId?: string | null
     ): Record<string, unknown> =>
       toProfileDigest(p, resolveProfileDescription(p), workspaceId);
 
@@ -1115,6 +1520,7 @@ export const readHandlers: McpHandlerMap = {
       const result = await caller.profiles.listProfiles({
         userId,
         workspaceId: wsId,
+        ...slugFilter,
       });
       // BOTH lenses: the pod-wide base layer (`null`) AND the workspace's own
       // defs. Reading the workspace lens alone returned every overridden
@@ -1123,11 +1529,17 @@ export const readHandlers: McpHandlerMap = {
       // group claimed all 24 globals as its own — live on Brand Library,
       // 2026-09-28, against this tool's own note that null = valid everywhere.
       const relationTypes = await relationTypesFor([null, wsId]);
-      const profiles = (
-        Array.isArray(result)
+      // The space's own kinds, then the ones it uses, then every other:
+      // ordered BEFORE the page is cut.
+      const { profiles, relevanceError } = await orderProfilesForSpace(
+        { userId },
+        wsId,
+        (Array.isArray(result)
           ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ?? [])
-      ) as Array<Record<string, unknown>>;
+          : ((result as unknown as { profiles?: unknown[] }).profiles ??
+            [])) as Array<Record<string, unknown>>
+      );
+      const unread = relevanceError ? { relevanceError } : {};
       const { page, paging } = pageSlice(
         profiles,
         args,
@@ -1136,13 +1548,15 @@ export const readHandlers: McpHandlerMap = {
       );
       // The vocabulary rides the first page only: it does not change per page.
       const rel = paging.offset === 0 ? relationTypes : {};
-      if (wantFull) return ok({ ...result, profiles: page, ...paging, ...rel });
+      if (wantFull)
+        return ok({ ...result, profiles: page, ...paging, ...unread, ...rel });
       return ok({
         profiles: page.map((p) => toDigest(p)),
         ...paging,
+        ...unread,
         ...(paging.offset === 0 ? toDigestRelations(relationTypes) : {}),
         detail: "digest",
-        note: PROFILES_DIGEST_NOTE,
+        note: `${PROFILES_DIGEST_NOTE} ${PROFILES_RELEVANCE_NOTE}`,
       });
     }
     // Sorted by id: a STABILITY floor so the first-wins dedupe below picks the
@@ -1168,16 +1582,11 @@ export const readHandlers: McpHandlerMap = {
     const perWs = await Promise.all(
       wsIds.map((id) =>
         caller.profiles
-          .listProfiles({ userId, workspaceId: id })
-          .then((res) =>
-            res.profiles.map(
-              (p) =>
-                ({
-                  ...(p as Record<string, unknown>),
-                  workspaceId: id,
-                }) as Record<string, unknown>
-            )
-          )
+          .listProfiles({ userId, workspaceId: id, ...slugFilter })
+          // `workspaceId` stays the row's OWN home (null = no home space). A
+          // pod-wide kind is listed by every space, so stamping the space it
+          // was read through labelled it with an unrelated one.
+          .then((res) => res.profiles as Array<Record<string, unknown>>)
           // A failed workspace read is RECORDED, never folded into "this
           // workspace has no profiles": the answer names it in
           // `workspacesFailed`, and the other workspaces' profiles still return.
@@ -1201,7 +1610,9 @@ export const readHandlers: McpHandlerMap = {
         const slug = p.slug as string;
         if (!seen.has(slug)) {
           seen.add(slug);
-          merged.push(wantFull ? p : toDigest(p, p.workspaceId as string));
+          merged.push(
+            wantFull ? p : toDigest(p, (p.workspaceId as string | null) ?? null)
+          );
         }
       }
     }
@@ -1227,19 +1638,17 @@ export const readHandlers: McpHandlerMap = {
           }),
     });
   },
-  synap_get_relations: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_relations: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const entityId = args.entityId as string;
+    const { entityId } = args;
     // Newest `limit` edges (the read's own cap is 100): said in the schema, so
     // a hub node is bounded here and not only by the global reply cap.
     const relLimit = pageLimit(args.limit, 50, 100);
     // The lens, in order: the caller's explicit workspaceId; else the
     // entity's OWN workspace (a "no relations" answer then reflects its real
     // home, not whichever member workspace sorted first).
-    const relWsId =
-      (args.workspaceId as string | undefined) ??
-      (await entityHomeWorkspaceId(entityId));
+    const relWsId = args.workspaceId ?? (await entityHomeWorkspaceId(entityId));
     // No lens at all: a POD-WIDE entity (NULL workspace), or one that is
     // deleted or missing. Its edges live in whatever workspaces they were
     // drawn in, so ONE picked member workspace (the old `ids[0]` fallback)
@@ -1248,45 +1657,68 @@ export const readHandlers: McpHandlerMap = {
     // (`GET /relations` with no workspaceId) and get_graph make: the access
     // layer's `relations` rule still gates every row (member workspaces +
     // the caller's own pod-wide edges), so nothing outside it is reachable.
+    // Live stays the default; `includeReleased` adds the links let go.
+    const includeReleased = args.includeReleased === true;
+    // The entity read (`getRelated`) answers the NEIGHBOURS (entities) and
+    // drops the edge rows it loaded, so an agent saw who is linked but never
+    // how. The edge list (`relations.list`, the door `GET /relations` documents)
+    // answers the typed rows; asking it for this entity's id on BOTH ends is
+    // "every edge touching it", dependency links included. Both are read
+    // together: neither depends on the other, and either failing fails the
+    // answer (a half answer would read as "no typed edges").
+    const edgeEnds = { sourceIds: [entityId], targetIds: [entityId] };
     if (!relWsId) {
-      return ok(
-        await caller.relations.listRelationsPodWide({
+      const [neighbours, edges] = await Promise.all([
+        caller.relations.listRelationsPodWide({
           userId,
           entityId,
           limit: relLimit,
-        })
-      );
+          includeReleased,
+        }),
+        caller.relations.listRelationsPodWide({
+          userId,
+          ...edgeEnds,
+          limit: relLimit,
+        }),
+      ]);
+      return ok({ ...neighbours, relations: edgeRows(edges) });
     }
-    const result = await caller.relations.listRelations({
-      userId,
-      workspaceId: relWsId,
-      entityId,
-      limit: relLimit,
-    });
-    return ok(result);
+    const [neighbours, edges] = await Promise.all([
+      caller.relations.listRelations({
+        userId,
+        workspaceId: relWsId,
+        entityId,
+        limit: relLimit,
+        includeReleased,
+      }),
+      caller.relations.listRelations({
+        userId,
+        workspaceId: relWsId,
+        ...edgeEnds,
+        limit: relLimit,
+      }),
+    ]);
+    return ok({ ...neighbours, relations: edgeRows(edges) });
   },
-  synap_get_graph: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_graph: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
-    const gKind = (args.type as string | undefined) ?? "entity";
-    let gId = args.id as string | undefined;
+    const gKind = args.type ?? "entity";
+    let gId = args.id;
     // Name-addressing: fetch the graph by NAME instead of id. Resolve the name
     // to an object first; ambiguous names return the candidates to pick from.
     if (!gId && args.name) {
       const matches = await resolveByName(
         userId,
         gKind,
-        args.name as string,
-        args.subtype as string | undefined
+        args.name,
+        args.subtype
       );
       if (matches.length === 0) {
         // The name matched no entity of this kind — but it may be a
         // profile/role type name. Probe profiles and route the caller to the
         // right tool instead of dead-ending.
-        const profileHits = await resolveProfileByName(
-          userId,
-          args.name as string
-        );
+        const profileHits = await resolveProfileByName(userId, args.name);
         if (profileHits.length > 0) {
           return ok({
             error: `'${args.name}' is a profile/role, not a ${gKind}. get_graph resolves entities, not types.`,
@@ -1345,7 +1777,7 @@ export const readHandlers: McpHandlerMap = {
     );
     return ok({ ...envelope, neighbors: page, ...paging });
   },
-  synap_get_channel: async (ctx: McpToolContext): Promise<CallToolResult> => {
+  synap_get_channel: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, caller } = ctx;
     // GET-OR-CREATE, so this declares the WRITE scope despite the name.
     //
@@ -1367,15 +1799,16 @@ export const readHandlers: McpHandlerMap = {
     // point (a caller asking for a context channel wants one to exist), and a
     // near-identical sibling tool is exactly the overlap that degrades tool
     // selection.
-    const mode = args.mode as string;
+    const { mode } = args;
     if (mode === "person") {
       // A READ: the person's channels and each one's pending proposed
       // messages, through the caller's floor and key grant
       // (services/channels/person-channels.ts) — the same read as Hub
       // GET /entities/:id/channels + /channels/:id/proposed-messages.
       requireScope(apiKeyScopes, "mcp.read", toolName);
+      // Required for this mode only (optional in the schema); uuid not enforced there.
       const entityId = args.entityId;
-      if (typeof entityId !== "string" || !isUuid(entityId)) {
+      if (!entityId || !isUuid(entityId)) {
         return ok({
           error:
             "entityId (the record's full UUID) is required for mode 'person'",
@@ -1399,7 +1832,8 @@ export const readHandlers: McpHandlerMap = {
       return ok({ entityId, channels });
     }
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const wsId = args.workspaceId as string;
+    // Required for these modes only (optional in the schema).
+    const wsId = args.workspaceId;
     if (!wsId) {
       return ok({ error: `workspaceId is required for mode '${mode}'` });
     }
@@ -1410,6 +1844,7 @@ export const readHandlers: McpHandlerMap = {
       });
       return ok(result);
     }
+    // Required for mode 'by-context' only (optional in the schema).
     if (!args.contextObjectType || !args.contextObjectId) {
       return ok({
         error:
@@ -1420,9 +1855,90 @@ export const readHandlers: McpHandlerMap = {
       userId,
       workspaceId: wsId,
       channelType: "thread" as const,
-      contextObjectType: args.contextObjectType as "entity" | "document",
-      contextObjectId: args.contextObjectId as string,
+      contextObjectType: args.contextObjectType,
+      contextObjectId: args.contextObjectId,
     });
     return ok(result);
   },
-};
+} satisfies McpHandlerMap;
+
+/**
+ * `synap_get_thread_context` with `object` (and `state`): the object's comment
+ * threads through the ONE comments listing (`listObjectComments`: the object's
+ * read floor, then its room's visibility). Words a person other than the
+ * caller, or any agent, wrote are fenced (`untrusted`) and clipped like a
+ * room's messages; the anchor (a pin's `locator`) is the pod's own data.
+ */
+async function objectComments(
+  ctx: McpToolContext<ToolArgs<"synap_get_thread_context">>
+): Promise<CallToolResult> {
+  const { toolName, args, userId } = ctx;
+  if (args.threadId !== undefined) {
+    return toolError(
+      `Tool '${toolName}': pass either threadId (a thread) or object (an object's comment threads), not both.`
+    );
+  }
+  // `object` is a free record in the schema: its shape is checked here.
+  const type = args.object?.type;
+  const id = args.object?.id;
+  if (
+    (type !== "entity" && type !== "document") ||
+    typeof id !== "string" ||
+    !isUuid(id)
+  ) {
+    return toolError(
+      `Tool '${toolName}': object is {type: 'entity' | 'document', id: <uuid>}.`
+    );
+  }
+  const state = args.state ?? "open";
+  const { listObjectComments } =
+    await import("../../../services/comments/comments.js");
+  const listing = await listObjectComments({
+    userId,
+    ...(ctx.agentUserId ? { agentUserId: ctx.agentUserId } : {}),
+    object: { type, id },
+    state,
+  });
+  const fence = <
+    T extends {
+      content: string;
+      userId: string;
+      authorType: string;
+      agentUserId: string | null;
+    },
+  >(
+    m: T
+  ) => {
+    const long = m.content.length > THREAD_MESSAGE_MAX_CHARS;
+    const content = long
+      ? `${m.content.slice(0, THREAD_MESSAGE_MAX_CHARS - 1)}…`
+      : m.content;
+    const mine =
+      m.authorType === "human" && m.userId === userId && !m.agentUserId;
+    return {
+      ...m,
+      content: mine
+        ? content
+        : untrusted(content, `a comment (${m.authorType} author)`),
+      ...(long ? { truncated: true, contentChars: m.content.length } : {}),
+    };
+  };
+  return ok(
+    fitReply(
+      {
+        object: { type, id },
+        state,
+        comments: {
+          ...listing,
+          threads: listing.threads.map((t) => ({
+            ...fence(t),
+            replies: t.replies.map(fence),
+          })),
+        },
+      },
+      {
+        how: "This reply was fitted under the reply cap: each list in `omitted` kept its first items, each string in `clipped` its start.",
+      }
+    )
+  );
+}

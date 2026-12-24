@@ -12,8 +12,11 @@
  *      notification path — NOT `createForWorkspace`, which would look up
  *      `workspaceMembers` for a null workspace and notify nobody.
  *
- * No database: the event store, the cooldown probe and NotificationService are
- * stubbed. What is under test is what the DOOR accepts and what it BUILDS.
+ * No database: the event outbox, the cooldown probe and NotificationService
+ * are stubbed. What is under test is what the DOOR accepts and what it BUILDS:
+ * the run is OWED (`oweEvent`, the real door), its telemetry on the owed row's
+ * `columns`, delivered after commit (stubbed here). The keyed retry is pinned
+ * on PGlite: `agent-runs.keyed-once.pglite.test.ts`.
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
@@ -22,29 +25,43 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 const WS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const USER = "user-1";
 
-const appended: any[] = [];
+/** Every event_outbox row the door owed (the real `oweEvent`'s insert). */
+const owed: any[] = [];
 
 // PARTIAL mock via importOriginal — a whole-module factory nulls every sibling
 // export and this graph pulls in far more of @synap/database than we stub.
+const loadName = vi.hoisted(() => vi.fn());
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    eventRepository: {
-      append: async (e: any) => {
-        appended.push(e);
-        return { id: `row-${appended.length}` };
-      },
-    },
+    // The loader reads the package's own db, not this mock: stub the door.
+    loadAgentDisplayName: loadName,
+    insertEventOutbox: async (_tx: unknown, rows: any[]) =>
+      rows.map((r) => {
+        owed.push(r);
+        return { id: r.id, createdAt: r.createdAt, duplicate: false };
+      }),
     // Cooldown probe: `db.select().from().where().limit()` → no recent row, so
     // the notification is never suppressed by the storm guard.
     db: {
+      transaction: async (fn: (tx: unknown) => unknown) => fn({}),
       select: () => ({
-        from: () => ({ where: () => ({ limit: async () => [] }) }),
+        from: () => ({
+          where: () => ({ limit: async () => [] }),
+        }),
       }),
     },
   };
 });
+
+// The delivery after commit is the outbox's own (its tests); here the row
+// stays owed, to be read.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
 
 const createForWorkspace = vi.fn(async (_input: any) => ["notif-ws"]);
 const create = vi.fn(async (_input: any) => "notif-pod");
@@ -88,7 +105,9 @@ const baseRun = {
 };
 
 beforeEach(() => {
-  appended.length = 0;
+  owed.length = 0;
+  loadName.mockReset();
+  loadName.mockResolvedValue("Brand reviewer");
   createForWorkspace.mockClear();
   create.mockClear();
 });
@@ -97,22 +116,25 @@ describe("POST /agent-runs — pod-wide workspaceId", () => {
   it("accepts workspaceId: null (the Companion channel's own shape)", async () => {
     const res = await post({ ...baseRun, workspaceId: null });
     expect(res.status).toBe(200);
-    expect(appended).toHaveLength(1);
-    expect(appended[0].data.workspaceId).toBeNull();
+    expect(owed).toHaveLength(1);
+    expect(owed[0].type).toBe("agentRun.create.completed");
+    expect(owed[0].payload.delivery).toBe("log");
+    expect(owed[0].payload.data.workspaceId).toBeNull();
     // The telemetry must survive the null workspace, not be dropped with it.
-    expect(appended[0].costUsd).toBe(0.0163);
+    expect(owed[0].payload.columns.costUsd).toBe(0.0163);
   });
 
   it("accepts an omitted workspaceId", async () => {
     const res = await post(baseRun);
     expect(res.status).toBe(200);
-    expect(appended).toHaveLength(1);
+    expect(owed).toHaveLength(1);
   });
 
   it("still accepts a workspace-scoped run", async () => {
     const res = await post({ ...baseRun, workspaceId: WS });
     expect(res.status).toBe(200);
-    expect(appended[0].data.workspaceId).toBe(WS);
+    expect(owed[0].payload.data.workspaceId).toBe(WS);
+    expect(owed[0].workspaceId).toBe(WS);
   });
 });
 
@@ -135,6 +157,34 @@ describe("POST /agent-runs — failed-run notification routing", () => {
     // Collapse scope is the RECIPIENT — keying on `pod:` alone would let one
     // user's cooldown suppress another user's alert for the same agent id.
     expect(arg.groupKey).toBe(`pod:${USER}:agent.task_failed:agent-1`);
+  });
+
+  it("the notification names the agent, never its type token", async () => {
+    await post({
+      ...baseRun,
+      workspaceId: null,
+      runStatus: "failed",
+      errorMessage: "boom",
+    });
+    expect(loadName).toHaveBeenCalledWith({
+      agentUserId: "agent-1",
+      agentType: "meta",
+    });
+    expect((create.mock.calls[0][0] as any).data.agentName).toBe(
+      "Brand reviewer"
+    );
+  });
+
+  it("a failed name lookup still raises the alert, named by the type", async () => {
+    loadName.mockRejectedValue(new Error("db down"));
+    const res = await post({
+      ...baseRun,
+      workspaceId: null,
+      runStatus: "failed",
+      errorMessage: "boom",
+    });
+    expect(res.status).toBe(200);
+    expect((create.mock.calls[0][0] as any).data.agentName).toBe("meta");
   });
 
   it("a failed WORKSPACE run still fans out to members", async () => {

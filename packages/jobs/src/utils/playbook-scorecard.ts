@@ -23,6 +23,9 @@
  *     bound files after two non-human attempts);
  *   - REOPENED = the session emitted the close event and then either closed
  *     again or is open now.
+ *   - a criterion copied from the session's GOAL (`fromGoal`) is not the
+ *     playbook's: the loader leaves it and its grades out, so a good run that
+ *     moves one part of a goal never counts against (or for) the playbook.
  * Owner-floored: sessions are owner-private, so a scorecard is one person's.
  */
 
@@ -30,6 +33,7 @@ import {
   and,
   asc,
   eq,
+  gte,
   inArray,
   drizzleSql,
   focusSessions,
@@ -42,14 +46,13 @@ import {
 import type { db as Db } from "@synap/database";
 import {
   CRITERION_SLOT_KIND,
+  isTerminalSessionStatus,
   latestEvaluationPerCriterion,
   type EvaluationRowLike,
 } from "@synap-core/types/focus-sessions";
 import { isCriterionRequired, readCriteria } from "@synap/playbooks";
 import { isUuid } from "@synap-core/types/property-render";
 import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../workers/automation-trigger-matcher.js";
-
-const TERMINAL = new Set(["closed", "cancelled", "failed"]);
 
 /**
  * How far back the runs that teach a playbook are read (the lessons scanner's
@@ -82,9 +85,18 @@ export interface ScorecardSessionRow {
   attached: boolean;
 }
 
+/**
+ * The mark in the `evidence` of a grade given late to an old run
+ * (`EndedRunGradeJobData.backfill`). It counts on the scorecard; the lessons
+ * scanner, which turns grades into proposals, leaves it out.
+ */
+export const BACKFILL_GRADE_EVIDENCE = { backfill: true } as const;
+
 export interface ScorecardEvaluationRow extends EvaluationRowLike {
   sessionId: string;
   rationale: string | null;
+  /** Carries {@link BACKFILL_GRADE_EVIDENCE}. */
+  backfill?: boolean;
 }
 
 export interface CriterionScore {
@@ -234,7 +246,8 @@ export function projectPlaybookScorecard(
       evaluated: closed.filter((s) => bySession.has(s.id)).length,
       reopened: sessions.filter(
         (s) =>
-          s.closeEvents >= 2 || (s.closeEvents >= 1 && !TERMINAL.has(s.status))
+          s.closeEvents >= 2 ||
+          (s.closeEvents >= 1 && !isTerminalSessionStatus(s.status))
       ).length,
       instantiated: sessions.filter((s) => !s.attached).length,
       attached: sessions.filter((s) => s.attached).length,
@@ -348,9 +361,93 @@ export async function loadRunsUsedParts(
 }
 
 /**
+ * Slack under the earliest `created_at` for the close-event time bound.
+ * `focus_sessions.created_at` is stamped by the DATABASE clock (`defaultNow()`)
+ * and the close event's `events.timestamp` by the API's (`logEvent`:
+ * `new Date()`), so the two can skew; a day absorbs any sane skew and costs at
+ * most one more weekly chunk.
+ */
+const CLOSE_EVENT_BOUND_SLACK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many close events each session emitted: ONE grouped read of `events`,
+ * TIME-BOUNDED. `events` is a TimescaleDB hypertable (weekly chunks, most
+ * compressed); a read with no `timestamp` bound opens every chunk — the
+ * correlated count this replaced planned in ~110 ms per call on a live pod,
+ * on the hot `synap_get_session` precedents read. The bound makes the planner
+ * exclude the chunks older than the sessions.
+ *
+ * WHY THE BOUND IS SAFE: a session's close event cannot precede its creation.
+ * The one close door (`complete-session.ts`) writes it through `logEvent`
+ * with `timestamp: new Date()` at close time, never backdated, and nothing
+ * rewrites `focus_sessions.created_at` after insert. A peer's sync replay
+ * carries both the session's `createdAt` and the event's `timestamp` from the
+ * origin pod, so they stay ordered. Not covered: a replayed session row
+ * WITHOUT `createdAt`, which the sync door stamps with the local now.
+ *
+ * A session with no close event maps to no entry (the caller reads 0). THROWS
+ * on a failed read.
+ */
+async function countCloseEvents(
+  database: typeof Db,
+  sessions: ReadonlyArray<{ id: string; createdAt: Date | string }>
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (sessions.length === 0) return out;
+  const earliest = Math.min(
+    ...sessions.map((s) => new Date(s.createdAt).getTime())
+  );
+  const since = new Date(earliest - CLOSE_EVENT_BOUND_SLACK_MS);
+  const rows = await database
+    .select({
+      subjectId: events.subjectId,
+      n: drizzleSql<number>`count(*)::int`,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.type, FOCUS_SESSION_CLOSED_EVENT_TYPE),
+        inArray(
+          events.subjectId,
+          sessions.map((s) => s.id)
+        ),
+        gte(events.timestamp, since)
+      )
+    )
+    .groupBy(events.subjectId);
+  for (const r of rows) out.set(r.subjectId, Number(r.n));
+  return out;
+}
+
+/**
+ * The rows without what the GOAL asked: each session's criteria minus the
+ * copies of its goal's (`fromGoal`), and no evaluation row on those keys.
+ */
+function withoutGoalCriteria(rows: {
+  sessions: ScorecardSessionRow[];
+  evaluations: ScorecardEvaluationRow[];
+}): typeof rows {
+  const goalKeys = new Set<string>();
+  const sessions = rows.sessions.map((s) => {
+    const criteria = readCriteria(s.criteria);
+    const own = criteria.filter((c) => !c.fromGoal);
+    if (own.length === criteria.length) return s;
+    for (const c of criteria) if (c.fromGoal) goalKeys.add(`${s.id}\0${c.key}`);
+    return { ...s, criteria: own };
+  });
+  return {
+    sessions,
+    evaluations: rows.evaluations.filter(
+      (e) => !goalKeys.has(`${e.sessionId}\0${e.criterionKey}`)
+    ),
+  };
+}
+
+/**
  * The rows the projection reads: every session of `playbookId` owned by
  * `userId` (optionally only those closed after `closedAfter`), with its close-
- * event count, and every evaluation row of those sessions.
+ * event count, and every evaluation row of those sessions, without what their
+ * goal asked ({@link withoutGoalCriteria}).
  */
 export async function loadPlaybookScorecardRows(
   database: typeof Db,
@@ -382,14 +479,8 @@ export async function loadPlaybookScorecardRows(
       status: focusSessions.status,
       criteria: focusSessions.criteria,
       expectedOutputs: focusSessions.expectedOutputs,
-      // Columns QUALIFIED by hand: inside a correlated subquery drizzle
-      // renders `${focusSessions.id}` as a bare "id", which binds to
-      // events.id and silently counts nothing.
-      closeEvents: drizzleSql<number>`(
-        SELECT count(*)::int FROM ${events} AS ev
-        WHERE ev.type = ${FOCUS_SESSION_CLOSED_EVENT_TYPE}
-          AND ev.subject_id = "focus_sessions"."id"::text
-      )`,
+      // The lower time bound of the close-event read below.
+      createdAt: focusSessions.createdAt,
       // The follow receipt the attach door stamps (`follow-playbook.ts`).
       // PRESENCE of the marker, not its shape: `#>>` yields a text value for a
       // JSON value of any type, and a row stamped by any future follow door
@@ -402,10 +493,11 @@ export async function loadPlaybookScorecardRows(
     .where(where)
     .orderBy(drizzleSql`${focusSessions.closedAt} desc nulls last`)
     .limit(params.limit ?? Number.MAX_SAFE_INTEGER);
-  const sessions = rows.map((r) => ({
+  const closeEvents = await countCloseEvents(database, rows);
+  const sessions = rows.map(({ createdAt: _createdAt, ...r }) => ({
     ...r,
     status: String(r.status),
-    closeEvents: Number(r.closeEvents ?? 0),
+    closeEvents: closeEvents.get(r.id) ?? 0,
     attached: r.followedVia != null,
   }));
   if (sessions.length === 0) return { sessions, evaluations: [] };
@@ -418,6 +510,7 @@ export async function loadPlaybookScorecardRows(
       attempt: sessionEvaluations.attempt,
       createdAt: sessionEvaluations.createdAt,
       rationale: sessionEvaluations.rationale,
+      backfill: drizzleSql<boolean>`coalesce(${sessionEvaluations.evidence} @> ${JSON.stringify(BACKFILL_GRADE_EVIDENCE)}::jsonb, false)`,
     })
     .from(sessionEvaluations)
     .where(
@@ -427,7 +520,7 @@ export async function loadPlaybookScorecardRows(
       )
     )
     .orderBy(asc(sessionEvaluations.createdAt));
-  return { sessions, evaluations };
+  return withoutGoalCriteria({ sessions, evaluations });
 }
 
 /**

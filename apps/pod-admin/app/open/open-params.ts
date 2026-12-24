@@ -11,18 +11,24 @@
  * there when it is an instruction) and `tool` (an integration: the page of
  * the capability it belongs to, or its own), and `cell` (one cell, keyed by
  * its type KEY, not a uuid: a module cell or a page runs there, anything else
- * is handed to the app). Authoring stays in the app. Bounce kinds match the Hono
+ * is named on a card), and `project` (its Home: what the one resolution
+ * draws for it, else the invitation to start one; lane G2, decision
+ * 544dfb81). Authoring is not on this page. Bounce kinds match the Hono
  * `/open/:type/:id` ALLOWED set minus host types: we never render them here,
- * we point at `synap://open/{type}/{id}`.
+ * the card names the object (`bounce-view.tsx`).
  *
  * HOST_TYPES ∪ BOUNCE_TYPES MUST equal TYPED_OPEN_KINDS, and HOST_TYPES MUST
  * equal WEB_HOSTED_OPEN_KINDS, in apps/api/src/open-dispatch.ts (enforced by
  * open-kinds.lock.tripwire.test.ts).
  */
 
+import {
+  OPENABLE_ANCHOR_KINDS,
+  type OpenableAnchorKind,
+} from "@synap-core/types/surfaces";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { isUuid } from "../../lib/format";
-import { agentHref } from "../../lib/console-nav";
+import { agentHref, navHref } from "../../lib/console-nav";
 
 export const HOST_TYPES = [
   "entity",
@@ -39,16 +45,12 @@ export const HOST_TYPES = [
   "skill",
   "tool",
   "cell",
+  "project",
 ] as const;
 export type HostType = (typeof HOST_TYPES)[number];
 
-/** Known `synap://` bounce kinds that are not hosted on this page. */
-export const BOUNCE_TYPES = [
-  "proposal",
-  "project",
-  "workspace",
-  "settings",
-] as const;
+/** Known bounce kinds that are not hosted on this page. */
+export const BOUNCE_TYPES = ["proposal", "workspace", "settings"] as const;
 export type BounceType = (typeof BOUNCE_TYPES)[number];
 
 export type KnownOpenType = HostType | BounceType;
@@ -90,6 +92,53 @@ function isBounceType(type: string): type is BounceType {
   return (BOUNCE_TYPES as readonly string[]).includes(type);
 }
 
+/**
+ * The `?surface=` of an object link (
+ * `/open/<kind>/<id>?surface=<surfaceId>`, built by the pod's `openLink` and
+ * hub-rest-client's `openUrl`): the id of ONE surface attached to the object,
+ * which the page opens on. Anything but a uuid is dropped (null), never
+ * fetched.
+ */
+export function parseOpenSurfaceParam(value: unknown): string | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== "string") return null;
+  const id = raw.trim();
+  return isUuid(id) ? id : null;
+}
+
+/**
+ * The `?print=1` of a document link (Share's print view): only the
+ * literal `1` opens it; anything else is the document's own page.
+ */
+export function parseOpenPrintParam(value: unknown): boolean {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw === "1";
+}
+
+/**
+ * The kinds whose page can open on an attached surface here: every anchor
+ * kind the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list).
+ * A space is one of them though its bare link is not drawn here: the link the
+ * pod hands back for its Home names a surface.
+ */
+export type SurfaceAnchorHostType = OpenableAnchorKind;
+export const SURFACE_ANCHOR_HOST_TYPES: readonly SurfaceAnchorHostType[] =
+  OPENABLE_ANCHOR_KINDS;
+
+/**
+ * The object a `?surface=` link opens on one of its surfaces, or null: an
+ * object this page draws, or a space (whose bare link draws its map).
+ */
+export function surfaceAnchorOf(
+  parsed: ParsedOpen
+): { kind: SurfaceAnchorHostType; id: string } | null {
+  const kind = SURFACE_ANCHOR_HOST_TYPES.find((k) => k === parsed.type);
+  if (!kind || !isUuid(parsed.id)) return null;
+  return parsed.status === "host" || parsed.status === "bounce"
+    ? { kind, id: parsed.id }
+    : null;
+}
+
 export function parseOpenParams(type: string, id: string): ParsedOpen {
   const kind = type.trim().toLowerCase();
   const rawId = id.trim();
@@ -118,23 +167,53 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
 
 /**
  * Where `/open/:type/:id` goes instead of drawing a card, or `null` to draw
- * it. A proposal has its review page; a space and an agent have their console
- * page, which only a pod admin may open (a member keeps the card `/open`
- * draws: the bounce card for a space, the agent's receiver page).
+ * it. A proposal has its review page; a space, a project, an agent, an
+ * automation and a process (playbook) have their console page, which only a pod admin may open (a member stays on
+ * `/open`: a space's map drawn there, decision 2fc8b713, `opensOnMap`; a
+ * project's Home, `ProjectView`; the agent's receiver page). The link's
+ * `?layer=` map focus goes along to a space's and a project's page (plan
+ * d6587451; `layer`, already checked by `parseMapLayer`), and a project's
+ * `?tab=` (`home` or `map`) to its page. A project link that opens on one of
+ * its surfaces (`?surface=`, the link an agent hands back), or a space's, is
+ * never redirected: the console page has no surface view, so `/open` draws it
+ * (`AttachedSurfaceView`) for an admin too.
  */
 export function openRedirect(
   parsed: ParsedOpen,
-  viewerIsPodAdmin: boolean
+  viewerIsPodAdmin: boolean,
+  layer: string | null = null,
+  link: { surface?: string | null; tab?: string | null } = {}
 ): string | null {
+  const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
   if (parsed.status === "host") {
-    return parsed.type === "agent" && viewerIsPodAdmin
-      ? agentHref(parsed.id)
-      : null;
+    if (!viewerIsPodAdmin) return null;
+    if (parsed.type === "agent") return agentHref(parsed.id);
+    // An automation and a process (a playbook) have a full console page
+    // (with the sidebar) that neither reads a query param nor draws an
+    // attached surface: a `?surface=` link stays on `/open`.
+    if (parsed.type === "automation" || parsed.type === "playbook") {
+      if (link.surface) return null;
+      const base = navHref(
+        parsed.type === "automation" ? "automations" : "processes"
+      );
+      return `${base}/${encodeURIComponent(parsed.id)}`;
+    }
+    if (parsed.type === "project") {
+      if (link.surface) return null;
+      const query = new URLSearchParams();
+      if (layer) query.set("layer", layer);
+      if (link.tab === "home" || link.tab === "map") query.set("tab", link.tab);
+      const qs = query.toString();
+      return `/projects/${encodeURIComponent(parsed.id)}${qs ? `?${qs}` : ""}`;
+    }
+    return null;
   }
   if (parsed.status !== "bounce") return null;
   if (parsed.type === "proposal") return `/proposal/${parsed.id}`;
   if (parsed.type === "workspace" && viewerIsPodAdmin) {
-    return `/workspaces/${encodeURIComponent(parsed.id)}`;
+    // As a project's: the space's console page has no surface view.
+    if (link.surface) return null;
+    return `/workspaces/${encodeURIComponent(parsed.id)}${focus}`;
   }
   return null;
 }
@@ -161,6 +240,5 @@ export function labelForOpenType(type: string): string {
 
 /* `openInAppHref` lived here until 2026-09-06. It was a SECOND synap:// minter
    — the exact thing `lib/open-in.ts` was created to be the one door for — and
-   it emitted a bare deep link with no download fallback. Its last caller moved
-   to `openIn({ kind: "objectInApp", ... })`; the tripwire no longer needs to
-   allowlist this file. */
+   it emitted a bare deep link with no download fallback. Nothing replaced it:
+   no pod admin screen points at the desktop app (founder, 9 Dec 2026). */

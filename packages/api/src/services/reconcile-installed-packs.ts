@@ -21,6 +21,9 @@
  *     (`finishBootConvergence`; invariant 1: the stamp asserts only what was
  *     checked).
  *
+ * An extension switched OFF on the space is not touched: this pass would bring
+ * back what switching it off hid.
+ *
  * Non-fatal per pack. A pack whose template cannot be resolved (retired,
  * private, cache miss, a profile/view pack recorded by the browser) is skipped,
  * its ledger untouched — and the skip SAYS WHY, through the same catalog
@@ -31,8 +34,11 @@
 
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
+  isPackOff,
+  layerOneUnconvergedLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
+  templateNamesOffered,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -45,6 +51,7 @@ import {
   reconcileWorkspacePlaybooksToTemplate,
 } from "./playbooks/reconcile-installed-playbooks.js";
 import type { ResolvedWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
+import { leaveAsIsAtStart } from "./template-apply/start-left-as-is.js";
 import {
   classifyTemplateLifecycle,
   type TemplateCatalogView,
@@ -53,7 +60,8 @@ import {
 
 export interface InstalledPackReconcileOutcome {
   slug: string;
-  status: "reconciled" | "skipped" | "partial" | "failed";
+  /** `off` = switched off on this space: nothing was read or applied. */
+  status: "reconciled" | "skipped" | "partial" | "failed" | "off";
   version?: string;
   reason?: string;
   /** Skipped only: the overlay's catalog standing, the same one template health shows. */
@@ -81,6 +89,8 @@ export async function reconcileInstalledPacks(opts: {
   settings: Record<string, unknown> | null;
   /** The cache-first resolver (injected so boot can share its per-slug memo). */
   resolve: (slug: string) => Promise<ResolvedWorkspaceTemplate | null>;
+  /** The profiles this pod start created so far (`ReconcileOptions`). */
+  createdInPass?: Set<string>;
   /**
    * The template catalog view (`resolveTemplateCatalog`) used to say WHY an
    * overlay did not resolve. `null` = the caller's read of it FAILED — every
@@ -105,13 +115,34 @@ export async function reconcileInstalledPacks(opts: {
   for (const entry of ledger) {
     const slug = entry.slug;
     if (slug === identity) continue;
+    if (isPackOff(entry)) {
+      out.push({
+        slug,
+        status: "off",
+        ...(entry.off && "unreadable" in entry.off
+          ? { reason: "switched off, but its off record cannot be read" }
+          : {}),
+      });
+      continue;
+    }
     try {
       const resolved = await opts.resolve(slug);
       if (!resolved) {
         out.push(unresolvedOverlay(slug, opts.catalog));
         continue;
       }
-      await reconcileWorkspaceFromDefinition({
+      if (
+        leaveAsIsAtStart({
+          workspaceId: opts.workspaceId,
+          slug,
+          resolved,
+          recordedVersion: entry.version,
+        })
+      ) {
+        out.push(unresolvedOverlay(slug, opts.catalog));
+        continue;
+      }
+      const report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId: opts.workspaceId,
         userId: opts.ownerId,
@@ -119,6 +150,8 @@ export async function reconcileInstalledPacks(opts: {
           resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput
         ),
         mergeCapabilities: true,
+        installedByPackage: slug,
+        createdInPass: opts.createdInPass,
       });
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,
@@ -141,6 +174,30 @@ export async function reconcileInstalledPacks(opts: {
       if (!playbookReportConverged(pb)) {
         out.push({ slug, status: "partial", playbooks });
         continue; // stamp withheld — failed, or only PROPOSED (not applied)
+      }
+      // A lifecycle the pack declares that layer 1 could not declare did not
+      // converge either: same hold, said with its reasons.
+      const lifecycleRefusals = layerOneUnconvergedLines(report);
+      if (lifecycleRefusals.length > 0) {
+        out.push({
+          slug,
+          status: "partial",
+          reason: lifecycleRefusals.join("; "),
+          playbooks,
+        });
+        continue;
+      }
+      // A name the pack changed waits for an update a person accepts, and
+      // the version must not claim it (`templateNamesOffered`).
+      const namesOffered = templateNamesOffered(report);
+      if (namesOffered.length > 0) {
+        out.push({
+          slug,
+          status: "partial",
+          reason: `Waits for the update: ${namesOffered.join("; ")}`,
+          playbooks,
+        });
+        continue;
       }
       if (resolved.version && resolved.version !== entry.version) {
         advanced.push({

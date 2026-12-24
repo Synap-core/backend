@@ -91,6 +91,12 @@ const PAIRS: Array<{
     targetType: "entity",
     data: { verbId: "x" },
   },
+  // A message to send outside the pod: objectWork that never ages (fee32117).
+  {
+    proposalType: "messaging.external.send",
+    targetType: "messaging",
+    data: {},
+  },
   { proposalType: "update", targetType: "document", data: {} },
   { proposalType: "ai_edit", targetType: "document", data: {} },
   { proposalType: "section_update", targetType: "document", data: {} },
@@ -184,6 +190,16 @@ describe("reviewLaterProposalWhere === isProposalReviewLater", () => {
     expect(FIXTURES.some((f) => docEdit(f) && !f.sessionId && rl(f))).toBe(
       true
     );
+    // An outbound send is objectWork, and old ⇒ still out.
+    expect(
+      FIXTURES.some(
+        (f) =>
+          f.proposalType === "messaging.external.send" &&
+          cls(f) === "objectWork" &&
+          old(f) &&
+          !rl(f)
+      )
+    ).toBe(true);
     // A durable-object capability run is objectWork, and old ⇒ in.
     expect(
       FIXTURES.some(

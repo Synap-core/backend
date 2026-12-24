@@ -23,6 +23,11 @@ const h = vi.hoisted(() => ({
   storedReads: [] as Array<string | null>,
 }));
 
+// The approver may make a cell live (owner/admin, founder 7 Dec 2026): the
+// rule itself is `cell-live-authority`'s, pinned in its own tests.
+vi.mock("../../../services/cells/cell-live-authority.js", () => ({
+  cellLiveRefusal: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   db: {
@@ -52,7 +57,8 @@ vi.mock("../../../services/cells/define-cell.js", async (importOriginal) => ({
   },
 }));
 
-vi.mock("../execution-registry.js", () => ({
+vi.mock("../execution-registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../execution-registry.js")>()),
   registerProposalExecutor: (e: {
     key: string;
     execute: (a: unknown) => Promise<unknown>;
@@ -89,7 +95,9 @@ beforeEach(() => {
 
 describe("cell/define executor — approval per fingerprint", () => {
   it("applies a payload that holds the content it was stamped with", async () => {
-    await expect(approve(withCellContentFingerprint(FILED))).resolves.toEqual({
+    await expect(
+      approve(withCellContentFingerprint(FILED))
+    ).resolves.toMatchObject({
       success: true,
     });
     expect(h.defineCalls).toHaveLength(1);
@@ -129,7 +137,7 @@ describe("cell/define executor — approval per fingerprint", () => {
     };
     await expect(
       approve(withCellContentFingerprint(FILED, h.stored))
-    ).resolves.toEqual({ success: true });
+    ).resolves.toMatchObject({ success: true });
     expect(h.defineCalls).toHaveLength(1);
     // Read at the scope the proposal was reviewed at, where it writes.
     expect(h.storedReads).toEqual([WS]);

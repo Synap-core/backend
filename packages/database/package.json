@@ -1,7 +1,7 @@
 {
   "name": "@synap/database",
   "version": "0.1.1",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "FSL-1.1-ALv2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -62,6 +62,11 @@
       "import": "./dist/services/capture-routing.js",
       "default": "./dist/services/capture-routing.js"
     },
+    "./read-events": {
+      "types": "./dist/events/read-events.d.ts",
+      "import": "./dist/events/read-events.js",
+      "default": "./dist/events/read-events.js"
+    },
     "./pg-errors": {
       "types": "./dist/utils/pg-errors.d.ts",
       "import": "./dist/utils/pg-errors.js",
@@ -76,6 +81,21 @@
       "types": "./dist/utils/property-key.d.ts",
       "import": "./dist/utils/property-key.js",
       "default": "./dist/utils/property-key.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/database-mock.d.ts",
+      "import": "./dist/testing/database-mock.js",
+      "default": "./dist/testing/database-mock.js"
+    },
+    "./testing/event-projections": {
+      "types": "./dist/testing/event-projections.d.ts",
+      "import": "./dist/testing/event-projections.js",
+      "default": "./dist/testing/event-projections.js"
+    },
+    "./testing/pglite-table-ddl": {
+      "types": "./dist/testing/pglite-table-ddl.d.ts",
+      "import": "./dist/testing/pglite-table-ddl.js",
+      "default": "./dist/testing/pglite-table-ddl.js"
     }
   },
   "files": [
@@ -108,6 +128,7 @@
     "@synap-core/markdown-core": "workspace:*",
     "@synap-core/types": "workspace:*",
     "@synap/governance-policy": "workspace:*",
+    "@synap/shared-utils": "workspace:*",
     "@synap/storage": "workspace:*",
     "bcrypt": "^6.0.0",
     "dotenv": "^17.2.3",

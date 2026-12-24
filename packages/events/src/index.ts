@@ -33,8 +33,11 @@ export {
   isValidEventType,
   getAllEventTypes,
   getEventCatalog,
+  getFactCatalog,
   getEventType,
+  WEBHOOK_OPT_IN_ONLY_TYPES,
   type EventDefinition,
+  type ServedEventDefinition,
   type EventType,
   type SystemEventType,
   type OperationalEventType,
@@ -62,6 +65,7 @@ export {
 // ============================================================================
 
 export { getBoss, startBoss, stopBoss, boss } from "./boss.js";
+export { PGBOSS_SCHEMA } from "./boss-schema.js";
 export {
   PROCESS_ROLES,
   PROCESS_ROLE_ENV,
@@ -75,6 +79,7 @@ export {
   emitSideEffects,
   fanOutSideEffects,
   enqueueDocumentPassages,
+  enqueueSearchIndex,
   type SideEffectPayload,
 } from "./side-effects.js";
 
@@ -93,11 +98,41 @@ export {
 // The delivery of a stored inbound webhook (0372, pipeline-health W1).
 export {
   inboundDeliverySideEffect,
+  n8nInboxItemSideEffect,
+  N8N_INBOX_SOURCE,
+  CODE_HOST_EVENTS_SOURCE,
+  registerInboundSourceHandler,
+  inboundSourceHandlerMissing,
+  type InboundSourceHandler,
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,
   type StoredInboundDelivery,
 } from "./inbound-delivery.js";
+
+// THE door of a durable event (0502, durable-events plan E2): owe in the
+// caller's transaction, dispatch after commit, the sweeper for the rest.
+export {
+  oweEvent,
+  oweEvents,
+  oweAndDispatch,
+  dispatchOwed,
+  dispatchDueOwedEvents,
+  dispatchFreshOwedEvents,
+  MESSAGE_FACT_DOOR,
+  WAIT_FACT_DOOR,
+  PROPOSAL_FACT_DOOR,
+  AUTOMATION_MATCHER_REACTOR_ID,
+  type OwedFact,
+  type OwedEvent,
+  type OweExecutor,
+} from "./owed-events.js";
+export {
+  startOutboxOwedListener,
+  OUTBOX_OWED_CHANNEL,
+  type NotifySource as OutboxNotifySource,
+  type OutboxOwedListenerOptions,
+} from "./outbox-owed-listener.js";
 
 // Reactor registry — a new reaction = registerReactor(...), never an edit to
 // emitSideEffects. getReactors() is exposed for tests/introspection.
@@ -131,3 +166,14 @@ export type { ImportFileProgressEvent } from "@synap-core/types/events";
 
 // Note: SynapEvent schema and event metadata types are in @synap-core/core
 // to break the circular dependency between the database and events packages.
+
+// A job's ARRIVAL pushed to its worker (pollers plan step 6, D5).
+export {
+  applyArrivalNotify,
+  wakeQueueWhenNextDue,
+  insertedJobs,
+  startJobArrivalListener,
+  JOB_ARRIVAL_CHANNEL,
+  DELAYED_WAKE_HORIZON_MS,
+  type JobArrivalListenerOptions,
+} from "./job-arrival.js";

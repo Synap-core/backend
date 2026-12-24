@@ -1,111 +1,77 @@
 /**
  * Property Index Service
  *
- * Manages the entity_property_index table for fast queries.
- * This is a projection/index, NOT the source of truth.
+ * `entity_property_index` is a projection of `entities.properties`, NOT the
+ * source of truth, and the DATABASE keeps it (migration 0479): an AFTER
+ * INSERT / UPDATE trigger on `entities` calls `synap_index_entity(id)` in the
+ * same statement, so every writer (the repository, a conversion, a raw-SQL
+ * calendar sync) keeps it, read-after-write sees the record, and a concurrent
+ * update cannot leave an older value (the entity row lock serializes them).
+ * No code writes the index (the guard `property-index-one-writer`).
+ *
+ * This file keeps the RULE in TypeScript for the readers that must agree with
+ * the writer (`PropertyMergingService` decides whether a filter may trust the
+ * index): `isIndexedProperty` mirrors `synap_property_is_indexed`, pinned
+ * equal by `property-index-trigger.pglite.test.ts`.
  */
 
-import { EntityPropertyIndexRepository } from "../repositories/entity-property-index-repository.js";
-import { ProfileResolutionService } from "./profile-resolution-service.js";
+import { sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
+import type { TemporalRole } from "../utils/temporal-role.js";
+
+/**
+ * Properties indexed by NAME: list filters and identity dedup read them
+ * through `entity_property_index`. Mirrored in `synap_property_is_indexed`
+ * (migration 0479), the rule the database writes by.
+ *   - `email`, `discord-handle`: identity dedup — scalar → value_text,
+ *     `(property_def_id, value_text)` index.
+ *   - `aliases` is intentionally NOT here. It's an array; rather than invent a
+ *     multi-value index scheme, dedup gates match it via JSONB containment on
+ *     the source `entities.properties->'aliases'` at query time (see
+ *     entity-resolution.ts). The writer would route an array to
+ *     `value_jsonb`, which the (property_def_id, value_text) lookup can't
+ *     hit anyway.
+ *
+ * Dates are NOT named here any more. The hard-coded `dueDate` / `startTime` /
+ * `endTime` entries were replaced by the kind's declared TEMPORAL ROLE
+ * (decision 34706bfd, migration 0477): a date property is indexed when its
+ * kind says it is when the record happens.
+ */
+export const INDEXED_PROPERTY_SLUGS: readonly string[] = [
+  "title",
+  "status",
+  "priority",
+  "assignee",
+  "email",
+  "discord-handle",
+];
+
+/**
+ * THE rule for "this property of this kind is in `entity_property_index`",
+ * as `synap_property_is_indexed` (the writer, in the database) says it, read
+ * by every reader that decides whether it may trust the index for a filter
+ * (`PropertyMergingService`), so the two never disagree — the reader used to
+ * guess it from a `SELECT DISTINCT` over the whole index.
+ */
+export function isIndexedProperty(prop: {
+  slug: string;
+  valueType: string;
+  temporalRole?: TemporalRole | null;
+}): boolean {
+  if (prop.temporalRole && prop.valueType === "date") return true;
+  return INDEXED_PROPERTY_SLUGS.includes(prop.slug);
+}
 
 export class PropertyIndexService {
-  private indexRepo: EntityPropertyIndexRepository;
-  private profileResolution: ProfileResolutionService;
-
-  constructor(db: PostgresJsDatabase<typeof schema>) {
-    this.indexRepo = new EntityPropertyIndexRepository(db);
-    this.profileResolution = new ProfileResolutionService(db);
-  }
+  constructor(private db: PostgresJsDatabase<typeof schema>) {}
 
   /**
-   * Index all properties for an entity (hot properties only).
-   *
-   * The index is a projection used for fast querying. When `workspaceId` is
-   * supplied, it covers both "base" props and that workspace's overlay props.
-   * Entity reads filter the same way, so the index stays coherent.
+   * Recompute an entity's index rows from its own row, through the one door
+   * the trigger uses (`synap_index_entity`). For an operator rebuild of a
+   * drifted index; a write never needs it.
    */
-  async indexEntityProperties(
-    entityId: string,
-    properties: Record<string, unknown>,
-    profileId: string,
-    workspaceId?: string | null
-  ): Promise<void> {
-    // Get effective properties to know which ones to index
-    const effectiveProperties =
-      await this.profileResolution.getEffectiveProperties(
-        profileId,
-        workspaceId
-      );
-
-    // Index hot properties (commonly filtered/sorted properties)
-    // These properties are frequently used in views and benefit from indexing
-    const hotPropertySlugs = [
-      "title", // Text search
-      "status", // Enum filtering (todo, in-progress, done)
-      "priority", // Enum filtering (low, medium, high, urgent)
-      "dueDate", // Date filtering/sorting
-      "startTime", // Date filtering/sorting
-      "endTime", // Date filtering/sorting
-      "assignee", // Entity ID filtering
-      "email", // Identity dedup — scalar → value_text, (property_def_id, value_text) index
-      "discord-handle", // Identity dedup — scalar → value_text
-      // NOTE: `aliases` is intentionally NOT indexed here. It's an array; rather
-      // than invent a multi-value index scheme, dedup gates match it via JSONB
-      // containment on the source `entities.properties->'aliases'` at query time
-      // (see entity-resolution.ts). EntityPropertyIndexRepository.index() would
-      // route an array to `value_jsonb`, which the (property_def_id, value_text)
-      // lookup can't hit anyway.
-    ];
-
-    for (const prop of effectiveProperties) {
-      // Only index hot properties for now
-      if (!hotPropertySlugs.includes(prop.slug)) continue;
-
-      const value = properties[prop.slug];
-      if (value === undefined || value === null) continue;
-
-      try {
-        await this.indexRepo.index(entityId, prop.id, value, prop.valueType);
-      } catch (error) {
-        // Log but don't fail - indexing is optional
-        console.warn(
-          `Failed to index property ${prop.slug} for entity ${entityId}:`,
-          error
-        );
-      }
-    }
-  }
-
-  /**
-   * Remove all indexed properties for an entity
-   */
-  async removeEntityIndex(entityId: string): Promise<void> {
-    await this.indexRepo.removeEntity(entityId);
-  }
-
-  /**
-   * Reindex an entity (useful for backfills / property updates).
-   *
-   * `workspaceId` should be the lens through which the write is happening
-   * — i.e. the calling workspace — so overlay props are indexed alongside
-   * base props for that workspace.
-   */
-  async reindexEntity(
-    entityId: string,
-    properties: Record<string, unknown>,
-    profileId: string,
-    workspaceId?: string | null
-  ): Promise<void> {
-    // Remove existing index
-    await this.removeEntityIndex(entityId);
-    // Reindex through the workspace lens
-    await this.indexEntityProperties(
-      entityId,
-      properties,
-      profileId,
-      workspaceId
-    );
+  async reindexEntity(entityId: string): Promise<void> {
+    await this.db.execute(sql`SELECT synap_index_entity(${entityId}::uuid)`);
   }
 }

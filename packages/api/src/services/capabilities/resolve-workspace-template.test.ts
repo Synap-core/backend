@@ -14,6 +14,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const {
   cacheRows,
@@ -27,19 +28,21 @@ const {
   mockToWorkspaceDefinition: vi.fn(),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: async () => cacheRows,
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => cacheRows,
+          }),
         }),
       }),
-    }),
-  },
-  and: (...a: unknown[]) => a,
-  eq: (...a: unknown[]) => a,
-}));
+    },
+    and: (...a: unknown[]) => a,
+    eq: (...a: unknown[]) => a,
+  })
+);
 
 vi.mock("@synap/database/schema", () => ({
   cpCatalogCache: {
@@ -109,6 +112,30 @@ describe("resolveWorkspaceTemplate — cache-first + bundle fallback", () => {
     );
     expect(resolved!.workspaceDefinition.bentoLayout).toHaveLength(1);
     expect(mockGetWorkspaceTemplate).not.toHaveBeenCalled();
+  });
+
+  it("a catalog template keeps its own name, which the catalog sends only on its row", async () => {
+    // What the catalog serves for an extension: `_meta` holds the slug alone,
+    // and `workspaceName` is the BASE space's name.
+    cacheRows.push({
+      source: "https://cp.example",
+      version: "h-1",
+      name: "Music Creation",
+      tags: null,
+      definition: {
+        _meta: { slug: "music-production" },
+        workspaceName: "Music",
+        profiles: [],
+      },
+    });
+
+    const resolved = await resolveWorkspaceTemplate("music-production");
+    expect(resolved!.packageDefinition._meta).toEqual({
+      slug: "music-production",
+      name: "Music Creation",
+    });
+    // The space it is added to keeps its name.
+    expect(resolved!.workspaceDefinition.workspaceName).toBe("Music");
   });
 
   it("falls back to the frozen bundle on a cache MISS (source=bundle)", async () => {

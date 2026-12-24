@@ -12,6 +12,7 @@
  * on the parent `OpenAPIHono` (see hub-protocol-rest.ts).
  */
 
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { createRoute, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
@@ -23,10 +24,15 @@ import {
   and,
   isNull,
   getEffectiveFacets,
+  loadFacetRowsBatch,
   listableEntityWhere,
   getRequestGrant,
 } from "@synap/database";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  entityListOutsideGrant,
+  entityListOutsideMessage,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
 import { inArray } from "drizzle-orm";
 import { storage } from "@synap/storage";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -47,6 +53,12 @@ import {
   loadLinkedFileRefs,
 } from "../../../utils/stored-file-access.js";
 import { ENTITY_LIST_MAX_FILTERS } from "../../../utils/entity-list-filters.js";
+import {
+  MAX_RELATIONS_PER_ROW,
+  MAX_RELATION_TYPE_FILTER,
+  loadRowLinks,
+  parseCommaList,
+} from "../../../services/links/relation-ends.js";
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
 
 import {
@@ -54,6 +66,7 @@ import {
   MAX_FILE_SIZE,
   isAllowedMimeType,
   maxBufferedUploadBytes,
+  mimeTypeNotAllowedMessage,
   parseUploadEntityFields,
   readableFileEntity,
   signFileEntityUrl,
@@ -71,6 +84,7 @@ import {
 import {
   createGovernedFileEntityFromBuffer,
   createGovernedFileEntityForStoredDocument,
+  assertUploadPropertiesAskFree,
   type GovernedFileEntityResult,
 } from "../../create-governed-file-entity.js";
 import { checkHubRateLimit } from "../../../utils/hub-protocol-rate-limit.js";
@@ -81,6 +95,7 @@ import {
   titleSourceFromProperties,
 } from "../write-receipt.js";
 import { createHubProtocolCallerContext } from "../utils.js";
+import { COUNT_MAX_PROFILE_SLUGS } from "../../list-door-limits.js";
 import {
   retrieve,
   hybridRecall,
@@ -100,7 +115,7 @@ import {
   UpdateEntityRequestSchema,
   UpdateEntityResponseSchema,
   LifecycleConflictResponseSchema,
-  WireEntitySchema,
+  WireEntityDetailSchema,
   WireListedEntitySchema,
   type WireListedEntity,
   entityToWire,
@@ -130,6 +145,10 @@ import {
 import { canWrite, userPrincipal } from "../../../access/door.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import {
+  limitEnhanceOfError,
+  recordLimit,
+} from "../../../services/access-requests/limit-enhance.js";
 import {
   moveHoldArgs,
   moveHoldInputShape,
@@ -242,6 +261,30 @@ function resolveWorkspacePin(
   return { workspaceId: target, pinWorkspace: true };
 }
 
+/**
+ * A fenced key's list that its grant cannot reach at all (another space, a
+ * kind it does not read) is REFUSED, never answered `200 []`: an empty list
+ * is a fact about the data, a refusal is a fact about the key (finding
+ * 88167026). `null` when the list may go on to the floor, which narrows it.
+ */
+function refuseListOutsideGrant(
+  c: Context<{ Variables: HubVariables }>,
+  query: { profileSlug?: string; workspaceId?: string | null }
+) {
+  const grant = getRequestGrant();
+  if (!grant || !isFencedGrant(grant)) return null;
+  const refusal = entityListOutsideGrant(grant, query);
+  if (!refusal) return null;
+  return c.json(
+    {
+      error: entityListOutsideMessage(refusal),
+      code: "GRANT_LIST_OUTSIDE",
+      missing: [refusal.missing],
+    },
+    403
+  );
+}
+
 /** The `/files` doors' governed answer — one shape for buffered + presigned. */
 function respondGovernedFile(
   c: Context<{ Variables: HubVariables }>,
@@ -282,6 +325,101 @@ const TRANSCRIBE_FAILURE: Record<
     error: "The transcription service is unavailable; try again",
   },
 };
+
+/**
+ * A list read with `projection=lean` (`GET /users/{userId}/entities` and
+ * `GET /entities`): the lean rows of `projectLeanEntityList` and the note
+ * that says what they leave out.
+ */
+const LeanEntityListSchema = z
+  .object({
+    projection: z.literal("lean"),
+    entities: z.array(RawEntityRecordSchema),
+    note: z.string(),
+  })
+  .openapi("LeanEntityList");
+
+/** `GET /entities/counts`: one count per slug asked, or one total. */
+const EntityCountsSchema = z
+  .object({
+    total: z
+      .number()
+      .int()
+      .describe(
+        "With no profileSlugs, how many things the list would return; with some, the sum of byProfile (a thing counted under two slugs counts twice)."
+      ),
+    byProfile: z.array(
+      z.object({ profileSlug: z.string(), count: z.number().int() })
+    ),
+  })
+  .openapi("EntityCounts");
+
+/** `GET /entities/window`: the records dated in a window, across kinds. */
+const TimeWindowMatchSchema = z.object({
+  at: z.string().describe("ISO-8601 instant of the matched date."),
+  field: z.string().describe("The property that matched."),
+  role: z
+    .enum(["at", "start", "end", "due"])
+    .describe("What the date says: when it happens, starts, ends or is due."),
+  via: z
+    .enum(["kind", "role"])
+    .describe(
+      "kind = the record's own date; role = a date on one of its role facets."
+    ),
+  day: z
+    .string()
+    .optional()
+    .describe("An all-day date: its day (YYYY-MM-DD); place it by day."),
+  roleSlug: z.string().optional(),
+  facetId: z.string().optional(),
+  status: z.string().nullable().optional(),
+  statusCategory: z.string().nullable().optional(),
+});
+const TimeWindowSpanEndSchema = z.object({
+  at: z.string(),
+  day: z.string().optional(),
+  field: z.string(),
+});
+const TimeWindowSchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    items: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string().nullable(),
+        kind: z.string(),
+        workspaceId: z.string().nullable(),
+        status: z.string().nullable(),
+        statusCategory: z.string().nullable(),
+        matched: z.array(TimeWindowMatchSchema),
+        span: z
+          .object({
+            start: TimeWindowSpanEndSchema,
+            end: TimeWindowSpanEndSchema,
+          })
+          .optional()
+          .describe(
+            "The record's start → end span when it covers the whole window (neither date inside)."
+          ),
+        properties: z.record(z.string(), z.unknown()).optional(),
+        createdAt: z.string().optional(),
+        updatedAt: z.string().optional(),
+      })
+    ),
+    truncated: z
+      .boolean()
+      .describe(
+        "More matches exist past `limit`: narrow the window or raise it."
+      ),
+    temporalFields: z
+      .number()
+      .int()
+      .describe(
+        "How many (kind or role, date field) pairs were looked at. 0 = no kind declares when its records happen."
+      ),
+  })
+  .openapi("TimeWindow");
 
 export function registerEntitiesRoutes(app: HubHono): void {
   // ── GET /users/:userId/entities ─────────────────────────────────────────
@@ -366,13 +504,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
           "application/json": {
             schema: z.union([
               z.array(RawEntityRecordSchema),
-              z
-                .object({
-                  projection: z.literal("lean"),
-                  entities: z.array(RawEntityRecordSchema),
-                  note: z.string(),
-                })
-                .openapi("LeanEntityList"),
+              LeanEntityListSchema,
             ]),
           },
         },
@@ -438,6 +570,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedUserFilters.error }, 400);
     }
     const userFilters = parsedUserFilters.filters;
+    const outside = refuseListOutsideGrant(c, { profileSlug, workspaceId });
+    if (outside) return outside;
     try {
       // Listed under a ROLE, a lean row's status is that role's facet status:
       // the list loads the facet rows for it (`projectLeanEntityList`).
@@ -563,6 +697,285 @@ export function registerEntitiesRoutes(app: HubHono): void {
         { err, userId },
         "GET /entities/without-project/counts failed"
       );
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      ) as never; // typed routes can't take a union status; every status it can return is declared via trpcErrorResponses
+    }
+  });
+
+  // ── GET /entities/counts ────────────────────────────────────────────────
+  // The badge door: how many things GET /entities would return, by kind or
+  // role, with no row read. Static path, so it is registered before
+  // GET /entities/:id.
+  const countEntitiesRoute = createRoute({
+    method: "get",
+    path: "/entities/counts",
+    tags: ["Entities"],
+    summary: "Count the things a list would return",
+    description:
+      "Counts what `GET /entities` would return for the same filters, without " +
+      "reading a row: the same read floor, lens and key grant, so a caller " +
+      "never counts a thing it cannot list. With `profileSlugs` (kinds or " +
+      `roles, at most ${COUNT_MAX_PROFILE_SLUGS}) one count per slug, in the ` +
+      "order asked; without, one total. An unknown slug is a 404, never 0.",
+    request: {
+      query: z.object({
+        profileSlugs: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated kind or role slugs (`note,signal_item`). Omitted = one total over every kind."
+          ),
+        workspaceId: uuidQueryParam.optional(),
+        projectId: uuidQueryParam.optional(),
+        withoutProject: z.enum(["true", "false"]).optional(),
+        includePodWide: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "As on `GET /entities`: with a workspaceId, pod-wide things count too unless `false`."
+          ),
+        facetSlug: z.string().optional(),
+        createdAfter: z.string().optional(),
+        createdBefore: z.string().optional(),
+        lastInteractionAfter: z.string().optional(),
+        lastInteractionBefore: z.string().optional(),
+        includeNever: z.enum(["true", "false"]).optional(),
+        filters: z
+          .string()
+          .optional()
+          .describe(
+            "JSON array of view filters, as on `GET /entities`. A `properties.<slug>` clause needs exactly one profileSlug."
+          ),
+      }),
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description: "Counts",
+        content: { "application/json": { schema: EntityCountsSchema } },
+      },
+      400: {
+        description:
+          "Too many profileSlugs, a malformed date or `filters`, or `withoutProject` with `projectId`.",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      401: {
+        description: "Unauthorized",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Missing scope, or a workspace the caller cannot read",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      404: {
+        description: "A profileSlug or facetSlug this pod has no profile for",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(countEntitiesRoute, async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId") as string;
+    if (!userId) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const query = c.req.valid("query");
+    const profileSlugs = [
+      ...new Set(
+        (query.profileSlugs ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      ),
+    ];
+    if (profileSlugs.length > COUNT_MAX_PROFILE_SLUGS) {
+      return c.json(
+        {
+          error: `At most ${COUNT_MAX_PROFILE_SLUGS} profileSlugs in one count (got ${profileSlugs.length}).`,
+        },
+        400
+      );
+    }
+    const parsedFilters = parseEntityListFiltersInput(
+      query.filters,
+      profileSlugs.length === 1 ? profileSlugs[0] : undefined
+    );
+    if (!parsedFilters.ok) {
+      return c.json({ error: parsedFilters.error }, 400);
+    }
+    const dates: {
+      createdAfter?: Date;
+      createdBefore?: Date;
+      lastInteractionAfter?: Date;
+      lastInteractionBefore?: Date;
+    } = {};
+    for (const key of [
+      "createdAfter",
+      "createdBefore",
+      "lastInteractionAfter",
+      "lastInteractionBefore",
+    ] as const) {
+      const raw = query[key];
+      if (!raw) continue;
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) {
+        return c.json(
+          {
+            error: `${key} must be an ISO-8601 timestamp (e.g. 2026-09-01T00:00:00Z)`,
+          },
+          400
+        );
+      }
+      dates[key] = parsed;
+    }
+    const workspaceId = query.workspaceId || null;
+    try {
+      if (workspaceId) {
+        const ok = await verifyWorkspaceReadAccess(userId, workspaceId);
+        if (!ok) {
+          return c.json({ error: "Access denied to workspace" }, 403);
+        }
+      }
+      const caller = await getCaller(c, { workspaceId, userId });
+      const counts = await caller.entities.countEntities({
+        userId,
+        ...(workspaceId ? { workspaceId } : {}),
+        profileSlugs,
+        // The list door's default: a workspace lens counts pod-wide things too.
+        includePodWide: query.includePodWide !== "false",
+        ...(query.projectId ? { projectId: query.projectId } : {}),
+        ...(query.withoutProject === "true" ? { withoutProject: true } : {}),
+        ...(query.facetSlug ? { facetSlug: query.facetSlug } : {}),
+        ...dates,
+        ...(query.includeNever === "true" ? { includeNever: true } : {}),
+        ...(parsedFilters.filters ? { filters: parsedFilters.filters } : {}),
+      });
+      return c.json(counts, 200);
+    } catch (err) {
+      logger.error({ err, userId }, "GET /entities/counts failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      ) as never; // typed routes can't take a union status; every status it can return is declared via trpcErrorResponses
+    }
+  });
+
+  // ── GET /entities/window ────────────────────────────────────────────────
+  // The cross-kind time window (decision 34706bfd). Static path, so it is
+  // registered before GET /entities/:id.
+  const timeWindowRoute = createRoute({
+    method: "get",
+    path: "/entities/window",
+    tags: ["Entities"],
+    summary: "Everything dated in a window, across kinds",
+    description:
+      "The records whose dated fields (a date property its kind declares as " +
+      "when its records happen: at, start, end or due) fall in `[from, to)`, " +
+      "in a space (`workspaceId`), a project (`projectId`) or the project " +
+      "inside a space (both). One read across every kind; each record says " +
+      "which field matched and its role. " +
+      `A window spans at most ${TIME_READ_CAPS.dated.wideDays} days. ` +
+      "An empty window is `items: []`; `temporalFields: 0` means nothing " +
+      "declares a date yet.",
+    request: {
+      query: z.object({
+        workspaceId: uuidQueryParam.optional(),
+        projectId: uuidQueryParam.optional(),
+        from: z.string().describe("ISO-8601, inclusive."),
+        to: z.string().describe("ISO-8601, exclusive."),
+        statusCategory: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated lifecycle categories (open, active, paused, done, lost)."
+          ),
+        timeZone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA zone an all-day date is read in (default UTC): it is in the window when its day, there, overlaps it."
+          ),
+        limit: z.string().optional().describe("Matches, 1-1000 (default 200)."),
+        detail: z.enum(["lean", "full"]).optional(),
+      }),
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description: "The window",
+        content: { "application/json": { schema: TimeWindowSchema } },
+      },
+      400: {
+        description: `No scope, a malformed date, or a window that is inverted or over ${TIME_READ_CAPS.dated.wideDays} days.`,
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      401: {
+        description: "Unauthorized",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Missing scope, or a workspace the caller cannot read",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(timeWindowRoute, async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId") as string;
+    if (!userId) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const query = c.req.valid("query");
+    const from = new Date(query.from);
+    const to = new Date(query.to);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      return c.json(
+        {
+          error:
+            "from and to must be ISO-8601 dates (e.g. 2026-12-04T00:00:00Z)",
+        },
+        400
+      );
+    }
+    const statusCategory = (query.statusCategory ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const limit = query.limit !== undefined ? Number(query.limit) : undefined;
+    if (limit !== undefined && !Number.isInteger(limit)) {
+      return c.json({ error: "limit must be an integer" }, 400);
+    }
+    const workspaceId = query.workspaceId || null;
+    try {
+      const caller = await getCaller(c, { workspaceId, userId });
+      const window = await caller.entities.windowEntities({
+        userId,
+        ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+        ...(query.projectId ? { projectId: query.projectId } : {}),
+        from,
+        to,
+        ...(statusCategory.length
+          ? {
+              statusCategory: statusCategory as Array<
+                "open" | "active" | "paused" | "done" | "lost"
+              >,
+            }
+          : {}),
+        ...(query.timeZone ? { timeZone: query.timeZone } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(query.detail ? { detail: query.detail } : {}),
+      });
+      return c.json(window, 200);
+    } catch (err) {
+      logger.error({ err, userId }, "GET /entities/window failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)
@@ -748,14 +1161,62 @@ export function registerEntitiesRoutes(app: HubHono): void {
               "the space it lives in, `null` for a pod-wide row. Names only " +
               "the spaces of the rows returned. Default `false`. 400 with `q`."
           ),
+        includeRelations: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "`true` = each row also carries `relations`: its links, both " +
+              "directions, newest first, at most " +
+              `${MAX_RELATIONS_PER_ROW} ` +
+              "per row (`relationsTruncated: true` when it has more), each " +
+              "`{ id, type, direction: 'outgoing'|'incoming', other, createdAt }` " +
+              "where `other` is `{ id, title, kind }` when you may read that " +
+              "entity and `{ id }` alone when you may not. Only edges you may " +
+              "read (the `GET /relations` rule). Loaded in a bounded number of " +
+              "reads per page. Default `false`. 400 with `q`."
+          ),
+        relationTypes: z
+          .string()
+          .optional()
+          .describe(
+            "With `includeRelations=true`: comma-separated relation type " +
+              `slugs (at most ${MAX_RELATION_TYPE_FILTER}); only those links ` +
+              "are carried (and counted against the per-row cap). 400 " +
+              "without `includeRelations=true`."
+          ),
+        projection: z
+          .enum(["full", "lean"])
+          .optional()
+          .describe(
+            "full (default) = the array of whole rows. lean = an object " +
+              "`{ projection: 'lean', entities, note }`, the same lean rows as " +
+              "`GET /users/{userId}/entities?projection=lean`: id, title, kind, " +
+              "status (+ statusCategory/statusLabel), workspaceId, updatedAt " +
+              "and the kind's selected properties, `omitted` naming what was " +
+              "left out and `truncated` the full length of a cut field. 400 " +
+              "with `q` or `scope=all`."
+          ),
+        fields: z
+          .string()
+          .optional()
+          .describe(
+            "With projection=lean: comma-separated property keys or columns " +
+              "returned whole on every row."
+          ),
       }),
     },
     responses: {
       ...trpcErrorResponses,
       200: {
-        description: "Array of entities",
+        description:
+          "Array of entities, or with projection=lean the lean list object",
         content: {
-          "application/json": { schema: z.array(WireListedEntitySchema) },
+          "application/json": {
+            schema: z.union([
+              z.array(WireListedEntitySchema),
+              LeanEntityListSchema,
+            ]),
+          },
         },
       },
       400: {
@@ -766,8 +1227,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
           "that is not valid (malformed JSON, more than " +
           `${ENTITY_LIST_MAX_FILTERS} clauses, a property filter without ` +
           "`profileSlug`, an unknown or secret property), or a date window, " +
-          "`sort`, `filters`, `includeFacets`, `includeMedia` or " +
-          "`includeWorkspace` combined with `q`.",
+          "`sort`, `filters`, `includeFacets`, `includeMedia`, " +
+          "`includeWorkspace` or `includeRelations` combined with `q`, or " +
+          "`relationTypes` without `includeRelations=true`.",
         content: { "application/json": { schema: ErrorSchema } },
       },
       401: {
@@ -813,6 +1275,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedSort.error }, 400);
     }
     const orderBy = parsedSort?.orderBy;
+    const outside = refuseListOutsideGrant(c, {
+      profileSlug,
+      workspaceId: workspaceIdParam,
+    });
+    if (outside) return outside;
     const scope = query.scope;
     // Default TRUE: a workspace lens should include pod-wide globals (the caller's
     // own pod-personal entities with workspaceId IS NULL) so a CRM or agent view
@@ -862,8 +1329,49 @@ export function registerEntitiesRoutes(app: HubHono): void {
           : { ...r, workspace: { id: r.workspaceId, name } };
       });
     };
+    const includeRelations = query.includeRelations === "true";
+    const relationTypes = parseCommaList(query.relationTypes);
+    if (relationTypes && !includeRelations) {
+      return c.json(
+        {
+          error:
+            "relationTypes filters the links of includeRelations=true; ask for includeRelations=true too.",
+        },
+        400
+      );
+    }
+    if (relationTypes && relationTypes.length > MAX_RELATION_TYPE_FILTER) {
+      return c.json(
+        {
+          error: `relationTypes takes at most ${MAX_RELATION_TYPE_FILTER} relation types.`,
+        },
+        400
+      );
+    }
+    // Each row's links, read once the page is final (like media): the edges
+    // through the `relations` rule (the key's grant ANDed), the other end
+    // named only when the caller may read it by itself (`loadRowLinks`).
+    const withRelations = async (
+      page: WireListedEntity[]
+    ): Promise<WireListedEntity[]> => {
+      if (!includeRelations) return page;
+      const links = await loadRowLinks(
+        userId,
+        page.flatMap((r) => (r.id ? [r.id] : [])),
+        relationTypes ? { types: relationTypes } : {}
+      );
+      return page.map((r) => {
+        const row = r.id ? links.get(r.id) : undefined;
+        if (!row) return r;
+        return {
+          ...r,
+          relations: row.links,
+          ...(row.truncated ? { relationsTruncated: true as const } : {}),
+        };
+      });
+    };
     const annotate = async (page: WireListedEntity[]) =>
-      withWorkspace(await withMedia(page));
+      withRelations(await withWorkspace(await withMedia(page)));
 
     // FILTERS (APP-ACCESS plan §3 R2): the view filter grammar, capped. The
     // shape is checked here (a 400 the caller can read); `entities.list`
@@ -977,6 +1485,29 @@ export function registerEntitiesRoutes(app: HubHono): void {
         {
           error:
             "filters cannot be combined with q — full-text search does not apply them. List without q.",
+        },
+        400
+      );
+    }
+    const lean = query.projection === "lean";
+    // The lean rows are projected from the list's own rows: the `q` branch
+    // returns search documents, and `scope=all` merges wire rows of several
+    // lenses, neither of which carries what the projection reads.
+    if (lean && (q.length > 0 || scope === "all")) {
+      return c.json(
+        {
+          error:
+            "projection=lean cannot be combined with q or scope=all — list one lens (a workspaceId, a projectId, or none) without q.",
+        },
+        400
+      );
+    }
+    // The `q` branch returns search documents, not list rows.
+    if (includeRelations && q.length > 0) {
+      return c.json(
+        {
+          error:
+            "includeRelations cannot be combined with q — full-text search results are not list rows. List without q.",
         },
         400
       );
@@ -1205,6 +1736,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
         return c.json(await annotate(rows.slice(offset, offset + limit)), 200);
       }
 
+      // Listed under a ROLE, a lean row's status is that role's facet status:
+      // the list loads the facet rows for it (`projectLeanEntityList`).
+      const listedUnder = lean
+        ? await leanListedUnderRole(profileSlug)
+        : undefined;
       const listed = await caller.entities.getEntities({
         userId,
         workspaceId: workspaceIdParam || undefined,
@@ -1218,13 +1754,37 @@ export function registerEntitiesRoutes(app: HubHono): void {
         ...(withoutProject ? { withoutProject } : {}),
         ...(facetSlug ? { facetSlug } : {}),
         ...(facetProfileId ? { facetProfileId } : {}),
-        ...(includeFacets ? { includeFacets } : {}),
+        ...(includeFacets || listedUnder ? { includeFacets: true } : {}),
         ...(createdAfter ? { createdAfter } : {}),
         ...(createdBefore ? { createdBefore } : {}),
         ...(orderBy ? { orderBy } : {}),
         ...interactionFilter,
         ...(filters ? { filters } : {}),
       });
+
+      if (lean) {
+        const fields = (query.fields ?? "")
+          .split(",")
+          .map((f) => f.trim())
+          .filter(Boolean);
+        const leanRows = await projectLeanEntityList(
+          listed as unknown as Array<Record<string, unknown>>,
+          {
+            ...(fields.length > 0 ? { fields } : {}),
+            ...(listedUnder ? { listedUnder } : {}),
+          }
+        );
+        return c.json(
+          {
+            projection: "lean" as const,
+            // A lean row carries `id` and `workspaceId`: the asked-for
+            // media and space names annotate it as they do a full row.
+            entities: await annotate(leanRows as unknown as WireListedEntity[]),
+            note: ENTITIES_LEAN_NOTE,
+          },
+          200
+        );
+      }
 
       const rows = (listed as unknown[]).map((e) => toWire(e));
 
@@ -1343,7 +1903,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     tags: ["Entities"],
     summary: "Fetch a single entity",
     description:
-      "Returns the entity row by ID. Verifies workspace access on shared pods.",
+      "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
     request: {
       params: z.object({ id: uuidPathParam }),
       // No workspaceId: a single-entity fetch resolves visibility from the user
@@ -1357,8 +1917,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
     responses: {
       ...trpcErrorResponses,
       200: {
-        description: "Canonical entity wire record",
-        content: { "application/json": { schema: WireEntitySchema } },
+        description:
+          "Canonical entity wire record, with its role facets (`facets`)",
+        content: { "application/json": { schema: WireEntityDetailSchema } },
       },
       403: {
         description: "Forbidden",
@@ -1419,7 +1980,20 @@ export function registerEntitiesRoutes(app: HubHono): void {
           return c.json({ error: "Access denied to entity's workspace" }, 403);
         }
       }
-      return c.json(entityToWire(result), 200);
+      // The roles it wears, with their values, under the same lens as the
+      // facets door (`resolveFacetVisibilityScope` + `facetVisibilityConditions`):
+      // one batched read, the projection list rows already use with
+      // `includeFacets` (finding fee32117: an agent could not read a lead's
+      // `leadStage` from its read of the lead).
+      const facets =
+        (
+          await loadFacetRowsBatch(
+            db,
+            [entityId],
+            await resolveFacetVisibilityScope(userId)
+          )
+        ).get(entityId) ?? [];
+      return c.json({ ...entityToWire(result), facets }, 200);
     } catch (err) {
       logger.error({ err, entityId }, "entities.get failed");
       return c.json(
@@ -2570,7 +3144,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     // to arbitrary mime must NOT open a stored-XSS vector (SVG/HTML served back
     // with the uploaded Content-Type). image/audio/video + a docs allowlist only.
     if (!isAllowedMimeType(mimeType)) {
-      return c.json({ error: `MIME type not allowed: ${mimeType}` }, 415);
+      return c.json({ error: mimeTypeNotAllowedMessage(mimeType) }, 415);
     }
 
     // Bind acting identity to the authenticated principal (service key may pass
@@ -2879,6 +3453,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
     const agentUserId = c.get("agentUserId") as string | undefined;
     const title = typeof body.title === "string" ? body.title : undefined;
     try {
+      // Before the stored document exists: a refusal leaves nothing behind.
+      assertUploadPropertiesAskFree(fields.properties, agentUserId);
       const fin = await storeDocumentFromPresignedUpload({
         userId,
         uploadToken,
@@ -3142,9 +3718,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
       const resolvedAgentUserId =
         body.agentUserId ??
-        (await resolveCaptureActorUserId(c, ctxAgentUserId, {
-          workspaceId: effectiveWorkspaceId,
-        }));
+        (await resolveCaptureActorUserId(c, ctxAgentUserId));
 
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
@@ -3221,7 +3795,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
     description:
       "Deletes an entity by id via the canonical entities.delete procedure. For " +
       "agent keys this is proposal-gated (returns { status: 'proposed', proposalId }); " +
-      "auto-approved contexts complete inline. Acting identity is bound to the principal.",
+      "auto-approved contexts complete inline. Acting identity is bound to the principal. " +
+      "To delete it FOR GOOD, ask with POST /entities/{entityId}/purge-request.",
     request: {
       params: z.object({ entityId: uuidPathParam }),
       query: z.object({
@@ -3329,6 +3904,158 @@ export function registerEntitiesRoutes(app: HubHono): void {
     }
   });
 
+  // ── POST /entities/:entityId/purge-request ──────────────────────────────
+  // ASK to delete an entity FOR GOOD (founder decision 3, 19 Dec 2026). Its
+  // own route, never a flag on DELETE: an older pod would strip an unknown
+  // flag and file a soft delete instead, while this path answers a plain 404
+  // there. It never deletes: it files one `entity/purge` proposal (hub
+  // `entities.deleteEntity` with `permanent` → `requestEntityPurge`),
+  // whoever calls, whatever the pod mode or rules; approving it (a pod admin)
+  // removes the record and its documents with no undo. Not a teardown door
+  // (`GRANT_DESTRUCTIVE_REST_WRITES`): nothing is removed here, and the path
+  // has no `purge` segment of its own.
+  const purgeRequestRoute = createRoute({
+    method: "post",
+    path: "/entities/{entityId}/purge-request",
+    tags: ["Entities"],
+    summary: "Ask to delete an entity for good",
+    description:
+      "Files a request to delete the entity permanently (no undo once approved). Always " +
+      "`{ status: 'proposed', proposalId, reviewUrl }` for every caller, whatever the pod's " +
+      "mode or rules: nothing is deleted until a pod admin approves it. Works on a record " +
+      "already in the trash. 404 `{ error, code: 'NOT_FOUND' }` when no record the caller may " +
+      "write has this id.",
+    request: {
+      params: z.object({ entityId: uuidPathParam }),
+      body: {
+        required: false,
+        content: {
+          "application/json": {
+            schema: z.object({
+              reasoning: z.string().max(2000).optional(),
+              workspaceId: z.string().uuid().optional(),
+              userId: z.string().optional(),
+              agentUserId: z.string().optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      ...trpcErrorResponses,
+      // Always a proposal (`jsonGoverned` answers 202), never a 200.
+      202: {
+        description:
+          "The request, filed — `{ status: 'proposed', proposalType: 'purge', permanent: true, proposalId, reviewUrl, summary }`",
+        content: { "application/json": { schema: z.object({}).passthrough() } },
+      },
+      400: {
+        description: "Bad request",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Forbidden",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      404: {
+        description: "No such record",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      500: {
+        description: "Internal error",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(purgeRequestRoute, async (c): Promise<any> => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const { entityId } = c.req.valid("param");
+    const body = (c.req.valid("json") ?? {}) as {
+      reasoning?: string;
+      workspaceId?: string;
+      userId?: string;
+      agentUserId?: string;
+    };
+    const authUserId = c.get("userId") as string | undefined;
+    if (!authUserId) return c.json({ error: "Unauthenticated" }, 403);
+    const userId = actingUserIdFor(c, body.userId);
+    if (!userId) {
+      return c.json(
+        { error: "userId does not match the authenticated session" },
+        403
+      );
+    }
+    const notFound = () =>
+      c.json(
+        {
+          error: `Entity not found: ${entityId}. It does not exist, was already deleted for good, or is not visible to this key.`,
+          code: "NOT_FOUND",
+        },
+        404
+      );
+    try {
+      // The same write-target floor as DELETE, a trashed record included.
+      const target = await db.query.entities.findFirst({
+        where: and(
+          eq(entities.id, entityId),
+          accessScopeWhere({
+            workspaceIdColumn: entities.workspaceId,
+            entityIdColumn: entities.id,
+            ownerColumn: entities.userId,
+            userId,
+          })
+        ),
+        columns: { id: true, workspaceId: true },
+      });
+      if (!target) return notFound();
+      const effectiveWorkspaceId = target.workspaceId ?? null;
+      if (body.workspaceId && body.workspaceId !== effectiveWorkspaceId) {
+        return c.json(
+          { error: "workspaceId does not match the entity's workspace" },
+          400
+        );
+      }
+      if (
+        effectiveWorkspaceId &&
+        !(await verifyWorkspaceReadAccess(userId, effectiveWorkspaceId))
+      ) {
+        return c.json({ error: "Access denied to entity's workspace" }, 403);
+      }
+      const ctxAgentUserId = c.get("agentUserId") as string | undefined;
+      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
+      if ("error" in actorResolution)
+        return c.json({ error: actorResolution.error }, 400);
+
+      const caller = await getCaller(c, {
+        workspaceId: effectiveWorkspaceId,
+        userId,
+      });
+      const result = await caller.entities.deleteEntity({
+        entityId,
+        userId,
+        permanent: true,
+        ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
+        ...(body.reasoning ? { reasoning: body.reasoning } : {}),
+      });
+      return jsonGoverned(c, result);
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      if (code === "NOT_FOUND") return notFound();
+      logger.error({ err, entityId }, "purge request failed");
+      return c.json(
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          ...(typeof code === "string" ? { code } : {}),
+        },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
   // ══════════════════════════════════════════════════════════════════════════
   // Kind + Facets (Wave 1C) — role-profiles attached to an entity.
   // 3-segment (`/entities/{entityId}/facets`) and top-level (`/facets/{facetId}`)
@@ -3350,6 +4077,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   // check wins at a given cursor depth. If you need this exact extended
   // mapping elsewhere, import THIS function — don't write a third copy.
   const facetErrorStatus = (err: unknown): 400 | 403 | 404 | 409 | 500 => {
+    // A LIMIT (the database's "no such profile", raw or mapped) is recorded
+    // under the words these routes answer with (`err.message`), so the Hub's
+    // limit middleware adds its marketplace offer (`enhance`) to the body:
+    // the facet doors map a raw ProfileNotFoundError without
+    // `mapDbErrorToTRPC`, which records it on every other door.
+    const enhance = limitEnhanceOfError(err);
+    if (enhance && err instanceof Error) recordLimit(err.message, enhance);
     // Walk the cause chain: createCaller wraps a thrown domain error in
     // TRPCError{code:'INTERNAL_SERVER_ERROR', cause: <domain error>}, so the
     // meaningful `.code`/`.name` may sit one or two levels down (verified

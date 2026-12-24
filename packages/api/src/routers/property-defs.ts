@@ -27,10 +27,15 @@ import {
   changeLifecycleOptions,
   setLifecycleInitialStatus,
   LifecycleDefChangeError,
+  TEMPORAL_ROLES,
+  PROPERTY_ROLES,
+  declarePropertyRole,
+  type DeclareTemporalRoleResult,
 } from "@synap/database";
 import { entityPropertyIndex } from "@synap/database/schema";
 // PropertySlugConflictError not used, removed
 import { TRPCError } from "@trpc/server";
+import { choiceOptionToneRefusal } from "@synap-core/types/property-render";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
@@ -214,6 +219,16 @@ export const propertyDefsRouter = router({
         });
       }
 
+      // A choice option's colour is a palette tone name (decision 2a): a word
+      // no surface can draw is refused here, never stored.
+      const createToneRefusal = choiceOptionToneRefusal(input.constraints);
+      if (createToneRefusal) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: createToneRefusal,
+        });
+      }
+
       // A def naming a profile is written for THAT profile — gate on its owner
       // (read from the loaded row) before anything exists, including the
       // slug-conflict lookup below. A def alone attaches nothing to existing
@@ -317,10 +332,48 @@ export const propertyDefsRouter = router({
          * (`setLifecycleInitialStatus`); refused on a plain property.
          */
         initialStatus: z.string().min(1).nullable().optional(),
+        /**
+         * Say this DATE field is when `profileId`'s records happen (decision
+         * 34706bfd): `at`, `start`, `end` or `due`; `null` clears it. Stored
+         * on the kind's link to the field, never on the def, so it is decided
+         * by the KIND's schema owner. Every record of the kind (and its
+         * descendants) is re-indexed in the same transaction
+         * (`declareTemporalRole`), so the time window finds them at once.
+         */
+        temporalRole: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(TEMPORAL_ROLES).nullable(),
+          })
+          .optional(),
+        /**
+         * Say what this field MEANS for `profileId` (founder decision D1):
+         * any property role (`utils/property-role.ts`), `null` clears the
+         * field's role. A date role is the same declaration as
+         * `temporalRole` (its reindex included); `status` is refused (the
+         * kind's lifecycle has its own door). Stored on the kind's link,
+         * decided by the KIND's schema owner, like `temporalRole`. Give one
+         * of the two, never both.
+         */
+        role: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(PROPERTY_ROLES).nullable(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
+      if (input.temporalRole && input.role) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Give `role` or `temporalRole`, not both: `role` covers the date roles too.",
+        });
+      }
+      // ONE role declaration, whichever spelling carried it.
+      const roleDecl = input.role ?? input.temporalRole;
       const propertyDefRepo = new PropertyDefRepository(db);
 
       // Check if property definition exists
@@ -332,6 +385,31 @@ export const propertyDefsRouter = router({
         });
       }
 
+      // A temporal role lives on ONE kind's link to the field: that kind's
+      // schema owner decides it (a role on `signal_item.publishedAt` must not
+      // need the pod admin because `publishedAt` is a global def).
+      const changesDef =
+        input.slug !== undefined ||
+        input.valueType !== undefined ||
+        input.constraints !== undefined ||
+        input.uiHints !== undefined ||
+        input.initialStatus !== undefined;
+      if (roleDecl) {
+        const roleProfile = await new ProfileRepository(db).getById(
+          roleDecl.profileId
+        );
+        if (!roleProfile) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: `Profile not found: ${roleDecl.profileId}`,
+          });
+        }
+        await assertProfileSchemaWrite(db, ctx.userId, roleProfile, {
+          level: "editor",
+          actingWorkspaceId: null,
+        });
+      }
+
       // Gate on the DEF's owner, read from the loaded row — never a request
       // value. A def's constraints / enum / valueType apply to every entity of
       // every profile that links it, so this is never additive:
@@ -340,12 +418,14 @@ export const propertyDefsRouter = router({
       //                                    kind's base def ⇒ pod admin);
       //   • global def (no profile)      → pod admin.
       // The owner derivation is shared with the governed retirement below.
-      await assertProfileSchemaWrite(
-        db,
-        ctx.userId,
-        await resolvePropertyDefSchemaOwner(db, existing),
-        { level: "editor", actingWorkspaceId: null }
-      );
+      if (changesDef || !roleDecl) {
+        await assertProfileSchemaWrite(
+          db,
+          ctx.userId,
+          await resolvePropertyDefSchemaOwner(db, existing),
+          { level: "editor", actingWorkspaceId: null }
+        );
+      }
 
       // Check for slug conflict if slug is being changed.
       // Look up an exact replacement — same profile_id + same workspace_id
@@ -368,6 +448,13 @@ export const propertyDefsRouter = router({
       // A def that IS a declared lifecycle: append-only through this door
       // (the hub door and the proposal executor both land here). A refusal
       // names the lifecycle door; a plain property keeps the legacy path.
+      const updateToneRefusal = choiceOptionToneRefusal(input.constraints);
+      if (updateToneRefusal) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: updateToneRefusal,
+        });
+      }
       const lifecycleProfiles = await lifecycleProfilesOfDef(db, existing.id);
       let constraints = input.constraints;
       let optionsChanged = false;
@@ -381,12 +468,14 @@ export const propertyDefsRouter = router({
         }
       }
 
-      const updated = await propertyDefRepo.update(input.id, {
-        slug: input.slug,
-        valueType: input.valueType as PropertyValueType | undefined,
-        constraints,
-        uiHints: input.uiHints,
-      });
+      const updated = changesDef
+        ? await propertyDefRepo.update(input.id, {
+            slug: input.slug,
+            valueType: input.valueType as PropertyValueType | undefined,
+            constraints,
+            uiHints: input.uiHints,
+          })
+        : existing;
       // An appended option can already be held by rows (unclassified until
       // now): the columns re-derive from the projection.
       if (optionsChanged) {
@@ -405,12 +494,39 @@ export const propertyDefsRouter = router({
         }
       }
 
+      // After the def write, so a field renamed in this same call is found by
+      // its new slug. The door refuses a field the kind does not link, a
+      // non-date field, or a role an ancestor gives another field.
+      // Both spellings go through the ONE role door, which hands a date
+      // role to `declareTemporalRole` unchanged.
+      let roleResult: DeclareTemporalRoleResult | undefined;
+      if (roleDecl) {
+        roleResult = await declarePropertyRole(db, {
+          profileId: roleDecl.profileId,
+          propertySlug: updated.slug,
+          role: roleDecl.role,
+        });
+        if (roleResult.status === "refused") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: input.role
+              ? `Role refused: ${roleResult.reason}`
+              : `Temporal role refused: ${roleResult.reason}`,
+          });
+        }
+      }
+
       logger.info(
-        { propertyDefId: updated.id, userId: ctx.userId },
+        { propertyDefId: updated.id, userId: ctx.userId, role: roleResult },
         "Property definition updated"
       );
 
-      return { propertyDef: updated };
+      return {
+        propertyDef: updated,
+        // The receipt under the spelling the caller used.
+        ...(roleResult && input.role ? { role: roleResult } : {}),
+        ...(roleResult && !input.role ? { temporalRole: roleResult } : {}),
+      };
     }),
 
   /**

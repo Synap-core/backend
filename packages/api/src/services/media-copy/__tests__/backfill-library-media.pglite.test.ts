@@ -189,12 +189,20 @@ describe("backfillLibraryItemMedia", () => {
       media: UrlReadMedia[];
     }) =>
       copyLibraryItemMedia(input, {
-        fetchImage: async (url) =>
-          url === LIVE
-            ? { ok: true, bytes, mime: "image/png", width: 40, height: 30 }
-            : { ok: false, reason: "http_4xx" },
-        findBySha256: async () => null,
-        store: (async () => ({ documentId: randomUUID() })) as never,
+        // The byte layer's seams: the web answers per URL, the store mints.
+        acquire: {
+          fetch: async (url: string) =>
+            url === LIVE
+              ? new Response(new Uint8Array(bytes), {
+                  headers: { "content-type": "image/png" },
+                })
+              : new Response("refused", { status: 400 }),
+          store: {
+            findStoredDocument: async () => null,
+            storeBuffer: (async () => ({ documentId: randomUUID() })) as never,
+          },
+          sleep: async () => undefined,
+        },
         liveDocuments: async () => new Set(),
       });
     const result = await backfillLibraryItemMedia({ copy, sleep: noSleep });

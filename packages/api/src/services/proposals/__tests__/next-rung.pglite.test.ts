@@ -72,7 +72,9 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  apiKeys,
   projects,
+  eventOutbox,
   type db as DatabaseHandle,
 } from "@synap/database";
 import { resolveGovernanceRule } from "@synap/database/agent-governance";
@@ -133,7 +135,9 @@ beforeEach(async () => {
     users,
     workspaces,
     workspaceMembers,
+    apiKeys,
     projects,
+    eventOutbox,
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }

@@ -119,6 +119,71 @@ describe("requestRow — what · what it holds · who and where", () => {
     ]);
   });
 
+  it("line 3 names the goal the work serves, as a door; never on that goal's own page (plan 25a50ba4 L2)", () => {
+    const G = "22222222-2222-4222-8222-222222222222";
+    const row = rowOf(
+      owed({ goal: { id: G, name: "Mascotte Minerve en 3D" } })
+    );
+    expect(requestRow(row).who.at(-1)).toEqual({
+      kind: "door",
+      role: "goal",
+      label: "Mascotte Minerve en 3D",
+      door: { kind: "track", id: G },
+    });
+    // On the goal's page, or on a session filed in it, the goal is the scope.
+    for (const scope of [
+      { kind: "track" as const, trackId: G },
+      { kind: "session" as const, sessionId: "other", trackId: G },
+    ]) {
+      expect(
+        requestRow(row, { scope }).who.some(
+          (p) => p.kind === "door" && p.role === "goal"
+        )
+      ).toBe(false);
+    }
+    // No goal: no door.
+    expect(
+      requestRow(rowOf(owed())).who.some(
+        (p) => p.kind === "door" && p.role === "goal"
+      )
+    ).toBe(false);
+  });
+
+  it("a session card names its session's goal too", () => {
+    const G = "22222222-2222-4222-8222-222222222222";
+    const goal = { id: G, name: "Mascotte Minerve en 3D" };
+    const card = lensItemsOfClass(
+      [
+        owed({ goal }),
+        owed({ id: `slot:${S}:second`, title: "Second ask", goal }),
+      ],
+      "blocking"
+    );
+    const rows = card.map((c) => c.row);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.goal?.id === G)).toBe(true);
+  });
+
+  it("the row carries the picture its ask shows (the hand-back's show[0]); a session card, its first ask's", () => {
+    const hero = {
+      kind: "entity" as const,
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "planche-34px.png",
+      media: { mimeType: "image/png", documentId: "d1" },
+    };
+    expect(requestRow(rowOf(owed({ hero }))).hero).toEqual(hero);
+    expect(requestRow(rowOf(owed())).hero).toBeUndefined();
+    const rows = lensItemsOfClass(
+      [
+        owed({ id: `slot:${S}:first`, title: "First ask" }),
+        owed({ id: `slot:${S}:second`, title: "Second ask", hero }),
+      ],
+      "blocking"
+    ).map((c) => c.row);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((r) => r.hero?.id === hero.id)).toBe(true);
+  });
+
   it("no part is a joined sentence", () => {
     const view = requestRow(
       rowOf(owed({ unblocks: "Merging the delivery PR" }))
@@ -128,5 +193,66 @@ describe("requestRow — what · what it holds · who and where", () => {
         expect(part.text).not.toContain(" · ");
     }
     expect(view.door).toEqual({ kind: "session", id: S });
+  });
+
+  describe("the question, its why and a confirm's answers", () => {
+    const confirm = {
+      mode: "confirm",
+      prompt: "Ship the delivery PR to production?",
+      yes: { label: "Yes, ship it", recommended: true },
+      no: { label: "No, hold it" },
+    };
+
+    it("leads with the ask's question and says the why under it", () => {
+      const row = rowOf(
+        owed({
+          title: "Ship approval",
+          ask: confirm,
+          why: "Staging has been green for two days.",
+        } as Partial<LensNeedsYouSignal>)
+      );
+      const view = requestRow(row);
+      expect(view.what[2]).toMatchObject({
+        role: "title",
+        text: "Ship the delivery PR to production?",
+      });
+      expect(view.detail).toBe("Staging has been green for two days.");
+    });
+
+    it("puts the confirm's own yes and no on the row", () => {
+      const view = requestRow(
+        rowOf(owed({ ask: confirm } as Partial<LensNeedsYouSignal>))
+      );
+      expect(view.answers.map((a) => [a.key, a.label])).toEqual([
+        ["yes", "Yes, ship it"],
+        ["no", "No, hold it"],
+      ]);
+      expect(view.answers[0]?.recommended).toBe(true);
+    });
+
+    it("falls back to the title and draws no answers without an ask", () => {
+      const view = requestRow(rowOf(owed()));
+      expect(view.what[2]).toMatchObject({ text: "GitHub merge token" });
+      expect(view.detail).toBeNull();
+      expect(view.answers).toEqual([]);
+    });
+
+    it("draws no yes / no for a choose ask", () => {
+      const view = requestRow(
+        rowOf(
+          owed({
+            ask: {
+              mode: "choose",
+              prompt: "Which region?",
+              options: [
+                { key: "eu", label: "EU" },
+                { key: "us", label: "US" },
+              ],
+            },
+          } as Partial<LensNeedsYouSignal>)
+        )
+      );
+      expect(view.answers).toEqual([]);
+    });
   });
 });

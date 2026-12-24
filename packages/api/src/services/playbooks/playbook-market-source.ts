@@ -55,6 +55,17 @@ import {
   type PackagePlaybookDefinition,
 } from "../../schemas/playbook-definition.js";
 import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js";
+import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
+import { DEFAULT_PLAYBOOK_WORK } from "@synap-core/types/agents";
+
+/**
+ * `metadata.goal` (what a goal template says about its goal,
+ * `schemas/goal-template.ts`) is the template's, inside a bag that is the
+ * owner's: this ONE key of it merges like a managed field, so a template that
+ * adds or changes it reaches installed pods and an owner's edit is kept. It
+ * is written through the metadata bag, never as a row field.
+ */
+export const GOAL_TEMPLATE_KEY = "metadata.goal";
 
 /** Definition fields the applier writes from the template — reconciled. */
 export const PLAYBOOK_MANAGED_FIELDS = [
@@ -80,7 +91,6 @@ export const PLAYBOOK_MANAGED_FIELDS = [
   // pods. Refs, never ids, so the declaration is the same on every pod.
   "guidance",
   "subjectProfile",
-  "schedule",
   "executor",
   "scope",
   // The tools it needs (0416) are part of what the step IS: a template
@@ -89,14 +99,24 @@ export const PLAYBOOK_MANAGED_FIELDS = [
   // Who runs it (0416) is projected (an install carries the template's
   // runner) but POD-OWNED on every later pass: see `POD_OWNED_RUNNER` below.
   "runner",
+  // Its declared work type (0501): a template that declares or changes it
+  // must reach installed pods, or a code playbook stays a folder run there.
+  "work",
 ] as const satisfies ReadonlyArray<keyof PackagePlaybookDefinition>;
 
 /**
  * Definition fields deliberately NOT reconciled, each with its reason:
- *  - `name`     — the MATCH key (reuse-by-name); a rename is a new playbook.
+ *  - `name`     — the MATCH key. A rename the template declares
+ *                 (`formerNames`) is the person's to take: `template-names.ts`
+ *                 (@synap/database) writes it, and keeps the name in the
+ *                 baseline.
+ *  - `key`      — what the item is known by whatever its name: kept in the
+ *                 source link (`marketSource.key`), never a row field.
+ *  - `formerNames` — what that rename is matched by; never a row field.
  *  - `status`   — owner lifecycle (activate / pause / archive); a template
  *                 default must never re-activate a playbook the owner paused.
- *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself.
+ *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself. Its
+ *                 one template-owned key is {@link GOAL_TEMPLATE_KEY}.
  *  - `grants`   — link edges, not row fields; re-ensured idempotently on every
  *                 apply by `grantPlaybookLinks`. As run tools they are
  *                 folded into `tools` (managed).
@@ -108,15 +128,21 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  *                 (`foldProcessIntoSubjectProfile`), so a template change to
  *                 them reaches pods as a `subjectProfile` change. Listed here
  *                 only because they are not row fields of their own.
+ *  - `schedule` — RETIRED input: folded into a `schedule` activator inside
+ *                 `subjectProfile` (managed) by {@link projectPlaybookDefinition}
+ *                 through the write door's fold (`foldScheduleInput`).
  */
 export const PLAYBOOK_UNMANAGED_FIELDS = [
   "name",
+  "key",
+  "formerNames",
   "status",
   "metadata",
   "grants",
   "requiredIntents",
   "activators",
   "humanOnlyStatuses",
+  "schedule",
 ] as const satisfies ReadonlyArray<keyof PackagePlaybookDefinition>;
 
 export type PlaybookManagedField = (typeof PLAYBOOK_MANAGED_FIELDS)[number];
@@ -153,6 +179,19 @@ export function projectPlaybookDefinition<
     def as Parameters<typeof foldProcessIntoSubjectProfile>[0]
   );
   if (folded !== undefined) out.subjectProfile = folded;
+  // A RETIRED `schedule` rides there too, as the activator it says. One that
+  // cannot become one is passed on, so the create door refuses it out loud; a
+  // reconcile does not compare it (unmanaged). Only an old package version
+  // carries one: the catalog validator refuses `schedule`.
+  const schedule = (def as { schedule?: unknown }).schedule;
+  if (schedule) {
+    const sched = foldScheduleInput(
+      schedule,
+      out.subjectProfile ?? (def as { subjectProfile?: unknown }).subjectProfile
+    );
+    if ("error" in sched) out.schedule = schedule;
+    else out.subjectProfile = sched.subjectProfile;
+  }
   // The ONE tools list: a package's deprecated `requiredIntents`, its
   // `grants` names and its stages' `grants` fold into `tools`, so the create,
   // the stamped baseline and the reconcile's `desired` carry one field.
@@ -179,16 +218,51 @@ export function stampPlaybookMarketSource(
     packageSlug: string;
     packageVersion?: string | null;
     installedAt: string;
+    /** The name the template gives it, kept to recognise it once renamed. */
+    name?: string;
+    /** Its key in the template (`packagePlaybookDefinitionSchema.key`). */
+    key?: string;
   }
 ): Record<string, unknown> {
-  return stampMarketSource(metadata, buildMarketSource(projected, opts));
+  const baseline = {
+    ...projected,
+    ...(metadata?.goal === undefined
+      ? {}
+      : { [GOAL_TEMPLATE_KEY]: metadata.goal }),
+    ...(opts.name ? { name: opts.name } : {}),
+  };
+  return stampMarketSource(
+    metadata,
+    buildMarketSource(withRowWork(baseline, undefined), {
+      ...opts,
+      created: true,
+    })
+  );
+}
+
+/**
+ * A baseline always records the row's `work` (0501): the template's
+ * declaration, else what the row holds (a create the template declared none
+ * for holds the column default). A later declaration then merges like any
+ * managed field, and an owner's edit of it is kept.
+ */
+function withRowWork(
+  baseline: Record<string, unknown>,
+  rowWork: unknown
+): Record<string, unknown> {
+  return "work" in baseline
+    ? baseline
+    : { ...baseline, work: rowWork ?? DEFAULT_PLAYBOOK_WORK };
 }
 
 /**
  * The DB column defaults a row carries for a field the create never set. A
  * live value equal to one of these is "never authored" — ADOPT may fill it.
  */
-function isEmptyDefault(k: PlaybookManagedField, v: unknown): boolean {
+function isEmptyDefault(
+  k: PlaybookManagedField | typeof GOAL_TEMPLATE_KEY,
+  v: unknown
+): boolean {
   if (v === undefined || v === null) return true;
   if (Array.isArray(v)) return v.length === 0;
   if (typeof v === "object") {
@@ -197,6 +271,8 @@ function isEmptyDefault(k: PlaybookManagedField, v: unknown): boolean {
     // inputStrategy's column default is `{ kind: "none" }`.
     return k === "inputStrategy" && deepEqual(v, { kind: "none" });
   }
+  // `work`'s column default (0501): a row that never declared one holds it.
+  if (k === "work") return v === DEFAULT_PLAYBOOK_WORK;
   return typeof v === "string" && v.length === 0;
 }
 
@@ -448,7 +524,21 @@ export function planPlaybookReconcile(args: {
     string,
     unknown
   >;
-  const liveFull: Record<string, unknown> = {};
+  const goalOf = (bag: unknown) =>
+    (bag as { goal?: unknown } | null | undefined)?.goal;
+  if (goalOf(parsed.metadata) !== undefined) {
+    desiredFull[GOAL_TEMPLATE_KEY] = goalOf(parsed.metadata);
+  }
+  const liveFull: Record<string, unknown> = {
+    [GOAL_TEMPLATE_KEY]: goalOf(metadata),
+  };
+  /** Take the goal key out of the row patch and into the metadata bag. */
+  const metadataWith = (patch: Record<string, unknown>) => {
+    if (!(GOAL_TEMPLATE_KEY in patch)) return metadata;
+    const goal = patch[GOAL_TEMPLATE_KEY];
+    delete patch[GOAL_TEMPLATE_KEY];
+    return { ...metadata, goal };
+  };
   for (const k of PLAYBOOK_MANAGED_FIELDS) liveFull[k] = row[k];
   // Learned lessons are the pod's, never an owner edit (see stagesWithoutLessons).
   liveFull.stages = stagesWithoutLessons(row.stages);
@@ -461,9 +551,12 @@ export function planPlaybookReconcile(args: {
   };
   const desired = withoutRunners(desiredFull);
   const live = withoutRunners(liveFull);
-  const managedForMerge = PLAYBOOK_MANAGED_FIELDS.filter(
-    (k) => k !== POD_OWNED_RUNNER
-  );
+  const managedForMerge: Array<
+    PlaybookManagedField | typeof GOAL_TEMPLATE_KEY
+  > = [
+    ...PLAYBOOK_MANAGED_FIELDS.filter((k) => k !== POD_OWNED_RUNNER),
+    GOAL_TEMPLATE_KEY,
+  ];
   /** The written stages keep the pod's runners (a new step takes the template's). */
   const runnersOnto = (
     stages: unknown,
@@ -517,13 +610,13 @@ export function planPlaybookReconcile(args: {
       applied.push(POD_OWNED_RUNNER);
     }
     const stamp: MarketSource = buildMarketSource(
-      baselineWithRunners(desired, runners),
+      withRowWork(baselineWithRunners(desired, runners), live.work),
       { packageSlug, packageVersion, installedAt }
     );
     return {
       kind: "adopted",
+      metadata: stampMarketSource(metadataWith(patch), stamp),
       patch,
-      metadata: stampMarketSource(metadata, stamp),
       applied,
       ownerOwned,
       held: runners.held,
@@ -582,15 +675,15 @@ export function planPlaybookReconcile(args: {
   }
   return {
     kind: r.changed ? "updated" : "up-to-date",
-    patch,
     metadata: {
-      ...metadata,
+      ...metadataWith(patch),
       marketSource: {
         ...source,
         packageVersion: packageVersion ?? source.packageVersion,
         baseline: nextBaseline,
       },
     },
+    patch,
     applied: r.applied,
     ownerOwned: r.ownerOwned,
     held: runners.held,

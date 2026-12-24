@@ -9,7 +9,11 @@
  *   • Agents           → `trpc.system.listUsers({ type: "agent" })`
  *   • Trusted issuers  → `trpc.trustedIssuers.list`
  *   • API keys         → `trpc.apiKeys.adminListAll` (stub: surfaces names only)
- *   • Entities         → `trpc.entities.adminList` (SERVER-side `search`)
+ *   • Everything else  → `trpc.knowledge.find` (the ONE find door, the same one
+ *     the browser palette and `synap_find` use): entities, projects, goals,
+ *     sessions, documents, views, automations, rules and skills. SERVER-side,
+ *     floored per row by what the viewer may open, so a member searches them
+ *     too. Each row opens through `/open/<id>` (the pod names the kind).
  *   • Proposals        → `trpc.proposals.list` (reviewable scope, every status)
  *   • Audit events     → `trpc.system.listAuditLogs` (stub: most recent 25)
  *
@@ -18,19 +22,27 @@
  * itself. Selection lands on the receiver with `?focus=<id>` so it can scroll
  * the row into view + apply the temporary highlight ring. Two routes are
  * decided per row: a PENDING issuer is a decision and goes to Review, and a
- * workspace-scoped API key goes to `/workspaces/<id>?tab=api-keys&focus=<id>`
- * (the pod-wide Keys list skips workspace keys, so focusing one there would
- * show nothing).
+ * workspace-scoped API key goes to `/keys?space=<id>&focus=<id>`, the Keys
+ * list filtered to its space.
  *
  * A member only searches what they can open — proposals, in Review. The
  * other categories' reads are admin procedures and are never sent.
+ *
+ * Under what was typed, the bar also offers the pod's routes, the SAME ones
+ * as Home's pill (`_lib/command-bar/intent-routes.tsx`, rules in
+ * `routes-model.ts`): after what was found, "Start work" (a process the
+ * words match strongly, then "Start work on") and "Keep" (a note).
  *
  * Keyboard model (a combobox: focus stays in the input, the highlighted
  * result is announced through `aria-activedescendant`):
  *   ⌘K / Ctrl+K  — toggle open
  *   ↑ / ↓        — move highlight
- *   Enter        — navigate
- *   Esc          — close (HeroUI Modal default)
+ *   Enter        — take the highlighted row. By default that is the first
+ *                  DOOR (a found row, a process's page or ask form), never a
+ *                  row that writes (`routes-model.ts`)
+ *   ⌘/Ctrl+Enter — take the first route (Start work, else Keep)
+ *   Esc          — close (HeroUI Modal default); while dictating, cancel the
+ *                  recording; in a process's ask form, back to the list
  *
  * Empty state renders the first row of each category as the "default
  * landing" so the operator sees their pod at a glance.
@@ -43,14 +55,24 @@ import {
   CircleUser,
   ClipboardCheck,
   Database,
+  FileText,
+  FolderKanban,
   KeyRound,
   Laptop,
+  LayoutGrid,
   Mailbox,
+  ScrollText,
   Search,
   ShieldCheck,
+  Sparkles,
+  Target,
+  Workflow,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useOpenHref } from "../../_lib/beside/beside-door";
+import type { DoorClick } from "../../_lib/beside/beside-model";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -62,7 +84,9 @@ import {
 } from "react";
 import {
   buildObjectActionTitle,
+  foundKindToken,
   resolveObjectNoun,
+  resolveObjectNounPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
@@ -74,18 +98,57 @@ import {
   type SearchCategory,
 } from "../../../lib/console-nav";
 import { formatRelative } from "../../../lib/format";
+import {
+  foundSecondary,
+  isFoundCategory,
+  type FoundCategory,
+} from "../../../lib/search-found";
 import { keyHref } from "../keys/_lib/key-model";
 import { trpc } from "../../../lib/trpc";
+import {
+  FindLine,
+  KeyHints,
+  processHref,
+  RouteAsk,
+  RouteFileLine,
+  RouteGroupHeading,
+  RouteRowView,
+  RouteSaid,
+  useIntentRoutes,
+  useRowHighlight,
+} from "../../_lib/command-bar/intent-routes";
+import {
+  AttachControl,
+  AttachmentChip,
+  InputSaid,
+  useAttachment,
+  useDictation,
+  VoiceControl,
+  VoiceMark,
+} from "../../_lib/command-bar/input-extras";
+import { withDictation } from "../../_lib/command-bar/voice-model";
+import {
+  canTake,
+  intentRows,
+  rowGroup,
+  startRow,
+  type IntentRow,
+} from "../../_lib/command-bar/routes-model";
+import { useDebounced } from "../../_lib/picker/picker";
 import { useConsoleRole } from "./side-nav-role";
+import type { ConsoleRole } from "../../../lib/route-policy";
+import { ResourceRowError } from "./resource-row";
 
 interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** What the bar opens on (Home's pill hands over what was typed there). */
+  initialQuery?: string;
 }
 
-type ResultCategory = SearchCategory;
+type ResultCategory = SearchCategory | FoundCategory;
 
-interface SearchResult {
+export interface SearchResult {
   id: string;
   category: ResultCategory;
   primary: string;
@@ -93,6 +156,32 @@ interface SearchResult {
   /** Where to navigate on selection. */
   href: string;
 }
+
+/** The catalogs asked of the find door, and the wire kinds each answers with. */
+const FIND_CATALOGS = [
+  "entities",
+  "projects",
+  "goals",
+  "sessions",
+  "documents",
+  "views",
+  "automations",
+  "skills",
+] as const;
+/** The vocabulary token each catalog's rows are (a goal is the `track` kind). */
+const FIND_CATALOG_TOKEN: Record<(typeof FIND_CATALOGS)[number], string> = {
+  entities: "entity",
+  projects: "project",
+  goals: "track",
+  sessions: "session",
+  documents: "document",
+  views: "view",
+  automations: "automation",
+  skills: "skill",
+};
+const FIND_LIMIT_PER_CATALOG = 8;
+const FIND_MIN_CHARS = 2;
+const FIND_DEBOUNCE_MS = 250;
 
 // ─── Category presentation ──────────────────────────────────────────
 
@@ -106,10 +195,26 @@ const CATEGORY_ICON: Record<ResultCategory, LucideIcon> = {
   entity: Database,
   proposal: ClipboardCheck,
   audit: Mailbox,
+  project: FolderKanban,
+  goal: Target,
+  session: Workflow,
+  document: FileText,
+  view: LayoutGrid,
+  automation: Zap,
+  rule: ScrollText,
+  skill: Sparkles,
 };
 
 /** Group heading, row chip (the destination page's nav word) and icon. */
-function categoryMeta(category: ResultCategory) {
+export function categoryMeta(category: ResultCategory) {
+  if (isFoundCategory(category)) {
+    const token = foundKindToken(category);
+    return {
+      label: resolveObjectNounPlural(token),
+      tab: resolveObjectNoun(token),
+      Icon: CATEGORY_ICON[category],
+    };
+  }
   const dest = SEARCH_DESTINATION[category];
   return {
     label: dest.label,
@@ -124,63 +229,75 @@ function categoryMeta(category: ResultCategory) {
 const PER_CATEGORY_WHEN_QUERIED = 8;
 const PER_CATEGORY_DEFAULT = 4;
 
+// What a person looks for first (their own objects) comes before the pod's
+// machinery (members, agents, keys, audit).
 const CATEGORY_ORDER: ResultCategory[] = [
   "workspace",
+  "entity",
+  "project",
+  "goal",
+  "session",
+  "document",
+  "view",
+  "automation",
+  "rule",
+  "skill",
+  "proposal",
   "person",
   "agent",
   "computer",
   "issuer",
   "api-key",
-  "entity",
-  "proposal",
   "audit",
 ];
 
-// ─── Component ─────────────────────────────────────────────────────
-
-export function SearchModal({ isOpen, onClose }: SearchModalProps) {
-  const router = useRouter();
-  const [query, setQuery] = useState("");
-  const [activeIdx, setActiveIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const listboxId = useId();
-  const optionId = (idx: number) => `${listboxId}-option-${idx}`;
-  const role = useConsoleRole();
-  // Only the categories whose destination this viewer may open: a result
-  // that lands on /forbidden is not a result.
-  const reachable = useMemo(
-    () =>
-      CATEGORY_ORDER.filter((c) =>
-        navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
-      ),
-    [role]
+/**
+ * The categories this viewer's palette asks for: only those whose destination
+ * they may open (a result that lands on /forbidden is not a result). A
+ * member's never include an admin door, and their reads are never sent.
+ */
+export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
+  return CATEGORY_ORDER.filter(
+    (c): c is SearchCategory =>
+      !isFoundCategory(c) &&
+      navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
   );
-  const can = (c: ResultCategory) => isOpen && reachable.includes(c);
+}
 
-  // Reset internal state every time the modal opens — operators expect a
-  // clean slate, not whatever they typed last time.
-  useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setActiveIdx(0);
-    }
-  }, [isOpen]);
+// ─── The search itself ─────────────────────────────────────────────
 
-  // Auto-focus the input on open. HeroUI sometimes steals focus during
-  // its open transition; fire on a microtask to win the race.
-  useEffect(() => {
-    if (!isOpen) return;
-    const id = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [isOpen]);
+/**
+ * What the pod's search answers for `query`: the ONE set of reads and the ONE
+ * result list behind every place a person types to find something, the ⌘K
+ * bar (`SearchModal`) and Home's pill (`_lib/projects-home/home-pill.tsx`).
+ * Nothing is asked while `active` is false.
+ */
+export function usePodSearch({
+  active: isOpen,
+  query,
+}: {
+  active: boolean;
+  query: string;
+}) {
+  const role = useConsoleRole();
+  const reachable = useMemo(() => reachableSearchCategories(role), [role]);
+  const can = (c: SearchCategory) => isOpen && reachable.includes(c);
 
-  // ─── Queries (cached 30s, only loaded while modal is open) ──────
+  // ─── Queries (cached 30s, only loaded while the search is active) ──────
 
-  const wsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
-    // Also names a proposal's workspace, so it runs for any admin search.
-    enabled: can("workspace"),
+  // Spaces: every space for a pod admin; a member's own spaces for a member
+  // (`workspaces.list`, Lane M: Spaces is a member page, its admin read is
+  // not theirs). Also names a proposal's workspace.
+  const isAdmin = role === "admin";
+  const adminWsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
+    enabled: can("workspace") && isAdmin,
     staleTime: 30_000,
   });
+  const memberWsQuery = trpc.workspaces.list.useQuery(undefined, {
+    enabled: can("workspace") && !isAdmin,
+    staleTime: 30_000,
+  });
+  const wsQuery = isAdmin ? adminWsQuery : memberWsQuery;
 
   const peopleQuery = trpc.workspaces.listPodMembers.useQuery(undefined, {
     enabled: can("person"),
@@ -207,28 +324,71 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     staleTime: 30_000,
   });
 
-  // Entities are the pod's largest population, so this one filters SERVER-side
-  // (`adminList` takes `search`) instead of client-side like the rest.
-  const entitiesQuery = trpc.entities.adminList.useQuery(
+  // The find door: entities and every other object a person can open, found
+  // by their words, SERVER-side and floored per row (a member searches them
+  // too). Typing settles for a beat before the pod is asked.
+  const text = query.trim();
+  const settledQuery = useDebounced(
+    text.length >= FIND_MIN_CHARS ? text : "",
+    FIND_DEBOUNCE_MS
+  );
+  /** What the find door answered is for the words typed now. */
+  const findCurrent = settledQuery === text;
+  const findQuery = trpc.knowledge.find.useQuery(
     {
-      search: query.trim() || undefined,
-      limit: query.trim() ? PER_CATEGORY_WHEN_QUERIED : PER_CATEGORY_DEFAULT,
-      offset: 0,
+      query: settledQuery,
+      catalogs: [...FIND_CATALOGS],
+      limit: FIND_LIMIT_PER_CATALOG,
     },
-    { enabled: can("entity"), staleTime: 15_000 }
+    {
+      enabled: isOpen && settledQuery.length > 0,
+      staleTime: 15_000,
+      retry: 0,
+    }
   );
 
   // `workspaceId` OMITTED — the server then floors on the viewer's lens ∪ what
   // they authored (`scope-conditions.ts`), which is every proposal they may
   // already review. `null` would have meant pod-wide only.
   const proposalsQuery = trpc.proposals.list.useQuery(
-    { status: "all", limit: 100 },
+    // A result is a title and a status, never a body.
+    { status: "all", limit: 100, detail: "summary" },
     { enabled: can("proposal"), staleTime: 15_000 }
   );
 
   const auditQuery = trpc.system.listAuditLogs.useQuery(
     { limit: 25 },
     { enabled: can("audit"), staleTime: 15_000 }
+  );
+
+  // The list reads behind the rows. One still in flight is PENDING (the rows
+  // can still change), one that failed is SAID: neither is an empty list
+  // (`data ?? []` below only shapes what a read did answer).
+  type ListRead = {
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => unknown;
+  };
+  const everyList: ReadonlyArray<readonly [SearchCategory, ListRead]> = [
+    ["workspace", wsQuery],
+    ["person", peopleQuery],
+    ["agent", agentsQuery],
+    ["computer", computersQuery],
+    ["issuer", issuersQuery],
+    ["api-key", apiKeysQuery],
+    ["proposal", proposalsQuery],
+    ["audit", auditQuery],
+  ];
+  const lists = everyList.filter(([category]) => can(category));
+  const listsPending = lists.some(([, read]) => read.isLoading);
+  const failedLists = lists.filter(([, read]) => read.isError);
+  const listsFailedKey = failedLists.map(([category]) => category).join(",");
+  const listsFailed = useMemo(
+    () =>
+      (listsFailedKey ? listsFailedKey.split(",") : []).map(
+        (c) => SEARCH_DESTINATION[c as SearchCategory].label
+      ),
+    [listsFailedKey]
   );
 
   // ─── Build flat result list ──────────────────────────────────────
@@ -241,21 +401,28 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     const cap = q ? PER_CATEGORY_WHEN_QUERIED : PER_CATEGORY_DEFAULT;
 
     // Workspaces
+    // A member's rows (`workspaces.list`) carry no member count and name
+    // their type `workspaceType`: the line says only what the row holds.
     const wsItems = (wsQuery.data ?? []) as unknown as Array<{
       id: string;
       name: string;
-      memberCount: number;
-      type: string;
+      memberCount?: number;
+      type?: string;
+      workspaceType?: string;
     }>;
     let bucket: SearchResult[] = [];
     for (const ws of wsItems) {
-      const hay = `${ws.name} ${ws.type}`.toLowerCase();
+      const type = ws.type ?? ws.workspaceType ?? "";
+      const hay = `${ws.name} ${type}`.toLowerCase();
       if (q && !hay.includes(q)) continue;
       bucket.push({
         id: ws.id,
         category: "workspace",
         primary: ws.name,
-        secondary: `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"} · ${ws.type}`,
+        secondary:
+          typeof ws.memberCount === "number"
+            ? `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"} · ${type}`
+            : type,
         href: SEARCH_DESTINATION.workspace.href(ws.id),
       });
       if (bucket.length >= cap) break;
@@ -370,22 +537,33 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     }
     matches.push(...bucket);
 
-    // Entities — already filtered server-side, so no `q` test here. Kind
-    // labelled through the ONE vocabulary door, never the raw profile slug.
-    bucket = [];
-    const entityItems = entitiesQuery.data?.items ?? [];
-    for (const e of entityItems) {
-      const noun = resolveObjectNoun(e.profileSlug);
-      bucket.push({
-        id: e.id,
-        category: "entity",
-        primary: e.title ?? noun,
-        secondary: `${noun} · ${e.workspaceName ?? "Pod-wide"}`,
-        href: SEARCH_DESTINATION.entity.href(e.id),
-      });
-      if (bucket.length >= cap) break;
+    // Found objects — ranked and floored by the pod; this list only presents
+    // them. A kind is named through the ONE vocabulary door, never the raw
+    // wire token. Each opens through `/open/<id>`: the pod resolves the kind.
+    // Only for the words typed NOW: while typing rests, the last answer is
+    // for other words, and a row of it under Enter would open the wrong page.
+    for (const catalog of findCurrent ? FIND_CATALOGS : []) {
+      const block = findQuery.data?.[catalog];
+      if (!block || "error" in block) continue;
+      bucket = [];
+      for (const o of block.matches) {
+        const category: ResultCategory =
+          o.kind === "entity"
+            ? "entity"
+            : isFoundCategory(o.kind)
+              ? o.kind
+              : "entity";
+        bucket.push({
+          id: o.id,
+          category,
+          primary: o.title,
+          secondary: foundSecondary(o),
+          href: o.open,
+        });
+        if (bucket.length >= cap) break;
+      }
+      matches.push(...bucket);
     }
-    matches.push(...bucket);
 
     // Proposals — labelled via the ONE vocabulary door (never a bare UUID or
     // raw `proposalType`/`targetType` token).
@@ -445,10 +623,26 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     computersQuery.data,
     issuersQuery.data,
     apiKeysQuery.data,
-    entitiesQuery.data,
+    findQuery.data,
+    findCurrent,
     proposalsQuery.data,
     auditQuery.data,
   ]);
+
+  // A catalog or a list whose read failed is said, never folded into "no
+  // matches".
+  const failedCatalogs = useMemo(() => {
+    if (!findQuery.data) return [] as string[];
+    return FIND_CATALOGS.filter((c) => {
+      const block = findQuery.data?.[c];
+      return !!block && "error" in block;
+    }).map((c) => resolveObjectNounPlural(FIND_CATALOG_TOKEN[c]));
+  }, [findQuery.data]);
+  const failedFind = useMemo(
+    () => [...listsFailed, ...failedCatalogs],
+    [listsFailed, failedCatalogs]
+  );
+  const findFailed = findQuery.isError || failedFind.length > 0;
 
   // Group results for the visible list — order follows CATEGORY_ORDER so
   // the operator's eye walks down a stable shape.
@@ -465,33 +659,202 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     })).filter((g) => g.items.length > 0);
   }, [results]);
 
-  // Clamp activeIdx whenever results change.
-  useEffect(() => {
-    if (activeIdx >= results.length) setActiveIdx(0);
-  }, [results, activeIdx]);
+  return {
+    reachable,
+    results,
+    groupedResults,
+    findFailed,
+    /** The whole find read failed (else `failedFind` names the catalogs). */
+    findErrored: findQuery.isError,
+    /** Words were typed and the find door has not answered them yet. */
+    searching:
+      text.length >= FIND_MIN_CHARS && (!findCurrent || findQuery.isFetching),
+    /** A list read behind the rows has not answered yet. */
+    listsPending,
+    /** The lists whose read failed, by their group's name. */
+    listsFailed,
+    failedFind,
+    /** Asks again what failed: the lists, and the find when it did. */
+    retryFind: () => {
+      for (const [, read] of failedLists) void read.refetch();
+      if (findQuery.isError || failedCatalogs.length > 0) {
+        void findQuery.refetch();
+      }
+    },
+  };
+}
 
-  function handleSelect(r: SearchResult) {
-    router.push(r.href);
-    onClose();
+// ─── Component ─────────────────────────────────────────────────────
+
+/**
+ * @deprecated Use the one ⌘K bar: `@synap-core/react/command-bar`, or the
+ * `command-bar` renderer cell (decision 9974ccc7, founder 22 Dec 2026).
+ * Kept until its ideas move into the one bar; no new features here.
+ * It still opens as the fallback while the bar cell starts or when it failed
+ * (`_lib/command-bar/resolved-command-bar.tsx`).
+ */
+export function SearchModal({
+  isOpen,
+  onClose,
+  initialQuery = "",
+}: SearchModalProps) {
+  const router = useRouter();
+  const role = useConsoleRole();
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = useId();
+  const optionId = (idx: number) => `${listboxId}-option-${idx}`;
+  // The same file and dictation controls as Home's pill (`input-extras.tsx`).
+  const attach = useAttachment();
+  const attached = attach.file !== null;
+  const voice = useDictation({
+    onText: (said) => setQuery((q) => withDictation(q, said)),
+    // Mounted closed on every page: ask about dictation once it opens.
+    active: isOpen,
+  });
+  const listening = voice.phase !== "idle";
+
+  // Reset internal state every time the modal opens — operators expect a
+  // clean slate, not whatever they typed last time (Home's pill hands over
+  // what was typed there).
+  const clearAttachment = attach.clear;
+  const cancelVoice = voice.cancel;
+  useEffect(() => {
+    if (isOpen) {
+      setQuery(initialQuery);
+    } else {
+      // Closed: the file is let go and the microphone stops; nothing that
+      // was being said is sent.
+      clearAttachment();
+      cancelVoice();
+    }
+    // Only opening and closing run this; the two closers do the same thing
+    // on every draw.
+  }, [isOpen, initialQuery]);
+
+  // Auto-focus the input on open. HeroUI sometimes steals focus during
+  // its open transition; fire on a microtask to win the race.
+  useEffect(() => {
+    if (!isOpen) return;
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [isOpen]);
+
+  const {
+    reachable,
+    results,
+    groupedResults,
+    findFailed,
+    findErrored,
+    failedFind,
+    retryFind,
+    searching,
+    listsPending,
+    // A file has no door to a find: with one attached, nothing is searched.
+  } = usePodSearch({ active: isOpen && !attached, query });
+
+  const typed = query.trim();
+  const openHref = useOpenHref();
+  const routes = useIntentRoutes({
+    active: isOpen,
+    query,
+    attachment: attach.file,
+    onGo: (href) => {
+      openHref(href);
+      onClose();
+    },
+    // Words typed while the note was being saved are not the note: kept.
+    onKept: (saved) => setQuery((q) => (q.trim() === saved ? "" : q)),
+    onFileSent: attach.clear,
+  });
+  // The rows in the order they are DRAWN (group by group), so the highlight
+  // and Enter always name the same row.
+  const found = useMemo(
+    () => groupedResults.flatMap((g) => g.items),
+    [groupedResults]
+  );
+  const rows = intentRows<SearchResult, NonNullable<typeof routes.process>>({
+    typed,
+    find: found,
+    findKey: (r) => `${r.category}-${r.id}`,
+    process: routes.process,
+    attached,
+  });
+  // With a file nothing is searched: only the routes can still settle.
+  const settling =
+    (!attached && (searching || listsPending)) || routes.settling;
+  const idxOf = (key: string) => rows.findIndex((r) => r.key === key);
+  const highlight = useRowHighlight(rows, typed);
+  const activeIdx = highlight.activeIdx;
+
+  function take(row: IntentRow<SearchResult> | undefined, click?: DoorClick) {
+    // While the bar listens or writes, nothing is taken.
+    if (!row || listening || !canTake(row, settling)) return;
+    if (row.kind === "find") {
+      openHref(row.result.href, click);
+      onClose();
+    } else if (row.kind === "process" && row.how.act === "page") {
+      router.push(processHref(role, row.process.id));
+      onClose();
+    } else routes.take(row);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown") {
+    // A key that confirms a composition (accents, CJK) is not a command.
+    if (e.nativeEvent.isComposing) return;
+    if (listening) {
+      // Esc while dictating cancels the recording; the bar stays open.
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        voice.cancel();
+      }
+      return;
+    }
+    // While a process asks for its inputs the rows are not drawn: no key
+    // moves or takes one.
+    if (routes.asking) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx((i) => Math.min(i + 1, Math.max(0, results.length - 1)));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActiveIdx((i) => Math.max(i - 1, 0));
+      highlight.move(e.key);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const r = results[activeIdx];
-      if (r) handleSelect(r);
+      // Enter takes the highlighted row: a door unless the person moved to
+      // a route. Cmd/Ctrl+Enter is the explicit act that starts.
+      take(
+        rows[e.metaKey || e.ctrlKey ? startRow(rows, activeIdx) : activeIdx]
+      );
     }
   }
 
-  // Flatten index map (groupedResults → activeIdx in `results`) so we can
-  // tell which row to highlight.
-  let runningIdx = 0;
+  const routeRow = (row: (typeof rows)[number]) => {
+    if (row.kind === "find") return null;
+    const idx = idxOf(row.key);
+    return (
+      <RouteRowView
+        key={row.key}
+        id={optionId(idx)}
+        row={row}
+        typed={typed}
+        attachedName={attach.file?.name}
+        active={idx === activeIdx}
+        matchFailed={routes.matchFailed}
+        onSelect={() => take(row)}
+        onHover={() => highlight.hover(row)}
+      />
+    );
+  };
+  const routeGroup = (group: "start" | "keep") => {
+    const items = rows.filter((r) => rowGroup(r) === group);
+    if (items.length === 0) return null;
+    const headingId = `${listboxId}-${group}`;
+    return (
+      <div role="group" aria-labelledby={headingId} className="px-2 pb-1">
+        <RouteGroupHeading id={headingId} group={group} />
+        {items.map(routeRow)}
+      </div>
+    );
+  };
 
   return (
     <Modal
@@ -518,18 +881,44 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
                   .map((c) => SEARCH_DESTINATION[c].label.toLowerCase())
                   .join(", ")}`}
                 value={query}
-                onValueChange={setQuery}
+                onValueChange={(next) => {
+                  setQuery(next);
+                  attach.dismiss();
+                  voice.dismiss();
+                }}
                 onKeyDown={handleKeyDown}
+                isReadOnly={listening}
                 startContent={
-                  <Search className="h-3.5 w-3.5 text-foreground/45" />
+                  <span className="flex min-w-0 shrink-0 items-center gap-2">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
+                    <AttachmentChip attach={attach} />
+                    <VoiceMark voice={voice} />
+                  </span>
+                }
+                endContent={
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <AttachControl
+                      attach={attach}
+                      size="sm"
+                      isDisabled={routes.pending || listening}
+                    />
+                    <VoiceControl
+                      voice={voice}
+                      size="sm"
+                      isDisabled={routes.pending}
+                    />
+                  </span>
                 }
                 aria-label="Pod Console search"
                 role="combobox"
-                aria-expanded={results.length > 0}
-                aria-controls={listboxId}
+                aria-expanded={rows.length > 0}
+                aria-busy={settling}
+                aria-controls={routes.asking ? undefined : listboxId}
                 aria-autocomplete="list"
                 aria-activedescendant={
-                  results.length > 0 ? optionId(activeIdx) : undefined
+                  activeIdx >= 0 && !routes.asking
+                    ? optionId(activeIdx)
+                    : undefined
                 }
                 classNames={{
                   inputWrapper: "h-10 bg-transparent shadow-none",
@@ -538,61 +927,89 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
               />
             </div>
 
+            <InputSaid attach={attach} voice={voice} />
+            {routes.asking && (
+              <RouteAsk
+                routes={routes}
+                onBack={() => inputRef.current?.focus()}
+              />
+            )}
             <div
               id={listboxId}
               role="listbox"
               aria-label="Search results"
+              hidden={!!routes.asking}
               className="max-h-[60vh] overflow-y-auto py-2"
             >
-              {results.length === 0 ? (
-                <SearchEmpty
-                  hasQuery={query.trim().length > 0}
-                  categories={reachable}
-                />
-              ) : (
-                groupedResults.map((g) => {
-                  const meta = categoryMeta(g.category);
-                  const headingId = `${listboxId}-${g.category}`;
-                  return (
-                    <div
-                      key={g.category}
-                      role="group"
-                      aria-labelledby={headingId}
-                      className="px-2 pb-1"
-                    >
+              <>
+                {attached ? null : results.length === 0 ? (
+                  typed ? (
+                    <FindLine
+                      words={typed}
+                      settling={settling}
+                      failed={findFailed}
+                    />
+                  ) : (
+                    <SearchEmpty categories={reachable} />
+                  )
+                ) : (
+                  groupedResults.map((g) => {
+                    const meta = categoryMeta(g.category);
+                    const headingId = `${listboxId}-${g.category}`;
+                    return (
                       <div
-                        id={headingId}
-                        className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+                        key={g.category}
+                        role="group"
+                        aria-labelledby={headingId}
+                        className="px-2 pb-1"
                       >
-                        {meta.label}
+                        <div
+                          id={headingId}
+                          className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+                        >
+                          {meta.label}
+                        </div>
+                        {g.items.map((r) => {
+                          const idx = idxOf(`${r.category}-${r.id}`);
+                          return (
+                            <SearchRow
+                              key={`${r.category}-${r.id}`}
+                              id={optionId(idx)}
+                              result={r}
+                              active={idx === activeIdx}
+                              onSelect={(_, click) => take(rows[idx], click)}
+                              onHover={() => highlight.hover(rows[idx]!)}
+                            />
+                          );
+                        })}
                       </div>
-                      {g.items.map((r) => {
-                        const idx = runningIdx;
-                        runningIdx += 1;
-                        const active = idx === activeIdx;
-                        return (
-                          <SearchRow
-                            key={`${r.category}-${r.id}`}
-                            id={optionId(idx)}
-                            result={r}
-                            active={active}
-                            onSelect={handleSelect}
-                            onHover={() => setActiveIdx(idx)}
-                          />
-                        );
-                      })}
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+                {routeGroup("start")}
+                {routeGroup("keep")}
+              </>
             </div>
 
+            {!routes.asking && <RouteFileLine attached={attached} />}
+            <RouteSaid routes={routes} onDoor={onClose} />
+
+            {findFailed && (
+              <div className="border-t border-foreground/[0.06] px-4 py-2">
+                <ResourceRowError
+                  compact
+                  message={
+                    findErrored
+                      ? "Couldn’t search your objects."
+                      : `Couldn’t search: ${failedFind.join(", ")}.`
+                  }
+                  onRetry={retryFind}
+                />
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[10.5px] text-foreground/65">
-              <span>
-                <kbd className="font-mono">↑↓</kbd> navigate ·{" "}
-                <kbd className="font-mono">↵</kbd> open ·{" "}
-                <kbd className="font-mono">esc</kbd> close
-              </span>
+              <KeyHints esc="close" />
               <span className="tabular">
                 {results.length} result{results.length === 1 ? "" : "s"}
               </span>
@@ -606,7 +1023,7 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
 
 // ─── Sub-components ─────────────────────────────────────────────────
 
-function SearchRow({
+export function SearchRow({
   id,
   result,
   active,
@@ -616,7 +1033,7 @@ function SearchRow({
   id: string;
   result: SearchResult;
   active: boolean;
-  onSelect: (r: SearchResult) => void;
+  onSelect: (r: SearchResult, click: DoorClick) => void;
   onHover: () => void;
 }) {
   const meta = categoryMeta(result.category);
@@ -629,7 +1046,7 @@ function SearchRow({
       id={id}
       role="option"
       aria-selected={active}
-      onClick={() => onSelect(result)}
+      onClick={(click) => onSelect(result, click)}
       onMouseEnter={onHover}
       className={[
         "cursor-pointer",
@@ -662,23 +1079,16 @@ function SearchRow({
   );
 }
 
-function SearchEmpty({
-  hasQuery,
-  categories,
-}: {
-  hasQuery: boolean;
-  categories: ResultCategory[];
-}) {
+/** Nothing typed and nothing to list yet: what the bar searches. */
+function SearchEmpty({ categories }: { categories: SearchCategory[] }) {
   return (
     <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
       <p className="text-[12.5px] text-foreground/65">
-        {hasQuery ? "No matches." : "Type to search across the pod."}
+        Type to search across the pod.
       </p>
-      {!hasQuery && (
-        <p className="text-[11px] text-foreground/65">
-          {categories.map((c) => SEARCH_DESTINATION[c].label).join(" · ")}
-        </p>
-      )}
+      <p className="text-[11px] text-foreground/65">
+        {categories.map((c) => SEARCH_DESTINATION[c].label).join(" · ")}
+      </p>
     </div>
   );
 }

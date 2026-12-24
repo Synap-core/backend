@@ -96,6 +96,7 @@ const TABLES = [
   "users",
   "workspaces",
   "workspaceMembers",
+  "apiKeys",
   "podMembers",
   "playbooks",
   "governanceRules",
@@ -106,6 +107,7 @@ const TABLES = [
   "projects",
   "projectMembers",
   "proposals",
+  "eventOutbox",
 ] as const;
 
 beforeEach(async () => {

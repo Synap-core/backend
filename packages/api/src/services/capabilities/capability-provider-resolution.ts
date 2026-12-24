@@ -12,10 +12,11 @@
  * Best-effort: any fault degrades to `[]` (the catalog is equally resilient).
  */
 
-import { db, and, eq, inArray, like } from "@synap/database";
+import { db, and, eq, inArray, like, or } from "@synap/database";
 import { capabilities, links, tools } from "@synap/database/schema";
 
 import { fetchCPCapabilityTemplates } from "./cp-template-client.js";
+import { toolAuthMethods } from "@synap-core/types/capability-manifest";
 
 /**
  * `nango://gmail` / a tool config → the Nango providerConfigKey. Non-Nango tools
@@ -67,7 +68,12 @@ export async function resolveCapabilityNangoProviderKeys(
       .select({ credentialRef: tools.credentialRef, config: tools.config })
       .from(tools)
       .where(
-        and(inArray(tools.id, toolIds), like(tools.credentialRef, "nango://%"))
+        and(
+          // A member, or a method row of a member with several ways to
+          // connect (its credentials sit there, 0491).
+          or(inArray(tools.id, toolIds), inArray(tools.methodOf, toolIds)),
+          like(tools.credentialRef, "nango://%")
+        )
       );
     const keys = uniq(
       nangoTools.map(providerConfigKeyOf).filter((k): k is string => !!k)
@@ -92,12 +98,21 @@ export async function resolveCapabilityNangoProviderKeys(
 
   return uniq(
     (tpl.definition.tools ?? [])
-      .map((t) =>
-        providerConfigKeyOf({
-          credentialRef: t.credentialRef ?? null,
-          config: t.config ?? null,
-        })
+      .flatMap((t) =>
+        // Every way to connect: a method's config is laid over the tool's.
+        t.methods === undefined
+          ? [
+              {
+                credentialRef: t.credentialRef ?? null,
+                config: t.config ?? null,
+              },
+            ]
+          : toolAuthMethods(t).map((m) => ({
+              credentialRef: m.credentialRef,
+              config: { ...(t.config ?? {}), ...(m.config ?? {}) },
+            }))
       )
+      .map(providerConfigKeyOf)
       .filter((k): k is string => !!k)
   );
 }

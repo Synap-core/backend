@@ -70,6 +70,9 @@ import {
   type PasskeyRemoveBlock,
   type PasskeyRow,
 } from "./passkeys-model";
+import { signInHref } from "../../../lib/sign-in-href";
+import { actionLook } from "../keep-access/quiet-action";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -97,9 +100,18 @@ function isLastPasskeyRefusal(err: unknown): boolean {
 
 export function PasskeysCard({
   returnTo,
+  onAdded,
+  quiet,
 }: {
+  /** Actions drawn flat, not filled (inside "Keep your access"). */
+  quiet?: boolean;
   /** Where sign-in brings the person back (this page, `#passkeys`). */
   returnTo: string;
+  /**
+   * A passkey was added (either way: created here, or this device approved
+   * from another one). A step that offers the card moves on with it.
+   */
+  onAdded?: () => void;
 }) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
@@ -157,8 +169,7 @@ export function PasskeysCard({
     try {
       const r = await createBrowserFlow("settings");
       if ("flow" in r) setLoad({ kind: "ready", flow: r.flow });
-      else
-        window.location.assign(`/login?return=${encodeURIComponent(returnTo)}`);
+      else window.location.assign(signInHref(returnTo));
     } catch (err) {
       setLoad({ kind: "failed", detail: errorDetail(err) });
     }
@@ -231,7 +242,10 @@ export function PasskeysCard({
       settle(
         r,
         { done: t("passkeys.added"), failed: t("passkeys.addFailed") },
-        rememberThisDevicePasskey
+        () => {
+          rememberThisDevicePasskey();
+          onAdded?.();
+        }
       );
     } catch (err) {
       if (!(err instanceof PasskeyCancelled)) {
@@ -302,7 +316,7 @@ export function PasskeysCard({
     load.kind === "ready" &&
     nodeValue(load.flow, "passkey_create_data") !== null;
   const canAdd = enabled && isPasskeySupported();
-  const reauthHref = `/login?refresh=1&return=${encodeURIComponent(returnTo)}`;
+  const reauthHref = signInHref(returnTo, { refresh: true });
 
   return (
     <div id="passkeys" className="scroll-mt-6">
@@ -321,27 +335,17 @@ export function PasskeysCard({
         {load.kind === "loading" || devices.isLoading ? (
           <div className="h-12 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : load.kind === "failed" ? (
-          <div className="flex flex-col items-start gap-2">
-            <p className="flex items-start gap-2 text-[12.5px] text-status-down">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {t("passkeys.loadFailed")}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => void start()}
-              >
-                {t("passkeys.retry")}
-              </Button>
+          <ResourceRowError
+            message={t("passkeys.loadFailed")}
+            hint={
               <CopyButton
                 text={load.detail}
                 label={t("passkeys.copyDetails")}
                 variant="light"
               />
-            </div>
-          </div>
+            }
+            onRetry={() => void start()}
+          />
         ) : !enabled ? (
           <p className="text-[12.5px] text-foreground/65">
             {t("passkeys.disabled")}
@@ -375,6 +379,7 @@ export function PasskeysCard({
                   className="flex items-start gap-2 text-[12.5px] text-status-down"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {/* raw-detail: our own catalog sentence, set above */}
                   {error.message}
                 </p>
                 {error.detail ? (
@@ -451,23 +456,15 @@ export function PasskeysCard({
                   addToast({ title: t("passkeys.added"), color: "default" });
                   // The new passkey joins the list.
                   void start();
+                  onAdded?.();
                 }}
                 onCancel={() => setLinking(false)}
               />
             ) : step === "devicesFailed" ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="text-[12.5px] text-status-down">
-                  {t("passkeys.devicesFailed")}
-                </p>
-                <Button
-                  size="sm"
-                  variant="flat"
-                  radius="md"
-                  onPress={() => void devices.refetch()}
-                >
-                  {t("passkeys.retry")}
-                </Button>
-              </div>
+              <ResourceRowError
+                message={t("passkeys.devicesFailed")}
+                onRetry={() => void devices.refetch()}
+              />
             ) : step === "relayOnly" ? (
               <div className="flex flex-col items-start gap-2">
                 <p className="text-[12.5px] text-foreground/65">
@@ -476,7 +473,7 @@ export function PasskeysCard({
                 <Button
                   size="sm"
                   radius="md"
-                  color="primary"
+                  {...actionLook(quiet)}
                   onPress={() => setLinking(true)}
                 >
                   {t("passkeys.relayOnly.action")}
@@ -488,7 +485,7 @@ export function PasskeysCard({
                   {t("passkeys.grant.ready")}
                 </p>
                 <PasskeyPlacementMenu
-                  button={{ size: "sm", radius: "md", color: "primary" }}
+                  button={{ size: "sm", radius: "md", ...actionLook(quiet) }}
                   isLoading={busy}
                   onChoose={(placement) => void add(placement)}
                 >
@@ -534,8 +531,7 @@ export function PasskeysCard({
                 button={{
                   size: "sm",
                   radius: "md",
-                  variant: "solid",
-                  color: "primary",
+                  ...actionLook(quiet),
                 }}
                 isLoading={busy}
                 onChoose={(placement) => void add(placement)}

@@ -33,6 +33,10 @@
  */
 
 import {
+  enhanceFor,
+  type LimitEnhance,
+} from "../access-requests/limit-enhance.js";
+import {
   db,
   skills,
   links,
@@ -139,9 +143,13 @@ import {
   BUILTIN_VERBS,
   DE_ESCALATION_BUILTIN_VERBS,
   READ_ONLY_BUILTIN_VERBS,
-  recipeRunRefusalAtFiling,
+  readRecipeRunAtAsk,
+  resolveBuiltinParamAliases,
 } from "./builtin-verbs.js";
-import { declaredReadOnly } from "./capability-drift.js";
+import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
+import { filingRefusalOf } from "../proposals/can-apply.js";
+import { declaredReadOnly, readCallSendsBody } from "./capability-drift.js";
+import { holdDeclaredRunMedia } from "./run-media.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
 import { meterCapabilityRun } from "./capability-metering.js";
 import {
@@ -174,7 +182,6 @@ import {
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../proposals/proposal-class.js";
 import { isQueuedBoxRunResult } from "../box-runs/box-runs.js";
 import { isQueuedHostVerbResult } from "../host-jobs/hosted-verbs.js";
-import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { capErrorMessage } from "../connection-health/notify-connector-unhealthy.js";
 import type { WriteAckState } from "../../utils/write-door-idempotency.js";
 import {
@@ -221,6 +228,12 @@ export type ExecuteCapabilityResult =
       proposalId: string;
       reviewUrl: string;
       ackState: WriteAckState;
+      /**
+       * A SELF-GATED verb's own answer, beside the proposal it filed (what
+       * `pod_hygiene.propose_pack` filed, refused and suppressed). Absent for a
+       * generic capability.run proposal: nothing ran.
+       */
+      result?: unknown;
     }
   | {
       kind: "deny";
@@ -266,6 +279,16 @@ export type ExecuteCapabilityResult =
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      /** A `rate_limited` provider failure: when it said to try again (ISO). */
+      retryAt?: string;
+      /** A `provider_setup` provider failure: its own fix link (on its domain). */
+      setupUrl?: string;
+      /**
+       * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
+       * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
+       * `reasonCode`; never written into `message`.
+       */
+      reasonCode?: string;
       /**
        * CONNECTION moment: a `no_connection` / `auth` failure means the
        * container is fine and the ACCOUNT is not — a different fix from the
@@ -281,7 +304,17 @@ export type ExecuteCapabilityResult =
        */
       repair?: ParameterRepair;
     }
-  | { kind: "not_found"; message: string };
+  | {
+      kind: "not_found";
+      message: string;
+      /**
+       * LIMIT moment: no capability by that name here, so the pod can grow:
+       * search the marketplace and offer the install (`limit-enhance.ts`).
+       * Absent on a not_found that is no limit (no verb named, a broken
+       * installation).
+       */
+      enhance?: LimitEnhance;
+    };
 
 /**
  * Resolve the "where do I fix this" block for a skill that was just refused.
@@ -472,8 +505,42 @@ export function skillRequiresTool(toolId: string) {
 export interface AutomationRunContext {
   /** The run's focus session (`openRunSession`). */
   sessionId: string;
-  /** The agent the run records for its writes (its session's `startedByAgentId`), or null. */
+  /** The agent the run's writes are judged as (`resolveAutomationPrincipal`), or null: the owner's rights. */
   agentUserId: string | null;
+  /** The agent that wrote the automation: attribution only (0466). */
+  authorAgentUserId?: string | null;
+}
+
+/**
+ * The answer for a capability that does not exist here: a LIMIT, not a dead
+ * end (founder, 17 Dec 2026, "when using the pod, ANY AI gets that logic").
+ * It carries the marketplace offer (`enhance`, `limit-enhance.ts`) for every
+ * door (MCP forwards the outcome, Hub REST its 404 body). A skill named by its
+ * id gives no query (an id is not words), so it gets the search hint only.
+ * The ONE producer of this answer (`limits-carry-enhance` tripwire).
+ */
+export function capabilityNotFound(args: {
+  verbId?: string | null;
+  skillId?: string | null;
+  toolId?: string | null;
+}): { kind: "not_found"; message: string; enhance?: LimitEnhance } {
+  const { verbId, skillId, toolId } = args;
+  const enhance = skillId ? null : enhanceFor("capability", verbId ?? "");
+  return {
+    kind: "not_found",
+    message: `Capability ${
+      skillId ? `skill "${skillId}"` : `verb "${verbId}"`
+    } not found ${
+      !skillId && toolId
+        ? `on tool ${toolId} (a skill of that name may exist, but none requires this tool)`
+        : "in this workspace"
+    }. Search what's available with list_capabilities({query: "…"}). ${
+      enhance
+        ? enhance.suggestion
+        : `If nothing matches, search the marketplace (run_capability verbId "market.search") and offer the install; only if nothing fits, tell the person exactly what is missing.`
+    } Never fabricate a result.`,
+    ...(enhance ? { enhance } : {}),
+  };
 }
 
 export async function executeCapability(input: {
@@ -500,6 +567,8 @@ export async function executeCapability(input: {
   agentUserId?: string | null;
   /** Runtime 1-of-N connection selector (Wave 4) — passed to a provider verb. */
   connectionSelector?: ConnectionSelector | null;
+  /** WHY this run — the agent's own reason, shown on the proposal it files. */
+  reasoning?: string;
   /**
    * Resolve `verbId` by PROVENANCE: only a skill whose `requires` edge points at
    * this tool row can answer. A verb NAME is not an identity — a pod that went
@@ -597,8 +666,17 @@ export async function executeCapability(input: {
    * be claiming another writer's identity.
    */
   automationRun?: AutomationRunContext | null;
+  /**
+   * The FRAMED VIEW that asked for this run (frame contract 24: a command bar
+   * drawn by a renderer cell), as the host stamped it: an IDENTITY, never a
+   * trust claim. Its trust is resolved here, server-side (`resolveViewTrust`:
+   * the cell's `trust_level`), and a view that cannot be proven trusted makes
+   * the run a proposal (the gate's UNTRUSTED_VIEW floor). Absent: no view
+   * asked, the run is governed as before.
+   */
+  viewContext?: { viewId?: string | null; typeKey?: string | null } | null;
 }): Promise<ExecuteCapabilityResult> {
-  const { verbId, skillId, parameters, workspaceId, userId } = input;
+  const { verbId, skillId, workspaceId, userId } = input;
   if (!verbId && !skillId) {
     return {
       kind: "not_found",
@@ -651,17 +729,46 @@ export async function executeCapability(input: {
     .limit(1);
 
   if (!skillRow) {
-    return {
-      kind: "not_found",
-      message: `Capability ${
-        skillId ? `skill "${skillId}"` : `verb "${verbId}"`
-      } not found ${
-        !skillId && input.toolId
-          ? `on tool ${input.toolId} (a skill of that name may exist, but none requires this tool)`
-          : "in this workspace"
-      }. Search what's available with list_capabilities({query: "…"}); if nothing matches, tell the user exactly what's missing — never fabricate a result.`,
-    };
+    return capabilityNotFound({ verbId, skillId, toolId: input.toolId });
   }
+
+  // A builtin's parameter aliases (`device` for `computer`) become the word it
+  // declares here, before anything reads the call or files it.
+  const aliased =
+    skillRow.kind === "builtin"
+      ? await resolveBuiltinParamAliases(skillRow.name, input.parameters, {
+          userId,
+          agentUserId: input.agentUserId ?? null,
+        })
+      : { ok: true as const, parameters: input.parameters };
+  if (!aliased.ok) return { kind: "error", message: aliased.error };
+
+  // A READ RECIPE (founder, 30 Nov 2026: "all read only search should runs
+  // freely, don't hardcode only for sound"). `computer.run_recipe` is one
+  // builtin for every recipe, so its effect is the RECIPE's: an agent's run
+  // of a recipe whose APPROVED copy declares `effect: "read"` runs at once
+  // when that copy is Synap's catalog recipe, or, if the pod's setting
+  // `governance.read_recipe_trust` says `official_and_mine`, one the person
+  // approved on that computer (`recipeReadVerdict` says when; a write, an
+  // undeclared recipe, a copy the setting does not trust, a run carrying pod
+  // files and one past the `read_recipe_open_runs` limit all ask as before).
+  // The run is pinned to
+  // the computer that was checked, and the queue refuses any other recipe
+  // than the one checked (`readRecipe.fingerprint`). Agents only: a person's
+  // own run is governed as before.
+  const readRecipe =
+    skillRow.kind === "builtin" &&
+    skillRow.name === RUN_RECIPE_VERB &&
+    input.agentUserId
+      ? await readRecipeRunAtAsk(aliased.parameters ?? {}, {
+          userId,
+          workspaceId,
+          agentUserId: input.agentUserId,
+        })
+      : null;
+  const parameters = readRecipe
+    ? { ...aliased.parameters, computer: readRecipe.computerId }
+    : aliased.parameters;
 
   // A read-only BUILTIN verb is not a mutation — mark the gate `readOnly` so it
   // auto-runs (no grant, no propose) once it clears the approval gate; its scope
@@ -682,15 +789,23 @@ export async function executeCapability(input: {
   // would widen the auto path by accident. A name is not a permission; the
   // declaration is. See `SKILL_METADATA_READ_ONLY` for the trust argument and
   // for the re-approval demotion that guards widening it.
+  //
+  // ...but NOT when the declared read sends a body it wrote to a third party
+  // (`readCallSendsBody`: a code verb, a POST, a GraphQL call). That read is
+  // OUTWARD (H1, founder 15 Dec 2026), so it meets the full ladder: it runs
+  // without asking only under an approval row that names it. `readOnly` here
+  // is the GATE's short-circuit; the at-most-once router below still reads the
+  // declaration alone (`capabilityVerbHasExternalEffect`: it mutates nothing).
   const readOnly =
     (skillRow.kind === "builtin" &&
       READ_ONLY_BUILTIN_VERBS.has(skillRow.name)) ||
-    verbDeclaresReadOnly(skillRow);
+    (verbDeclaresReadOnly(skillRow) && !readCallSendsBody(skillRow));
   // A DE-ESCALATION builtin (pausing an automation) takes the same auto-run
   // path at the gate: it only reduces activity, so it must not wait for review
   // (ticket 68aeb326). Origin trust still applies there.
   const autoRuns =
     readOnly ||
+    readRecipe !== null ||
     (skillRow.kind === "builtin" &&
       DE_ESCALATION_BUILTIN_VERBS.has(skillRow.name));
 
@@ -703,6 +818,15 @@ export async function executeCapability(input: {
   // before reaching origin trust), so this is inert for operator runs.
   const actingChannelId =
     input.channelId ?? (await resolveActingChannelId(input.sourceMessageId));
+
+  // A framed view's run: its trust from the pod's own rows, never the call.
+  const untrustedView = input.viewContext
+    ? !(
+        await (
+          await import("../view-trust-service.js")
+        ).resolveViewTrust(input.viewContext, userId, workspaceId)
+      ).trusted
+    : false;
 
   // POD FILES (plan e7c3c98e): every file id the call names must be a file the
   // CALLER can read (an app key's grant narrows it), with stored bytes, under
@@ -765,6 +889,8 @@ export async function executeCapability(input: {
     workspaceId,
     channelId: actingChannelId,
     issuer: "hub.capabilities-execute",
+    // A run an untrusted framed view asked for always proposes.
+    untrustedView,
     // A trial run's session refuses every write (the gate's trial rung).
     sessionId: input.sessionId ?? null,
     readOnly: autoRuns,
@@ -939,139 +1065,133 @@ export async function executeCapability(input: {
         ...(enable ? { enable } : {}),
       };
     }
-    // CAN IT APPLY? A recipe run is planned here by the function its run
-    // calls on approval (`recipeRunRefusalAtFiling` → `planRecipeRun`, which
-    // `queueRecipeRun` runs): a recipe the computer's APPROVED version does
-    // not have, or a value that does not fill it, is refused to the caller
-    // with the run's own sentence and code, and nothing is filed. A read
-    // that FAILS here files as before: a fact not read never refuses.
-    if (skillRow.kind === "builtin" && skillRow.name === RUN_RECIPE_VERB) {
-      const refusal = await recipeRunRefusalAtFiling(parameters ?? {}, {
+    // CAN IT APPLY? Asked by `createPendingProposal` itself (the ONE check,
+    // `can-apply.ts`): a recipe run its approval would refuse (a recipe the
+    // computer's APPROVED version does not have, a value that does not fill
+    // it) throws there, with the run's own sentence and code, and nothing is
+    // filed. It reaches the caller as this door's denial.
+    let proposal: Awaited<ReturnType<typeof createPendingProposal>>;
+    try {
+      proposal = await createPendingProposal({
         userId,
         workspaceId,
-        agentUserId: input.agentUserId ?? null,
+        // Attribute the proposal to the acting agent so its OWNER can approve it
+        // (computeCanReviewApproval resolves agentUserId -> users.createdByUserId).
+        // Without this the row stored agentUserId:null and only admins could review.
+        agentUserId: input.agentUserId ?? undefined,
+        targetType: "capability",
+        targetId: skillRow.id,
+        proposalType: CAPABILITY_RUN_PROPOSAL_TYPE,
+        // Provenance COLUMN (not `data`) — `proposals.session_id`, soft FK +
+        // index. NULL when the caller had no session, by design.
         sessionId: input.sessionId ?? null,
-        verbId: skillRow.id,
-        verbName: skillRow.name,
-      }).catch((err: unknown) => {
-        logger.warn(
-          { err, skillId: skillRow.id },
-          "recipe run: the filing check could not read; filed as before"
-        );
-        return null;
-      });
-      if (refusal) {
-        return {
-          kind: "deny",
-          reason: refusal.message,
-          reasonCode: refusal.reasonCode,
-        };
-      }
-    }
-    const proposal = await createPendingProposal({
-      userId,
-      workspaceId,
-      // Attribute the proposal to the acting agent so its OWNER can approve it
-      // (computeCanReviewApproval resolves agentUserId -> users.createdByUserId).
-      // Without this the row stored agentUserId:null and only admins could review.
-      agentUserId: input.agentUserId ?? undefined,
-      targetType: "capability",
-      targetId: skillRow.id,
-      proposalType: CAPABILITY_RUN_PROPOSAL_TYPE,
-      // Provenance COLUMN (not `data`) — `proposals.session_id`, soft FK +
-      // index. NULL when the caller had no session, by design.
-      sessionId: input.sessionId ?? null,
-      data: {
-        skillId: skillRow.id,
-        verbId: verbId ?? null,
-        parameters: parameters ?? {},
-        workspaceId,
-        // WHAT this run will do, in the reviewer's words.
-        //
-        // Every OTHER proposal type carries a `data.summary` and the review
-        // queue renders it; a capability run carried none, so an agent's
-        // marketplace install arrived as a bare row reading only
-        // "capability.run proposal on capability is pending" — the reviewer
-        // could see that SOMETHING was proposed but not WHAT, and had to open
-        // the payload to find `parameters.slug`. That is the review-theatre
-        // failure this repo has already logged for rules (approving what you
-        // cannot read), and it lands squarely on the marketplace's central
-        // promise: an installed package proposes, and you approve.
-        //
-        // Built from the payload that is already here — nothing new is stored
-        // and `summary` is in VOLATILE_DEDUP_KEYS, so dedup is unaffected.
-        // A pod app's intent run reads as what the app asked, by name: the
-        // action, the recipient, the account ("Send message to Marie Dupont
-        // from Antoine Servant on LinkedIn"), never the verb's raw ids.
-        //
-        // A run that sends pod files says so first, whoever asked: which
-        // files, how big, to which tool (the app's own request still rides in
-        // `intentRequest` for the approval screen). The ids stay in
-        // `parameters`; `files` names them for the review card. No URL is
-        // stored: it is minted after approval.
-        summary:
-          podFiles.files.length > 0
-            ? describePodFileSend(
-                podFiles.files,
-                await verbToolLabel(skillRow.id)
-              )
-            : compute.kind === "start"
-              ? describeComputeStart(
-                  (await verbToolLabel(skillRow.id)) ??
-                    humanizeToken(skillRow.name),
-                  compute
+        data: {
+          skillId: skillRow.id,
+          verbId: verbId ?? null,
+          parameters: parameters ?? {},
+          workspaceId,
+          // WHAT this run will do, in the reviewer's words.
+          //
+          // Every OTHER proposal type carries a `data.summary` and the review
+          // queue renders it; a capability run carried none, so an agent's
+          // marketplace install arrived as a bare row reading only
+          // "capability.run proposal on capability is pending" — the reviewer
+          // could see that SOMETHING was proposed but not WHAT, and had to open
+          // the payload to find `parameters.slug`. That is the review-theatre
+          // failure this repo has already logged for rules (approving what you
+          // cannot read), and it lands squarely on the marketplace's central
+          // promise: an installed package proposes, and you approve.
+          //
+          // Built from the payload that is already here — nothing new is stored
+          // and `summary` is in VOLATILE_DEDUP_KEYS, so dedup is unaffected.
+          // A pod app's intent run reads as what the app asked, by name: the
+          // action, the recipient, the account ("Send message to Marie Dupont
+          // from Antoine Servant on LinkedIn"), never the verb's raw ids.
+          //
+          // A run that sends pod files says so first, whoever asked: which
+          // files, how big, to which tool (the app's own request still rides in
+          // `intentRequest` for the approval screen). The ids stay in
+          // `parameters`; `files` names them for the review card. No URL is
+          // stored: it is minted after approval.
+          summary:
+            podFiles.files.length > 0
+              ? describePodFileSend(
+                  podFiles.files,
+                  await verbToolLabel(skillRow.id)
                 )
-              : input.intentRequest
-                ? describeIntentRun(input.intentRequest)
-                : describeCapabilityRun(
-                    verbId ?? null,
-                    parameters ?? {},
-                    await resolveEntityVerbRunSubject(
-                      entityVerbRunTarget(verbId ?? null, parameters ?? {}),
-                      userId
-                    )
-                  ),
-        ...(podFiles.files.length > 0 ? { files: podFiles.files } : {}),
-        // A compute start's terms, for the review card: approving it
-        // approves the destroy at its time to live (founder, 18 Nov 2026).
-        ...(compute.kind === "start"
-          ? {
-              computeStart: {
-                ttlMinutes: compute.ttlMinutes,
-                maxSpendCents: compute.maxSpendCents,
-                releaseVerb: compute.releaseVerb,
-                // A new pod's server: kept once it registers (plan B1).
-                ...(compute.podRegistrationCodeHash ? { podServer: true } : {}),
-              },
-            }
-          : {}),
-        // WHY — the run door has no top-level `reasoning`, so an agent's reason
-        // rides in `parameters`; hoisted to where the review card reads it
-        // (`request.reasoning`). `reasoning` is a volatile dedup key, so this
-        // never splits identical runs.
-        ...(capabilityRunReasoning(parameters)
-          ? { reasoning: capabilityRunReasoning(parameters) }
-          : {}),
-        // Carry the 1-of-N connection selector so an APPROVED run resolves the
-        // same connection the original call intended (see runResolvedSkill).
-        connectionSelector: input.connectionSelector ?? null,
-        // C1: correlate an approved run + any retry to one logical invocation.
-        ...(input.idempotencyKey
-          ? { idempotencyKey: input.idempotencyKey }
-          : {}),
-        // What a pod app asked, for the approval screen (intent actions).
-        ...(input.intentRequest ? { intentRequest: input.intentRequest } : {}),
-      },
-      // WHY this needs a human, persisted onto `proposals.governance_reason`.
-      // Previously never passed here: `createPendingProposal` has forwarded
-      // this field all along and the dominant producer simply never populated
-      // it, so 620 of 680 pending rows carried no cause (measured 2026-09-01).
-      // It matters most inside a cluster — the fingerprint keys on the
-      // capability id, so without this an UNTRUSTED_ORIGIN run is
-      // indistinguishable from a routine one among 400 siblings.
-      governanceReason: decision.reasonCode ?? null,
-      notificationDescription: `Run capability ${verbId ?? skillRow.id}`,
-    });
+              : compute.kind === "start"
+                ? describeComputeStart(
+                    (await verbToolLabel(skillRow.id)) ??
+                      humanizeToken(skillRow.name),
+                    compute
+                  )
+                : input.intentRequest
+                  ? describeIntentRun(input.intentRequest)
+                  : describeCapabilityRun(
+                      verbId ?? null,
+                      parameters ?? {},
+                      await resolveEntityVerbRunSubject(
+                        entityVerbRunTarget(verbId ?? null, parameters ?? {}),
+                        userId
+                      )
+                    ),
+          ...(podFiles.files.length > 0 ? { files: podFiles.files } : {}),
+          // A compute start's terms, for the review card: approving it
+          // approves the destroy at its time to live (founder, 18 Nov 2026).
+          ...(compute.kind === "start"
+            ? {
+                computeStart: {
+                  ttlMinutes: compute.ttlMinutes,
+                  maxSpendCents: compute.maxSpendCents,
+                  releaseVerb: compute.releaseVerb,
+                  // A new pod's server: kept once it registers (plan B1).
+                  ...(compute.podRegistrationCodeHash
+                    ? { podServer: true }
+                    : {}),
+                },
+              }
+            : {}),
+          // WHY — the run door has no top-level `reasoning`, so an agent's reason
+          // rides in `parameters`; hoisted to where the review card reads it
+          // (`request.reasoning`). `reasoning` is a volatile dedup key, so this
+          // never splits identical runs.
+          ...((input.reasoning ?? capabilityRunReasoning(parameters))
+            ? {
+                reasoning:
+                  input.reasoning ?? capabilityRunReasoning(parameters),
+              }
+            : {}),
+          // Carry the 1-of-N connection selector so an APPROVED run resolves the
+          // same connection the original call intended (see runResolvedSkill).
+          connectionSelector: input.connectionSelector ?? null,
+          // C1: correlate an approved run + any retry to one logical invocation.
+          ...(input.idempotencyKey
+            ? { idempotencyKey: input.idempotencyKey }
+            : {}),
+          // What a pod app asked, for the approval screen (intent actions).
+          ...(input.intentRequest
+            ? { intentRequest: input.intentRequest }
+            : {}),
+        },
+        // WHY this needs a human, persisted onto `proposals.governance_reason`.
+        // Previously never passed here: `createPendingProposal` has forwarded
+        // this field all along and the dominant producer simply never populated
+        // it, so 620 of 680 pending rows carried no cause (measured 2026-09-01).
+        // It matters most inside a cluster — the fingerprint keys on the
+        // capability id, so without this an UNTRUSTED_ORIGIN run is
+        // indistinguishable from a routine one among 400 siblings.
+        governanceReason: decision.reasonCode ?? null,
+        notificationDescription: `Run capability ${verbId ?? skillRow.id}`,
+      });
+    } catch (err) {
+      const refused = filingRefusalOf(err);
+      if (!refused) throw err;
+      return {
+        kind: "deny",
+        reason: refused.message,
+        reasonCode: refused.reasonCode,
+      };
+    }
     // Every other governed write hands the caller a clickable review link —
     // this door must too (IS/MCP tools surface it to the user).
     return {
@@ -1118,6 +1238,7 @@ export async function executeCapability(input: {
         sessionId: input.sessionId ?? null,
         observability: input.observability ?? "full",
         automationRun: input.automationRun ?? null,
+        readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
       }),
       skillRow,
       userId,
@@ -1133,6 +1254,7 @@ export async function executeCapability(input: {
     agentUserId: input.agentUserId ?? null,
     sessionId: input.sessionId ?? null,
     automationRun: input.automationRun ?? null,
+    readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
   });
   const metered = {
     metadata: skillRow.metadata,
@@ -1216,6 +1338,19 @@ export async function executeCapability(input: {
  *   capability.run proposal would have been a second gate in front of it,
  *   showing the ops instead of the design, and replayed as the approver.
  *
+ *   profile.propose_retire / property_def.propose_retire → the retire
+ *   doors (`proposeProfileRetire`, `proposePropertyDefRetire`): they file a
+ *   PENDING retire proposal under EVERY verdict and have no execute branch.
+ *   A capability.run proposal in front of them was a second approval that
+ *   retired nothing: the founder approved "Propose retire" and got a second
+ *   proposal to approve (decision 0653dca7, 29 Nov 2026).
+ *
+ *   pod_hygiene.propose_pack → `proposeCleanupPack`: files ONE pending
+ *   cleanup pack of what an agent's analysis found, every item measured
+ *   again by the pod, under EVERY verdict, and applies nothing (pod health
+ *   W2). Its approval IS the pack's: a capability.run in front of it would
+ *   be a second one.
+ *
  * Tighten-only: only a `propose` verdict is handed down (a deny stays a deny,
  * a dry-run a dry-run, an unattended run with no review surface is refused
  * as before), and the handler's grant check still runs before anything. A
@@ -1228,6 +1363,9 @@ export const SELF_GATED_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "market.install",
   "inbound_source.connect",
   "design.apply",
+  "profile.propose_retire",
+  "property_def.propose_retire",
+  "pod_hygiene.propose_pack",
 ]);
 
 function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
@@ -1250,6 +1388,9 @@ async function runSelfGatedBuiltin(
     proposalId?: unknown;
     error?: unknown;
     success?: unknown;
+    status?: unknown;
+    reasons?: unknown;
+    mergeProposalId?: unknown;
   };
   if (isProposedEnvelope(ran.result) && typeof result.proposalId === "string") {
     return {
@@ -1257,6 +1398,46 @@ async function runSelfGatedBuiltin(
       proposalId: result.proposalId,
       reviewUrl: openLink(result.proposalId),
       ackState: "proposed",
+      // The verb's own answer rides along: an agent filing a cleanup pack
+      // reads what was filed, refused and suppressed from it.
+      result: ran.result,
+    };
+  }
+  // A retire door answers with the review that already waits for the same
+  // thing: that review is the answer, not a second one.
+  if (
+    result.status === "already_pending" &&
+    typeof result.proposalId === "string"
+  ) {
+    return {
+      kind: "proposed",
+      proposalId: result.proposalId,
+      reviewUrl: openLink(result.proposalId),
+      ackState: "proposed",
+    };
+  }
+  // Nothing to review: the kind is already retired, or nothing an agent
+  // named survived measuring (`pod_hygiene.propose_pack`: its `refused` and
+  // `suppressed` say why). Said as the run it is: nothing was written.
+  if (
+    result.status === "already_retired" ||
+    result.status === "nothing_to_file"
+  ) {
+    return { ...ran, ackState: "applied" as const };
+  }
+  // A retire door's own refusal (the kind or field is still in use), with its
+  // reasons; a kind's refusal may have filed a merge to review instead.
+  if (result.status === "refused") {
+    const reasons = Array.isArray(result.reasons)
+      ? result.reasons.filter((r): r is string => typeof r === "string")
+      : [];
+    const merge =
+      typeof result.mergeProposalId === "string"
+        ? ` A merge was proposed instead: ${openLink(result.mergeProposalId)}`
+        : "";
+    return {
+      kind: "error",
+      message: `Not retired: ${reasons.join("; ") || "it is still in use"}.${merge}`,
     };
   }
   // The verb's own refusal (the key's grant does not reach this send). It is a
@@ -1372,9 +1553,6 @@ export function capabilityVerbHasExternalEffect(
   if (verbDeclaresReadOnly(skill)) {
     return false;
   }
-  if (skill.kind === "builtin") {
-    return false;
-  }
   if (skill.kind === "declarative") {
     const spec = skill.providerSpec;
     // GraphQL keys read/write off its OPERATION (all GraphQL is a POST), not the
@@ -1384,9 +1562,12 @@ export function capabilityVerbHasExternalEffect(
     if (spec?.transport === "graphql") {
       return (spec.graphql?.operation ?? "mutation") !== "query";
     }
-    return !/^(GET|HEAD)$/i.test(String(spec?.method ?? ""));
   }
-  return true;
+  // Every other shape is the ONE wire classification of kind + method that the
+  // gate's read short-circuit also reads (`readCallSendsBody`): builtin → no;
+  // declarative GET/HEAD → no; any other method, or code → yes (fail closed).
+  // A body sent IS the external effect here, so the two cannot drift.
+  return readCallSendsBody(skill);
 }
 
 /**
@@ -1456,6 +1637,8 @@ async function runDirectWriteVerbOnce(opts: {
   sessionId?: string | null;
   observability: "full" | "mirror";
   automationRun?: AutomationRunContext | null;
+  /** A read recipe run let through without approval (`readRecipeRunAtAsk`). */
+  readRecipe?: { fingerprint: string } | null;
 }): Promise<ExecuteCapabilityResult> {
   const key = resolveWriteIdempotencyKey(
     opts.idempotencyKey,
@@ -1579,6 +1762,7 @@ async function runDirectWriteVerbOnce(opts: {
     agentUserId: opts.agentUserId,
     sessionId: opts.sessionId ?? null,
     automationRun: opts.automationRun ?? null,
+    readRecipe: opts.readRecipe ?? null,
   });
   const metered = {
     metadata: opts.skillRow.metadata,
@@ -2006,6 +2190,22 @@ export async function runResolvedSkill(
 
   if (outcome.kind === "run" && outcomeDidTheWork(outcome.result)) {
     await markSkillProven(skill.id);
+    // The outside media the verb DECLARES it hands back (`metadata.media`)
+    // are held as pod files through the one door for outside media, here,
+    // once, for both doors (run-media.ts). Before the write-back; a failure
+    // is reported on the result (`heldMedia`, one failed item per media),
+    // never an error of the run: `holdDeclaredRunMedia` never throws.
+    const heldMedia = await holdDeclaredRunMedia({
+      skillName: skill.name,
+      metadata: skill.metadata,
+      parameters,
+      result: outcome.result,
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+    });
+    if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).
     const writeBack = await applyVerbWriteBack({
@@ -2080,6 +2280,12 @@ async function runResolvedSkillInner(
     /** The automation run this is a step of (builtin handlers only; never a gate). */
     automationRun?: AutomationRunContext | null;
     /**
+     * `computer.run_recipe` let through as a read (`readRecipeRunAtAsk`): the
+     * fingerprint of the recipe checked, which the queue requires. Builtin
+     * handlers only; never a gate input.
+     */
+    readRecipe?: { fingerprint: string } | null;
+    /**
      * A SELF-GATED builtin run past an outer `propose` verdict: the handler
      * must file its own review (`mustPropose`). Set ONLY by
      * `runSelfGatedBuiltin`; never a gate input.
@@ -2097,6 +2303,10 @@ async function runResolvedSkillInner(
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      retryAt?: string;
+      setupUrl?: string;
+      /** A builtin verb's own refusal code (`VerbRefusal.code`). */
+      reasonCode?: string;
       /** Not sent and waiting: a LinkedIn action its account may not make today. */
       held?: HeldSend;
     }
@@ -2130,26 +2340,6 @@ async function runResolvedSkillInner(
     }
   );
   if (doNotContact) return doNotContact;
-
-  // A run-time connection pick can't reach a code skill's sandbox (`runSkill`
-  // takes no selector). Rather than SILENTLY running against the capability's
-  // default credential — the wrong account, with no signal — refuse explicitly.
-  // Declarative/provider verbs (below) honor the selector; for a code-backed
-  // verb the user should set the capability's default connection instead.
-  //
-  // Checked before the pod files below, so nothing is minted for a run that
-  // cannot start.
-  if (
-    skill.kind !== "builtin" &&
-    skill.kind !== "declarative" &&
-    (ctx.connectionSelector?.connectionId ||
-      ctx.connectionSelector?.contextObjectId)
-  ) {
-    return {
-      kind: "deny",
-      reason: `Verb "${skill.name}" runs as a code skill and does not support run-time connection selection. Set the capability's default connection instead.`,
-    };
-  }
 
   // POD FILES (plan e7c3c98e): every tier receives the declared file
   // parameters resolved — each file read again as the run's identity, a fresh
@@ -2191,12 +2381,18 @@ async function runResolvedSkillInner(
         agentUserId: ctx.agentUserId ?? null,
         sessionId: ctx.sessionId ?? null,
         ...(ctx.automationRun ? { automationRun: ctx.automationRun } : {}),
+        ...(ctx.readRecipe ? { readRecipe: ctx.readRecipe } : {}),
         ...(ctx.selfGate
           ? {
               mustPropose: true,
               governanceReason: ctx.selfGate.governanceReason,
               intentRequest: ctx.selfGate.intentRequest,
             }
+          : {}),
+        // The approval this run applies (a handler keeps which one made its
+        // write); absent on a direct run.
+        ...(ctx.provenance?.proposalId
+          ? { proposalId: ctx.provenance.proposalId }
           : {}),
         // The verb identity is known HERE and was previously dropped at the
         // handler boundary. Handlers that create durable objects need it to stamp
@@ -2214,6 +2410,7 @@ async function runResolvedSkillInner(
           kind: "error",
           message: err.message,
           errorClass: err.errorClass,
+          ...(err.code ? { reasonCode: err.code } : {}),
         };
       }
       throw err;
@@ -2238,6 +2435,7 @@ async function runResolvedSkillInner(
         workspaceId: ctx.workspaceId ?? undefined,
         connectionSelector: ctx.connectionSelector ?? null,
         sessionId: ctx.sessionId ?? null,
+        verb: skill.name,
       }
     );
     // executeProviderVerb flattens a provider FAILURE back to its `{success:false,
@@ -2259,6 +2457,9 @@ async function runResolvedSkillInner(
           errorClass?: FailureErrorClass;
           providerRef?: string;
           held?: HeldSend;
+          retryAt?: string;
+          setupUrl?: string;
+          reasonCode?: string;
         };
         return {
           kind: "error",
@@ -2266,6 +2467,11 @@ async function runResolvedSkillInner(
           errorClass: env.errorClass,
           providerRef: env.providerRef,
           ...(env.held ? { held: env.held } : {}),
+          ...(env.retryAt ? { retryAt: env.retryAt } : {}),
+          ...(env.setupUrl ? { setupUrl: env.setupUrl } : {}),
+          // A typed refusal's code (a `code-host://` call refused before it
+          // reached GitHub: CODE_HOST_NOT_CONNECTED...), as a builtin's.
+          ...(env.reasonCode ? { reasonCode: env.reasonCode } : {}),
         };
       }
     }
@@ -2300,6 +2506,12 @@ async function runResolvedSkillInner(
       skillId: skill.id,
       toolIds: await requiredToolIdsOf(skill.id),
     },
+    // A run-time connection pick (a connection sync pinned to its account):
+    // the sandbox's `callProvider` hands it to the dispatcher, which resolves
+    // it per call exactly as for a declarative verb — the selected account or
+    // a refusal, never the capability's default. `runSkill` refuses it where
+    // no sandbox bridge runs (a box script, the IS rollback).
+    connectionSelector: ctx.connectionSelector ?? null,
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });
@@ -2314,6 +2526,9 @@ async function runResolvedSkillInner(
       errorClass: envelope.errorClass,
       providerRef: envelope.providerRef,
       ...(envelope.held ? { held: envelope.held } : {}),
+      // A rate limit's time to try again, read at the dispatcher from the
+      // provider's Retry-After: without it the sync cannot wait as asked.
+      ...(envelope.retryAt ? { retryAt: envelope.retryAt } : {}),
     };
   }
   return { kind: "run", skillId: skill.id, result: envelope.result };

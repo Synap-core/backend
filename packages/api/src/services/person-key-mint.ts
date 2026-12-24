@@ -6,15 +6,23 @@
  *
  * The caller has already decided: validated the grant, derived the scopes from
  * the uses (`deriveKeyScopes`) and passed the governance gate as the person.
- * This writes the key (bcrypt + lookup hash, `ApiKeyRepository`), attaches its
- * grant (revoking the key if that fails), and records the audit line and side
- * effects. The plaintext is returned to the caller ONCE and never stored.
+ * This writes the key (bcrypt + lookup hash, `ApiKeyRepository`) with its
+ * owed `apiKey.create` fact (`createKeyOwingFact`), attaches its grant
+ * (revoking the key if that fails), and records the audit line and delivers
+ * the fact. The plaintext is returned to the caller ONCE and never stored.
  */
 
 import { randomBytes } from "crypto";
-import { ApiKeyRepository, EventRepository, getDb, sql } from "@synap/database";
+import {
+  ApiKeyRepository,
+  EventRepository,
+  getDb,
+  holdEchoes,
+  sql,
+  type CreateApiKeyInput,
+} from "@synap/database";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { auditLog } from "../utils/audit-log.js";
 import { attachGrantOrRevoke, type GrantInput } from "./key-grant.js";
 
@@ -47,6 +55,50 @@ export function generateApiKey(prefix: string): string {
   return `${prefix}${randomBytes(32).toString("hex")}`;
 }
 
+/**
+ * Write a key and OWE its `apiKey.create` fact in the same transaction
+ * (durable events W-d, E-β2): the key row and its fact commit together.
+ * The bcrypt hash is computed BEFORE the transaction (it never holds locks
+ * for it), and the repository's echo waits for the commit (`holdEchoes`).
+ * The fact carries no key material (`data: {}`; the echo drops the hashes,
+ * `keyEcho`). The caller attaches the grant, writes the audit row under the
+ * owed id (`auditLog({ id: owed.id, timestamp: owed.at })`, the fact's ONE
+ * events row) and delivers it (`dispatchOwed`).
+ */
+export async function createKeyOwingFact(args: {
+  data: CreateApiKeyInput;
+  /** The person acting in the mint (the fact's and the audit's user). */
+  actingUserId: string;
+  /** The space the mint is made in, when one. */
+  workspaceId?: string | null;
+}): Promise<{
+  apiKey: { id: string } & Record<string, unknown>;
+  owed: OwedEvent;
+}> {
+  const keyHash = await ApiKeyRepository.hashKey(args.data.key);
+  const database = await getDb();
+  const echoes = holdEchoes(new EventRepository(sql));
+  const out = await database.transaction(async (tx) => {
+    const apiKey = await new ApiKeyRepository(tx, echoes.repo).create(
+      args.data,
+      args.actingUserId,
+      keyHash
+    );
+    const owed = await oweEvent(tx, {
+      subjectType: "apiKey",
+      action: "create",
+      subjectId: apiKey.id,
+      userId: args.actingUserId,
+      workspaceId: args.workspaceId ?? null,
+      data: {},
+      delivery: "full",
+    });
+    return { apiKey, owed };
+  });
+  await echoes.flush();
+  return out;
+}
+
 export async function mintPersonKey(
   input: MintPersonKeyInput
 ): Promise<MintedPersonKey> {
@@ -58,10 +110,8 @@ export async function mintPersonKey(
   const key = generateApiKey(keyPrefix);
   const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-  const database = await getDb();
-  const apiKeyRepo = new ApiKeyRepository(database, new EventRepository(sql));
-  const apiKey = await apiKeyRepo.create(
-    {
+  const { apiKey, owed } = await createKeyOwingFact({
+    data: {
       keyName: input.keyName,
       keyPrefix,
       key,
@@ -72,8 +122,9 @@ export async function mintPersonKey(
       keyType: input.hubId ? "hub_inbound" : "user_pat",
       ...(input.note ? { description: input.note } : {}),
     },
-    input.personUserId
-  );
+    actingUserId: input.personUserId,
+    workspaceId: input.workspaceId,
+  });
 
   await attachGrantOrRevoke({
     apiKeyId: apiKey.id,
@@ -84,7 +135,8 @@ export async function mintPersonKey(
     createdBy: input.personUserId,
   });
 
-  auditLog({
+  // The audit row IS the fact's one events row (same type, the owed id).
+  await auditLog({
     subjectType: "apiKey",
     action: "create",
     phase: "completed",
@@ -92,15 +144,10 @@ export async function mintPersonKey(
     userId: input.personUserId,
     workspaceId: input.workspaceId,
     data: { keyName: input.keyName, keyPrefix, ...(input.auditData ?? {}) },
+    id: owed.id,
+    timestamp: owed.at,
   });
-
-  emitSideEffects({
-    subjectType: "apiKey",
-    action: "create",
-    subjectId: apiKey.id,
-    userId: input.personUserId,
-    workspaceId: input.workspaceId,
-  });
+  await dispatchOwed(owed);
 
   return { id: apiKey.id, key, keyPrefix, expiresAt };
 }

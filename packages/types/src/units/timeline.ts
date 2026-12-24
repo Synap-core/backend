@@ -11,7 +11,9 @@
  *                 facts of its PRs and devbox jobs (`dev.pr_*`, `ci.finished`),
  *                 the decisions filed in it, and what happened to its slots'
  *                 asks (asked, answered, attested, a relay corrected, a
- *                 question withdrawn: the `focus_session.slot_*` history rows);
+ *                 question withdrawn: the `focus_session.slot_*` history rows),
+ *                 and the records written in it (an entity fact whose row
+ *                 carries the session: `entity_written`);
  *   pull_request  the dev facts about it (`dev.pr_*`, the CI runs on its
  *                 heads);
  *   entity        a thing's status moves and its visible roles' (the
@@ -51,6 +53,8 @@ export const SESSION_CHAIN_EVENT_KINDS = [
   "child_started",
   "runner_seen",
   "room_post",
+  "link_released",
+  "entity_written",
 ] as const;
 export type SessionChainEventKind = (typeof SESSION_CHAIN_EVENT_KINDS)[number];
 
@@ -87,6 +91,8 @@ export interface DevTimelineRefs {
   channelId?: string;
   /** A runner: `<harness>:<conversation id>`, the conversation it is. */
   runnerId?: string;
+  /** A record written in the session: the entity it is (its page). */
+  entityId?: string;
 }
 
 /** Characters of a room post's one line; longer text ends in "…". */
@@ -285,7 +291,71 @@ export type DevTimelineEvent = DevTimelineEventBase &
           truncated: boolean;
         };
       }
+    | {
+        /**
+         * A link of this session was let go (`released`) or found never true
+         * (`voided`). The row is kept (a link is never deleted to express a
+         * change): who, when and why come from it.
+         */
+        kind: "link_released";
+        link: {
+          id: string;
+          /** The link type (`blocked_by`, `serves`, …). */
+          type: string;
+          /** `out`: this session's own link; `in`: another's link to it. */
+          direction: "out" | "in";
+          /** The other end; `title` null when the reader may not see it. */
+          other: { kind: string; id: string; title: string | null };
+          state: "released" | "voided";
+          reason: string | null;
+          /** The link that replaces it. */
+          replacedBy: string | null;
+        };
+        /** {@link linkReleasedLine}. */
+        line: string;
+      }
+    | {
+        /**
+         * A record written in this session: an entity fact (`entity.<action>
+         * .completed`) whose `events` row carries the session id, by the
+         * session's own work. `refs.entityId` opens the record.
+         */
+        kind: "entity_written";
+        action: "create" | "update" | "delete" | "restore";
+        /** The title the fact recorded; null when it recorded none. */
+        entity: { id: string; title: string | null };
+      }
   );
+
+/**
+ * A released (or voided) link as ONE line, from the session's side: "Deploy
+ * no longer blocks this session: re-planned". `other` is the other end's
+ * title, else its kind. Pure.
+ */
+export function linkReleasedLine(link: {
+  type: string;
+  direction: "out" | "in";
+  other: { kind: string; title: string | null };
+  state: "released" | "voided";
+  reason: string | null;
+}): string {
+  // A track is what people call a goal.
+  const noun = link.other.kind === "track" ? "goal" : link.other.kind;
+  const other = link.other.title?.trim() || `a ${noun}`;
+  const verb = link.type.replace(/_/g, " ");
+  const head =
+    link.type === "blocked_by"
+      ? link.direction === "out"
+        ? `${other} no longer blocks this session`
+        : `This session no longer blocks ${other}`
+      : link.direction === "out"
+        ? `This session no longer ${verb} ${other}`
+        : `${other} no longer ${verb} this session`;
+  const why = link.reason?.trim();
+  const lead = `${head.charAt(0).toUpperCase()}${head.slice(1)}`;
+  const said = link.state === "voided" ? `${lead} (voided: never true)` : lead;
+  return why ? `${said}: ${why}` : said;
+}
 
 /** A session timeline source a narrowed key does not read (`TimelineWire.withheld`). */
 export const TIMELINE_WITHHELD_SOURCES = [
@@ -293,6 +363,7 @@ export const TIMELINE_WITHHELD_SOURCES = [
   "decisions",
   "runners",
   "room_posts",
+  "records",
 ] as const;
 export type TimelineWithheldSource = (typeof TIMELINE_WITHHELD_SOURCES)[number];
 
@@ -313,8 +384,8 @@ export type TimelineWire =
        * grant), so their events are absent, never "nothing happened":
        * `dev_facts` (PR and CI facts, devbox jobs), `decisions` (proposals
        * filed in the session), `runners` (who worked it, on which computer),
-       * `room_posts` (its room's posts and the ones it sent). Absent when
-       * every source was read.
+       * `room_posts` (its room's posts and the ones it sent), `records` (the
+       * records written in it). Absent when every source was read.
        */
       withheld?: TimelineWithheldSource[];
     }
@@ -332,6 +403,12 @@ export type TimelineWire =
       };
       events: DevTimelineEvent[];
       truncated: boolean;
+      /**
+       * The read covers the last year only (the PR's facts are not anchored to
+       * a first fact), so an empty list is not "no such PR". Always true on
+       * this branch of the union.
+       */
+      windowLimited?: boolean;
     };
 
 /** `recordedAt` when the pod recorded it late, else nothing (the wire rule). */

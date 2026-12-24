@@ -159,3 +159,29 @@ export const refuseGuestSession: MiddlewareHandler = async (c, next) => {
   }
   return next();
 };
+
+/**
+ * Hono middleware for a session-authenticated READ door that admits exactly
+ * the principals a `podProcedure` QUERY admits (`trpc.ts`): mount it right
+ * after `appSessionMiddleware()` (a Kratos session or a Synap app's device
+ * token, never another bearer: the same gate as `/trpc`).
+ *
+ *   - no signed-in person → 401 (`protectedProcedure`);
+ *   - a GUEST passes: a tRPC query is never refused to a guest
+ *     ({@link guestContainmentMiddleware} judges mutations only), so a door
+ *     that serves what a query serves does not refuse one either;
+ *   - a principal with no pod access is REPORTED (B1), as
+ *     {@link podAccessReportMiddleware} does; once B3 refuses it on tRPC,
+ *     refuse it here too.
+ *
+ * First user: `GET /api/renderers/modules/:sha256` (decision a2e3315c), the
+ * sha-addressed twin of `renderers.hostModules`.
+ */
+export const admitPodReadSession: MiddlewareHandler = async (c, next) => {
+  const userId = (c.get as (key: string) => unknown)("userId");
+  if (typeof userId !== "string" || !userId) {
+    return c.json({ error: "Authentication required" }, 401);
+  }
+  await reportNoPodAccess(userId, c.req.raw, `session:${c.req.path}`);
+  return next();
+};

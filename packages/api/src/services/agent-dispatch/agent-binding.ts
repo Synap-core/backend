@@ -34,6 +34,7 @@ import type {
 import {
   db,
   links,
+  liveLinkWhere,
   tools,
   users,
   apiKeys,
@@ -43,6 +44,15 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
+
+/**
+ * What marks the pod-held key of an owner's own Synap AI (`api_keys.instance_id`,
+ * `key_type` `service`): the limit set on that AI. The pod holds it and never
+ * hands it out, so it is not a door key an outside agent works through, and it
+ * never makes the pod's own AI external (reach stays `pod`). Defined here, the
+ * reach rule's module; `synap-ai-ceiling.ts` re-exports it.
+ */
+export const SYNAP_AI_KEY_INSTANCE = "synap-ai";
 
 const verbId = z.string().trim().min(1).max(200);
 
@@ -112,7 +122,12 @@ export class AgentBindingError extends Error {
   }
 }
 
-/** Validate a tool row as an agent-binding tool. Throws `AgentBindingError`. */
+/**
+ * Validate a tool row as an agent-binding tool. Throws `AgentBindingError`.
+ * The playbook-run reaper reads the same health in SQL
+ * (`stageRunAgentLiveWhere`, @synap/database), held equal by
+ * `__tests__/agent-binding-reaper-parity.pglite.test.ts`.
+ */
 export function parseAgentBindingTool(
   agentUserId: string,
   tool: {
@@ -172,7 +187,8 @@ async function boundToolIds(agentUserId: string): Promise<string[]> {
         eq(links.fromType, "participant"),
         eq(links.fromId, agentUserId),
         eq(links.toType, "tool"),
-        eq(links.linkType, "dispatched_via")
+        eq(links.linkType, "dispatched_via"),
+        liveLinkWhere()
       )
     );
   return rows.map((r) => r.toId);
@@ -233,7 +249,8 @@ export async function resolveAgentBinding(
  *
  * INVARIANT: an external agent NEVER gets an IS turn under its name. Both
  * external signals (a binding, or a non-internal key it owns, live or revoked)
- * are checked BEFORE 'pod' can be returned.
+ * are checked BEFORE 'pod' can be returned. The Synap AI's limit key
+ * ({@link SYNAP_AI_KEY_INSTANCE}) is not such a key: the pod holds it.
  *
  * `'dispatch'` is decided by the EDGE alone, not by its health: a bound agent
  * with a broken binding is still external, and the dispatch path surfaces the
@@ -271,7 +288,8 @@ export async function resolveAgentReachMany(
           eq(links.fromType, "participant"),
           inArray(links.fromId, ids),
           eq(links.toType, "tool"),
-          eq(links.linkType, "dispatched_via")
+          eq(links.linkType, "dispatched_via"),
+          liveLinkWhere()
         )
       ),
     db
@@ -280,7 +298,9 @@ export async function resolveAgentReachMany(
       .where(
         and(
           inArray(apiKeys.userId, ids),
-          drizzleSql`${apiKeys.keyType} IS DISTINCT FROM 'is_internal'`
+          drizzleSql`${apiKeys.keyType} IS DISTINCT FROM 'is_internal'`,
+          // The Synap AI's limit is a key the pod holds, not a door key.
+          drizzleSql`NOT (${apiKeys.keyType} = 'service' AND ${apiKeys.instanceId} IS NOT DISTINCT FROM ${SYNAP_AI_KEY_INSTANCE})`
         )
       ),
   ]);
@@ -316,6 +336,7 @@ export async function listDispatchableAgentIds(
         eq(links.fromType, "participant"),
         eq(links.toType, "tool"),
         eq(links.linkType, "dispatched_via"),
+        liveLinkWhere(),
         eq(users.userType, "agent"),
         ownAgentUserFilter(users.id, ownerId)
       )

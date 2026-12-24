@@ -7,7 +7,11 @@
  *    ceiling floors above it.
  */
 import { describe, it, expect } from "vitest";
-import { decideAgentPolicy, requiredPermissionFor } from "./index.js";
+import {
+  PROPOSE_REASON,
+  decideAgentPolicy,
+  requiredPermissionFor,
+} from "./index.js";
 
 const base = { subjectType: "entity", action: "transition" } as const;
 
@@ -181,6 +185,121 @@ describe("lifecycle move governance", () => {
         lifecycleMove: { ...birthReopen, atSessionBirth: undefined },
       })
     ).toEqual({ verdict: "execute" });
+  });
+
+  // Finding 6dada149: a decision is born `accepted` (done), so the born-status
+  // floor asks for every one an agent captures, and the card said "Closes it"
+  // although it closes nothing. A row BORN final keeps the verdict and gets
+  // its own reason; a real move into done/lost keeps LIFECYCLE_TERMINAL.
+  describe("a row born in a final status (create / attach floor)", () => {
+    const create = { subjectType: "entity", action: "create" } as const;
+    const born = { intoTerminal: true, humanOnly: false, born: true };
+
+    it("proposes with BORN_FINAL, its own words, never 'Closes it'", () => {
+      expect(decideAgentPolicy({ ...create, lifecycleMove: born })).toEqual({
+        verdict: "propose",
+        reason: PROPOSE_REASON.BORN_FINAL,
+        reasonCode: "BORN_FINAL",
+      });
+    });
+
+    it("the verdict is the move's: a rule NAMING the write widens it, a broad one does not", () => {
+      expect(
+        decideAgentPolicy({
+          ...create,
+          lifecycleMove: born,
+          governanceRuleVerdict: "auto",
+          governanceRuleId: "rule-decision-create",
+          governanceRuleNamesWrite: true,
+        })
+      ).toEqual({
+        verdict: "execute",
+        governanceRuleId: "rule-decision-create",
+      });
+      expect(
+        decideAgentPolicy({
+          ...create,
+          lifecycleMove: born,
+          governanceRuleVerdict: "auto",
+          governanceRuleNamesWrite: false,
+          isAgentOwnedWorkspace: true,
+        })
+      ).toMatchObject({ verdict: "propose", reasonCode: "BORN_FINAL" });
+    });
+
+    it("a move INTO done/lost still reads LIFECYCLE_TERMINAL", () => {
+      for (const lifecycleMove of [
+        { intoTerminal: true, humanOnly: false },
+        { intoTerminal: true, humanOnly: false, born: false },
+      ]) {
+        expect(decideAgentPolicy({ ...base, lifecycleMove })).toEqual({
+          verdict: "propose",
+          reason: PROPOSE_REASON.LIFECYCLE_TERMINAL,
+          reasonCode: "LIFECYCLE_TERMINAL",
+        });
+      }
+    });
+
+    it("born in an open status executes; born person-only stays HUMAN_ONLY_STATUS", () => {
+      expect(
+        decideAgentPolicy({
+          ...create,
+          lifecycleMove: { intoTerminal: false, humanOnly: false, born: true },
+        })
+      ).toEqual({ verdict: "execute" });
+      expect(
+        decideAgentPolicy({
+          ...create,
+          lifecycleMove: { intoTerminal: true, humanOnly: true, born: true },
+        })
+      ).toMatchObject({ verdict: "propose", reasonCode: "HUMAN_ONLY_STATUS" });
+    });
+  });
+
+  // The text capture door forces a whole batch when a member proposes
+  // (`capture.execute`); rung 2.1 said "Changes its kind" for a batch whose
+  // member was a decision born accepted. The member's reason rides the force.
+  describe("a batch forced for a member's reason (rung 2.1)", () => {
+    const batch = { subjectType: "entity", action: "create" } as const;
+
+    it("names the member's reason, same verdict", () => {
+      expect(
+        decideAgentPolicy({
+          ...batch,
+          forcePropose: true,
+          forcedForMemberReason: "BORN_FINAL",
+        })
+      ).toEqual({
+        verdict: "propose",
+        reason: PROPOSE_REASON.BORN_FINAL,
+        reasonCode: "BORN_FINAL",
+      });
+    });
+
+    it("without a known member reason it stays SCOPE_IDENTITY_CHANGE", () => {
+      for (const forcedForMemberReason of [
+        undefined,
+        "NOT_A_CODE",
+        "toString",
+      ]) {
+        expect(
+          decideAgentPolicy({
+            ...batch,
+            forcePropose: true,
+            forcedForMemberReason,
+          })
+        ).toMatchObject({
+          verdict: "propose",
+          reasonCode: "SCOPE_IDENTITY_CHANGE",
+        });
+      }
+    });
+
+    it("words only: a member reason without the force forces nothing", () => {
+      expect(
+        decideAgentPolicy({ ...batch, forcedForMemberReason: "BORN_FINAL" })
+      ).toEqual(decideAgentPolicy(batch));
+    });
   });
 
   it("transition needs write permission", () => {

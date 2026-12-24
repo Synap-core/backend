@@ -8,8 +8,9 @@
  * 1-file→1-typed-entity classification (correct for csv/bookmark rows), this
  * runs each prose note through the Intelligence Service's multi-entity
  * `structure` extraction and MERGES the per-note results into one deduplicated
- * graph: N notes → M typed entities (project/task/company/decision/…) + their
- * relations, with cross-note duplicates collapsed.
+ * graph: N notes → M typed entities (project/task/company/decision/…), with
+ * cross-note duplicates collapsed. The links are the ones the import states
+ * (each record's note, the notes' own wikilinks), never the model's.
  *
  * Output is composite operations, directly consumable as a `data.operations`
  * payload for an `import.graph` proposal.
@@ -27,10 +28,32 @@ import {
   entities,
   KnowledgeFormConflictError,
   completeKnowledgeClaim,
+  moveMisnamedLifecycle,
   normalizeKnowledgeProperties,
 } from "@synap/database";
 import type { RoutingMemory } from "../services/routing-memory.js";
-import { importItemMetadataBlock, type ImportItem } from "./import-items.js";
+import type { EntitySchemaValidator } from "../services/import/structuring.js";
+import {
+  importItemMetadataBlock,
+  itemAliases,
+  type ImportItem,
+} from "./import-items.js";
+import {
+  addImportChange,
+  type ImportChangedBy,
+} from "@synap-core/types/imports";
+import {
+  copiesSource,
+  countsAgainstNoteCap,
+  DRAWN_FROM_NOTE_RELATION,
+  drawnRecordCap,
+  ownContentWeight,
+  recordsOverCap,
+  reviewExtractedRecord,
+  sourceText,
+  type ExtractedRecordDropReason,
+  type KindShape,
+} from "./extracted-records.js";
 import {
   mergeStructureRunMeta,
   type StructureRunMeta,
@@ -39,6 +62,19 @@ import {
   workspaceLensWhere,
   ownerPrivateVisibleWhere,
 } from "../utils/user-visible-where.js";
+import {
+  fitProjectPick,
+  resolveItemHome,
+  type ImportProjectCandidate,
+  type ItemHome,
+} from "./item-home.js";
+
+// The one item-home rule lives in `./item-home.ts`; re-exported for callers.
+export {
+  matchWorkspaceFromPath,
+  resolveItemHome,
+  type ItemHome,
+} from "./item-home.js";
 
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
@@ -65,7 +101,20 @@ export interface StructureCapableClient {
         name: string;
         description?: string;
       }>;
+      /** The pod's projects: the model may file a note into one. */
+      availableProjects?: Array<{
+        id: string;
+        name: string;
+        description?: string;
+      }>;
       routingMemory?: RoutingMemory;
+      /**
+       * The note being structured, already kept as this record (IS rule
+       * 11c): the model never proposes the note itself again.
+       */
+      sourceNote?: { profileSlug: string; title: string };
+      /** The pod's relation types for the run's space (IS RELATION TYPES). */
+      availableRelationTypes?: StructureRelationType[];
     };
     timeoutMs?: number;
   }): Promise<{
@@ -81,6 +130,12 @@ export interface StructureCapableClient {
        * model-supplied body was silently discarded on the import path.
        */
       content?: string;
+      /**
+       * The passage of the note the record was drawn from, verbatim
+       * (`extracted-records.ts` rule 7). A model whose output schema has no
+       * such field puts it in `properties.excerpt`: both are read.
+       */
+      excerpt?: string;
       properties?: Record<string, unknown>;
       confidence: number;
     }>;
@@ -97,18 +152,24 @@ export interface StructureCapableClient {
   } | null>;
 }
 
-/** Optional multi-home pin applied to create_entity ops for one import note. */
-export interface ItemHome {
-  targetWorkspaceId?: string;
-  projectId?: string;
-}
-
 export interface DeepStructureStats {
+  /** Items imported: each is in the graph as its own note (with provenance). */
   itemsProcessed: number;
+  /** Items nothing was made from (a failed structure call, provenance off). */
   itemsFailed: number;
+  /**
+   * Items the model gave no answer for (timeout, IS error), imported as their
+   * own note only: what it would have drawn out of them is missing. By name
+   * (their file, else folder path + title). Counted in `itemsProcessed`.
+   */
+  notStructured: string[];
+  /** Items with no body: nothing to import, named (never silent). */
+  emptySkipped: string[];
   entityCount: number;
   relationCount: number;
   duplicatesMerged: number;
+  /** Links the model proposed between two records: never filed. */
+  aiLinksDropped: number;
   /** Entities linked to a pre-existing graph entity instead of created. */
   linkedToExisting: number;
   documentCount: number;
@@ -122,6 +183,28 @@ export interface DeepStructureStats {
   degradedToNote: number;
   /** `profileSlug` → count of entities degraded away from it (diagnostics). */
   degradedByProfile: Record<string, number>;
+  /**
+   * Records the AI drew out that were NOT made (`extracted-records.ts`): a
+   * copy of a section of their source note, or nothing of their own. Their
+   * links go to the source note.
+   */
+  extractedDropped: Record<ExtractedRecordDropReason, number>;
+  /** Kept records whose copied section of the source was taken out. */
+  sectionCopiesRemoved: number;
+  /** Records made with no verified passage of their note (hollow, rule 7). */
+  extractedWithoutExcerpt: number;
+  /** Of those: the model quoted a passage, but it did not pass the check. */
+  extractedExcerptRejected: number;
+  /** Fields dropped as invented: a status nothing states, "Other" (rule 8). */
+  inventedFieldsDropped: number;
+  /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
+  kindCorrected: Record<string, number>;
+  /**
+   * What the import's rules changed on a record that is still made, by op
+   * ref, each with its reason (`ImportChangedBy`): filed on the proposal as
+   * `data.changedBy` for the review to show.
+   */
+  changedBy: ImportChangedBy;
   /** Source-note provenance entities created (one per processed note). */
   sourceDocCount: number;
   /** The workspace the model most often suggested these notes belong in. */
@@ -146,6 +229,13 @@ export interface DeepStructureResult {
    * `mergeStructureRunMeta`. `null` when no answered call carried `meta`.
    */
   structureMeta: StructureRunMeta | null;
+  /**
+   * Each record drawn out of a note → the file of that note (the first one,
+   * for a record found in several). What produced it: its source document is
+   * stamped from this, so it links to ONE file, not every file of the run.
+   * Records linked to an existing entity are not listed.
+   */
+  recordSourceFileByRef: Map<string, string>;
 }
 
 interface DeepStructureOptions {
@@ -163,6 +253,19 @@ interface DeepStructureOptions {
     description?: string;
   }>;
   /**
+   * The pod's projects (decision 99b638b1): the model files a note into one
+   * it names (`targetProjectId`); a pick outside this list, or of a project
+   * that does not span the note's space, is dropped (`fitProjectPick`).
+   */
+  availableProjects?: ImportProjectCandidate[];
+  /**
+   * The relation types that resolve in the run's space
+   * (`relationTypesForStructurer`), offered to the model so a link says what
+   * it is instead of the generic `references`. Absent: the IS offers its
+   * default slugs.
+   */
+  availableRelationTypes?: StructureRelationType[];
+  /**
    * Routing self-improvement memory (from `fetchRoutingMemory`) — the caller
    * pre-fetches it ONCE (it's identical for the whole import) and passes it in,
    * keeping this module DB-pure. Threaded into every item's routing prompt.
@@ -170,6 +273,12 @@ interface DeepStructureOptions {
   routingMemory?: RoutingMemory;
   /** Slugs the workspace actually has — anything else falls back to "note". */
   validSlugs: Set<string>;
+  /**
+   * The pod's kinds as they declare themselves (`buildKindShapes`): what a
+   * drawn-out record of each must carry (`extracted-records.ts` rule 4).
+   * Absent: kinds are checked by name only.
+   */
+  kindShapes?: ReadonlyMap<string, KindShape>;
   /** Max concurrent structure calls (IS is a single shared model — keep modest). */
   concurrency?: number;
   /** Per-note structure timeout in ms (default 60000 — long notes are slow). */
@@ -198,12 +307,7 @@ interface DeepStructureOptions {
    * which is honest (a note IS a note) and keeps the prose retrievable. Omitted
    * → no preflight (prior behaviour).
    */
-  validateEntity?: (input: {
-    profileSlug: string;
-    title?: string;
-    properties?: Record<string, unknown>;
-    content?: string;
-  }) => Promise<{ valid: boolean; errors: string[] }>;
+  validateEntity?: EntitySchemaValidator;
   /**
    * Entity names found in EARLIER chunks of a larger import, pre-seeded into the
    * `existingEntityNames` hint so this chunk unifies entities it has not itself
@@ -215,106 +319,199 @@ interface DeepStructureOptions {
    * source kind — `assembleStructureContext`). Absent → the call is unchanged.
    */
   instructions?: string;
+  /**
+   * The workspace the run NAMED (`--workspace`). Set, it is every item's home
+   * unless the item names its own (`homeWorkspaceId`, e.g. `--home-map`): the
+   * model's suggested space and a folder matching a space's name are not read
+   * (decision 1bf8e858: an explicit workspace is the first rung, the AI only
+   * breaks ties when none is named).
+   */
+  runWorkspaceId?: string | null;
+  /**
+   * The first line of every structure call's `context`, before the note's
+   * path and frontmatter: what the IS matches its source guidance on
+   * (`resolveImportContextPrompt`, e.g. `/^Markdown/`). Absent → the context
+   * is the frontmatter block alone (and no source guidance matches).
+   */
+  contextLead?: string;
+}
+
+/** A relation type as offered to the structuring model. */
+export interface StructureRelationType {
+  slug: string;
+  displayName?: string;
+  description?: string;
 }
 
 interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
 }
 
+/**
+ * The most text the intelligence service's structure door reads in one call
+ * (`text` max 8000 in its schema), with room for nothing else to overflow.
+ * Dogfood, 14 Dec 2026: every note over it came back unstructured (20 of
+ * 239 notes of the founder's vault are over 12 KB).
+ */
+export const STRUCTURE_TEXT_MAX = 7_500;
+
+type StructureAnswer = NonNullable<
+  Awaited<ReturnType<StructureCapableClient["structure"]>>
+>;
+
+/**
+ * A note's body in parts of at most `max` characters, cut between sections
+ * (a heading line), then between paragraphs, then at a space, never inside a
+ * word when a space exists. One part when it fits. Pure.
+ */
+export function splitForStructure(body: string, max: number): string[] {
+  if (body.length <= max) return [body];
+  // Blocks: a heading starts a new block; blank lines separate paragraphs.
+  const blocks: string[] = [];
+  let current: string[] = [];
+  for (const line of body.split("\n")) {
+    if (/^#{1,6}\s/.test(line) && current.length > 0) {
+      blocks.push(current.join("\n"));
+      current = [];
+    }
+    current.push(line);
+  }
+  if (current.length > 0) blocks.push(current.join("\n"));
+  const pieces = blocks.flatMap((b) =>
+    b.length <= max ? [b] : b.split(/\n\s*\n/)
+  );
+  const parts: string[] = [];
+  let acc = "";
+  const flush = () => {
+    if (acc.trim()) parts.push(acc);
+    acc = "";
+  };
+  for (const piece of pieces) {
+    let rest = piece;
+    while (rest.length > max) {
+      flush();
+      const cut = rest.lastIndexOf(" ", max);
+      const at = cut > max / 2 ? cut : max;
+      parts.push(rest.slice(0, at));
+      rest = rest.slice(at).replace(/^\s+/, "");
+    }
+    if (acc && acc.length + 2 + rest.length > max) flush();
+    acc = acc ? `${acc}\n\n${rest}` : rest;
+  }
+  flush();
+  return parts;
+}
+
+/**
+ * The answers of a note's parts as ONE answer: each part's temp ids kept
+ * apart (`p<k>:`), the first space and project suggested, the run facts of
+ * the first part. Null when no part answered.
+ */
+function mergeStructureAnswers(
+  answers: ReadonlyArray<StructureAnswer>
+): StructureAnswer | null {
+  if (answers.length === 0) return null;
+  if (answers.length === 1) return answers[0]!;
+  const tag = (k: number, id: string) => `p${k}:${id}`;
+  return {
+    entities: answers.flatMap((a, k) =>
+      a.entities.map((e) => ({ ...e, tempId: tag(k, e.tempId) }))
+    ),
+    relations: answers.flatMap((a, k) =>
+      (a.relations ?? []).map((r) => ({
+        ...r,
+        sourceTempId: tag(k, r.sourceTempId),
+        targetTempId: tag(k, r.targetTempId),
+      }))
+    ),
+    targetWorkspaceId:
+      answers.find((a) => a.targetWorkspaceId)?.targetWorkspaceId ?? null,
+    targetProjectId:
+      answers.find((a) => a.targetProjectId)?.targetProjectId ?? null,
+    ...(answers[0]!.meta ? { meta: answers[0]!.meta } : {}),
+  };
+}
+
+/**
+ * Link types that say only that two records are related. A person tied to a
+ * record by one of these says nothing of what the record is; any other type
+ * (works at, founded, member of...) does.
+ */
+const GENERIC_LINK_TYPES = new Set([
+  "",
+  "references",
+  "mentions",
+  "relates_to",
+  "related_to",
+]);
+
+/** An item as a person names it: its file, else its folder path and title. */
+const itemName = (item: ImportItem): string =>
+  item.sourceFile ?? [...item.path, item.title].filter(Boolean).join("/");
+
 /** Canonical title normalization — shared by within-batch dedup AND the
  *  graph-merge resolver so "same entity" means the same thing in both. */
 export const normTitle = (s: unknown): string =>
   String(s ?? "")
+    .normalize("NFC")
     .toLowerCase()
     .trim()
     .replace(/\s+/g, " ")
     .slice(0, 120);
 
 /**
- * Case-insensitive segment match of `item.path` / `item.title` against
- * available workspace **names**. Prefers longer names so a more specific
- * workspace wins over a shorter substring-equal name. Backend-agnostic: only
- * uses names from `availableWorkspaces`, never hardcodes product labels.
+ * The key that makes two drawn-out records of one kind ONE record: their
+ * titles are variants of one another (finding 6dfcf36d, round 16 on S3:
+ * "Fond d'investissement étatique", "Fonds d'investissement Etatique" and a
+ * third spelling were three records). Accents, case, apostrophes and other
+ * punctuation, and a plural s or x at the end of a word of four letters or
+ * more, do not make another record. Used only to merge a run's drawn records
+ * (here and across chunks, `SharedGraphResolver`), never for a note's own
+ * title, an alias or a wikilink, which keep `normTitle`.
  */
-export function matchWorkspaceFromPath(
-  item: { path?: string[]; title?: string },
-  availableWorkspaces: Array<{ id: string; name: string }>
-): string | undefined {
-  if (!availableWorkspaces.length) return undefined;
-
-  const segments: string[] = [];
-  for (const seg of item.path ?? []) {
-    const n = String(seg ?? "")
-      .toLowerCase()
-      .trim();
-    if (n) segments.push(n);
-  }
-  const title = String(item.title ?? "")
-    .toLowerCase()
-    .trim();
-  if (title) {
-    segments.push(title);
-    for (const part of title.split(/[/\\|>]+/)) {
-      const n = part.trim();
-      if (n) segments.push(n);
-    }
-  }
-  if (segments.length === 0) return undefined;
-
-  // Longer names first so "Work Stuff" beats "Work" when both would match.
-  const sorted = [...availableWorkspaces].sort(
-    (a, b) => b.name.length - a.name.length
-  );
-  for (const ws of sorted) {
-    const name = String(ws.name ?? "")
-      .toLowerCase()
-      .trim();
-    if (!name) continue;
-    if (segments.some((seg) => seg === name)) return ws.id;
-  }
-  return undefined;
-}
-
-/**
- * Resolve multi-home destination for one import note.
- *
- * Precedence:
- *   1. Structure result `targetWorkspaceId` if it is a known available workspace id
- *   2. Path/title segment match against available workspace names (longer first)
- *   3. Omit (pod-wide / ambient default)
- *
- * `projectId` is only set when the structure result supplies a project id.
- */
-export function resolveItemHome(
-  item: { path?: string[]; title?: string },
-  structure: {
-    targetWorkspaceId?: string | null;
-    targetProjectId?: string | null;
-  },
-  availableWorkspaces?: Array<{ id: string; name: string }>
-): ItemHome {
-  const home: ItemHome = {};
-  const wsList = availableWorkspaces ?? [];
-  const validIds = new Set(wsList.map((w) => w.id));
-
-  if (
-    structure.targetWorkspaceId &&
-    validIds.has(structure.targetWorkspaceId)
-  ) {
-    home.targetWorkspaceId = structure.targetWorkspaceId;
-  } else {
-    const fromPath = matchWorkspaceFromPath(item, wsList);
-    if (fromPath) home.targetWorkspaceId = fromPath;
-  }
-
-  if (structure.targetProjectId) {
-    home.projectId = structure.targetProjectId;
-  }
-
-  return home;
-}
+export const variantTitleKey = (s: unknown): string => {
+  const exact = normTitle(s);
+  const folded = exact
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(" ")
+    .map((w) => (w.length > 3 ? w.replace(/[sx]$/, "") : w))
+    .join(" ");
+  // A title of punctuation only folds to nothing: it keeps its own key.
+  return folded || exact;
+};
 
 /** Spread home fields onto a create_entity op (omit keys when unset). */
+/**
+ * Give the note made for `srcRef` the description of a record that only
+ * restated it (`extracted-records.ts` rule 6, finding e05f534c). A fold never
+ * loses text: when the note already has a description (another stand-in's),
+ * this one is added after it, once, never cut. The note's body is its file's
+ * text and is never touched. Mutates `operations`.
+ */
+export function describeSourceNote(
+  operations: CompositeProposalOperation[],
+  srcRef: string,
+  description: string
+): void {
+  const note = operations.find(
+    (op) => op.op === "create_entity" && op.ref === srcRef
+  );
+  if (!note || note.op !== "create_entity") return;
+  const added = description.trim();
+  if (!added) return;
+  const own =
+    typeof note.description === "string" ? note.description.trim() : "";
+  if (!own) {
+    note.description = added;
+    return;
+  }
+  if (own.includes(added)) return;
+  note.description = `${own}\n\n${added}`;
+}
+
 function applyHomeFields(
   op: CompositeCreateEntityOp,
   home: ItemHome
@@ -459,24 +656,68 @@ export async function deepStructureImportItems(
       wave.map(async (i) => {
         const item = items[i];
         if (!item.body || !item.body.trim()) return;
-        const context = importItemMetadataBlock(item);
-        const call = () =>
+        const metadataBlock = importItemMetadataBlock(item);
+        // The lead line first: the IS picks its source guidance from the
+        // context's FIRST line. Before, the context started with the
+        // frontmatter block, so a vault note never got the markdown guidance.
+        const context = opts.contextLead
+          ? [
+              `${opts.contextLead}: ${itemName(item)}`.slice(0, 300),
+              metadataBlock,
+            ]
+              .filter(Boolean)
+              .join("\n")
+          : metadataBlock;
+        const call = (text: string) =>
           client.structure({
-            text: item.body,
+            text,
             ...(context ? { context } : {}),
-            ...(opts.instructions ? { instructions: opts.instructions } : {}),
+            // Sent as assembled: already within STRUCTURE_INSTRUCTIONS_BUDGET,
+            // and the IS refuses more (structure.ts max 2000). The excerpt ask
+            // (`EXCERPT_INSTRUCTION`) is assembled in by the caller.
+            instructions: opts.instructions,
             hints: {
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
               availableWorkspaces: opts.availableWorkspaces,
+              ...(opts.availableProjects
+                ? {
+                    availableProjects: opts.availableProjects.map((p) => ({
+                      id: p.id,
+                      name: p.name,
+                      ...(p.description ? { description: p.description } : {}),
+                    })),
+                  }
+                : {}),
               routingMemory: opts.routingMemory,
+              // Kept as its own note below: the model proposes only what the
+              // note holds, never the note again (IS rule 11c).
+              ...(includeProvenance
+                ? {
+                    sourceNote: {
+                      profileSlug: "note",
+                      title: (item.title || "Imported note").slice(0, 300),
+                    },
+                  }
+                : {}),
+              ...(opts.availableRelationTypes?.length
+                ? { availableRelationTypes: opts.availableRelationTypes }
+                : {}),
             },
             timeoutMs,
           });
+        // The structure door reads at most STRUCTURE_TEXT_MAX characters: a
+        // longer note is read part by part (its sections), and what each part
+        // yields is merged into the note's one graph.
+        const parts = splitForStructure(item.body, STRUCTURE_TEXT_MAX);
         try {
-          let res = await call();
-          if (!res) res = await call(); // one retry on null (timeout/transient)
-          extracted[i] = res;
+          const answers: StructureAnswer[] = [];
+          for (const part of parts) {
+            let res = await call(part);
+            if (!res) res = await call(part); // one retry on null (timeout/transient)
+            if (res && Array.isArray(res.entities)) answers.push(res);
+          }
+          extracted[i] = mergeStructureAnswers(answers);
         } catch (err) {
           deps.logger.warn(
             { err, title: item.title },
@@ -512,10 +753,12 @@ export async function deepStructureImportItems(
   }
 
   // 2. Merge + dedup across items into one graph.
-  const refByKey = new Map<string, string>(); // profileSlug|normTitle → ref
+  const refByKey = new Map<string, string>(); // profileSlug|variantTitleKey → ref
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
+  // Pairs of records the model linked (read from either end), counted only.
+  const aiLinkedPairs = new Set<string>();
   let duplicatesMerged = 0;
   let linkedToExisting = 0;
   let documentCount = 0;
@@ -524,17 +767,61 @@ export async function deepStructureImportItems(
   let sourceDocCount = 0;
   let itemsProcessed = 0;
   let itemsFailed = 0;
+  const notStructured: string[] = [];
+  const emptySkipped: string[] = [];
+  const extractedDropped: Record<ExtractedRecordDropReason, number> = {
+    "section-copy": 0,
+    "no-own-content": 0,
+    "over-note-cap": 0,
+    "restates-note": 0,
+  };
+  let sectionCopiesRemoved = 0;
+  let extractedWithoutExcerpt = 0;
+  let extractedExcerptRejected = 0;
+  let inventedFieldsDropped = 0;
+  const kindCorrected: Record<string, number> = {};
+  const changedBy: ImportChangedBy = {};
+  const recordSourceFileByRef = new Map<string, string>();
+  // A note's frontmatter `aliases` name the same subject: a record drawn out
+  // under an alias takes the note's own name (so "Marie" and "Marie Dupont"
+  // are one record when the vault says so), and a `[[alias]]` link resolves
+  // to the note.
+  const aliasTitleByNorm = new Map<string, string>();
+  for (const item of items) {
+    for (const alias of itemAliases(item)) {
+      const k = normTitle(alias);
+      if (k && k !== normTitle(item.title) && !aliasTitleByNorm.has(k)) {
+        aliasTitleByNorm.set(k, item.title);
+      }
+    }
+  }
+  // A named run space leaves the model's and the folders' suggestions unread.
+  const homeCandidates = opts.runWorkspaceId ? [] : opts.availableWorkspaces;
 
   // Maps normTitle(item.title) → srcRef for the wikilink resolution pass below.
   // Populated as provenance entities are created so that ordering is stable and
   // the same normTitle logic is reused (no second normalizer).
   const srcRefByNormTitle = new Map<string, string>();
+  // Item i's own note ref: its links start there, even when another note of
+  // the batch has the same title.
+  const srcRefOfItem: Array<string | undefined> = [];
 
   for (let i = 0; i < items.length; i++) {
-    const res = extracted[i];
-    if (!res || !Array.isArray(res.entities)) {
-      if (items[i].body?.trim()) itemsFailed++;
-      continue;
+    const answered = extracted[i];
+    const res = answered && Array.isArray(answered.entities) ? answered : null;
+    if (!res) {
+      // Nothing to read: no note, nothing failed; named, never silent.
+      if (!items[i].body?.trim()) {
+        emptySkipped.push(itemName(items[i]));
+        continue;
+      }
+      if (!includeProvenance) {
+        itemsFailed++;
+        continue;
+      }
+      // The model gave no answer: the note itself is still imported below
+      // (its body, folder, tags, links), only its extracted items are missing.
+      notStructured.push(itemName(items[i]));
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -542,13 +829,45 @@ export async function deepStructureImportItems(
     // Multi-home pin for this note (structure id → path/title name match → omit).
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
-    const itemHome = resolveItemHome(items[i], res, opts.availableWorkspaces);
+    // The model's project pick counts only when it names a project the
+    // import sent it (never an invented id) that spans the note's space
+    // (never a project of another space, finding d6f57783).
+    const spaceHome = resolveItemHome(
+      items[i],
+      opts.runWorkspaceId ? {} : { ...(res ?? {}), targetProjectId: null },
+      homeCandidates
+    );
+    const projectPick = fitProjectPick(
+      res?.targetProjectId,
+      spaceHome.targetWorkspaceId ?? opts.runWorkspaceId ?? null,
+      opts.availableProjects
+    );
+    const itemHome: ItemHome = projectPick
+      ? { ...spaceHome, projectId: projectPick }
+      : spaceHome;
 
     // Provenance: preserve the original note as a versioned-document entity that
     // every entity extracted from it links back to (source of truth + traceable).
     let srcRef: string | undefined;
     if (includeProvenance && items[i].body?.trim()) {
       srcRef = `src${i}`;
+      // The note's own tags (frontmatter ∪ inline #tags) on the global `tags`
+      // property — the provenance note IS the imported note — and its folder
+      // path as data (`folder`), exactly as the default path keeps it.
+      const folder = items[i].path.join("/");
+      // Its frontmatter is kept as properties, as on the default path
+      // (`buildImportProposal`): a key the body no longer carries is never lost.
+      const metadata =
+        items[i].metadata && typeof items[i].metadata === "object"
+          ? items[i].metadata
+          : {};
+      const srcProperties: Record<string, unknown> = {
+        ...metadata,
+        ...(folder ? { folder } : {}),
+        ...(items[i].tags && items[i].tags!.length > 0
+          ? { tags: items[i].tags }
+          : {}),
+      };
       operations.push(
         applyHomeFields(
           {
@@ -557,10 +876,11 @@ export async function deepStructureImportItems(
             profileSlug: "note",
             title: items[i].title || "Imported note",
             content: items[i].body, // → versioned document on materialize
-            // The note's own tags (frontmatter ∪ inline #tags) on the global
-            // `tags` property — the provenance note IS the imported note.
-            ...(items[i].tags && items[i].tags!.length > 0
-              ? { properties: { tags: items[i].tags } }
+            // A file's note always gets its body document, whatever its
+            // length (a drawn-out record keeps the length rule, below).
+            ...(items[i].body?.trim() ? { bodyAsDocument: true } : {}),
+            ...(Object.keys(srcProperties).length > 0
+              ? { properties: srcProperties }
               : {}),
           },
           itemHome
@@ -569,22 +889,152 @@ export async function deepStructureImportItems(
       sourceDocCount++;
       // Register for wikilink resolution — links target notes by their filename/title.
       srcRefByNormTitle.set(normTitle(items[i].title), srcRef);
+      for (const alias of itemAliases(items[i])) {
+        const k = normTitle(alias);
+        if (k && !srcRefByNormTitle.has(k)) srcRefByNormTitle.set(k, srcRef);
+      }
+      srcRefOfItem[i] = srcRef;
+    }
+    if (!res) continue;
+    const source = sourceText(items[i].body ?? "");
+
+    // The model's links between records of this note: how many each record
+    // has, and whether a person is tied to it by a typed link (evidence that
+    // it is an organisation, `extracted-records.ts` rule 4).
+    const modelSlugByTempId = new Map(
+      res.entities.map((e) => [e.tempId, e.profileSlug] as const)
+    );
+    const linksByTempId = new Map<string, number>();
+    // Links that point TO a record from another of the note (rule 6: a
+    // stand-in for the note has its facts hanging off it).
+    const inboundByTempId = new Map<string, number>();
+    const personLinked = new Set<string>();
+    for (const rel of res.relations ?? []) {
+      const a = rel.sourceTempId;
+      const b = rel.targetTempId;
+      if (a === b || !modelSlugByTempId.has(a) || !modelSlugByTempId.has(b))
+        continue;
+      linksByTempId.set(a, (linksByTempId.get(a) ?? 0) + 1);
+      linksByTempId.set(b, (linksByTempId.get(b) ?? 0) + 1);
+      inboundByTempId.set(b, (inboundByTempId.get(b) ?? 0) + 1);
+      if (!GENERIC_LINK_TYPES.has(rel.relationType || "")) {
+        if (modelSlugByTempId.get(a) === "person") personLinked.add(b);
+        if (modelSlugByTempId.get(b) === "person") personLinked.add(a);
+      }
     }
 
-    for (const e of res.entities) {
+    // First the verdict on every record of the note, then its cap: the ones
+    // with the most of their own are kept (rule 5).
+    const reviewed = res.entities.map((e) => {
       const rawTitle = String(e.title ?? items[i].title ?? "Untitled");
-      const titleIsBody = rawTitle.length > 120; // fallback "whole note" entity
+      // A fallback "whole note" entity, unless that text is the note itself.
+      const titleIsBody =
+        rawTitle.length > 120 && !copiesSource(rawTitle, source);
       // A whole-note fallback names itself by its first line, shortened at a
       // clause or word — never cut mid-word, never "…" (c-auto-titles).
-      const title =
+      const shortTitle =
         shortenTitle(rawTitle.split("\n")[0]) || items[i].title || "Untitled";
-      const slug = opts.validSlugs.has(e.profileSlug) ? e.profileSlug : "note";
-      const key = `${slug}|${normTitle(title)}`;
+      // An alias of a vault note is that note's subject, under its name.
+      const title = aliasTitleByNorm.get(normTitle(shortTitle)) ?? shortTitle;
+      const modelSlug = opts.validSlugs.has(e.profileSlug)
+        ? e.profileSlug
+        : "note";
+      // The contract a drawn-out record meets (`extracted-records.ts`): its
+      // kind, what of its body is its own, whether it is made at all.
+      const verdict = reviewExtractedRecord(
+        {
+          slug: modelSlug,
+          title,
+          ...(typeof e.content === "string" ? { content: e.content } : {}),
+          ...(typeof e.description === "string"
+            ? { description: e.description }
+            : {}),
+          ...(typeof e.excerpt === "string" ? { excerpt: e.excerpt } : {}),
+          ...(e.properties ? { properties: e.properties } : {}),
+        },
+        source,
+        opts.validSlugs,
+        {
+          ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
+          linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
+          linkedToPerson: personLinked.has(e.tempId),
+          // Rule 8 reads the whole note, its frontmatter included.
+          noteHeader: [
+            items[i].title,
+            ...(items[i].tags ?? []),
+            JSON.stringify(items[i].metadata ?? {}),
+          ].join("\n"),
+          noteTags: items[i].tags ?? [],
+          // Rule 6 needs the note it restates: only a note made here.
+          ...(srcRef
+            ? {
+                linkedFromRecords: inboundByTempId.get(e.tempId) ?? 0,
+                sourceTitle: items[i].title,
+              }
+            : {}),
+        }
+      );
+      return { e, rawTitle, titleIsBody, title, verdict };
+    });
+    const overCap = recordsOverCap(
+      reviewed.map(({ e, verdict }) => ({
+        weight: verdict.keep
+          ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
+          : 0,
+        counted: countsAgainstNoteCap(verdict),
+      })),
+      drawnRecordCap(items[i].body ?? "")
+    );
+
+    for (const [
+      k,
+      { e, rawTitle, titleIsBody, title, verdict },
+    ] of reviewed.entries()) {
+      inventedFieldsDropped += verdict.inventedFields.length;
+      if (!verdict.keep || overCap.has(k)) {
+        extractedDropped[
+          verdict.keep
+            ? "over-note-cap"
+            : (verdict.dropReason ?? "no-own-content")
+        ]++;
+        // A stand-in for the note (rule 6): its own description goes to the
+        // note, added to any it has (finding e05f534c).
+        if (
+          verdict.dropReason === "restates-note" &&
+          srcRef &&
+          verdict.description
+        )
+          describeSourceNote(operations, srcRef, verdict.description);
+        // The note took the stand-in's description: said on the note's card.
+        if (
+          verdict.dropReason === "restates-note" &&
+          srcRef &&
+          verdict.description
+        )
+          addImportChange(changedBy, srcRef, "restatement-folded");
+        continue;
+      }
+      // A copy was taken OUT only when the record does not end up quoting the
+      // note anyway: rule 7 makes the verified passage the body of a record
+      // that lost its own (`verdict.excerpt`), and then nothing may claim the
+      // passage left the record.
+      const copyTakenOut = verdict.copiedSection && !verdict.excerpt;
+      if (copyTakenOut) sectionCopiesRemoved++;
+      if (verdict.retypedFrom) {
+        const k = `${verdict.retypedFrom}>${verdict.slug}`;
+        kindCorrected[k] = (kindCorrected[k] ?? 0) + 1;
+      }
+      const slug = verdict.slug;
+      // A link-only record is one per link, whatever its title.
+      const key = verdict.urlKey
+        ? `url|${verdict.urlKey}`
+        : `${slug}|${variantTitleKey(title)}`;
 
       const existing = refByKey.get(key);
       if (existing) {
         // First wins: do NOT re-home the original create_entity op.
         duplicatesMerged++;
+        addImportChange(changedBy, existing, "duplicate-merged");
         localToRef.set(e.tempId, existing);
         continue;
       }
@@ -592,6 +1042,7 @@ export async function deepStructureImportItems(
       const ref = `e${refCounter++}`;
       refByKey.set(key, ref);
       localToRef.set(e.tempId, ref);
+      const sourceFile = items[i].sourceFile;
 
       // Merge into the EXISTING graph: a confident title+type match against the
       // live workspace links to that entity (existingEntityId) instead of
@@ -615,28 +1066,42 @@ export async function deepStructureImportItems(
         linkedToExisting++;
         continue;
       }
+      if (sourceFile) recordSourceFileByRef.set(ref, sourceFile);
+      // What the rules changed on this record, and why: shown on its card.
+      if (verdict.retypedFrom)
+        addImportChange(changedBy, ref, "kind-corrected", {
+          from: verdict.retypedFrom,
+          to: verdict.slug,
+        });
+      if (copyTakenOut) addImportChange(changedBy, ref, "section-copy-removed");
+      if (verdict.inventedFields.length > 0)
+        addImportChange(changedBy, ref, "invented-fields-dropped", {
+          fields: verdict.inventedFields,
+        });
 
       // Body precedence: the model's own `content` field (prompt rule 12 — the
       // entity's long-form prose) FIRST; then a "whole note" fallback title;
       // then a description long enough to deserve a document. Without the first
       // arm every model-supplied body was dropped and typed entities carried no
       // prose at all.
+      // A body or description that copies its source note was taken out by
+      // the verdict (`content` may then be the verified passage, rule 7).
       const longBody =
-        typeof e.content === "string" && e.content.trim()
-          ? e.content
+        verdict.content !== undefined
+          ? verdict.content
           : titleIsBody
             ? rawTitle
-            : typeof e.description === "string" &&
-                shouldMaterializeAsDocument(e.description)
-              ? e.description
+            : verdict.description !== undefined &&
+                shouldMaterializeAsDocument(verdict.description)
+              ? verdict.description
               : undefined;
       const shortDescription =
-        !longBody && e.description
-          ? String(e.description).slice(0, 2000)
+        !longBody && verdict.description
+          ? String(verdict.description).slice(0, 2000)
           : undefined;
       // Keep proposal preflight and materialization aligned with capture: old
       // ek_type inputs gain a canonical form but keep their original value.
-      let normalizedProperties = e.properties ?? {};
+      let normalizedProperties = verdict.properties;
       let knowledgeFormConflict: string | undefined;
       if (slug === "knowledge") {
         try {
@@ -672,12 +1137,18 @@ export async function deepStructureImportItems(
         degradedToNote++;
         degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
       } else if (opts.validateEntity && slug !== "note") {
-        const { valid, errors } = await opts.validateEntity({
+        const { valid, errors, moved } = await opts.validateEntity({
           profileSlug: slug,
           title,
           properties: normalizedProperties,
           ...(longBody ? { content: longBody } : {}),
         });
+        if (moved?.length) {
+          normalizedProperties = moveMisnamedLifecycle(
+            normalizedProperties,
+            moved
+          ).properties;
+        }
         if (!valid) {
           deps.logger.warn(
             { profileSlug: slug, title, errors },
@@ -709,19 +1180,26 @@ export async function deepStructureImportItems(
       } else if (shortDescription) {
         op.description = shortDescription;
       }
+      // A record made with no body is hollow (rule 7), a link aside.
+      if (!longBody && !verdict.urlKey) {
+        extractedWithoutExcerpt++;
+        if (verdict.excerptRejected) extractedExcerptRejected++;
+      }
       operations.push(op);
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
 
-    // Provenance links: source note → each entity extracted from it. A
-    // cross-note duplicate therefore links back to EVERY note it appeared in.
+    // Provenance links: each record drawn out of the note `derived_from` it
+    // (`DRAWN_FROM_NOTE_RELATION`), never the generic `references`, which is
+    // left for what a note really references. A cross-note duplicate
+    // therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
         operations.push({
           op: "create_relation",
-          type: "references",
-          sourceRef: srcRef,
-          targetRef: entRef,
+          type: DRAWN_FROM_NOTE_RELATION,
+          sourceRef: entRef,
+          targetRef: srcRef,
         });
       }
     }
@@ -730,12 +1208,9 @@ export async function deepStructureImportItems(
       const sourceRef = localToRef.get(rel.sourceTempId);
       const targetRef = localToRef.get(rel.targetTempId);
       if (!sourceRef || !targetRef || sourceRef === targetRef) continue;
-      operations.push({
-        op: "create_relation",
-        type: rel.relationType || "relates_to",
-        sourceRef,
-        targetRef,
-      });
+      // Not filed (decision 7bb56f4d): the model ties unrelated topics of one
+      // note together. It is still read above as evidence of a record's kind.
+      aiLinkedPairs.add([sourceRef, targetRef].sort().join("|"));
     }
   }
 
@@ -766,7 +1241,7 @@ export async function deepStructureImportItems(
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (!item.links || item.links.length === 0) continue;
-      const srcRef = srcRefByNormTitle.get(normTitle(item.title));
+      const srcRef = srcRefOfItem[i];
       if (!srcRef) continue; // item had no body → no provenance entity → skip
 
       for (const link of item.links) {
@@ -843,17 +1318,28 @@ export async function deepStructureImportItems(
   return {
     operations,
     structureMeta,
+    recordSourceFileByRef,
     stats: {
       itemsProcessed,
       itemsFailed,
+      notStructured,
+      emptySkipped,
       entityCount: operations.filter((o) => o.op === "create_entity").length,
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,
       duplicatesMerged,
+      aiLinksDropped: aiLinkedPairs.size,
       linkedToExisting,
       documentCount,
       degradedToNote,
       degradedByProfile,
+      extractedDropped,
+      sectionCopiesRemoved,
+      extractedWithoutExcerpt,
+      extractedExcerptRejected,
+      inventedFieldsDropped,
+      kindCorrected,
+      changedBy,
       sourceDocCount,
       suggestedWorkspaceId,
       byType,

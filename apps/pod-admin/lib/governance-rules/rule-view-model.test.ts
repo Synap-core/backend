@@ -12,16 +12,20 @@ import {
   buildConnectionLabelLookup,
   humanizePrincipal,
   humanizeScope,
-  humanizeTarget,
-  provenanceLabel,
   type GovernanceRuleRow,
 } from "./rule-view-model";
+import {
+  humanizeTarget,
+  provenanceLabel,
+} from "@synap-core/types/governance-rules";
 
 // Shaped exactly like one row of `trpc.connectors.allConnections`.
 const allConnectionsRow = {
   connectionId: "broker-account-hint-abc", // the broker's own id
   registryConnectionId: "reg-row-1", // the id rules actually target
-  providerId: "google-calendar",
+  capabilityName: null as string | null,
+  providerId: "google-calendar" as string | null,
+  sourceName: "Google calendar",
   workspaceId: null,
   workspaceName: null,
   accountEmail: null,
@@ -30,7 +34,7 @@ const allConnectionsRow = {
   createdAt: new Date(),
 };
 
-/** The real lookup `governance-rules-panel.tsx` builds from that row list. */
+/** The real lookup the console builds from that row list. */
 function connectionLabelFrom(rows: (typeof allConnectionsRow)[]) {
   return buildConnectionLabelLookup(rows);
 }
@@ -50,6 +54,29 @@ describe("humanizeTarget — connection rules key on registryConnectionId", () =
     expect(
       humanizeTarget(connectionRule("reg-row-1"), { connectionLabel })
     ).toBe("Keep syncing · Google calendar");
+  });
+
+  it("names the connection by the pod's ONE name, never the broker's, a connection no broker holds included", () => {
+    const connectionLabel = connectionLabelFrom([
+      {
+        ...allConnectionsRow,
+        capabilityName: "Nango — Google Workspace",
+        sourceName: "Google",
+      },
+      {
+        ...allConnectionsRow,
+        registryConnectionId: "reg-row-2",
+        capabilityName: "Stripe",
+        providerId: null,
+        sourceName: "Stripe",
+      },
+    ]);
+    expect(
+      humanizeTarget(connectionRule("reg-row-1"), { connectionLabel })
+    ).toBe("Keep syncing · Google");
+    expect(
+      humanizeTarget(connectionRule("reg-row-2"), { connectionLabel })
+    ).toBe("Keep syncing · Stripe");
   });
 
   it("does NOT resolve when targeting the broker's connectionId instead", () => {

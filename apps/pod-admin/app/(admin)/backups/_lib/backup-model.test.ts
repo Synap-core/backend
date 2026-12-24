@@ -30,12 +30,30 @@ describe("peerVerdict", () => {
     expect(peerVerdict(peer(), rel)).toEqual({
       kind: "healthy",
       label: "Caught up",
-      sentence: "Caught up — last synced 3m ago.",
+      sentence: "Caught up: last synced 3m ago.",
     });
   });
 
   it("switched off is down whatever its state", () => {
     expect(peerVerdict(peer({ enabled: false }), rel).label).toBe("Off");
+  });
+
+  it("no sync sentence uses an em dash (finding ddf30ca7)", () => {
+    const sentences = [
+      peer(),
+      peer({ enabled: false }),
+      peer({
+        syncState: { status: "error", errorCount: 3, lastError: "x" },
+      }),
+      peer({
+        syncState: {
+          status: "error",
+          errorCount: SYNC_GIVES_UP_AFTER,
+          lastError: "x",
+        },
+      }),
+    ].map((p) => peerVerdict(p, rel).sentence);
+    expect(sentences.filter((x) => x.includes("—"))).toEqual([]);
   });
 
   it("an error still retrying is stale and counts the attempts", () => {
@@ -51,7 +69,7 @@ describe("peerVerdict", () => {
     );
     expect(v.kind).toBe("stale");
     expect(v.sentence).toBe(
-      "Failing — 3 failed attempts in a row, still retrying."
+      "Failing: 3 failed attempts in a row, still retrying."
     );
   });
 

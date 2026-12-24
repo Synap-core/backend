@@ -88,6 +88,12 @@ const h = vi.hoisted(() => ({
   links: [] as unknown[],
   emits: [] as Array<Record<string, unknown>>,
   events: [] as Array<{ type: string }>,
+  /**
+   * Store each appended event in this PGlite's `events` table too (the
+   * repository echo AND the owed delivery's append), for the case that
+   * counts a fact's rows. Off elsewhere: other reads count `events`.
+   */
+  persistEvents: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -104,15 +110,32 @@ vi.mock("@synap/database", async (importOriginal) => {
       projects: actual.projects as never,
     },
   });
+  const append = async (e: {
+    id: string;
+    type: string;
+    subjectId: string;
+    subjectType: string;
+    userId: string;
+    timestamp: Date;
+  }) => {
+    h.events.push(e);
+    if (h.persistEvents) {
+      await client.query(
+        `insert into events (id, type, subject_id, subject_type, user_id, timestamp) values ($1, $2, $3, $4, $5, $6)`,
+        [e.id, e.type, e.subjectId, e.subjectType, e.userId, e.timestamp]
+      );
+    }
+  };
   return {
     ...actual,
     db: pg,
     getDb: async () => pg,
+    // The repository echo (`new EventRepository(sql)`, track-repo.ts)...
     EventRepository: class {
-      async append(e: { type: string }) {
-        h.events.push(e);
-      }
+      append = append;
     },
+    // ...and the owed delivery's append (`eventRepository`, owed-events.ts).
+    eventRepository: { append },
   };
 });
 
@@ -142,14 +165,26 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
   },
 }));
 
-vi.mock("../../links/links-service.js", () => ({
+// PARTIAL: THE link door's own writes (a reopen's `replaces` edge) run for
+// real on this PGlite; only the actor-less `createLinks` is captured.
+vi.mock("../../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async (edges: unknown[]) => {
     h.links.push(...edges);
     return [];
   },
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
+  dispatchOwed: async () => 0,
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
@@ -157,13 +192,16 @@ vi.mock("@synap/events", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  db,
   focusSessions,
   playbooks,
   projects,
+  eventOutbox,
   lifecycleTransitionOutbox,
   proposals,
   workspaces,
   workspaceMembers,
+  apiKeys,
   users,
   chatTurns,
   artifacts,
@@ -174,6 +212,7 @@ import {
   automations,
   podMembers,
   projectMembers,
+  spaceAccess,
   sessionEvaluations,
   trackParticipants,
   channels,
@@ -202,6 +241,7 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { registerTrackExecutors } from "../../../routers/proposals/executors/track.js";
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
 import { lifecycleConflictOf } from "../../lifecycle/conflict.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -274,6 +314,7 @@ beforeAll(async () => {
     chatTurns,
     workspaces,
     workspaceMembers,
+    apiKeys,
     artifacts,
     links,
     entities,
@@ -284,8 +325,11 @@ beforeAll(async () => {
     projects,
     // A goal's status flip owes its transition here (status-flow W1).
     lifecycleTransitionOutbox,
+    // THE link door owes each link's fact here (links plan L2).
+    eventOutbox,
     podMembers,
     projectMembers,
+    spaceAccess,
     sessionEvaluations,
     // Who is on a goal (0348): `startTrack` seeds the owner row.
     trackParticipants,
@@ -300,6 +344,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
   // workspaces) — `podReaderWhere`. This fixture models provisioned users.
@@ -366,6 +413,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  h.persistEvents = false;
   h.permCalls.length = 0;
   h.gateProposals.length = 0;
   h.emits.length = 0;
@@ -1134,6 +1182,419 @@ describe("Project Path — sessions born inside a track", () => {
   });
 });
 
+describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () => {
+  const HOME = randomUUID();
+  const TEMPLATE = randomUUID();
+  const TOO_MANY = randomUUID();
+  const CHECKS = [
+    {
+      key: "on-message",
+      statement: "The headline says what {offer} is",
+      check: { kind: "judge", hint: "Read it as a buyer of {offer}" },
+    },
+    {
+      key: "posts-out",
+      statement: "Posts are published",
+      check: {
+        kind: "capability",
+        capability: "measure.check",
+        params: {
+          op: "lifecycle.board",
+          params: { profileSlug: "post", column: "published" },
+          threshold: 3,
+        },
+      },
+    },
+  ];
+
+  beforeAll(async () => {
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'Templates', 'active')`,
+      [HOME, USER]
+    );
+    for (const [id, name, criteria] of [
+      [TEMPLATE, "Create a landing page", CHECKS],
+      [
+        TOO_MANY,
+        "Six checks",
+        Array.from({ length: 6 }, (_, i) => ({ ...CHECKS[0], key: `c${i}` })),
+      ],
+    ] as const) {
+      await q(
+        `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, version, executor, status, scope, metadata, created_at, updated_at)
+         values ($1, null, $2, $3, 'A visitor understands {offer}', $4::jsonb, '{"kind":"none"}', '{}', '[]', '[]', $5::jsonb, 4, 'is-agent', 'active', 'project', '{}', now(), now())`,
+        [
+          id,
+          USER,
+          name,
+          JSON.stringify([
+            {
+              name: "offer",
+              label: "What it offers",
+              type: "text",
+              required: true,
+            },
+          ]),
+          JSON.stringify(criteria),
+        ]
+      );
+    }
+  });
+
+  const start = (extra: object = {}, actor: typeof human = human) =>
+    startTrack({
+      projectId: HOME,
+      playbookId: TEMPLATE,
+      params: { offer: "Synap" },
+      actor,
+      ...extra,
+    });
+
+  it("copies the end state and the checks, keeps no method, and says where it came from", async () => {
+    const res = await start();
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.status).toBe("started");
+    // The loop runs a goal's METHOD: none, so never the template itself.
+    expect(res.track.playbookId).toBeNull();
+    expect(res.track.definitionSnapshot).toMatchObject({
+      playbookId: TEMPLATE,
+      version: 4,
+    });
+    expect(res.track.methodVersion).toBe("4");
+    expect(res.track.endState).toBe("A visitor understands Synap");
+    expect(res.track.criteria).toMatchObject([
+      {
+        key: "on-message",
+        statement: "The headline says what Synap is",
+        check: { hint: "Read it as a buyer of Synap" },
+      },
+      {
+        key: "posts-out",
+        // The count reads this goal's project, not the whole pod.
+        check: {
+          params: {
+            threshold: 3,
+            params: { profileSlug: "post", trackId: res.track.id },
+          },
+        },
+      },
+    ]);
+  });
+
+  it("a second start under the same name finds the first goal, even after the template changed", async () => {
+    const [first] = await trackRows(HOME);
+    await q(
+      `update playbooks set goal_template = 'Something else', version = 5 where id = $1`,
+      [TEMPLATE]
+    );
+    const again = await start();
+    if (again.status === "proposed") throw new Error("unreachable");
+    expect(again.status).toBe("exists");
+    expect(again.track.id).toBe(first!.id);
+    // A template update never changes a live goal.
+    expect(again.track.endState).toBe("A visitor understands Synap");
+    // A goal of ANOTHER origin asking for the name is still refused.
+    await expect(
+      startTrack({
+        projectId: HOME,
+        name: "Create a landing page",
+        actor: human,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("still counts as a use of the template", async () => {
+    expect(await countProjectsUsingMethods([TEMPLATE], human)).toEqual(
+      new Map([[TEMPLATE, 1]])
+    );
+  });
+
+  it("refuses a start that leaves a required answer out, and a template with too many checks", async () => {
+    await expect(start({ name: "No answer", params: {} })).rejects.toThrow(
+      /What it offers/
+    );
+    await expect(start({ name: "Six", playbookId: TOO_MANY })).rejects.toThrow(
+      /2 to 5/
+    );
+  });
+
+  it("what the caller says wins over the template", async () => {
+    const res = await start({ name: "Mine", endState: "My own words" });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.endState).toBe("My own words");
+    expect(res.track.criteria).toHaveLength(2);
+  });
+
+  it("takes the kind of work and the person's number from metadata.goal", async () => {
+    await q(
+      `update playbooks set metadata = $2::jsonb, params = $3::jsonb where id = $1`,
+      [
+        TEMPLATE,
+        JSON.stringify({
+          goal: { workKind: "project", thresholds: { "posts-out": "pieces" } },
+        }),
+        JSON.stringify([
+          { name: "offer", type: "text", required: true },
+          { name: "pieces", type: "number", required: true },
+        ]),
+      ]
+    );
+    const res = await start({
+      name: "Counted",
+      params: { offer: "Synap", pieces: 7 },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.workKind).toBe("project");
+    expect(res.track.criteria).toMatchObject([
+      {},
+      { check: { params: { threshold: 7 } } },
+    ]);
+    await q(
+      `update playbooks set metadata = '{}'::jsonb, params = $2::jsonb where id = $1`,
+      [
+        TEMPLATE,
+        JSON.stringify([{ name: "offer", type: "text", required: true }]),
+      ]
+    );
+  });
+
+  it("an AGENT's proposal carries the very text the goal will hold", async () => {
+    const res = await start({ name: "By an agent" }, agent as typeof human);
+    expect(res.status).toBe("proposed");
+    const data = h.permCalls.at(-1)!.data as Record<string, unknown>;
+    expect(data).toMatchObject({ playbookId: TEMPLATE });
+    expect(data.endState).toBeTruthy();
+    expect((data.criteria as unknown[]).length).toBe(2);
+  });
+
+  /** Approve what the last agent start filed, through the real executor. */
+  async function approve(data: Record<string, unknown>) {
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'create', $3::jsonb)`,
+      [proposalId, data.id, JSON.stringify({ data })]
+    );
+    return proposalExecRegistry.resolveExact("track/create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "track",
+        targetId: data.id,
+        proposalType: "create",
+        workspaceId: null,
+        sessionId: null,
+        projectId: HOME,
+        agentUserId: AGENT,
+        sourceMessageId: null,
+        // As stored: a round trip through jsonb.
+        data: JSON.parse(JSON.stringify({ data })),
+      },
+      payload: null,
+      userId: USER,
+      input: { proposalId },
+      ctx: {},
+      deps: {
+        reportProposalOutcome: () => {},
+        emitProposalReviewed: () => {},
+      },
+    } as unknown as ProposalExecutorArgs);
+  }
+  const goalRow = async (id: unknown) =>
+    (
+      await q<Record<string, any>>(
+        `select * from project_tracks where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+  const setTemplate = (fields: Record<string, unknown>) =>
+    q(
+      `update playbooks set goal_template = $2, criteria = $3::jsonb, stages = $4::jsonb, params = $5::jsonb, metadata = $6::jsonb, version = $7 where id = $1`,
+      [
+        TEMPLATE,
+        fields.goal ?? "A visitor understands {offer}",
+        JSON.stringify(fields.criteria ?? CHECKS),
+        JSON.stringify(fields.stages ?? []),
+        JSON.stringify(fields.params ?? OFFER),
+        JSON.stringify(fields.metadata ?? {}),
+        fields.version ?? 4,
+      ]
+    );
+  const OFFER = [{ name: "offer", type: "text", required: true }];
+
+  it("an approval starts what was proposed, though the template gained stages, a new text and a new version", async () => {
+    await setTemplate({});
+    const res = await start({ name: "Approved later" }, agent as typeof human);
+    expect(res.status).toBe("proposed");
+    const data = h.permCalls.at(-1)!.data as Record<string, any>;
+    expect(data).toMatchObject({
+      playbookId: TEMPLATE,
+      endState: "A visitor understands Synap",
+      params: { offer: "Synap" },
+      goalOrigin: { playbookId: TEMPLATE, version: 4 },
+    });
+    await setTemplate({
+      goal: "Another goal",
+      criteria: [CHECKS[0]],
+      stages: STAGES,
+      params: [],
+      version: 9,
+    });
+    h.links.length = 0;
+    expect(await approve(data)).toMatchObject({ success: true });
+    const row = await goalRow(data.id);
+    // Never a method: the loop has nothing of the template to run.
+    expect(row.playbook_id).toBeNull();
+    expect(row.current_stage).toBeNull();
+    expect(row.end_state).toBe(data.endState);
+    expect(row.criteria).toMatchObject(data.criteria);
+    expect(row.params).toEqual({ offer: "Synap" });
+    expect(row.method_version).toBe("4");
+    expect(row.definition_snapshot).toMatchObject({
+      playbookId: TEMPLATE,
+      version: 4,
+      stages: [],
+    });
+    expect(h.links).toContainEqual(
+      expect.objectContaining({ toId: TEMPLATE, linkType: "instantiated_from" })
+    );
+    await setTemplate({});
+  });
+
+  it("refuses a template that names something nothing fills, and never mistakes braces in an answer for it", async () => {
+    await setTemplate({ goal: "Launch {offer} for {selection}" });
+    await expect(start({ name: "Blank" })).rejects.toThrow(
+      /nothing fills selection/
+    );
+    await setTemplate({ goal: "Launch @{arg:offer}" });
+    const res = await start({
+      name: "Braces",
+      params: { offer: "the {Beta} plan" },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.endState).toBe("Launch the {Beta} plan");
+    await setTemplate({});
+  });
+
+  it("a proposal with no record of the template is refused, not filled with checks nobody saw", async () => {
+    const data = {
+      id: randomUUID(),
+      projectId: HOME,
+      playbookId: TEMPLATE,
+      name: "Filed before",
+      params: { offer: "Synap" },
+    };
+    await expect(approve(data)).rejects.toThrow(/changed since/);
+    await expect(
+      approve({ ...data, goalOrigin: { playbookId: TEMPLATE } })
+    ).rejects.toThrow(/cannot be read/);
+    expect(await goalRow(data.id)).toBeUndefined();
+  });
+
+  it("reopening keeps the origin, the answers and the checks, and never copies again", async () => {
+    await setTemplate({});
+    const first = await start({ name: "Reopened" });
+    if (first.status === "proposed") throw new Error("unreachable");
+    await q(
+      `update project_tracks set status = 'completed', verdict = 'not_met' where id = $1`,
+      [first.track.id]
+    );
+    await setTemplate({ goal: "Changed", criteria: [], version: 8 });
+    const again = await reopenTrack({ trackId: first.track.id, actor: human });
+    if (again.status === "proposed") throw new Error("unreachable");
+    expect(again.status).toBe("started");
+    expect(again.track).toMatchObject({
+      playbookId: null,
+      params: { offer: "Synap" },
+      endState: "A visitor understands Synap",
+      definitionSnapshot: { playbookId: TEMPLATE, version: 4 },
+    });
+    const criteria = again.track.criteria as Array<Record<string, any>>;
+    expect(criteria.map((c) => c.key)).toEqual(["on-message", "posts-out"]);
+    // The count follows the new version, not the closed goal.
+    expect(criteria[1]!.check.params.params.trackId).toBe(again.track.id);
+    // Starting the template again under that name finds the reopened goal.
+    const found = await start({ name: "Reopened" });
+    expect(found).toMatchObject({
+      status: "exists",
+      track: { id: again.track.id },
+    });
+    await setTemplate({});
+  });
+
+  it("a goal started before this, with the template as its method, reopens as it did", async () => {
+    const old = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, playbook_id, name, definition_snapshot, method_version, status, verdict, params, end_state)
+       values ($1, $2, $3, $4, 'From before', '{"stages":[]}'::jsonb, '3', 'completed', 'not_met', '{"offer":"Synap"}'::jsonb, 'Its own words')`,
+      [old, HOME, USER, TEMPLATE]
+    );
+    const again = await reopenTrack({ trackId: old, actor: human });
+    if (again.status === "proposed") throw new Error("unreachable");
+    expect(again.track).toMatchObject({
+      playbookId: TEMPLATE,
+      endState: "Its own words",
+      criteria: null,
+    });
+  });
+
+  it("refuses a start from a template that would leave braces, lose a number, or run a write", async () => {
+    const refused = async (fields: Record<string, unknown>, why: RegExp) => {
+      await setTemplate(fields);
+      await expect(
+        start({ name: "Never", params: { offer: "Synap" } })
+      ).rejects.toThrow(why);
+    };
+    await refused({ goal: "{ofer} is clear" }, /\{ofer\}.*offer/);
+    await refused(
+      { metadata: { goal: { thresholds: ["posts-out"] } } },
+      /metadata\.goal\.thresholds/
+    );
+    await refused(
+      {
+        criteria: [
+          CHECKS[0],
+          {
+            key: "w",
+            statement: "Written",
+            check: { kind: "capability", capability: "entity.update" },
+          },
+        ],
+      },
+      /may only read/
+    );
+    await setTemplate({});
+  });
+
+  it("writes an answer into a check's arguments, with its type", async () => {
+    await setTemplate({
+      params: [...OFFER, { name: "days", type: "number", required: true }],
+      criteria: [
+        CHECKS[0],
+        {
+          ...CHECKS[1],
+          check: {
+            ...CHECKS[1]!.check,
+            params: {
+              op: "lifecycle.board",
+              params: { profileSlug: "post", windowDays: "{days}" },
+              threshold: 1,
+            },
+          },
+        },
+      ],
+    });
+    const res = await start({
+      name: "Typed",
+      params: { offer: "Synap", days: 30 },
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.track.criteria).toMatchObject([
+      {},
+      { check: { params: { params: { windowDays: 30 } } } },
+    ]);
+    await setTemplate({});
+  });
+});
+
 describe("a live track's identity is its NAME (0317) — a method can run twice", () => {
   const NAMED = randomUUID();
   const liveCount = async () =>
@@ -1591,6 +2052,102 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     expect(again.track.id).toBe(reopened.track.id);
   });
 
+  it("opens on what the closed version opened on: its Home is carried over, and the old goal keeps it", async () => {
+    const started = await startTrack({
+      projectId: REOPEN,
+      name: "Make the landing page",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const oldId = started.track.id;
+    const home = randomUUID();
+    const pinned = randomUUID();
+    // Through the doors that write a Home and a pinned view on a pod.
+    const { setScopeHome } = await import("../../surfaces/scope-home.js");
+    const { insertAttachment } = await import("../../surfaces/attach.js");
+    const oldGoal = { kind: "track" as const, id: oldId };
+    await setScopeHome({
+      anchor: oldGoal,
+      choice: { kind: "view", viewId: home, title: "The page" },
+      userId: USER,
+    });
+    await insertAttachment({
+      anchor: oldGoal,
+      surface: { type: "view", id: pinned },
+      workspaceId: null,
+      createdBy: USER,
+      meta: {},
+    });
+    await setTrackStatus({
+      trackId: oldId,
+      status: "completed",
+      verdict: "met",
+      actor: human,
+    });
+    const reopened = await reopenTrack({ trackId: oldId, actor: human });
+    if (reopened.status === "proposed") throw new Error("unreachable");
+    const attached = async (goalId: string) =>
+      (
+        await q<{ to_id: string; slot: string | null; label: string | null }>(
+          `select to_id, metadata->>'slot' as slot, metadata->>'label' as label
+             from links where from_type = 'track' and from_id = $1 and link_type = 'attaches'
+             order by to_id`,
+          [goalId]
+        )
+      ).rows;
+    expect(await attached(reopened.track.id)).toEqual([
+      { to_id: home, slot: "detail", label: "The page" },
+    ]);
+    expect(await attached(oldId)).toHaveLength(2);
+  });
+
+  it("a Home that cannot be carried over undoes the reopen: no half-made goal, and a retry works", async () => {
+    const started = await startTrack({
+      projectId: REOPEN,
+      name: "Make the pricing page",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const oldId = started.track.id;
+    const home = randomUUID();
+    const { setScopeHome } = await import("../../surfaces/scope-home.js");
+    await setScopeHome({
+      anchor: { kind: "track", id: oldId },
+      choice: { kind: "view", viewId: home },
+      userId: USER,
+    });
+    await setTrackStatus({
+      trackId: oldId,
+      status: "completed",
+      verdict: "met",
+      actor: human,
+    });
+    const newer = async () =>
+      (
+        await q<{ id: string }>(
+          `select id from project_tracks where name = 'Make the pricing page' and id <> $1`,
+          [oldId]
+        )
+      ).rows;
+    await h.client!.exec(`
+      create or replace function fail_home_copy() returns trigger
+        language plpgsql as $$ begin raise exception 'home copy failed (test)'; end $$;
+      create trigger fail_home_copy before insert on links
+        for each row when (new.link_type = 'attaches') execute function fail_home_copy();
+    `);
+    try {
+      await expect(
+        reopenTrack({ trackId: oldId, actor: human })
+      ).rejects.toThrow();
+    } finally {
+      await h.client!.exec(`drop trigger if exists fail_home_copy on links`);
+    }
+    expect(await newer()).toEqual([]);
+    const reopened = await reopenTrack({ trackId: oldId, actor: human });
+    expect(reopened.status).toBe("started");
+    expect(await newer()).toHaveLength(1);
+  });
+
   it("refuses a live goal (nothing to reopen) and an old version already replaced", async () => {
     const live = await startTrack({
       projectId: REOPEN,
@@ -1623,6 +2180,43 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     ).rejects.toMatchObject({ code: "CONFLICT" });
     const v3 = await reopenTrack({ trackId: v2.track.id, actor: human });
     expect(v3.status).toBe("started");
+  });
+
+  it("a RELEASED replaces edge no longer makes a newer version: the old one reopens", async () => {
+    const v1 = await startTrack({
+      projectId: REOPEN,
+      name: "Ship the guide",
+      actor: human,
+    });
+    if (v1.status === "proposed") throw new Error("unreachable");
+    await setTrackStatus({
+      trackId: v1.track.id,
+      status: "completed",
+      verdict: "not_met",
+      actor: human,
+    });
+    const v2 = await reopenTrack({ trackId: v1.track.id, actor: human });
+    if (v2.status === "proposed") throw new Error("unreachable");
+    await setTrackStatus({
+      trackId: v2.track.id,
+      status: "archived",
+      verdict: "no_longer_needed",
+      actor: human,
+    });
+    // Live edge: v1 is an old version, refused.
+    await expect(
+      reopenTrack({ trackId: v1.track.id, actor: human })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // The edge is released (the row stays): v2 no longer replaces v1.
+    await q(
+      `update links set state = 'released', released_at = now(), released_by = $3
+         where from_type = 'track' and from_id = $1 and to_type = 'track' and to_id = $2 and link_type = 'replaces'`,
+      [v2.track.id, v1.track.id, USER]
+    );
+    const v3 = await reopenTrack({ trackId: v1.track.id, actor: human });
+    expect(v3.status).toBe("started");
+    if (v3.status === "proposed") throw new Error("unreachable");
+    expect(await replacesEdges(v3.track.id)).toEqual([v1.track.id]);
   });
 
   it("an AGENT reopen is proposed with the version it replaces; approval starts it AND links it", async () => {
@@ -1706,7 +2300,8 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
     trackId: string,
     opts: {
       status?: string;
-      keys?: string[];
+      /** A key alone is `crit(key)`; a criterion is carried as given. */
+      keys?: Array<string | { key: string }>;
       outputs?: unknown[];
       agentIds?: string[];
     } = {}
@@ -1721,7 +2316,9 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
         trackId,
         GOALS2,
         opts.status ?? "active",
-        JSON.stringify((opts.keys ?? []).map((k) => crit(k))),
+        JSON.stringify(
+          (opts.keys ?? []).map((k) => (typeof k === "string" ? crit(k) : k))
+        ),
         JSON.stringify(opts.outputs ?? []),
         opts.agentIds ?? [],
       ]
@@ -2132,7 +2729,7 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
     });
     const run = await fileSession(id, {
       status: "closed",
-      keys: ["copy", "legal"],
+      keys: [crit("copy", "human"), crit("legal", "human")],
     });
     // A delegate (not the judge) grades their own run: a CLAIM.
     await grade(run, "copy", "pass", "human", STRANGER, "2026-10-21T10:00:00Z");
@@ -2424,5 +3021,73 @@ describe("expectedStatus — a status move decided on a stale read (D1)", () => 
       )
     ).rows;
     expect(p!.status).toBe("pending");
+  });
+});
+
+// ONE ROW PER FACT (lead review of W-a, 15 Dec 2026): the goal's owed fact
+// and the track repository's echo are the SAME events row. The service
+// hands the repository the fact's id and time, the owed delivery finds the
+// echo under them (`owedEventLogged`) and adopts it instead of appending a
+// second. Negative control: drop the receipt from `transitionStatus` and the
+// delivery appends a second `track.update.completed` row.
+describe("a goal's owed fact adopts its repository echo: one events row (W-a)", () => {
+  beforeAll(async () => {
+    // The REAL outbox (0502: its seq, its array and its defaults), which the
+    // real dispatch below claims and settles.
+    await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+    await h.client!.exec(
+      readFileSync(
+        fileURLToPath(
+          new URL(
+            "../../../../../database/migrations/0502_event_outbox.sql",
+            import.meta.url
+          )
+        ),
+        "utf8"
+      )
+    );
+  });
+
+  it("one status move writes exactly ONE track.update.completed row", async () => {
+    const actualEvents =
+      await vi.importActual<typeof import("@synap/events")>("@synap/events");
+    const ONE_ROW = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'One row', 'active')`,
+      [ONE_ROW, USER]
+    );
+    const started = await startTrack({
+      projectId: ONE_ROW,
+      name: "One row per fact",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const trackId = started.track.id;
+
+    h.persistEvents = true;
+    h.emits.length = 0;
+    await setTrackStatus({ trackId, status: "paused", actor: human });
+    // The owed fact, as the service handed it to `oweAndDispatch`: owe and
+    // deliver it for real (what `oweAndDispatch` does).
+    const fact = h.emits.find(
+      (e) => e.subjectType === "track" && e.action === "update"
+    ) as Parameters<typeof actualEvents.oweEvent>[1] | undefined;
+    expect(fact?.id).toBeTruthy();
+    const owed = await actualEvents.oweEvent(db, fact!);
+    await actualEvents.dispatchOwed(owed);
+
+    const rows = await q<{ id: string }>(
+      `select id from events where type = 'track.update.completed' and subject_id = $1`,
+      [trackId]
+    );
+    expect(rows.rows.map((r) => r.id)).toEqual([owed.id]);
+    const [delivered] = (
+      await q<{ event_id: string | null }>(
+        `select event_id from event_outbox where id = $1`,
+        [owed.id]
+      )
+    ).rows;
+    // Adopted: the echo IS the fact's row.
+    expect(delivered?.event_id).toBe(owed.id);
   });
 });

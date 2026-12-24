@@ -7,6 +7,9 @@ name: Red main
 # Tripwire: scripts/ci/culprit-finder.tripwire.test.ts.
 #
 #   name    a push run of CI on main that ended `failure`
+#   rerun   only when the name job's re-run rule allows it (attempt 1, a red
+#           no commit of the range reaches): every job re-run once, nobody
+#           named for that attempt
 #   bisect  only when the mapping leaves a file unsettled: re-runs those files
 #           at a few commits. Runs merged code, so it holds NO token and NO pod
 #           or bot secret, and its result is checked by `post`.
@@ -46,9 +49,13 @@ on:
 permissions: {}
 
 concurrency:
-  # One naming per red run; the sweeps one at a time (two must never open
-  # two reverts).
-  group: red-main-${{ github.event_name == 'workflow_run' && format('name-{0}', github.event.workflow_run.id) || 'sweep' }}
+  # One naming per red run. The sweeps run one at a time through the sweep
+  # JOB's own group (red-main-sweep), so a schedule or dispatch run gets a
+  # group of its own here: until 1 Dec 2026 it was `red-main-sweep` too, and
+  # a job waiting on the group its own workflow holds is a deadlock GitHub
+  # fails at once (0 steps, no runner, no annotation): 115 of 118 scheduled
+  # sweeps from 30 Oct (run 46535259998).
+  group: red-main-${{ github.event_name == 'workflow_run' && format('name-{0}', github.event.workflow_run.id) || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -70,11 +77,19 @@ jobs:
       # the record check run on the red commit
       checks: write
       # the comment on the culprit PR
+      # A comment on a PULL REQUEST (POST issues/<n>/comments) needs
+      # pull-requests: write; with issues: write alone GitHub answered 403
+      # "Resource not accessible by integration" (post job 142082385800,
+      # #1466): no culprit comment ever landed before 1 Dec 2026.
       issues: write
-      pull-requests: read
+      pull-requests: write
     outputs:
       bisect: ${{ steps.name.outputs.bisect }}
       plan: ${{ steps.name.outputs.plan }}
+      rerun: ${{ steps.name.outputs.rerun }}
+      rerun_run: ${{ steps.name.outputs.rerun_run }}
+      rerun_sha: ${{ steps.name.outputs.rerun_sha }}
+      rerun_text: ${{ steps.name.outputs.rerun_text }}
     steps:
       # main's history: the commits since the last all-green main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +97,7 @@ jobs:
           fetch-depth: 60
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -96,6 +111,47 @@ jobs:
           SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}
           SYNAP_POD_WORKSPACE_ID: ${{ vars.SYNAP_POD_WORKSPACE_ID }}
           CULPRIT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+  # THE RE-RUN RULE (scripts/ci/culprit-finder.mjs rerunDecision): a red that
+  # no commit since the last all-green main can reach is re-run ONCE, every
+  # job, before anyone is named. GitHub re-runs only a FINISHED run, so this
+  # cannot live in ci.yml. It holds the only `actions: write` of this
+  # workflow, checks nothing out and runs no repository code: two `gh api`
+  # calls. It refuses any run already past attempt 1 (never a loop), and
+  # notes what it did on the red commit (check run "Red main: auto re-run",
+  # which the revert sweep never reads as a record).
+  rerun:
+    name: Re-run every job (no commit reaches the red)
+    needs: name
+    if: ${{ needs.name.outputs.rerun == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun
+      actions: write
+      # the note on the red commit
+      checks: write
+    steps:
+      - name: Re-run every job of the red run (attempt 1 only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.name.outputs.rerun_run }}
+          SHA: ${{ needs.name.outputs.rerun_sha }}
+          TEXT: ${{ needs.name.outputs.rerun_text }}
+        run: |
+          attempt=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+          if [ "$attempt" != "1" ]; then
+            echo "::error::run $RUN_ID is at attempt $attempt: a run is re-run at most once"
+            exit 1
+          fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun"
+          gh api -X POST "repos/$REPO/check-runs" \
+            -f name="Red main: auto re-run" -f head_sha="$SHA" \
+            -f status=completed -f conclusion=neutral \
+            -f "output[title]=Every job of run $RUN_ID re-run once (attempt 2)" \
+            -f "output[summary]=$TEXT" >/dev/null
+          printf '%s\n\nRe-run requested: https://github.com/%s/actions/runs/%s (attempt 2).\n' "$TEXT" "$REPO" "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
   bisect:
     name: Bisect the failing files
@@ -113,7 +169,9 @@ jobs:
     # fresh database per probe (scripts/ci/culprit-finder.mjs makeProbe).
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -137,7 +195,7 @@ jobs:
       - name: Keep the default branch's finder
         run: |
           mkdir -p "$RUNNER_TEMP/finder/scripts/ci"
-          cp scripts/ci/culprit-finder.mjs scripts/ci/affected.mjs scripts/ci/import-graph.mjs scripts/ci/release-gate-wait.mjs "$RUNNER_TEMP/finder/scripts/ci/"
+          cp scripts/ci/culprit-finder.mjs scripts/ci/affected.mjs scripts/ci/import-graph.mjs scripts/ci/queue-verdict.mjs scripts/ci/release-gate-wait.mjs "$RUNNER_TEMP/finder/scripts/ci/"
           cp scripts/tripwire-discovery.mjs scripts/pod-observation.mjs scripts/strip-comments.mjs "$RUNNER_TEMP/finder/scripts/"
 
       # The read-only Reader App lays out the private siblings the
@@ -169,15 +227,16 @@ jobs:
     permissions:
       contents: read
       checks: write
+      # the comment on the culprit PR (pull-requests: write, see the name job)
       issues: write
-      pull-requests: read
+      pull-requests: write
     steps:
       # The DEFAULT branch's finder, never the bisect job's copy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -199,6 +258,7 @@ jobs:
     # 29 Oct, so a culprit's 30-min grace never ended. One sweep at a time;
     # a newer pending tick replaces an older one.
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'sweep') }}
+    # Never equal to the workflow-level group of any event (see the top).
     concurrency:
       group: red-main-sweep
       cancel-in-progress: false
@@ -210,9 +270,10 @@ jobs:
       contents: read
       actions: read
       checks: read
-      # the once-only "held" / "reverted" notes on the culprit PR
+      # the once-only "held" / "reverted" notes on the culprit PR (a PR
+      # comment needs pull-requests: write, see the name job)
       issues: write
-      pull-requests: read
+      pull-requests: write
     env:
       REVERT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
     steps:
@@ -222,7 +283,7 @@ jobs:
           fetch-depth: 200
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -232,7 +293,7 @@ jobs:
         id: bot-token
         if: ${{ env.REVERT_CONFIGURED == 'true' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.SYNAP_MERGE_BOT_APP_ID }}
           private-key: ${{ secrets.SYNAP_MERGE_BOT_KEY }}

@@ -76,6 +76,7 @@ import {
   inArray,
   drizzleSql,
   getWorkspaceMembership,
+  normalizeEnumOptions,
   automations as automationsTable,
 } from "@synap/database";
 import {
@@ -112,14 +113,35 @@ import {
 import type { WorkspaceDefinitionInput } from "@synap/database";
 import type { Context } from "../../context.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import {
+  effectiveInstallScope,
+  installReachOf,
+  installReachOfKind,
+  mayInstallAt,
+  POD_INSTALL_SCOPE,
+  type InstallReach,
+  type InstallScope,
+} from "./install-scope.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
+import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
+import { isPackDefinition } from "../pack-definition.js";
+import { composeBaseSpace } from "../installed-template-space.js";
+import { isWorkspaceCompose } from "../preflight-compose-target.js";
 import {
   createCapabilityFromDefinition,
   type CreateCapabilityOptions,
   type CreateCapabilityResult,
 } from "./create-from-definition.js";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+// Type-only: the enabler is imported at its call site, only when an install
+// turns something on (it pulls the enable doors' graph).
+import type { EnableOnInstall } from "./enable-on-install.js";
+import type { EnableManyItemResult } from "./enable-many.js";
+// Type-only: the resolver is imported dynamically at its call site (it imports
+// this module for its cell and skill dependencies).
+import type { ResolvedPackageDependency } from "../package-dependency-resolver.js";
 // Type-only (erased at runtime) — the applier itself is imported dynamically at
 // its call site, mirroring the approve-executors, so this module never pulls the
 // post-workspace layer graph into an eager import cycle.
@@ -155,10 +177,26 @@ import {
   type InstalledToolWebhook,
 } from "../webhooks/provision-inbound-webhook.js";
 import { requireUserId } from "../../utils/user-scoped.js";
-import { capabilityElementOf, skillElementOf } from "./package-element.js";
-import { installAgentTemplate } from "../agent-templates/install.js";
+import { attachTemplateInstallContext } from "../../utils/template-install-failure.js";
+import {
+  capabilityDependenciesOf,
+  capabilityElementOf,
+  openPackage,
+  type OpenedPackage,
+  skillElementOf,
+} from "./package-element.js";
+import {
+  installAgentTemplate,
+  isOfficialAgentTemplate,
+} from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
+import {
+  deriveCapabilityAuth,
+  type CapabilityAuthSource,
+} from "@synap-core/types/capability-manifest";
+import type { MarketInstallConnection } from "./capability-catalog.js";
 
 const logger = createLogger({ module: "marketplace-install" });
 
@@ -261,7 +299,13 @@ const FETCH_TIMEOUT_MS = 8000;
 async function fetchFullPackageDefinition(
   source: string,
   slug: string,
-  version?: string | null
+  version: string | null | undefined,
+  /**
+   * The pod's catalog lists this package (a cache row). The CP answers 404,
+   * never 403, for a private package to anyone but its author, so a 404 for
+   * a package the catalog never listed is first of all "not in the catalog".
+   */
+  listed: boolean
 ): Promise<Record<string, unknown>> {
   const url = version
     ? `${source}/api/packages/${encodeURIComponent(slug)}/${encodeURIComponent(version)}`
@@ -269,7 +313,10 @@ async function fetchFullPackageDefinition(
 
   let res: Response;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    res = await fetch(url, {
+      headers: TEMPLATE_LEVEL_HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
   } catch {
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
@@ -284,6 +331,12 @@ async function fetchFullPackageDefinition(
   // then, name the cause and the workaround rather than a generic 500.
   // TODO(identity-seam): authenticate this fetch AS the installing user/author
   // (pod→CP user-scoped auth) so private packages become fetchable server-side.
+  if (res.status === 404 && !listed) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Cannot install "${slug}": the catalog has no public package "${slug}" (nothing was provisioned). Check the slug and kind with market.search. If it is your own private package, this pod cannot fetch it yet: install it from the browser.`,
+    });
+  }
   if (res.status === 401 || res.status === 403 || res.status === 404) {
     throw new TRPCError({
       code: res.status === 404 ? "NOT_FOUND" : "FORBIDDEN",
@@ -315,7 +368,7 @@ async function resolveDefinition(
   version?: string | null
 ): Promise<Record<string, unknown>> {
   if (entry.definition) return entry.definition;
-  return fetchFullPackageDefinition(entry.source, entry.slug, version);
+  return fetchFullPackageDefinition(entry.source, entry.slug, version, true);
 }
 
 /**
@@ -339,7 +392,7 @@ async function resolveDefinitionByKey(
       message: `Marketplace entry "${slug}" isn't in the catalog cache and no Control Plane is configured to re-resolve it — search first with market.search.`,
     });
   }
-  return fetchFullPackageDefinition(source, slug, version);
+  return fetchFullPackageDefinition(source, slug, version, false);
 }
 
 /** The renderer-source shape a cell install needs, whether it came from the
@@ -429,7 +482,10 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
   try {
     res = await fetch(
       `${source}/api/marketplace/cells?q=${encodeURIComponent(cellKey!)}`,
-      { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+      {
+        headers: TEMPLATE_LEVEL_HEADERS,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }
     );
   } catch {
     throw new TRPCError({
@@ -484,6 +540,17 @@ async function resolveCellDefinitionByKey(slug: string): Promise<{
  * know, or a cached cell row that carries no renderer source.
  */
 export async function resolveCatalogDefinition(
+  kind: CatalogKind,
+  slug: string,
+  entry: CatalogCacheRowFull | null,
+  version?: string | null
+): Promise<OpenedPackage | null> {
+  const listed = await readCatalogDefinition(kind, slug, entry, version);
+  return listed && openPackage(kind, listed);
+}
+
+/** The definition as the catalog serves it; {@link resolveCatalogDefinition}. */
+async function readCatalogDefinition(
   kind: CatalogKind,
   slug: string,
   entry: CatalogCacheRowFull | null,
@@ -558,6 +625,10 @@ export const capabilityInstallParamsSchema = z.record(z.string(), z.unknown());
  * the two collection fields the applier iterates unguarded and threads
  * install-time `params` into the governed `createCapabilityFromDefinition`.
  *
+ * What the package `require`s is installed FIRST, here, so every door honours
+ * it (`ensureCapabilityDependencies`); the result lists the resolved
+ * dependencies when there were any.
+ *
  * It then provisions the inbound webhook of every installed tool a provider
  * calls back (`provisionInstalledToolWebhooks`) and returns each URL with the
  * one manual step on the provider's side, so every install door shows it. Only
@@ -569,7 +640,13 @@ export async function applyCapabilityDefinition(
   params: Record<string, unknown> | undefined,
   ctx: Context,
   opts: CreateCapabilityOptions = {}
-): Promise<CreateCapabilityResult & { webhooks: InstalledToolWebhook[] }> {
+): Promise<
+  CreateCapabilityResult & {
+    webhooks: InstalledToolWebhook[];
+    dependencies?: ResolvedPackageDependency[];
+  }
+> {
+  const dependencies = await ensureCapabilityDependencies(definition, ctx);
   const result = await createCapabilityFromDefinition(
     // A CP capability PACKAGE arrives wrapped (`{capability:{…}}`): unwrap it
     // here, where every door converges (`capabilityElementOf`).
@@ -588,7 +665,82 @@ export async function applyCapabilityDefinition(
     result.created.tools,
     requireUserId(ctx.userId)
   );
-  return { ...result, webhooks };
+  return {
+    ...result,
+    webhooks,
+    ...(dependencies.length > 0 ? { dependencies } : {}),
+  };
+}
+
+/**
+ * Install what a capability package `require`s before the capability itself
+ * (`capabilityDependenciesOf`: its declared `dependencies`, and an add-on's
+ * base). The resolution is the package-dependency resolver's own capability
+ * branch, the one the template graph runs (`resolveCapabilityDependencies`): a
+ * dependency already installed for the whole pod or in the target space is
+ * `found`, a missing one installs from Synap's catalog through the governed
+ * capability applier. A tool installs only the tools it requires.
+ *
+ * Where a template treats a dependency it could not install as non-fatal, a
+ * capability does not: its actions call what it requires by name and would
+ * fail only when they run ("Tool not found"). So ANY dependency that is still
+ * absent (a capability that could not be installed, or another kind that is
+ * not there) refuses the install, naming what to install first, before
+ * anything of this capability is written.
+ *
+ * The dependencies install under the caller's own authority: its user, the
+ * space it installs into (or the pod), and its agent when an agent acts, so
+ * the governed applier proposes for an agent exactly as for the install itself.
+ */
+async function ensureCapabilityDependencies(
+  definition: unknown,
+  ctx: Context
+): Promise<ResolvedPackageDependency[]> {
+  const element = capabilityElementOf(definition) as {
+    key?: unknown;
+    name?: unknown;
+  } | null;
+  const key = typeof element?.key === "string" ? element.key : undefined;
+  // A package never requires itself.
+  const declared = capabilityDependenciesOf(definition).filter(
+    (d) => d.slug !== key
+  );
+  if (declared.length === 0) return [];
+  const displayName =
+    typeof element?.name === "string" ? element.name : (key ?? "This tool");
+  if (declared.some((d) => (d.relation ?? "require") === "compose")) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `"${displayName}" declares a compose dependency; a capability can only require what it needs. Nothing was installed.`,
+    });
+  }
+  const { resolveCapabilityDependencies } =
+    await import("../package-dependency-resolver.js");
+  const installed = await resolveCapabilityDependencies({
+    dependencies: declared,
+    userId: requireUserId(ctx.userId),
+    agentUserId: ctx.agentUserId ?? undefined,
+    workspaceId: ctx.workspaceId ?? null,
+  });
+  const absent = installed.filter((d) => d.action === "required-absent");
+  if (absent.length > 0) {
+    const names = absent.map((d) => `"${d.slug}"`).join(", ");
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `"${displayName}" needs ${names} installed first, and ${
+        absent.length === 1 ? "it" : "they"
+      } could not be installed now: ${absent
+        .map((d) => d.message ?? d.slug)
+        .join(
+          " "
+        )} Install ${names}, then install "${displayName}" again. Nothing of "${displayName}" was installed.`,
+      cause: {
+        code: "CAPABILITY_DEPENDENCY_MISSING",
+        missing: absent.map((d) => d.slug),
+      },
+    });
+  }
+  return installed;
 }
 
 /**
@@ -621,6 +773,15 @@ export interface ApplyMarketInstallInput {
    * later.
    */
   proposedListingSha256?: string | null;
+  /**
+   * What a capability install turns ON once applied (`enable-on-install.ts`,
+   * founder 13 Dec 2026, card tools-on-by-default on session 97983dfa): `all`
+   * when a person installs from pod admin (derived from the server context,
+   * `installEnableMode`), `reads` when a person approves an agent's install,
+   * `none` (the default) for every other caller. An agent caller is always
+   * `none`.
+   */
+  enableOnInstall?: EnableOnInstall;
   /** Stamp uses / seed filing onto this project. */
   projectId?: string;
   /** Human-typed engagement name — mint/reuse Project (agents must use projectId). */
@@ -638,7 +799,7 @@ export interface ApplyMarketInstallInput {
    * from this very catalog row (`runMarketInstall` does, to disclose its
    * risks first). Skips the second fetch; the trust gate still runs here.
    */
-  verifiedDefinition?: Record<string, unknown>;
+  verifiedDefinition?: OpenedPackage;
 }
 
 type Bag = Record<string, unknown>;
@@ -774,10 +935,10 @@ function refuseTakeover(
  * field the pod-wide kind already has, would change that kind for every
  * space (`assertNoPodWideKindChange`). Refused the same way.
  */
-async function assertNoTakeover(
+export async function assertNoTakeover(
   source: CatalogSource,
   kind: CatalogKind,
-  definition: Record<string, unknown>,
+  definition: OpenedPackage,
   target: {
     params: Record<string, unknown>;
     workspaceId: string | null;
@@ -793,16 +954,8 @@ async function assertNoTakeover(
     target.workspaceId
   );
 
-  // Capability keys: installed on this pod, or used by Synap's catalog. A
-  // capability package may also nest its definition under `capability`.
-  const keys = [
-    ...new Set(
-      [
-        ...claims.map((c) => c.def),
-        ...(kind === "capability" ? [bagOf(definition.capability)] : []),
-      ].flatMap((d) => textOf(d?.key) ?? [])
-    ),
-  ];
+  // Capability keys: installed on this pod, or used by Synap's catalog.
+  const keys = [...new Set(claims.flatMap((c) => textOf(c.def.key) ?? []))];
   if (keys.length > 0) {
     const [installed] = await db
       .select({
@@ -899,6 +1052,12 @@ async function assertNoTakeover(
       } else if (name) {
         toolNames.push(name);
       }
+      // Several ways to connect: the install adopts a row already holding a
+      // method's credential, so each method's ref is a claim like a tool's.
+      for (const m of bagsOf(t.methods)) {
+        const methodRef = textOf(m.credentialRef);
+        if (methodRef && !ownRefs.has(methodRef)) toolRefs.push(methodRef);
+      }
     }
     if (toolRefs.length > 0) {
       const [hit] = await db
@@ -948,7 +1107,7 @@ async function assertNoTakeover(
 
   if (kind === "template") {
     await assertNoNamedClash(source, definition, target);
-    await assertNoPodWideKindChange(source, definition);
+    await assertNoPodWideKindChange(source, definition, target);
   }
 }
 
@@ -1086,34 +1245,72 @@ async function assertNoNamedClash(
   }
 }
 
-/** See `assertNoTakeover`: a template may not change a pod-wide kind. */
+/**
+ * The options of one field, as a comparable string: the same keys with the same
+ * categories, in any order. Labels and tones are not part of it — they do not
+ * change what a value means for another space. Empty when there are none.
+ */
+function optionsSignature(...candidates: unknown[]): string {
+  for (const c of candidates) {
+    const options = normalizeEnumOptions(c);
+    if (options) {
+      return options
+        .map((o) => `${o.key}\u0000${o.category ?? ""}`)
+        .sort()
+        .join("\u0001");
+    }
+  }
+  return "";
+}
+
+/**
+ * See `assertNoTakeover`: a template may not change a pod-wide kind. Two things
+ * are let through, because neither changes the kind for anyone else:
+ * - options identical to what the pod already has for the field (the same keys
+ *   and categories, in any order) — an overlay may restate them;
+ * - a kind this same package (same source + slug) created earlier, which is its
+ *   own upgrade. A template-created kind is owned by the space it came from
+ *   (`profiles.owner_id`), and that space carries the package's stamp
+ *   (`workspaces.package_slug`).
+ */
 async function assertNoPodWideKindChange(
   source: CatalogSource,
-  definition: Record<string, unknown>
+  definition: Record<string, unknown>,
+  target: { packageSlug: string }
 ): Promise<void> {
   const withLifecycle = new Set<string>();
-  const withOptions = new Map<string, string[]>();
+  /** kind slug → field slug → the options this template declares for it. */
+  const withOptions = new Map<string, Map<string, string>>();
   for (const p of bagsOf(definition.profiles)) {
     const slug = textOf(p.slug);
     if (!slug) continue;
     if (p.lifecycle) withLifecycle.add(slug);
-    const fields = [
-      ...bagsOf(p.properties).filter(
-        (f) =>
-          (Array.isArray(f.enumValues) && f.enumValues.length > 0) ||
-          (Array.isArray(f.enumOptions) && f.enumOptions.length > 0)
-      ),
-      ...bagsOf(p.propertyDefs).filter((f) => {
-        const options = bagOf(f.constraints)?.enum;
-        return Array.isArray(options) && options.length > 0;
-      }),
-    ].flatMap((f) => textOf(f.slug) ?? []);
-    if (fields.length > 0) withOptions.set(slug, fields);
+    const declared = new Map<string, string>();
+    for (const f of bagsOf(p.properties)) {
+      const fieldSlug = textOf(f.slug);
+      const signature = optionsSignature(f.enumOptions, f.enumValues);
+      if (fieldSlug && signature) declared.set(fieldSlug, signature);
+    }
+    for (const f of bagsOf(p.propertyDefs)) {
+      const fieldSlug = textOf(f.slug);
+      const constraints = bagOf(f.constraints);
+      const signature = optionsSignature(
+        constraints?.enumOptions,
+        constraints?.enum
+      );
+      if (fieldSlug && signature) declared.set(fieldSlug, signature);
+    }
+    if (declared.size > 0) withOptions.set(slug, declared);
   }
   const slugs = [...new Set([...withLifecycle, ...withOptions.keys()])];
   if (slugs.length === 0) return;
   const podWide = await db
-    .select({ id: profiles.id, slug: profiles.slug })
+    .select({
+      id: profiles.id,
+      slug: profiles.slug,
+      ownerKind: profiles.ownerKind,
+      ownerId: profiles.ownerId,
+    })
     .from(profiles)
     .where(
       and(
@@ -1123,6 +1320,14 @@ async function assertNoPodWideKindChange(
     )
     .limit(slugs.length);
   for (const shared of podWide) {
+    if (shared.ownerKind === "workspace" && shared.ownerId) {
+      const [owner] = await db
+        .select({ packageSlug: workspaces.packageSlug })
+        .from(workspaces)
+        .where(eq(workspaces.id, shared.ownerId))
+        .limit(1);
+      if (owner?.packageSlug === target.packageSlug) continue;
+    }
     if (withLifecycle.has(shared.slug)) {
       refuseTakeover(
         source,
@@ -1131,20 +1336,28 @@ async function assertNoPodWideKindChange(
         "every space on this pod shares"
       );
     }
-    const fields = withOptions.get(shared.slug);
-    if (!fields?.length) continue;
-    const [field] = await db
-      .select({ slug: propertyDefs.slug })
+    const declared = withOptions.get(shared.slug);
+    if (!declared?.size) continue;
+    const existing = await db
+      .select({
+        slug: propertyDefs.slug,
+        constraints: propertyDefs.constraints,
+      })
       .from(propertyDefs)
       .where(
         and(
           eq(propertyDefs.profileId, shared.id),
           isNull(propertyDefs.workspaceId),
-          inArray(propertyDefs.slug, fields)
+          inArray(propertyDefs.slug, [...declared.keys()])
         )
       )
-      .limit(1);
-    if (field) {
+      .limit(declared.size);
+    for (const field of existing) {
+      const live = bagOf(field.constraints);
+      const same =
+        optionsSignature(live?.enumOptions, live?.enum) ===
+        declared.get(field.slug);
+      if (same) continue;
       refuseTakeover(
         source,
         `new options for "${field.slug}" on the kind`,
@@ -1198,6 +1411,47 @@ async function applyRendererBundleInstall(
 }
 
 /**
+ * Whether the tool just installed can reach its service: the installed card's
+ * own connection (`buildCapabilityCatalog` → `deriveConnection`, the one the
+ * Tools page and the tool's page draw), never a second derivation. `state` is
+ * null only when no tool of the package needs a connection
+ * (`deriveCapabilityAuth`, the shared "what it needs" rule). A card that
+ * cannot be read, or is not found, is `unverified`: never `connected`.
+ */
+export async function installedConnectionOf(input: {
+  definition: unknown;
+  capabilityId: string | null;
+  userId: string;
+}): Promise<MarketInstallConnection> {
+  const element = capabilityElementOf(input.definition);
+  const need =
+    element && typeof element === "object"
+      ? deriveCapabilityAuth(element as CapabilityAuthSource)
+      : null;
+  if (need && !need.required) return { required: false, state: null };
+  if (input.capabilityId) {
+    try {
+      const { buildCapabilityCatalog, installConnectionOfCard } =
+        await import("./capability-catalog.js");
+      const cards = await buildCapabilityCatalog({
+        userId: input.userId,
+        key: input.capabilityId,
+      });
+      const card = cards.find(
+        (c) => c.source === "installed" && c.id === input.capabilityId
+      );
+      if (card) return installConnectionOfCard(card.connection);
+    } catch (err) {
+      logger.warn(
+        { err, capabilityId: input.capabilityId },
+        "market.install could not read the installed tool's connection"
+      );
+    }
+  }
+  return { required: true, state: "unverified" };
+}
+
+/**
  * The ONE apply function per kind. Called by BOTH the direct-operator path
  * (market.install builtin verb, no agent involved) and the `capability.install`
  * approve-executor (post-approval re-entry) — never re-implemented twice.
@@ -1244,7 +1498,7 @@ export async function applyMarketInstall(
   // A source a person added: the trust gate runs HERE too, so an approved
   // proposal re-checks it (a source blocked or turned showcase since the
   // proposal was filed installs nothing). The approver is a person.
-  let listed: Record<string, unknown> | null = null;
+  let listed: OpenedPackage | null = null;
   if (!source.official) {
     if (!entry) {
       throw new TRPCError({
@@ -1270,7 +1524,9 @@ export async function applyMarketInstall(
         cause: { code: "MARKET_SOURCE_REFUSED" },
       });
     }
-    listed = input.verifiedDefinition ?? (await resolveListedDefinition(entry));
+    listed =
+      input.verifiedDefinition ??
+      openPackage(input.kind, await resolveListedDefinition(entry));
     await assertNoTakeover(source, input.kind, listed, {
       params: input.params ?? {},
       workspaceId: input.workspaceId,
@@ -1278,7 +1534,9 @@ export async function applyMarketInstall(
       packageSlug: pslug,
     });
   }
-  const supplied = input.definition ?? listed;
+  const supplied = input.definition
+    ? openPackage(input.kind, input.definition)
+    : listed;
 
   // A CAPABILITY is resolvable WITHOUT a cache row. Opt-in capabilities
   // (syncByDefault:false, e.g. unipile-linkedin, arch-backend) never enter
@@ -1315,6 +1573,9 @@ export async function applyMarketInstall(
       workspaceId: input.workspaceId,
       workspaceRole,
     } as unknown as Context;
+    // What it requires is installed first, inside the shared apply step, under
+    // this install's authority (an agent's install reaches here only once a
+    // person approved it).
     const result = await applyCapabilityDefinition(
       definition,
       input.params,
@@ -1322,11 +1583,38 @@ export async function applyMarketInstall(
       // Only Synap's own catalog may ship a reader for more than one domain.
       { officialSource: source.official }
     );
+    // What the install turns on: everything for a person's own install, the
+    // reads for an approved agent's install, nothing for any other caller
+    // (founder 13 Dec 2026, card tools-on-by-default on session 97983dfa).
+    // The applier above still lands every row off for every door.
+    const enableMode: EnableOnInstall = input.agentUserId
+      ? "none"
+      : (input.enableOnInstall ?? "none");
+    let enabled: EnableManyItemResult[] = [];
+    if (enableMode !== "none") {
+      const { enableInstalledActions } = await import("./enable-on-install.js");
+      enabled = await enableInstalledActions({
+        userId: input.userId,
+        mode: enableMode,
+        created: result.created,
+        door: "market.install",
+      });
+    }
+    // Whether it can reach its service, said by the card the Tools page
+    // draws: an install never reads "works" for a tool still unconnected.
+    const connection = await installedConnectionOf({
+      definition,
+      capabilityId: result.created?.container?.id ?? null,
+      userId: input.userId,
+    });
     return {
       kind: "capability",
       key: result.capabilityKey,
       created: result.created,
       webhooks: result.webhooks,
+      connection,
+      ...(result.dependencies ? { dependencies: result.dependencies } : {}),
+      ...(enabled.length > 0 ? { enabled } : {}),
     };
   }
 
@@ -1466,11 +1754,39 @@ export async function applyMarketInstall(
       // (runMarketInstall), so every path that reaches here acts on a human's
       // authority — the operator's own call, or the approver's.
       const { applyTemplate } = await import("../template-apply/index.js");
+      // Check-then-apply: every dependency of the package is checked BEFORE
+      // the first one is written, and ONE refusal names every part that would
+      // fail (`pack-install-plan.ts`). A template install is not atomic and
+      // there is no uninstall, so a later part failing must never be found
+      // out after the earlier ones landed.
+      const { assertPackInstallPlan } = await import("./pack-install-plan.js");
+      await assertPackInstallPlan({
+        definition: definition as unknown as { dependencies?: [] },
+        userId: input.userId,
+        source: source.official ? undefined : source.id,
+        workspaceId: input.workspaceId,
+        selfSlug: pslug,
+      });
+      // A layer-1 failure (dependencies, compose, the create door) throws
+      // before any space exists. It is marked with the template it was
+      // installing, so an approval that fails says which template, step and
+      // kind (`utils/template-install-failure.ts`, report 7aed31fc) instead of
+      // "an internal error occurred". The error is otherwise untouched (same
+      // object, class and message): every door that maps it keeps its answer.
+      // The catalog's name only from Synap's own catalog: a source a person
+      // added names itself, and its words never reach that sentence.
+      const installing = {
+        slug: input.slug,
+        name: source.official ? (entry?.name ?? null) : null,
+      };
       const applied = await applyTemplate({
         definition,
         layerTwoBody: postBody,
         actor: { userId: input.userId, scopes: [] },
         source: "market.install",
+        // Its dependencies resolve from the official catalog, then from the
+        // source this package came from (never the other way round).
+        ...(source.official ? {} : { catalogSource: source.id }),
         // A body the pod resolved from a catalog carries that catalog's
         // version — an added source's verified listing included (its bytes
         // were checked against the listed sha256 and content version). Only a
@@ -1536,6 +1852,8 @@ export async function applyMarketInstall(
           }
           return { projectId: resolved.projectId };
         },
+      }).catch((err: unknown) => {
+        throw attachTemplateInstallContext(err, installing);
       });
 
       // ONE SHAPE ACROSS THE INSTALL DOORS: `layers[]` is the same
@@ -2086,6 +2404,11 @@ export async function applyMarketInstall(
           entry?.name ||
           input.slug,
         definition: resolved,
+        // Only Synap's own (official source AND vendor) keeps the catalog's
+        // `tried`; any other installs not tried (`install.ts`). A supplied
+        // definition (`entry` null) is not the catalog's content: false, and
+        // the official catalog pass never promotes a false row (0526).
+        official: source.official && isOfficialAgentTemplate(entry),
       });
       if (res.status === "refused") {
         throw new TRPCError({
@@ -2131,6 +2454,12 @@ export interface RunMarketInstallInput {
    * `capability.install` (or is refused), and never installs here.
    */
   mustPropose?: boolean;
+  /**
+   * What an install that applies here turns on (`ApplyMarketInstallInput`):
+   * `marketplace.install` passes what `installEnableMode` derived from its
+   * server context. Ignored for an agent's call (always `none`).
+   */
+  enableOnInstall?: EnableOnInstall;
   projectId?: string;
   projectName?: string;
 }
@@ -2138,6 +2467,169 @@ export interface RunMarketInstallInput {
 export type MarketInstallOutcome =
   | { status: "installed"; result: Record<string, unknown> }
   | { status: "proposed"; proposalId: string; reviewUrl: string };
+
+/**
+ * How far a marketplace install reaches (`install-scope.ts`): from its kind,
+ * and for a capability or a skill from its package, resolved exactly as the
+ * install resolves it (`resolveCatalogDefinition`). A package that cannot be
+ * read reaches the pod: the stricter verdict, so a member's install of it is
+ * a request and only a pod admin decides it (the install itself would stop
+ * on the same read).
+ */
+export async function resolveMarketInstallReach(input: {
+  kind: MarketInstallKind;
+  slug: string;
+  source?: string | null;
+  version?: string | null;
+  /** A definition the caller already holds (a payload, a verified listing). */
+  definition?: Record<string, unknown> | null;
+}): Promise<InstallReach> {
+  const byKind = installReachOfKind(input.kind);
+  if (byKind !== "definition") return byKind;
+  if (input.definition) return installReachOf(input.kind, input.definition);
+  try {
+    const source = await resolveMarketSource(input.source);
+    const kind = input.kind as CatalogKind;
+    const entry = await lookupCatalogEntry(kind, input.slug, source.cacheKey);
+    const definition = await resolveCatalogDefinition(
+      kind,
+      input.slug,
+      entry,
+      input.version
+    );
+    return installReachOf(input.kind, definition);
+  } catch (err) {
+    logger.warn(
+      { err, kind: input.kind, slug: input.slug },
+      "install reach unreadable: treated as pod-wide"
+    );
+    return "pod";
+  }
+}
+
+/**
+ * Who installs directly, and whose install is a request (decision 8ec6b558,
+ * finding 15f4851e): decided on where the install LANDS, never on the space
+ * the caller names. A pod admin installs anything; an owner or admin of a
+ * space installs what stays in that space; anyone else's install is filed as
+ * a `capability.install` proposal, stamped with its reach, which the install
+ * rung of the review ladder (`routers/proposals/review-authority.ts`) lets
+ * the same people decide (`installProposalScope` reads the stamp).
+ */
+export async function personInstallsDirectly(
+  userId: string,
+  scope: InstallScope
+): Promise<boolean> {
+  return mayInstallAt(userId, scope);
+}
+
+/**
+ * The approver of an install request may install it: re-derived when the
+ * approval applies, from the package as it is then (never from the stamp the
+ * proposal carries), so a request is never applied wider than its approver
+ * may install. Throws FORBIDDEN otherwise.
+ */
+export async function assertApproverMayInstall(input: {
+  userId: string;
+  kind: MarketInstallKind;
+  slug: string;
+  source?: string | null;
+  version?: string | null;
+  workspaceId: string | null;
+}): Promise<void> {
+  // With no space it lands pod-wide whatever it is: nothing to read.
+  const scope = input.workspaceId
+    ? effectiveInstallScope(
+        await resolveMarketInstallReach(input),
+        input.workspaceId
+      )
+    : POD_INSTALL_SCOPE;
+  if (await mayInstallAt(input.userId, scope)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      scope.scope === "pod"
+        ? "Only a pod admin can approve this install: it reaches the whole pod."
+        : "Only a pod admin, or an owner or admin of this space, can approve this install.",
+    cause: { code: "INSTALL_SCOPE_FORBIDDEN", scope: scope.scope },
+  });
+}
+
+/** Longest description a request card carries (one line, said whole). */
+const CARD_DESCRIPTION_MAX = 280;
+
+/**
+ * The words a `capability.install` request card names its package with: the
+ * catalog row's `name` and `description` (one line, clamped), each only when
+ * the row has it. From the catalog, never from the caller. Additive keys on
+ * `data`: every existing key keeps its meaning (`slug`, `kind`, …).
+ */
+export function marketInstallCardWords(
+  entry: { name: string | null; description: string | null } | null
+): { name?: string; description?: string } {
+  const name = entry?.name?.trim();
+  const description = entry?.description?.replace(/\s+/g, " ").trim();
+  return {
+    ...(name ? { name } : {}),
+    ...(description
+      ? {
+          description:
+            description.length > CARD_DESCRIPTION_MAX
+              ? `${description.slice(0, CARD_DESCRIPTION_MAX - 1).trimEnd()}…`
+              : description,
+        }
+      : {}),
+  };
+}
+
+/**
+ * What a template request makes, read from the definition (never from the
+ * caller): an extension is added to its base space, a suite makes no space of
+ * its own. `name` stands in when the catalog has no row yet; an extension's
+ * `workspaceName` is its BASE's name, never its own. An unreadable definition
+ * says nothing: the card keeps the plain title.
+ */
+async function templateRequestShape(input: {
+  slug: string;
+  source: string;
+  definition?: Record<string, unknown> | null;
+  userId: string;
+}): Promise<{ name?: string; addsTo?: string; suite?: boolean }> {
+  try {
+    const definition = (input.definition ??
+      (await resolveWorkspaceTemplate(input.slug, { source: input.source }))
+        ?.packageDefinition) as
+      | {
+          _meta?: { name?: string };
+          workspaceName?: string;
+          dependencies?: Array<{
+            slug: string;
+            kind?: string;
+            relation?: string;
+          }>;
+        }
+      | undefined;
+    if (!definition) return {};
+    const base = definition.dependencies?.find(isWorkspaceCompose);
+    const name =
+      definition._meta?.name ?? (base ? undefined : definition.workspaceName);
+    const addsTo = base
+      ? ((await composeBaseSpace(base.slug, input.userId))?.name ??
+        definition.workspaceName)
+      : undefined;
+    return {
+      ...(name ? { name } : {}),
+      ...(addsTo ? { addsTo } : {}),
+      ...(isPackDefinition(definition) ? { suite: true } : {}),
+    };
+  } catch (err) {
+    logger.warn(
+      { err, slug: input.slug },
+      "template request: definition unreadable, card keeps the plain title"
+    );
+    return {};
+  }
+}
 
 /**
  * Entry point for the `market.install` builtin verb and the console's
@@ -2171,7 +2663,10 @@ export async function runMarketInstall(
   // the CP instead of dead-ending here. Official source only: an added source
   // serves nothing it did not sign.
   const actor = input.agentUserId || input.mustPropose ? "agent" : "person";
-  const decision = decideMarketInstall(await marketSourceGate(source), actor);
+  const sent = input.definition
+    ? openPackage(input.kind, input.definition)
+    : undefined;
+  let decision = decideMarketInstall(await marketSourceGate(source), actor);
   if (decision.allow === "open_site") {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -2193,7 +2688,7 @@ export async function runMarketInstall(
   // An added source: fetch + verify once, and disclose what it brings BEFORE
   // a proposal is filed or anything is written. A person must have confirmed
   // code, network reach and the use of existing connections explicitly.
-  let verifiedDefinition: Record<string, unknown> | undefined;
+  let verifiedDefinition: OpenedPackage | undefined;
   let notices: string[] = [];
   if (!source.official) {
     if (!entry) {
@@ -2209,7 +2704,10 @@ export async function runMarketInstall(
           "A supplied definition installs only as a Synap package — a package from another source installs from its own signed listing.",
       });
     }
-    verifiedDefinition = await resolveListedDefinition(entry);
+    verifiedDefinition = openPackage(
+      input.kind,
+      await resolveListedDefinition(entry)
+    );
     const risks = assessMarketRisks(verifiedDefinition);
     if (actor === "person") {
       const missing = missingAcknowledgements(risks, input.acknowledge);
@@ -2228,10 +2726,51 @@ export async function runMarketInstall(
     await assertPackageTierAccess(input.userId, input.slug);
   }
 
+  // How far this install reaches (finding 15f4851e): read once, for the
+  // person's verdict and for the request's stamp the install rung reads. A
+  // pod admin's own install needs neither (they install whatever it reaches).
+  const podAdminInstalls =
+    decision.allow === "install" &&
+    actor === "person" &&
+    (await isPodAdmin(input.userId));
+  const reach: InstallReach | null = podAdminInstalls
+    ? null
+    : await resolveMarketInstallReach({
+        kind: input.kind,
+        slug: input.slug,
+        source: source.id,
+        version: input.version,
+        definition: sent ?? verifiedDefinition ?? null,
+      });
+  // A person who may not install it where it lands asks for it (decision
+  // 8ec6b558: a pod member's install is a request): what they could install
+  // becomes a `capability.install` proposal, decided by whom the install
+  // rung admits.
+  if (
+    reach &&
+    decision.allow === "install" &&
+    actor === "person" &&
+    !(await personInstallsDirectly(
+      input.userId,
+      effectiveInstallScope(reach, input.workspaceId)
+    ))
+  ) {
+    decision = { allow: "propose" };
+  }
+
   if (decision.allow === "propose") {
     const from = source.official
       ? "the marketplace"
       : `${source.name} (${source.id})`;
+    const shape =
+      input.kind === "template"
+        ? await templateRequestShape({
+            slug: input.slug,
+            source: source.id,
+            definition: sent ?? verifiedDefinition,
+            userId: input.userId,
+          })
+        : {};
     const proposal = await createPendingProposal({
       userId: input.userId,
       workspaceId: input.workspaceId,
@@ -2242,6 +2781,10 @@ export async function runMarketInstall(
       data: {
         slug: input.slug,
         kind: input.kind,
+        // The package's catalog name, so the request reads `Install
+        // automation "Weekly digest"`; with no catalog row (a renderer pack)
+        // the title reader names it by its slug (`proposalSubjectName`).
+        ...(entry?.name ? { targetName: entry.name } : {}),
         // `entry` is null for any by-key re-resolve (opt-in capability, or an
         // automation/template with no cache row); the approve-executor re-resolves
         // the definition via applyMarketInstall, so version here is informational.
@@ -2250,7 +2793,24 @@ export async function runMarketInstall(
         // exact listing disclosed here: approval refuses any other.
         source: source.id,
         listingSha256: entry?.listing?.sha256 ?? null,
+        // How far approving it reaches: the install rung decides who may
+        // approve it from this stamp (`installProposalScope`), pinned
+        // against revision; the executor re-derives it from the package.
+        installReach: reach ?? "pod",
         params: input.params ?? {},
+        // What the card names: the package's catalog name and its one-line
+        // description, read here from the catalog row (never from the
+        // caller), so a template install reads "Install the Finance space"
+        // with what it is (`describeMarketInstallProposal`,
+        // `@synap-core/types/proposals`) instead of "Install Tool". Pinned
+        // against revision with the slug (`PROTECTED_FIELDS_BY_TYPE`): the
+        // card's words cannot be moved off the package it installs.
+        ...marketInstallCardWords({
+          name: entry?.name || shape.name || null,
+          description: entry?.description ?? null,
+        }),
+        ...(shape.addsTo ? { addsTo: shape.addsTo } : {}),
+        ...(shape.suite ? { suite: true } : {}),
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.projectName ? { projectName: input.projectName } : {}),
@@ -2275,6 +2835,7 @@ export async function runMarketInstall(
     userId: input.userId,
     workspaceId: input.workspaceId,
     agentUserId: input.agentUserId,
+    enableOnInstall: actor === "person" ? input.enableOnInstall : "none",
     projectId: input.projectId,
     projectName: input.projectName,
   });

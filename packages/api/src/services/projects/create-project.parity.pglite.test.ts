@@ -71,11 +71,21 @@ vi.mock("../../utils/audit-log.js", () => ({
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
-  emitSideEffects: vi.fn(async (a: Record<string, unknown>) => {
-    h.effects.push(a);
-  }),
-}));
+// The door OWES its fact (`oweEvent`, real, into `event_outbox`), captured
+// here without its id (fresh per call, so two doors compare equal); the
+// after-commit delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, ({ eventId: _id, ...fact }) =>
+      h.effects.push(fact)
+    ),
+    emitSideEffects: vi.fn(async () => undefined),
+    dispatchOwed: async () => 0,
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -254,8 +264,16 @@ describe("createProjectGoverned — tRPC and Hub REST are one door", () => {
 
     // Non-vacuity: there IS something to compare on each axis.
     expect(a.projects).toHaveLength(1);
+    // The subject link, and the home as a pillar (`uses`): the home came from
+    // `workspaceId`, not `homeWorkspaceId`, and is still stamped (d6636ed2).
     expect(a.links).toEqual([
       expect.objectContaining({ to_id: SUBJECT, to_type: "entity" }),
+      {
+        from_type: "project",
+        to_type: "workspace",
+        to_id: WA,
+        link_type: "uses",
+      },
     ]);
     expect(a.audits).toEqual([
       expect.objectContaining({ subjectType: "project", action: "create" }),
@@ -349,13 +367,24 @@ describe("createProjectGoverned — tRPC and Hub REST are one door", () => {
     await q(`delete from projects where id = $1`, [twin]);
   });
 
-  it("an agent with no evidence is refused BEFORE governance on both doors", async () => {
-    await expect(trpc(true).create({ name: "Cygnus" })).rejects.toMatchObject({
-      code: "BAD_REQUEST",
+  it("an agent with too little evidence is filed for review, marked, on both doors", async () => {
+    // Marked, never refused: the reviewer sees the count, and the create
+    // cannot auto-apply (the pod's evidence count, 5 by default).
+    const marked = {
+      forcePropose: true,
+      data: {
+        evidence: { counted: 0, minimum: 5, belowAgentFloor: true },
+      },
+    };
+    await expect(trpc(true).create({ name: "Cygnus" })).resolves.toMatchObject({
+      status: "proposed",
     });
+    expect(h.permCalls[0]).toMatchObject(marked);
+
+    h.permCalls.length = 0;
     const viaRest = await restCreate({ name: "Cygnus" }, true);
-    expect(viaRest.status).toBe(400);
-    expect(h.permCalls).toEqual([]);
+    expect(viaRest.status).toBe(202);
+    expect(h.permCalls[0]).toMatchObject(marked);
   });
 });
 

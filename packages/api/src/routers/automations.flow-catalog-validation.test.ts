@@ -6,6 +6,15 @@
  * happen. DB rows are mocked because this is specifically a door-ordering and
  * resolver-wiring contract, not an integration test for Postgres.
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // A body agentUserId from a key that is not an agent is attributed only to an
@@ -28,8 +37,15 @@ const h = vi.hoisted(() => ({
    * altitude and the validator, narrowed to `workspace_id IS NULL`, accepted
    * none). A single shared queue would have hidden that split behind ordering.
    */
-  playbookRows: [] as Array<{ id: string; name: string }>,
+  playbookRows: [] as Array<{
+    id: string;
+    name: string;
+    workspaceId?: string | null;
+  }>,
+  /** What the governance gate was asked (its workspace is the filing space). */
+  permissionArgs: [] as Array<Record<string, unknown>>,
   insertValues: [] as Array<Record<string, unknown>>,
+  starterDeletes: 0,
   updateSets: [] as Array<Record<string, unknown>>,
   permissionCalls: 0,
   /** Membership the REAL `assertWorkspaceWrite` resolves for the caller. */
@@ -55,6 +71,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
   return {
     ...actual,
+    // The owner door's users read is not this suite's subject (the journey
+    // tests run the real one): the writer stands for itself.
+    ownerAndActor: vi.fn(
+      async (_db: unknown, ownerId: string, agentUserId?: string | null) => ({
+        ownerId,
+        agentUserId: agentUserId ?? null,
+      })
+    ),
     // The visibility registry resolves `playbooks` through the MODULE-LEVEL
     // `db` (`query: () => db.query.playbooks`), not through `getDb()`, so the
     // getDb stub below cannot intercept the scoped playbook read. Overriding
@@ -70,38 +94,62 @@ vi.mock("@synap/database", async (importOriginal) => {
     // Feeds the REAL `assertWorkspaceWrite` (see below — it is deliberately NOT
     // mocked), so the write floor under `update` is exercised, not stubbed away.
     getWorkspaceMembership: vi.fn(async () => h.membership),
-    getDb: vi.fn(async () => ({
-      select: vi.fn(() => readChain),
-      query: {
-        automations: { findFirst: vi.fn(async () => h.existing) },
-        // The floor's owner read for a caller with no member row (Q-A1):
-        // the workspace belongs to someone else.
-        workspaces: {
-          findFirst: vi.fn(async () => ({ ownerId: "another-user" })),
+    getDb: vi.fn(async () => {
+      const handle: Record<string, unknown> = {
+        select: vi.fn(() => readChain),
+        query: {
+          automations: { findFirst: vi.fn(async () => h.existing) },
+          // The floor's owner read for a caller with no member row (Q-A1):
+          // the workspace belongs to someone else.
+          workspaces: {
+            findFirst: vi.fn(async () => ({ ownerId: "another-user" })),
+          },
         },
-      },
-      insert: vi.fn(() => ({
-        values: vi.fn((values: Record<string, unknown>) => {
-          h.insertValues.push(values);
-          return {
-            onConflictDoNothing: vi.fn(() => ({
-              returning: vi.fn(async () => [{ id: "auto-1" }]),
-            })),
-          };
-        }),
-      })),
-      update: vi.fn(() => ({
-        set: vi.fn((values: Record<string, unknown>) => {
-          h.updateSets.push(values);
-          return { where: vi.fn(async () => undefined) };
-        }),
-      })),
-    })),
+        insert: vi.fn(() => ({
+          values: vi.fn((values: Record<string, unknown>) => {
+            h.insertValues.push(values);
+            return {
+              onConflictDoNothing: vi.fn(() => ({
+                returning: vi.fn(async () => [{ id: "auto-1" }]),
+              })),
+            };
+          }),
+        })),
+        update: vi.fn(() => ({
+          set: vi.fn((values: Record<string, unknown>) => {
+            h.updateSets.push(values);
+            return { where: vi.fn(async () => undefined) };
+          }),
+        })),
+        // A flow write that starts a playbook runs with its `starter` sync in
+        // one transaction (`syncPlaybookRunStarters`).
+        delete: vi.fn(() => ({
+          where: vi.fn(async () => {
+            h.starterDeletes += 1;
+          }),
+        })),
+      };
+      handle.transaction = vi.fn(
+        async (fn: (tx: typeof handle) => Promise<unknown>) => fn(handle)
+      );
+      return handle;
+    }),
   };
 });
 
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
+}));
+
+// Whether a person is approving (0466's approval stamp) reads the users table
+// through the module `db`, which this suite does not run. It is not this
+// suite's subject: `automations.approved-flow-runs-as-owner.pglite.test.ts`
+// runs the real reading. The writer here stands for a person.
+vi.mock("../services/capabilities/skill-born-approved.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/capabilities/skill-born-approved.js")
+  >()),
+  personIsApproving: vi.fn(async () => true),
 }));
 
 // `../utils/workspace-write-access.js` is deliberately NOT mocked.
@@ -116,8 +164,9 @@ vi.mock("../utils/split-brain-service.js", () => ({
 
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/permission-check.js")>()),
-  checkPermissionOrPropose: vi.fn(async () => {
+  checkPermissionOrPropose: vi.fn(async (args: Record<string, unknown>) => {
     h.permissionCalls += 1;
+    h.permissionArgs.push(args);
     return { granted: true };
   }),
 }));
@@ -203,8 +252,10 @@ beforeEach(() => {
   h.selectResults.length = 0;
   h.playbookRows.length = 0;
   h.insertValues.length = 0;
+  h.starterDeletes = 0;
   h.updateSets.length = 0;
   h.permissionCalls = 0;
+  h.permissionArgs.length = 0;
   h.existing.metadata = {};
   h.existing.flowDefinition = { nodes: [], edges: [] };
   h.membership = { role: "owner" };
@@ -541,7 +592,16 @@ describe("automations flow catalog validation", () => {
     });
 
     expect(result.status).toBe("created");
-    expect(h.insertValues).toHaveLength(1);
+    // The automation, then the `starter` row of the playbook its flow starts
+    // (the Process read's one link, `syncPlaybookRunStarters`).
+    expect(h.insertValues).toHaveLength(2);
+    expect(h.insertValues[1]).toEqual([
+      {
+        playbookId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        automationId: "auto-1",
+        role: "starter",
+      },
+    ]);
   });
 
   // A payload that is VALID per the published MCP JSON Schema but breaks the
@@ -572,6 +632,159 @@ describe("automations flow catalog validation", () => {
 
     expect(message).toContain("mode");
     expect(message).not.toContain("require an explicit");
+    expect(h.insertValues).toHaveLength(0);
+  });
+});
+
+/**
+ * A playbook runs only where it is usable (`usableInSpace`, the run door's
+ * rule), so a POD-WIDE automation naming a space-scoped playbook fired
+ * runs refused everywhere but there (ticket 6c15da33). Create now files it
+ * where its playbooks run, or refuses with the fix.
+ */
+describe("a pod-wide automation naming a space-scoped playbook (6c15da33)", () => {
+  const HOME = "22222222-2222-4222-8222-222222222222";
+  const OTHER = "33333333-3333-4333-8333-333333333333";
+  const AGENT = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const PLAYBOOK_CONTRACT = {
+    ...VALID_DATA_CONTRACT,
+    gets: [{ ...VALID_DATA_CONTRACT.gets[0], nodeIds: ["playbook-step"] }],
+    reacts: [{ ...VALID_DATA_CONTRACT.reacts[0], nodeIds: ["playbook-step"] }],
+  };
+
+  it("is filed in the playbook's home: the gate and the row both get that space, and the reply says so", async () => {
+    h.selectResults.push([]);
+    h.playbookRows.push({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      name: "Weekly radar",
+      workspaceId: HOME,
+    });
+
+    const result = await caller().create({
+      // No workspaceId: pod-wide as asked.
+      name: "Radar every Monday",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: UNKNOWN_PLAYBOOK_ONLY_FLOW,
+      agentUserId: AGENT,
+      metadata: { dataContract: PLAYBOOK_CONTRACT },
+    });
+
+    expect(result.status).toBe("created");
+    expect(result.message).toContain(`filed in space ${HOME}`);
+    expect(h.permissionArgs[0]).toMatchObject({ workspaceId: HOME });
+    expect(h.insertValues[0]).toMatchObject({ workspaceId: HOME });
+  });
+
+  it("CONTROL: a pod-wide playbook keeps the automation pod-wide", async () => {
+    h.selectResults.push([]);
+    h.playbookRows.push({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      name: "Pod-wide radar",
+      workspaceId: null,
+    });
+
+    const result = await caller().create({
+      name: "Radar every Monday",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: UNKNOWN_PLAYBOOK_ONLY_FLOW,
+      agentUserId: AGENT,
+      metadata: { dataContract: PLAYBOOK_CONTRACT },
+    });
+
+    expect(result.status).toBe("created");
+    expect(result.message).not.toContain("filed in space");
+    expect(h.permissionArgs[0]).toMatchObject({ workspaceId: null });
+    expect(h.insertValues[0]?.workspaceId ?? null).toBeNull();
+  });
+
+  it("update refuses a playbook of another space, naming the fix, and moves nothing", async () => {
+    h.selectResults.push([]);
+    h.playbookRows.push({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      name: "Weekly radar",
+      workspaceId: OTHER,
+    });
+
+    await expect(
+      caller().update({
+        id: h.existing.id as string,
+        flowDefinition: UNKNOWN_PLAYBOOK_ONLY_FLOW,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining(
+        `run it in space ${OTHER}, or move or share it`
+      ),
+    });
+    expect(h.updateSets).toHaveLength(0);
+  });
+
+  it("CONTROL: update keeps a playbook of the automation's own space", async () => {
+    h.selectResults.push([]);
+    h.playbookRows.push({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      name: "Weekly radar",
+      workspaceId: h.existing.workspaceId as string,
+    });
+
+    await caller().update({
+      id: h.existing.id as string,
+      flowDefinition: UNKNOWN_PLAYBOOK_ONLY_FLOW,
+    });
+    expect(h.updateSets).toHaveLength(1);
+    // The flow starts that playbook: its starter row, and the heal of any
+    // other starter row of this automation.
+    expect(h.insertValues).toEqual([
+      [
+        {
+          playbookId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          automationId: h.existing.id,
+          role: "starter",
+        },
+      ],
+    ]);
+    expect(h.starterDeletes).toBe(1);
+  });
+
+  it("playbooks of two spaces: refused with the fix, nothing filed", async () => {
+    h.selectResults.push([]);
+    h.playbookRows.push(
+      {
+        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        name: "Weekly radar",
+        workspaceId: HOME,
+      },
+      {
+        id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        name: "Monthly review",
+        workspaceId: OTHER,
+      }
+    );
+
+    await expect(
+      caller().create({
+        name: "Two spaces",
+        triggerType: "manual",
+        triggerConfig: {},
+        flowDefinition: {
+          nodes: [
+            ...UNKNOWN_PLAYBOOK_ONLY_FLOW.nodes,
+            {
+              id: "playbook-step-2",
+              type: "playbook_run",
+              data: { playbookId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" },
+            },
+          ],
+          edges: [],
+        },
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("make one automation per space"),
+    });
+    expect(h.permissionCalls).toBe(0);
     expect(h.insertValues).toHaveLength(0);
   });
 });

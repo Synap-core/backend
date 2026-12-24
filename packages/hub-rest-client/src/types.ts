@@ -726,6 +726,12 @@ export interface CaptureGraphSessionStep {
   /** `blocked_by` edges declared at birth. */
   blockedByRefs?: string[];
   blockedBySessionIds?: string[];
+  /** A step that waits (a blocker, a later `plannedFor`) is born planned unless true. */
+  startNow?: boolean;
+  /** When its window opens: a month, a day or an ISO date-time. */
+  plannedFor?: string;
+  /** Its deadline (same shapes). */
+  dueBy?: string;
   /** The entity this session is about (a session ref or a real id). */
   subjectRef?: string;
   subjectEntityId?: string;
@@ -865,6 +871,8 @@ export interface KnowledgeAnswerSource {
   substrate: string;
   id: string;
   title: string;
+  /** The attached document's id; absent when the match has none. */
+  documentId?: string;
 }
 
 /** A pending capture that text-matched the query — not a fact; do not re-capture. */
@@ -1056,7 +1064,13 @@ export interface FocusSessionExpectedOutput {
     | "decision_resolved"
     | "withdrawn"
     | "session_ended"
-    | "not_asked";
+    | "not_asked"
+    | "param_supplied"
+    | "lapsed"
+    | "resolved"
+    | "merged"
+    | "answered_elsewhere"
+    | "dropped";
   /**
    * WHERE to go for this deliverable — an in-pod object or an external link.
    * ONE union, two arms; nothing else (free text is `why`).
@@ -1171,10 +1185,18 @@ export type HubSlotAsk = (
           };
           required?: boolean;
           help?: string;
+          /** The value the field opens with; the person may change it. */
+          initial?: string | number | boolean;
         }>;
       };
     }
-  | { mode: "act"; url?: string; steps?: string[] }
+  | {
+      mode: "act";
+      url?: string;
+      steps?: string[];
+      /** How the pod could do it without the person next time. */
+      nextTime?: { line: string; proposalId?: string };
+    }
   | {
       mode: "provide";
       provide:
@@ -1201,6 +1223,17 @@ export type HubSlotAsk = (
    * through the access floor, on the owed-slot read).
    */
   lookedAt?: HubSlotAskLookedAt[];
+  /**
+   * The hand-back (decision 79eb0b7b): one line, what the agent did. Rides
+   * beside the question; never part of it.
+   */
+  did?: string;
+  /**
+   * The hand-back: 1-3 objects the PERSON should look at before answering,
+   * the first is the picture. Named by the pod on the owed read, like
+   * `lookedAt`.
+   */
+  show?: HubSlotAskLookedAt[];
   /**
    * What answering commits the person to. `commitment` (deploy, spend,
    * publish, delete) makes a relayed answer wait for their tap. Absent =
@@ -1396,7 +1429,7 @@ export interface ListFocusSessionsOptions {
    * just opened, which a human `"default"` lens would hide.
    */
   lens?: "default" | "triage" | "all";
-  /** Population lens. Default here is `"all"` (differs from the human tRPC lens). */
+  /** Population lens. Absent = every kind but the sessions an automation opened (differs from the human tRPC lens, `work`); `"all"` includes them. */
   kind?: FocusSessionKind | "all";
   /** Narrow to the sessions of ONE flow definition. */
   playbookId?: string;
@@ -1426,7 +1459,7 @@ export interface GetWorkGraphOptions {
   projectId?: string;
   /** Settled sessions from this many hours back (1–720, default 72). Open ones whatever their age. */
   windowHours?: number;
-  /** Population of the window. Default here is `"all"` (the agent-door default). */
+  /** Population of the window. Absent = every kind but the sessions an automation opened; `"all"` includes them. */
   kind?: FocusSessionKind | "all";
   /** Triage lens of the window. Default here is `"all"`. */
   lens?: "default" | "triage" | "all";
@@ -1436,7 +1469,7 @@ export interface GetWorkGraphOptions {
   rootSessionId?: string;
 }
 
-/** One edge of the work graph, flat. `blocked_by` runs from the waiter to its blocker; `orchestrated_by` from the coordinated session to its orchestrator. */
+/** One edge of the work graph, flat. `blocked_by` runs from the waiter to its blocker; `orchestrated_by` from the coordinated session to its orchestrator; `serves` from a session or goal to the goal it is done for; `replaces` from the replacement step to the step it replaces. */
 export interface HubWorkGraphEdge {
   kind:
     | "blocked_by"
@@ -1444,12 +1477,60 @@ export interface HubWorkGraphEdge {
     | "orchestrated_by"
     | "waits_on_output"
     | "triggered"
-    | "updated";
+    | "updated"
+    | "serves"
+    | "replaces";
   from: string;
   to: string;
+  /** Absent = `from` is a session. `track` = a goal in `goals`. */
+  fromKind?: "track";
+  /** Absent = `to` is a session. `entity` = in `decisions` or `entities`; `track` = in `goals`. */
+  toKind?: "entity" | "track";
   entityId?: string;
   count?: number;
   lastAt?: string | null;
+  /** `serves`: the goal criterion served, when the edge names one. */
+  criterionKey?: string;
+  /** `blocked_by` to a decision: the option this step is the arm of. Absent = a plain wait. */
+  option?: string;
+}
+
+/** A decision a node waits on or is about. Absent from an older pod. */
+export interface HubWorkGraphDecision {
+  id: string;
+  title: string | null;
+  /** proposed | accepted | superseded | rejected; null = unset. */
+  status: string | null;
+  category: string | null;
+  /** Each option with its marks; [] = a yes/no decision. */
+  options: Array<{
+    key: string;
+    label: string;
+    description: string | null;
+    recommended: boolean;
+    chosen: boolean;
+  }>;
+  recommendedOption: string | null;
+  chosenOption: string | null;
+  /** answered | asked (an owed question asks the person) | not_asked. */
+  answer: "answered" | "asked" | "not_asked";
+  /** With `asked`: the session whose owed question asks it. */
+  askSessionId: string | null;
+  sourceSessionId: string | null;
+  /** When it should be answered, as written. Absent = none (or an older pod). */
+  answerBy?: string;
+  /** When `answerBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `answerBy`. */
+  dueAt?: string;
+}
+
+/** Another thing a node waits on or is about (its subject). Absent from an older pod. */
+export interface HubWorkGraphEntity {
+  id: string;
+  title: string | null;
+  /** The thing's kind (profile slug). */
+  kind: string;
+  status: string | null;
+  category: string | null;
 }
 
 /** `unavailable` = the read FAILED: no edge of that kind was drawn, which is not "none". */
@@ -1470,6 +1551,15 @@ export interface HubWorkGraphNode extends HubFocusSessionListItem {
   viewerRole: "owner" | "member";
   /** false = only the far end of an edge of a window session. */
   inWindow: boolean;
+  /** Ended as a decision's arm not taken (readiness `skipped`). Absent otherwise. */
+  skipped?: true;
+  /** The step's planned window and due date. Absent = none. */
+  plannedFor?: string;
+  dueBy?: string;
+  /** When `dueBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `dueBy`. */
+  dueAt?: string;
+  /** How it ended. Absent = not ended, or an older pod. */
+  closedAs?: "done" | "not_done";
 }
 
 /** GET /api/hub/focus-sessions/graph. */
@@ -1497,9 +1587,13 @@ export interface HubWorkGraphHold {
     reason?: string | null;
     until?: { date: string } | { moves: string; to?: string } | null;
     reviewBy?: string | null;
+    /** The pauser asked to wake the session's agent when it resumes. */
+    wake?: boolean;
     resumeTo: string | null;
     since: string;
   };
+  /** When a dated hold resumes: the start of the owner's day. An instant to count down to (read it as epoch ms); the day to SHOW is `hold.until.date`. Absent on an older pod. */
+  resumesAt?: string | null;
   resumeDue: boolean;
   reviewDue: boolean;
 }
@@ -1510,6 +1604,12 @@ export interface HubWorkGraphGoal {
   name: string;
   status: string;
   projectId: string;
+  /**
+   * The goal it sits under (its primary parent) when the reader may see it;
+   * null = a root, or a parent the reader does not read. Absent from an
+   * older pod.
+   */
+  parentGoalId?: string | null;
 }
 
 export interface HubWorkGraph {
@@ -1518,6 +1618,10 @@ export interface HubWorkGraph {
   pullRequests: HubWorkGraphPullRequest[];
   holds: HubWorkGraphHold[];
   goals: HubWorkGraphGoal[];
+  /** Absent from an older pod. */
+  decisions?: HubWorkGraphDecision[];
+  /** Absent from an older pod. */
+  entities?: HubWorkGraphEntity[];
   sections: {
     blockedBy: HubWorkGraphSection;
     orchestration: HubWorkGraphSection;
@@ -1527,10 +1631,17 @@ export interface HubWorkGraph {
     pullRequests: HubWorkGraphSection;
     holds: HubWorkGraphSection;
     goals: HubWorkGraphSection;
+    /** Absent from an older pod: then these were not read. */
+    crossKind?: HubWorkGraphSection;
+    serves?: HubWorkGraphSection;
+    decisions?: HubWorkGraphSection;
+    entities?: HubWorkGraphSection;
   };
   window: {
     since: string;
     hours: number;
+    /** True under trackId / rootSessionId: settled work of any age is in. Absent from an older pod. */
+    allSettled?: boolean;
     ceiling: number;
     truncated: boolean;
     omitted: number;
@@ -1583,6 +1694,11 @@ export interface HubSessionCriterion {
     capability?: string;
     evidenceKey?: string;
     hint?: string;
+    /**
+     * kind=capability: the verb's arguments. A KPI the pod measures:
+     * `capability: "measure.check"`, `params: { op, params, threshold, comparator }`.
+     */
+    params?: Record<string, unknown>;
   };
   stageKey?: string;
   /**
@@ -1600,14 +1716,16 @@ export interface HubSessionCriterion {
   about?: "result" | "method";
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /** The goal (its id) this was copied from: it counts for that goal only. */
+  fromGoal?: string;
 }
 
 /**
  * Input for PATCH /api/hub/focus-sessions/:id. Every field is a WHOLESALE
  * replace except `expectedOutputs` (merged server-side by label — see
  * `FocusSessionExpectedOutput`), `metadata`/`verificationReport` (shallow-
- * merged into the existing bag) and `addAgentId` (an APPEND alongside the
- * `agentIds` replace). `null` on `title`/`subjectEntityId`/`followPlaybookId`/
+ * merged into the existing bag), `addAgentId` (an APPEND alongside the
+ * `agentIds` replace) and `removeAgentId` (one agent off). `null` on `title`/`subjectEntityId`/`followPlaybookId`/
  * `followStageKey` CLEARS the field; `undefined` (the default) leaves it alone.
  */
 export interface UpdateFocusSessionInput {
@@ -1619,6 +1737,8 @@ export interface UpdateFocusSessionInput {
   goal?: string;
   agentIds?: string[];
   addAgentId?: string;
+  /** Take ONE agent off the roster (never the wholesale `agentIds`). */
+  removeAgentId?: string;
   expectedOutputs?: FocusSessionExpectedOutput[];
   verificationReport?: Record<string, unknown>;
   currentStage?: string;
@@ -1635,6 +1755,8 @@ export interface UpdateFocusSessionInput {
   trackId?: string | null;
   /** The step key the track pinned. Omitted ⇒ the track's current step. */
   trackStage?: string | null;
+  /** Goal criteria the session works on, ADDED by key (never required there). */
+  goalCriterionKeys?: string[];
   agentUserId?: string;
   reasoning?: string;
 }
@@ -1886,6 +2008,46 @@ export interface HubRelation {
   type: string;
   label?: string;
   createdAt: string;
+  /**
+   * `GET /relations?includeEnds=true` only: the edge's two ends, each named
+   * when the caller may read that entity (`null` for a cell end).
+   */
+  ends?: { source: HubRelationEnd | null; target: HubRelationEnd | null };
+}
+
+/**
+ * One end of an edge: `{ id, title, kind }` when the caller may read that
+ * entity by itself, `{ id }` alone when it may not. `kind` present ⇔ readable
+ * (every entity has a kind; a title may be null).
+ */
+export interface HubRelationEnd {
+  id: string;
+  title?: string | null;
+  /** The entity's kind (profile slug). Absent when the caller may not read it. */
+  kind?: string;
+}
+
+/**
+ * One link of a `GET /entities?includeRelations=true` row: the edge, its
+ * direction from the row, and the other end (named only when readable).
+ */
+export interface HubEntityRowLink {
+  /** The edge id; `DELETE /relations/{id}` takes it (a dependency's included). */
+  id: string;
+  /** The relation type slug. */
+  type: string;
+  /** `outgoing` = the row is the edge's source; `incoming` = its target. */
+  direction: "outgoing" | "incoming";
+  other: HubRelationEnd;
+  createdAt: string;
+}
+
+/** What `includeRelations=true` adds to each `GET /entities` row. */
+export interface HubEntityRowRelations {
+  /** Newest first, at most 25; `[]` when the row has none. */
+  relations?: HubEntityRowLink[];
+  /** Present when the row has more links than `relations` carries. */
+  relationsTruncated?: true;
 }
 
 /**
@@ -1989,6 +2151,12 @@ export interface HubProfile {
   profileKind?: "kind" | "role";
   /** Kinds this role can be attached to; null means the pod did not constrain it. */
   applicableKinds?: string[] | null;
+  /**
+   * How this kind matters to the space the call names: `own` (the space brought
+   * it or works it), `used` (it holds records or a view of it), `other`
+   * (neither; still usable there). Absent = not told, never `other`.
+   */
+  relevance?: "own" | "used" | "other";
 }
 
 export interface HubPropertyDef {
@@ -2009,6 +2177,18 @@ export interface HubPropertyDef {
 }
 
 // ─── Discover ────────────────────────────────────────────────────────────────
+
+/** A property's role on its kind (`GET /discover`, `properties[].role`). */
+export type HubPropertyRole =
+  | "at"
+  | "start"
+  | "end"
+  | "due"
+  | "status"
+  | "amount"
+  | "reference"
+  | "title"
+  | "identifier";
 
 export interface HubDiscoverProperty {
   slug: string;
@@ -2041,6 +2221,24 @@ export interface HubDiscoverProperty {
    */
   uiHints?: Record<string, unknown>;
   /**
+   * `true` = this property IS the kind's lifecycle (its options are the
+   * kind's statuses). Read it; never guess the lifecycle from a select's name.
+   */
+  isLifecycle?: boolean;
+  /**
+   * When this DATE property says the kind's records happen (`at`, `start`,
+   * `end`, `due`). Absent = no temporal role.
+   */
+  temporalRole?: "at" | "start" | "end" | "due";
+  /**
+   * What this property MEANS for the kind, declared once per kind: the date
+   * roles (= `temporalRole`), `status` (= `isLifecycle`), `amount`,
+   * `reference`, `title`, `identifier`. At most one property per role per
+   * kind. Absent = no role (or a pod older than the property role). Read a
+   * record by its roles; never guess from property names.
+   */
+  role?: HubPropertyRole;
+  /**
    * How often this property is actually populated, when the caller asked for
    * it (`HubDiscoverOptions.fill`).
    *
@@ -2065,12 +2263,49 @@ export interface HubDiscoverProfile {
   createCommand?: string;
   profileKind?: "kind" | "role";
   applicableKinds?: string[] | null;
+  /**
+   * How this kind matters to the space the call names: `own` (the space brought
+   * it or works it), `used` (it holds records or a view of it), `other`
+   * (neither; still usable there). Absent = not told, never `other`.
+   */
+  relevance?: "own" | "used" | "other";
+  /**
+   * Which kinds this kind may link to, by which relation type, both
+   * directions (its declared `profile_relations`). Full tier only. Absent =
+   * withheld (a grant that does not read relations), unreadable
+   * (`HubDiscoverResult.linksError`) or a pod older than it; `[]` = none.
+   */
+  links?: HubDiscoverKindLink[];
+}
+
+/** One declared link of a kind (`GET /discover`, `profiles[].links`). */
+export interface HubDiscoverKindLink {
+  /** The relation type's slug. */
+  relationType: string;
+  /** `outgoing` = this kind is the source; `incoming` = the target. */
+  direction: "outgoing" | "incoming";
+  /** The kind at the other end (its slug). */
+  kind: string;
+  /** The source kind's property whose value creates the link, if any. */
+  property?: string;
+  /** The declared cardinality (e.g. `many-to-one`), if any. */
+  cardinality?: string;
 }
 
 export interface HubDiscoverResult {
   profiles: HubDiscoverProfile[];
   commands: Record<string, string>;
   hint: string;
+  /** Present instead of every profile's `links` when their read failed. */
+  linksError?: string;
+  /** Present when the kinds' `relevance` could not be read: no row carries it. */
+  relevanceError?: string;
+  /**
+   * Present when the caller's grant does not read relations in the asked
+   * space: the relation types and every kind's `links` are withheld (a key
+   * bounded by a grant reads `/discover` one granted space at a time).
+   */
+  relationTypesWithheld?: string;
 }
 
 /** Progressive-disclosure controls for GET /discover. */
@@ -2155,6 +2390,13 @@ export interface HubSpaceBriefSkillRef {
   when?: string;
 }
 
+/** A request a space takes, in its owner's words — mirrors `SpaceBriefIntent`. */
+export interface HubSpaceBriefIntent {
+  phrase: string;
+  /** BCP 47 (`en`, `fr`). */
+  locale?: string;
+}
+
 /** A space's brief as stored at `settings.onboarding` (normalized). */
 export interface HubSpaceBrief {
   purpose?: string;
@@ -2168,6 +2410,7 @@ export interface HubSpaceBrief {
   rules?: HubSpaceBriefRuleRef[];
   skills?: HubSpaceBriefSkillRef[];
   fetch?: HubSpaceBriefFetchHint[];
+  intents?: HubSpaceBriefIntent[];
 }
 
 /**
@@ -2182,8 +2425,22 @@ export interface HubBuiltSpaceBrief {
   name?: string;
   purpose?: string;
   persona?: string;
-  anchors?: { root?: { kind: string; entityId?: string }; context?: string[] };
+  anchors?: {
+    root?: { kind: string; entityId?: string };
+    context?: string[];
+    /** Context anchors resolved to one entity (at most 8); shed before `context`. */
+    contextRefs?: Array<{ kind: string; entityId: string }>;
+  };
+  /** Where to look before acting (at most 6); shed before the rule keys. */
+  fetch?: Array<{ kind?: string; query?: string; note?: string }>;
   rules?: string[];
+  /** Present only when `rules` was capped: how many rule keys exist. */
+  rulesTotal?: number;
+  /**
+   * The space's declared skills. The `always` refs are never shed to fit;
+   * `when` and the on-demand refs may be (named in `trimmed`).
+   */
+  skills?: HubSpaceBriefSkillRef[];
   expertise?: HubSpaceBriefExpertise;
   collect?: Array<{ kind: string; what?: string; cardinality?: string }>;
   keyKinds?:
@@ -2256,8 +2513,28 @@ export interface HubOrientResult {
   note: string;
   /** Internal team for the pinned/sample workspace — omitted when empty. */
   teamRoster?: HubOrientTeamRoster;
+  /**
+   * Present (and `false`) only when the caller asked for the map only
+   * (`HubOrientOptions.briefing: false`): the briefing parts were not read,
+   * which is not "nothing waits".
+   */
+  briefing?: false;
   /** The pinned space's brief — present only when orient was pinned. */
   brief?: HubBuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * `detail: "full"` pinned orient only: the space contract, derived (pod
+   * `services/space-contract`). Every field is `derived | missing |
+   * unavailable`; typed loosely here for version skew.
+   */
+  contract?:
+    Record<string, unknown> | { status: "unavailable"; error?: string };
+  /**
+   * A space-pinned orient: the START BLOCK, read first (what to do first, the
+   * path of the main object, who moves each step, rules, side spaces). Each
+   * part is `derived | missing | unavailable`; `{ status: "unavailable" }`
+   * when the derivation failed. Structural: the pod's `SpaceStart`.
+   */
+  start?: Record<string, unknown> | { status: "unavailable"; error?: string };
 }
 
 export interface HubOrientOptions {
@@ -2265,6 +2542,13 @@ export interface HubOrientOptions {
   scope?: HubOrientScope[];
   workspaceId?: string;
   projectId?: string;
+  /**
+   * `false`: the map only (workspaces, projects, profiles, a pinned space's
+   * `brief`), without the agent briefing (`startHere`, `start`, `who`,
+   * `teamRoster`, `pendingReview`), its costly reads. The answer then
+   * carries `briefing: false`. A pod that predates it ignores it.
+   */
+  briefing?: boolean;
 }
 
 // ─── Threads & Channels ──────────────────────────────────────────────────────
@@ -2363,6 +2647,113 @@ export interface HubView {
   createdAt: string;
   updatedAt: string;
 }
+
+// ─── Surfaces ────────────────────────────────────────────────────────────────
+
+/**
+ * The surface find contract, a structural mirror of `@synap-core/types/surfaces`
+ * (`SurfaceRow`, `SurfacesForObject`): this package has no dependencies. The
+ * anchor kinds are pinned EQUAL to `AnchorKind` by
+ * `parity/surface-anchor-kind.floor.ts`.
+ */
+export type HubSurfaceAnchorKind =
+  | "entity"
+  | "profile"
+  | "workspace"
+  | "project"
+  | "track"
+  | "playbook"
+  | "session"
+  | "document";
+
+export interface HubSurfaceRow {
+  id: string;
+  body:
+    | "view"
+    | "document"
+    | "html"
+    | "bento"
+    | "whiteboard"
+    | "cell"
+    | "site"
+    | "app";
+  relation:
+    | "renders"
+    | "attached"
+    | "body"
+    | "pinned"
+    | "home"
+    | "session-output"
+    | "exposed";
+  anchor: { kind: HubSurfaceAnchorKind; id: string };
+  title: string;
+  viewType?: string;
+  cellKey?: string;
+  slot?: string;
+  openUrl: string;
+  readOnly: boolean;
+  source: string;
+}
+
+/** GET /surfaces. A store that could not be read is in `unavailable`. */
+export interface HubSurfacesForObject {
+  rows: HubSurfaceRow[];
+  unavailable: { source: string; error: string }[];
+}
+
+/** What an attached surface is stored as (the `attaches` link's far end). */
+export interface HubSurfaceRef {
+  type: "view" | "document" | "cell_instance";
+  id: string;
+}
+
+/** A surface write an agent key files for review (HTTP 202). */
+export interface HubSurfaceProposed {
+  status: "proposed";
+  proposalId: string;
+  reviewPath?: string;
+  reviewUrl?: string;
+}
+
+/** POST /surfaces: make a surface FOR one object (the body and its link). */
+export interface HubCreateSurfaceInput {
+  anchor: { kind: HubSurfaceAnchorKind; id: string };
+  body: "view" | "bento" | "whiteboard" | "document" | "html" | "cell";
+  title: string;
+  spec?: {
+    viewType?: string;
+    config?: Record<string, unknown>;
+    content?: string;
+    url?: string;
+    cellKey?: string;
+    props?: Record<string, unknown>;
+    workspaceId?: string;
+  };
+  slot?: string;
+  label?: string;
+  reasoning?: string;
+}
+
+export type HubCreateSurfaceResult =
+  | { status: "created"; surface: HubSurfaceRef; openUrl: string }
+  | HubSurfaceProposed;
+
+/** POST /surfaces/attach: put an existing surface on one more object. */
+export interface HubAttachSurfaceInput {
+  anchor: { kind: HubSurfaceAnchorKind; id: string };
+  surface: HubSurfaceRef;
+  slot?: string;
+  label?: string;
+  position?: number;
+  reasoning?: string;
+}
+
+export type HubAttachSurfaceResult =
+  | { status: "attached" | "exists"; linkId: string; openUrl: string }
+  | HubSurfaceProposed;
+
+export type HubDetachSurfaceResult =
+  { status: "detached" | "absent" } | HubSurfaceProposed;
 
 /**
  * One row from GET /widget-definitions — the pod's ONE renderables door: the
@@ -2536,6 +2927,8 @@ export interface CreateProjectInput {
   workspaceId?: string;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /** The project this one sits inside (at most 4 levels). */
+  parentProjectId?: string;
   evidenceEntityIds?: string[];
 }
 
@@ -2572,6 +2965,10 @@ export interface HubProject {
   usedWorkspaceIds?: string[];
   /** GET /projects/:id only: the same ids, hydrated. */
   usedWorkspaces?: Array<{ id: string; name: string; domain: string | null }>;
+  /** The project it sits inside; null = none you can see. */
+  parent?: { id: string; name: string; status: string } | null;
+  /** Its direct sub-projects you can see. */
+  children?: Array<{ id: string; name: string; status: string }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -2588,6 +2985,8 @@ export interface UpdateProjectInput {
   phase?: string | null;
   /** ISO-8601 date. */
   targetDate?: string | null;
+  /** The project this one sits inside; `null` clears it. */
+  parentProjectId?: string | null;
   reasoning?: string;
 }
 
@@ -3218,7 +3617,8 @@ export interface RunPlaybookInput {
    */
   handToAgentId?: string;
   /**
-   * Start a second run although one of this playbook is live on the subject.
+   * Start a second run although one of this playbook is live on the subject,
+   * or with no subject on the same goal criteria.
    * Without it, a live run comes back as `status: "already_running"`.
    */
   startAnother?: boolean;
@@ -3275,7 +3675,8 @@ export type HubRunPlaybookResult =
   | {
       /**
        * Nothing started: you already have a live run of this playbook on the
-       * subject (`live_run`), or an agent's draft of it waits for you
+       * subject, or with no subject on the goal criteria this one names
+       * (`live_run`), or an agent's draft of it waits for you
        * (`draft_awaiting_acceptance`). `session` is that run; `run` its
        * newest ledger row, null for a draft. Pass `startAnother` to start a
        * second run.

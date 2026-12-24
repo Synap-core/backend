@@ -58,6 +58,19 @@ receipt is a governed success, not an error** — you MUST surface its
 `inline-patterns.md`), never claim completion, and only enrich again when the
 receipt identifies a real missing fact.
 
+**When you have filed proposals, give the person the `reviewSetUrl` (one link,
+approve all), never a list of single links.** Every write that comes back
+`proposed` carries `reviewSetUrl` once two or more of your proposals are
+pending in the same session: one pod admin page holding all of them (this one
+included, at most 50; `reviewSetPartial` says when more are pending). With one
+pending proposal there is no set: hand over its `reviewUrl`.
+
+**A request nobody decides ends after 14 days untouched** (a revision restarts
+the clock; a gate, or a request a job waits on, never ends): its `fate.endsAt`
+says when, and your session's room says when it ended, so file it again if you
+still need it. You may reject another agent's pending request only when that
+agent has been inactive for 14 days; a person decides every other one.
+
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
 `entities[]` + `relations[]`) instead of sequencing independent creates. It is
@@ -90,17 +103,29 @@ the person; the answer lists `applied` / `proposed` / `denied` / `skipped` — a
 partial result is normal. Send `validate: true` first to see each verdict without
 writing, and an `idempotencyKey` so a retry never acts twice.
 
-**A write blocked on a space join is KEPT.** When you write into a space your
-agent has not joined (`synap_orient` marks it `joined: false`), the answer is
-`proposed` with `proposalType: "join"`, `deferred: true` and a `ref`: the write
-rides the join request and is replayed for you once it is approved. Do not
-resend it, and do not retry it into another space.
+**A write that ran out of time answers `pending`: retry the same call.**
+`synap_capture` and `synap_run_capability` still running when the request's
+time ends answer `{ outcome: "pending", operationId }`, not an error. Send the
+same call again (same arguments): `in_progress` while the first runs, then its
+reply; it never runs twice. `synap_get_operation {operationId}` reads it too.
+Every write tool takes an `idempotencyKey` (not listed in its inputs): the same
+key returns the first reply for 24 hours, and the same key with other arguments
+is refused. Without a key, an identical call after you got the reply is a new
+write.
+
+**You work where your person is a member.** An agent is never a space member:
+it writes where the person it acts for is a member, within its key's grant.
+`synap_orient` marks a space they are not in `joined: false`; a write there is
+refused in words. Ask the person (an owner of the space adds them); do not
+retry it into another space.
 
 **Moving, not recreating.** A session into another space:
 `synap_update_session` with `moveToWorkspaceId` (never `workspaceId` — that is
 the connection's lens). A kind another space needs: `synap_change_kind_scope`
 (`scope: "shared"` + `allowedWorkspaceIds`), never a twin kind. Records:
-`synap_move_entities`. All three are reviewed.
+`synap_move_entities`; a playbook: its `playbookIds` (it carries its
+automations). To let another space use a playbook or skill without moving it:
+`synap_grant_profile_access` (`playbookId` / `skillId`). All are reviewed.
 
 **Removing one: `synap_delete_entity`** (`entityId`, optional `reasoning`). For an agent it is always a proposal — nothing is deleted until the person approves, and no rule can widen that. An approved delete hides the entity (its body is kept) and the person can undo it from the proposal. Do not retry a `proposed` answer.
 
@@ -129,6 +154,8 @@ You CAN store content you **hold** — you send it inline. Pick by what you have
 | Only a **URL/link** (no bytes) — a Google Doc, a PDF url, an article                        | `synap_create_document` with **`url`**; `entityId` only for a thing with no body yet            | an external **reference** document (no bytes)                        |
 | A **large file** (over 10MB, up to 500MB video)                                             | `synap_request_upload` → PUT the bytes to `uploadUrl` → `synap_store_file({ uploadToken })`     | a `file` entity backed by stored bytes                               |
 | Only a file's **name**, nothing else                                                        | you **cannot** invent it — ask the human/client to provide the content or a link                | —                                                                    |
+
+A body that asks the person something (a `:::synap-ask` block) goes through `synap_create_document({entityId})` (or `synap_update_document` when the entity already has a body): the entity doors refuse a question definition.
 
 **A typed thing with a file → the KIND first, the bytes on it.** When a kind
 exists for the thing (a logo is a `brand-asset`, not a `file`; check the space
@@ -170,31 +197,10 @@ awaiting review. Other optional fields: `url` (an https link — creates a refer
 document with no stored bytes), `idempotencyKey` (a retry with the same key returns
 the prior document), `expectedLabel` (the session-output slot it fulfils).
 
-`type: "html"` stores self-contained HTML. The browser renders it via the `html-doc` cell in a sandboxed iframe. Use for AI-generated reports, rich visualisations, custom charts, or anything beyond markdown.
-
-**HTML document workflow:**
-
-```json
-// 1. Create the HTML document
-POST /api/hub/documents
-{ "userId": "{userId}", "workspaceId": "{workspaceId}",
-  "title": "Q2 Revenue Report", "type": "html",
-  "content": "<!DOCTYPE html><html>…</html>",
-  "entityId": "ent_project_..." }
-// → { "id": "doc_abc", "documentId": "doc_abc", "status": "created", ... }
-
-// 2. Replace the HTML (read it first: GET → `revision`)
-PATCH /api/hub/documents/doc_abc
-{ "userId": "{userId}", "content": "<!DOCTYPE html>…updated…</html>", "baseRevision": 3 }
-// → a pending proposal; readers see the new HTML only once it is approved
-```
-
-`html-doc` is **not** an agent-placeable bento widget: `arrange` rejects it. The
-document renders where it is opened (the Files app, or the entity it is attached
-to). For HTML you want to embed elsewhere, create an HTML cell instance
-(`POST /api/hub/cell-instances/html`) and embed it by `instanceId`.
-
-The iframe uses `sandbox="allow-scripts"` — scripts run but have no same-origin access to the parent app. The HTML is fully isolated.
+`type: "html"` makes an HTML artifact: a designed page or deck to present or share
+outside the pod, never an entity's body (`entityId` is refused for it). How to
+create, attach, edit and feed one (declared reads, context, brand): skill `surfaces`,
+"HTML artifacts" (`synap_load_skill("system/surfaces/html")`).
 
 ### Update a document's content (a patch, reviewed)
 
@@ -268,8 +274,6 @@ POST /api/hub/entities
   "profileSlug": "decision",
   "title": "Use LangGraph orchestrator over OpenClaude native",
   "properties": {
-    "decisionStatus": "accepted",
-    "decidedAt": "2026-04-20",
     "summary": "Dedicated orchestrator service; OpenClaude CLI as UX",
     "rationale": "Separates the Orchestration Brain (LangGraph) from the UX (OpenClaude CLI).",
     "alternatives": "Standardize entirely on OpenClaude's multi-agent logic.",
@@ -278,9 +282,9 @@ POST /api/hub/entities
 }
 ```
 
-This creates a first-class decision entity linked to Project Eve. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
+This creates a first-class decision entity linked to Project Eve, born `proposed`: recording it accepted is the person's answer (on the decision itself, or their words relayed to your ask), never an agent's `"accepted"`, which only files a proposal. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
 
-**A decision the PERSON must make** — create it with `decisionStatus: "proposed"` and the pod asks them for you: pass `decisionOptions` (≤8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`); set `sourceSessionId` to keep the question in your session. With no options the person sees its `title` with Accept / Reject, each saying what it does. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
+**A decision the PERSON must make** — create it as a `decision`: an agent's decision is born `decisionStatus: "proposed"` (unless you name a status), and accepting or rejecting it is the person's alone, on the decision itself: it shows in their needs-you, its page offers Accept (and Reject), and you cannot accept it. **With real alternatives** it also ASKS them to choose: pass `decisionOptions` (2 to 8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`), or list the alternatives in `alternatives` (one `- Label — what it does` line each); set `sourceSessionId` to keep that question in your session. With no alternatives no card is filed. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
 
 ### Post to the user's personal channel
 

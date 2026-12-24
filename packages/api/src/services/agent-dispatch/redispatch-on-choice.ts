@@ -6,12 +6,23 @@
  * The external-agent executor failed the run and owed the person one
  * `CHOOSE_AGENT_SLOT_LABEL` slot; answering it writes `agentUserId` into the
  * session's params (the answer door, `answer-slot.ts`), which the executor
- * reads as the run param. This reactor listens for that answer's side effect
- * (`focus_session` / `slot_answered`) and dispatches again.
+ * reads as the run param. The answer router (R5c, `builtin:answer-reaches-
+ * its-question`) brings that answer here ({@link chooseAgentQuestion}) and
+ * the run is dispatched again.
  *
- * IDEMPOTENT: the run is CLAIMED `failed → running` (WHERE status = 'failed'
- * AND external_agent IS NULL) before the executor runs — a second delivery of
- * the event, or a second answer, finds nothing to claim.
+ * IDEMPOTENT: the run is taken back `failed → queued` (WHERE status =
+ * 'failed' AND external_agent IS NULL) before the executor runs — a second
+ * delivery of the fact, or a second answer, finds nothing to take. It is
+ * `running` once the chosen agent's provider starts the task.
+ *
+ * READS FIRST. Everything the dispatch reads (the session, its subject, the
+ * playbook's grants, the agent to run on) is read BEFORE the run is taken
+ * back ({@link planRedispatch}), and only the executor and the ONE result
+ * writer run after it ({@link dispatchPlanned}). A passing fault in a read
+ * then leaves the run where it was (`failed`, `blocked`), so the answer
+ * router's retry (`reactions/answer-router.ts`) takes it back and dispatches
+ * it; a read after the take-back would leave it `queued` with nothing
+ * dispatched, and the retry would find nothing to take.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -24,14 +35,24 @@ import {
   entities,
   focusSessions,
   playbookRuns,
+  runHolder,
   setRunStatus,
 } from "@synap/database";
-import { registerReactor, type Reactor } from "@synap/events";
-import type { PlaybookStage, RunResult } from "@synap/playbooks";
+import type {
+  ExecutorRef,
+  PlaybookStage,
+  RunContext,
+  RunResult,
+} from "@synap/playbooks";
+import type { Playbook, PlaybookRun } from "@synap/database/schema";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { isDeclinedValue } from "@synap-core/types/ask";
 import { resolveExecutor } from "../playbooks/executors/registry.js";
-import { recordExecutorResult } from "../playbooks/run-playbook.js";
+import {
+  recordExecutorResult,
+  resolveRunChoice,
+  runWorkOfSession,
+} from "../playbooks/run-playbook.js";
 import { runPromptFor } from "../playbooks/playbook-lifecycle.js";
 import {
   getLinksFor,
@@ -41,6 +62,7 @@ import { CHOOSE_AGENT_SLOT_LABEL } from "../playbooks/executors/external-agent-e
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
 import { asRecord } from "./binding-call.js";
+import type { QuestionKind } from "../reactions/answer-router.js";
 
 const logger = createLogger({ module: "agent-dispatch/redispatch" });
 
@@ -52,7 +74,7 @@ export async function redispatchAfterAgentChoice(
   sessionId: string
 ): Promise<RedispatchOutcome> {
   const [failed] = await db
-    .select({ id: playbookRuns.id })
+    .select()
     .from(playbookRuns)
     .where(
       and(
@@ -66,29 +88,61 @@ export async function redispatchAfterAgentChoice(
     .limit(1);
   if (!failed) return { status: "nothing_to_redispatch" };
 
-  // CLAIM — only the claimer dispatches.
+  // Read first (see the header): a fault here leaves the run `failed`.
+  const plan = await planRedispatch(failed, "external-agent");
+  // Only the one that takes it back dispatches.
   const {
     rows: [run],
   } = await setRunStatus(db, {
     runId: failed.id,
     where: drizzleSql`${playbookRuns.externalAgent} IS NULL`,
     from: "failed",
-    to: "running",
+    to: "queued",
     actor: { kind: "system" },
     reason: "The person chose an agent: dispatched again.",
-    set: { error: null, completedAt: null },
+    set: {
+      error: null,
+      completedAt: null,
+      holder: runHolder("agent", null),
+    },
   });
   if (!run) return { status: "nothing_to_redispatch" };
+  return {
+    status: "redispatched",
+    runId: run.id,
+    runStatus: await dispatchPlanned(run.id, plan),
+  };
+}
 
-  const session = await db.query.focusSessions.findFirst({
-    where: eq(focusSessions.id, sessionId),
-  });
+/**
+ * A re-dispatch, read in full before the run is taken back: the executor
+ * and what it runs with, or why it cannot run (its session is gone).
+ */
+export type RedispatchPlan =
+  | { executor: ExecutorRef; ctx: RunContext }
+  | { executor: ExecutorRef; ctx: null; error: string };
+
+/**
+ * Read what dispatching `run` through `executor` again needs, on the SAME
+ * row and session, BEFORE the caller takes it back (see the header). Read
+ * only. `run` is the row as it will be dispatched: a caller that changes the
+ * run's input on the take-back passes the row with that input.
+ */
+export async function planRedispatch(
+  run: PlaybookRun,
+  executor: ExecutorRef
+): Promise<RedispatchPlan> {
+  const session = run.sessionId
+    ? await db.query.focusSessions.findFirst({
+        where: eq(focusSessions.id, run.sessionId),
+      })
+    : undefined;
   if (!session) {
-    await recordExecutorResult(run.id, {
-      status: "failed",
+    return {
+      executor,
+      ctx: null,
       error: "re-dispatch: the session no longer exists",
-    });
-    return { status: "redispatched", runId: run.id, runStatus: "failed" };
+    };
   }
   let subjectName: string | undefined;
   let subjectProfile: string | undefined;
@@ -110,10 +164,31 @@ export async function redispatchAfterAgentChoice(
     fromType: "playbook",
   });
   const snapshot = asRecord(run.definitionSnapshot);
-
-  let result: RunResult;
-  try {
-    result = await resolveExecutor("external-agent").run({
+  // An agent's run names its agent before the executor runs: the one on its
+  // input, else the run choice over the session as it is now (its frozen
+  // runner, the stored choice, the person's answer, then the last rungs).
+  let input: Record<string, unknown> = {
+    ...asRecord(run.input),
+    runId: run.id,
+  };
+  if (executor === "external-agent" && !input.agentUserId) {
+    const { handOff, runOn } = await resolveRunChoice({
+      userId: session.userId,
+      workspaceId: run.workspaceId ?? session.workspaceId,
+      playbook: {
+        id: run.playbookId,
+        executor: "external-agent",
+        runner: (snapshot.runner ?? null) as Playbook["runner"],
+        requires: (snapshot.requires ?? []) as Playbook["requires"],
+      },
+      work: runWorkOfSession(session),
+    });
+    const agentUserId = handOff?.agentUserId ?? runOn.agentUserId;
+    if (agentUserId) input = { ...input, agentUserId };
+  }
+  return {
+    executor,
+    ctx: {
       workspaceId: run.workspaceId ?? session.workspaceId ?? "",
       userId: run.createdBy,
       playbookId: run.playbookId,
@@ -127,17 +202,38 @@ export async function redispatchAfterAgentChoice(
         ? (snapshot.stages as PlaybookStage[])
         : [],
       currentStage: session.currentStage,
-      input: { ...asRecord(run.input), runId: run.id },
+      input,
       capabilities,
-    });
+    },
+  };
+}
+
+/**
+ * Dispatch a run the caller already took back (`queued`), as
+ * {@link planRedispatch} read it, and record what the executor says (the ONE
+ * result writer, `recordExecutorResult`). No read of its own: see the
+ * header. Shared by "Choose an agent" answered and a blocked run the person
+ * starts again (`run-blocked-ask.ts`).
+ */
+export async function dispatchPlanned(
+  runId: string,
+  plan: RedispatchPlan
+): Promise<RunResult["status"]> {
+  if (!plan.ctx) {
+    await recordExecutorResult(runId, { status: "failed", error: plan.error });
+    return "failed";
+  }
+  let result: RunResult;
+  try {
+    result = await resolveExecutor(plan.executor).run(plan.ctx);
   } catch (err) {
     result = {
       status: "failed",
       error: err instanceof Error ? err.message : "Executor threw",
     };
   }
-  await recordExecutorResult(run.id, result);
-  return { status: "redispatched", runId: run.id, runStatus: result.status };
+  await recordExecutorResult(runId, result);
+  return result.status;
 }
 
 /**
@@ -198,39 +294,24 @@ export async function redispatchAfterAgentBound(
   return out;
 }
 
-export const agentChoiceRedispatchReactor: Reactor = {
-  id: "agent-choice-redispatch",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "slot_answered" &&
-    payload.data?.kind === PARAM_SLOT_KIND &&
-    // A refusal names no agent: re-dispatching would fail and ask again.
-    !isDeclinedValue(payload.data?.value) &&
-    normalizeExpectedLabel(
-      payload.data?.expectedLabel as string | undefined
-    ) === normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL),
-  async handler(payload) {
-    try {
-      const out = await redispatchAfterAgentChoice(payload.subjectId);
-      logger.info(
-        { sessionId: payload.subjectId, ...out },
-        "agent chosen — run re-dispatch"
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: payload.subjectId },
-        "agent chosen — re-dispatching the run FAILED"
-      );
-    }
+/**
+ * The question kind "Choose an agent" (R5c, the answer router's registry,
+ * `reactions/answer-router.ts`): a param slot of that label, answered with an
+ * agent. A refusal names no agent: re-dispatching would fail and ask again.
+ */
+export const chooseAgentQuestion: QuestionKind = {
+  key: "choose_agent",
+  recognizes: (answered) =>
+    answered.kind === PARAM_SLOT_KIND &&
+    !isDeclinedValue(answered.value) &&
+    normalizeExpectedLabel(answered.expectedLabel) ===
+      normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL),
+  async answer(answered) {
+    const out = await redispatchAfterAgentChoice(answered.sessionId);
+    logger.info(
+      { sessionId: answered.sessionId, ...out },
+      "agent chosen — run re-dispatch"
+    );
+    return out.status === "redispatched";
   },
 };
-
-let registered = false;
-
-/** Register the reactor. Called once at API boot (`apps/api/src/index.ts`). */
-export function registerAgentChoiceRedispatchReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(agentChoiceRedispatchReactor);
-  logger.info("Registered agent-choice re-dispatch reactor");
-}

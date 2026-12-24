@@ -64,6 +64,7 @@ import { resolveVerbIntent } from "../services/capabilities/create-from-definiti
 import { foldVerbsByIntent } from "../services/capabilities/capability-intent-index.js";
 import { isAbstractVerb } from "@synap/database/schema";
 import type { RegistryCapability } from "../services/capabilities/capability-registry.js";
+import { FENCED_RAW_VERB_PERMISSIONS } from "../access/grant-door-fence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CAPABILITIES_DIR = resolve(HERE, "../services/capabilities");
@@ -354,6 +355,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "A pod-internal removal. The vocabulary has no member for deletion, and mapping it to entity.update (enrich_entity) would describe a materially different act.",
   // ── documents: local reads and local edits ─────────────────────────────
   "document.read": "Reads a document already in the pod.",
+  "document.generate":
+    "Renders a record's pinned template from pod records into that record's own body document. Considered and rejected: capture_into_pod (nothing is brought in from outside; template and data are pod rows), generate_media (no image, video or audio artifact) and manage_file (no external storage). Pod-local, a governed edit of one document.",
   "document.update":
     "Edits a document already in the pod. capture_into_pod means bringing one IN, which this does not do.",
   "document.freeze_charts":
@@ -362,6 +365,12 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Writes an advisory diagnostics stamp onto a pod-local document.",
   "lens.page":
     "Reads the lens page the pod already computes for a scope. Pod-local, writes nothing, no artifact produced for a consumer.",
+  "measure.check":
+    "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
+  "pod_health.read_section":
+    "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent: a limited key names it at /capabilities/execute, gated on health.read (FENCED_RAW_VERB_PERMISSIONS).",
+  "perf.report":
+    "Reads the pod's own Postgres statement and MCP tool timings, as its 10-minute snapshots measured them. Pod-local, writes nothing; reached by name from a playbook stage's tools, an automation or synap_run_capability, never by intent. A limited key cannot name it (absent from FENCED_RAW_VERB_PERMISSIONS).",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",
@@ -379,6 +388,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Proposes retiring a kind or role. Pod schema administration.",
   "property_def.propose_retire":
     "Proposes retiring a property definition. Pod schema administration.",
+  "pod_hygiene.propose_pack":
+    "Files a cleanup pack of pod-internal tidying an agent's analysis found (sessions, asks, automations, kinds, merges, links, agents, rules). Pod administration that only files a review; nothing external is reached and nothing is applied.",
   // ── marketplace: Synap's own catalog, not an outside corpus ────────────
   "market.search":
     "Searches the pod's cache of Synap's marketplace catalog for things to install. search_external sent a 'search the web' agent to the catalog; web.search holds search_web.",
@@ -389,12 +400,21 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
   // ── hosted verbs: the door every computer recipe runs through ───────────
   "computer.run_recipe":
     "The generic door that runs ANY recipe of a tool installed on a computer. What it does is the recipe's (cut, normalise, transcribe, …), so one intent on the door would be a false claim for every other recipe: discovery names each installed recipe under its own intent, and its run is this door.",
+  // ── libraries: the write door and its handle ───────────────────────────
+  "library.add":
+    "Adds one item to a library (a file on the library's computer, or a pod entity). No member of the intent vocabulary means adding to a library: search_library is the read, and an intent of its own is a vocabulary change on the pod and the control plane, deferred (intent: null, L2 of the library-recording wave).",
+  "library.add_status":
+    "Reads an add that library.add already started and handed back as a hostJobId. It is reached from that answer, never by an intent: nothing is asked of the world.",
   "connector.health_check":
     "Probes an EXISTING connection and nudges a human to repair it. connect_account establishes a NEW authorization; this verb never does.",
   "inbound_source.connect":
     "Files a proposal to mint a space's inbound source and set its URL and secret on a host. It authorizes no account (connect_account would be a false claim) and runs no outside job itself: the person's approval does, so an intent would route an agent to a door that only asks.",
   "capability.rotate_key":
     "Replaces the value of a key an installed capability already uses, from a secret the person handed over. No new account is authorized, so connect_account would be a false claim.",
+  "http.allow_host":
+    "Adds a host to the pod's own allow-list for http.get_json (pod config; an agent's run is always a proposal). It reaches nothing outside the pod and fetches no record, so no member of the vocabulary describes it.",
+  "agent_report.mark_fixed":
+    "Tells the pod's own Control Plane that a recorded PR fixed the AI report behind a finding (operator pod only; an agent's run is always a proposal). Its effect is the CP's: it resolves the report and posts the team's reply to the reporting agent, which no person sends and no message door routes; it fetches no record. So no member of the vocabulary describes it.",
   // ── governance calibration: pod-internal, no external world ───────────
   "governance.recommend_tighten":
     "Scans rejected proposals in the pod and files an internal calibration proposal.",
@@ -414,6 +434,7 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
   "pdf.redact": PDF_TRANSFORM_UNROUTABLE,
   "pdf.to_pdf": PDF_TRANSFORM_UNROUTABLE,
   "pdf.to_markdown": PDF_TRANSFORM_UNROUTABLE,
+  "pdf.from_document": PDF_TRANSFORM_UNROUTABLE,
   "pdf.info":
     "Reads a pod PDF's facts on the pod's own engine. No outside record is fetched (fetch_record) and no file is managed; reached by name until a transform intent exists (PDF tools W1).",
 };
@@ -584,6 +605,26 @@ describe("Synap Core builtins — intent REACHABILITY (not just presence)", () =
       (n) => !names.has(n)
     );
     expect(dangling).toEqual([]);
+  });
+
+  it("an un-routable verb a limited key may name is a NAMED exemption, with its own permission", () => {
+    // A limited key reaches a verb with no intent only by name, and only the
+    // verbs `FENCED_RAW_VERB_PERMISSIONS` lists: the marketplace search (F2,
+    // the verb id is its permission) and `pod_health.read_section` on
+    // `health.read` (founder, 22 Dec 2026). Rules out: the pod health read
+    // dropped from the un-routable table because it is now reachable (it
+    // still has no intent), and any other un-routable verb admitted by name.
+    const byName = Object.keys(INTENTIONALLY_UNROUTABLE)
+      .filter((n) => Object.hasOwn(FENCED_RAW_VERB_PERMISSIONS, n))
+      .sort();
+    expect(byName).toEqual(["market.search", "pod_health.read_section"]);
+    expect(FENCED_RAW_VERB_PERMISSIONS["market.search"]).toBe("market.search");
+    expect(FENCED_RAW_VERB_PERMISSIONS["pod_health.read_section"]).toBe(
+      "health.read"
+    );
+    expect(INTENTIONALLY_UNROUTABLE["pod_health.read_section"]).toContain(
+      "health.read"
+    );
   });
 });
 

@@ -238,6 +238,9 @@ describe("deep import — schema preflight", () => {
           tempId: "t1",
           profileSlug: "knowledge",
           title: "Hollow",
+          // Its own words (a record with nothing at all is not made:
+          // extracted-records.ts); the point here is the missing validator.
+          description: "A claim the schema would find incomplete.",
           properties: {},
           confidence: 0.9,
         },
@@ -273,5 +276,58 @@ describe("deep import — schema preflight", () => {
       deps
     );
     expect(validateEntity).not.toHaveBeenCalled();
+  });
+});
+
+describe("deep import — the kind's status under another key", () => {
+  it("is filed under the status field through the shared create validator", async () => {
+    const { makeEntitySchemaValidator } =
+      await import("../../services/import/structuring.js");
+    const { PropertyValidationService } = await import("@synap/database");
+    const profiles = {
+      resolveProfile: async (slug: string) =>
+        slug === "decision" ? { id: "p-decision", defaultValues: {} } : null,
+      getEffectiveProperties: async () => [
+        {
+          slug: "decisionStatus",
+          valueType: "string",
+          required: false,
+          defaultValue: null,
+          constraints: { enum: ["proposed", "accepted"] },
+          displayOrder: 0,
+          isLifecycle: true,
+        },
+      ],
+    } as never;
+    const res = await deepStructureImportItems(
+      // The note states the status (`extracted-records.ts` rule 8: a status
+      // the passage does not state is dropped).
+      [item({ body: "Billing moves to annual plans only. Status: accepted." })],
+      clientReturning([
+        {
+          tempId: "t1",
+          profileSlug: "decision",
+          title: "Billing moves to annual plans only",
+          excerpt: "Billing moves to annual plans only. Status: accepted.",
+          properties: { status: "accepted" },
+          confidence: 0.9,
+        },
+      ]),
+      {
+        validSlugs: new Set(["decision", "note"]),
+        includeProvenance: false,
+        validateEntity: makeEntitySchemaValidator(
+          profiles,
+          new PropertyValidationService(profiles),
+          { userId: "u1", workspaceId: null }
+        ),
+      },
+      deps
+    );
+    const ops = createOps(
+      res.operations as unknown as Array<Record<string, unknown>>
+    );
+    expect(ops[0].profileSlug).toBe("decision");
+    expect(ops[0].properties).toEqual({ decisionStatus: "accepted" });
   });
 });

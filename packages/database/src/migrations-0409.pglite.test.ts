@@ -49,6 +49,26 @@ const M0426 = readFileSync(
   resolve(HERE, "../migrations/0426_needs.sql"),
   "utf8"
 );
+/** 0478 adds installations.settings (an installation's tool settings). */
+const M0478 = readFileSync(
+  resolve(HERE, "../migrations/0478_installation_settings.sql"),
+  "utf8"
+);
+/** 0486 adds installations.locations (where a tool's data lives). */
+const M0486 = readFileSync(
+  resolve(HERE, "../migrations/0486_installation_locations.sql"),
+  "utf8"
+);
+/** 0498 adds the `agent_add` kind and its key claim (`key_collected_at`). */
+const M0498 = readFileSync(
+  resolve(HERE, "../migrations/0498_host_jobs_agent_add.sql"),
+  "utf8"
+);
+/** 0511 adds the `cli_update` kind (the Synap CLI updated from pod admin). */
+const M0511 = readFileSync(
+  resolve(HERE, "../migrations/0511_host_jobs_cli_update.sql"),
+  "utf8"
+);
 /** 0415 renames the one-open-job index (hosted verb runs queue beside it). */
 const M0415 = readFileSync(
   resolve(HERE, "../migrations/0415_host_jobs_verb_runs.sql"),
@@ -66,9 +86,9 @@ const STUBS = `
 `;
 
 const TABLES: Array<{ table: PgTable; columns: number }> = [
-  { table: installations, columns: 30 },
+  { table: installations, columns: 32 },
   { table: installationBindings, columns: 22 },
-  { table: hostJobs, columns: 31 },
+  { table: hostJobs, columns: 33 },
 ];
 
 async function fresh(): Promise<PGlite> {
@@ -97,9 +117,14 @@ describe("migration 0409 — installations", () => {
     await pg.exec(STUBS);
     await pg.exec(M0409);
     await pg.exec(M0409);
-    // The drizzle schema declares the indexes as they stand after 0415 and 0426.
+    // The drizzle schema declares the indexes as they stand after 0415 and
+    // 0426, installations' columns as they stand after 0478 and 0486, and
+    // host_jobs' after 0498.
     await pg.exec(M0415);
     await pg.exec(M0426);
+    await pg.exec(M0478);
+    await pg.exec(M0486);
+    await pg.exec(M0498);
     for (const { table, columns } of TABLES) {
       const cfg = getTableConfig(table);
       const declared = cfg.columns.map((c) => c.name);
@@ -192,7 +217,9 @@ describe("migration 0409 — installations", () => {
     ).rejects.toThrow(/installation_bindings_state_check/);
 
     // Every kind in every SETTLED status (one open job per installation is
-    // asserted on its own below).
+    // asserted on its own below); the kinds as they stand after 0511.
+    await pg.exec(M0498);
+    await pg.exec(M0511);
     const OPEN = ["queued", "leased", "running"];
     for (const kind of HOST_JOB_KINDS) {
       for (const status of HOST_JOB_STATUSES.filter((s) => !OPEN.includes(s))) {

@@ -6,6 +6,7 @@ import {
   draftsOfKey,
   editProblems,
   keyEditDoor,
+  listedKeyFor,
   setGrantsInput,
   type ListedKey,
 } from "./key-edit-model";
@@ -33,6 +34,35 @@ const key = (over: Partial<ListedKey> = {}): ListedKey => ({
 
 const NOW = Date.parse("2026-11-03T12:00:00Z");
 const words = (p: string) => `<${p}>`;
+
+// Founder decision 2 (29 Nov 2026): the owner AND every pod admin may change
+// any holder's access. A pod admin's pod read is the second place to look.
+describe("listedKeyFor: the key the editor starts from, for this viewer", () => {
+  const mine = key({ id: "mine", grants: [grant({ roleId: ROLE })] });
+  const theirs = key({
+    id: "theirs",
+    holder: { kind: "computer", name: "Mac" },
+  });
+
+  it("the viewer's own read first, so their role lineage is kept", () => {
+    const podCopy = { ...mine, grants: [grant()] };
+    expect(listedKeyFor("mine", [mine], [podCopy])).toBe(mine);
+  });
+
+  it("a pod admin starts from the pod's read for a key that is not theirs", () => {
+    expect(listedKeyFor("theirs", [mine], [mine, theirs])).toBe(theirs);
+    expect(
+      keyEditDoor(listedKeyFor("theirs", [mine], [theirs]), NOW).kind
+    ).toBe("edit");
+  });
+
+  it("anyone else is not offered another person's key", () => {
+    expect(listedKeyFor("theirs", [mine], null)).toBeUndefined();
+    expect(keyEditDoor(listedKeyFor("theirs", [mine], null), NOW)).toEqual({
+      kind: "not-yours",
+    });
+  });
+});
 
 describe("keyEditDoor: who is offered the door (the server's own refusals)", () => {
   it("a key that is not in the viewer's own list is not theirs", () => {

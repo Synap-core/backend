@@ -425,15 +425,19 @@ describe("per-automation daily AI cap — on the cron path", () => {
     expect(rows.reduce((n, x) => n + Number(x.ai_dispatch_count), 0)).toBe(1);
   });
 
-  it("the cron scheduler enqueues runs to the executor queue this test drives", () => {
-    // The cap lives in the executor; this pins that the cron path reaches it.
+  it("the cron scheduler enqueues runs to the executor queue this test drives", async () => {
+    // The cap lives in the executor; this pins that the cron path reaches it,
+    // through the one starter (reactions plan R2), which sends to that queue.
     const cron = readFileSync(
       fileURLToPath(
         new URL("../automation-cron-scheduler.ts", import.meta.url)
       ),
       "utf8"
     );
-    expect(cron).toMatch(/["']automation-execute["']/);
+    expect(cron).toMatch(/\bstartAutomationRun\(/);
+    const { AUTOMATION_EXECUTE_QUEUE } =
+      await import("../../utils/automation-start.js");
+    expect(AUTOMATION_EXECUTE_QUEUE).toBe("automation-execute");
   });
 });
 
@@ -524,15 +528,18 @@ describe("a budget stop never turns a rule off", () => {
         [id]
       )
     ).rows[0]!.stop_reason;
-  /** `n` settled failed runs in the ledger, older than anything new. */
+  /**
+   * `n` settled failed runs in the ledger, older than anything new. Each one
+   * ran: it carries the definition snapshot the executor stamps on pickup (a
+   * failed run without one never started, and no breaker counts it).
+   */
   const priorFailures = async (a: string, n: number, stopReason?: string) => {
     for (let i = 0; i < n; i++) {
       const id = await run(a, {}, { status: "failed", hoursAgo: 48 + i });
-      if (stopReason)
-        await q("update automation_runs set stop_reason = $2 where id = $1", [
-          id,
-          stopReason,
-        ]);
+      await q(
+        `update automation_runs set definition_snapshot = '{"version":1}'::jsonb, stop_reason = $2 where id = $1`,
+        [id, stopReason ?? null]
+      );
     }
   };
 

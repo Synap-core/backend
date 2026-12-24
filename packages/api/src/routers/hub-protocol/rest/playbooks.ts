@@ -5,7 +5,7 @@
  * Thin REST seam over the governed playbook procedures so IS / CLI / Raycast /
  * MCP share ONE governed path. List / create / run go through the shared doors
  * in `../playbook-doors.ts` — the same functions MCP `synap_list_playbooks` /
- * `synap_create_playbook` / `synap_run_playbook` call. Every write is gated by
+ * `synap_create_playbook` / `synap_start_session` (`launch: true`) call. Every write is gated by
  * `checkPermissionOrPropose` inside the regular procedure — agent callers get
  * `status: 'proposed'`, operators get the executed result.
  */
@@ -51,6 +51,7 @@ import {
   readJsonBody,
   requireUuidParam,
 } from "./_shared.js";
+import { goalCriterionKeysSchema } from "../../../schemas/session-criteria.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { setPlaybookRunChoiceGoverned } from "../../../services/playbooks/set-run-choice.js";
 
@@ -102,7 +103,54 @@ const ListPlaybooksQuerySchema = z.object({
   status: PlaybookStatusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   cursor: z.string().min(1).optional(),
+  detail: z
+    .enum(["full", "lean"])
+    .optional()
+    .describe(
+      "full (default) = whole rows. lean = each row without `goalTemplate`, `metadata`, `criteria` and `expectedOutputs`, its stages as an outline (`key`, `name`, `subjectStatus`, `gate`): what a picker or a progress line draws. Read one playbook whole with GET /playbooks/{id}."
+    ),
 });
+
+/**
+ * Left off a lean `GET /playbooks` row: the bodies a run reads from the one
+ * playbook (`GET /playbooks/{id}`), never from a list.
+ */
+export const PLAYBOOK_LEAN_LEFT_OFF = [
+  "goalTemplate",
+  "metadata",
+  "criteria",
+  "expectedOutputs",
+] as const;
+
+/** What a lean row keeps of each stage: its outline, never its goal or checks. */
+export const PLAYBOOK_LEAN_STAGE_KEYS = [
+  "key",
+  "name",
+  "subjectStatus",
+  "gate",
+] as const;
+
+/** One `GET /playbooks` row as `detail=lean` sends it. Pure. */
+export function toLeanPlaybookRow(
+  row: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if ((PLAYBOOK_LEAN_LEFT_OFF as readonly string[]).includes(key)) continue;
+    out[key] = value;
+  }
+  if (Array.isArray(row.stages)) {
+    out.stages = row.stages.map((stage) => {
+      if (!stage || typeof stage !== "object") return stage;
+      const kept: Record<string, unknown> = {};
+      for (const key of PLAYBOOK_LEAN_STAGE_KEYS) {
+        if (key in stage) kept[key] = (stage as Record<string, unknown>)[key];
+      }
+      return kept;
+    });
+  }
+  return out;
+}
 
 /**
  * POST /playbooks body — DERIVED from the ONE playbook definition schema
@@ -125,6 +173,7 @@ export const CreatePlaybookBodySchema = playbookDefinitionSchema
     criteria: true,
     runner: true,
     requires: true,
+    work: true,
     tools: true,
   })
   .extend({
@@ -183,12 +232,25 @@ const RunPlaybookBodySchema = z.object({
     .describe(
       "The stage of that track the run is filed at. Omit for its current stage. Needs trackId."
     ),
+  goalCriterionKeys: goalCriterionKeysSchema
+    .optional()
+    .describe(
+      "Keys of that goal's criteria the run works on: copied onto its session, never required there, so a pass counts for the goal (a claim its judge decides, unless someone else's measured check passed the goal's own). Needs trackId; an unknown key is refused with the valid ones."
+    ),
   handToAgentId: z
     .string()
     .uuid()
     .optional()
     .describe(
       "Hand the run to this agent (an agent user id, as synap_list_agents returns it): it does the work and the playbook's own executor is not started. An unknown, paused or foreign agent is refused by name."
+    ),
+  role: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "With handToAgentId: the role (a personality slug you can wear, GET /personalities) the agent wears for this run. Unknown: refused (UNKNOWN_ROLE)."
     ),
   runOn: z
     .enum(["synap_ai"])
@@ -222,7 +284,7 @@ const RunPlaybookBodySchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Start a second run even though one of this playbook is live on the subject. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
+      "Start a second run even though one of this playbook is live on the subject, or with no subject on the same goal criteria. Without it, a live run (or an agent's draft of it waiting for you) comes back as status already_running with its session, and nothing starts."
     ),
 });
 
@@ -488,7 +550,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
     tags: ["Playbooks"],
     summary: "Run a playbook",
     description:
-      "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId` (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_run_playbook.",
+      "Launches a playbook via its executor. Governed: an agent launch gets 202 `status: 'proposed'`. A playbook that depends on skills not enabled yet returns `status: 'blocked'` with `unenabledSkills` and `enableProposals` — nothing ran. While you already have a live run of the playbook on `subjectId`, or with no subject on the goal criteria `goalCriterionKeys` names (or an agent's draft of it waiting for you), it returns `status: 'already_running'` with that run's `session`, its `run` (null for a draft) and a `reason` (`live_run` | `draft_awaiting_acceptance`) — nothing started; pass `startAnother: true` to start a second run. Same door as MCP synap_start_session with launch: true.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: RunPlaybookBodySchema,
@@ -724,6 +786,14 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           cursor: parsed.data.cursor,
         }
       );
+      if (parsed.data.detail === "lean") {
+        return c.json({
+          ...result,
+          playbooks: result.playbooks.map((p) =>
+            toLeanPlaybookRow(p as unknown as Record<string, unknown>)
+          ),
+        });
+      }
       return c.json(result);
     } catch (err) {
       return errorResponse(c, err, "playbooks.list failed");
@@ -768,6 +838,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           ...(body.criteria ? { criteria: body.criteria } : {}),
           ...(body.runner !== undefined ? { runner: body.runner } : {}),
           ...(body.requires ? { requires: body.requires } : {}),
+          ...(body.work !== undefined ? { work: body.work } : {}),
           ...(body.tools !== undefined ? { tools: body.tools } : {}),
         }
       );
@@ -782,7 +853,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
    * Body: { agentUserId?, source?, reasoning?, name?, description?, goalTemplate?,
    *         params?, inputStrategy?, channelSpec?, expectedOutputs?, stages?,
    *         criteria?, subjectProfile?, schedule?, executor?, status?, scope?,
-   *         runner?, requires?, tools? }
+   *         runner?, requires?, work?, tools? }
    *
    * Governed mirror of `playbooks.update` — the door the
    * analyzer persona uses to submit an evidence-backed definition diff. Never
@@ -848,6 +919,11 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           typeof caller.playbooks.update
         >[0]["runner"],
         requires: body.requires as string[] | undefined,
+        // Its declared work type (0501). Validated for real by
+        // `playbooks.update` (`playbookWorkSchema`).
+        work: body.work as Parameters<
+          typeof caller.playbooks.update
+        >[0]["work"],
         // What a run may use, "only these" (0419). Validated for real by
         // `playbooks.update` (`playbookToolsSchema`; a stage list a subset).
         tools: body.tools as string[] | undefined,
@@ -939,7 +1015,9 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           projectId: body.projectId,
           trackId: body.trackId,
           trackStage: body.trackStage,
+          goalCriterionKeys: body.goalCriterionKeys,
           handToAgentId: body.handToAgentId,
+          ...(body.role ? { role: body.role } : {}),
           runOn: body.runOn,
           ...(body.runner !== undefined ? { runner: body.runner } : {}),
           ...(body.stageRunners !== undefined

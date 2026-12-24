@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  accessRequestReviewUrl,
+  accountsConnectUrl,
   agentApprovalPageUrl,
   isPodAdminOrigin,
   toPodAdminOrigin,
@@ -113,5 +115,75 @@ describe("approval links and the console origin check", () => {
     expect(isPodAdminOrigin("https://alice-admin.synap.live", req)).toBe(true);
     expect(isPodAdminOrigin("https://pod-admin.synap.live", req)).toBe(false);
     expect(isPodAdminOrigin("https://bob-admin.synap.live", req)).toBe(false);
+  });
+});
+
+describe("accessRequestReviewUrl", () => {
+  it("is the request's page in the pod's console, on its public URL", () => {
+    process.env.PUBLIC_URL = "https://alice.pod.synap.live";
+    expect(accessRequestReviewUrl("req-1")).toBe(
+      "https://admin.alice.pod.synap.live/access/requests/req-1"
+    );
+  });
+
+  it("is null when the pod has no public URL (no host is invented)", () => {
+    expect(accessRequestReviewUrl("abc")).toBeNull();
+  });
+});
+
+describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", () => {
+  const ADMIN = "https://admin.alice.pod.synap.live";
+  beforeEach(() => {
+    process.env.PUBLIC_URL = "https://alice.pod.synap.live";
+  });
+
+  it("is /accounts/connect?service=<id> in the pod's console: not /connect, not /sources", () => {
+    expect(accountsConnectUrl({ service: "gmail" })).toBe(
+      `${ADMIN}/accounts/connect?service=gmail`
+    );
+  });
+
+  it("encodes the service id", () => {
+    expect(accountsConnectUrl({ service: "a b&c" })).toBe(
+      `${ADMIN}/accounts/connect?service=a+b%26c`
+    );
+  });
+
+  it("carries the owed ask, an install proposal and Back, in the landing's own names", () => {
+    const url = new URL(
+      accountsConnectUrl({
+        service: "gmail",
+        ask: {
+          sessionId: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
+          expectedLabel: "Gmail",
+          askFingerprint: "fp-1",
+        },
+        proposalId: "4f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
+        returnTo: "/sessions/s-1?tab=room",
+      })!
+    );
+    expect(url.origin + url.pathname).toBe(`${ADMIN}/accounts/connect`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      service: "gmail",
+      session: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
+      label: "Gmail",
+      fp: "fp-1",
+      proposal: "4f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
+      return: "/sessions/s-1?tab=room",
+    });
+  });
+
+  it.each(["https://evil.example/x", "//evil.example", "/\\evil", "relative"])(
+    "drops a Back that is not a same-site path (%s)",
+    (returnTo) => {
+      expect(accountsConnectUrl({ service: "gmail", returnTo })).toBe(
+        `${ADMIN}/accounts/connect?service=gmail`
+      );
+    }
+  );
+
+  it("is null when the pod has no public URL", () => {
+    delete process.env.PUBLIC_URL;
+    expect(accountsConnectUrl({ service: "gmail" })).toBeNull();
   });
 });

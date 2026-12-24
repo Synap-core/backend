@@ -31,6 +31,7 @@ import {
 } from "../../../services/links/links-service.js";
 import {
   addSessionBlocker,
+  RELEASE_DIFFERS_ERROR,
   validateSessionBlocker,
 } from "../../../services/focus-sessions/session-blocked-by.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -45,6 +46,9 @@ import {
 } from "../../../services/links/dependency-links.js";
 import {
   isWorkLinkType,
+  parseReleaseOn,
+  RELEASE_ON_KEY,
+  RELEASE_ON_PROBLEM,
   type WorkLinkType,
 } from "@synap-core/types/connections";
 
@@ -70,6 +74,8 @@ const LINK_ENDPOINT_TYPES = [
   "document",
   "track",
   "profile",
+  "view",
+  "cell_instance",
 ] as const;
 
 /**
@@ -81,6 +87,17 @@ const LINK_ENDPOINT_TYPES = [
  */
 const SYSTEM_WRITTEN_ENDPOINT_TYPES: ReadonlySet<string> = new Set([
   "document",
+]);
+
+/**
+ * The SURFACE ends of an `attaches` edge. Nothing but an
+ * attachment names them, and an attachment is written by the surfaces door
+ * (`POST /surfaces/attach`), which floors both ends and files a
+ * `surface/attach` proposal for an agent. Refused here for every link type.
+ */
+const SURFACE_ENDPOINT_TYPES: ReadonlySet<string> = new Set([
+  "view",
+  "cell_instance",
 ]);
 
 /**
@@ -162,6 +179,11 @@ const LINK_TYPES = [
   // producer, REFUSED below: only the capability applier writes it, after it
   // found the base installed (services/capabilities/addon.ts).
   "extends",
+  // <anchor> --attaches--> view|document|cell_instance. Listed because it has
+  // a producer, REFUSED below: the surfaces door writes it
+  // (services/surfaces/attach.ts), with both ends floored and governed as
+  // `surface/attach`.
+  "attaches",
 ] as const;
 
 /** Link types this door names but never writes — each has its own human door. */
@@ -174,6 +196,8 @@ const HUMAN_DOOR_LINK_TYPES: Readonly<Record<string, string>> = {
     "orchestrated_by links are written when an orchestrator starts over a set of sessions (POST /focus-sessions/orchestrate), never through this door",
   extends:
     "extends links are written when an add-on is installed on its base tool (market.install or capabilities.install), never through this door",
+  attaches:
+    "attaches links put a surface on an object; write them with POST /surfaces/attach (or POST /surfaces to make one), never through this door",
 };
 
 /**
@@ -186,6 +210,7 @@ const BLOCKER_REFUSALS = {
   self_blocker: { status: 400, error: "A session cannot be blocked by itself" },
   not_found: { status: 404, error: "Session not found" },
   cycle: { status: 400, error: DEPENDENCY_CYCLE_ERROR },
+  release_differs: { status: 409, error: RELEASE_DIFFERS_ERROR },
 } as const;
 
 const CreateLinkRequestSchema = z.object({
@@ -270,6 +295,18 @@ export function registerLinksRoutes(app: HubHono): void {
 
     const humanDoor = HUMAN_DOOR_LINK_TYPES[parsed.data.linkType];
     if (humanDoor) return c.json({ error: humanDoor }, 403);
+    if (
+      SURFACE_ENDPOINT_TYPES.has(parsed.data.fromType) ||
+      SURFACE_ENDPOINT_TYPES.has(parsed.data.toType)
+    ) {
+      return c.json(
+        {
+          error:
+            "a view or a cell is linked to an object as an attached surface: use POST /surfaces/attach",
+        },
+        400
+      );
+    }
 
     // Bind acting identity + workspace to the authenticated principal, and
     // membership-check the workspace (closes the IDOR — same as POST /relations).
@@ -301,17 +338,45 @@ export function registerLinksRoutes(app: HubHono): void {
     // in, so a filed proposal's `workspaceId` always matches the edge it
     // would create. Populated below only for `blocked_by`.
     let blockedByWorkspaceId: string | null = null;
-    if (isBlockedBy) {
-      // `addSessionBlocker` always writes `metadata: {}` — no real caller
-      // (IS, CLI, browser) sends metadata with blocked_by today, so refusing
-      // it is not a behaviour cut; forwarding it would need a producer change
-      // outside this door, and silently dropping it is not an option.
-      if (parsed.data.metadata !== undefined) {
+    // The one metadata a session → session `blocked_by` takes: `releaseOn`,
+    // the PR whose merge releases it (the same parser as the MCP door's
+    // `<id>:pr:<owner/name>#<n>`). Anything else is refused, never dropped.
+    let releaseOn: string | null = null;
+    if (isBlockedBy && parsed.data.metadata !== undefined) {
+      const meta = parsed.data.metadata;
+      const keys = Object.keys(meta);
+      if (keys.some((k) => k !== RELEASE_ON_KEY)) {
         return c.json(
-          { error: "blocked_by links do not support metadata" },
+          {
+            error: `blocked_by links between sessions take no metadata but ${RELEASE_ON_KEY}`,
+          },
           400
         );
       }
+      if (keys.length > 0) {
+        releaseOn = parseReleaseOn(meta[RELEASE_ON_KEY]);
+        if (!releaseOn) return c.json({ error: RELEASE_ON_PROBLEM }, 400);
+      }
+    }
+    // `spawned_from` metadata is written ONLY by its producer
+    // (`recordSessionSpawn`), after the start door's checks: `forOutput`
+    // (W7) names the parent output a lane fills when it closes done, and is
+    // recorded only once `checkSpawnTarget` passed. A raw edge from this door
+    // (auto-approved for agents) would let a forged child fill another
+    // session's slot through the lane rollup; `suspended` would make it a
+    // detour no start asked for. Refused before governance, like blocked_by;
+    // no caller sends metadata with spawned_from.
+    if (
+      parsed.data.linkType === "spawned_from" &&
+      parsed.data.metadata !== undefined
+    ) {
+      return c.json(
+        {
+          error:
+            "spawned_from links do not support metadata: start the child with parentSessionId (and forOutput) instead",
+        },
+        400
+      );
     }
 
     if (
@@ -347,6 +412,7 @@ export function registerLinksRoutes(app: HubHono): void {
         sessionId: parsed.data.fromId,
         blockerSessionId: parsed.data.toId,
         userId,
+        ...(releaseOn ? { releaseOn } : {}),
       });
       if (!valid.ok) {
         const refusal = BLOCKER_REFUSALS[valid.reason];
@@ -498,6 +564,7 @@ export function registerLinksRoutes(app: HubHono): void {
           toType: parsed.data.toType,
           toId: parsed.data.toId,
           linkType: parsed.data.linkType,
+          ...(releaseOn ? { metadata: { [RELEASE_ON_KEY]: releaseOn } } : {}),
         },
       });
       if ("denied" in perm && perm.denied) {
@@ -533,6 +600,7 @@ export function registerLinksRoutes(app: HubHono): void {
           sessionId: parsed.data.fromId,
           blockerSessionId: parsed.data.toId,
           userId,
+          ...(releaseOn ? { releaseOn } : {}),
         });
         if (!result.linked) {
           const refusal = BLOCKER_REFUSALS[result.reason];

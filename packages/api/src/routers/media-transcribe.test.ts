@@ -4,7 +4,9 @@
  * Driven through the REAL Hono app and the REAL `IntelligenceHubClient`
  * (`transcribe` / `transcriptionStatus`); only session auth, the IS resolver's
  * DB ladder and the network (`fetch` to the IS) are stood in. So these assert
- * what the IS is SENT over Hub Protocol and what the client GETS back.
+ * what the IS is SENT over Hub Protocol and what the client GETS back. The
+ * pod's own engine is the REAL client over the same stubbed `fetch`; which
+ * engine takes a clip when one fails is `services/dictation/route.test.ts`.
  *
  * Does NOT see: the IS side of `/api/transcribe` (tested in
  * synap-intelligence-service `transcription.test.ts`) or a live provider.
@@ -48,10 +50,31 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => {
   };
 });
 
+// The engines' DB reads are stood in; their derivation is the real one.
+const sourcesMock = vi.hoisted(() => vi.fn());
+vi.mock("../services/dictation/engines.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../services/dictation/engines.js")
+  >()),
+  readDictationSources: sourcesMock,
+}));
+
+// The POST's read of the order and the switch.
+const settingsMock = vi.hoisted(() => vi.fn());
+vi.mock("../services/dictation/settings.js", () => ({
+  readTranscriptionSettingsState: settingsMock,
+}));
+
 import {
   mediaTranscribeApp,
   MAX_TRANSCRIBE_BYTES,
 } from "./media-transcribe.js";
+import type { DictationSources } from "../services/dictation/engines.js";
+
+const NO_SOURCES: DictationSources = {
+  providers: [],
+  settings: { order: [], allowCloud: true },
+};
 
 const fetchMock = vi.fn();
 
@@ -77,10 +100,38 @@ function postAudio(
   });
 }
 
-beforeEach(() => vi.stubGlobal("fetch", fetchMock));
+/** Turn the pod's own engine on; anything not its URL is the IS. */
+function podEngineOn(answers: {
+  health: () => Response;
+  transcribe?: () => Response;
+  is?: () => Response;
+}) {
+  vi.stubEnv("TRANSCRIPTION_URL", "http://speech.test");
+  fetchMock.mockImplementation(async (url: string) => {
+    const answer =
+      url === "http://speech.test/health"
+        ? answers.health
+        : url === "http://speech.test/transcribe"
+          ? answers.transcribe
+          : answers.is;
+    if (!answer) throw new TypeError("fetch failed");
+    return answer();
+  });
+}
+
+beforeEach(() => {
+  // The engine is off unless a test turns it on, whatever the shell says.
+  vi.stubEnv("TRANSCRIPTION_URL", "");
+  vi.stubGlobal("fetch", fetchMock);
+  sourcesMock.mockResolvedValue(NO_SOURCES);
+  settingsMock.mockResolvedValue({ order: [], allowCloud: true });
+});
 afterEach(() => {
   fetchMock.mockReset();
+  sourcesMock.mockReset();
+  settingsMock.mockReset();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("POST /api/media/transcribe", () => {
@@ -109,6 +160,7 @@ describe("POST /api/media/transcribe", () => {
       durationMs: 1800,
       model: "whisper-large-v3-turbo",
       provider: "groq",
+      engineId: "provider:groq",
     });
 
     const [url, init] = fetchMock.mock.calls[0]!;
@@ -152,6 +204,32 @@ describe("POST /api/media/transcribe", () => {
     const res = await postAudio(new Uint8Array([1]));
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe("intelligence_unreachable");
+  });
+
+  it("cloud off and no engine on the pod: 503 cloud_off, the IS never called", async () => {
+    settingsMock.mockResolvedValue({ order: [], allowCloud: false });
+    const res = await postAudio(new Uint8Array([1]));
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("cloud_off");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("the pod's engine busy, cloud off: 503 engine_busy", async () => {
+    podEngineOn({
+      health: () => isAnswer(200, { ok: true, model: "small" }),
+      transcribe: () => isAnswer(503, { code: "busy" }),
+    });
+    settingsMock.mockResolvedValue({ order: [], allowCloud: false });
+    const res = await postAudio(new Uint8Array([1]));
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("engine_busy");
+  });
+
+  it("settings that cannot be read: refused, the clip goes nowhere", async () => {
+    settingsMock.mockRejectedValue(new Error("db down"));
+    const res = await postAudio(new Uint8Array([1]));
+    expect(res.status).toBe(502);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("an IS 200 without text is is_invalid_response, never an empty transcript", async () => {
@@ -225,6 +303,23 @@ describe("GET /api/media/transcribe", () => {
       available: true,
       model: "whisper-large-v3-turbo",
       provider: "groq",
+      // The service's own provider (no pod row): an engine all the same.
+      engines: [
+        {
+          id: "provider:groq",
+          kind: "provider",
+          label: "Groq",
+          where: "cloud",
+          privacy: {
+            leavesPod: true,
+            reachesThirdParty: true,
+            allowedByPolicy: true,
+          },
+          state: "ready",
+          setupHref: "/intelligence?section=service",
+        },
+      ],
+      defaultEngineId: "provider:groq",
     });
     expect(fetchMock.mock.calls[0]![0]).toBe("http://is.test/api/transcribe");
   });
@@ -236,6 +331,112 @@ describe("GET /api/media/transcribe", () => {
       model: null,
       provider: null,
       reason: "is_route_missing",
+      engines: [],
+      defaultEngineId: null,
+    });
+  });
+
+  it("answers the engines in the pod's order, the switch applied, the existing fields kept", async () => {
+    fetchMock.mockResolvedValue(
+      isAnswer(200, { available: true, model: "whisper-1", provider: "openai" })
+    );
+    sourcesMock.mockResolvedValue({
+      providers: [
+        {
+          providerId: "openai",
+          name: "OpenAI",
+          enabled: true,
+          hasApiKey: true,
+          priority: 10,
+          transcriptionModel: null,
+        },
+        {
+          providerId: "groq",
+          name: "Groq",
+          enabled: true,
+          hasApiKey: false,
+          priority: 20,
+          transcriptionModel: null,
+        },
+      ],
+      settings: {
+        // A stored tool is skipped: a computer tool is not an engine.
+        order: ["tool:media-transcribe", "provider:groq"],
+        allowCloud: false,
+      },
+    } satisfies DictationSources);
+    const body = await (await get()).json();
+    // The service could, the switch says no: nothing to dictate with.
+    expect(body).toMatchObject({
+      available: false,
+      model: null,
+      provider: null,
+      reason: "cloud_off",
+      defaultEngineId: null,
+    });
+    expect(
+      body.engines.map((e: { id: string; state: string }) => [e.id, e.state])
+    ).toEqual([
+      ["provider:groq", "not-ready"],
+      ["provider:openai", "ready"],
+    ]);
+    expect(body.engines[1].privacy.allowedByPolicy).toBe(false);
+  });
+
+  it("the IS unreachable, the pod's engine ready: available, with that engine", async () => {
+    podEngineOn({ health: () => isAnswer(200, { ok: true, model: "small" }) });
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      available: true,
+      model: "small",
+      provider: null,
+      defaultEngineId: "service:transcription",
+      engines: [{ id: "service:transcription", state: "ready" }],
+    });
+  });
+
+  it("the pod's engine down: the cloud is the default; with cloud off, the reason is the engine", async () => {
+    podEngineOn({
+      health: () => isAnswer(500, {}),
+      is: () =>
+        isAnswer(200, { available: true, model: "m", provider: "groq" }),
+    });
+    expect(await (await get()).json()).toMatchObject({
+      available: true,
+      model: "m",
+      provider: "groq",
+      defaultEngineId: "provider:groq",
+    });
+    sourcesMock.mockResolvedValue({
+      ...NO_SOURCES,
+      settings: { order: [], allowCloud: false },
+    });
+    expect(await (await get()).json()).toMatchObject({
+      available: false,
+      reason: "engine_down",
+      defaultEngineId: null,
+    });
+  });
+
+  it("the IS unreachable and the pod's engine down: still a 502", async () => {
+    podEngineOn({ health: () => isAnswer(500, {}) });
+    expect((await get()).status).toBe(502);
+  });
+
+  it("engines that could not be read are null, never none; the status still answers", async () => {
+    fetchMock.mockResolvedValue(
+      isAnswer(200, { available: true, model: "m", provider: "groq" })
+    );
+    sourcesMock.mockRejectedValue(new Error("db down"));
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      available: true,
+      model: "m",
+      provider: "groq",
+      engines: null,
+      defaultEngineId: "provider:groq",
     });
   });
 

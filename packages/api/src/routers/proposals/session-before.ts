@@ -34,18 +34,30 @@ export interface SessionBeforeCandidate {
   payload: Record<string, unknown> | undefined;
 }
 
+/**
+ * The session a `focus_session` row's payload updates: the payload's `id`,
+ * else the row's target. Null for any other target, or no uuid.
+ */
+export function updatedSessionIdOf(
+  targetType: string,
+  targetId: string,
+  payload: Record<string, unknown> | undefined
+): string | null {
+  if (targetType !== "focus_session" || !payload) return null;
+  const id =
+    typeof payload.id === "string" && isLikelyUUID(payload.id)
+      ? payload.id
+      : targetId;
+  return isLikelyUUID(id) ? id : null;
+}
+
 /** A pending session update that touches criteria or expected outputs. */
 function sessionIdFor(c: SessionBeforeCandidate): string | null {
-  if (c.status !== "pending" || c.targetType !== "focus_session") return null;
-  if (!c.payload) return null;
+  if (c.status !== "pending" || !c.payload) return null;
   if (!("criteria" in c.payload) && !("expectedOutputs" in c.payload)) {
     return null;
   }
-  const id =
-    typeof c.payload.id === "string" && isLikelyUUID(c.payload.id)
-      ? c.payload.id
-      : c.targetId;
-  return isLikelyUUID(id) ? id : null;
+  return updatedSessionIdOf(c.targetType, c.targetId, c.payload);
 }
 
 const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);

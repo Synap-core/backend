@@ -1,0 +1,253 @@
+"use client";
+
+/**
+ * Building blocks › In use › Each kind: how each kind of record is drawn, as
+ * a gallery of the kinds with a look of their OWN (founder, 7 Dec 2026: a
+ * look that is only Synap's default shows nothing), a page of 24 at a time
+ * (like Cells and Pages); the kinds Synap's default draws are ONE quiet line
+ * under it, which unfolds into their names (each a door to the kind's page).
+ * Each tile a small render of the cell that draws its card (`look-thumb.tsx`),
+ * the kind's own icon and colour, its name (the door to the kind's own page,
+ * `/kinds/<slug>`, where its "Default view" is changed), ONE state mark and
+ * "Card: … · Detail: …".
+ *
+ * Reads and filters: `use-kind-looks.ts`. The section's second filter is
+ * "Chosen by" (`?chosen=`: you, a space, the pod), beside the frame's Space
+ * chip.
+ */
+
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { Suspense, useId, useState } from "react";
+import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { useT } from "../../../../../lib/i18n/locale-provider";
+import { objectMark } from "../../../../_lib/object/kind-icon";
+import { FilterChip } from "../../../components/filter-chip";
+import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
+import { ListCard } from "../../../components/list-page";
+import { StatusPill } from "../../../components/status-pill";
+import { PageSkeleton } from "../../../components/page-header";
+import { CATALOGS } from "../copy";
+import { ThumbFrames } from "../console/cell-thumb";
+import { DisplayFilters, NoMatch } from "../display-shell";
+import { kindPageHref } from "../display-tabs";
+import { FOCUS_OUTLINE, LINK_UNDERLINE } from "../focus";
+import { kindLooksT } from "./copy";
+import {
+  LOOK_FILTER_CHOOSERS,
+  type ChosenBy,
+  type KindLookRow,
+} from "./kind-looks-model";
+import { lookBadge } from "./look-badge";
+import { LookThumb } from "./look-thumb";
+import { CHOSEN_PARAM, useKindLooks } from "./use-kind-looks";
+import { useLookStates } from "./use-look-write";
+import { ResourceRowError } from "../../../components/resource-row";
+
+/** Tiles on one page of the gallery (as Cells and Pages). */
+const PAGE_SIZE = 24;
+
+export function KindLooksTab() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <KindLooksInner />
+    </Suspense>
+  );
+}
+
+function KindLooksInner() {
+  const t = kindLooksT();
+  const shell = useT(CATALOGS);
+  const looks = useKindLooks();
+  const states = useLookStates();
+  const [offset, setOffset] = useState(0);
+
+  const chosenLabel = (c: ChosenBy): string =>
+    c === "you"
+      ? t("chosen.you")
+      : c === "space"
+        ? t("chosen.space")
+        : c === "pod"
+          ? t("chosen.pod")
+          : t("chosen.builtIn");
+
+  // A filter that shrank the list below this page starts it over.
+  const listed = looks.listed;
+  const start = offset < listed.length ? offset : 0;
+  const page = listed.slice(start, start + PAGE_SIZE);
+  // Which kinds have a look of their own is known once every look is read.
+  const reading =
+    looks.profiles.isLoading ||
+    looks.pending.length > 0 ||
+    looks.whereState === "loading";
+  const failed = looks.profiles.isError || looks.whereState === "failed";
+
+  return (
+    <>
+      <DisplayFilters>
+        <FilterChip<ChosenBy>
+          label={t("filter.chosenBy")}
+          param={CHOSEN_PARAM}
+          value={looks.chosenBy}
+          options={LOOK_FILTER_CHOOSERS.map((c) => ({
+            id: c,
+            label: chosenLabel(c),
+            count: looks.rows.filter((r) => r.chosenBy === c).length,
+          }))}
+        />
+      </DisplayFilters>
+      <ListCard
+        variant="flat"
+        title={shell("section.kinds")}
+        hint={t("section.hint")}
+        count={looks.profiles.isSuccess && !reading ? listed.length : null}
+        loading={reading && !failed}
+        isError={failed}
+        onRetry={() => {
+          if (looks.whereState === "failed") looks.retryWhere();
+          if (looks.profiles.isError) void looks.profiles.refetch();
+        }}
+        errorMessage={
+          looks.whereState === "failed"
+            ? shell("scope.failed")
+            : t("list.failed")
+        }
+        rowCount={page.length}
+        emptyMessage={
+          looks.rows.length === 0 ? (
+            // Only kinds make looks: the door to where kinds are made.
+            <span className="flex flex-col items-center gap-2">
+              <span>{t("list.empty")}</span>
+              <Link
+                href={navHref("kinds")}
+                className={`font-medium text-foreground ${LINK_UNDERLINE}`}
+              >
+                {navLabel("kinds")}
+              </Link>
+            </span>
+          ) : looks.shown.length === 0 || looks.anyListed ? (
+            <NoMatch place="in-use" message={t("list.noMatch")} />
+          ) : (
+            // Every kind shown uses Synap's default: the line below lists them.
+            <span>{t("list.noneChosen")}</span>
+          )
+        }
+        pagination={{
+          kind: "offset",
+          offset: start,
+          limit: PAGE_SIZE,
+          total: listed.length,
+          onOffsetChange: setOffset,
+        }}
+        footer={
+          looks.anyPageFailed || (!reading && looks.defaults.length > 0) ? (
+            <>
+              {looks.anyPageFailed && (
+                <div className="mt-2">
+                  <ResourceRowError
+                    compact
+                    message={t("list.looksFailed")}
+                    onRetry={looks.retryPages}
+                  />
+                </div>
+              )}
+              {!reading && looks.defaults.length > 0 && (
+                <DefaultLooksLine
+                  // Re-seeded when the list empties or fills: open when it
+                  // is all the section holds.
+                  key={listed.length === 0 ? "alone" : "under"}
+                  rows={looks.defaults}
+                  open={listed.length === 0}
+                />
+              )}
+            </>
+          ) : undefined
+        }
+      >
+        <ThumbFrames order={page.map((r) => r.slug)}>
+          <div className={GALLERY_GRID}>
+            {page.map((row) => {
+              const mark = objectMark(row.slug);
+              const badge = lookBadge(row, states.get(row.slug), t);
+              return (
+                <GalleryCard
+                  key={row.slug}
+                  href={kindPageHref(row.slug)}
+                  Icon={mark.Icon}
+                  color={mark.color}
+                  title={row.name}
+                  foot={
+                    badge ? (
+                      <StatusPill kind={badge.kind} label={badge.label} />
+                    ) : undefined
+                  }
+                  description={
+                    row.look === null
+                      ? t("row.loading")
+                      : row.look === "failed"
+                        ? t("row.failed")
+                        : t("row.parts", {
+                            card: row.look.card.name,
+                            detail: row.look.detail.name,
+                          })
+                  }
+                  preview={<LookThumb row={row} />}
+                />
+              );
+            })}
+          </div>
+        </ThumbFrames>
+      </ListCard>
+    </>
+  );
+}
+
+/**
+ * The kinds Synap's default draws, as ONE quiet line ("12 kinds use Synap's
+ * default look") that unfolds into their names, each a door to its look's
+ * page, where a cell is chosen for it. Open from the start when no kind has
+ * a look of its own (the line is then all the section holds).
+ */
+function DefaultLooksLine({
+  rows,
+  open: startOpen,
+}: {
+  rows: readonly KindLookRow[];
+  open: boolean;
+}) {
+  const t = kindLooksT();
+  const [open, setOpen] = useState(startOpen);
+  const id = useId();
+  return (
+    <div className="mt-3 border-t border-foreground/[0.06] pt-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className={`flex items-center gap-1.5 rounded-sm py-1 text-left text-[12.5px] text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
+      >
+        <ChevronRight
+          aria-hidden
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+        />
+        {t("defaults.line", { n: rows.length })}
+      </button>
+      {/* Drawn only when open: a `hidden` list with `flex` stays shown. */}
+      {open && (
+        <ul id={id} className="flex flex-wrap gap-x-4 gap-y-1 pb-1 pl-5 pt-1">
+          {rows.map((row) => (
+            <li key={row.slug}>
+              <Link
+                href={kindPageHref(row.slug)}
+                className={`text-[12.5px] text-foreground ${LINK_UNDERLINE}`}
+              >
+                {row.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

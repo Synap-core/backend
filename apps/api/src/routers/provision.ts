@@ -27,6 +27,7 @@
 
 import { Hono, type Context } from "hono";
 import { probeIntelligenceService } from "./provision-intelligence-probe.js";
+import { handHubKeyToIntelligence } from "./provision-hub-key-handover.js";
 import { z } from "zod";
 import { randomBytes, createHash } from "crypto";
 import bcrypt from "bcrypt";
@@ -44,6 +45,7 @@ import {
   verifyTrustedIssuerJwt,
 } from "@synap/api";
 import {
+  CONTROL_PLANE_ISSUER_SCOPES,
   getDb,
   eq,
   readControlPlaneEntitlement,
@@ -60,8 +62,17 @@ import {
 } from "@synap/database/schema";
 
 import { courierStatus } from "@synap/auth";
-import { buildPodUpdatesStatus, readLastUpdate } from "../pod-updates/index.js";
-import { readPodUpdateSettingsRaw } from "./pod-updates-deps.js";
+import {
+  buildPodUpdatesStatus,
+  isUpdateChannel,
+  readHostAutoUpdate,
+  readLastUpdate,
+} from "../pod-updates/index.js";
+import {
+  podUpdatesDeps,
+  readPodUpdateSettingsRaw,
+} from "./pod-updates-deps.js";
+import { applyPodUpdateSettings } from "./pod-updates.js";
 import { findAccountByIdentity, isPodAdmin } from "./account-recovery-deps.js";
 import { isDirectLoopbackCall } from "../middleware/rate-limit-classes.js";
 
@@ -91,6 +102,23 @@ async function linkOrFailure(
       ),
     };
   }
+}
+
+/**
+ * Which issuer a CP-JWT-gated route accepts, from this pod's link: the issuer
+ * it records, or, with none recorded or no link yet, the issuer this pod
+ * approved as its Control Plane (known by its full scope set, as on the other
+ * CP-only doors). A recorded issuer needs no scope: the link already names it.
+ * Setup calls these doors before the link is written: by then the owner's
+ * bootstrap has approved the issuer with the full set (`approveBootstrapIssuer`).
+ */
+function controlPlaneIssuer(link: ControlPlaneLink | null): {
+  pinnedIssuer?: string;
+  requiredScope?: readonly string[];
+} {
+  return link?.issuer
+    ? { pinnedIssuer: link.issuer }
+    : { requiredScope: CONTROL_PLANE_ISSUER_SCOPES };
 }
 
 function retiredProvisioningEndpoint(c: Context, successor?: string) {
@@ -156,11 +184,9 @@ provisionRouter.post("/register-intelligence", async (c) => {
   }
   const token = authHeader.slice(7);
 
-  // Pin the issuer to this pod's linked CP when it has one; without a link the
-  // trusted issuer registry still gates `iss`.
   const linked = await linkOrFailure(c, "register-intelligence");
   if ("response" in linked) return linked.response;
-  const cpUrl = linked.link?.issuer ?? undefined;
+  const issuer = controlPlaneIssuer(linked.link);
 
   const podPublicUrl = podAudience();
   if (!podPublicUrl) {
@@ -176,13 +202,20 @@ provisionRouter.post("/register-intelligence", async (c) => {
     controlPlaneUrl: string;
     intelligenceHubUrl?: string;
   }>(token, {
-    pinnedIssuer: cpUrl,
+    ...issuer,
     audience: podPublicUrl,
   });
 
   if (!payload) {
-    logger.warn({ cpUrl }, "register-intelligence: token verification failed");
-    return c.json({ error: "Invalid or expired provision token" }, 401);
+    logger.warn(issuer, "register-intelligence: token verification failed");
+    return c.json(
+      {
+        error: linked.link?.issuer
+          ? "Invalid or expired provision token"
+          : "Invalid or expired provision token, or its sender is not approved as this pod's Control Plane. To approve it, give it every permission in pod admin.",
+      },
+      401
+    );
   }
 
   if (payload.type !== "provision") {
@@ -391,6 +424,18 @@ provisionRouter.post("/register-intelligence", async (c) => {
       );
     }
 
+    // Hand the fresh key to the IS ourselves (provision-hub-key-handover.ts):
+    // the caller may be the installer, which keeps nothing, and without the
+    // key the IS can never sync this pod's agents (its orchestrator). In the
+    // background, retried; the response still carries the key as before.
+    if (hubProtocolApiKey) {
+      void handHubKeyToIntelligence({
+        serviceUrl,
+        serviceApiKey,
+        hubProtocolApiKey,
+      });
+    }
+
     return c.json({ success: true, hubProtocolApiKey });
   } catch (err: any) {
     const msg = err?.message ?? String(err);
@@ -428,7 +473,7 @@ provisionRouter.post("/reset-intelligence", async (c) => {
   // The issuer pin and the pod id anchor: this pod's Control Plane link.
   const linked = await linkOrFailure(c, "reset-intelligence");
   if ("response" in linked) return linked.response;
-  const cpUrl = linked.link?.issuer ?? undefined;
+  const issuer = controlPlaneIssuer(linked.link);
   const registeredPodId = linked.link?.podId;
 
   const podPublicUrl = podAudience();
@@ -442,12 +487,12 @@ provisionRouter.post("/reset-intelligence", async (c) => {
   const payload = await verifyTrustedIssuerJwt<{ type: string; podId: string }>(
     token,
     {
-      pinnedIssuer: cpUrl,
+      ...issuer,
       audience: podPublicUrl,
     }
   );
   if (!payload) {
-    logger.warn({ cpUrl }, "reset-intelligence: token verification failed");
+    logger.warn(issuer, "reset-intelligence: token verification failed");
     return c.json({ error: "Invalid or expired provision token" }, 401);
   }
 
@@ -569,6 +614,81 @@ provisionRouter.post("/admin-recovery-link", (c) =>
   retiredProvisioningEndpoint(c, "/self-service/recovery/browser")
 );
 
+/**
+ * POST /api/provision/update-settings — the Control Plane sets this pod's
+ * update CHANNEL (its dashboard's channel control).
+ *
+ * Authenticated like every CP→pod door here: a CP-signed token (approved
+ * issuer pinned from this pod's own link, aud = this pod, purpose
+ * `update-settings`, single-use) naming THIS pod's registered id. It lands in
+ * `applyPodUpdateSettings`, the same writer as the owner's
+ * `PUT /api/pod-updates/settings` — one writer, not a second copy. The host's
+ * setting file is written from it; ordering the update itself is the CP's
+ * separate pod-agent order.
+ */
+provisionRouter.post("/update-settings", async (c) => {
+  const authHeader = c.req.header("Authorization") ?? "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return c.json({ error: "Missing or invalid Authorization header" }, 401);
+  }
+  const linked = await linkOrFailure(c, "update-settings");
+  if ("response" in linked) return linked.response;
+  const registeredPodId = linked.link?.podId;
+
+  const podPublicUrl = podAudience();
+  if (!podPublicUrl) {
+    logger.error("update-settings refused: PUBLIC_URL not configured");
+    return c.json({ error: "PUBLIC_URL not configured; request refused" }, 500);
+  }
+  const payload = await verifyTrustedIssuerJwt<{
+    type: string;
+    podId?: string;
+    channel?: unknown;
+  }>(authHeader.slice(7), {
+    ...controlPlaneIssuer(linked.link),
+    audience: podPublicUrl,
+    expectedType: "update-settings",
+  });
+  if (!payload) return c.json({ error: "Invalid or expired token" }, 401);
+  // A pod with no registered id has no CP link to be told anything by, and a
+  // token for another pod must never set this one's channel.
+  if (!registeredPodId || payload.podId !== registeredPodId) {
+    return c.json({ error: "Token was not issued for this pod" }, 403);
+  }
+  if (!isUpdateChannel(payload.channel)) {
+    return c.json({ error: "invalid_request" }, 400);
+  }
+  let applied;
+  try {
+    applied = await applyPodUpdateSettings(podUpdatesDeps, {
+      channel: payload.channel,
+    });
+  } catch (err) {
+    logger.error({ err }, "update-settings: could not store the setting");
+    return c.json({ error: "settings_unavailable" }, 503);
+  }
+  if (!applied) return c.json({ error: "settings_unavailable" }, 503);
+  logger.info(
+    { from: applied.previous.channel, to: applied.next.channel },
+    "Update channel set by the Control Plane"
+  );
+  // Same audit row as the owner's PUT, with the Control Plane as the actor.
+  await podUpdatesDeps.audit({
+    userId: "control-plane",
+    change: "pod_updates.settings_changed",
+    data: {
+      actor: "control-plane",
+      issuer: (payload as { iss?: string }).iss,
+      from: {
+        auto: applied.previous.auto,
+        channel: applied.previous.channel,
+      },
+      to: applied.next,
+    },
+  });
+  return c.json({ ok: true, channel: applied.next.channel });
+});
+
 provisionRouter.post("/validate-credentials", async (c) => {
   const authHeader = c.req.header("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {
@@ -579,7 +699,7 @@ provisionRouter.post("/validate-credentials", async (c) => {
   // The issuer pin and the pod id anchor: this pod's Control Plane link.
   const linked = await linkOrFailure(c, "validate-credentials");
   if ("response" in linked) return linked.response;
-  const cpUrl = linked.link?.issuer ?? undefined;
+  const issuer = controlPlaneIssuer(linked.link);
   const registeredPodId = linked.link?.podId;
 
   const podPublicUrl = podAudience();
@@ -595,7 +715,7 @@ provisionRouter.post("/validate-credentials", async (c) => {
     podId: string;
     intelligenceHubUrl?: string;
   }>(token, {
-    pinnedIssuer: cpUrl,
+    ...issuer,
     audience: podPublicUrl,
   });
   if (!payload) {
@@ -761,14 +881,14 @@ provisionRouter.post("/validate-credentials", async (c) => {
  */
 async function statusReader(
   c: Context,
-  cpUrl: string | undefined
+  link: ControlPlaneLink | null
 ): Promise<"details" | "public" | "denied"> {
   const authHeader = c.req.header("Authorization");
   if (authHeader?.startsWith("Bearer ")) {
     const audience = podAudience();
     if (!audience) return "denied";
     const payload = await verifyTrustedIssuerJwt(authHeader.slice(7), {
-      pinnedIssuer: cpUrl,
+      ...controlPlaneIssuer(link),
       audience,
       expectedType: ["pod-status", "provision"],
     });
@@ -808,7 +928,7 @@ export async function podDiagnosticsReader(
 ): Promise<"details" | "public" | "denied"> {
   if (isDirectLoopbackCall(c)) return "details";
   const cp = await readControlPlaneLink();
-  return statusReader(c, cp?.issuer ?? undefined);
+  return statusReader(c, cp);
 }
 
 provisionRouter.get("/status", async (c) => {
@@ -820,7 +940,7 @@ provisionRouter.get("/status", async (c) => {
     // (the catch below), never "disconnected".
     const cp = await readControlPlaneLink();
 
-    const reader = await statusReader(c, cp?.issuer ?? undefined);
+    const reader = await statusReader(c, cp);
     if (reader === "denied") {
       return c.json({ error: "Issuer is not approved for this Pod" }, 401);
     }
@@ -1012,18 +1132,21 @@ provisionRouter.get("/status", async (c) => {
       // does. We only mirror SMTP_CONNECTION_URI here so the backend can report
       // whether the courier is wired to a real relay or the localhost catch-all.
       // - status="configured" → real SMTP host, mail should deliver
-      // - status="catchall"   → smtp://localhost:1025 default, mail goes nowhere
-      // - status="unknown"    → env var missing (older pod, env wasn't mirrored
-      //                          to the backend container — pod may still send
-      //                          mail correctly via Kratos, just can't self-report)
+      // - status="catchall"   → smtp://localhost:1025 default, mail goes nowhere;
+      //                          an unset/empty value too (compose gives Kratos
+      //                          that same default when it is unset)
+      // - status="unknown"    → a value we cannot parse
       courier: courierStatus(),
       // Auto-update setting (U3) + the engine's last outcome (U4). The CP's
       // health poll reads this to decide whether to push a release and to
       // email the owner when an update rolled back. Metadata only — no path,
-      // no secret; each half reports its own failed read instead of a default.
+      // no secret; each part reports its own failed read instead of a default.
+      // `host`: what the host does about automatic updates (its timer, the
+      // effective policy and where each value came from).
       updates: await buildPodUpdatesStatus({
         readSettingsRaw: readPodUpdateSettingsRaw,
         readLastUpdate: () => readLastUpdate(),
+        readHostAutoUpdate: () => readHostAutoUpdate(),
       }),
       // Host + database resources vs their alert thresholds (plan P3, G10):
       // the level, whether the host still reports, the open alerts. A failed

@@ -14,16 +14,24 @@
  * `describeAccess` writes the sentence every surface shows: the holder header
  * (`resolveHolderAccess`), the connect card, an app's sign-in and its
  * consent. Place words come from the vocabulary door (`resolvePlacePhrase`).
+ * Every word of it is a catalog message (`vocabulary.access.*`, Access in
+ * pod admin P4), so it speaks the reader's language: `locale`, else the
+ * ambient catalog locale (English byte-identical, `holder.test.ts`).
  *
  * Pure: no I/O.
  */
 
+import type { Locale } from "../i18n/locale.js";
 import {
   nounInSentence,
+  resolveAndList,
   resolvePlaceLabel,
   resolvePlacePhrase,
   sentenceCaseLabel,
 } from "../vocabulary/index.js";
+// The door's sentence catalog (internal to the vocabulary folder; the access
+// sentence is the vocabulary's own words, `vocabulary.access.*`).
+import { catalogLocaleOf, sentences } from "../vocabulary/translate.js";
 import { GRANT_SUBJECT_CATALOG, type GrantSubjectSpec } from "./catalog.js";
 import { isFullAccess, type GrantDraft } from "./draft.js";
 import { patternMatches, type GrantRequest } from "./grammar.js";
@@ -36,7 +44,6 @@ import {
   type PlaceHolder,
 } from "./reach.js";
 import {
-  GRANT_FULL_ACCESS_SENTENCE,
   summarizeGrant,
   type GrantSummary,
   type GrantSummaryRow,
@@ -335,28 +342,33 @@ export function accessModel(
   );
 }
 
-function and(parts: readonly string[]): string {
-  return parts.length > 1
-    ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
-    : (parts[0] ?? "");
-}
-
 /**
  * A tier's labels inside a sentence: nouns mid-sentence ("notes and people"),
  * never the listed labels' capitals ("Notes, People").
  */
-export function tierPhrase(labels: readonly string[] | "all"): string {
+export function tierPhrase(
+  labels: readonly string[] | "all",
+  locale?: Locale
+): string {
+  const loc = catalogLocaleOf(locale);
   return labels === "all"
-    ? HOLDER_EVERYTHING.toLowerCase()
-    : and(labels.map(nounInSentence));
+    ? sentences(loc)("vocabulary.access.everything")
+    : resolveAndList(labels.map(nounInSentence), loc);
 }
 
 /**
  * A tier's value beside its label ("Can read  Notes and people"): one
  * phrase, nouns mid-sentence after the first word.
  */
-export function tierValue(labels: readonly string[] | null): string | null {
-  return labels ? sentenceCaseLabel(and(labels.map(nounInSentence))) : null;
+export function tierValue(
+  labels: readonly string[] | null,
+  locale?: Locale
+): string | null {
+  return labels
+    ? sentenceCaseLabel(
+        resolveAndList(labels.map(nounInSentence), catalogLocaleOf(locale))
+      )
+    : null;
 }
 
 /** One place of a tier, in words. */
@@ -379,83 +391,96 @@ export interface AccessDescription {
   readonly tiers: Readonly<Record<AccessTier, readonly TierPlace[]>>;
 }
 
-const VERBS: Readonly<Record<AccessTier, string>> = {
-  read: "Reads",
-  change: "changes",
-  approve: "approves",
-};
-
 /** The sentence and the tiers' places of a model, in the vocabulary's words. */
 export function describeAccess(
   model: AccessModel,
-  opts: { readonly names?: Readonly<Record<string, string>> } = {}
+  opts: {
+    readonly names?: Readonly<Record<string, string>>;
+    /** The reader's language; absent = the ambient catalog locale. */
+    readonly locale?: Locale;
+  } = {}
 ): AccessDescription {
   const names = opts.names;
+  const loc = catalogLocaleOf(opts.locale);
+  const t = sentences(loc);
   const tiers = {
-    read: model.tiers.read.map((r) => tierPlace(r, names)),
-    change: model.tiers.change.map((r) => tierPlace(r, names)),
-    approve: model.tiers.approve.map((r) => tierPlace(r, names)),
+    read: model.tiers.read.map((r) => tierPlace(r, names, loc)),
+    change: model.tiers.change.map((r) => tierPlace(r, names, loc)),
+    approve: model.tiers.approve.map((r) => tierPlace(r, names, loc)),
   };
   const out = (sentence: string): AccessDescription => ({
-    sentence: `${sentence}.`,
+    sentence: t("vocabulary.access.sentence", { sentence }),
     tiers,
   });
-  if (model.state === "nothing") return out(HOLDER_NO_ACCESS_SENTENCE);
+  // "a and b and c": each place keeps its own "and", never a comma list.
+  const joinAnd = (parts: readonly string[]) =>
+    parts.reduce((head, last) => t("vocabulary.list.and", { head, last }));
+  const phrase = (p: Place) => resolvePlacePhrase(p, names, loc);
+  const verb = (tier: AccessTier, what: string) =>
+    t(`vocabulary.access.tier.${tier}`, { what });
+  const nothing = t("vocabulary.access.nothing");
+  if (model.state === "nothing") return out(t("vocabulary.access.noAccess"));
   if (model.state === "full") {
     const said = model.fullPlaces.some((p) => p.kind === "unbounded")
       ? []
       : model.fullPlaces;
-    const where =
+    return out(
       said.length > 0
-        ? ` ${said.map((p) => resolvePlacePhrase(p, names)).join(" and ")}`
-        : "";
-    return out(`${GRANT_FULL_ACCESS_SENTENCE}${where}`);
+        ? t("vocabulary.access.fullWhere", {
+            where: joinAnd(said.map(phrase)),
+          })
+        : t("vocabulary.access.full")
+    );
   }
   const said = ACCESS_TIERS.filter(
-    (t) => t === "read" || model.tiers[t].length > 0
+    (tier) => tier === "read" || model.tiers[tier].length > 0
   );
   const places = new Map<string, Place>();
-  for (const t of said)
-    for (const r of model.tiers[t]) places.set(placeKey(r.place), r.place);
-  const verb = (t: AccessTier) => VERBS[t];
+  for (const tier of said)
+    for (const r of model.tiers[tier]) places.set(placeKey(r.place), r.place);
   if (places.size <= 1) {
     const [place] = [...places.values()];
     const what = said
-      .map((t) => {
-        const [r] = model.tiers[t];
-        return `${verb(t)} ${r ? tierPhrase(r.labels) : HOLDER_NOTHING.toLowerCase()}`;
+      .map((tier) => {
+        const [r] = model.tiers[tier];
+        return verb(tier, r ? tierPhrase(r.labels, loc) : nothing);
       })
-      .join(", ");
-    const where =
+      .join(t("vocabulary.list.comma"));
+    return out(
       place && place.kind !== "unbounded"
-        ? ` ${resolvePlacePhrase(place, names)}`
-        : "";
-    return out(`${what}${where}`);
+        ? t("vocabulary.access.whatWhere", { what, where: phrase(place) })
+        : what
+    );
   }
   return out(
     said
-      .map((t) => {
-        const reach = model.tiers[t];
-        if (reach.length === 0)
-          return `${verb(t)} ${HOLDER_NOTHING.toLowerCase()}`;
-        return `${verb(t)} ${reach
-          .map(
-            (r) =>
-              `${tierPhrase(r.labels)} ${resolvePlacePhrase(r.place, names)}`
+      .map((tier) => {
+        const reach = model.tiers[tier];
+        if (reach.length === 0) return verb(tier, nothing);
+        return verb(
+          tier,
+          joinAnd(
+            reach.map((r) =>
+              t("vocabulary.access.whatWhere", {
+                what: tierPhrase(r.labels, loc),
+                where: phrase(r.place),
+              })
+            )
           )
-          .join(" and ")}`;
+        );
       })
-      .join("; ")
+      .join(t("vocabulary.list.semicolon"))
   );
 }
 
 function tierPlace(
   r: TierReach,
-  names: Readonly<Record<string, string>> | undefined
+  names: Readonly<Record<string, string>> | undefined,
+  locale: Locale
 ): TierPlace {
   return {
-    what: tierPhrase(r.labels),
-    where: resolvePlaceLabel(r.place, names),
+    what: tierPhrase(r.labels, locale),
+    where: resolvePlaceLabel(r.place, names, locale),
     place: r.place,
   };
 }

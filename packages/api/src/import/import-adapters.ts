@@ -15,6 +15,7 @@ import {
   flattenChatTranscript,
 } from "./import-parsers.js";
 import type { ImportItem, ImportLink } from "./import-items.js";
+import { dailyNoteDate } from "./import-items.js";
 import {
   extractIdentitySignals,
   isJunkEntityTitle,
@@ -77,13 +78,14 @@ export function extractWikilinks(body: string): ImportLink[] {
 
 /**
  * Extract inline #tags from body (e.g. "#project", "#area/work").
- * Ignores headings and code spans/fences. De-duplicated.
+ * A tag may start with a digit ("#2nd_Brain") but holds at least one letter
+ * ("#1" is not one). Ignores headings and code spans/fences. De-duplicated.
  */
 export function extractInlineTags(body: string): string[] {
   if (typeof body !== "string" || body.length === 0) return [];
   const noCode = body.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "");
   const tags = new Set<string>();
-  const re = /(?:^|\s)#([A-Za-z][\w/-]*)/g;
+  const re = /(?:^|\s)#((?=[\p{M}\p{N}_/-]*\p{L})[\p{L}\p{M}\p{N}_/-]+)/gu;
   let m: RegExpExecArray | null;
   while ((m = re.exec(noCode)) !== null) {
     tags.add(m[1]);
@@ -134,10 +136,18 @@ export function obsidianNoteToImportItem(
     typeof frontmatter?.type === "string" ? frontmatter.type : undefined;
   const inline = extractInlineTags(body);
   const tags = noteTags(frontmatter, inline);
+  // A daily note (`2024-03-05.md`) is about that day: its date is data, so a
+  // calendar or a timeline can place it. Its own frontmatter `date` wins.
+  const day = dailyNoteDate(title);
+  const metadata =
+    day && (frontmatter?.date === undefined || frontmatter?.date === null)
+      ? { ...(frontmatter ?? {}), date: day }
+      : (frontmatter ?? {});
   return {
     title,
     path: segments,
-    metadata: frontmatter ?? {},
+    sourceFile: path,
+    metadata,
     body,
     links: extractWikilinks(body),
     labels: inline,
@@ -472,6 +482,7 @@ export function jsonFileToImportItem(
     return {
       title: fileTitle || "Imported JSON",
       path: segments,
+      sourceFile: path,
       metadata: {},
       body: content,
       links: [],
@@ -484,6 +495,7 @@ export function jsonFileToImportItem(
     return {
       title: flat.title || fileTitle || "Imported chat",
       path: segments,
+      sourceFile: path,
       metadata: {},
       body: flat.transcript,
       links: [],
@@ -495,6 +507,7 @@ export function jsonFileToImportItem(
   return {
     title: fileTitle || "Imported JSON",
     path: segments,
+    sourceFile: path,
     metadata: {},
     body: content,
     links: [],

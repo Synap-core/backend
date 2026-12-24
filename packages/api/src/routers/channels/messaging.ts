@@ -16,6 +16,7 @@ import { AccessContext } from "../../access/index.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { emitChatMessageChanged } from "../../utils/chat-message-changed.js";
 
 import { queryChannelMessages } from "../../utils/query-channel-messages.js";
 
@@ -48,10 +49,51 @@ import {
 import { computeMessageHash } from "@synap/database";
 import type { AIStep } from "@synap-core/types";
 
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { searchService } from "@synap/search";
 
 import { resolveContextItemNames } from "./helpers.js";
+
+/**
+ * A message the caller may read: its row when its channel passes the
+ * canonical `channelVisibilityWhere` predicate (the read gate of
+ * `getMessages`), else NOT_FOUND, never told apart from a message that is
+ * not there. Every write on ONE message (a reaction, an edit, a delete)
+ * goes through it first: being the author is not enough once the person can
+ * no longer read the room (room wave R1, frame contract 50).
+ */
+async function readableMessageOrThrow(
+  userId: string,
+  messageId: string,
+  opts: { includeDeleted?: boolean } = {}
+): Promise<{
+  id: string;
+  channelId: string;
+  userId: string | null;
+  deletedAt: Date | null;
+}> {
+  const [row] = await db
+    .select({
+      id: messages.id,
+      channelId: messages.channelId,
+      userId: messages.userId,
+      deletedAt: messages.deletedAt,
+    })
+    .from(messages)
+    .innerJoin(channels, eq(channels.id, messages.channelId))
+    .where(
+      and(
+        eq(messages.id, messageId),
+        opts.includeDeleted ? undefined : isNull(messages.deletedAt),
+        channelVisibilityWhere(userId)
+      )
+    )
+    .limit(1);
+  if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Message not found" });
+  }
+  return row;
+}
 
 export const messagingProcedures = {
   /**
@@ -424,28 +466,45 @@ export const messagingProcedures = {
         });
       }
 
-      // Soft-delete all messages at or after the anchor timestamp
-      const deleted = await db
-        .update(messages)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(messages.channelId, input.channelId),
-            gte(messages.timestamp, anchor.timestamp),
-            isNull(messages.deletedAt)
+      // Soft-delete all messages at or after the anchor timestamp. Typesense
+      // has no delete-by-filter, so ONE delete fact per soft-deleted message
+      // drops each out of the content index: owed with the soft-delete, in
+      // its transaction (durable events W-b), delivered after commit.
+      const owed = await db.transaction(async (tx) => {
+        const deleted = await tx
+          .update(messages)
+          .set({ deletedAt: new Date() })
+          .where(
+            and(
+              eq(messages.channelId, input.channelId),
+              gte(messages.timestamp, anchor.timestamp),
+              isNull(messages.deletedAt)
+            )
           )
-        )
-        .returning({ id: messages.id });
-
-      // Typesense has no delete-by-filter — emit ONE delete side-effect per
-      // soft-deleted message id so each drops out of the content index.
-      for (const row of deleted) {
-        emitSideEffects({
-          subjectType: "channel_message",
-          action: "delete",
-          subjectId: row.id,
+          .returning({ id: messages.id });
+        const facts = [];
+        for (const row of deleted) {
+          facts.push(
+            await oweEvent(tx, {
+              subjectType: "channel_message",
+              action: "delete",
+              subjectId: row.id,
+              userId: ctx.userId,
+              data: { channelId: input.channelId },
+              delivery: "full",
+            })
+          );
+        }
+        return { facts, ids: deleted.map((row) => row.id) };
+      });
+      await dispatchOwed(owed.facts);
+      // The room's live readers drop each message it deleted.
+      for (const messageId of owed.ids) {
+        emitChatMessageChanged({
+          channelId: input.channelId,
+          messageId,
+          change: "deleted",
           userId: ctx.userId,
-          data: { channelId: input.channelId },
         });
       }
 
@@ -536,6 +595,14 @@ export const messagingProcedures = {
         .update(messages)
         .set({ metadata: merged as any })
         .where(eq(messages.id, input.messageId));
+      // A metadata change re-reads the message (`edited`: the room's
+      // `message-changed` kinds name no metadata change of their own).
+      emitChatMessageChanged({
+        channelId: input.channelId,
+        messageId: input.messageId,
+        change: "edited",
+        userId: ctx.userId,
+      });
 
       return { ok: true };
     }),
@@ -565,15 +632,8 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const msg = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
-      });
-      if (!msg || msg.deletedAt) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Message not found",
-        });
-      }
+      // A message of a room the caller still reads, then their own.
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
       if (msg.userId !== ctx.userId) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -581,23 +641,34 @@ export const messagingProcedures = {
         });
       }
 
-      const [updated] = await db
-        .update(messages)
-        .set({
-          content: input.content,
-          hash: computeMessageHash(input.messageId, input.content),
-          editedAt: new Date(),
-        })
-        .where(eq(messages.id, input.messageId))
-        .returning();
-
-      // Re-index the edited content in Typesense (message-content search).
-      emitSideEffects({
-        subjectType: "channel_message",
-        action: "update",
-        subjectId: input.messageId,
+      // The edit and its fact (re-index the content in Typesense) commit
+      // together (durable events W-b); delivered after commit.
+      const { updated, owed } = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(messages)
+          .set({
+            content: input.content,
+            hash: computeMessageHash(input.messageId, input.content),
+            editedAt: new Date(),
+          })
+          .where(eq(messages.id, input.messageId))
+          .returning();
+        const fact = await oweEvent(tx, {
+          subjectType: "channel_message",
+          action: "update",
+          subjectId: input.messageId,
+          userId: ctx.userId,
+          data: { channelId: msg.channelId },
+          delivery: "full",
+        });
+        return { updated: row, owed: fact };
+      });
+      await dispatchOwed(owed);
+      emitChatMessageChanged({
+        channelId: msg.channelId,
+        messageId: input.messageId,
+        change: "edited",
         userId: ctx.userId,
-        data: { channelId: msg.channelId },
       });
 
       return { message: updated };
@@ -610,15 +681,11 @@ export const messagingProcedures = {
   deleteMessage: protectedProcedure
     .input(z.object({ messageId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const msg = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
+      // A message of a room the caller still reads (a deleted one too: the
+      // delete is idempotent), then their own.
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId, {
+        includeDeleted: true,
       });
-      if (!msg) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Message not found",
-        });
-      }
       if (msg.userId !== ctx.userId) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -626,21 +693,39 @@ export const messagingProcedures = {
         });
       }
 
-      await db
-        .update(messages)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(eq(messages.id, input.messageId), isNull(messages.deletedAt))
-        );
-
-      // Remove from the Typesense message-content index.
-      emitSideEffects({
-        subjectType: "channel_message",
-        action: "delete",
-        subjectId: input.messageId,
-        userId: ctx.userId,
-        data: { channelId: msg.channelId },
+      // Remove from the Typesense message-content index: the fact is owed
+      // with the soft-delete, only when it deleted something (a repeat
+      // delete is a no-op, not a second fact). Delivered after commit.
+      const owed = await db.transaction(async (tx) => {
+        const deleted = await tx
+          .update(messages)
+          .set({ deletedAt: new Date() })
+          .where(
+            and(eq(messages.id, input.messageId), isNull(messages.deletedAt))
+          )
+          .returning({ id: messages.id });
+        if (deleted.length === 0) return [];
+        return [
+          await oweEvent(tx, {
+            subjectType: "channel_message",
+            action: "delete",
+            subjectId: input.messageId,
+            userId: ctx.userId,
+            data: { channelId: msg.channelId },
+            delivery: "full",
+          }),
+        ];
       });
+      await dispatchOwed(owed);
+      // Only a delete that deleted something: a repeat is no change.
+      if (owed.length > 0) {
+        emitChatMessageChanged({
+          channelId: msg.channelId,
+          messageId: input.messageId,
+          change: "deleted",
+          userId: ctx.userId,
+        });
+      }
 
       return { success: true as const };
     }),
@@ -714,12 +799,11 @@ export const messagingProcedures = {
    * Unlike `patchMessageMetadata` (owner-only, for personal feed actions), a pin
    * belongs to the SHARED channel surface: Rooms are multi-party `agent_collab`
    * channels where any workspace member — not just the creator — may pin. Authz
-   * therefore MIRRORS the READ gate in `listPinnedMessages`: after loading the
-   * message we load its channel through the canonical `channelVisibilityWhere`
-   * predicate and reject (NOT_FOUND / access denied) if it isn't visible — the
-   * same gate `getMessages` / `getTimeline` use. Soft-deleted messages are
-   * rejected. The `metadata.pinned` flag is MERGED into the existing JSONB (the
-   * same technique `patchMessageMetadata` uses) so sibling keys are preserved.
+   * therefore MIRRORS the READ gate in `listPinnedMessages`: the message goes
+   * through `readableMessageOrThrow` (its channel through the canonical
+   * `channelVisibilityWhere` predicate), else NOT_FOUND. Soft-deleted
+   * messages are rejected. The `metadata.pinned` flag is written in place
+   * (`jsonb_set`), so sibling keys are preserved even under a concurrent write.
    */
   setMessagePinned: protectedProcedure
     .input(
@@ -729,90 +813,128 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const msg = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
-      });
-      if (!msg || msg.deletedAt) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Message not found",
-        });
-      }
+      // A live message of a room the caller reads (the read gate every
+      // write on ONE message goes through), else NOT_FOUND.
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
 
-      const channel = await db.query.channels.findFirst({
-        where: and(
-          eq(channels.id, msg.channelId),
-          channelVisibilityWhere(ctx.userId)
-        ),
-      });
-      if (!channel) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Channel not found or access denied",
-        });
-      }
-
-      const existing = (msg.metadata ?? {}) as Record<string, unknown>;
-      const merged: Record<string, unknown> = {};
-      for (const k of Object.keys(existing)) {
-        merged[k] = existing[k];
-      }
-      merged.pinned = input.pinned;
-
+      // ONE key written in place (`jsonb_set`), never a read-merge-write of
+      // the whole metadata: a concurrent stamp on a sibling key (a reaction's,
+      // a question's answer) is never written back over.
       const [updated] = await db
         .update(messages)
-        .set({ metadata: merged as any })
+        .set({
+          metadata: drizzleSql`jsonb_set(coalesce(${messages.metadata}, '{}'::jsonb), '{pinned}', ${input.pinned ? drizzleSql`'true'::jsonb` : drizzleSql`'false'::jsonb`}, true)`,
+        })
         .where(eq(messages.id, input.messageId))
         .returning();
+      emitChatMessageChanged({
+        channelId: msg.channelId,
+        messageId: input.messageId,
+        change: "pin",
+        userId: ctx.userId,
+      });
 
       return { success: true as const, message: updated };
     }),
 
   /**
-   * Toggle an emoji reaction on a message. Idempotent: reacting again removes
-   * the reaction. Returns the new state so optimistic UI can verify.
+   * Toggle an emoji reaction on a message, or set it (`on`). With `on` the
+   * door is IDEMPOTENT: `on: true` twice is one reaction, `on: false` twice
+   * none, so a double send or a race neither undoes it nor fails. Without
+   * `on` (older clients) reacting again removes the reaction, as before.
+   * Two concurrent adds never fail on the unique (message, person, emoji):
+   * the second is a no-op (`onConflictDoNothing`). Returns the state reached
+   * so optimistic UI can verify.
+   *
+   * Only on a message the caller may read: a live message of a channel the
+   * canonical `channelVisibilityWhere` predicate lets them see (the read gate
+   * of `getMessages`); anything else is NOT_FOUND, never told apart from a
+   * message that is not there (room wave R1, frame contract 50: the frame's
+   * `react-to-message` reaches this door).
    */
   toggleReaction: protectedProcedure
     .input(
       z.object({
         messageId: z.string().uuid(),
         emoji: z.string().min(1).max(12),
+        /** The state wanted: true = reacted, false = not. Absent: toggle. */
+        on: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const existing = await db.query.messageReactions.findFirst({
-        where: and(
-          eq(messageReactions.messageId, input.messageId),
-          eq(messageReactions.userId, ctx.userId),
-          eq(messageReactions.emoji, input.emoji)
-        ),
-      });
-      if (existing) {
-        await db
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
+      const mine = and(
+        eq(messageReactions.messageId, input.messageId),
+        eq(messageReactions.userId, ctx.userId),
+        eq(messageReactions.emoji, input.emoji)
+      );
+      const wanted =
+        input.on ??
+        !(await db.query.messageReactions.findFirst({
+          where: mine,
+          columns: { id: true },
+        }));
+      // The room hears the change (its readers only: the broadcast door
+      // fans out only when this person reads the message's channel), and
+      // only when something changed.
+      const changed = () =>
+        emitChatMessageChanged({
+          channelId: msg.channelId,
+          messageId: input.messageId,
+          change: "reaction",
+          userId: ctx.userId,
+        });
+      if (!wanted) {
+        const removed = await db
           .delete(messageReactions)
-          .where(eq(messageReactions.id, existing.id));
+          .where(mine)
+          .returning({ id: messageReactions.id });
+        if (removed.length > 0) changed();
         return { action: "removed" as const };
       }
-      await db.insert(messageReactions).values({
-        messageId: input.messageId,
-        userId: ctx.userId,
-        emoji: input.emoji,
-      });
+      const added = await db
+        .insert(messageReactions)
+        .values({
+          messageId: input.messageId,
+          userId: ctx.userId,
+          emoji: input.emoji,
+        })
+        .onConflictDoNothing()
+        .returning({ id: messageReactions.id });
+      if (added.length > 0) changed();
       return { action: "added" as const };
     }),
 
   /**
    * Fetch aggregated reactions for a set of message IDs (max 100).
    * Returns a map from messageId → [{ emoji, count, reactedByMe }].
+   *
+   * Only the reactions on messages of channels the caller may read (the
+   * canonical `channelVisibilityWhere` predicate, the read gate of
+   * `getMessages`): an id of a channel they cannot see answers nothing, like
+   * an id with no reaction (room wave R1, frame contract 50: the frame's
+   * `chat.reactions` reads this door).
    */
   getChannelReactions: protectedProcedure
     .input(z.object({ messageIds: z.array(z.string().uuid()).max(100) }))
     .query(async ({ input, ctx }) => {
       if (input.messageIds.length === 0) return { reactions: {} };
       const rows = await db
-        .select()
+        .select({
+          messageId: messageReactions.messageId,
+          userId: messageReactions.userId,
+          emoji: messageReactions.emoji,
+        })
         .from(messageReactions)
-        .where(inArray(messageReactions.messageId, input.messageIds));
+        .innerJoin(messages, eq(messages.id, messageReactions.messageId))
+        .innerJoin(channels, eq(channels.id, messages.channelId))
+        .where(
+          and(
+            inArray(messageReactions.messageId, input.messageIds),
+            isNull(messages.deletedAt),
+            channelVisibilityWhere(ctx.userId)
+          )
+        );
 
       // Aggregate: (messageId, emoji) → { count, reactedByMe }
       const agg = new Map<string, { count: number; reactedByMe: boolean }>();

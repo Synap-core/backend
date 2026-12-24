@@ -11,6 +11,7 @@
 
 import { z } from "zod";
 import { router, workspaceProcedure } from "../trpc.js";
+import { cellVersionsRouter } from "./cell-versions.js";
 import { TRPCError } from "@trpc/server";
 import { getDb, and, eq, inArray } from "@synap/database";
 import { widgetDefinitions } from "@synap/database/schema";
@@ -20,6 +21,7 @@ import {
 } from "../services/cells/install-cell-from-definition.js";
 import { assertOfficialDefinition } from "../services/capabilities/official-catalog-trust.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 
 function requireAdminRole(role: string | undefined | null) {
   if (!["owner", "admin"].includes(role ?? "")) {
@@ -43,6 +45,11 @@ function getCpUrl(): string {
 }
 
 export const cellsRouter = router({
+  /**
+   * The cell version lifecycle: drafts, review, approve (`cell-versions.ts`).
+   * Only an owner or admin of the cell's space makes a version live.
+   */
+  versions: cellVersionsRouter,
   /**
    * Install a cell from the marketplace.
    * Fetches the cell definition from CP, then upserts it into widget_definitions
@@ -81,7 +88,8 @@ export const cellsRouter = router({
 
       try {
         const resp = await fetch(
-          `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`
+          `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`,
+          { headers: TEMPLATE_LEVEL_HEADERS }
         );
         if (!resp.ok) {
           throw new TRPCError({
@@ -179,7 +187,7 @@ export const cellsRouter = router({
       const db = await getDb();
       await db
         .update(widgetDefinitions)
-        .set({ isActive: false, updatedAt: new Date() })
+        .set({ isActive: false, status: "retired", updatedAt: new Date() })
         .where(
           and(
             eq(widgetDefinitions.typeKey, input.typeKey),

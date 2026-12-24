@@ -26,6 +26,7 @@ import {
   desc,
   inArray,
   lte,
+  exists,
   drizzleSql,
   automations,
   automationRuns,
@@ -34,7 +35,6 @@ import {
   playbookRuns,
   focusSessions,
   proposals,
-  events,
   channels,
   links,
   entities,
@@ -44,10 +44,14 @@ import {
   chatTurnEvents,
   ChatTurnStatus,
 } from "@synap/database";
+import { createLogger } from "@synap-core/core";
+import { DAY_MS } from "@synap-core/types/time";
+import { EVENTS_EPOCH, readEvents } from "@synap/database/read-events";
+import { readSessionAgentWorkAt } from "./session-work-clock.js";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { PROPOSAL_TRACK_RUN_WINDOW } from "@synap-core/types/proposals";
 import type { SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { ProposalStatus } from "@synap/database/schema";
 import {
   userVisibleWhere,
@@ -56,6 +60,7 @@ import {
 import { authoredByUser } from "../agent-identity-service.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import {
   runSubjectColumn,
   runSubjectMatches,
@@ -113,7 +118,12 @@ import {
   listBoxRunsForFeed,
   loadBoxRunDetail,
 } from "../box-runs/box-run-reads.js";
-import { runStatusOfPlaybookRun } from "./playbook-run-status.js";
+import {
+  playbookRunStatusesReadingAs,
+  runStatusOfPlaybookRun,
+  runStatusOfSession,
+  sessionStatusesReadingAs,
+} from "./playbook-run-status.js";
 import {
   CAPABILITY_RUN_EVENT_KIND,
   capabilityRunEventWhere,
@@ -121,6 +131,47 @@ import {
 } from "./capability-run-where.js";
 
 const CAPTURE_PROPOSAL_TYPE = "capture.graph";
+
+const logger = createLogger({ module: "runs" });
+
+/**
+ * `lastActivityAt` of the runs read off a session: the later of the session's
+ * `updated_at` (every real step touches it) and its agent's own Working clock
+ * (`readSessionAgentWorkAt`, the clock the reapers read: a lane that only
+ * reports in its room never moves `updated_at`, #1383). Read in ONE batched
+ * pass APART from the list's own select, so a failed clock read never fails
+ * the list. A failed read is UNMEASURED: `null` for those runs, never
+ * `updated_at` alone. A row whose session is not joined (`id` null: a
+ * colleague's run, decision D1) reads `null`, as before.
+ */
+async function sessionLastActivity(
+  sessions: ReadonlyArray<{ id: string | null; updatedAt: Date | null }>
+): Promise<(id: string | null) => Date | null> {
+  const ids = [
+    ...new Set(sessions.map((s) => s.id).filter((id): id is string => !!id)),
+  ];
+  const touched = new Map<string, Date | null>();
+  for (const s of sessions) if (s.id) touched.set(s.id, s.updatedAt);
+  let work: Map<string, Date | null>;
+  try {
+    work = await readSessionAgentWorkAt(ids);
+  } catch (err) {
+    logger.warn(
+      { err, sessions: ids.length },
+      "session work clock read failed: lastActivityAt unmeasured"
+    );
+    return () => null;
+  }
+  return (id) => {
+    if (!id) return null;
+    const times = [touched.get(id), work.get(id)].filter(
+      (t): t is Date => t instanceof Date
+    );
+    return times.length
+      ? new Date(Math.max(...times.map((t) => t.getTime())))
+      : null;
+  };
+}
 /* `CAPABILITY_RUN_PROPOSAL_TYPE` (the agnostic-capability last-mile executor's
  * `proposals.proposalType`) is imported from `../proposals/proposal-class.js` —
  * the module that classifies on it. A private copy here was one of four. */
@@ -232,7 +283,46 @@ type LedgerScope = RunScope & {
   startedBefore?: Date;
   /** The tool lens, from `ListRunsInput.skillIds`. */
   skillIds?: readonly string[];
+  /** The oldest event the events-backed feeds read, from `ListRunsInput.since`. */
+  since?: Date;
 };
+
+/**
+ * How far back the events-backed feeds (direct capability runs, refused agent
+ * writes) look by default (founder decision 3ecea0df). A page that carries a
+ * cursor looks this far back from the cursor, so paging walks back through
+ * older history. `ListRunsInput.since` overrides it.
+ */
+export const RUNS_FEED_WINDOW_MS = 30 * DAY_MS;
+
+/**
+ * How much earlier than a run's own start its events are still read: the
+ * detail of one run reads the events of its correlation id from there.
+ */
+export const RUN_DETAIL_LEAD_MS = DAY_MS;
+
+/**
+ * The lower bound of an events-backed FEED read. An exact-run lookup has no
+ * start to anchor on, so it keeps reading all history.
+ */
+function eventsFeedSince(scope: LedgerScope, exactRunId?: string): Date {
+  if (scope.since) return scope.since;
+  if (exactRunId)
+    return EVENTS_EPOCH; /* read-guard: a run id carries no date, so no window can anchor */
+  // The floor is the feed's horizon, anchored to NOW and never to the page
+  // cursor: the cursor is only an upper bound (`startedBefore`). Anchoring the
+  // floor to the cursor would skip the events between an older table-ledger
+  // row that ends a page and `now - window`.
+  return new Date(Date.now() - RUNS_FEED_WINDOW_MS);
+}
+
+/** The lower bound of reading the events of ONE run whose start is known. */
+function runDetailSince(run: { startedAt?: Date | null }): Date {
+  const at = run.startedAt?.getTime?.();
+  return at === undefined || Number.isNaN(at)
+    ? EVENTS_EPOCH /* read-guard: the run has no usable start */
+    : new Date(at - RUN_DETAIL_LEAD_MS);
+}
 
 /** `col < startedBefore`, or nothing when the feed is not paging. */
 function startedBeforeWhere(
@@ -268,6 +358,14 @@ export interface ListRunsInput {
    * status contributes nothing. Omit for all statuses.
    */
   status?: RunStatus;
+  /**
+   * The oldest instant the events-backed feeds (direct capability runs,
+   * refused agent writes) read. Omit for the default window
+   * (`RUNS_FEED_WINDOW_MS` back from now, on every page). Pass an
+   * older date to widen it. The other ledgers read their own tables and
+   * ignore it.
+   */
+  since?: Date;
   /** Per-flow cap before the merge; the merged result is also capped. */
   limit?: number;
   /**
@@ -277,33 +375,11 @@ export interface ListRunsInput {
   roster?: boolean;
 }
 
-// ── Status normalisers ───────────────────────────────────────────────────────
-
-/** focus_sessions lifecycle → the run vocabulary. */
-function sessionStatus(s: string): RunStatus {
-  switch (s) {
-    case "closed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "cancelled":
-      return "cancelled";
-    // A reaper-marked stale session is NOT "still going" — mapping it to
-    // "running" in the run feed would mislabel a dead session as active. It is
-    // a terminal, non-success end-state → cancelled.
-    case "stale":
-      return "cancelled";
-    // active / paused / forming are "still going" for a run view. `scheduled`
-    // never reaches this mapper: an appointment has executed nothing, so it is
-    // not a run at all and `listSessionRuns` excludes it at the query.
-    default:
-      return "running";
-  }
-}
-
 // ── Status-filter mappers (normalised RunStatus → each ledger's own vocabulary) ─
 // Each returns the concrete column values matching the normalised filter; an
 // EMPTY array means the ledger can never produce that status (skip the query).
+// Sessions and playbook runs have a declaration: their reading and their
+// filter both come from it (`./playbook-run-status.ts`).
 
 type AutomationRunStatus =
   | "running"
@@ -313,24 +389,6 @@ type AutomationRunStatus =
   | "skipped"
   | "blocked_by_policy"
   | "waiting_on_you";
-type PlaybookRunStatusValue =
-  | "running"
-  | "completed"
-  | "failed"
-  | "proposed"
-  | "cancelled"
-  | "waiting_on_you"
-  | "stale";
-type FocusSessionStatus =
-  | "active"
-  | "paused"
-  | "closed"
-  | "forming"
-  | "scheduled"
-  | "failed"
-  | "cancelled"
-  | "stale";
-
 function automationStatusValues(status: RunStatus): AutomationRunStatus[] {
   switch (status) {
     case "running":
@@ -342,50 +400,10 @@ function automationStatusValues(status: RunStatus): AutomationRunStatus[] {
     case "waiting_on_you":
       return [status];
     case "proposed":
-      return []; // automation_runs has no "proposed"
-  }
-}
-
-function playbookStatusValues(status: RunStatus): PlaybookRunStatusValue[] {
-  switch (status) {
-    // A `stale` run projects to `cancelled` (`runStatusOfPlaybookRun`), so the
-    // reverse filter MUST include it — the same pairing `sessionStatusValues`
-    // keeps for a stale session.
-    case "cancelled":
-      return ["cancelled", "stale"];
-    // `waiting_on_you` — W2 calm: the reaper found the run quiet, its session
-    // owing the person.
-    case "running":
-    case "completed":
-    case "failed":
-    case "proposed":
-    case "waiting_on_you":
-      return [status];
-    case "skipped":
-    case "blocked_by_policy":
-      return []; // playbook_runs has no "skipped"/"blocked_by_policy"
-  }
-}
-
-function sessionStatusValues(status: RunStatus): FocusSessionStatus[] {
-  switch (status) {
-    case "running":
-      // No `scheduled`: an appointment is not a run (see listSessionRuns).
-      return ["active", "paused", "forming"];
-    case "completed":
-      return ["closed"];
-    case "failed":
-      return ["failed"];
-    case "cancelled":
-      // `stale` projects to the `cancelled` RunStatus (see normalizeSessionStatus),
-      // so the reverse filter MUST include it — else a stale session shows a
-      // `cancelled` badge in the run feed but is unreachable by the cancelled filter.
-      return ["cancelled", "stale"];
-    case "proposed":
-    case "skipped":
-    case "blocked_by_policy":
-    case "waiting_on_you":
-      return []; // focus_sessions is never "proposed"/"skipped"/"blocked_by_policy"/"waiting_on_you"
+    case "paused":
+    case "queued":
+    case "blocked":
+      return []; // automation_runs has none of these
   }
 }
 
@@ -423,6 +441,9 @@ function chatStatusValues(status: RunStatus): ChatTurnStatusValue[] {
     case "skipped":
     case "blocked_by_policy":
     case "waiting_on_you":
+    case "paused":
+    case "queued":
+    case "blocked":
       return []; // chat_turns has none of these
   }
 }
@@ -450,6 +471,7 @@ async function listAutomationRuns(
       workspaceId: automationRuns.workspaceId,
       subjectEntityId: automationRuns.subjectEntityId,
       error: automationRuns.errorMessage,
+      stopReason: automationRuns.stopReason,
       outputSummary: automationRuns.outputSummary,
       triggeredBy: automationRuns.triggeredBy,
       stepsCompleted: automationRuns.stepsCompleted,
@@ -517,6 +539,7 @@ async function listAutomationRuns(
         ? (r.outputSummary.summary as string)
         : null,
     error: r.error ?? null,
+    stopReason: r.stopReason ?? null,
     triggeredBy: r.triggeredBy ?? null,
     stepsCompleted: r.stepsCompleted ?? null,
     stepsFailed: r.stepsFailed ?? null,
@@ -524,6 +547,22 @@ async function listAutomationRuns(
   }));
 }
 
+/**
+ * A playbook's runs, newest first: ONE definition, "a run of playbook P is a
+ * session that follows P as a run". Two halves, each one bounded query, run
+ * together, merged and cut to `limit`, then ONE work-clock read:
+ *   1. its `playbook_runs` rows (a dispatched run, a followed session: the
+ *      ledger row is written with the session, `followPlaybook`);
+ *   2. a RUN session bound to P (`focus_sessions.playbook_id`) with NO
+ *      `playbook_runs` row: a door minted it following P by id, as the import
+ *      door does with the pod's Import playbook
+ *      (`services/import/import-playbook.ts`, intake waves 3+6). Listed under
+ *      its session id. Before, such a run was in NEITHER ledger (the session
+ *      ledger lists only `work` sessions), while the process read counted it
+ *      open or done (`services/playbooks/process-read.ts`).
+ * NOT here: the per-playbook GROUP aggregates (`groupPlaybookRuns`: counts,
+ * durations, failures) stay over `playbook_runs` only.
+ */
 async function listPlaybookRuns(
   userId: string,
   flowId: string | undefined,
@@ -533,7 +572,153 @@ async function listPlaybookRuns(
   exactRunId?: string,
   roster = false
 ): Promise<UnifiedRun[]> {
-  const statusValues = status ? playbookStatusValues(status) : null;
+  const [ledger, sessionBound] = await Promise.all([
+    playbookLedgerRunRows(
+      userId,
+      flowId,
+      scope,
+      limit,
+      status,
+      exactRunId,
+      roster
+    ),
+    playbookSessionBoundRunRows(
+      userId,
+      flowId,
+      scope,
+      limit,
+      status,
+      exactRunId,
+      roster
+    ),
+  ]);
+  return withPlaybookRunClock(
+    [...ledger, ...sessionBound]
+      .sort((a, b) => byStartedAtDesc(a.run, b.run))
+      .slice(0, limit)
+  );
+}
+
+/** A playbook run before its work clock is read, with the session it reads it from. */
+interface PlaybookRunRow {
+  run: UnifiedRun;
+  sessionId: string | null;
+  sessionUpdatedAt: Date | null;
+}
+
+/** Fill each run's `lastActivityAt` from ONE batched work-clock read. */
+async function withPlaybookRunClock(
+  rows: readonly PlaybookRunRow[]
+): Promise<UnifiedRun[]> {
+  const lastActivityOf = await sessionLastActivity(
+    rows.map((r) => ({ id: r.sessionId, updatedAt: r.sessionUpdatedAt }))
+  );
+  return rows.map((r) => ({
+    ...r.run,
+    lastActivityAt: lastActivityOf(r.sessionId),
+  }));
+}
+
+/** Half 2 of {@link listPlaybookRuns}: a run session bound to the playbook with no ledger row. */
+// SESSION-KIND-LENS-EXEMPT: a ledger half returning UnifiedRun rows, narrowed by the shared `sessionKindWhere("run")`.
+async function playbookSessionBoundRunRows(
+  userId: string,
+  flowId: string | undefined,
+  scope: LedgerScope,
+  limit: number,
+  status?: RunStatus,
+  exactRunId?: string,
+  roster = false
+): Promise<PlaybookRunRow[]> {
+  const statusValues = status ? sessionStatusesReadingAs(status) : null;
+  if (statusValues && statusValues.length === 0) return [];
+  const rows = await db
+    .select({
+      id: focusSessions.id,
+      playbookId: focusSessions.playbookId,
+      flowName: playbooks.name,
+      status: focusSessions.status,
+      startedAt: focusSessions.startedAt,
+      closedAt: focusSessions.closedAt,
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      subjectEntityId: focusSessions.subjectEntityId,
+      channelId: focusSessions.channelId,
+      sessionUpdatedAt: focusSessions.updatedAt,
+    })
+    .from(focusSessions)
+    .innerJoin(playbooks, eq(playbooks.id, focusSessions.playbookId))
+    .where(
+      and(
+        // The ONE session read rule (decision D1), as the session ledger.
+        sessionReadableWhere({ userId, roster }),
+        // A run session: a `work` session that follows a playbook is the
+        // session ledger's (and carries a ledger row), never listed twice.
+        sessionKindWhere("run"),
+        ne(focusSessions.status, "scheduled"),
+        // An automation's session is its automation run (that ledger).
+        drizzleSql`NOT (${focusSessions.metadata} ? 'automationRunId' OR ${focusSessions.metadata} ? 'automationId')`,
+        drizzleSql`NOT EXISTS (
+          SELECT 1 FROM playbook_runs pr WHERE pr.session_id = ${focusSessions.id}
+        )`,
+        exactRunId ? eq(focusSessions.id, exactRunId) : undefined,
+        flowId ? eq(focusSessions.playbookId, flowId) : undefined,
+        scope.workspaceId
+          ? eq(focusSessions.workspaceId, scope.workspaceId)
+          : undefined,
+        scope.projectId
+          ? eq(focusSessions.projectId, scope.projectId)
+          : undefined,
+        scope.subjectEntityId
+          ? eq(focusSessions.subjectEntityId, scope.subjectEntityId)
+          : undefined,
+        statusValues ? inArray(focusSessions.status, statusValues) : undefined,
+        startedBeforeWhere(focusSessions.startedAt, scope)
+      )
+    )
+    .orderBy(desc(focusSessions.startedAt))
+    .limit(limit);
+
+  return rows.map((r) => ({
+    sessionId: r.id,
+    sessionUpdatedAt: r.sessionUpdatedAt,
+    run: {
+      id: r.id,
+      flowType: "playbook" as const,
+      flowId: r.playbookId ?? null,
+      flowName: r.flowName ?? "Playbook",
+      status: runStatusOfSession(r.status),
+      startedAt: r.startedAt,
+      completedAt: r.closedAt ?? null,
+      lastActivityAt: null,
+      workspaceId: r.workspaceId ?? null,
+      projectId: r.projectId ?? null,
+      subjectEntityId: r.subjectEntityId ?? null,
+      channelId: r.channelId ?? null,
+      correlationId: null,
+      replayOf: null,
+      summary: null,
+      error: null,
+      stopReason: null,
+      triggeredBy: null,
+      stepsCompleted: null,
+      stepsFailed: null,
+      definitionVersion: null,
+    },
+  }));
+}
+
+/** Half 1 of {@link listPlaybookRuns}: the `playbook_runs` ledger. */
+async function playbookLedgerRunRows(
+  userId: string,
+  flowId: string | undefined,
+  scope: LedgerScope,
+  limit: number,
+  status?: RunStatus,
+  exactRunId?: string,
+  roster = false
+): Promise<PlaybookRunRow[]> {
+  const statusValues = status ? playbookRunStatusesReadingAs(status) : null;
   if (statusValues && statusValues.length === 0) return [];
   const rows = await db
     .select({
@@ -546,6 +731,7 @@ async function listPlaybookRuns(
       workspaceId: playbookRuns.workspaceId,
       summary: playbookRuns.summary,
       error: playbookRuns.error,
+      stopReason: playbookRuns.stopReason,
       // The run's room lives on its session (playbook → 1 channel per run).
       channelId: focusSessions.channelId,
       // A one-shot run's subject is on its record, its creator's alone:
@@ -553,10 +739,13 @@ async function listPlaybookRuns(
       subjectEntityId: runSubjectColumn(userId),
       projectId: focusSessions.projectId,
       // Progress signal: `playbook_runs` has no updated_at, so "actively
-      // worked" is read off the linked session — the SAME column
-      // `playbook-run-reaper` uses to decide a run is orphaned. One signal, two
-      // consumers (it reports, the reaper acts), never two definitions.
-      lastActivityAt: focusSessions.updatedAt,
+      // worked" is read off the linked session — the SAME signal
+      // `playbook-run-reaper` uses to decide a run is orphaned: its
+      // `updated_at`, or its agent's Working clock (`sessionLastActivity`,
+      // #1383). One signal, two consumers (it reports, the reaper acts),
+      // never two definitions. NULL when the session is not joined.
+      sessionId: focusSessions.id,
+      sessionUpdatedAt: focusSessions.updatedAt,
       replayOf: playbookRuns.replayOf,
       // NULL snapshot → NULL version (tolerant); ::int for a numeric field.
       definitionVersion: drizzleSql<
@@ -581,6 +770,10 @@ async function listPlaybookRuns(
     .where(
       and(
         userVisibleWhere(playbookRuns.workspaceId, userId),
+        // The key's grant (`playbook` subject; absent for an unfenced caller):
+        // the run row names the playbook and carries its summary, so the
+        // session half's own readability (the join above) is not enough.
+        grantReadPredicate(playbookRuns),
         exactRunId ? eq(playbookRuns.id, exactRunId) : undefined,
         flowId ? eq(playbookRuns.playbookId, flowId) : undefined,
         scope.workspaceId
@@ -602,26 +795,31 @@ async function listPlaybookRuns(
     .limit(limit);
 
   return rows.map((r) => ({
-    id: r.id,
-    flowType: "playbook" as const,
-    flowId: r.playbookId,
-    flowName: r.flowName ?? "Playbook",
-    status: runStatusOfPlaybookRun(r.status),
-    startedAt: r.startedAt,
-    completedAt: r.completedAt ?? null,
-    lastActivityAt: r.lastActivityAt ?? null,
-    workspaceId: r.workspaceId ?? null,
-    projectId: r.projectId ?? null,
-    subjectEntityId: r.subjectEntityId ?? null,
-    channelId: r.channelId ?? null,
-    correlationId: null,
-    replayOf: r.replayOf ?? null,
-    summary: r.summary ?? null,
-    error: r.error ?? null,
-    triggeredBy: null,
-    stepsCompleted: null,
-    stepsFailed: null,
-    definitionVersion: r.definitionVersion ?? null,
+    sessionId: r.sessionId,
+    sessionUpdatedAt: r.sessionUpdatedAt,
+    run: {
+      id: r.id,
+      flowType: "playbook" as const,
+      flowId: r.playbookId,
+      flowName: r.flowName ?? "Playbook",
+      status: runStatusOfPlaybookRun(r.status),
+      startedAt: r.startedAt,
+      completedAt: r.completedAt ?? null,
+      lastActivityAt: null,
+      workspaceId: r.workspaceId ?? null,
+      projectId: r.projectId ?? null,
+      subjectEntityId: r.subjectEntityId ?? null,
+      channelId: r.channelId ?? null,
+      correlationId: null,
+      replayOf: r.replayOf ?? null,
+      summary: r.summary ?? null,
+      error: r.error ?? null,
+      stopReason: r.stopReason ?? null,
+      triggeredBy: null,
+      stepsCompleted: null,
+      stepsFailed: null,
+      definitionVersion: r.definitionVersion ?? null,
+    },
   }));
 }
 
@@ -707,6 +905,7 @@ async function listCaptureRuns(
       summary:
         typeof data.summary === "string" ? (data.summary as string) : null,
       error: null,
+      stopReason: null,
       triggeredBy: null,
       stepsCompleted: null,
       stepsFailed: null,
@@ -844,6 +1043,7 @@ async function listCapabilityRuns(
             ? `Result: ${JSON.stringify(data.runResult).slice(0, 200)}`
             : null,
         error: null,
+        stopReason: null,
         triggeredBy: null,
         stepsCompleted: null,
         stepsFailed: null,
@@ -860,27 +1060,32 @@ async function listCapabilityRuns(
   const eventRuns: UnifiedRun[] = scope.projectId
     ? []
     : await (async () => {
-        const eventRows = await db
-          .select({
-            id: events.id,
-            correlationId: events.correlationId,
-            timestamp: events.timestamp,
-            data: events.data,
-          })
-          .from(events)
-          .where(
-            and(
-              capabilityRunEventWhere(userId, {
-                exactRunId,
-                workspaceId: scope.workspaceId,
-                sessionId: scope.sessionId,
-                skillIds: scope.skillIds,
-              }),
-              startedBeforeWhere(events.timestamp, scope)
-            )
-          )
-          .orderBy(desc(events.timestamp))
-          .limit(limit);
+        const eventRows = await readEvents(
+          { since: eventsFeedSince(scope, exactRunId) },
+          (ev) =>
+            db
+              .select({
+                id: ev.c.id,
+                correlationId: ev.c.correlationId,
+                timestamp: ev.c.timestamp,
+                data: ev.c.data,
+              })
+              .from(ev.from)
+              .where(
+                and(
+                  ev.where,
+                  capabilityRunEventWhere(userId, {
+                    exactRunId,
+                    workspaceId: scope.workspaceId,
+                    sessionId: scope.sessionId,
+                    skillIds: scope.skillIds,
+                  }),
+                  startedBeforeWhere(ev.c.timestamp, scope)
+                )
+              )
+              .orderBy(desc(ev.c.timestamp))
+              .limit(limit)
+        );
         return (
           eventRows
             // A direct box run's event records only that it was QUEUED; the
@@ -957,6 +1162,7 @@ async function listCapabilityRuns(
                         : "Synced"
                       : null,
                 error: null,
+                stopReason: null,
                 triggeredBy: null,
                 stepsCompleted: null,
                 stepsFailed: null,
@@ -1054,29 +1260,34 @@ async function listAgentWriteRuns(
     scope.projectId || (status && status !== "blocked_by_policy")
       ? []
       : await (async () => {
-          const eventRows = await db
-            .select({
-              id: events.id,
-              correlationId: events.correlationId,
-              timestamp: events.timestamp,
-              data: events.data,
-            })
-            .from(events)
-            .where(
-              and(
-                eq(events.subjectType, AI_DECISION),
-                drizzleSql`${events.data}->>'kind' = ${AGENT_WRITE_EVENT_KIND}`,
-                drizzleSql`${events.data}->>'outcome' = ${REFUSED_OUTCOME}`,
-                eq(events.userId, userId),
-                exactRunId ? eq(events.correlationId, exactRunId) : undefined,
-                scope.workspaceId
-                  ? drizzleSql`${events.data}->>'workspaceId' = ${scope.workspaceId}`
-                  : undefined,
-                startedBeforeWhere(events.timestamp, scope)
-              )
-            )
-            .orderBy(desc(events.timestamp))
-            .limit(limit);
+          const eventRows = await readEvents(
+            { since: eventsFeedSince(scope, exactRunId) },
+            (ev) =>
+              db
+                .select({
+                  id: ev.c.id,
+                  correlationId: ev.c.correlationId,
+                  timestamp: ev.c.timestamp,
+                  data: ev.c.data,
+                })
+                .from(ev.from)
+                .where(
+                  and(
+                    ev.where,
+                    eq(ev.c.subjectType, AI_DECISION),
+                    drizzleSql`${ev.c.data}->>'kind' = ${AGENT_WRITE_EVENT_KIND}`,
+                    drizzleSql`${ev.c.data}->>'outcome' = ${REFUSED_OUTCOME}`,
+                    eq(ev.c.userId, userId),
+                    exactRunId ? eq(ev.c.correlationId, exactRunId) : undefined,
+                    scope.workspaceId
+                      ? drizzleSql`${ev.c.data}->>'workspaceId' = ${scope.workspaceId}`
+                      : undefined,
+                    startedBeforeWhere(ev.c.timestamp, scope)
+                  )
+                )
+                .orderBy(desc(ev.c.timestamp))
+                .limit(limit)
+          );
           return eventRows.map((e) => {
             const data = (e.data ?? {}) as Record<string, unknown>;
             const writeAction =
@@ -1117,6 +1328,7 @@ async function listAgentWriteRuns(
                 reasonText ? `: ${reasonText.slice(0, 200)}` : ""
               }`,
               error: null,
+              stopReason: null,
               triggeredBy:
                 typeof data.agentUserId === "string" ? data.agentUserId : null,
               stepsCompleted: null,
@@ -1202,6 +1414,7 @@ async function listAgentWriteRuns(
       replayOf: null,
       summary: reasoning ?? r.proposalType,
       error: null,
+      stopReason: null,
       // The AGENT is what did this — the whole point of the flow type.
       triggeredBy: r.agentUserId ?? null,
       stepsCompleted: null,
@@ -1231,7 +1444,7 @@ async function listSessionRuns(
   exactRunId?: string,
   roster = false
 ): Promise<UnifiedRun[]> {
-  const statusValues = status ? sessionStatusValues(status) : null;
+  const statusValues = status ? sessionStatusesReadingAs(status) : null;
   if (statusValues && statusValues.length === 0) return [];
   // Sessions that carry their OWN story — i.e. have NO playbook_runs row. This
   // covers both standalone agent/interactive sessions AND playbook-linked sessions
@@ -1252,9 +1465,10 @@ async function listSessionRuns(
       projectId: focusSessions.projectId,
       subjectEntityId: focusSessions.subjectEntityId,
       channelId: focusSessions.channelId,
-      // Every real step on a session touches updated_at — this is the only
-      // minutes-scale "is it still moving?" signal a session ledger carries.
-      lastActivityAt: focusSessions.updatedAt,
+      // Every real step on a session touches updated_at; with its agent's
+      // Working clock (`sessionLastActivity`), the minutes-scale "is it still
+      // moving?" signal the session reaper reads.
+      sessionUpdatedAt: focusSessions.updatedAt,
     })
     .from(focusSessions)
     .leftJoin(playbookRuns, eq(playbookRuns.sessionId, focusSessions.id))
@@ -1307,15 +1521,18 @@ async function listSessionRuns(
     .orderBy(desc(focusSessions.startedAt))
     .limit(limit);
 
+  const lastActivityOf = await sessionLastActivity(
+    rows.map((r) => ({ id: r.id, updatedAt: r.sessionUpdatedAt }))
+  );
   return rows.map((r) => ({
     id: r.id,
     flowType: "session" as const,
     flowId: null,
     flowName: resolveSessionTitle(r) || "Session",
-    status: sessionStatus(r.status),
+    status: runStatusOfSession(r.status),
     startedAt: r.startedAt,
     completedAt: r.closedAt ?? null,
-    lastActivityAt: r.lastActivityAt ?? null,
+    lastActivityAt: lastActivityOf(r.id),
     workspaceId: r.workspaceId ?? null,
     projectId: r.projectId ?? null,
     subjectEntityId: r.subjectEntityId ?? null,
@@ -1324,6 +1541,7 @@ async function listSessionRuns(
     replayOf: null,
     summary: null,
     error: null,
+    stopReason: null,
     triggeredBy: null,
     stepsCompleted: null,
     stepsFailed: null,
@@ -1412,6 +1630,7 @@ async function listChatRuns(
           : err
         : `Chat turn ${turnShort}`,
       error: err,
+      stopReason: null,
       triggeredBy: userId,
       stepsCompleted: null,
       stepsFailed: null,
@@ -1474,9 +1693,11 @@ async function collectRuns(
   perFlow: number
 ): Promise<UnifiedRun[]> {
   const { userId, flowType, flowId, status, roster = false } = input;
-  const scope: LedgerScope = input.skillIds
-    ? { ...baseScope, skillIds: input.skillIds }
-    : baseScope;
+  const scope: LedgerScope = {
+    ...baseScope,
+    ...(input.skillIds ? { skillIds: input.skillIds } : {}),
+    ...(input.since ? { since: input.since } : {}),
+  };
 
   // Automation runs have no project lens, but do carry a durable entity subject.
   // Only a project focus excludes them; entity focus is filtered in
@@ -1588,7 +1809,8 @@ export function compareRunsForPage(
  *      a microsecond column the millisecond cursor cannot name exactly;
  *   2. here: rows inside that millisecond that the previous page already
  *      returned are dropped by the total order (`compareRunsForPage`).
- * Each ledger over-fetches one row, so "more exists" is known without a count.
+ * Each ledger over-fetches two rows (the cursor's own row, and one to know
+ * "more exists") so no count is needed.
  *
  * Bound: if one ledger holds more than `limit` runs in the cursor's exact
  * millisecond, step 2 can eat a page's worth of them — the feed then ends
@@ -1608,7 +1830,10 @@ export async function listRunsPage(
       ? { startedBefore: new Date(new Date(cursor.at).getTime() + 1) }
       : {}),
   };
-  const collected = await collectRuns(input, scope, limit + 1);
+  // +2: the cursor's own row is read again (`< at + 1ms`) and occupies one
+  // slot of its ledger, and one more row says "more exists". With +1 a ledger
+  // that held the cursor row and the next page's rows ended the feed early.
+  const collected = await collectRuns(input, scope, limit + 2);
   const after = cursor
     ? collected.filter(
         (r) =>
@@ -1658,6 +1883,68 @@ export interface ListRunGroupsInput {
    * facts for a single template or rule, so no client re-derives them.
    */
   flowId?: string;
+}
+
+/**
+ * A run that STOPPED at its budget: `failed` with `stop_reason = 'budget'` (its
+ * token budget or step limit, `run-turn-end.ts`; an automation parent whose
+ * every failed child stopped so, `automation-parent-settle.ts`). Nothing broke,
+ * so it is never a failure: the breakers skip it, the worker mark reads it
+ * `skipped`, and every count here keeps it apart from `failedCount`.
+ */
+export function budgetStopWhere(cols: {
+  status: AnyPgColumn;
+  stopReason: AnyPgColumn;
+}): SQL {
+  return drizzleSql`(${cols.status} = 'failed' and ${cols.stopReason} is not distinct from 'budget')`;
+}
+
+/**
+ * A run that FAILED within the health window: `failed` only (a
+ * `blocked_by_policy` run is a calm governance outcome, a budget stop is not a
+ * failure: `budgetStopWhere`), dated by `coalesce(completedAt, startedAt)`,
+ * newer than `RECENT_FAILURE_WINDOW_DAYS`. ONE rule for both ledgers and both
+ * readers: the groupers' `recentFailedCount` and `listRecentlyFailingFlows`
+ * read this same predicate, so "failing" can never mean two things.
+ * `isRecentFailure` is its client-side twin for chat (a chat turn has no
+ * stop reason).
+ */
+function recentFailureWhere(cols: {
+  status: AnyPgColumn;
+  stopReason: AnyPgColumn;
+  startedAt: AnyPgColumn;
+  completedAt: AnyPgColumn;
+}): SQL {
+  return drizzleSql`${cols.status} = 'failed' and not ${budgetStopWhere(cols)} and coalesce(${cols.completedAt}, ${cols.startedAt}) > now() - (${RECENT_FAILURE_WINDOW_DAYS}::int * interval '1 day')`;
+}
+
+/**
+ * A run that STOPPED at its budget within the health window: `budgetStopWhere`,
+ * dated and windowed exactly like `recentFailureWhere`, so the health read can
+ * name the flows that stopped over the same days it names the failing ones,
+ * and never count them as failing.
+ */
+function recentBudgetStopWhere(cols: {
+  status: AnyPgColumn;
+  stopReason: AnyPgColumn;
+  startedAt: AnyPgColumn;
+  completedAt: AnyPgColumn;
+}): SQL {
+  return drizzleSql`${budgetStopWhere(cols)} and coalesce(${cols.completedAt}, ${cols.startedAt}) > now() - (${RECENT_FAILURE_WINDOW_DAYS}::int * interval '1 day')`;
+}
+
+/**
+ * The merged order of flows across the two ledgers: latest start descending,
+ * then flow kind and flow id ascending (deterministic, keyset-safe).
+ */
+function compareFlowsNewestFirst(
+  a: { latestStartedAt: Date; flowType: string; flowId: string },
+  b: { latestStartedAt: Date; flowType: string; flowId: string }
+): number {
+  const time = b.latestStartedAt.getTime() - a.latestStartedAt.getTime();
+  if (time !== 0) return time;
+  const kind = a.flowType.localeCompare(b.flowType);
+  return kind !== 0 ? kind : a.flowId.localeCompare(b.flowId);
 }
 
 /**
@@ -1812,12 +2099,7 @@ export async function listRunGroupsPage(
     );
 
   const merged = (await Promise.all(jobs)).flat();
-  merged.sort((a, b) => {
-    const time = b.latestStartedAt.getTime() - a.latestStartedAt.getTime();
-    if (time !== 0) return time;
-    const kind = a.flowType.localeCompare(b.flowType);
-    return kind !== 0 ? kind : a.flowId.localeCompare(b.flowId);
-  });
+  merged.sort(compareFlowsNewestFirst);
   const hasNextPage = merged.length > limit;
   const groups = hasNextPage ? merged.slice(0, limit) : merged;
   const last = groups.at(-1);
@@ -1832,6 +2114,223 @@ export async function listRunGroupsPage(
           })
         : null,
   };
+}
+
+// ── Public: the flows failing NOW (health read) ──────────────────────────────
+
+/** One flow with at least one recent failure (see `recentFailureWhere`). */
+export interface FailingFlow {
+  flowType: "automation" | "playbook";
+  flowId: string;
+  flowName: string;
+  /** Failures inside the health window (> 0 by construction). */
+  recentFailedCount: number;
+  /** Any visible run of this flow still running (any age). */
+  hasRunning: boolean;
+  /** The flow's newest visible run start (any status): the sort key. */
+  latestStartedAt: Date;
+}
+
+/**
+ * The flows that failed within the health window, newest-active first: the
+ * rows `listRunGroups` would return with `recentFailedCount > 0`, with the same
+ * `recentFailedCount`, `hasRunning` and `latestStartedAt`, in the same order,
+ * under the same user floor and lens. The difference is cost: this reads only
+ * the recent failed runs (the `status` / activity-time indexes), then per
+ * failing flow its newest start and whether one runs, instead of aggregating
+ * every run of every flow (64k automation runs on the founder's pod, an
+ * external-merge sort, about 220 ms per call vs about 13 ms).
+ *
+ * One deliberate difference: `listRunGroups({ limit })` keeps the `limit`
+ * most recently ACTIVE flows before anything filters for failures, so a
+ * failing flow ranked below `limit` active flows was dropped; here the
+ * `limit` applies to failing flows only. THROWS on a failed read.
+ */
+export async function listRecentlyFailingFlows(input: {
+  userId: string;
+  scope?: { workspaceId?: string };
+  limit?: number;
+}): Promise<FailingFlow[]> {
+  const limit = Math.min(input.limit ?? 50, 100);
+  const workspaceId = input.scope?.workspaceId;
+  const merged = (
+    await Promise.all([
+      failingAutomationFlows(input.userId, workspaceId, limit),
+      failingPlaybookFlows(input.userId, workspaceId, limit),
+    ])
+  ).flat();
+  merged.sort(compareFlowsNewestFirst);
+  return merged.slice(0, limit);
+}
+
+/** Flows that stopped at their budget within the health window. */
+export interface RecentlyStoppedFlows {
+  /** Distinct flows (automations + playbooks) with a budget stop. */
+  flows: number;
+  /** Their budget-stopped runs inside the window. */
+  runs: number;
+}
+
+/**
+ * The flows that STOPPED at their budget within the health window
+ * (`recentBudgetStopWhere`), under the same floor, lens and flow join as
+ * {@link listRecentlyFailingFlows}: the budget stops #1369 took out of the
+ * failing flows, counted apart so the health read can still name them. Counts
+ * only (the recent budget-stopped rows, one aggregate per ledger). THROWS on a
+ * failed read.
+ */
+export async function countRecentlyStoppedFlows(input: {
+  userId: string;
+  scope?: { workspaceId?: string };
+}): Promise<RecentlyStoppedFlows> {
+  const workspaceId = input.scope?.workspaceId;
+  const [automationRow, playbookRow] = await Promise.all([
+    db
+      .select({
+        flows: drizzleSql<number>`count(distinct ${automationRuns.automationId})::int`,
+        runs: drizzleSql<number>`count(*)::int`,
+      })
+      .from(automationRuns)
+      .innerJoin(automations, eq(automations.id, automationRuns.automationId))
+      .where(
+        and(
+          runFloor(automationRuns.workspaceId, input.userId, workspaceId),
+          recentBudgetStopWhere(automationRuns)
+        )
+      ),
+    db
+      .select({
+        flows: drizzleSql<number>`count(distinct ${playbookRuns.playbookId})::int`,
+        runs: drizzleSql<number>`count(*)::int`,
+      })
+      .from(playbookRuns)
+      .innerJoin(playbooks, eq(playbooks.id, playbookRuns.playbookId))
+      .where(
+        and(
+          runFloor(playbookRuns.workspaceId, input.userId, workspaceId),
+          recentBudgetStopWhere(playbookRuns)
+        )
+      ),
+  ]);
+  return {
+    flows: (automationRow[0]?.flows ?? 0) + (playbookRow[0]?.flows ?? 0),
+    runs: (automationRow[0]?.runs ?? 0) + (playbookRow[0]?.runs ?? 0),
+  };
+}
+
+/** The grouper's floor + lens, on any copy of a ledger's `workspace_id`. */
+function runFloor(
+  workspaceIdColumn: AnyPgColumn,
+  userId: string,
+  workspaceId: string | undefined
+): SQL | undefined {
+  return and(
+    userVisibleWhere(workspaceIdColumn, userId),
+    workspaceId ? eq(workspaceIdColumn, workspaceId) : undefined
+  );
+}
+
+async function failingAutomationFlows(
+  userId: string,
+  workspaceId: string | undefined,
+  limit: number
+): Promise<FailingFlow[]> {
+  // A second copy of the ledger for the per-flow lookups (correlated on the
+  // outer row's flow id, under the same floor as the outer read).
+  const other = alias(automationRuns, "flow_run");
+  const sameFlow = and(
+    eq(other.automationId, automationRuns.automationId),
+    runFloor(other.workspaceId, userId, workspaceId)
+  );
+  const latest = drizzleSql<string>`(${db
+    .select({ startedAt: other.startedAt })
+    .from(other)
+    .where(sameFlow)
+    .orderBy(desc(other.startedAt))
+    .limit(1)})`;
+  const rows = await db
+    .select({
+      flowId: automationRuns.automationId,
+      flowName: automations.name,
+      recentFailedCount: drizzleSql<number>`count(*)::int`,
+      hasRunning: drizzleSql<boolean>`${exists(
+        db
+          .select({ one: drizzleSql`1` })
+          .from(other)
+          .where(and(sameFlow, drizzleSql`${other.status} = 'running'`))
+      )}`,
+      latestStartedAt: latest,
+    })
+    .from(automationRuns)
+    .innerJoin(automations, eq(automations.id, automationRuns.automationId))
+    .where(
+      and(
+        runFloor(automationRuns.workspaceId, userId, workspaceId),
+        recentFailureWhere(automationRuns)
+      )
+    )
+    .groupBy(automationRuns.automationId, automations.name)
+    .orderBy(desc(latest), asc(automationRuns.automationId))
+    .limit(limit);
+  return rows.map((r) => ({
+    flowType: "automation" as const,
+    flowId: r.flowId,
+    flowName: r.flowName ?? "Automation",
+    recentFailedCount: r.recentFailedCount,
+    hasRunning: r.hasRunning === true,
+    // A raw SQL value: postgres.js returns a timestamp here as a STRING.
+    latestStartedAt: new Date(r.latestStartedAt),
+  }));
+}
+
+async function failingPlaybookFlows(
+  userId: string,
+  workspaceId: string | undefined,
+  limit: number
+): Promise<FailingFlow[]> {
+  const other = alias(playbookRuns, "flow_run");
+  const sameFlow = and(
+    eq(other.playbookId, playbookRuns.playbookId),
+    runFloor(other.workspaceId, userId, workspaceId)
+  );
+  const latest = drizzleSql<string>`(${db
+    .select({ startedAt: other.startedAt })
+    .from(other)
+    .where(sameFlow)
+    .orderBy(desc(other.startedAt))
+    .limit(1)})`;
+  const rows = await db
+    .select({
+      flowId: playbookRuns.playbookId,
+      flowName: playbooks.name,
+      recentFailedCount: drizzleSql<number>`count(*)::int`,
+      hasRunning: drizzleSql<boolean>`${exists(
+        db
+          .select({ one: drizzleSql`1` })
+          .from(other)
+          .where(and(sameFlow, drizzleSql`${other.status} = 'running'`))
+      )}`,
+      latestStartedAt: latest,
+    })
+    .from(playbookRuns)
+    .innerJoin(playbooks, eq(playbooks.id, playbookRuns.playbookId))
+    .where(
+      and(
+        runFloor(playbookRuns.workspaceId, userId, workspaceId),
+        recentFailureWhere(playbookRuns)
+      )
+    )
+    .groupBy(playbookRuns.playbookId, playbooks.name)
+    .orderBy(desc(latest), asc(playbookRuns.playbookId))
+    .limit(limit);
+  return rows.map((r) => ({
+    flowType: "playbook" as const,
+    flowId: r.flowId,
+    flowName: r.flowName ?? "Playbook",
+    recentFailedCount: r.recentFailedCount,
+    hasRunning: r.hasRunning === true,
+    latestStartedAt: new Date(r.latestStartedAt),
+  }));
 }
 
 /**
@@ -1896,8 +2395,9 @@ async function groupAutomationRuns(
       // A policy-block still needs a human's eye, so it counts toward the
       // needs-attention 'failed' rollup alongside genuine failures (the run-detail
       // surface renders the two with distinct calm/red tones).
-      failedCount: drizzleSql<number>`(count(*) filter (where ${automationRuns.status} in ('failed', 'blocked_by_policy')))::int`,
-      recentFailedCount: drizzleSql<number>`(count(*) filter (where ${automationRuns.status} = 'failed' and coalesce(${automationRuns.completedAt}, ${automationRuns.startedAt}) > now() - (${RECENT_FAILURE_WINDOW_DAYS}::int * interval '1 day')))::int`,
+      failedCount: drizzleSql<number>`(count(*) filter (where ${automationRuns.status} in ('failed', 'blocked_by_policy') and not ${budgetStopWhere(automationRuns)}))::int`,
+      stoppedCount: drizzleSql<number>`(count(*) filter (where ${budgetStopWhere(automationRuns)}))::int`,
+      recentFailedCount: drizzleSql<number>`(count(*) filter (where ${recentFailureWhere(automationRuns)}))::int`,
       hasRunning: drizzleSql<boolean>`bool_or(${automationRuns.status} = 'running')`,
       runningCount: drizzleSql<number>`(count(*) filter (where ${automationRuns.status} = 'running'))::int`,
       ...durationAggregates(automationRuns),
@@ -1944,6 +2444,7 @@ async function groupAutomationRuns(
     hasRunning: r.hasRunning ?? false,
     completedCount: r.completedCount,
     failedCount: r.failedCount,
+    stoppedCount: r.stoppedCount,
     recentFailedCount: r.recentFailedCount,
     runningCount: r.runningCount,
     durationSampleCount: r.durationSampleCount,
@@ -1983,8 +2484,9 @@ async function groupPlaybookRuns(
       flowName: playbooks.name,
       runCount: drizzleSql<number>`count(*)::int`,
       completedCount: drizzleSql<number>`(count(*) filter (where ${playbookRuns.status} = 'completed'))::int`,
-      failedCount: drizzleSql<number>`(count(*) filter (where ${playbookRuns.status} = 'failed'))::int`,
-      recentFailedCount: drizzleSql<number>`(count(*) filter (where ${playbookRuns.status} = 'failed' and coalesce(${playbookRuns.completedAt}, ${playbookRuns.startedAt}) > now() - (${RECENT_FAILURE_WINDOW_DAYS}::int * interval '1 day')))::int`,
+      failedCount: drizzleSql<number>`(count(*) filter (where ${playbookRuns.status} = 'failed' and not ${budgetStopWhere(playbookRuns)}))::int`,
+      stoppedCount: drizzleSql<number>`(count(*) filter (where ${budgetStopWhere(playbookRuns)}))::int`,
+      recentFailedCount: drizzleSql<number>`(count(*) filter (where ${recentFailureWhere(playbookRuns)}))::int`,
       hasRunning: drizzleSql<boolean>`bool_or(${playbookRuns.status} = 'running')`,
       runningCount: drizzleSql<number>`(count(*) filter (where ${playbookRuns.status} = 'running'))::int`,
       ...durationAggregates(playbookRuns),
@@ -2031,6 +2533,7 @@ async function groupPlaybookRuns(
     hasRunning: r.hasRunning ?? false,
     completedCount: r.completedCount,
     failedCount: r.failedCount,
+    stoppedCount: r.stoppedCount,
     recentFailedCount: r.recentFailedCount,
     runningCount: r.runningCount,
     durationSampleCount: r.durationSampleCount,
@@ -2048,6 +2551,12 @@ export interface GetRunInput {
   id: string;
   /** Honour the session roster branch — see {@link ListRunsInput.roster}. */
   roster?: boolean;
+  /**
+   * The run's start, when the caller knows it (the feed row it opened). The
+   * events-backed runs then read from `startedAt - RUN_DETAIL_LEAD_MS`
+   * instead of the whole history.
+   */
+  startedAt?: Date;
 }
 
 /**
@@ -2069,6 +2578,10 @@ async function getRunDetail(
   input: GetRunInput
 ): Promise<UnifiedRunDetail | null> {
   const { userId, flowType, id, roster = false } = input;
+  const hinted: LedgerScope =
+    input.startedAt && !Number.isNaN(input.startedAt.getTime())
+      ? { since: runDetailSince({ startedAt: input.startedAt }) }
+      : {};
 
   if (flowType === "automation") {
     const [run] = await listAutomationRuns(
@@ -2190,21 +2703,26 @@ async function getRunDetail(
             pathTaken: null,
           }
         : null;
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        subjectType: events.subjectType,
-        action: events.type,
-        data: events.data,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.correlationId, run.correlationId),
-          inArray(events.subjectType, [AI_DECISION, AI_PROCESSING])
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
+    const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          subjectType: ev.c.subjectType,
+          action: ev.c.type,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.correlationId, correlationId),
+            inArray(ev.c.subjectType, [AI_DECISION, AI_PROCESSING])
+          )
         )
-      );
+    );
     const activity: RunActivityItem[] = rows
       .map((e) => {
         const data = (e.data ?? {}) as Record<string, unknown>;
@@ -2239,7 +2757,7 @@ async function getRunDetail(
   // permission-check now writes correlationId as a COLUMN on the auto-approve
   // receipt, which is what makes the receipt joinable to its spine events at all.
   if (flowType === "agent_write") {
-    const [run] = await listAgentWriteRuns(userId, {}, 1, undefined, id);
+    const [run] = await listAgentWriteRuns(userId, hinted, 1, undefined, id);
     if (!run) return null;
     const base = {
       trigger: null,
@@ -2254,21 +2772,26 @@ async function getRunDetail(
         activity: [],
         ...base,
       };
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        subjectType: events.subjectType,
-        action: events.type,
-        data: events.data,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.correlationId, run.correlationId),
-          eq(events.userId, userId)
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
+    const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          subjectType: ev.c.subjectType,
+          action: ev.c.type,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.correlationId, correlationId),
+            eq(ev.c.userId, userId)
+          )
         )
-      );
+    );
     const activity: RunActivityItem[] = rows
       .map((e) => {
         const data = (e.data ?? {}) as Record<string, unknown>;
@@ -2344,7 +2867,7 @@ async function getRunDetail(
         pathTaken: null,
       };
     }
-    const [run] = await listCapabilityRuns(userId, {}, 1, undefined, id);
+    const [run] = await listCapabilityRuns(userId, hinted, 1, undefined, id);
     if (!run) return null;
     // A PROPOSAL-backed run stores its output in `data.runResult` on approval
     // (approve-executors.ts) — its `run.id` is the proposal row id. A DIRECT run
@@ -2368,21 +2891,26 @@ async function getRunDetail(
         definitionSnapshot: null,
         pathTaken: null,
       };
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        subjectType: events.subjectType,
-        action: events.type,
-        data: events.data,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.correlationId, run.correlationId),
-          inArray(events.subjectType, [AI_DECISION, AI_PROCESSING])
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
+    const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          subjectType: ev.c.subjectType,
+          action: ev.c.type,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.correlationId, correlationId),
+            inArray(ev.c.subjectType, [AI_DECISION, AI_PROCESSING])
+          )
         )
-      );
+    );
     // DIRECT-run fallback: no proposal carried the output, so pull it off the
     // `capability_run` ai_decision event (executeCapability stamps a bounded copy
     // there). Proposal-backed runs keep the proposal value already read above.
@@ -2533,19 +3061,50 @@ async function getRunDetail(
   // session-activity read the session pages use, bookended by the run's own
   // lifecycle marker. (Until 2026-10-04 this returned the marker ALONE, so
   // run-detail's spine was empty for exactly the runs agents do.)
+  // A playbook run is a ledger row, else a run session bound to the playbook
+  // with no ledger row (listed under its session id, `listPlaybookRuns`).
+  const ledgerRows =
+    flowType === "playbook"
+      ? await playbookLedgerRunRows(
+          userId,
+          undefined,
+          {},
+          1,
+          undefined,
+          id,
+          roster
+        )
+      : [];
+  const sessionBound =
+    flowType === "playbook" && ledgerRows.length === 0
+      ? await withPlaybookRunClock(
+          await playbookSessionBoundRunRows(
+            userId,
+            undefined,
+            {},
+            1,
+            undefined,
+            id,
+            roster
+          )
+        )
+      : [];
   const [run] =
     flowType === "playbook"
-      ? await listPlaybookRuns(userId, undefined, {}, 1, undefined, id, roster)
+      ? ledgerRows.length > 0
+        ? await withPlaybookRunClock(ledgerRows)
+        : sessionBound
       : await listSessionRuns(userId, {}, 1, undefined, id, roster);
   if (!run) return null;
-  // Playbook runs get the rich per-kind footprint: produced / proposals / agents
-  // / session card. Session runs (no playbook_run row) ARE their session.
+  // Ledger runs get the rich per-kind footprint: produced / proposals / agents
+  // / session card. Session runs, and a session bound to a playbook with no
+  // ledger row, ARE their session.
   const playbookDetail =
-    flowType === "playbook"
+    ledgerRows.length > 0
       ? await loadPlaybookRunDetail(userId, run.id, roster)
       : null;
   const activitySessionId =
-    flowType === "playbook" ? (playbookDetail?.session?.id ?? null) : run.id;
+    ledgerRows.length > 0 ? (playbookDetail?.session?.id ?? null) : run.id;
   const sessionActivity = activitySessionId
     ? await loadSessionActivity({ userId, roster }, activitySessionId)
     : null;

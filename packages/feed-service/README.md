@@ -351,4 +351,4 @@ console.log(`Consecutive failures: ${status.consecutiveFailures}`);
 
 ## License
 
-PolyForm Noncommercial 1.0.0 - Synap
+FSL-1.1-ALv2 - Synap

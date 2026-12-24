@@ -16,6 +16,11 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveChannelLinkedObject } from "./linked-object.js";
+import { resolveChannelPlace } from "./place.js";
+import {
+  assertContextChangeAllowed,
+  rethrowObjectRoomTaken,
+} from "./context-rebind.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 
 import { TRPCError } from "@trpc/server";
@@ -28,6 +33,7 @@ import {
   isNull,
   setChannelBranchPurpose,
   ChannelFirewallImmutableError,
+  getWorkspaceMembership,
 } from "@synap/database";
 import {
   channels,
@@ -43,7 +49,6 @@ import {
   MessageAuthorType,
   MessageCategory,
   users,
-  workspaceMembers,
   agents,
 } from "@synap/database/schema";
 
@@ -219,6 +224,28 @@ export const crudProcedures = {
             message: "Parent channel not found",
           });
         }
+
+        // The message a thread starts from is one of the PARENT's: a
+        // thread never hangs from a message of another room.
+        if (input.branchedFromMessageId) {
+          const [from] = await db
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.id, input.branchedFromMessageId),
+                eq(messages.channelId, input.parentChannelId)
+              )
+            )
+            .limit(1);
+          if (!from) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "A thread starts from a message of the room it branches from.",
+            });
+          }
+        }
       }
 
       // Branch channel
@@ -236,6 +263,8 @@ export const crudProcedures = {
             branchedFromMessageId: input.branchedFromMessageId ?? null,
             branchPurpose: input.branchPurpose,
             agentConfig: input.agentConfig,
+            // The thread's name, when the caller gave one (it was dropped).
+            ...(input.title !== undefined ? { title: input.title } : {}),
             channelType: ChannelType.SUB_THREAD,
             status: ChannelStatus.ACTIVE,
           })
@@ -454,27 +483,23 @@ export const crudProcedures = {
 
       // Validate each participant id belongs to this workspace, and resolve its
       // kind (human vs ai_agent) from users.userType. A participant is valid iff
-      // it is a member of THIS workspace. The creator is added separately as
-      // owner, so dedupe it out of the participant list first.
+      // it is a member of THIS workspace (an agent: through its person). The
+      // creator is added separately as owner, so dedupe it out of the
+      // participant list first.
       const participantIds = Array.from(
         new Set((input.participants ?? []).filter((id) => id !== ctx.userId))
       );
 
       const memberKindById = new Map<string, ChannelMemberKind>();
       if (participantIds.length > 0) {
-        const validRows = await db
+        const rows = await db
           .select({ id: users.id, userType: users.userType })
           .from(users)
-          .innerJoin(
-            workspaceMembers,
-            and(
-              eq(workspaceMembers.userId, users.id),
-              eq(workspaceMembers.workspaceId, workspaceId)
-            )
-          )
           .where(inArray(users.id, participantIds));
 
-        for (const row of validRows) {
+        for (const row of rows) {
+          if (!(await getWorkspaceMembership(db, workspaceId, row.id)))
+            continue;
           memberKindById.set(
             row.id,
             row.userType === "agent"
@@ -1106,6 +1131,12 @@ export const crudProcedures = {
         channelId: z.string().uuid(),
         includeContext: z.boolean().default(true),
         includeBranches: z.boolean().default(false),
+        /**
+         * Also answer where the channel lives (`place`: its space and
+         * project, named on the viewer's floor; frame contract 37), for the
+         * room's header trail. Off by default: lean unless asked.
+         */
+        includePlace: z.boolean().default(false),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1144,13 +1175,18 @@ export const crudProcedures = {
         }));
       }
 
-      // Get branch tree if requested
+      // Get branch tree if requested: only the threads the viewer may read
+      // (the channel floor, `channelVisibilityWhere`), never another
+      // member's private sub-thread (its title, agent config, metadata).
       let branchTree: any = null;
       if (input.includeBranches) {
         const allBranches = await db.query.channels.findMany({
-          where: or(
-            eq(channels.id, input.channelId),
-            eq(channels.parentChannelId, input.channelId)
+          where: and(
+            or(
+              eq(channels.id, input.channelId),
+              eq(channels.parentChannelId, input.channelId)
+            ),
+            channelVisibilityWhere(ctx.userId)
           ),
         });
 
@@ -1158,18 +1194,25 @@ export const crudProcedures = {
       }
 
       // What this conversation belongs to (its session, entity, parent…),
-      // read through each object's own visibility door.
-      const linkedObject = await resolveChannelLinkedObject(channel, {
-        userId: ctx.userId,
-        access: AccessContext.from(ctx),
-        roster: rosterReadFor(ctx),
-      });
+      // read through each object's own visibility door; and, when asked,
+      // where it lives (its space and project), beside it.
+      const [linkedObject, place] = await Promise.all([
+        resolveChannelLinkedObject(channel, {
+          userId: ctx.userId,
+          access: AccessContext.from(ctx),
+          roster: rosterReadFor(ctx),
+        }),
+        input.includePlace
+          ? resolveChannelPlace(channel, ctx)
+          : Promise.resolve(undefined),
+      ]);
 
       return {
         channel,
         linkedObject,
         contextItems: input.includeContext ? contextItems : undefined,
         branchTree: input.includeBranches ? branchTree : undefined,
+        place,
       };
     }),
 
@@ -1222,6 +1265,17 @@ export const crudProcedures = {
         input.channelId,
         ctx.userId
       );
+      // What the channel is ABOUT decides who reads it: a session's or an
+      // object's room keeps its context, only its owner (or an admin of its
+      // space) rebinds one, and only to an item they may read.
+      await assertContextChangeAllowed(
+        channel,
+        {
+          contextObjectType: input.contextObjectType,
+          contextObjectId: input.contextObjectId,
+        },
+        ctx
+      );
 
       await db
         .update(channels)
@@ -1243,7 +1297,8 @@ export const crudProcedures = {
           }),
           updatedAt: new Date(),
         })
-        .where(eq(channels.id, input.channelId));
+        .where(eq(channels.id, input.channelId))
+        .catch(rethrowObjectRoomTaken(input));
 
       // FIREWALL role via the ONE door — client-comms is immutable (the door
       // throws, the DB trigger is the floor). Written separately from the .set()
@@ -1287,14 +1342,13 @@ export const crudProcedures = {
           });
         }
         if (channel.workspaceId) {
-          const wsMembership = await db.query.workspaceMembers.findFirst({
-            where: and(
-              eq(workspaceMembers.workspaceId, channel.workspaceId),
-              eq(workspaceMembers.userId, input.addAgentMemberId)
-            ),
-            columns: { id: true },
-          });
-          if (!wsMembership) {
+          if (
+            !(await getWorkspaceMembership(
+              db,
+              channel.workspaceId,
+              input.addAgentMemberId
+            ))
+          ) {
             throw new TRPCError({
               code: "FORBIDDEN",
               message: "Teammate is not a member of this channel's workspace",

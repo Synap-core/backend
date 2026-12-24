@@ -36,6 +36,7 @@
  */
 
 import { z } from "zod";
+import { isCronTimezone } from "@synap/shared-utils";
 import type {
   ConditionRow,
   RuleSentenceValue,
@@ -160,7 +161,15 @@ const sentenceTriggerSchema = z.object({
   cronTime: z.string().optional(),
   cronDays: z.array(z.number()).optional(),
   cronDayOfMonth: z.number().optional(),
-  cronTimezone: z.string().optional(),
+  // Read by the scheduler (`nextCronRunAt`): a zone its clock does not know
+  // is refused here, before a proposal is filed.
+  cronTimezone: z
+    .string()
+    .refine(isCronTimezone, {
+      message:
+        'cronTimezone must be an IANA time zone name such as "Europe/Paris" or "UTC"',
+    })
+    .optional(),
 });
 
 const sentenceActionSchema = z.object({
@@ -171,15 +180,19 @@ const sentenceActionSchema = z.object({
   config: z.record(z.string(), z.unknown()),
 });
 
-/**
- * Bound to `RuleSentenceValue` at compile time — see the file header. The
- * annotation is the drift guard; removing it removes the guarantee.
- */
-export const ruleSentenceSchema: z.ZodType<RuleSentenceValue> = z.object({
+/** The sentence's object, for a door that describes its fields (MCP). */
+export const ruleSentenceObject = z.object({
   trigger: sentenceTriggerSchema.nullable(),
   conditions: z.array(conditionRowSchema),
   actions: z.array(sentenceActionSchema),
 });
+
+/**
+ * Bound to `RuleSentenceValue` at compile time — see the file header. The
+ * annotation is the drift guard; removing it removes the guarantee.
+ */
+export const ruleSentenceSchema: z.ZodType<RuleSentenceValue> =
+  ruleSentenceObject;
 
 // ── Union parity: the half `z.ZodType<RuleSentenceValue>` cannot see ────────
 // Each resolves to `never` if the schema's enum and the shared union disagree in

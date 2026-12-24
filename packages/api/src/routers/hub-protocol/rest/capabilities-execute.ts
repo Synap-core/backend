@@ -35,7 +35,9 @@ import {
   type IntentRequestRecord,
 } from "../../../services/capabilities/intent-actions.js";
 import {
+  admitFencedRawVerb,
   admitIntent,
+  fencedRawVerb,
   intentRunRateLimit,
   IntentRunRequestSchema,
   takesIntentForm,
@@ -65,7 +67,7 @@ import {
  * impossible rather than merely fixed once.
  */
 const ExecuteCapabilityRequestSchema = CapabilityExecuteInput.extend({
-  // Hub REST only (`SUPERSEDES_DOORS`): read by the door's wrapper, never by
+  // Hub REST only (`supersedesDoors()`): read by the door's wrapper, never by
   // the shared core, so it stays out of the contract tRPC also accepts.
   supersedes: SupersedesBodyField,
 })
@@ -103,6 +105,10 @@ const ExecuteCapabilityProposedSchema = z
     /** Idempotency receipt — `duplicate-ignored` when this proposal is the
      * replay of a prior submission rather than a newly queued one. */
     ackState: z.enum(["applied", "proposed", "duplicate-ignored"]),
+    /** A self-gated verb's own answer beside the proposal it filed (e.g.
+     * `pod_hygiene.propose_pack`: filed, refused, failed, suppressed).
+     * Absent for a generic capability-run proposal. */
+    result: z.unknown().optional(),
   })
   .openapi("ExecuteCapabilityProposed");
 
@@ -126,6 +132,12 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       "entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod " +
       "finds their address for the action's account at run time (none on " +
       "file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. " +
+      "Such a key may also name `market.search` or `market.install` as a " +
+      "plain { verbId, parameters, workspaceId? } body when its grant holds " +
+      "that permission (the AI preset does): an install through such a " +
+      "key always files a proposal. It may name `pod_health.read_section` " +
+      "the same way when its grant holds `health.read` (else 403 " +
+      "GRANT_PERMISSION_MISSING with `missing: ['health.read']`). " +
       "Any other key (an agent drafting for the person) may send the same " +
       "intent body (it is told apart by `actionId`): it is resolved the same " +
       "way, and an outward intent files a proposal for it too.",
@@ -145,12 +157,12 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       404: { description: "Capability/skill not found", schema: ErrorSchema },
       424: {
         description:
-          "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
+          "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target), or a provider-side setup (`code: PROVIDER_SETUP`, the provider's own `setupUrl` when it named one). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
         schema: ErrorSchema,
       },
       429: {
         description:
-          "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds.",
+          "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds. Or the provider asked to wait (`code: RATE_LIMITED`, `retryAt` when it named a time).",
         schema: ErrorSchema,
       },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -178,12 +190,17 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
     // A pod app (a key the grant fence bounds) asks for an INTENT action and
     // nothing else: the action is resolved, its input checked and mapped
     // onto the verb's parameters here (`capabilities-intent.ts`), then it
-    // runs through the same core below. Any other body is refused for it.
+    // runs through the same core below. Any other body is refused for it,
+    // except the few verbs it may ask for by name (`fencedRawVerb`): a
+    // marketplace search, an install that files a proposal for an agent
+    // (F2), and a pod health section read on `health.read`.
     // Any other key asks for one by sending its `actionId` (an agent
     // drafting for the person); a raw body never carries one.
+    const rawVerb = fencedRawVerb(raw);
     const asIntent =
-      takesIntentForm() ||
-      (typeof raw === "object" && raw !== null && "actionId" in raw);
+      !rawVerb &&
+      (takesIntentForm() ||
+        (typeof raw === "object" && raw !== null && "actionId" in raw));
     let body: z.infer<typeof ExecuteCapabilityRequestSchema>;
     let intentRequest: IntentRequestRecord | null = null;
     let lens: { userId: string; workspaceId: string | null };
@@ -316,6 +333,14 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         workspaceId: body.workspaceId,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // A fenced key's verb asked for by name: its grant must hold the ONE
+      // permission that verb needs, in the space it asked about
+      // (`admitFencedRawVerb`, as `admitIntent` checks an intent's run); a
+      // missing one files the key's access request.
+      if (rawVerb) {
+        const denial = await admitFencedRawVerb(rawVerb, acting.workspaceId);
+        if (denial) return c.json(denial, 403);
+      }
       lens = acting;
     }
 
@@ -327,6 +352,7 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       sourceMessageId,
       sessionId,
       idempotencyKey,
+      reasoning,
       channelId,
     } = body;
     const { userId } = lens;
@@ -355,13 +381,22 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         // Caller idempotency: makes an external-send verb at-most-once across
         // retries instead of falling back to the derived content-hash window.
         idempotencyKey,
+        reasoning,
         // A pod app's intent action: what it asked, for the approval screen.
         intentRequest,
       });
 
       switch (outcome.kind) {
         case "not_found":
-          return c.json({ error: outcome.message }, 404);
+          // A limit carries the marketplace offer (`enhance`), the same block
+          // MCP forwards: any AI on any door grows the pod instead of stopping.
+          return c.json(
+            {
+              error: outcome.message,
+              ...(outcome.enhance ? { enhance: outcome.enhance } : {}),
+            },
+            404
+          );
         case "deny":
           // The refusal carries WHAT to enable and WHERE (`enable.hint` +
           // `enable.url`) — a 403 that only says "refused" is the dead end this
@@ -400,7 +435,14 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
           //       path. This is the same self-heal signal the browser P1 chip uses.
           // A genuine provider/transient/server fault stays 500 (correctly
           // sanitized — its raw message may carry a driver stack).
+          //
+          // Every branch carries the verb's own refusal code (`reasonCode`,
+          // `VerbRefusal.code`: `PDF_RESULT_NOT_KEPT`, …) beside the sentence:
+          // the code is a field, never parsed out of the words.
           const ec = outcome.errorClass;
+          const reasonCode = outcome.reasonCode
+            ? { reasonCode: outcome.reasonCode }
+            : {};
           const isReconnect =
             ec === "auth" || ec === "no_connection" || ec === "target_missing";
           if (isReconnect) {
@@ -413,8 +455,49 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
                     : "CONNECTION_REAUTH",
                 errorClass: ec,
                 providerRef: outcome.providerRef,
+                ...reasonCode,
               },
               424
+            );
+          }
+          // The provider asked to wait (a 429) or refuses until something is
+          // turned on on ITS side: the caller's to act on (wait until
+          // `retryAt`, open `setupUrl`), so 429 / 424 and never the sanitized
+          // 5xx, which would drop both (Sources wave 9783abbc, defect 5).
+          if (ec === "rate_limited") {
+            return c.json(
+              {
+                error: outcome.message,
+                code: "RATE_LIMITED",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
+                ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+                ...reasonCode,
+              },
+              429
+            );
+          }
+          if (ec === "provider_setup") {
+            return c.json(
+              {
+                error: outcome.message,
+                code: "PROVIDER_SETUP",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
+                ...(outcome.setupUrl ? { setupUrl: outcome.setupUrl } : {}),
+                ...reasonCode,
+              },
+              424
+            );
+          }
+          // A REFUSAL ON PERMISSION (the person may not do this here: a PDF
+          // whose home they only read, a file they cannot read) is the
+          // caller's to act on, not a server fault: a 403, so its sentence,
+          // class and code survive the 5xx sanitizer.
+          if (ec === "permission") {
+            return c.json(
+              { error: outcome.message, errorClass: ec, ...reasonCode },
+              403
             );
           }
           // REPAIRABLE ARGUMENTS — a 400, never a 500. The call was refused
@@ -446,12 +529,16 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
                     ? "FILE_NOT_FOUND"
                     : "INVALID_PARAMETERS",
                 repair: outcome.repair,
+                ...reasonCode,
               },
               forbidden ? 403 : notFound ? 404 : 400
             );
           }
           return c.json(
-            { error: `Capability execution failed: ${outcome.message}` },
+            {
+              error: `Capability execution failed: ${outcome.message}`,
+              ...reasonCode,
+            },
             500
           );
         }
@@ -478,6 +565,8 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
             // Idempotency receipt — tells the caller whether this proposal was
             // queued now or is the replay of a prior submission.
             ackState: outcome.ackState,
+            // A self-gated verb's own answer (what it filed, refused…).
+            ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           });
         case "run":
           return c.json(

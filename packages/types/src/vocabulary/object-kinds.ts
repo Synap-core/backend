@@ -13,7 +13,7 @@
  * It answers, for ANY object kind:
  *
  * (entity of any profile, view, document, channel, project, session, workspace,
- * widget/cell, or a system capability — skill, automation, playbook,
+ * cell, or a system capability — skill, automation, playbook,
  * capability, command, tool, agent — plus proposals/notifications):
  *
  *   • what ICON represents this kind?   (a Lucide icon NAME, resolved lazily)
@@ -48,6 +48,7 @@ import { catalogLocaleOf, sentences, translatedWord } from "./translate.js";
 export type ObjectCategory =
   | "entity"
   | "view"
+  /** Retired (23 Nov 2026): no kind carries it; `widget` resolves to `cell`. */
   | "widget"
   | "cell"
   | "channel"
@@ -56,6 +57,7 @@ export type ObjectCategory =
   | "session"
   | "workspace"
   | "skill"
+  | "personality"
   | "automation"
   | "playbook"
   | "capability"
@@ -306,29 +308,22 @@ const OBJECT_KIND_ROWS = {
     labelPlural: "Views",
     glyph: "◰",
   },
-  widget: {
-    kind: "widget",
-    category: "widget",
-    icon: "LayoutGrid",
-    color: ID(5),
-    label: "Widget",
-    labelPlural: "Widgets",
-    glyph: "⊞",
-  },
-  /* The kind stays `cell` — that is the engine's word and the DB's. The LABEL is
-     "Card" because that is the only word a user may see: NORTH-STAR (team pod) §5 —
-     "User-facing word is Card. 'Cell' is the internal engine term — never shown
-     to users." This row said "Cell", so every surface resolving through the
-     vocabulary printed "Install cell" / "Cell installed" at users. Fixing it
-     here, at the one door, fixes all of them at once — which is exactly why a
-     local label map at a call site is forbidden. */
+  /* The made UI block is a Cell, for users and agents alike (founder decision,
+     23 Nov 2026: "Cell everywhere"; "card" is only a renderer slot). It
+     replaced "Card" (D3, 31 Oct 2026) and the retired `widget` kind, which now
+     resolves here through `OBJECT_KIND_ALIASES` (`widget` → `cell`). Fixing
+     the word at this one door fixes every surface at once — which is exactly
+     why a local label map at a call site is forbidden. */
   cell: {
     kind: "cell",
     category: "cell",
     icon: "SquareDashedBottomCode",
     color: ID(5),
-    label: "Card",
-    labelPlural: "Cards",
+    label: "Cell",
+    labelPlural: "Cells",
+    // Stored text filed before the rename says "Card" or "Widget".
+    formerLabels: ["Card", "Cards", "Widget", "Widgets"],
+    glyph: "⊞",
   },
   document: {
     kind: "document",
@@ -406,6 +401,10 @@ const OBJECT_KIND_ROWS = {
   // Concept glossary (`skills/synap/concepts.md` → Tools, founder D2): skill,
   // capability and tool are three DB kinds but ONE user word, "Tool". A detail
   // page still names the kind — through `resolveToolKindLabel`, never here.
+  // A `skills` row of kind `instruction` is NOT a Tool (founder, 10–11 Dec
+  // 2026): it is a Skill, Know-how's (`instruction_skill` below). Name a row
+  // through `skillObjectKind` (`@synap-core/types/skill-rule`), never by
+  // its table.
   skill: {
     kind: "skill",
     category: "skill",
@@ -413,6 +412,37 @@ const OBJECT_KIND_ROWS = {
     color: ID(9),
     label: "Tool",
     labelPlural: "Tools",
+  },
+  // Know-how's three objects (founder, 10–11 Dec 2026): what the work is
+  // told. An instruction skill (a `skills` row of kind `instruction` that is
+  // not a rule) is a "Skill": know-how an agent loads when the work calls for
+  // it, which runs nothing. A rule is a `skills` row too (`isRuleSkill`):
+  // the always / never every agent is held to, never an automation's word.
+  // A personality is a `personalities` row: a way of working any agent can
+  // take on, which never changes access.
+  instruction_skill: {
+    kind: "instruction_skill",
+    category: "skill",
+    icon: "GraduationCap",
+    color: ID(9),
+    label: "Skill",
+    labelPlural: "Skills",
+  },
+  rule: {
+    kind: "rule",
+    category: "skill",
+    icon: "ListChecks",
+    color: ID(9),
+    label: "Rule",
+    labelPlural: "Rules",
+  },
+  personality: {
+    kind: "personality",
+    category: "personality",
+    icon: "VenetianMask",
+    color: ID(9),
+    label: "Personality",
+    labelPlural: "Personalities",
   },
   // The user word is "Automation" (concepts.md, founder D2, 2026-10-31): something
   // that runs by itself, on a schedule or an event. "Rule" is a skill rule (the
@@ -590,6 +620,18 @@ const OBJECT_KIND_ROWS = {
     label: "Computer",
     labelPlural: "Computers",
   },
+  // A device: anything the person connects that describes itself (a
+  // computer, a VM, a printer, a camera, a sensor), a `devices` row. The
+  // product word that replaces "Computers" in the nav; a computer stays a
+  // device KIND. `fleet` is only the code word.
+  device: {
+    kind: "device",
+    category: "agent",
+    icon: "MonitorSmartphone",
+    color: ID(7),
+    label: "Device",
+    labelPlural: "Devices",
+  },
   // A `governance_rules` row: "which AI writes wait for me?" (concepts.md).
   // The user word is "Approvals" — never "Trust rules" (the old nav label),
   // and never "Rules", which is the automation (`automation` above).
@@ -713,6 +755,47 @@ export const VIEW_LENS_ICONS: Record<string, string> = {
   zoom_map: "Map",
 };
 
+/**
+ * View-lens → identity colour TOKEN (founder, 7 Dec 2026: each view TYPE has
+ * its own colour AND its own icon; the icon and the type word stay, so colour
+ * is never the only cue). Lenses are grouped in 8 families so the eye learns
+ * 8 hues, not 18, and every family keeps off the hues that already read as a
+ * state (ochre `identity-1` ≈ needs you, sage `identity-3` ≈ done) and off
+ * clay `identity-4` (Document) and plum `identity-5` (Cell):
+ *
+ *   table (sheet, table, list) slate blue 6 · board (kanban, pipeline)
+ *   sienna 12 · time (calendar, gantt, timeline) periwinkle 11 · graph
+ *   (graph, flow, branch_tree, mindmap) dusty rose 8 · canvas (bento,
+ *   whiteboard) berry 7 · place (map, zoom_map) aqua 9 · gallery (gallery,
+ *   grid, masonry) moss 10 · matrix: teal 2, the `view` kind's own colour.
+ *
+ * Same keys as {@link VIEW_LENS_ICONS} (pinned by `view-lens-colors.test.ts`);
+ * {@link resolveObjectIdentity} swaps a view's colour by lens exactly as it
+ * swaps its icon. Tokens only, themed light and dark.
+ */
+export const VIEW_LENS_COLORS: Record<string, string> = {
+  sheet: ID(6),
+  table: ID(6),
+  list: ID(6),
+  kanban: ID(12),
+  pipeline: ID(12),
+  calendar: ID(11),
+  gantt: ID(11),
+  timeline: ID(11),
+  graph: ID(8),
+  flow: ID(8),
+  branch_tree: ID(8),
+  mindmap: ID(8),
+  bento: ID(7),
+  whiteboard: ID(7),
+  map: ID(9),
+  zoom_map: ID(9),
+  gallery: ID(10),
+  grid: ID(10),
+  masonry: ID(10),
+  matrix: ID(2),
+};
+
 // ─── Resolution ──────────────────────────────────────────────────────────────
 
 /**
@@ -757,7 +840,14 @@ export function resolveObjectIdentity(
   /** The catalog locale of the registry's label; the ambient one when absent. */
   locale?: Locale
 ): ObjectKindDef {
-  const key = (kind ?? profile?.slug ?? "").toString();
+  const raw = (kind ?? profile?.slug ?? "").toString();
+  // A token with no row of its own reads as the kind it aliases (the ONE
+  // alias table, as `resolveObjectNoun` and `resolveObjectGlyph` read it), so
+  // a retired `widget` is a Cell here too, never a humanized "Widget".
+  const key =
+    !Object.hasOwn(OBJECT_KINDS, raw) && Object.hasOwn(OBJECT_KIND_ALIASES, raw)
+      ? OBJECT_KIND_ALIASES[raw]!
+      : raw;
   const base: ObjectKindDef =
     localizedKind(key, catalogLocaleOf(locale)) ??
     ({
@@ -771,10 +861,19 @@ export function resolveObjectIdentity(
       labelPlural: profile?.labelPlural ?? (key ? humanize(key) : "Objects"),
     } satisfies ObjectKindDef);
 
-  // A view reads as its lens — swap the icon for the lens icon when known.
-  const lensIcon =
-    base.category === "view" && subtype ? VIEW_LENS_ICONS[subtype] : undefined;
-  const withLens = lensIcon ? { ...base, icon: lensIcon } : base;
+  // A view reads as its lens — swap the icon and the colour for the lens's
+  // when known (`Object.hasOwn`: a lens key is data, never a prototype name).
+  const isLens =
+    base.category === "view" &&
+    !!subtype &&
+    Object.hasOwn(VIEW_LENS_ICONS, subtype);
+  const withLens = isLens
+    ? {
+        ...base,
+        icon: VIEW_LENS_ICONS[subtype!]!,
+        color: VIEW_LENS_COLORS[subtype!] ?? base.color,
+      }
+    : base;
 
   if (!profile) return withLens;
 
@@ -854,6 +953,10 @@ export function toChipLabel(raw: string | null | undefined, max = 42): string {
 export const OBJECT_KIND_ALIASES: Record<string, string> = {
   focus_session: "session",
   focus_sessions: "session",
+  // The retired `widget` kind is a Cell (founder, 23 Nov 2026: "Cell
+  // everywhere"); a stored `widget` token still reads as one.
+  widget: "cell",
+  widgets: "cell",
   entity_facet: "facet",
   entity_facets: "facet",
   relation: "link",
@@ -866,6 +969,13 @@ export const OBJECT_KIND_ALIASES: Record<string, string> = {
   // The user word for a track stage is "Step"; both spellings reach one kind.
   step: "stage",
   track_stage: "stage",
+  // A placed cell's row (`cell_instances`), the surface end of an `attaches`
+  // link: the same kind as a cell.
+  cell_instance: "cell",
+  cell_instances: "cell",
+  // A device of kind `computer` (`DEVICE_KINDS`) is what the registry calls a
+  // machine: one word, "Computer", wherever either token is read.
+  computer: "machine",
   // The package layer's tag for a bundle (`workspace` package tagged `suite`).
   suite: "pack",
   suites: "pack",

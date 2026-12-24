@@ -42,10 +42,31 @@ export const DEFAULT_RESOURCE_ALERT_THRESHOLDS: Readonly<ResourceAlertThresholds
 
 /** A disk under this much free space is critical whatever its percentage. */
 export const DISK_CRITICAL_FREE_BYTES = 5 * 1024 ** 3;
+/**
+ * A disk under this much free space warns whatever its percentage: the
+ * fixed floor under which a large disk at a calm percentage still has little
+ * room left (finding 6af16beb).
+ */
+export const DISK_WARN_FREE_BYTES = 10 * 1024 ** 3;
+
+/**
+ * Days left: the disk's free space divided by its growth over the recent
+ * history (`diskForecast`, evaluate.ts). Warn when it fills within 30 days,
+ * critical within 7; it clears once the forecast is a week past its line.
+ */
+export const DISK_WARN_DAYS_LEFT = 30;
+export const DISK_CRITICAL_DAYS_LEFT = 7;
+export const DISK_DAYS_LEFT_HYSTERESIS = 7;
+
+/** The growth history: one point per 6 h, the last 14 days, per disk. */
+export const DISK_HISTORY_INTERVAL_MS = 6 * 3_600_000;
+export const DISK_HISTORY_WINDOW_MS = 14 * 86_400_000;
+/** No forecast under 3 days of history: one deploy's spike is no trend. */
+export const DISK_FORECAST_MIN_SPAN_MS = 3 * 86_400_000;
 
 /** An alert clears this many points below the threshold it crossed. */
 export const HYSTERESIS_POINTS = 5;
-/** The free-space rule clears once this much more than its floor is free. */
+/** A free-space rule clears once this much more than its floor is free. */
 export const DISK_FREE_HYSTERESIS_BYTES = 1024 ** 3;
 
 /** Consecutive samples over a threshold before the alert is raised (~5 min). */

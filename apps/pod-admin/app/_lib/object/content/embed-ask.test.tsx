@@ -8,10 +8,18 @@
  *   • loading, failed, hidden, closed, answered and "no host" each say what
  *     they are: a failed read is never drawn as "no question"
  *   • an answered or closed ask offers no control
+ *   • a question written but never sent (no session, no slot, an `ask`) is
+ *     explained (its question, who sends it, no door), never "broken"
  *   • the author's prose fallback stays wherever the card does not stand
  *     for the question
  */
 import { describe, expect, it, vi } from "vitest";
+import { setPodAddress } from "../../../../lib/pod-address";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`); in the
+// browser from the store, in a node test from the environment.
+setPodAddress("https://pod.example.test");
+process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { askFingerprint, type Ask } from "@synap-core/types/ask";
 
@@ -66,7 +74,6 @@ vi.mock("../../../../lib/trpc", () => {
     },
   });
   return {
-    POD_URL: "https://pod.example.test",
     trpc: {
       // Every `utils.<router>.<proc>.invalidate()` is a no-op here.
       useUtils: () => {
@@ -185,11 +192,12 @@ describe("an open ask", () => {
     expect(text(html)).toMatch(/Question from Launch plan\s+·\s+\S/);
   });
 
-  it("is a labelled, polite region and drops 'Message the agent' (the session page keeps it)", () => {
+  it("is a labelled, polite region and drops 'Message the AI' (the session page keeps it)", () => {
     const { html } = draw(openRead());
     expect(html).toContain('aria-label="Question waiting for your answer"');
     expect(html).toContain('aria-live="polite"');
-    expect(text(html)).not.toContain("Message the agent");
+    expect(text(html)).not.toContain("Message the AI");
+    expect(text(html)).not.toContain("Open the conversation");
     expect(text(html)).toContain("Your answer");
   });
 
@@ -241,7 +249,10 @@ describe("an open ask", () => {
       />
     );
     expect(answered()).toBe(1);
-    expect(text(html)).toContain("Message the agent");
+    // The default card's door to the conversation (under More), which the
+    // embed leaves out; no "Message the AI" on any card.
+    expect(text(html)).toContain("Open the conversation");
+    expect(text(html)).not.toContain("Message the AI");
   });
 
   it("each way the shared card settles passes its kind (attest, hand-back, refusal, answer)", () => {
@@ -276,6 +287,47 @@ describe("an open ask", () => {
     expect(html).toContain('data-ask-state="member"');
     expect(text(html)).toContain("Ship the change today?");
     expect(buttons).toHaveLength(0);
+  });
+});
+
+describe("an act's next time", () => {
+  const PROPOSAL = "6f1c2c1e-0000-4000-8000-0000000000aa";
+  const card = (nextTime?: { line: string; proposalId?: string }) => {
+    const { slot } = openRead() as Extract<EmbedAskRead, { state: "open" }>;
+    const act = {
+      ...slot,
+      ask: { mode: "act", steps: ["Press Update"], nextTime } as Ask,
+    };
+    buttons.length = 0;
+    return renderToStaticMarkup(
+      <AskAnswer
+        slot={act}
+        live={act}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+  };
+  const DOOR = `href="/proposal/${PROPOSAL}"`;
+
+  it("with a proposal: the line, and one door to its page; no new button", () => {
+    const plain = card();
+    const before = buttons.length;
+    expect(text(plain)).toContain("Press Update");
+    expect(plain).not.toContain("data-ask-next-time");
+
+    const html = card({ line: "A rule at night", proposalId: PROPOSAL });
+    expect(text(html)).toContain("Next time: A rule at night");
+    expect(text(html)).toContain("Automate this next time");
+    expect(html.split(DOOR)).toHaveLength(2);
+    expect(buttons).toHaveLength(before);
+  });
+
+  it("with no proposal: the line alone", () => {
+    const html = card({ line: "A rule at night" });
+    expect(text(html)).toContain("Next time: A rule at night");
+    expect(text(html)).not.toContain("Automate this next time");
+    expect(html).not.toContain("/proposal/");
   });
 });
 
@@ -366,7 +418,7 @@ describe("every other state says what it is", () => {
     expect(html).toContain('data-ask-state="failed"');
     expect(html).toMatch(/role="status"[^>]*data-ask-state="failed"/);
     expect(text(html)).toContain("This question couldn’t be loaded.");
-    expect(text(html)).toContain("Try again");
+    expect(html).toContain(">Try again<");
     expect(text(html)).not.toMatch(/closed|available/);
     expect(text(html)).toContain(PROSE);
   });
@@ -374,7 +426,7 @@ describe("every other state says what it is", () => {
   it("a failed read being retried says 'Retrying…' instead of offering the button again", () => {
     const { html } = draw({ state: "failed", retry: () => {}, retrying: true });
     expect(text(html)).toContain("Retrying…");
-    expect(text(html)).not.toContain("Try again");
+    expect(html).not.toContain(">Try again<");
   });
 
   it("answered shows the recorded answer, no controls, and keeps the prose", () => {
@@ -421,6 +473,57 @@ describe("every other state says what it is", () => {
     expect(asked).toEqual([]);
     expect(html).toContain('data-ask-state="broken"');
     expect(text(html)).toContain("its reference is incomplete");
+    expect(text(html)).toContain(PROSE);
+  });
+
+  it("a question written but never sent is EXPLAINED, not called broken: its question, who sends it, no door", () => {
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      JSON.stringify({ ask: ASK, label: "Ship it?" }),
+      "```",
+      PROSE,
+      ":::",
+    ].join("\n");
+    const { html, asked } = draw(openRead(), definition);
+    expect(asked).toEqual([]);
+    expect(html).toContain('data-ask-state="unfiled"');
+    expect(html).not.toContain('data-ask-state="broken"');
+    expect(html).toContain('aria-label="Question not sent yet"');
+    // Not answerable: never labelled as a question waiting for an answer.
+    expect(html).not.toContain("Question waiting for your answer");
+    const words = text(html);
+    expect(words).toContain(ASK.prompt);
+    expect(words).toContain("hasn’t been sent yet");
+    // Who moves it, naming no session: a person's write or an old document
+    // has none to open (the author's prose may say "session"; the line not).
+    expect(words).toContain(
+      "nobody can answer it here. Ask whoever wrote it to send it."
+    );
+    expect(words.replace(PROSE, "")).not.toMatch(/session/i);
+    expect(words).toContain(PROSE);
+    // No jargon.
+    expect(words).not.toMatch(/reference|definition|materiali[sz]e|slot/i);
+    // No door (the sent-questions list never holds this one), no button.
+    expect(html.match(/<a\b/g) ?? []).toHaveLength(0);
+    expect(buttons).toHaveLength(0);
+  });
+
+  it("a never-sent question with no prompt takes its label, and the prose stays", () => {
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      JSON.stringify({
+        ask: { mode: "choose", options: [{ label: "A" }, { label: "B" }] },
+        label: "Pick a plan",
+      }),
+      "```",
+      PROSE,
+      ":::",
+    ].join("\n");
+    const { html } = draw(null, definition);
+    expect(html).toContain('data-ask-state="unfiled"');
+    expect(text(html)).toContain("Pick a plan");
     expect(text(html)).toContain(PROSE);
   });
 

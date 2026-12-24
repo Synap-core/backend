@@ -5,15 +5,14 @@
  */
 
 import { and, eq, sql, inArray, or, type SQL } from "drizzle-orm";
-import {
-  workspaces,
-  type WorkspacePrimarySurface,
-  type WorkspaceSettings,
-} from "../schema/workspaces.js";
+import { workspaces, type WorkspaceSettings } from "../schema/workspaces.js";
 import { entities } from "../schema/entities.js";
 import { relations } from "../schema/relations.js";
 import { proposals } from "../schema/proposals.js";
 import { links } from "../schema/links.js";
+import { webhookSubscriptions } from "../schema/webhook_subscriptions.js";
+import { retireWebhookSecretRefs } from "../utils/webhook-secret-refs.js";
+import { keepKindsUsedElsewhere } from "../utils/keep-kinds-used-elsewhere.js";
 import { documents, documentVersions } from "../schema/documents.js";
 import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
@@ -35,6 +34,11 @@ import {
 
 export interface PurgeWorkspaceResult {
   entityIds: string[];
+  /**
+   * Each removed entity with its kind (`entities.type`, the `profileSlug`
+   * filter key its delete fact carries), in `entityIds` order.
+   */
+  entities: Array<{ id: string; profileSlug: string }>;
   documentIds: string[];
   /** MinIO storage keys to delete AFTER the transaction commits. */
   storageKeys: string[];
@@ -46,6 +50,7 @@ export interface CreateWorkspaceInput {
   id?: string;
   name: string;
   ownerId: string;
+  description?: string;
   settings?: Record<string, unknown>;
 }
 
@@ -111,6 +116,7 @@ export class WorkspaceRepository extends BaseRepository<
         id: data.id,
         name: data.name,
         ownerId: data.ownerId,
+        ...(data.description ? { description: data.description } : {}),
         // `exposurePolicy` is server-owned: a template / client blob never
         // seeds it (see utils/exposure-policy-settings.ts).
         settings: withoutExposurePolicy(
@@ -330,31 +336,123 @@ export class WorkspaceRepository extends BaseRepository<
   }
 
   /**
-   * Atomically replace only `settings.layout.primarySurface`.
-   *
-   * Client-visible workspace settings intentionally omit server-only package,
-   * provisioning, and governance keys, so they must never be round-tripped
-   * through the full-settings update door.
+   * Remove `settings.layout.primarySurface`, the retired start-page mirror
+   * (a space's Home is its attached surface; lane H3). It is never written
+   * any more: this only takes away what an older version left, so that value
+   * can neither be read as a Home nor come back through the conversion
+   * `h3.surfaces.scope-home-link`. ONE atomic UPDATE that changes only that
+   * key and only when it is there; the workspace event is emitted only then.
+   * Returns whether a value was removed.
    */
-  async setPrimarySurface(
-    id: string,
-    primarySurface: WorkspacePrimarySurface | null,
-    userId: string
-  ): Promise<Workspace> {
-    const encodedSurface = JSON.stringify(primarySurface);
+  async dropPrimarySurfaceMirror(id: string, userId: string): Promise<boolean> {
     const [workspace] = await this.db
       .update(workspaces)
       .set({
         settings: sql`jsonb_set(
           ${workspaces.settings},
           '{layout}',
-          (
-            CASE
-              WHEN jsonb_typeof(${workspaces.settings}->'layout') = 'object'
-                THEN ${workspaces.settings}->'layout'
-              ELSE '{}'::jsonb
-            END
-          ) || jsonb_build_object('primarySurface', ${encodedSurface}::jsonb),
+          (${workspaces.settings}->'layout') - 'primarySurface',
+          true
+        )`,
+        updatedAt: new Date(),
+      } as Partial<NewWorkspace>)
+      .where(
+        and(
+          eq(workspaces.id, id),
+          sql`jsonb_typeof(${workspaces.settings}->'layout') = 'object'`,
+          sql`jsonb_exists(${workspaces.settings}->'layout', 'primarySurface')`
+        )
+      )
+      .returning();
+    if (!workspace) return false;
+    await this.emitWorkspaceCompleted("update", workspace, userId);
+    return true;
+  }
+
+  /**
+   * THE ONE WRITER of `settings.healthIgnores` (space health ignores, read by
+   * `space-health.ts`). Records `healthIgnores[key] = { reason }`, or with
+   * `reason: null` removes that key. ONE atomic UPDATE: the new map is built
+   * from the stored one inside the statement, so two concurrent ignores (or an
+   * ignore racing a rename or a start-page change) never lose each other's
+   * write, and every other setting and every other ignore is carried over. A
+   * stored `settings` that is not a JSON object (null, an array, a scalar) is
+   * treated as `{}` (jsonb_set leaves a non-object unchanged, which would
+   * answer "recorded" with nothing written).
+   * The caller validates the key and the reason (`workspaces.setHealthIgnore`).
+   */
+  async setHealthIgnore(
+    id: string,
+    key: string,
+    reason: string | null,
+    userId: string
+  ): Promise<Workspace> {
+    const stored = sql`CASE
+      WHEN jsonb_typeof(${workspaces.settings}->'healthIgnores') = 'object'
+        THEN ${workspaces.settings}->'healthIgnores'
+      ELSE '{}'::jsonb
+    END`;
+    const next =
+      reason === null
+        ? sql`(${stored}) - ${key}::text`
+        : sql`(${stored}) || jsonb_build_object(${key}::text, jsonb_build_object('reason', ${reason}::text))`;
+    const [workspace] = await this.db
+      .update(workspaces)
+      .set({
+        settings: sql`jsonb_set(
+          CASE
+            WHEN jsonb_typeof(${workspaces.settings}) = 'object'
+              THEN ${workspaces.settings}
+            ELSE '{}'::jsonb
+          END,
+          '{healthIgnores}',
+          ${next},
+          true
+        )`,
+        updatedAt: new Date(),
+      } as Partial<NewWorkspace>)
+      .where(eq(workspaces.id, id))
+      .returning();
+
+    if (!workspace) {
+      throw new Error("Workspace not found");
+    }
+
+    await this.emitWorkspaceCompleted("update", workspace, userId);
+    return workspace;
+  }
+
+  /**
+   * THE ONE WRITER of a space's icon (`settings.identity.icon`). `workspaces.
+   * update` REPLACES the whole settings blob and clients only hold a
+   * projection of it, so a client cannot set one nested key through it
+   * without erasing the rest. This touches ONLY `identity.icon` in one atomic
+   * statement: the colour slot beside it and every other setting stay as
+   * stored. `null` removes the icon (the initials show again); an `identity`
+   * left empty by that is removed too. The caller has validated the icon
+   * (`identityIconSchema`).
+   */
+  async setIdentityIcon(
+    id: string,
+    icon: string | null,
+    userId: string
+  ): Promise<Workspace> {
+    const stored = sql`CASE
+      WHEN jsonb_typeof(${workspaces.settings}->'identity') = 'object'
+        THEN ${workspaces.settings}->'identity'
+      ELSE '{}'::jsonb
+    END`;
+    const next =
+      icon === null
+        ? sql`(${stored}) - 'icon'`
+        : sql`(${stored}) || jsonb_build_object('icon', ${icon}::text)`;
+    const [workspace] = await this.db
+      .update(workspaces)
+      .set({
+        settings: sql`jsonb_set(
+          COALESCE(${workspaces.settings}, '{}'::jsonb),
+          '{identity}',
+          ${next},
           true
         )`,
         updatedAt: new Date(),
@@ -414,7 +512,7 @@ export class WorkspaceRepository extends BaseRepository<
    *
    * Config tables (views, profiles, property_defs, relation_defs, members,
    * invites) already FK-cascade when the `workspaces` row is deleted, so they
-   * are NOT touched here.
+   * are NOT touched here (`delete` first re-homes the kinds used elsewhere).
    *
    * Returns the collected entity/document ids + MinIO storage keys so the
    * caller can clean MinIO blobs + the Typesense index AFTER the tx commits.
@@ -422,8 +520,16 @@ export class WorkspaceRepository extends BaseRepository<
   async purgeWorkspaceData(workspaceId: string): Promise<PurgeWorkspaceResult> {
     return this.db.transaction(async (tx: any) => {
       // Workspace-scoped entities + the documents they link to.
-      const ents: Array<{ id: string; documentId: string | null }> = await tx
-        .select({ id: entities.id, documentId: entities.documentId })
+      const ents: Array<{
+        id: string;
+        type: string;
+        documentId: string | null;
+      }> = await tx
+        .select({
+          id: entities.id,
+          type: entities.type,
+          documentId: entities.documentId,
+        })
         .from(entities)
         .where(eq(entities.workspaceId, workspaceId));
       const entityIds = ents.map((e) => e.id);
@@ -494,6 +600,7 @@ export class WorkspaceRepository extends BaseRepository<
 
       return {
         entityIds,
+        entities: ents.map((e) => ({ id: e.id, profileSlug: e.type })),
         documentIds,
         storageKeys,
         relationsDeleted: delRels.length,
@@ -514,9 +621,27 @@ export class WorkspaceRepository extends BaseRepository<
    * Only edges naming THIS workspace as `from`/`to` go — never anything else.
    * Every hard-delete door (`workspaces.delete`, `adminDelete`, Hub
    * `POST /workspaces/:id/purge`) ends here, so this is the one place.
+   *
+   * Its webhook subscriptions go here too, explicitly rather than through the
+   * FK cascade, so the vault row of each inbound source's secret (0562,
+   * `secret_ref`) is soft-deleted in the same transaction
+   * (`retireWebhookSecretRefs`, the step every subscription delete takes).
+   *
+   * A kind this space installed that something outside it still uses moves to a
+   * space that uses it (`keepKindsUsedElsewhere`); the others cascade. Throws a
+   * `ConflictError` naming the kinds when no space can take them.
    */
   async delete(id: string, userId: string): Promise<void> {
     await this.db.transaction(async (tx: any) => {
+      const sources = await tx
+        .delete(webhookSubscriptions)
+        .where(eq(webhookSubscriptions.workspaceId, id))
+        .returning({
+          userId: webhookSubscriptions.userId,
+          secretRef: webhookSubscriptions.secretRef,
+        });
+      await retireWebhookSecretRefs(tx, sources);
+
       await tx
         .delete(links)
         .where(
@@ -525,6 +650,8 @@ export class WorkspaceRepository extends BaseRepository<
             and(eq(links.fromType, "workspace"), eq(links.fromId, id))
           )
         );
+
+      await keepKindsUsedElsewhere(tx, id);
 
       const result = await tx
         .delete(workspaces)

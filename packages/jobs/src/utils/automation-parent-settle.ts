@@ -45,23 +45,20 @@ import {
   eq,
   inArray,
   drizzleSql,
-  automations,
   automationRuns,
   automationStepRuns,
   playbookRuns,
   focusSessions,
 } from "@synap/database";
 import {
-  tripNeverWorkedBreaker,
-  tripBrokeAfterWorkingBreaker,
-  tripGoalWorkerBreaker,
-} from "../workers/automation-breaker.js";
+  childBudgetStopMessage,
+  childFailureMessage,
+} from "@synap-core/types/automations";
+import { settleAutomationRunCounters } from "../workers/automation-breaker.js";
 import { logger } from "../workers/automation-executor-logger.js";
 
 /** Parent statuses a child failure re-settles (a live run settles itself). */
 const RESETTLEABLE = ["completed", "blocked_by_policy"] as const;
-
-const REASON_MAX = 600;
 
 export type ParentSettleOutcome =
   | { kind: "not_failed" }
@@ -80,29 +77,9 @@ export type ParentSettleOutcome =
     }
   | { kind: "error"; message: string };
 
-/** The sentence the parent run row carries once a child failed. */
-export function childFailureMessage(
-  failed: number,
-  total: number,
-  firstError: string | null
-): string {
-  const cause = firstError?.trim()
-    ? ` First failure: ${firstError.trim().slice(0, REASON_MAX)}`
-    : "";
-  return `${failed} of ${total} playbook run${total === 1 ? "" : "s"} this run started failed.${cause}`;
-}
-
-/** The parent's sentence when every failed child stopped at its budget. */
-export function childBudgetStopMessage(
-  stopped: number,
-  total: number,
-  firstError: string | null
-): string {
-  const cause = firstError?.trim()
-    ? ` ${firstError.trim().slice(0, REASON_MAX)}`
-    : "";
-  return `${stopped} of ${total} playbook run${total === 1 ? "" : "s"} this run started stopped at its budget before finishing (not counted toward turning the rule off).${cause}`;
-}
+// The two sentences a parent carries once a child failed: ONE rule, shared
+// with the surfaces that read them back (`readChildFailure`).
+export { childFailureMessage, childBudgetStopMessage };
 
 /**
  * Call right after writing a terminal status onto a `playbook_runs` row.
@@ -226,16 +203,13 @@ export async function resettleAutomationRunFromChildren(
           )
           .returning({ id: automationRuns.id });
         if (cleared) {
-          const [stats] = await db
-            .select({
-              status: automations.status,
-              successCount: automations.successCount,
-              failureCount: automations.failureCount,
-            })
-            .from(automations)
-            .where(eq(automations.id, parent.automationId))
-            .limit(1);
-          if (stats) await tripBreakers(parent.automationId, stats, message);
+          await settleAutomationRunCounters({
+            automationId: parent.automationId,
+            status: "failed",
+            previousStatus: "failed",
+            stopReason: null,
+            reason: message,
+          });
         }
       }
       return { kind: "parent_not_resettleable", parentStatus: "failed" };
@@ -261,28 +235,17 @@ export async function resettleAutomationRunFromChildren(
       .returning({ id: automationRuns.id });
     if (!flipped) return { kind: "raced" };
 
-    // Counters: a `completed` parent was counted a success — move it to a
-    // failure. A `blocked_by_policy` parent was already counted a failure.
-    const [stats] = await db
-      .update(automations)
-      .set({
-        ...(parent.status === "completed"
-          ? {
-              successCount: drizzleSql`GREATEST(COALESCE(${automations.successCount}, 0) - 1, 0)`,
-              failureCount: drizzleSql`COALESCE(${automations.failureCount}, 0) + 1`,
-            }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(automations.id, parent.automationId))
-      .returning({
-        status: automations.status,
-        successCount: automations.successCount,
-        failureCount: automations.failureCount,
-      });
-
-    if (stats && !budgetOnly)
-      await tripBreakers(parent.automationId, stats, message);
+    // Counters, through the ONE settle door: a `completed` parent was counted
+    // a success, so it moves to a failure; a `blocked_by_policy` parent was
+    // counted a run that broke nothing, so it gains the failure. The door
+    // runs the breakers, except for a budget stop.
+    await settleAutomationRunCounters({
+      automationId: parent.automationId,
+      status: "failed",
+      previousStatus: parent.status as (typeof RESETTLEABLE)[number],
+      stopReason: budgetOnly ? "budget" : null,
+      reason: message,
+    });
 
     logger.warn(
       {
@@ -306,31 +269,6 @@ export async function resettleAutomationRunFromChildren(
   } catch (err) {
     return reportError(err, { parentRunId });
   }
-}
-
-async function tripBreakers(
-  automationId: string,
-  stats: {
-    status: string;
-    successCount: number | null;
-    failureCount: number | null;
-  },
-  reason: string
-): Promise<void> {
-  await tripNeverWorkedBreaker({
-    automationId,
-    status: stats.status,
-    successCount: stats.successCount ?? 0,
-    failureCount: stats.failureCount ?? 0,
-    reason,
-  });
-  await tripBrokeAfterWorkingBreaker({
-    automationId,
-    status: stats.status,
-    successCount: stats.successCount ?? 0,
-    reason,
-  });
-  await tripGoalWorkerBreaker({ automationId, status: stats.status, reason });
 }
 
 function reportError(

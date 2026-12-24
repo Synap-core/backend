@@ -19,7 +19,7 @@ import {
   humanizeToken,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { POD_URL } from "../../../../lib/trpc";
+import { podUrl } from "../../../../lib/pod-address";
 import { StatusPill, type StatusKind } from "../../components/status-pill";
 import {
   BROKER_TRUST_QUERY_KEY,
@@ -27,6 +27,7 @@ import {
   fetchBrokerTrust,
   type BrokerTrustState,
 } from "./broker-trust";
+import { ResourceRowError } from "../../components/resource-row";
 
 /** Display name the pod seeds its built-in Control Plane issuer under. */
 const CP_ISSUER_DISPLAY_NAME = "Synap Control Plane";
@@ -49,7 +50,7 @@ export function BrokerTrustPanel({
 }) {
   const query = useQuery({
     queryKey: BROKER_TRUST_QUERY_KEY,
-    queryFn: () => fetchBrokerTrust(POD_URL),
+    queryFn: () => fetchBrokerTrust(podUrl()),
     staleTime: 60_000,
     retry: false,
   });
@@ -62,16 +63,10 @@ export function BrokerTrustPanel({
 
   if (query.isError) {
     return (
-      <Shell
-        status={{ kind: "unknown", label: "Unknown" }}
-        title="Connection broker trust could not be read"
-        body={
-          query.error instanceof Error
-            ? query.error.message
-            : String(query.error)
-        }
-        onRecheck={() => void query.refetch()}
-        rechecking={query.isFetching}
+      <ResourceRowError
+        message="Connection broker trust could not be read"
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
       />
     );
   }

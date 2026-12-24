@@ -9,7 +9,10 @@
  * reviewer does not know yet.
  *
  * `resolveProposalTargetName` reads the skill's CURRENT name by id. The noun
- * stays the vocabulary's ("Tool", founder D2, `resolveObjectNoun`).
+ * is the row's (`skillObjectKind`, `@synap-core/types/skill-rule`): a rule is
+ * "Rule", called by its `rules/` ref (proposal 0a641510 read "Update Tool"
+ * for an edit of `rules/work-units`); an instruction skill is "Skill"
+ * (founder, 10–11 Dec 2026); a code skill stays "Tool" (founder D2).
  *
  * Driven end to end: the REAL `skills` router as an agent → the REAL gate
  * (proposed by the person's own rule) → `createProposal` → the stored proposal
@@ -90,6 +93,9 @@ vi.mock("../services/agent-identity-service.js", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  // A door owes its fact for real (`event_outbox`); the after-commit
+  // delivery is not run.
+  dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../utils/audit-log.js", async (importOriginal) => ({
@@ -128,6 +134,8 @@ import { skillsRouter } from "./skills.js";
 const USER = randomUUID();
 const AGENT = randomUUID();
 const SKILL_ID = randomUUID();
+const RULE_BY_REF = randomUUID();
+const RULE_BY_CATEGORY = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -210,6 +218,14 @@ beforeAll(async () => {
      values ($1, $2, 'house-style', 'House style', '# approved body', 'instruction', 'pod', true)`,
     [SKILL_ID, USER]
   );
+  // The pod's rules as they are stored (proposal 0a641510): a `rules/` ref
+  // whose name is a machine token, and a rule marked by its category.
+  await q(
+    `insert into skills (id, user_id, slug, name, body, kind, scope, approved, category)
+     values ($1, $3, 'rules/work-units', 'rules_work_units', '# one unit', 'instruction', 'pod', true, null),
+            ($2, $3, 'no-friday-meetings', 'No meetings on Fridays', 'Never on Friday', 'instruction', 'pod', true, 'rule')`,
+    [RULE_BY_REF, RULE_BY_CATEGORY, USER]
+  );
   // The person's own setting: "ask me before an agent edits or deletes a
   // skill", so every call below is PROPOSED whatever the pod default.
   await q(
@@ -225,18 +241,40 @@ describe("skill proposals name the skill", () => {
     const res = await asAgent(() =>
       skills().update({ id: SKILL_ID, body: "# rewritten by an agent" })
     );
-    expect(await storedSummary(res)).toBe('Update Tool "House style"');
+    expect(await storedSummary(res)).toBe('Update Skill "House style"');
   });
 
   it("a rename is named by the name the reviewer knows, not the new one", async () => {
     const res = await asAgent(() =>
       skills().update({ id: SKILL_ID, name: "House voice" })
     );
-    expect(await storedSummary(res)).toBe('Update Tool "House style"');
+    expect(await storedSummary(res)).toBe('Update Skill "House style"');
+  });
+
+  it('a rule edit is titled as a rule, by its ref — never "Update Tool"', async () => {
+    // Before: the name `rules_work_units` is a machine token the title door
+    // drops, and the noun was the table's ("Tool"), so the founder read a
+    // bare "Update Tool" for an edit of `rules/work-units`.
+    const res = await asAgent(() =>
+      skills().update({ id: RULE_BY_REF, body: "# one unit, one session" })
+    );
+    expect(await storedSummary(res)).toBe('Update Rule "work-units"');
+  });
+
+  it("a rule marked by its category is a rule too, named by its name", async () => {
+    const res = await asAgent(() =>
+      skills().update({
+        id: RULE_BY_CATEGORY,
+        body: "Never on Friday or Monday",
+      })
+    );
+    expect(await storedSummary(res)).toBe(
+      'Update Rule "No meetings on Fridays"'
+    );
   });
 
   it("a delete names the skill too", async () => {
     const res = await asAgent(() => skills().delete({ id: SKILL_ID }));
-    expect(await storedSummary(res)).toBe('Delete Tool "House style"');
+    expect(await storedSummary(res)).toBe('Delete Skill "House style"');
   });
 });

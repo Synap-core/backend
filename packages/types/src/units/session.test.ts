@@ -98,7 +98,7 @@ describe("sessionUnitInput — one session", () => {
 
   it("scheduled and paused come from the lifecycle, with no invented cadence", () => {
     const scheduled = sessionUnitInput({ status: "scheduled", owedFromYou: 0 });
-    expect(scheduled.schedule).toEqual({ cron: "", enabled: true });
+    expect(scheduled.schedule).toEqual({ cron: "", on: true });
     expect(resolveUnitState(scheduled).state).toBe("scheduled");
     expect(stateOf({ status: "paused", owedFromYou: 0 })).toBe("paused");
   });
@@ -229,7 +229,13 @@ describe("sessionRowInput — one row of a project", () => {
 });
 
 describe("pathRowSessionFact — THE door every path surface reads a row through", () => {
-  const edges = (...items: Array<{ title: string; status: string }>) => ({
+  const edges = (
+    ...items: Array<{
+      title: string;
+      status: string;
+      closedAs?: "done" | "not_done" | null;
+    }>
+  ) => ({
     status: "ok" as const,
     items,
   });
@@ -257,6 +263,22 @@ describe("pathRowSessionFact — THE door every path surface reads a row through
     ).toBeNull();
     expect(openBlockerTitle({ status: "unavailable" })).toBeNull();
     expect(openBlockerTitle(null)).toBeNull();
+  });
+
+  it("a blocker CLOSED with required work open (closedAs not_done) still blocks the row", () => {
+    // Rules out "closed ⇒ delivered" (the retired SESSION_DELIVERED_STATUSES):
+    // the two rules disagree exactly on a closed blocker the wire marks
+    // not_done. A closed one marked done, or with no mark, still clears.
+    expect(
+      openBlockerTitle(
+        edges({ title: "Half done", status: "closed", closedAs: "not_done" })
+      )
+    ).toBe("Half done");
+    expect(
+      openBlockerTitle(
+        edges({ title: "d", status: "closed", closedAs: "done" })
+      )
+    ).toBeNull();
   });
 
   it("an open row waiting on an open session reads blocked on every path surface", () => {
@@ -520,6 +542,65 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
       })
     ).toBe("working");
   });
+
+  it("ENDED: the newest run ended and none is live: its closing work is not an agent at work (finding 6a5973e9)", () => {
+    // The run's last work a minute ago, then it ended: the clock alone says
+    // working, the runner says it ended.
+    const runner = {
+      live: false,
+      ended: {
+        at: ago(30_000),
+        verdict: null,
+        exitCode: "0",
+        outputs: "unmet" as const,
+      },
+    };
+    const ended = {
+      turnInFlight: false,
+      lastAt: ago(60_000),
+      lastAgentWorkAt: ago(60_000),
+      runner,
+    };
+    expect(stateOf({ ...owed, live: ended })).toBe("needs_you");
+    // The card and the rule agree on the same facts.
+    expect(
+      classifyOwedAsk(
+        {
+          owner: "human",
+          owedSince: ago(DAY_MS),
+          askedBy: "agent-1",
+          ask: { mode: "confirm" },
+        },
+        {
+          status: "active",
+          turnInFlight: false,
+          lastAgentActivityAt: ago(60_000),
+          lastAgentWorkAt: ago(60_000),
+          startedAt: ago(DAY_MS),
+          runEnded: true,
+        },
+        NOW_M6
+      )
+    ).toBe("needs_you");
+    // One fact away each: a live runner beside it, a failed runners read
+    // (nothing claimed), the D1 reading of an older pod.
+    expect(
+      stateOf({
+        ...owed,
+        live: { ...ended, runner: { ...runner, live: true } },
+      })
+    ).toBe("working");
+    expect(stateOf({ ...owed, live: { ...ended, runner: null } })).toBe(
+      "working"
+    );
+    expect(
+      stateOf({ ...owed, live: { ...ended, lastAgentWorkAt: undefined } })
+    ).toBe("needs_you");
+    // A turn in flight is still an agent at work.
+    expect(stateOf({ ...owed, live: { ...ended, turnInFlight: true } })).toBe(
+      "working"
+    );
+  });
 });
 
 describe("card vs rule parity: one session, one answer", () => {
@@ -637,12 +718,15 @@ describe("card vs rule parity: one session, one answer", () => {
     expect(card === "working").toBe(cls === "working");
   });
 
-  it("non-vacuity: the fixtures reach every slot class but review later", () => {
+  // The closed-session deliverable reads Review later since decision
+  // a93a7086 (an ask on ended work is never the headline), so every class
+  // is reached.
+  it("non-vacuity: the fixtures reach every slot class", () => {
     const seen = new Set(
       FIXTURES.map((f) => classifyOwedAsk(f.slot, f.session, NOW_P))
     );
     expect([...seen].sort()).toEqual(
-      ["from_system", "needs_you", "stopped", "working"].sort()
+      ["from_system", "needs_you", "review_later", "stopped", "working"].sort()
     );
   });
 });

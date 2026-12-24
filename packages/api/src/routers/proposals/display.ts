@@ -5,6 +5,9 @@
  * Extracted verbatim from proposals.ts (Wave 5 router-decomposition).
  */
 
+// The ops a cell's source names: ONE derivation with the cell write door
+// (`readsNamedInSource`), which stores the read half on a cell that states none.
+import { cellBridgeOpsNamedIn } from "@synap-core/types/cell-bridge";
 import {
   db,
   eq,
@@ -34,6 +37,12 @@ import {
   ownerPrivateVisibleWhere,
   userVisibleWhere,
 } from "../../utils/user-visible-where.js";
+import { statusAtCreate } from "@synap-core/types/units";
+import {
+  reviewDataContract,
+  reviewPlaybookExtras,
+} from "./playbook-part-review.js";
+import { skillObjectKind, skillTitleName } from "@synap-core/types/skill-rule";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { visibleSkillsWhere } from "../../services/skills/visibility.js";
 import { listRunTracks } from "../../services/runs/index.js";
@@ -44,6 +53,7 @@ import {
   type ProposalClassFields,
 } from "../../services/proposals/proposal-class.js";
 import {
+  newestSetAsideUntil,
   proposalFateFields,
   supersededByFields,
 } from "../../services/proposals/proposal-fate.js";
@@ -80,6 +90,7 @@ import {
 } from "../../services/proposals/part-reach.js";
 import { readEnableTurnsOn } from "../../services/proposals/enable-turns-on.js";
 import { readToolRuns } from "../../services/proposals/tool-run.js";
+import { readOutbound } from "../../services/proposals/outbound.js";
 import {
   redactRevisionHistory,
   redactToolRunData,
@@ -98,6 +109,11 @@ import type {
   ProposalWaits,
 } from "@synap-core/types/proposals/fate";
 import { isSessionStartChange } from "@synap-core/types/proposals/intent";
+import {
+  isCaptureGraph,
+  proposalHeading,
+  readingKindOf,
+} from "@synap-core/types/proposals/readings";
 import { revertableForRow } from "./revert.js";
 import {
   capabilityRunEntityId,
@@ -124,12 +140,16 @@ import {
   buildRunSessionStartTitle,
   resolveSessionTitle,
 } from "@synap-core/types/focus-sessions";
-import { planSessionEdges } from "../../services/capture-agent/capture-plan.js";
+import {
+  planCrossKindEdges,
+  planSessionEdges,
+} from "../../services/capture-agent/capture-plan.js";
 import type {
   UpdateRequest,
   ProposalReviewGraph,
   CompositeProposalData,
   CompositeCreateEntityOp,
+  CompositeCreateProjectOp,
   CompositeCreateRelationOp,
   CompositeUpdateOperation,
   ProposalPartReach,
@@ -154,7 +174,15 @@ import {
 } from "./failure-projection.js";
 import { buildProposalChanges } from "./changes.js";
 import { resolveObjectRefs, type ProposalObjectRef } from "./object-refs.js";
+import {
+  resolveLandedObjects,
+  type ProposalLandedObject,
+} from "../../services/proposals/landed-read.js";
 import { resolveStatusMoves, type ProposalStatusMove } from "./status-move.js";
+import {
+  resolveSessionNames,
+  type ProposalSessionName,
+} from "./session-names.js";
 import {
   resolveSessionBefore,
   withAgentOutputsLanding,
@@ -184,6 +212,7 @@ import {
   type LinkEndpointNameContext,
   type ReferencedNameIds,
 } from "./helper-functions.js";
+import { blockCellKey, readLegacyBlock } from "@synap-core/types/blocks";
 
 // Re-exported so existing external import sites (`routers/proposals.ts`,
 // `services/focus-sessions/participants.ts`) are unaffected by moving the
@@ -404,6 +433,12 @@ type DisplayEnrichedProposal = ProposalRow &
      */
     sessionGoal?: string;
     /**
+     * That session's status, when the viewer may read it: a failed approval
+     * handed back to an AI whose session ended reads as the person's
+     * (`effectiveFailureOwner`).
+     */
+    sessionStatus?: string;
+    /**
      * The proposal came from a session the viewer may NOT read (decision D1: a
      * session's title/goal is content, readable by its owner and its room's
      * human roster). The spine renders the vocabulary's private-session label
@@ -456,6 +491,12 @@ type DisplayEnrichedProposal = ProposalRow &
      */
     objectRefs?: Record<string, ProposalObjectRef>;
     /**
+     * What its approval landed — the objects it created, updated or linked —
+     * that the viewer may read, each with its next step. Applied rows only.
+     * See `landed-read.ts`.
+     */
+    landed?: ProposalLandedObject[];
+    /**
      * A lifecycle move (`entity.transition`) read on the object: the status
      * property, from/to with the kind's own labels and categories, and the
      * subject. Only when the viewer may read the subject. See `status-move.ts`.
@@ -467,6 +508,18 @@ type DisplayEnrichedProposal = ProposalRow &
      * `session-before.ts`.
      */
     before?: ProposalSessionBefore;
+    /**
+     * A session update's step (`currentStage`) by the name the session
+     * declares for it, when the viewer may read the session. Absent = the
+     * key's own words. See `session-names.ts`.
+     */
+    sessionStage?: ProposalSessionName;
+    /**
+     * The outputs a session update marks done or withdraws
+     * (`completeOutput` / `retireOutput`), by the labels the session declares,
+     * when the viewer may read it. See `session-names.ts`.
+     */
+    sessionOutputs?: ProposalSessionName[];
     capabilityCallLabel?: string;
     workspaceName?: string;
     channelName?: string;
@@ -534,6 +587,38 @@ function governancePolicySentence(
 /** How many of a batch run's subjects one read resolves (the review caps its
  * list well below this and offers "Show all"). */
 export const RUN_SUBJECTS_RESOLVED_MAX = 50;
+
+/**
+ * How long before its proposal a correlated event can be recorded. The
+ * proposal's own `.requested` event is written while the proposal is built,
+ * just before its row. Measured on the founder's pod (14 Dec 2026, 60 days,
+ * 34,721 correlated events of 18,247 proposals): the earliest was 1 min 56 s
+ * before its proposal's `created_at`, none an hour before. Later events (an
+ * approval weeks after) are read: the bound is a floor only.
+ */
+export const CORRELATED_EVENT_LEAD_MS = 60 * 60 * 1000;
+
+/**
+ * The constant lower time bound of a page's correlated events read
+ * (`getCorrelatedEventsBatch`): {@link CORRELATED_EVENT_LEAD_MS} before the
+ * page's earliest proposal, so the `events` hypertable plans and scans only
+ * the chunks those events can be in (finding cb8a0090).
+ */
+export function correlatedEventsSince(
+  rows: ReadonlyArray<{ createdAt: Date | string }>
+): Date {
+  let earliest = Infinity;
+  for (const r of rows) {
+    const t = new Date(r.createdAt).getTime();
+    if (Number.isFinite(t)) earliest = Math.min(earliest, t);
+  }
+  // A stored proposal always has one (`created_at` is NOT NULL): no date is a
+  // broken row, said as an error, never read as "no history".
+  if (!Number.isFinite(earliest)) {
+    throw new Error("correlated events: no proposal on the page has a date");
+  }
+  return new Date(earliest - CORRELATED_EVENT_LEAD_MS);
+}
 
 export async function enrichProposalsForDisplay(
   inputRows: ProposalRow[],
@@ -634,6 +719,11 @@ export async function enrichProposalsForDisplay(
           // Its real title, for an op whose own title is only its ref
           // ("p1"): same batched, name-floored entity join.
           relationEndpointIds.push(op.existingEntityId);
+        } else if (op.op === "update_entity" && isLikelyUUID(op.entityId)) {
+          // The record an update rewrites: its name, its kind and (while
+          // pending) its values now, for the update's card. Same batched,
+          // name-floored join.
+          relationEndpointIds.push(op.entityId);
         }
       }
     }
@@ -806,6 +896,7 @@ export async function enrichProposalsForDisplay(
     setups,
     receiptRuleRows,
     waitsByProposal,
+    setAsideByProposal,
   ] = await Promise.all([
     entityIds.length > 0
       ? db
@@ -856,7 +947,11 @@ export async function enrichProposalsForDisplay(
     // round-trip per proposal → pool exhaustion). Grouped in memory below.
     correlationIds.length > 0
       ? eventRepo
-          .getCorrelatedEventsBatch(correlationIds, userId)
+          .getCorrelatedEventsBatch(
+            correlationIds,
+            userId,
+            correlatedEventsSince(rows)
+          )
           .then((events) => {
             const grouped = new Map<string, EventRecord[]>();
             for (const ev of events) {
@@ -947,6 +1042,7 @@ export async function enrichProposalsForDisplay(
             id: focusSessions.id,
             title: focusSessions.title,
             goal: focusSessions.goal,
+            status: focusSessions.status,
           })
           .from(focusSessions)
           .where(
@@ -956,7 +1052,12 @@ export async function enrichProposalsForDisplay(
             )
           )
       : Promise.resolve(
-          [] as Array<{ id: string; title: string | null; goal: string }>
+          [] as Array<{
+            id: string;
+            title: string | null;
+            goal: string;
+            status: string;
+          }>
         ),
     // Document titles for `targetType: "document"` proposals — see the
     // `documentIds` note above. Owner-floored, batched, skipped entirely when
@@ -1215,6 +1316,11 @@ export async function enrichProposalsForDisplay(
     // WAITING ON IT: gate / owed slot / parked run — two batched
     // reads for the page, through the same session read rule as the titles.
     resolveProposalWaits(rows, { userId, roster: opts.roster ?? false }),
+    // The newest Later of each row: the end clock counts it
+    // (`unansweredEndsAt`), as the sweep does. One grouped read for the page.
+    newestSetAsideUntil(
+      rows.filter((row) => row.status === "pending").map((row) => row.id)
+    ),
   ]);
   const relationCountByEntityId = countRelationsByEntity(
     removalRelationCounts,
@@ -1264,6 +1370,9 @@ export async function enrichProposalsForDisplay(
   const sessionGoalById = new Map(
     sessionRows.map((row) => [row.id, resolveSessionTitle(row)])
   );
+  const sessionStatusById = new Map(
+    sessionRows.map((row) => [row.id, row.status])
+  );
   // Sessions that EXIST but the viewer may not read — only ids are selected,
   // never a session column, so "private" never carries its title.
   const unreadSessionIds = uniqueStrings(
@@ -1297,7 +1406,13 @@ export async function enrichProposalsForDisplay(
   );
   // What a tool run will call: its action, its tool, every argument's value.
   // Every status: a decided run still reads as the call it was.
-  const toolRunById = await readToolRuns(rows, userId);
+  // Where a message sent outside or a tool run lands: the service, the
+  // account it acts as, the recipient, within the viewer's floor. Read
+  // beside the call (independent reads run together).
+  const [toolRunById, outboundById] = await Promise.all([
+    readToolRuns(rows, userId),
+    readOutbound(rows, userId),
+  ]);
   // NEW: Populate batch-joined lookup maps
   const playbookById = new Map<
     string,
@@ -1523,6 +1638,12 @@ export async function enrichProposalsForDisplay(
     { userId, roster: opts.roster ?? false }
   );
 
+  // LANDED — what an applied row's approval made, each with its next step.
+  const landedByRow = await resolveLandedObjects(rows, {
+    userId,
+    roster: opts.roster ?? false,
+  });
+
   // STATUS MOVES — a lifecycle move named by the kind's own options, for a
   // subject the viewer may read under the row's lens (same lens as
   // `resolveEntityTitle`).
@@ -1551,6 +1672,7 @@ export async function enrichProposalsForDisplay(
         ...(readable
           ? { subject: { name: meta.title ?? meta.preview ?? null } }
           : {}),
+        pending: row.status === "pending",
       };
     })
   );
@@ -1562,6 +1684,26 @@ export async function enrichProposalsForDisplay(
       const request = requests[idx]!;
       return {
         status: row.status,
+        targetType: row.targetType,
+        targetId: request.targetId,
+        payload:
+          request.data &&
+          typeof request.data === "object" &&
+          !Array.isArray(request.data)
+            ? (request.data as Record<string, unknown>)
+            : undefined,
+      };
+    }),
+    { userId, roster: opts.roster ?? false }
+  );
+
+  // SESSION NAMES — a session update's step and outputs by the names the
+  // session declares, through the ONE session read rule (`session-names.ts`).
+  const sessionNamesByRow = await resolveSessionNames(
+    rows.map((row, idx) => {
+      const request = requests[idx]!;
+      return {
+        changeType: request.changeType,
         targetType: row.targetType,
         targetId: request.targetId,
         payload:
@@ -1592,7 +1734,28 @@ export async function enrichProposalsForDisplay(
         ? request.data
         : undefined;
     const entityMeta = entityById.get(request.targetId);
+    // A skill is named and NOUNED from its row as the viewer may read it now
+    // (floored by `readSkillUpdateTargets`), through the one rule predicate:
+    // a rule reads `Update Rule "work-units"`, never "Update Tool". Its row
+    // wins over the stored name, which rows filed before 27 Nov 2026 hold as
+    // the raw `rules_work_units` the title door drops.
+    const skillTarget =
+      row.targetType === "skill"
+        ? skillTargetById.get(row.targetId)
+        : undefined;
+    const skillTitle = skillTarget
+      ? {
+          name: skillTitleName(skillTarget),
+          kind: skillObjectKind({
+            category: skillTarget.values.category as string | null,
+            metadata: skillTarget.values.metadata,
+            slug: skillTarget.slug,
+            kind: skillTarget.values.kind as string | null,
+          }),
+        }
+      : undefined;
     const targetName =
+      skillTitle?.name ??
       request.targetName ??
       titleFieldOverrideValue(request.targetType, payload) ??
       (request.targetType === "document"
@@ -1604,9 +1767,8 @@ export async function enrichProposalsForDisplay(
       (row.targetType === "playbook"
         ? playbookById.get(row.targetId)?.name
         : undefined) ??
-      // A skill rewrite carries `name` only when it renames.
-      (row.targetType === "skill"
-        ? skillTargetById.get(row.targetId)?.name
+      (row.targetType === "workspace"
+        ? workspaceById.get(row.targetId)?.name
         : undefined) ??
       entityMeta?.title ??
       entityMeta?.preview ??
@@ -1615,6 +1777,7 @@ export async function enrichProposalsForDisplay(
       stringProp(payload, "profileSlug") ??
       stringProp(payload, "type") ??
       entityMeta?.type ??
+      skillTitle?.kind ??
       undefined;
     const governanceRuleId = autoApproveRuleId(row.data);
     const askedBy = askedByFor(
@@ -1700,9 +1863,6 @@ export async function enrichProposalsForDisplay(
     const approverName = approverRow
       ? displayNameForUser(approverRow)
       : undefined;
-    // The ONE proposal display name — shared with the object graph's "came
-    // from" rows (`graph-service`), so a lineage row and this proposal's own
-    // row can never name the same decision two ways.
     // A session-start run's subjects, resolved under THIS proposal's lens —
     // named in the title (the session's own name) and drawn as doors.
     const subjects = isPlaybookSessionStartProposal(row)
@@ -1718,14 +1878,6 @@ export async function enrichProposalsForDisplay(
               : null,
           }))
       : undefined;
-    const summary = proposalDisplaySummary({
-      proposalType: row.proposalType,
-      request,
-      targetName,
-      profileSlug,
-      runSubjectNames: subjects?.map((subject) => subject.name ?? undefined),
-    });
-
     // MF2: bind the workspace-scoped resolver to THIS proposal's workspace lens
     // so an endpoint/facet in another workspace can never leak its title/props.
     const resolveEntityTitleScoped = (entityId: string): string | undefined =>
@@ -1941,6 +2093,93 @@ export async function enrichProposalsForDisplay(
       if (scoped.size > 0) existingRolesByEntityId = scoped;
     }
 
+    // The review first: the ONE title reader (`proposalDisplaySummary` →
+    // `proposalHeading`) reads the SAME projection the client draws — a
+    // capture's `graph`, a tool run's `toolRun` — plus the row's move and
+    // refs, so this row's title and pod admin's page cannot differ.
+    const review = buildProposalReviewModel({
+      row,
+      request: {
+        ...request,
+        data: enrichedData,
+        targetName,
+        reasoning,
+      },
+      authorName,
+      targetName,
+      current: reviewCurrent,
+      removal: isDeleteProposal(row, request)
+        ? buildProposalRemoval({
+            row,
+            name: targetName,
+            profileSlug,
+            entity: row.targetType === "entity" ? entityMeta : undefined,
+            relationCount: relationCountByEntityId.get(row.targetId),
+            roleSlugs:
+              row.targetType === "entity"
+                ? (roleFacetsByEntityId.get(row.targetId) ?? [])
+                    .filter((f) =>
+                      isFacetVisibleForLens(
+                        f,
+                        row.workspaceId,
+                        userId,
+                        viewerSharedRoleIds
+                      )
+                    )
+                    .map((f) => f.profileSlug)
+                : undefined,
+          })
+        : undefined,
+      resolveEntityTitle: resolveEntityTitleScoped,
+      existingRolesByEntityId,
+      ...withEntityUpdateReads(
+        skillUpdateReads(row, skillTargetById),
+        (entityId) => {
+          // The record an `update_entity` rewrites, on this proposal's lens
+          // (the same floor as every entity title on this row).
+          const meta = entityById.get(entityId);
+          if (!meta) return undefined;
+          if (
+            meta.workspaceId !== null &&
+            meta.workspaceId !== row.workspaceId
+          ) {
+            return undefined;
+          }
+          return meta;
+        },
+        isLiveProposalStatus(row.status)
+      ),
+      ...playbookUpdateReads(row, playbookTargetById),
+      ...personalityUpdateReads(row, request.data),
+      ...(isLiveProposalStatus(row.status)
+        ? { stepSkills: stepSkillsFor(row.workspaceId) }
+        : {}),
+      turnsOn: turnsOnById.get(row.id),
+      toolRun: toolRunById.get(row.id),
+      outbound: outboundById.get(row.id),
+      events: request.correlationId
+        ? (traceByCorrelationId.get(request.correlationId) ?? [])
+        : [],
+    });
+    // The ONE proposal display name — shared with the object graph's "came
+    // from" rows (`graph-service`), so a lineage row and this proposal's own
+    // row can never name the same decision two ways.
+    const summary = proposalDisplaySummary({
+      proposalType: row.proposalType,
+      request,
+      targetName,
+      profileSlug,
+      runSubjectNames: subjects?.map((subject) => subject.name ?? undefined),
+      reading: {
+        targetId: row.targetId,
+        data: row.data,
+        review,
+        statusMove: statusMoveByRow[idx],
+        objectRefs: objectRefsByRow[idx],
+        agentActorName,
+      },
+    });
+
     return {
       // AGENT-ONLY FAILURE FIELDS are stripped here: `{...row}` spreads the
       // whole `data` JSONB, and `data.failure.detail` is the redacted RAW
@@ -1965,7 +2204,12 @@ export async function enrichProposalsForDisplay(
       ),
       // FATE on silence (pending only) and who WAITS on it:
       // the context card's "If you ignore it" and "Waiting on it" lines.
-      ...proposalFateFields(row),
+      // A request something waits on never ends unanswered (its fate says so).
+      ...proposalFateFields({
+        ...row,
+        waits: waitsByProposal.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: setAsideByProposal.get(String(row.id)) ?? null,
+      }),
       ...proposalWaitsFields(row.id, waitsByProposal),
       // REPLACED (supersede, `insertPendingProposal`): the newer proposal's id,
       // the door "Replaced by a newer version" opens. Withdrawn rows only.
@@ -1991,8 +2235,17 @@ export async function enrichProposalsForDisplay(
       ...(principal ? { principal } : {}),
       ...(approverName ? { approverName } : {}),
       targetName,
+      // The KIND of the entity a request changes, as the viewer may read it
+      // (`entityById` is name-floored): rows say "Decision", "Finding", never
+      // the generic "Entity" (`proposalSubjectKind`; review 0d30741a).
+      ...(row.targetType === "entity" && entityMeta?.type
+        ? { targetProfileSlug: entityMeta.type }
+        : {}),
       ...(row.sessionId && sessionGoalById.has(row.sessionId)
         ? { sessionGoal: sessionGoalById.get(row.sessionId)! }
+        : {}),
+      ...(row.sessionId && sessionStatusById.has(row.sessionId)
+        ? { sessionStatus: sessionStatusById.get(row.sessionId)! }
         : {}),
       ...(row.sessionId && privateSessionIds.has(row.sessionId)
         ? { sessionPrivate: true as const }
@@ -2019,8 +2272,10 @@ export async function enrichProposalsForDisplay(
         : {}),
       ...(policyReason ? { policyReason } : {}),
       ...(objectRefsByRow[idx] ? { objectRefs: objectRefsByRow[idx] } : {}),
+      ...(landedByRow[idx] ? { landed: landedByRow[idx] } : {}),
       ...(statusMoveByRow[idx] ? { statusMove: statusMoveByRow[idx] } : {}),
       ...(sessionBeforeByRow[idx] ? { before: sessionBeforeByRow[idx] } : {}),
+      ...(sessionNamesByRow[idx] ?? {}),
       ...(nameResolvers.resolveCapabilityCallLabel(row, payload)
         ? {
             capabilityCallLabel: nameResolvers.resolveCapabilityCallLabel(
@@ -2052,53 +2307,9 @@ export async function enrichProposalsForDisplay(
         summary,
         reasoning,
       },
-      review: buildProposalReviewModel({
-        row,
-        request: {
-          ...request,
-          data: enrichedData,
-          targetName,
-          summary,
-          reasoning,
-        },
-        authorName,
-        targetName,
-        current: reviewCurrent,
-        removal: isDeleteProposal(row, request)
-          ? buildProposalRemoval({
-              row,
-              name: targetName,
-              profileSlug,
-              entity: row.targetType === "entity" ? entityMeta : undefined,
-              relationCount: relationCountByEntityId.get(row.targetId),
-              roleSlugs:
-                row.targetType === "entity"
-                  ? (roleFacetsByEntityId.get(row.targetId) ?? [])
-                      .filter((f) =>
-                        isFacetVisibleForLens(
-                          f,
-                          row.workspaceId,
-                          userId,
-                          viewerSharedRoleIds
-                        )
-                      )
-                      .map((f) => f.profileSlug)
-                  : undefined,
-            })
-          : undefined,
-        resolveEntityTitle: resolveEntityTitleScoped,
-        existingRolesByEntityId,
-        ...skillUpdateReads(row, skillTargetById),
-        ...playbookUpdateReads(row, playbookTargetById),
-        ...(isLiveProposalStatus(row.status)
-          ? { stepSkills: stepSkillsFor(row.workspaceId) }
-          : {}),
-        turnsOn: turnsOnById.get(row.id),
-        toolRun: toolRunById.get(row.id),
-        events: request.correlationId
-          ? (traceByCorrelationId.get(request.correlationId) ?? [])
-          : [],
-      }),
+      // The review's summary IS the display name (`summary` above), never
+      // its own fallback.
+      review: { ...review, summary },
     };
   });
 }
@@ -2154,9 +2365,34 @@ function playbookUpdateReads(
   return values ? { targetBefore: values } : {};
 }
 
+/**
+ * A personality edit's fields as they stood when it was filed (`__before`,
+ * stored by `services/personalities/propose-personality.ts`; its approval
+ * refuses when they moved since): the before of each row, so the text agents
+ * wear reads as a change (`OBJECT_TEXT_PATH`). Stored, so it holds after the
+ * approval too.
+ */
+function personalityUpdateReads(
+  row: ProposalRow,
+  payload: unknown
+): { targetBefore?: Readonly<Record<string, unknown>> } {
+  if (row.targetType !== "personality") return {};
+  if (row.proposalType.replace(/^personality\./, "") !== "update") return {};
+  const before =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>).__before
+      : undefined;
+  return before && typeof before === "object" && !Array.isArray(before)
+    ? { targetBefore: before as Record<string, unknown> }
+    : {};
+}
+
 /** A skill as an update's review reads it: its name and its values now. */
 type SkillTargetRead = {
   name: string;
+  /** Its ref (`rules/work-units`): with the category and metadata among
+   * `values`, what makes it a rule and what a rule is called by. */
+  slug: string | null;
   values: Record<string, unknown>;
   /** The tools it declares it calls (`requires`), for its reach. */
   requiredTools?: string[];
@@ -2201,6 +2437,7 @@ async function readSkillUpdateTargets(
     .select({
       id: skills.id,
       name: skills.name,
+      slug: skills.slug,
       kind: skills.kind,
       scope: skills.scope,
       agentTypes: skills.agentTypes,
@@ -2231,9 +2468,9 @@ async function readSkillUpdateTargets(
     found.map((row) => row.id)
   );
   return new Map(
-    found.map(({ id, ...values }) => [
+    found.map(({ id, slug, ...values }) => [
       id,
-      { name: values.name, values, requiredTools: required.get(id) },
+      { name: values.name, slug, values, requiredTools: required.get(id) },
     ])
   );
 }
@@ -2266,6 +2503,64 @@ function skillUpdateReads(
         requiredTools: skill.requiredTools,
       });
       return reach ? { ...skill, reach } : skill;
+    },
+  };
+}
+
+/** What the review reads of a record an update rewrites (the entity batch row). */
+interface EntityUpdateTargetRow {
+  title: string | null;
+  preview: string | null;
+  type: string | null;
+  properties: unknown;
+}
+
+/**
+ * An `update_entity` names the record it rewrites (its title, its kind) and,
+ * while still pending, what each of its fields holds now (its properties, its
+ * title), so its card reads "Hashguard · Folder: — → 5. Projects/…" instead of
+ * "Entity" over a JSON object (S3 run 6121331d). Once applied the record
+ * holds the proposed values: only the name is read. Composed after the skill
+ * reads: a skill update keeps its own.
+ */
+function withEntityUpdateReads(
+  reads: {
+    resolveUpdateTarget?: UpdateTargetResolver;
+    targetBefore?: Readonly<Record<string, unknown>>;
+  },
+  entityOf: (entityId: string) => EntityUpdateTargetRow | undefined,
+  live: boolean
+): {
+  resolveUpdateTarget: UpdateTargetResolver;
+  targetBefore?: Readonly<Record<string, unknown>>;
+} {
+  const skill = reads.resolveUpdateTarget;
+  return {
+    ...reads,
+    resolveUpdateTarget: (kind, targetId) => {
+      const fromSkill = skill?.(kind, targetId);
+      if (fromSkill || kind !== "entity") return fromSkill;
+      const row = entityOf(targetId);
+      if (!row) return undefined;
+      const name = row.title?.trim() || row.preview?.trim() || undefined;
+      const properties =
+        row.properties &&
+        typeof row.properties === "object" &&
+        !Array.isArray(row.properties)
+          ? (row.properties as Record<string, unknown>)
+          : {};
+      return {
+        ...(name ? { name } : {}),
+        ...(row.type ? { profileSlug: row.type } : {}),
+        ...(live
+          ? {
+              values: {
+                ...(row.title ? { title: row.title } : {}),
+                properties,
+              },
+            }
+          : {}),
+      };
     },
   };
 }
@@ -2303,6 +2598,8 @@ function buildProposalReviewModel(params: {
   turnsOn?: ProposalReviewModel["turnsOn"];
   /** A `capability.run` only: the call it makes. */
   toolRun?: ProposalReviewModel["toolRun"];
+  /** A message sent outside or a tool run: where it lands. */
+  outbound?: ProposalReviewModel["outbound"];
   events: Awaited<ReturnType<EventRepository["getCorrelatedEvents"]>>;
 }): ProposalReviewModel {
   const {
@@ -2319,6 +2616,7 @@ function buildProposalReviewModel(params: {
     stepSkills,
     turnsOn,
     toolRun,
+    outbound,
     events,
   } = params;
   const requestData =
@@ -2376,19 +2674,27 @@ function buildProposalReviewModel(params: {
     requestedEventId: request.requestedEventId ?? requestedEvent?.eventId,
     validatedEventId: request.validatedEventId ?? validatedEvent?.eventId,
     completedEventId: request.completedEventId ?? completedEvent?.eventId,
-    changes: buildProposalChanges(
-      requestData,
-      request.changeType,
-      current,
-      previousData,
-      // Drift is a question about a proposal NOT YET applied: once applied,
-      // the live row holds the proposed value by construction.
-      { measureDrift: isLiveProposalStatus(row.status), targetBefore }
-    ),
+    // A composite's content IS its `operations` (`CompositeProposalData`),
+    // drawn whole as `graph`; every other key on its envelope is transport
+    // the materializer reads (`graphSource`, `homes`, `bindings`, a loop's
+    // `replanOf`…), never a field a reviewer approves. The flat walk would
+    // list them as changes ("Homes", "Bindings", "GraphSource").
+    changes: graph
+      ? []
+      : buildProposalChanges(
+          requestData,
+          request.changeType,
+          current,
+          previousData,
+          // Drift is a question about a proposal NOT YET applied: once
+          // applied, the live row holds the proposed value by construction.
+          { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+        ),
     ...(graph ? { graph } : {}),
     ...(removal ? { removal } : {}),
     ...(turnsOn ? { turnsOn } : {}),
     ...(toolRun ? { toolRun } : {}),
+    ...(outbound ? { outbound } : {}),
     events: reviewEvents,
   };
 }
@@ -2625,27 +2931,6 @@ const SKILL_BODY_EXCERPT_CHARS = 280;
 /** A cell's source is CODE a person approves: a longer excerpt than a skill's. */
 const CELL_SOURCE_EXCERPT_CHARS = 1200;
 
-/**
- * The bridge ops a cell's source NAMES (`query("op"` / `mutate("op"`), first
- * appearance first: what the approver is told it reads and writes. A text
- * read, like the cell door's own checks: an op name built at run time is not
- * seen.
- */
-export function cellBridgeOpsNamedIn(source: string): {
-  reads: string[];
-  writes: string[];
-} {
-  const reads: string[] = [];
-  const writes: string[] = [];
-  for (const m of source.matchAll(
-    /\b(query|mutate)\(\s*(["'`])([\w.:-]+)\2/g
-  )) {
-    const list = m[1] === "query" ? reads : writes;
-    if (!list.includes(m[3]!)) list.push(m[3]!);
-  }
-  return { reads, writes };
-}
-
 type UpdateReviewKind = NonNullable<
   ProposalReviewGraph["updates"]
 >[number]["kind"];
@@ -2653,6 +2938,8 @@ type UpdateReviewKind = NonNullable<
 /** What the pod read of the row an `update_*` op rewrites, for this viewer. */
 export interface UpdateTargetRead {
   name?: string;
+  /** A record's kind (its profile slug). */
+  profileSlug?: string;
   /** The row's values now, keyed as the op's `patch` names them. */
   values?: Readonly<Record<string, unknown>>;
   /** What the row can reach outside the pod, when it runs something. */
@@ -2665,12 +2952,101 @@ export type UpdateTargetResolver = (
 ) => UpdateTargetRead | undefined;
 
 /** A field value as review text, cut to the excerpt length. */
-function excerptOf(value: unknown): { text: string; truncated: boolean } {
+function excerptOf(
+  value: unknown,
+  max: number = SKILL_BODY_EXCERPT_CHARS
+): { text: string; truncated: boolean } {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return {
-    text: text.slice(0, SKILL_BODY_EXCERPT_CHARS),
-    truncated: text.length > SKILL_BODY_EXCERPT_CHARS,
+    text: text.slice(0, max),
+    truncated: text.length > max,
   };
+}
+
+/** A record's text an update rewrites, read whole enough to diff word by word. */
+const ENTITY_UPDATE_BEFORE_CHARS = 4000;
+
+/** Did the reviewer (or the import, `not_confirmed`) leave this item out? */
+function leftOutRef(data: CompositeProposalData, ref: string): boolean {
+  const map = (data as { dispositions?: unknown }).dispositions;
+  if (!map || typeof map !== "object") return false;
+  const d = (map as Record<string, unknown>)[ref];
+  return (
+    !!d &&
+    typeof d === "object" &&
+    (d as { status?: unknown }).status === "reject"
+  );
+}
+
+const plainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * The fields an update sets, each its own row. A record's `properties` patch
+ * is drawn per property (its key, the value it sets, what it holds now),
+ * never as one JSON object ("Changed: After: {"folder":…}", S3 run 6121331d).
+ */
+function updateReviewFields(
+  op: CompositeUpdateOperation,
+  target: UpdateTargetRead | undefined
+): NonNullable<ProposalReviewGraph["updates"]>[number]["fields"] {
+  const entity = op.op === "update_entity";
+  // `read`: the pod read this field's value now (a record's properties, a
+  // skill's columns), so an empty one is said empty, never "not read".
+  const sets: Array<{
+    key: string;
+    value: unknown;
+    now: unknown;
+    read: boolean;
+  }> = [];
+  for (const [key, value] of Object.entries(
+    (op.patch ?? {}) as Record<string, unknown>
+  )) {
+    if (value === undefined) continue;
+    if (entity && key === "properties" && plainObject(value)) {
+      const held = target?.values?.properties;
+      const now = plainObject(held) ? held : {};
+      for (const [property, set] of Object.entries(value)) {
+        if (set !== undefined) {
+          sets.push({
+            key: property,
+            value: set,
+            now: now[property],
+            read: plainObject(held),
+          });
+        }
+      }
+      continue;
+    }
+    const values = target?.values;
+    sets.push({
+      key,
+      value,
+      now: values?.[key],
+      read: !entity && !!values && key in values,
+    });
+  }
+  return sets.map(({ key, value, now, read }) => {
+    // A body rewrite shows its new text, not its write envelope.
+    const after = excerptOf(
+      key === "body" && plainObject(value) && "content" in value
+        ? value.content
+        : value
+    );
+    const empty = now === undefined || now === null || now === "";
+    const before = empty
+      ? null
+      : excerptOf(now, entity ? ENTITY_UPDATE_BEFORE_CHARS : undefined);
+    return {
+      key,
+      value: after.text,
+      truncated: after.truncated,
+      ...(before
+        ? { before: before.text, beforeTruncated: before.truncated }
+        : {}),
+      ...(empty && read ? { beforeEmpty: true } : {}),
+    };
+  });
 }
 
 function buildConfigReviewItems(
@@ -2686,6 +3062,22 @@ function buildConfigReviewItems(
   const views: NonNullable<ProposalReviewGraph["views"]> = [];
   const cells: NonNullable<ProposalReviewGraph["cells"]> = [];
   const updates: NonNullable<ProposalReviewGraph["updates"]> = [];
+  /** `<record id>|<in|out>` → its card in `updates` (one card per record). */
+  const entityUpdateAt = new Map<string, number>();
+  const workspaces: NonNullable<ProposalReviewGraph["workspaces"]> = [];
+  const kinds: NonNullable<ProposalReviewGraph["kinds"]> = [];
+  const lifecycles: NonNullable<ProposalReviewGraph["lifecycles"]> = [];
+  // The space a step names, when it names one (`ReviewStepSpace`).
+  const spaceOf = (op: { workspaceRef?: string; workspaceId?: string }) => ({
+    ...(op.workspaceRef ? { workspaceRef: op.workspaceRef } : {}),
+    ...(op.workspaceId ? { workspaceId: op.workspaceId } : {}),
+  });
+  // A playbook naming a kind of this bundle shows that kind's slug.
+  const kindSlugByRef = new Map(
+    data.operations.flatMap((op) =>
+      op.op === "define_kind" ? [[op.ref, op.slug] as const] : []
+    )
+  );
   /** `bind_renderer` ops, drawn under their cell once every cell is listed. */
   const bindOps: Array<{
     index: number;
@@ -2702,31 +3094,34 @@ function buildConfigReviewItems(
       const targetId = updateOperationTargetId(op);
       // A rewrite names the row it rewrites and what each field holds now.
       const target = resolveUpdateTarget?.(kind, targetId);
+      const fields = updateReviewFields(op, target);
+      // ONE card per record: the updates of one record (an import's fill and
+      // its text) merge, while they are decided alike (both kept or both left
+      // out: a text filed off stays its own card, its own "Put back").
+      if (op.op === "update_entity") {
+        const key = `${targetId}|${leftOutRef(data, op.ref) ? "out" : "in"}`;
+        const at = entityUpdateAt.get(key);
+        const into = at === undefined ? undefined : updates[at];
+        if (into) {
+          const keys = new Set(fields.map((f) => f.key));
+          into.fields = [
+            ...into.fields.filter((f) => !keys.has(f.key)),
+            ...fields,
+          ];
+          into.refs = [...(into.refs ?? [into.ref]), op.ref];
+          return;
+        }
+        entityUpdateAt.set(key, updates.length);
+      }
       updates.push({
         ref: op.ref,
         op: op.op,
         kind,
         targetId,
         ...(target?.name ? { targetName: target.name } : {}),
+        ...(target?.profileSlug ? { profileSlug: target.profileSlug } : {}),
         ...(target?.reach ? { reach: target.reach } : {}),
-        fields: Object.entries((op.patch ?? {}) as Record<string, unknown>)
-          .filter(([, value]) => value !== undefined)
-          .map(([key, value]) => {
-            const after = excerptOf(value);
-            const now = target?.values?.[key];
-            const before =
-              now === undefined || now === null || now === ""
-                ? null
-                : excerptOf(now);
-            return {
-              key,
-              value: after.text,
-              truncated: after.truncated,
-              ...(before
-                ? { before: before.text, beforeTruncated: before.truncated }
-                : {}),
-            };
-          }),
+        fields,
       });
       return;
     }
@@ -2747,15 +3142,26 @@ function buildConfigReviewItems(
       case "create_automation":
         renderedOpIndexes.add(index);
         automations.push({
+          ...spaceOf(op),
           ref: op.ref,
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
           triggerType: op.triggerType,
-          // Forced false at materialization — see CompositeCreateAutomationOp.
-          bornEnabled: false,
+          bornEnabled:
+            statusAtCreate({
+              requested:
+                op.enabled === undefined
+                  ? undefined
+                  : op.enabled
+                    ? "active"
+                    : "draft",
+              personApproved: true,
+              actorIsAgent: true,
+            }) === "active",
           ...(stepSkills
             ? { reach: flowReach(op.flowDefinition, stepSkills) }
             : {}),
+          ...reviewDataContract(op.metadata),
         });
         return;
       case "create_rule":
@@ -2768,19 +3174,59 @@ function buildConfigReviewItems(
           ...(op.behaviourRefs ? { behaviourRefs: op.behaviourRefs } : {}),
         });
         return;
-      case "create_playbook":
+      case "create_playbook": {
         renderedOpIndexes.add(index);
+        const subjectProfileSlug =
+          (op.subjectProfileRef
+            ? kindSlugByRef.get(op.subjectProfileRef)
+            : op.subjectProfile?.profileSlug) ?? "";
         playbooks.push({
+          ...spaceOf(op),
           ref: op.ref,
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
           goalTemplate: op.goalTemplate,
-          subjectProfileSlug: op.subjectProfile.profileSlug,
-          ...(op.subjectProfile.statusProperty
+          subjectProfileSlug,
+          ...(op.subjectProfile?.statusProperty
             ? { statusProperty: op.subjectProfile.statusProperty }
             : {}),
-          // Forced at materialization — see CompositeCreatePlaybookOp.
-          bornStatus: "draft",
+          bornStatus: statusAtCreate({
+            requested: op.status,
+            personApproved: true,
+            actorIsAgent: true,
+          }),
+          // What starts it, who runs it, with what: approval makes it active.
+          ...reviewPlaybookExtras(op, subjectProfileSlug),
+        });
+        return;
+      }
+      case "create_workspace":
+        renderedOpIndexes.add(index);
+        workspaces.push({ ref: op.ref, name: op.name });
+        return;
+      case "define_kind":
+        renderedOpIndexes.add(index);
+        kinds.push({
+          ref: op.ref,
+          slug: op.slug,
+          displayName: op.displayName,
+          fieldCount: op.fields?.length ?? 0,
+          ...(op.entityScope ? { entityScope: op.entityScope } : {}),
+          ...(op.workspaceRef ? { workspaceRef: op.workspaceRef } : {}),
+        });
+        return;
+      case "declare_lifecycle":
+        renderedOpIndexes.add(index);
+        lifecycles.push({
+          ref: op.ref,
+          ...(op.kindRef ? { kindRef: op.kindRef } : {}),
+          ...(op.profileId ? { profileId: op.profileId } : {}),
+          property: op.property ?? "status",
+          options: (op.options ?? []).map((o) => ({
+            key: String(o.key ?? ""),
+            category: String(o.category ?? ""),
+          })),
+          ...(op.initialStatus ? { initialStatus: op.initialStatus } : {}),
         });
         return;
       case "create_view": {
@@ -2790,16 +3236,17 @@ function buildConfigReviewItems(
           typeof op.config?.profileSlug === "string"
             ? op.config.profileSlug
             : undefined;
-        const widgets =
+        const cells =
           op.viewType === "bento" && Array.isArray(op.config?.blocks)
-            ? (op.config.blocks as Array<Record<string, unknown>>).flatMap(
-                (block) =>
-                  typeof block?.widgetType === "string"
-                    ? [block.widgetType]
-                    : []
-              )
+            ? (op.config.blocks as unknown[]).flatMap((raw) => {
+                // Either spelling of a cell tile (legacy `widgetType`, `cellKey`).
+                const block = readLegacyBlock(raw);
+                const key = block ? blockCellKey(block) : undefined;
+                return key ? [key] : [];
+              })
             : undefined;
         views.push({
+          ...spaceOf(op),
           ref: op.ref,
           name: op.name,
           viewType: op.viewType,
@@ -2809,7 +3256,8 @@ function buildConfigReviewItems(
           memberCount: op.entityRefs?.length ?? 0,
           ...(op.containerRef ? { containerRef: op.containerRef } : {}),
           ...(lifecycleOf ? { lifecycleOf } : {}),
-          ...(widgets ? { widgets } : {}),
+          // `widgets` is the old name of `cells`, kept one release.
+          ...(cells ? { cells, widgets: cells } : {}),
         });
         return;
       }
@@ -2817,6 +3265,7 @@ function buildConfigReviewItems(
         renderedOpIndexes.add(index);
         const source = op.rendererSource ?? "";
         cells.push({
+          ...spaceOf(op),
           ref: op.ref,
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
@@ -2844,7 +3293,8 @@ function buildConfigReviewItems(
     const binding = {
       ref: op.ref,
       targetKind: op.target.kind,
-      targetId: op.target.id,
+      targetId: op.target.id ?? op.target.ref ?? "",
+      ...(op.target.ref ? { targetRef: op.target.ref } : {}),
       slot: op.slot,
       scope: op.scope,
     };
@@ -2872,6 +3322,9 @@ function buildConfigReviewItems(
     ...(views.length ? { views } : {}),
     ...(cells.length ? { cells } : {}),
     ...(updates.length ? { updates } : {}),
+    ...(workspaces.length ? { workspaces } : {}),
+    ...(kinds.length ? { kinds } : {}),
+    ...(lifecycles.length ? { lifecycles } : {}),
   };
 }
 
@@ -2887,38 +3340,70 @@ const UPDATE_REVIEW_KIND = {
   NonNullable<ProposalReviewGraph["updates"]>[number]["kind"]
 >;
 
+/** One project's review item: the same shape in a plan and outside one. */
+function projectReviewItem(
+  op: CompositeCreateProjectOp
+): NonNullable<ProposalReviewGraph["projects"]>[number] {
+  return {
+    ref: op.ref,
+    name: op.name,
+    ...(op.description ? { description: op.description } : {}),
+    ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
+    ...(op.subjectEntityId ? { subjectEntityId: op.subjectEntityId } : {}),
+    ...(op.evidence ? { evidence: op.evidence } : {}),
+  };
+}
+
+/**
+ * A batch with no plan op can still carry projects: a vault import files the
+ * projects its folders become as `create_project` with `resilient: true`
+ * (decision 99b638b1), which apply one by one and so are not plan ops
+ * (`isPlanOperation`). They still need their review item, or the refusal
+ * guard throws for the whole proposal (finding 69037f6d: every vault import
+ * that proposed a project was unreadable). No `isPlan`: the batch is not
+ * all-or-none, and the reviewer keeps unticking a project on its own.
+ */
+function resilientProjectReviewItems(
+  data: CompositeProposalData,
+  renderedOpIndexes: Set<number>
+): Partial<ProposalReviewGraph> {
+  const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
+  data.operations.forEach((op, index) => {
+    if (op.op !== "create_project" || op.resilient !== true) return;
+    renderedOpIndexes.add(index);
+    projects.push(projectReviewItem(op));
+  });
+  return projects.length > 0 ? { projects } : {};
+}
+
 /**
  * The CONNECTED-PLAN half of the review graph: typed project / session /
  * document nodes and ONE session-edge list, derived by `planSessionEdges` —
  * the same function the preflight validates and the materializer applies, so
  * a reviewer sees exactly the edges approval would write. Marks every plan op
- * it renders (the refusal guard's evidence). Returns `{}` for a composite with
- * no plan op, which keeps an entity/relation graph byte-identical.
+ * it renders (the refusal guard's evidence). A composite with no plan op gets
+ * only its resilient projects (`resilientProjectReviewItems`), so an
+ * entity/relation graph stays byte-identical.
  */
 function buildPlanReviewGraph(
   data: CompositeProposalData,
   renderedOpIndexes: Set<number>
 ): Partial<ProposalReviewGraph> {
-  if (!isPlanBatch(data.operations)) return {};
+  if (!isPlanBatch(data.operations))
+    return resilientProjectReviewItems(data, renderedOpIndexes);
   const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
   const sessions: NonNullable<ProposalReviewGraph["sessions"]> = [];
   const documents: NonNullable<ProposalReviewGraph["documents"]> = [];
+  const tracks: NonNullable<ProposalReviewGraph["tracks"]> = [];
+  const sessionUpdates: NonNullable<ProposalReviewGraph["sessionUpdates"]> = [];
+  const linkRemovals: NonNullable<ProposalReviewGraph["linkRemovals"]> = [];
   const sessionLabelByRef = new Map<string, string>();
 
   data.operations.forEach((op, index) => {
     switch (op.op) {
       case "create_project":
         renderedOpIndexes.add(index);
-        projects.push({
-          ref: op.ref,
-          name: op.name,
-          ...(op.description ? { description: op.description } : {}),
-          ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
-          ...(op.subjectEntityId
-            ? { subjectEntityId: op.subjectEntityId }
-            : {}),
-          ...(op.evidence ? { evidence: op.evidence } : {}),
-        });
+        projects.push(projectReviewItem(op));
         return;
       case "create_session": {
         renderedOpIndexes.add(index);
@@ -2938,9 +3423,27 @@ function buildPlanReviewGraph(
           ...(op.subjectEntityId
             ? { subjectEntityId: op.subjectEntityId }
             : {}),
+          ...(op.trackRef ? { trackRef: op.trackRef } : {}),
+          ...(op.trackId ? { trackId: op.trackId } : {}),
         });
         return;
       }
+      case "create_track":
+        renderedOpIndexes.add(index);
+        tracks.push({
+          ref: op.ref,
+          name: op.name,
+          ...(op.direction ? { direction: op.direction } : {}),
+          ...(op.projectRef ? { projectRef: op.projectRef } : {}),
+          ...(op.projectId ? { projectId: op.projectId } : {}),
+          ...(op.parentRef ? { parentRef: op.parentRef } : {}),
+          ...(op.parentGoalId ? { parentGoalId: op.parentGoalId } : {}),
+          blockedBy: [
+            ...(op.blockedByRefs ?? []),
+            ...(op.blockedByTrackIds ?? []),
+          ],
+        });
+        return;
       case "create_document":
         renderedOpIndexes.add(index);
         documents.push({
@@ -2956,6 +3459,38 @@ function buildPlanReviewGraph(
       case "create_link":
         renderedOpIndexes.add(index);
         return;
+      case "update_session":
+        renderedOpIndexes.add(index);
+        sessionLabelByRef.set(
+          op.ref,
+          (typeof op.patch?.title === "string" && op.patch.title) ||
+            `session ${op.sessionId.slice(0, 8)}`
+        );
+        sessionUpdates.push({
+          ref: op.ref,
+          sessionId: op.sessionId,
+          ...(op.patch?.title !== undefined ? { title: op.patch.title } : {}),
+          ...(op.patch?.goal !== undefined ? { goal: op.patch.goal } : {}),
+          ...(op.patch?.status !== undefined
+            ? { status: op.patch.status }
+            : {}),
+        });
+        return;
+      case "remove_link": {
+        renderedOpIndexes.add(index);
+        const toKind = op.toEntityId
+          ? ("entity" as const)
+          : op.toTrackId
+            ? ("track" as const)
+            : ("session" as const);
+        linkRemovals.push({
+          fromSessionId: op.fromSessionId,
+          toKind,
+          toId: op.toEntityId ?? op.toTrackId ?? op.toSessionId ?? "",
+          itemRef: `$unlink${linkRemovals.length}`,
+        });
+        return;
+      }
       default:
         return;
     }
@@ -2987,18 +3522,58 @@ function buildPlanReviewGraph(
       itemRef: `$link${ordinal}`,
     };
   });
+  // A step that waits on a decision or a goal: the same list, its target
+  // kind named, so a reviewer sees what each step waits on.
+  const entityLabelByRef = new Map<string, string>();
+  for (const op of data.operations) {
+    if (op.op === "create_entity" && op.ref)
+      entityLabelByRef.set(op.ref, op.title ?? op.ref);
+  }
+  const trackLabelByRef = new Map(tracks.map((t) => [t.ref, t.name]));
+  for (const edge of planCrossKindEdges(data.operations)) {
+    const from = endpoint(edge.from);
+    const kindWord = edge.to.kind === "entity" ? "decision" : "goal";
+    const toLabel =
+      "ref" in edge.to
+        ? ((edge.to.kind === "entity"
+            ? entityLabelByRef.get(edge.to.ref)
+            : trackLabelByRef.get(edge.to.ref)) ?? edge.to.ref)
+        : `${kindWord} ${edge.to.id.slice(0, 8)}`;
+    links.push({
+      type: "blocked_by",
+      ...("ref" in from
+        ? { fromRef: from.ref }
+        : { fromSessionId: from.sessionId }),
+      toKind: edge.to.kind,
+      ...("ref" in edge.to
+        ? { toRef: edge.to.ref }
+        : edge.to.kind === "entity"
+          ? { toEntityId: edge.to.id }
+          : { toTrackId: edge.to.id }),
+      ...(edge.option ? { option: edge.option } : {}),
+      fromLabel: from.label,
+      toLabel,
+      itemRef: `$link${links.length}`,
+    });
+  }
 
   return {
     isPlan: true,
     planStepCount:
       projects.length +
+      tracks.length +
       sessions.length +
       documents.length +
+      sessionUpdates.length +
+      linkRemovals.length +
       data.operations.filter((op) => op.op === "create_link").length,
     projects,
     sessions,
     documents,
     links,
+    ...(tracks.length > 0 ? { tracks } : {}),
+    ...(sessionUpdates.length > 0 ? { sessionUpdates } : {}),
+    ...(linkRemovals.length > 0 ? { linkRemovals } : {}),
   };
 }
 
@@ -3107,12 +3682,50 @@ export function proposalDisplaySummary(params: {
   /** A session-start run's subject names, as resolved by the caller (payload
    * order; `undefined` where the viewer may not read one). */
   runSubjectNames?: ReadonlyArray<string | undefined>;
+  /**
+   * What the pod projected on the row, handed to the ONE title reader
+   * (`proposalHeading`) as its inputs: the review (a capture's `graph`, a
+   * tool run's `toolRun`), the lifecycle move, the resolved refs, the agent's
+   * name and the stored envelope. A caller with none of them still gets the
+   * readings the payload alone carries (a deploy, a ship verb, an app's ask,
+   * held writes).
+   */
+  reading?: {
+    targetId?: string | null;
+    data?: unknown;
+    review?: unknown;
+    statusMove?: unknown;
+    objectRefs?: unknown;
+    agentActorName?: string | null;
+  };
 }): string {
-  const { proposalType, request, targetName, profileSlug } = params;
+  const { proposalType, request, targetName, profileSlug, reading } = params;
   const payload =
     request.data && typeof request.data === "object"
       ? (request.data as Record<string, unknown>)
       : undefined;
+  // ONE title (plan 3.1, wave 2): a type the shared reader reads (a capture's
+  // "Save 3 decisions", a lifecycle move, a deploy, a ship verb, a tool run,
+  // an app's ask, held writes) is titled by it, exactly as pod admin's page,
+  // History and the needs-you row say it. The reader gets the agent's STORED
+  // summary (a capture keeps it when it names what is saved), never this
+  // door's output. Only a type it reads generically falls to the arms below.
+  const read = proposalHeading(
+    {
+      targetType: request.targetType,
+      targetId: reading?.targetId ?? null,
+      targetName: targetName ?? null,
+      objectRefs: reading?.objectRefs,
+      proposalType,
+      agentActorName: reading?.agentActorName ?? null,
+      review: reading?.review,
+      statusMove: reading?.statusMove,
+      data: reading?.data,
+      request: { data: request.data, summary: request.summary ?? null },
+    },
+    request.data
+  );
+  if (!read.generic) return read.heading;
   // A run on a playbook STARTS A SESSION: it is named by the session it
   // creates — the same derivation the pod names that session with on
   // approval (`buildRunSessionName`). Outranks any stored summary: the rule's
@@ -3167,6 +3780,32 @@ export function proposalDisplaySummary(params: {
     )
     ? storedSummary
     : derivedSummary;
+}
+
+/**
+ * The review projection the title reader needs, for a caller that does not
+ * build the whole review model (the needs-you clusters, the object graph's
+ * names): a capture's records (`buildProposalGraph`, no name resolvers: a
+ * record the graph only links to is not counted, so its title is not read).
+ * Built only for a graph a capture filed (`isCaptureGraph`, the reader's own
+ * check) whose ops are all records and links, the graph the
+ * capture reading accepts (`captureView`); any other row (the same type filed
+ * by "propose app from playbook") gets none and reads generic, as a row
+ * arriving with no projection does.
+ */
+export function proposalTitleReview(row: {
+  proposalType: string;
+  targetType: string;
+  data: unknown;
+}): { graph: ProposalReviewGraph } | undefined {
+  if (readingKindOf(row) !== "capture") return undefined;
+  const data = row.data as StoredProposalData | null | undefined;
+  if (!isCompositeProposalData(data)) return undefined;
+  if (!isCaptureGraph(undefined, data)) return undefined;
+  const recordsOnly = data.operations.every(
+    (op) => op.op === "create_entity" || op.op === "create_relation"
+  );
+  return recordsOnly ? { graph: buildProposalGraph(data) } : undefined;
 }
 
 /** An `installation/request` names the capability and the computer. */
@@ -3227,7 +3866,7 @@ export function proposalPayloadTargetName(
  * pluralised, humanized, or raw). Nothing else. If even one word survives that
  * subtraction, the summary says something the metadata alone could not, and it
  * must be kept: a human wrote it, or it names the object, or it is a sentence
- * ({@link JOIN_GATE_SUMMARY}, a rule's `intent`) that a computed title would
+ * (a rule's `intent`) that a computed title would
  * destroy.
  *
  * Every word it subtracts comes from `@synap-core/types/vocabulary` — the same
@@ -3454,6 +4093,12 @@ export interface ProposalGovernanceRule {
   targetPattern: string;
   /** The agent the rule trusts — its NAME only; absent when it has none. */
   agentName?: string;
+  /** Who, what and which answer, so a surface names the rule in the words
+   *  its "Always" said (`alwaysRuleName`, `@synap-core/types/trust-ladder`). */
+  principalKind?: string;
+  targetKind?: string;
+  targetProfile?: string;
+  verdict?: string;
 }
 
 /** The rung-2.8 rule id the auto-approve path stamped on a receipt, if any. */
@@ -3473,7 +4118,13 @@ export function autoApproveRuleId(data: unknown): string | undefined {
 
 type ReceiptRuleRow = Pick<
   typeof governanceRules.$inferSelect,
-  "id" | "targetPattern" | "principalKind" | "agentUserId"
+  | "id"
+  | "targetPattern"
+  | "principalKind"
+  | "agentUserId"
+  | "targetKind"
+  | "targetProfile"
+  | "verdict"
 >;
 
 /**
@@ -3503,6 +4154,9 @@ async function readReceiptRules(
       targetPattern: governanceRules.targetPattern,
       principalKind: governanceRules.principalKind,
       agentUserId: governanceRules.agentUserId,
+      targetKind: governanceRules.targetKind,
+      targetProfile: governanceRules.targetProfile,
+      verdict: governanceRules.verdict,
     })
     .from(governanceRules)
     .where(
@@ -3542,6 +4196,10 @@ function toReceiptRules(
       id: rule.id,
       targetPattern: rule.targetPattern,
       ...(agentName ? { agentName } : {}),
+      principalKind: rule.principalKind,
+      targetKind: rule.targetKind,
+      ...(rule.targetProfile ? { targetProfile: rule.targetProfile } : {}),
+      verdict: rule.verdict,
     });
   }
   return out;

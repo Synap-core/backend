@@ -17,6 +17,15 @@
  *                       reply the orchestrator routed or a mention summoned.
  *   metadata.agentId  — the agent DEFINITION (`agents` row) an interactive
  *                       reply ran as (`channels.sendMessage`, Discord turns).
+ *   metadata.sender   — on a message someone OUTSIDE the pod wrote
+ *                       (`authorType` "external": an imported mail, a
+ *                       contact's chat message), who wrote it as the provider
+ *                       names them (`name`, `externalId` = their address or
+ *                       provider id) and, when that sender is linked to a pod
+ *                       user, `synapUserId`. Its `userId` is the OWNER the row
+ *                       belongs to, never its writer: read for an imported
+ *                       mail, it put "You" on every mail the owner received
+ *                       (finding ecfa9a1e).
  *
  * Pure and dependency-free.
  */
@@ -40,12 +49,45 @@ export function isAgentSpokenMessage(message: SpokenMessage): boolean {
 }
 
 /**
+ * True when someone outside the pod wrote the message (an imported mail, a
+ * contact's chat message): no pod user is its writer unless the provider's
+ * sender is linked to one (`metadata.sender.synapUserId`).
+ */
+export function isExternalSpokenMessage(message: SpokenMessage): boolean {
+  return message.authorType === "external";
+}
+
+/** `metadata.sender` when the row carries one, else null. */
+function senderOf(
+  message: SpokenMessage
+): { name?: unknown; externalId?: unknown; synapUserId?: unknown } | null {
+  const sender = (message.metadata as { sender?: unknown } | null | undefined)
+    ?.sender;
+  return sender && typeof sender === "object"
+    ? (sender as {
+        name?: unknown;
+        externalId?: unknown;
+        synapUserId?: unknown;
+      })
+    : null;
+}
+
+const filled = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() ? v.trim() : null;
+
+/**
  * The ids that may name the speaker, most specific first. An agent's message
  * yields the agent user (`routedTeammateId`), then the agent definition
- * (`metadata.agentId`) — never `userId`, which is its owner. A person's
- * message yields its `userId`.
+ * (`metadata.agentId`) — never `userId`, which is its owner. A message from
+ * outside the pod yields only the pod user its sender is linked to
+ * (`metadata.sender.synapUserId`), never `userId` (the owner it belongs to).
+ * A person's message yields its `userId`.
  */
 export function messageSpeakerIds(message: SpokenMessage): string[] {
+  if (isExternalSpokenMessage(message)) {
+    const linked = filled(senderOf(message)?.synapUserId);
+    return linked ? [linked] : [];
+  }
   if (!isAgentSpokenMessage(message)) {
     return message.userId ? [message.userId] : [];
   }
@@ -83,4 +125,16 @@ export function resolveMessageSpeaker<P>(
     if (found != null) return found;
   }
   return undefined;
+}
+
+/**
+ * Who wrote a message from outside the pod, as the provider named them: the
+ * sender's name, else their address or provider id (`metadata.sender`). Null
+ * for a message written in the pod, or one that recorded no sender: the
+ * caller then shows its word for an outside writer, never the owner ("You").
+ */
+export function externalSpeakerName(message: SpokenMessage): string | null {
+  if (!isExternalSpokenMessage(message)) return null;
+  const sender = senderOf(message);
+  return filled(sender?.name) ?? filled(sender?.externalId);
 }

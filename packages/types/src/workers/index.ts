@@ -18,9 +18,12 @@
  *     A target with no `result` is still being worked; every other state is a
  *     mark ({@link WORKER_TARGET_RESULTS}), never an absence.
  *
- * Leaf module: imports nothing, so the browser, relay, CLI and every backend
- * package can read it.
+ * Leaf module: its one import is the session status leaf (itself
+ * dependency-free), so the browser, relay, CLI and every backend package can
+ * read it.
  */
+
+import { SESSION_CLOSE_OUTCOMES } from "../focus-sessions/statuses.js";
 
 // ── Activator ───────────────────────────────────────────────────────────────
 
@@ -29,9 +32,11 @@
  *
  *   created        — a thing of the subject kind is created (a role: attached).
  *   enters_status  — the subject enters `status`.
- *   schedule       — on `cron` (UTC), over the things currently in `status`
- *                    (or every thing of the subject, without one); always
- *                    `per_moment`.
+ *   schedule       — on `cron` in `timezone`, over the things currently in
+ *                    `status` (or every thing of the subject, without one):
+ *                    one session for the set (`per_moment`, the default) or
+ *                    one per thing (`per_thing`). A playbook with no subject
+ *                    runs once per tick.
  *   count          — when at least `min` things sit in `status`; always
  *                    `per_moment` (the count IS the moment).
  *   manual         — never by itself: a button that runs the worker over its
@@ -51,11 +56,12 @@ export const WORKER_ACTIVATOR_TRIGGERS = [
 export type WorkerActivatorTrigger = (typeof WORKER_ACTIVATOR_TRIGGERS)[number];
 
 /**
- * How a run ended, for a `run_ended` link: `done` = its session closed with
- * nothing required left open (no `closedNotDone` record); `not_done` = it
- * closed anyway with required work open, or was cancelled or failed.
+ * How a run ended, for a `run_ended` link: its session's `closedAs`
+ * (`sessionClosedAs`, focus-sessions/statuses.ts) — `done` = closed with
+ * nothing required left open (no `closedNotDone` record); `not_done` = closed
+ * anyway with required work open, or cancelled or failed.
  */
-export const WORKER_RUN_OUTCOMES = ["done", "not_done"] as const;
+export const WORKER_RUN_OUTCOMES = SESSION_CLOSE_OUTCOMES;
 export type WorkerRunOutcome = (typeof WORKER_RUN_OUTCOMES)[number];
 
 /**
@@ -71,6 +77,16 @@ export type WorkerSize = (typeof WORKER_SIZES)[number];
 /** `run` starts the session; `propose` files it for a person to approve. */
 export const WORKER_MODES = ["run", "propose"] as const;
 export type WorkerMode = (typeof WORKER_MODES)[number];
+
+/**
+ * What an activator may declare: a worker mode, or `appointment` (schedule
+ * only) — each tick opens a `scheduled` session that waits for the person.
+ */
+export const WORKER_ACTIVATOR_MODES = [...WORKER_MODES, "appointment"] as const;
+export type WorkerActivatorMode = (typeof WORKER_ACTIVATOR_MODES)[number];
+
+/** A declared status: one value, or (schedule only) a list. */
+export type WorkerStatusSpec = string | string[];
 
 export const DEFAULT_WORKER_SIZE: WorkerSize = "per_thing";
 export const DEFAULT_WORKER_MODE: WorkerMode = "propose";
@@ -99,16 +115,22 @@ export interface WorkerActivator {
   /** `run_ended` only: which end starts it; absent = any. */
   outcome?: WorkerRunOutcome;
   /** The lifecycle option: required for `enters_status` and `count`,
-   *  optional for `schedule` (narrows the set). */
-  status?: string;
-  /** Cron expression (UTC). Required for `schedule`. */
+   *  optional for `schedule` (narrows the set; a list there). */
+  status?: WorkerStatusSpec;
+  /** Cron expression. Required for `schedule`. */
   cron?: string;
+  /** `schedule` only: the IANA zone `cron` is read in; absent = the owner's. */
+  timezone?: string;
+  /** `schedule` only: installed paused — the person turns it on. */
+  startsPaused?: true;
+  /** `schedule` in `run` mode only: the agent each run is handed to. */
+  handToAgentId?: string;
   /** Threshold for `count` (≥ {@link WORKER_COUNT_MIN_FLOOR}). */
   min?: number;
-  /** Default {@link DEFAULT_WORKER_SIZE}; `count` / `schedule` force `per_moment`. */
+  /** Default {@link DEFAULT_WORKER_SIZE}; `count` is `per_moment`, `schedule` defaults to it. */
   size?: WorkerSize;
   /** Default {@link DEFAULT_WORKER_MODE}. */
-  mode?: WorkerMode;
+  mode?: WorkerActivatorMode;
   /** Default {@link DEFAULT_WORKER_MAX_PENDING_APPROVALS}. */
   maxPendingApprovals?: number;
   /**
@@ -125,6 +147,14 @@ export interface WorkerActivator {
    * and image processes theirs. See {@link skippedByOnly}.
    */
   only?: WorkerOnly;
+  /**
+   * Answers to the playbook's declared params, fixed by this start (an
+   * audience, a count, a market) and passed to every run it starts. Strings
+   * only: the compiled step resolves them as templates. `subjectId` names one
+   * fixed thing the run works on. Two starts of one trigger that differ by
+   * params are two starts ({@link workerActivatorKey} folds them into the key).
+   */
+  params?: Record<string, string>;
 }
 
 /**
@@ -178,16 +208,24 @@ export function skippedByOnly(
 }
 
 /**
- * The size a declared activator runs at. `count` and `schedule` are always
- * `per_moment`: the moment (a threshold, a tick) has no single thing, and one
- * session per thing on a tick would need a fan-out engine the worker does not
- * have — the set rides as targets instead.
+ * The size a declared activator runs at. `count` is always `per_moment` (the
+ * threshold has no single thing); a `schedule` is `per_moment` unless it
+ * declares `per_thing` (one run per thing in its set at each tick).
  */
 export function effectiveWorkerSize(
   a: Pick<WorkerActivator, "on" | "size">
 ): WorkerSize {
-  if (a.on === "count" || a.on === "schedule") return "per_moment";
+  if (a.on === "count") return "per_moment";
+  if (a.on === "schedule") return a.size ?? "per_moment";
   return a.size ?? DEFAULT_WORKER_SIZE;
+}
+
+/** A declared `status` as a list: [] when absent. */
+export function workerStatuses(
+  status: string | readonly string[] | null | undefined
+): string[] {
+  if (status === null || status === undefined) return [];
+  return typeof status === "string" ? [status] : [...status];
 }
 
 /**
@@ -197,6 +235,13 @@ export function effectiveWorkerSize(
  * hash, and the convergence UPDATES the same rule in place. The pod's
  * `activatorKey` (`schemas/playbook-process.ts`) is this function.
  */
+/** Is this activator key a `schedule`'s (`workerActivatorKey`)? */
+export function isScheduleActivatorKey(
+  key: string | null | undefined
+): boolean {
+  return typeof key === "string" && key.startsWith("schedule:");
+}
+
 /** Is this activator key a `run_ended` link's (`workerActivatorKey`)? */
 export function isLinkActivatorKey(key: string | null | undefined): boolean {
   return typeof key === "string" && key.startsWith("run_ended:");
@@ -211,13 +256,44 @@ export const LINK_CHAIN_MAX = 32;
 
 export function workerActivatorKey(a: {
   on: string;
-  status?: string | null;
+  status?: string | readonly string[] | null;
+  cron?: string | null;
+  playbook?: string | null;
+  outcome?: string | null;
+  params?: Record<string, string> | null;
+}): string {
+  const base = baseActivatorKey(a);
+  const p = a.params;
+  // No params: the key is byte-identical to the one before params existed.
+  if (!p || Object.keys(p).length === 0) return base;
+  return `${base}#${paramsDigest(p)}`;
+}
+
+/** FNV-1a over the params in key order: a short, stable, dependency-free tag. */
+function paramsDigest(p: Record<string, string>): string {
+  const text = JSON.stringify(
+    Object.keys(p)
+      .sort()
+      .map((k) => [k, p[k]])
+  );
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+function baseActivatorKey(a: {
+  on: string;
+  status?: string | readonly string[] | null;
   cron?: string | null;
   playbook?: string | null;
   outcome?: string | null;
 }): string {
-  if (a.on === "enters_status") return `enters_status:${a.status ?? ""}`;
-  if (a.on === "count") return `count:${a.status ?? ""}`;
+  if (a.on === "enters_status")
+    return `enters_status:${workerStatuses(a.status).join(",")}`;
+  if (a.on === "count") return `count:${workerStatuses(a.status).join(",")}`;
   if (a.on === "schedule")
     return `schedule:${(a.cron ?? "").trim().split(/\s+/).join(" ")}`;
   if (a.on === "run_ended")
@@ -350,3 +426,54 @@ export const WORKER_SKIP_REASONS = {
 } as const;
 export type WorkerSkipReason =
   (typeof WORKER_SKIP_REASONS)[keyof typeof WORKER_SKIP_REASONS];
+
+/**
+ * A playbook's schedule as every surface reads it: its clock, the zone it
+ * runs in (`null` = its owner's), and whether it fires now. Projected by the
+ * playbook reads (`playbooks.list`, `get`); a client never joins activators
+ * with rule status itself.
+ */
+export interface PlaybookScheduleView {
+  cron: string;
+  timezone: string | null;
+  on: boolean;
+}
+
+/**
+ * THE schedule of one playbook: its enabled schedule worker (one that fires
+ * first), else a retired `playbooks.schedule` no activator could say (it
+ * still fires through its own automation while `enabled`), else none.
+ */
+export function playbookScheduleOf(input: {
+  workers: ReadonlyArray<{
+    activator: Pick<WorkerActivator, "on" | "cron" | "timezone"> | null;
+    state: "running" | "paused" | "stopped";
+    /** The automation that fires it: null while it does not fire. */
+    automationId: string | null;
+  }>;
+  retired?: unknown;
+}): PlaybookScheduleView | null {
+  const clocks = input.workers.filter(
+    (w) => w.activator?.on === "schedule" && w.activator.cron
+  );
+  // It fires only while its worker runs AND its automation is active.
+  const fires = (w: (typeof clocks)[number]) =>
+    w.state === "running" && w.automationId !== null;
+  const worker = clocks.find(fires) ?? clocks[0];
+  if (worker) {
+    return {
+      cron: worker.activator!.cron!,
+      timezone: worker.activator!.timezone ?? null,
+      on: fires(worker),
+    };
+  }
+  const retired = input.retired as
+    { cron?: unknown; enabled?: unknown } | null | undefined;
+  if (typeof retired?.cron !== "string" || !retired.cron) return null;
+  return {
+    cron: retired.cron,
+    // The retired column's cron was always read in UTC.
+    timezone: "UTC",
+    on: retired.enabled !== false,
+  };
+}

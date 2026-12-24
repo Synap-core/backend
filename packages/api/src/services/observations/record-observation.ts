@@ -1,7 +1,9 @@
 /**
  * recordObservation — the ONE writer of an observation: "something happened
- * outside" recorded as an event of a registered namespace (`dev.*`, `ci.*`),
- * then the automations that trigger on it, then the pod's own consumers.
+ * outside" OWED as a fact of a registered namespace (`dev.*`, `ci.*`), whose
+ * delivery records its event, then runs the reactors that hear observations:
+ * the automations that trigger on it, the pod's own consumers (below), and
+ * the holds and Waits that wait on it (`@synap/jobs`).
  *
  * Two callers: the key-authenticated door (`routers/hub-protocol/
  * observations.ts`, which validates the input and resolves the workspace and
@@ -16,40 +18,61 @@
  * `isAgent`.
  */
 
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 
-import { createLogger, createSynapEvent } from "@synap-core/core";
+import { createLogger, SynapEventSchema } from "@synap-core/core";
 import {
   DEV_LOOP_EVENT_TYPES,
   holdDevFactOf,
   isDevLoopEventType,
 } from "@synap-core/types";
+import { DAY_MS } from "@synap-core/types/time";
+import {
+  causeOfAutomationChain,
+  type AutomationChainCause,
+} from "@synap-core/types/lifecycle";
 import {
   claimObservationKey,
   db,
-  getEventRepository,
+  eq,
+  and,
+  findObservationCopyOfUser,
   getRequestGrant,
-  releaseObservationKey,
+  lockLegacyObservationKey,
+  recordObservationCopy,
   settleObservationKey,
+  supersedeObservationKey,
+  type ObservationClaimant,
+  type ObservationKeyHolder,
+  type ObservationPrincipal,
+  type ObservationTrust,
 } from "@synap/database";
-import { getBoss } from "@synap/events";
+import { readEvents } from "@synap/database/read-events";
+import {
+  dispatchOwed,
+  oweEvent,
+  registerReactor,
+  type OweExecutor,
+  type OwedEvent,
+  type OwedFact,
+  type Reactor,
+} from "@synap/events";
+import {
+  actsOnTrust,
+  retireAcceptFactProposals,
+} from "./accept-unverified-fact.js";
 import {
   DEV_LOOP_OBSERVATION_QUEUE,
-  DEV_LOOP_SEND_OPTIONS,
+  sweepSendOptions,
   type DevLoopObservationJobData,
 } from "@synap/jobs/workers/dev-loop-worker.js";
-import {
-  HOLD_RESUME_QUEUE,
-  type HoldResumeJobData,
-} from "@synap/jobs/workers/hold-resume.js";
 
 import { apiKeyService } from "../api-keys.js";
 import {
   sessionForDevLoopFact,
   sessionsInDeploy,
 } from "../dev-loop/pr-session-resolver.js";
-import { observationFactKey } from "./fact-key.js";
-import { PG_UUID_RE } from "../../routers/hub-protocol/rest/_codecs/_openapi.js";
+import { observationFactKey, observationLegacyFactKey } from "./fact-key.js";
 
 const logger = createLogger({ module: "observations/record" });
 
@@ -128,8 +151,8 @@ const OBSERVATION_SUBJECT_NAMESPACE = "6f1e5b7a-3c2d-4e8f-9a0b-1d2c3e4f5a6b";
 /**
  * Derive a deterministic UUID from an arbitrary subject reference.
  *
- * `SynapEvent.subjectId` is `z.string().uuid()` and `createSynapEvent` ends in
- * `SynapEventSchema.parse`, so a raw ref like `repo:backend` or a git SHA
+ * `SynapEvent.subjectId` is `z.string().uuid()` and the events row's append
+ * parses `SynapEventSchema`, so a raw ref like `repo:backend` or a git SHA
  * THROWS. Observations are about things the pod may never have modelled, so
  * requiring a real entity UUID would defeat the point of the door.
  *
@@ -161,8 +184,6 @@ export function deriveSubjectUuid(ref: string): string {
   ].join("-");
 }
 
-const UUID_RE = PG_UUID_RE; // the ONE Postgres-uuid shape (rest/_codecs/_openapi.ts)
-
 export interface RecordObservationInput {
   /** A validated observation type (`dev.pr_merged`). */
   type: string;
@@ -184,13 +205,7 @@ export interface RecordObservationInput {
    * depth and cycle guards see the chain: an automation recording the type it
    * listens to never fires itself again. Absent for a producer's fact.
    */
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  automationContext?: AutomationChainCause;
   /**
    * The actor the trigger hop names as the causal-chain producer, when it is
    * not `agentUserId`: an automation step names its OWNER, as
@@ -198,31 +213,216 @@ export interface RecordObservationInput {
    * confirms agent-ness, so a human is a no-op).
    */
   triggerProducerUserId?: string;
+  /**
+   * How far the pod trusts this write, declared by a POD-INTERNAL caller only
+   * (the door never passes it, and a payload cannot reach it): `system` for
+   * the pod's own fact, `asserted` for an automation step with no acting
+   * agent. Absent: derived here, `keyed` when a request grant is present or an
+   * agent acts, else `asserted`.
+   */
+  trust?: ObservationTrust;
+  /**
+   * The "accept an unverified fact" proposal this write IS the approval of
+   * (`accept-unverified-fact.ts`): it is not withdrawn as stale when the
+   * verified copy lands, the approval settles it itself.
+   */
+  acceptedProposalId?: string;
+  /**
+   * `null`: record with NO request grant, whatever request this runs in
+   * (a pod-internal caller only). An approval records the owner's fact from
+   * the APPROVER's request: it must not carry that approver's grant onto the
+   * row, for the sweep's `runWithGrant` would re-enter it.
+   */
+  grant?: null;
 }
 
 /** How long a copy waits for the first copy's write to land (in flight). */
 const IN_FLIGHT_WAIT_MS = [100, 200, 400, 800];
 
 /**
- * ONE FACT, ONE EVENT (pipeline-health W1). Claims the fact's key
- * (`observationFactKey`) before anything is written. `null` = this call owns
- * the fact (or it has no key) and records it; otherwise the first copy's event
- * id. A copy that arrives while the first is still being written waits for it
- * briefly, then throws (the producer retries; the fact is never lost).
+ * What a copy of a keyed fact does (pipeline-health W1, connected sources
+ * wave 1):
+ *  - `own`: the key is free (or a dead claim): record the fact, hold the key;
+ *  - `duplicate`: already recorded: `eventId` is that event, nothing is written;
+ *  - `supersede`: the copy outranks the recorded claim: record the fact as a
+ *    NEW event and move the key to it; the displaced claim is kept as a copy;
+ *  - `corroborate`: another PERSON's copy: record it as that person's own
+ *    event (their holds and sweeps read their own facts), keep it as a copy,
+ *    and leave the key as it was.
  */
-async function priorCopyOf(key: string): Promise<string | null> {
-  let claim = await claimObservationKey(db, key);
-  for (const ms of IN_FLIGHT_WAIT_MS) {
-    if (claim.owned) return null;
-    if (claim.eventId) return claim.eventId;
-    await new Promise((r) => setTimeout(r, ms));
-    claim = await claimObservationKey(db, key);
-  }
-  if (claim.owned) return null;
-  if (claim.eventId) return claim.eventId;
-  throw new Error(
-    "the same fact is being recorded right now; retry in a minute"
+type CopyDecision =
+  | { kind: "own" }
+  | { kind: "duplicate"; eventId: string }
+  | { kind: "supersede"; held: ObservationKeyHolder; eventId: string }
+  | { kind: "corroborate"; eventId: string };
+
+/** How far before the claim (or the fact's own time) its event is looked for. */
+const RECORDED_EVENT_LEAD_MS = 7 * DAY_MS;
+
+/**
+ * The person a recorded fact's event belongs to, read off the event itself:
+ * the answer for a key claimed before 0555, whose row names no principal. The
+ * event stands at the fact's own time, or when it was written if the producer
+ * gave none, so the read is bounded by the earlier of the two. Null when the
+ * event is gone: nobody can say whose it was.
+ */
+async function recordedFor(
+  tx: Parameters<typeof claimObservationKey>[0],
+  eventId: string,
+  holder: ObservationKeyHolder,
+  occurredAt: Date | undefined
+): Promise<string | null> {
+  const at = Math.min(
+    holder.claimedAt.getTime(),
+    occurredAt?.getTime() ?? Infinity
   );
+  const [row] = await readEvents(
+    { since: new Date(at - RECORDED_EVENT_LEAD_MS) },
+    (ev) =>
+      tx
+        .select({ userId: ev.c.userId })
+        .from(ev.from)
+        .where(and(ev.where, eq(ev.c.id, eventId)))
+        .limit(1)
+  );
+  return row?.userId ?? null;
+}
+
+/**
+ * ONE FACT, ONE EVENT per claim (pipeline-health W1). Claims the fact's key
+ * (`observationFactKey`) in the transaction that owes the fact, so a failed
+ * owe rolls the claim back with it, and decides what this copy does
+ * (`CopyDecision`). A copy that arrives while the first is still being
+ * written waits on its row until that transaction ends; one claimed with no
+ * event yet (a lease) is waited for briefly, then it throws (the producer
+ * retries; the fact is never lost). The key's row stays LOCKED for the rest of
+ * the transaction, which serialises every copy of one fact.
+ */
+async function decideCopy(
+  tx: Parameters<typeof claimObservationKey>[0],
+  key: string,
+  claimant: ObservationClaimant,
+  occurredAt: Date | undefined
+): Promise<CopyDecision> {
+  let claim = await claimObservationKey(tx, key, claimant);
+  for (const ms of IN_FLIGHT_WAIT_MS) {
+    if (claim.owned || claim.eventId) break;
+    await new Promise((r) => setTimeout(r, ms));
+    claim = await claimObservationKey(tx, key, claimant);
+  }
+  if (claim.owned) return { kind: "own" };
+  if (!claim.eventId) {
+    throw new Error(
+      "the same fact is being recorded right now; retry in a minute"
+    );
+  }
+  const { eventId, holder } = claim;
+  if (claim.supersedable && holder)
+    return { kind: "supersede", held: holder, eventId };
+  const { principal } = claimant;
+  // Whose fact is recorded. A key claimed before 0555 names no principal: its
+  // event does. Reading "unknown" as "the same person" dropped this person's
+  // copy, and every hold and Wait of theirs reads only their own facts, so a
+  // pause on a merge another account recorded first never resumed.
+  const heldBy =
+    holder &&
+    (holder.principalUserId ??
+      (await recordedFor(tx, eventId, holder, occurredAt)));
+  // Another PERSON.
+  if (heldBy && heldBy !== principal.userId) {
+    // Looked up by PERSON, whichever of their agents posted it: a person's
+    // fact is recorded once for them. This also catches a displaced holder
+    // (their claim was kept as a copy when a stronger copy took the key).
+    const kept = await findObservationCopyOfUser(tx, key, principal.userId);
+    return kept
+      ? { kind: "duplicate", eventId: kept.eventId ?? eventId }
+      : { kind: "corroborate", eventId };
+  }
+  // The same person: nothing new to record. A different agent of theirs is
+  // remembered as a copy; the same principal again is not.
+  if (
+    holder?.principalUserId &&
+    (holder.principalAgentUserId ?? null) !== (principal.agentUserId ?? null)
+  ) {
+    await recordObservationCopy(tx, key, {
+      eventId,
+      principal,
+      trust: claimant.trust,
+    });
+  }
+  return { kind: "duplicate", eventId };
+}
+
+/**
+ * The events row's `subjectId` for this fact, once the WHOLE would-be row
+ * passes `SynapEventSchema` (the parse its delivery's append runs): the
+ * producer's ref when the schema takes it as a subject id, else its hash
+ * (`deriveSubjectUuid`; the real ref rides in `data.subjectRef`, so nothing
+ * is lost). A row the schema refuses anyway throws, and nothing is written.
+ */
+function eventSubjectIdOf(
+  input: RecordObservationInput,
+  data: Record<string, unknown>
+): string {
+  const row = (subjectId: string) =>
+    SynapEventSchema.safeParse({
+      id: randomUUID(),
+      version: "v1",
+      type: input.type,
+      subjectId,
+      subjectType: input.subjectType,
+      data,
+      userId: input.userId,
+      source: "api",
+      timestamp: input.occurredAt ?? new Date(),
+      ...(input.correlationId ? { correlationId: input.correlationId } : {}),
+      ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    });
+  let subjectId = input.subjectRef;
+  let parsed = row(subjectId);
+  if (
+    !parsed.success &&
+    parsed.error.issues.some((i) => i.path[0] === "subjectId")
+  ) {
+    subjectId = deriveSubjectUuid(input.subjectRef);
+    parsed = row(subjectId);
+  }
+  if (!parsed.success) {
+    throw new Error(
+      `observation refused, the pod cannot record it: ${parsed.error.issues
+        .map((i) => `${i.path.join(".") || "event"}: ${i.message}`)
+        .join("; ")}`
+    );
+  }
+  return subjectId;
+}
+
+/**
+ * The verb an observation's fan-out carries. Its type is named outright
+ * (`dev.pr_merged`), so the verb names no type; it only keeps the reactors
+ * that match on a verb (`transition`, `update`...) from reading it as theirs.
+ */
+const OBSERVATION_ACTION = "observed";
+
+/**
+ * THE ONE OWE SITE of an observation, and the one site the catalog tripwire
+ * (`emitted-types-catalogued`, `EXEMPT_SITES`) lets name a type it cannot
+ * read: the type is one fact of a catalogued observation FAMILY (`dev.*`,
+ * `ci.*`, events `event-types.ts`), which the door validated
+ * (`ObservationTypeSchema`) and the owe door checks again
+ * (`isObservationFactType`, P2b).
+ */
+function oweObservation(
+  tx: OweExecutor,
+  fact: Omit<OwedFact, "action" | "source" | "delivery"> & { type: string }
+): Promise<OwedEvent> {
+  return oweEvent(tx, {
+    ...fact,
+    action: OBSERVATION_ACTION,
+    source: "api",
+    delivery: "full",
+  });
 }
 
 /**
@@ -230,245 +430,347 @@ async function priorCopyOf(key: string): Promise<string | null> {
  * `duplicate: true` = the same fact was already recorded (another producer,
  * or this one again): `id` is that first event, and nothing was written,
  * triggered or swept — a session is woken once per fact.
+ *
+ * The fact is OWED (plan c9b5b7ac D5a): its `event_outbox` row commits in its
+ * own transaction, then its delivery appends the ONE `events` row (id = the
+ * id returned here) and runs its follow-ups, the reactors below and the
+ * holds' and Waits' (`@synap/jobs` hold-resume.ts, waits.ts), once each,
+ * after the commit. A delivery that fails here stays owed and the per-minute
+ * sweeper delivers it.
  */
 export async function recordObservation(
   input: RecordObservationInput
-): Promise<{ id: string; duplicate?: true }> {
+): Promise<{ id: string; duplicate?: true; supersedes?: string }> {
   const { userId, agentUserId, workspaceId } = input;
-  const factKey = observationFactKey(input.type, input.data, input.occurredAt);
-  const eventRepo = getEventRepository();
-  const payload = await withResolvedSession(input);
-  const event = createSynapEvent({
-    type: input.type,
+  // The pod's own reading of how this write arrived, never the payload's.
+  const grant = input.grant === null ? null : getRequestGrant();
+  const trust: ObservationTrust =
+    input.trust ?? (grant || agentUserId ? "keyed" : "asserted");
+  const principal: ObservationPrincipal = {
     userId,
-    // Hashed, because SynapEvent.subjectId must be a UUID. The real ref
-    // rides in data.subjectRef so nothing is lost.
-    subjectId: UUID_RE.test(input.subjectRef)
-      ? input.subjectRef
-      : deriveSubjectUuid(input.subjectRef),
-    subjectType: input.subjectType,
-    data: {
-      ...payload,
-      subjectRef: input.subjectRef,
-      // When we HEARD about it, kept only when the producer told us when
-      // it actually happened (the row `timestamp` is that occurrence
-      // time). This lives in `data`, NOT `metadata`, because
-      // `EventRepository.append` REPLACES the event's metadata with
-      // `{version, requestId}` and silently drops everything else —
-      // verified against a live pod, where a metadata field written here
-      // came back null. `data` is the only caller-controlled payload
-      // that survives.
-      ...(input.occurredAt ? { ingestedAt: new Date().toISOString() } : {}),
-      // Kept for back-compat with readers that COALESCE the two; the
-      // indexable column is set on append below.
-      ...(workspaceId ? { workspaceId } : {}),
-    },
-    source: "api",
-    correlationId: input.correlationId,
-    // Attribution WITHOUT `isAgent` — see the file header. Filling
-    // `agentUserId` alone is safe: every governance predicate that
-    // matters (including the daily-write-ceiling count) ANDs on
-    // `is_agent = true`, so this pollutes no metric while keeping the
-    // existing `GET /api/hub/events?agentUserId=` reader able to see
-    // what an agent recorded.
-    ...(agentUserId ? { agentUserId } : {}),
-    // NOTE: no `metadata` — see the `ingestedAt` comment above.
-    // `append` discards caller metadata, so writing any here would be a
-    // field that reads back null. The type namespace already identifies
-    // an observation; nothing else needs a marker.
-  });
+    agentUserId: agentUserId ?? null,
+  };
+  const claimant: ObservationClaimant = { trust, principal };
+  const timedKey = observationFactKey(input.type, input.data, input.occurredAt);
+  const legacyKey = observationLegacyFactKey(
+    input.type,
+    input.data,
+    input.occurredAt
+  );
+  const payload = await withResolvedSession(input);
+  const data: Record<string, unknown> = {
+    ...payload,
+    subjectRef: input.subjectRef,
+    // When the pod HEARD of it (`data.ingestedAt`) is stamped by the
+    // delivery, when it appends the events row (`emitOwedEvent`): a row
+    // delivered late is news for a change-feed cursor that already moved
+    // past its owe time.
+    // Kept for back-compat with readers that COALESCE the two; the
+    // indexable column is the owed fact's `workspaceId` below.
+    ...(workspaceId ? { workspaceId } : {}),
+    // The pod's own stamp, AFTER the producer's spread: a producer cannot
+    // choose it. Recorded on the row; left out of the trigger hop's data
+    // (`observationTriggerReactor`).
+    trust,
+  };
 
-  // Claimed right before the write, so nothing that can throw sits between
-  // the claim and the release below.
-  if (factKey) {
-    const prior = await priorCopyOf(factKey);
-    if (prior) {
-      logger.info(
-        { type: input.type, subjectRef: input.subjectRef, eventId: prior },
-        "observation: the same fact is already recorded — nothing written"
-      );
-      return { id: prior, duplicate: true };
-    }
-  }
-  let row: Awaited<ReturnType<typeof eventRepo.append>>;
-  try {
-    row = await eventRepo.append({
-      ...event,
-      // `occurredAt` must drive the ROW timestamp, not a metadata field.
-      // Everything that orders, filters, partitions or expires an event
-      // keys on `timestamp`; a metadata copy is read by nothing. Without
-      // this, a CLI flushing a week of commits lands them all as "now" —
-      // precisely the case this field exists for.
-      ...(input.occurredAt ? { timestamp: input.occurredAt } : {}),
-      // The real, indexable `workspace_id` column (0223). `createSynapEvent`
-      // has no workspaceId parameter, which is why the canonical writer
-      // (utils/audit-log.ts) also passes it separately here. Leaving it in
-      // `data` only forces readers onto an unindexed JSONB fallback.
-      workspaceId,
-    });
-  } catch (err) {
-    // Give the key back: the fact is NOT recorded, so a retry must record it.
-    if (factKey) {
-      await releaseObservationKey(db, factKey).catch((releaseErr) =>
-        logger.error(
-          { err: releaseErr, key: factKey },
-          "observation: releasing the fact key after a failed write failed — a retry waits for the lease"
-        )
-      );
-    }
-    throw err;
-  }
-  if (factKey) {
-    try {
-      await settleObservationKey(db, factKey, row.id);
-    } catch (err) {
-      // The fact IS recorded; only its key lacks the event id. Past the
-      // lease a second copy would be recorded too, so it is said loudly.
-      logger.error(
-        { err, key: factKey, eventId: row.id },
-        "observation: recorded, but its fact key was not settled — a later copy may be recorded twice"
-      );
-    }
-  }
+  // The events row this fact will be, judged NOW by the one validator its
+  // delivery's append parses (`SynapEventSchema`): a fact the pod could never
+  // write is refused here, before anything is claimed or owed, never owed and
+  // then parked with its key held.
+  const subjectId = eventSubjectIdOf(input, data);
 
-  // ── UNIFIED TRIGGER HOP (additive) ────────────────────────────────
-  // A recorded observation can now fire automations, exactly like a
-  // governed event does via emitSideEffects' automation-trigger-match
-  // reactor. Enqueue the SAME queue in the SAME payload shape — but with
-  // `eventType = input.type` (raw, e.g. "dev.commit"), which the matcher's
-  // `matchPattern` already handles (dotted + trailing-wildcard:
-  // "dev.commit" / "dev.*"). We deliberately do NOT route through
-  // `emitSideEffects`: it would synthesize `<subjectType>.<action>.
-  // completed` (the wrong eventType) and fire every unrelated reactor
-  // (search-index, webhook-delivery, …) for a row that is not a
-  // first-party domain event. The matcher's exactly-once
-  // (automation_claims), owner-floor, cycle/depth guard and workspace
-  // fan-out all apply unchanged (additive).
-  //
-  // RATE/VOLUME BOUND (Part C): consume a per-(producer, namespace)
-  // token from the shared key rate limiter BEFORE enqueuing. The FACT is
-  // already recorded above; only the trigger side-effect is gated, so a
-  // noisy/malicious key floods neither the trigger queue nor the
-  // proposals it would spawn — while never losing the fact. Bucketed on
-  // the producing PRINCIPAL (agent user id if present, else the human)
-  // × the coarse namespace, so varying the type suffix cannot bypass it.
-  //
-  // Best-effort: a boss / limiter error must never flip a RECORDED fact
-  // to `ok:false`. The row exists; the trigger is a side-effect — so a
-  // failure is LOGGED, never swallowed silently.
-  //
-  // EXACTLY-ONCE: the trigger's `data` leaves out `ingestedAt` (when WE
-  // heard it, unique per delivery). The matcher's claim fingerprint falls
-  // back to a hash of `data` (a PR fact has no native id), so with it a
-  // re-run producer job re-posting the same fact fired every automation
-  // twice. The recorded row keeps it.
-  const { ingestedAt: _heardAt, ...triggerData } = event.data as Record<
-    string,
-    unknown
-  >;
-  try {
-    const dot = input.type.indexOf(".");
-    const namespace = dot > 0 ? input.type.slice(0, dot) : input.type;
-    const triggerProducer = agentUserId ?? userId;
-    const withinTriggerBudget = apiKeyService.checkRateLimit(
-      `obs-trigger:${triggerProducer}:${namespace}`,
-      "observation-trigger"
-    );
-    if (withinTriggerBudget) {
-      await getBoss().send("automation-trigger-match", {
-        eventType: input.type,
-        subjectId: event.subjectId,
+  // The posting key's `grant`, read above, is recorded on the row: the sweep
+  // it starts runs after the request is gone, and re-enters it (founder F1).
+  // ONE transaction: the fact key's claim, the owe and the key's settle. A
+  // failed owe rolls the claim back, so a retry records the fact; a copy of
+  // the same fact gets the first one's event id.
+  const recorded = await db.transaction(
+    async (
+      tx
+    ): Promise<
+      | { prior: string }
+      | { owed: OwedEvent; supersedes?: string; factKey: string | null }
+    > => {
+      // A merge posted with its time is a copy of one keyed the old way
+      // (number only, before 0555): that row IS its key, so the same rules
+      // (dedupe, supersede) apply to it, and no merge records twice.
+      // ONLY a row written before 0555 counts (`legacy_key`), read WITH its
+      // row lock, so no unlocked read decides a duplicate. A post-0555 row,
+      // an untimed merge post's included, is never one: an untimed post is
+      // keyed on the legacy shape (as before) but cannot pre-claim a timed
+      // merge, which always gets its own key and can supersede it.
+      const factKey =
+        timedKey && legacyKey && (await lockLegacyObservationKey(tx, legacyKey))
+          ? legacyKey
+          : timedKey;
+      const decision: CopyDecision = factKey
+        ? await decideCopy(tx, factKey, claimant, input.occurredAt)
+        : { kind: "own" };
+      if (decision.kind === "duplicate") return { prior: decision.eventId };
+      const owed = await oweObservation(tx, {
+        type: input.type,
+        subjectType: input.subjectType,
+        subjectId,
         userId,
+        // The real, indexable `workspace_id` column (0223): readers index
+        // on it, never on `data` alone.
         workspaceId: workspaceId ?? null,
-        data: triggerData,
-        // PROVENANCE — the recorded observation's own row. It was
-        // already in hand here (`row.id`, returned by the insert above)
-        // and was dropped, which is why a run fired by an observation
-        // could not name the fact that fired it. Top-level, never
-        // inside `data`: `resolveAutomationEventFingerprintId` reads
-        // `data.eventId` first, and a unique id there would give every
-        // observation a unique fingerprint and disable the
-        // exactly-once claim.
-        eventId: row.id,
-        // The producing agent, so a fired automation's THEN-actions are
-        // governed against it (proposal, never an ungoverned effect).
-        // Null for a human producer → owner-only governance, unchanged.
-        producerAgentUserId: input.triggerProducerUserId ?? agentUserId ?? null,
-        ...(input.automationContext
-          ? { automationContext: input.automationContext }
+        data,
+        // Attribution WITHOUT `isAgent` — see the door's header. Filling
+        // `agentUserId` alone is safe: every governance predicate that
+        // matters (including the daily-write-ceiling count) ANDs on
+        // `is_agent = true`, and the owed delivery never sets it.
+        agentUserId: agentUserId ?? null,
+        // `occurredAt` drives the ROW timestamp: everything that orders,
+        // filters, partitions or expires an event keys on `timestamp`, so a
+        // CLI flushing a week of commits must not land them all as "now".
+        ...(input.occurredAt ? { at: input.occurredAt } : {}),
+        // The events row's `correlation_id`, as an owed fact carries any
+        // first-class column (`columns`).
+        ...(input.correlationId
+          ? { columns: { correlationId: input.correlationId } }
           : {}),
+        // The chain, as THE cause record (R2): the trigger hop carries it.
+        cause: input.automationContext
+          ? causeOfAutomationChain(input.automationContext)
+          : null,
+        grant: grant
+          ? { scopes: [...grant.scopes] as unknown[], clientId: grant.clientId }
+          : null,
+        triggerProducerUserId: input.triggerProducerUserId ?? null,
+        // The fact's key in the one `until` spelling (a Wait's `until_ref`):
+        // a pause or a Wait on `pr:` / `main:` / `job:` wakes on it.
+        waitRef: holdDevFactOf(input.type, data),
+        // How far the pod trusts it: reactors may require a level.
+        trust,
+        // The fact's key: the trigger hop fingerprints on it, so a supersede
+        // or a corroborating copy does not fire an automation again.
+        factKey: factKey ?? null,
       });
-    } else {
+      if (factKey && decision.kind === "own") {
+        await settleObservationKey(tx, factKey, owed.id);
+      } else if (factKey && decision.kind === "supersede") {
+        // The stronger copy takes the key; the claim it displaced stays as
+        // a copy (when its principal is known), never dropped. The key's row
+        // is locked by the claim, so this cannot lose a race.
+        const took = await supersedeObservationKey(
+          tx,
+          factKey,
+          owed.id,
+          claimant
+        );
+        if (!took) throw new Error("the fact's key changed while it was taken");
+        if (decision.held.principalUserId) {
+          await recordObservationCopy(tx, factKey, {
+            eventId: decision.eventId,
+            principal: {
+              userId: decision.held.principalUserId,
+              agentUserId: decision.held.principalAgentUserId,
+            },
+            trust: decision.held.trust,
+          });
+        }
+        return { owed, supersedes: decision.eventId, factKey };
+      } else if (factKey && decision.kind === "corroborate") {
+        await recordObservationCopy(tx, factKey, {
+          eventId: owed.id,
+          principal,
+          trust,
+        });
+      }
+      return { owed, factKey: factKey ?? null };
+    }
+  );
+  if ("prior" in recorded) {
+    logger.info(
+      {
+        type: input.type,
+        subjectRef: input.subjectRef,
+        eventId: recorded.prior,
+      },
+      "observation: the same fact is already recorded — nothing written"
+    );
+    return { id: recorded.prior, duplicate: true };
+  }
+  const { owed } = recorded;
+  // After commit; never throws (what fails stays owed for the sweeper). The
+  // reactors hear THIS event once, as they hear any: a superseded claim's
+  // event is not delivered again.
+  await dispatchOwed(owed);
+  // A verified copy settled the fact: a pending "accept it?" proposal of it is
+  // stale (never throws: it cannot cost the fact).
+  if (actsOnTrust(trust) && recorded.factKey) {
+    await retireAcceptFactProposals({
+      userId,
+      factKey: recorded.factKey,
+      ...(input.acceptedProposalId
+        ? { exceptProposalId: input.acceptedProposalId }
+        : {}),
+    });
+  }
+  return {
+    id: owed.id,
+    ...(recorded.supersedes ? { supersedes: recorded.supersedes } : {}),
+  };
+}
+
+// ── The follow-ups: reactors that hear observations ─────────────────────────
+
+/**
+ * THE UNIFIED TRIGGER HOP of an observation: it fires automations, exactly
+ * as a governed event does through the `automation-trigger-match` reactor,
+ * on the SAME queue in the SAME payload shape, but with `eventType` = the
+ * observation's own type (raw, e.g. "dev.commit"), which the matcher's
+ * `matchPattern` already handles ("dev.commit" / "dev.*"). The generic
+ * reactor never hears an observation (`Reactor.observations`): it would
+ * spell `<subjectType>.<action>.completed` and name the PERSON as producer.
+ * The matcher's exactly-once (automation_claims), owner floor, cycle and
+ * depth guard and workspace fan-out all apply unchanged.
+ *
+ * RATE/VOLUME BOUND (Part C): a per-(producer, namespace) token from the
+ * shared key rate limiter (`observation-trigger`, 120 a minute) BEFORE the
+ * send. The fact is already recorded; only the trigger is gated, so a noisy
+ * or malicious key floods neither the trigger queue nor the proposals it
+ * would spawn. Bucketed on the producing PRINCIPAL (the agent if any, else
+ * the person) × the coarse namespace, so varying the type suffix cannot
+ * bypass it. The limiter is in memory, per process: the inline delivery
+ * spends the budget of the process that recorded the fact, as before; a
+ * delivery the sweeper retries spends the WORKER's budget, and a retried
+ * delivery spends a token again.
+ *
+ * EXACTLY-ONCE: a keyed fact is fingerprinted on its KEY (`factKey`, top
+ * level, as `durable` does), so every copy of one fact (a supersede, another
+ * person's copy, a re-post) claims the same fingerprint, whatever its source,
+ * sha, workspace or session. An automation fires once per fact AND trust
+ * class: once on an `asserted` copy, and once more when the acting copy
+ * supersedes it (the matcher adds the class to the fingerprint). A
+ * workspace-scoped one once per fact in its workspace, a person-bound one once
+ * per person (the claim is per automation). A fact with no key falls back to
+ * the data hash below. The trigger's `data` leaves out `ingestedAt` (when WE heard
+ * it, unique per delivery) and `trust` (the pod's stamp on the claim). The
+ * matcher's claim fingerprint falls back to a hash of `data` (a PR fact has no
+ * native id), so with either a re-run producer job re-posting the same fact,
+ * or a stronger copy replacing a weaker claim, fired every automation twice.
+ * The recorded row keeps both.
+ */
+export const observationTriggerReactor: Reactor = {
+  id: "observation-trigger",
+  observations: true,
+  match: (payload) => Boolean(payload.observationType),
+  async handler(payload, { boss }) {
+    const type = payload.observationType;
+    if (!type) return;
+    const producer = payload.observationContext;
+    const dot = type.indexOf(".");
+    const namespace = dot > 0 ? type.slice(0, dot) : type;
+    const triggerProducer = producer?.agentUserId ?? payload.userId;
+    if (
+      !apiKeyService.checkRateLimit(
+        `obs-trigger:${triggerProducer}:${namespace}`,
+        "observation-trigger"
+      )
+    ) {
       logger.warn(
-        { type: input.type, eventId: row.id, producer: triggerProducer },
+        { type, eventId: payload.eventId, producer: triggerProducer },
         "observation: trigger budget spent — recorded, automations not fired"
       );
+      return;
     }
-  } catch (err) {
-    logger.error(
-      { err, type: input.type, eventId: row.id },
-      "observation: enqueueing the automation trigger failed — recorded, automations not fired"
+    const {
+      ingestedAt: _heardAt,
+      trust: _trust,
+      ...triggerData
+    }: Record<string, unknown> = payload.data ?? {};
+    await boss.send("automation-trigger-match", {
+      // Its own type, RAW (`dev.commit`): never a phase the door refused.
+      eventType: payload.observationType,
+      subjectId: payload.subjectId,
+      userId: payload.userId,
+      workspaceId: payload.workspaceId ?? null,
+      data: triggerData,
+      // The fact's key, when it has one: the matcher fingerprints the hop on
+      // it (a copy's source, sha, workspace and session differ, so the data
+      // hash would fire every automation again for a supersede or a copy).
+      ...(producer?.factKey ? { factKey: producer.factKey } : {}),
+      // PROVENANCE — the recorded observation's own row. Top-level, never
+      // inside `data`: `resolveAutomationEventFingerprintId` reads
+      // `data.eventId` first, and a unique id there would give every
+      // observation a unique fingerprint and disable the exactly-once claim.
+      eventId: payload.eventId ?? null,
+      // How far the pod trusts the fact, top level and outside `data` (so it
+      // never changes the data hash; the matcher adds its class to a fact-key
+      // fingerprint): a flow may branch on it
+      // (`{{trigger.payload.trust}}`). An automation still RUNS on an `asserted`
+      // fact: it acts under its own grants and governance.
+      ...(producer?.trust ? { trust: producer.trust } : {}),
+      // The producing agent, so a fired automation's THEN-actions are
+      // governed against it (proposal, never an ungoverned effect). Null for
+      // a human producer → owner-only governance, unchanged.
+      producerAgentUserId:
+        producer?.triggerProducerUserId ?? producer?.agentUserId ?? null,
+      // The chain, as THE cause record (R2).
+      ...(payload.cause ? { cause: payload.cause } : {}),
+    });
+  },
+};
+
+/**
+ * The pod's OWN consumer of a fact it acts on (the PR sweeper): a job, so a
+ * batch of merges is not swept inline. OUTSIDE the trigger budget: it is the
+ * pod's own, idempotent, cheap consumer, and a burst (a poller draining after
+ * a pause) must not drop a merge silently. It carries the posting key's
+ * GRANT, recorded on the row (founder F1): the job re-enters it around the
+ * sweep.
+ */
+export const observationSweepReactor: Reactor = {
+  id: "observation-sweep",
+  observations: true,
+  // The facts it acts on, and the ones a reaction WOULD act on were they not
+  // unverified: a person is asked about those (`proposeAssertedFact`).
+  match: (payload) =>
+    DEV_LOOP_ACTED_ON.has(payload.observationType ?? "") ||
+    (!actsOnTrust(payload.observationContext?.trust) &&
+      holdDevFactOf(payload.observationType ?? "", payload.data) !== null),
+  async handler(payload, { boss }) {
+    const type = payload.observationType;
+    if (!type || !payload.eventId) return;
+    const producer = payload.observationContext;
+    await boss.send(
+      DEV_LOOP_OBSERVATION_QUEUE,
+      {
+        eventType: type,
+        data: payload.data ?? {},
+        userId: payload.userId,
+        // The governed actor of the sweep: an AGENT only (never the trigger
+        // producer, which may name a human owner — the sweep would then run
+        // a person through the agent floors). An automation's agent owner
+        // arrives here as the acting agent (record-observation-from-automation.ts).
+        producerAgentUserId: producer?.agentUserId ?? null,
+        eventId: payload.eventId,
+        grant: producer?.grant ?? null,
+        // The sweep gates on it: an `asserted` fact files a proposal.
+        trust: producer?.trust ?? null,
+        factKey: producer?.factKey ?? null,
+        subjectType: payload.subjectType,
+        workspaceId: payload.workspaceId ?? null,
+        occurredAt: producer?.occurredAt ?? null,
+      } satisfies DevLoopObservationJobData,
+      sweepSendOptions(payload.eventId)
     );
-  }
+  },
+};
 
-  // The pod's OWN consumers of a dev-loop fact (the PR sweeper): a job, so
-  // the door answers at once and a batch of merges is not swept inline.
-  // OUTSIDE the trigger budget: it is the pod's own, idempotent, cheap
-  // consumer, and a burst (a poller draining after a pause) must not drop a
-  // merge silently. It carries the posting key's GRANT (founder F1): the job
-  // runs after the request is gone, and re-enters it around the sweep.
-  if (DEV_LOOP_ACTED_ON.has(input.type)) {
-    const grant = getRequestGrant();
-    try {
-      await getBoss().send(
-        DEV_LOOP_OBSERVATION_QUEUE,
-        {
-          eventType: input.type,
-          data: event.data,
-          userId,
-          // The governed actor of the sweep: an AGENT only (never
-          // `triggerProducerUserId`, which may name a human owner — the
-          // sweep would then run a person through the agent floors). An
-          // automation's agent owner arrives here as `agentUserId`
-          // (record-observation-from-automation.ts).
-          producerAgentUserId: agentUserId ?? null,
-          eventId: row.id,
-          grant: grant
-            ? {
-                scopes: [...grant.scopes] as unknown[],
-                clientId: grant.clientId,
-              }
-            : null,
-        } satisfies DevLoopObservationJobData,
-        DEV_LOOP_SEND_OPTIONS
-      );
-    } catch (err) {
-      logger.error(
-        { err, type: input.type, eventId: row.id },
-        "observation: enqueueing the dev-loop sweep failed — recorded, the session did not move"
-      );
-    }
-  }
+let registered = false;
 
-  // A pause may wait on this fact (`until.moves` = `pr:` / `main:` / `job:`):
-  // the hold-resume job re-checks the holds that name it, so the work resumes
-  // now rather than at the hourly sweep. Best-effort for the same reason as
-  // the sweep above: the sweep is the floor that finds it anyway.
-  const devFact = holdDevFactOf(input.type, event.data);
-  if (devFact) {
-    try {
-      await getBoss().send(
-        HOLD_RESUME_QUEUE,
-        { devFact } satisfies HoldResumeJobData,
-        { singletonKey: `hold-resume:${row.id}` }
-      );
-    } catch (err) {
-      logger.error(
-        { err, type: input.type, eventId: row.id },
-        "observation: enqueueing the hold resume failed — recorded, the hourly sweep resumes what waited on it"
-      );
-    }
-  }
-
-  return { id: row.id };
+/**
+ * Register the observation follow-ups. Called by apps/api's side-effect
+ * reactors starter, in EVERY process role (a delivery runs in the process
+ * that dispatches it: the request's, or the sweeper's). Idempotent.
+ */
+export function registerObservationReactors(): void {
+  if (registered) return;
+  registered = true;
+  registerReactor(observationTriggerReactor);
+  registerReactor(observationSweepReactor);
 }

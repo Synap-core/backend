@@ -246,6 +246,7 @@ import {
   suggestDocumentPatch,
 } from "./apply-document-patch.js";
 import { undoDocumentEdit } from "./undo-document-edit.js";
+import { claimDocumentRevision, db, runWithGrant } from "@synap/database";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -299,15 +300,18 @@ const BODY = [
   "",
 ].join("\n");
 
-async function newDocument(content = BODY): Promise<string> {
+async function newDocument(
+  content = BODY,
+  type: "markdown" | "html" = "markdown"
+): Promise<string> {
   const id = randomUUID();
   const key = `u/document/${id}.md`;
   h.blobs.set(key, content);
   const checksum = `sha256:${createHash("sha256").update(content).digest("hex")}`;
   await q(
     `insert into documents (id, user_id, workspace_id, title, type, storage_key, mime_type, current_version, last_saved_version, content_revision)
-     values ($1, $2, $3, 'Plan', 'markdown', $4, 'text/markdown', 1, 1, 1)`,
-    [id, USER, WS, key]
+     values ($1, $2, $3, 'Plan', $5, $4, $6, 1, 1, 1)`,
+    [id, USER, WS, key, type, type === "html" ? "text/html" : "text/markdown"]
   );
   await q(
     `insert into document_versions (document_id, version, content, author, author_id, checksum)
@@ -548,7 +552,7 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
     expect(h.replaced).toEqual([{ documentId: id, revision: 2 }]);
   });
 
-  it("a person's save after filing makes approval a CONFLICT (nothing applied over it)", async () => {
+  it("a person's save elsewhere after filing no longer fails it: both land, merged line by line", async () => {
     const id = await newDocument();
     const proposal = await proposalFor(id, [
       { op: "replace_text", old: "on Friday", new: "on Monday" },
@@ -558,12 +562,271 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
       documentId: id,
       ops: [{ op: "append", body: "A person's line." }],
     });
+    const applied = await applyApprovedDocumentPatch(proposal, USER);
+    const { content } = await row(id);
+    expect(content).toContain("We ship on Monday.");
+    expect(content).toContain("A person's line.");
+    expect(content).toContain(human("notes", "My own notes."));
+    expect(applied.revision).toBe(3);
+  });
+
+  // A proposal filed before the patch door filed question definitions (step
+  // 5b) may still carry one raw: refused at approval with the fix, nothing
+  // written (`ask-definition-guard.ts`). Built from a real proposal whose ops
+  // are swapped, as such a stored row looks.
+  it("an agent's proposal still holding an unfiled question definition is refused, nothing written", async () => {
+    const id = await newDocument();
+    const proposal = await proposalFor(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      '{"key":"ship","ask":{"mode":"confirm"}}',
+      "```",
+      "",
+      "Ship on Monday?",
+      ":::",
+    ].join("\n");
+    const legacy = {
+      ...proposal.data,
+      ops: [{ op: "append", body: definition }],
+    };
+    const before = await row(id);
+    await expect(
+      applyApprovedDocumentPatch({ ...proposal, data: legacy }, USER)
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(
+        /never filed as a question.*synap_create_document/
+      ),
+    });
+    const after = await row(id);
+    expect(after.content).toBe(before.content);
+    expect(after.content_revision).toBe(before.content_revision);
+  });
+
+  it("the pod's own words (a system author) are kept at approval, inside a key's request too", async () => {
+    const id = await newDocument();
+    const proposal = await proposalFor(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    const block = ':::synap-ask\n{"mode":"confirm","prompt":"Go?"}\n:::';
+    const pods = {
+      targetId: id,
+      agentUserId: null,
+      data: {
+        ...proposal.data,
+        systemAuthor: "pod",
+        ops: [{ op: "append", body: block }],
+      },
+    };
+    const KEY = { scopes: [{ permissions: ["*"] }], clientId: null } as never;
+    await runWithGrant(KEY, () =>
+      applyApprovedDocumentPatch(pods as never, USER)
+    );
+    expect((await row(id)).content).toContain(block);
+  });
+});
+
+// DRAFT MERGE (founder, 6 Dec 2026, decision c52814f3): an edit approved after
+// the document moved merges with what was written since, like git, instead
+// of failing on the first keystroke; the same lines changed on both sides is a
+// CONFLICT that writes nothing; a page and a proposal with no recorded base
+// keep the strict rule.
+describe("applyApprovedDocumentPatch — merging a draft with what was written since", () => {
+  const PLAIN = [
+    "Step one.",
+    "",
+    "Step two.",
+    "",
+    "Step three.",
+    "",
+    "Step four.",
+    "",
+    "Step five.",
+    "",
+  ].join("\n");
+
+  async function agentProposal(
+    id: string,
+    ops: unknown[],
+    baseRevision?: number
+  ) {
+    await applyDocumentPatch({
+      userId: USER,
+      agentUserId: AGENT,
+      documentId: id,
+      ...(baseRevision !== undefined ? { baseRevision } : {}),
+      ops: ops as never,
+    });
+    return {
+      targetId: id,
+      agentUserId: AGENT,
+      data: h.gate[h.gate.length - 1]!.data,
+    };
+  }
+  const personEdits = (id: string, ops: unknown[]) =>
+    applyDocumentPatch({ userId: USER, documentId: id, ops: ops as never });
+  const versionRows = async (id: string) =>
+    (
+      await q<{ id: string; content: string; message: string | null }>(
+        `select id, content, message from document_versions where document_id = $1 order by version`,
+        [id]
+      )
+    ).rows;
+
+  it("files the base it was drafted on: the checkpoint row holding the document as read", async () => {
+    const id = await newDocument(PLAIN);
+    const untouched = await agentProposal(id, [
+      { op: "replace_text", old: "Step two.", new: "Step 2." },
+    ]);
+    // Nothing drifted from v1: the base IS v1, and no row is added.
+    expect(untouched.data.baseContentVersionId).toBe(
+      (await versionRows(id))[0]!.id
+    );
+    expect(await versionRows(id)).toHaveLength(1);
+
+    // A person's patch cuts its own checkpoint: the base is that row, matched.
+    await personEdits(id, [{ op: "append", body: "Step six." }]);
+    const afterPatch = await agentProposal(id, [
+      { op: "replace_text", old: "Step two.", new: "Step 2." },
+    ]);
+    const patched = await versionRows(id);
+    expect(patched).toHaveLength(2);
+    expect(afterPatch.data.baseContentVersionId).toBe(patched[1]!.id);
+    expect(patched[1]!.content).toContain("Step six.");
+
+    // A same-author save cuts no row (an autosave, the room's write-back):
+    // the content drifted from every checkpoint, so filing cuts the base.
+    await db.transaction((tx) =>
+      claimDocumentRevision(
+        tx,
+        id,
+        undefined,
+        { authorKind: "user", authorId: USER },
+        { content: `${PLAIN}Step six.\n\nStep seven.\n` }
+      )
+    );
+    expect(await versionRows(id)).toHaveLength(2);
+    const drifted = await agentProposal(id, [
+      { op: "replace_text", old: "Step two.", new: "Step 2." },
+    ]);
+    const rows = await versionRows(id);
+    expect(rows).toHaveLength(3);
+    expect(drifted.data.baseContentVersionId).toBe(rows[2]!.id);
+    expect(rows[2]!.content).toContain("Step seven.");
+    expect(rows[2]!.message).toBe("Checkpoint before a suggested change");
+  });
+
+  it("two whole drafts made separately merge: the agent's replace_all and the person's edit both land", async () => {
+    const id = await newDocument(PLAIN);
+    const agentDraft = PLAIN.replace("Step two.", "Step two, done by Friday.");
+    const proposal = await agentProposal(
+      id,
+      [{ op: "replace_all", content: agentDraft }],
+      1
+    );
+    await personEdits(id, [
+      { op: "replace_text", old: "Step five.", new: "Step five, with Ana." },
+    ]);
+    await applyApprovedDocumentPatch(proposal, USER);
+    const { content } = await row(id);
+    expect(content).toContain("Step two, done by Friday.");
+    expect(content).toContain("Step five, with Ana.");
+    expect(content).not.toContain("Step five.\n");
+  });
+
+  it("the same lines changed on both sides is a CONFLICT naming the place, and nothing is written", async () => {
+    const id = await newDocument();
+    const proposal = await agentProposal(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    await personEdits(id, [
+      { op: "replace_text", old: "on Friday", new: "on Saturday" },
+    ]);
+    const before = await row(id);
     await expect(
       applyApprovedDocumentPatch(proposal, USER)
     ).rejects.toMatchObject({
       code: "CONFLICT",
+      message: expect.stringMatching(/same lines as the edit at line 3\b/),
     });
-    expect((await row(id)).content).not.toContain("on Monday");
+    const after = await row(id);
+    expect(after.content).toBe(before.content);
+    expect(after.content).toContain("on Saturday");
+    expect(after.content_revision).toBe(before.content_revision);
+  });
+
+  it("an edit merged into a section the person took over since is refused: it is theirs now", async () => {
+    const aiSection = [
+      `::::synap-section{id="draft" owner="ai"}`,
+      "## draft",
+      "",
+      "Line one.",
+      "",
+      "Line two.",
+      "",
+      "Line three.",
+      "::::",
+      "",
+    ].join("\n");
+    const id = await newDocument(aiSection);
+    const proposal = await agentProposal(id, [
+      { op: "replace_text", old: "Line three.", new: "Line three, revised." },
+    ]);
+    await personEdits(id, [
+      {
+        op: "replace_text",
+        old: `{id="draft" owner="ai"}`,
+        new: `{id="draft" owner="human"}`,
+      },
+    ]);
+    const before = await row(id);
+    await expect(
+      applyApprovedDocumentPatch(proposal, USER)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await row(id)).content).toBe(before.content);
+  });
+
+  it("a proposal filed before bases were recorded keeps the strict rule", async () => {
+    const id = await newDocument(PLAIN);
+    const proposal = await agentProposal(id, [
+      { op: "replace_text", old: "Step two.", new: "Step 2." },
+    ]);
+    const { baseContentVersionId: _base, ...legacy } = proposal.data;
+    await personEdits(id, [{ op: "append", body: "Step six." }]);
+    await expect(
+      applyApprovedDocumentPatch({ ...proposal, data: legacy }, USER)
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await row(id)).content).not.toContain("Step 2.");
+  });
+
+  it("an HTML page is never merged: it records no base and keeps the strict rule", async () => {
+    const page = [
+      "<!DOCTYPE html>",
+      "<html><head><title>Plan</title></head>",
+      "<body>",
+      "<p>One.</p>",
+      "",
+      "<p>Two.</p>",
+      "",
+      "<p>Three.</p>",
+      "</body></html>",
+      "",
+    ].join("\n");
+    const id = await newDocument(page, "html");
+    const proposal = await agentProposal(id, [
+      { op: "replace_text", old: "<p>One.</p>", new: "<p>One!</p>" },
+    ]);
+    expect(proposal.data.baseContentVersionId).toBeUndefined();
+    await personEdits(id, [
+      { op: "replace_text", old: "<p>Three.</p>", new: "<p>Three!</p>" },
+    ]);
+    await expect(
+      applyApprovedDocumentPatch(proposal, USER)
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await row(id)).content).not.toContain("<p>One!</p>");
   });
 });
 
@@ -1667,5 +1930,135 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     } as never);
     expect(h.askSlots).toEqual([]);
     expect(h.previews).toBe(0);
+  });
+
+  // Document 7684aee5 (15 Dec 2026): an agent wrote eleven asks with their
+  // JSON BARE (no ```json fence, the ask's fields at the top). The scanner
+  // saw no definition, so the door neither filed nor refused them.
+  const BARE = [
+    ":::synap-ask",
+    '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true}]}',
+    ":::",
+  ].join("\n");
+
+  it("an agent's ask with its JSON written bare is refused with the fix, nothing written, no slot", async () => {
+    const id = await newDocument();
+    h.agentAutoApply = true;
+    await expect(
+      asAgent(id, { ops: [{ op: "append", body: BARE }] })
+    ).rejects.toThrow(/not in a ```json block/);
+    expect((await row(id)).content).toBe(BODY);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an agent's edit that does not touch the bare asks already stored still applies", async () => {
+    const id = await newDocument(`${BODY}\n${BARE}\n`);
+    h.agentAutoApply = true;
+    const res = await asAgent(id, {
+      ops: [{ op: "replace_text", old: "on Friday", new: "on Monday" }],
+    });
+    expect(res.status).toBe("applied");
+    const { content } = await row(id);
+    expect(content).toContain("on Monday");
+    expect(content).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("a whole-text resend that leaves the stored bare asks byte-identical goes through (filed, then approved); one that adds or changes one is refused", async () => {
+    const stored = `${BODY}\n${BARE}\n`;
+    const id = await newDocument(stored);
+    const resend = stored.replace("on Friday", "on Monday");
+    const whole = async (content: string) =>
+      asAgent(id, {
+        baseRevision: (await row(id)).content_revision,
+        ops: [{ op: "replace_all", content }],
+      });
+    // An agent's replace_all is always a proposal: filed, not refused.
+    const res = await whole(resend);
+    expect(res.status).toBe("proposed");
+    const data = h.gate[h.gate.length - 1]!.data;
+    // …and its approval writes it, the unchanged block kept (the approval guard).
+    await applyApprovedDocumentPatch(
+      { targetId: id, agentUserId: AGENT, data } as never,
+      USER
+    );
+    const written = (await row(id)).content;
+    expect(written).toContain("on Monday");
+    expect(written).toContain(BARE);
+    // Adds a second copy: refused before anything is filed.
+    await expect(whole(`${written}\n${BARE}\n`)).rejects.toThrow(
+      /not in a ```json block/
+    );
+    // Changes the stored one: refused.
+    await expect(whole(written.replace("A1: where?", "A1?"))).rejects.toThrow(
+      /not in a ```json block/
+    );
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unattributed key (no agent, not an app sign-in): its bare op and its definition are refused before the gate; an app sign-in keeps its bytes", async () => {
+    const FULL = [{ permissions: ["*"] }];
+    const asKey = (clientId: string | null, body: string, id: string) =>
+      runWithGrant({ scopes: FULL, clientId } as never, () =>
+        applyDocumentPatch({
+          userId: USER,
+          documentId: id,
+          baseRevision: 1,
+          ops: [{ op: "append", body }],
+        })
+      );
+    const id = await newDocument();
+    const gateCalls = h.gate.length;
+    await expect(asKey(null, BARE, id)).rejects.toThrow(
+      /acts as no agent.*not in a ```json block/
+    );
+    await expect(asKey(null, DEFINITION, id)).rejects.toThrow(
+      /only an agent key/
+    );
+    expect(h.gate.length).toBe(gateCalls);
+    expect((await row(id)).content).toBe(BODY);
+    const res = await asKey("app_test", BARE, id);
+    expect(res.status).toBe("applied");
+    expect((await row(id)).content).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unclosed stored ask does not strand the document: a whole-text edit below it goes through", async () => {
+    const open = BARE.replace(/\n:::$/, "");
+    const id = await newDocument(`${BODY}\n${open}\n\nWe ship it.`);
+    const content = (await row(id)).content;
+    const res = await asAgent(id, {
+      baseRevision: 1,
+      ops: [{ op: "replace_all", content: content.replace("ship it", "ship") }],
+    });
+    expect(res.status).toBe("proposed");
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an edit that uncovers a stored definition (removes the comment around it) is judged: refused", async () => {
+    const id = await newDocument(`${BODY}\n<!--\n${DEFINITION}\n-->\n`);
+    h.agentAutoApply = true;
+    await expect(
+      asAgent(id, {
+        ops: [
+          { op: "replace_text", old: "<!--\n", new: "" },
+          { op: "replace_text", old: "\n-->", new: "" },
+        ],
+      })
+    ).rejects.toThrow(/makes a question block visible/);
+    expect((await row(id)).content).toContain("<!--");
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("a person's write of the same bare ask is stored as written", async () => {
+    const id = await newDocument();
+    const res = await applyDocumentPatch({
+      userId: USER,
+      documentId: id,
+      baseRevision: 1,
+      ops: [{ op: "append", body: BARE }],
+    });
+    expect(res.status).toBe("applied");
+    expect((await row(id)).content).toContain(BARE);
   });
 });

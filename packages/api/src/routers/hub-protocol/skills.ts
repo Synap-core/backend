@@ -6,11 +6,21 @@
  */
 
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { getRequestGrant } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
 import { skillsRouter as regularSkillsRouter } from "../skills.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
+import { readHowWeWorkHere } from "../../services/space-contract/space-start-read.js";
+import {
+  skillReadableByGrant,
+  skillsOutsideGrantMessage,
+} from "../../access/grant-door-fence.js";
+
+/** Contract wait of the skills read; the IS gives the whole read 5 s. */
+export const GENERATED_SKILL_WAIT_MS = 1_500;
 
 export const skillsRouter = router({
   /**
@@ -31,6 +41,18 @@ export const skillsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       assertMayActAs(ctx, input.userId);
+      // A bounded key (an AI turn under the person's Synap AI grant, an app)
+      // reads only the skills its `skill.read` reaches (EXECUTABLE_SKILLS,
+      // access/grant-door-fence.ts). A place no scope reaches is refused,
+      // naming the permission, before anything is read.
+      const grant = getRequestGrant();
+      const askedPlace = input.workspaceId ?? null;
+      if (!skillReadableByGrant(grant, askedPlace)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: skillsOutsideGrantMessage(askedPlace),
+        });
+      }
       const callerContext = await createHubProtocolCallerContext(
         input.userId,
         ctx.scopes || [],
@@ -84,9 +106,69 @@ export const skillsRouter = router({
         }
       }
       // One list, newest first — the order the single query used to return.
-      return rows.sort(
+      const sorted = rows.sort(
         (a: Row, b: Row) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+
+      // THE GENERATED ALWAYS-ON SKILL (space contract L2). The IS builds an
+      // agent turn's prompt from exactly this read (`approved: true`, active,
+      // pinned on the space), so the one skill that tells an agent how this
+      // space works is appended HERE: derived from the space's declarations at
+      // read time, never stored, never in a listing a person edits (only this
+      // IS-only door adds it). `autoLoad` puts it in the IS's core tier.
+      if (
+        input.workspaceId &&
+        input.approved === true &&
+        input.status === "active"
+      ) {
+        const how = await readHowWeWorkHere(
+          {
+            userId: input.userId,
+            agentUserId: ctx.agentUserId ?? null,
+            isHubProtocol: true,
+          },
+          input.workspaceId,
+          // The IS races the WHOLE skills read (this door's two paged queries
+          // and this wait) against 5 s (`SKILL_FETCH_TIMEOUT_MS`,
+          // dynamic-skill-loader.ts): a slow derivation must cost only this
+          // skill ("could not be read"), never every skill of the turn.
+          { timeoutMs: GENERATED_SKILL_WAIT_MS }
+        );
+        if (how) {
+          const at = new Date().toISOString();
+          sorted.push({
+            id: `generated:${how.slug}:${input.workspaceId}`,
+            slug: how.slug,
+            userId: input.userId,
+            workspaceId: input.workspaceId,
+            kind: "instruction",
+            name: how.name,
+            description: how.description,
+            body: how.body,
+            code: "",
+            category: "context",
+            executionMode: "sync",
+            timeoutSeconds: 0,
+            status: "active",
+            approved: true,
+            metadata: {
+              skillType: "instruction",
+              autoLoad: true,
+              generated: true,
+            },
+            createdAt: at,
+            updatedAt: at,
+          });
+        }
+      }
+      // Every page was read, so dropping a row the grant does not reach here
+      // cannot cost another row its place (as the box filter above).
+      return sorted.filter((r) =>
+        skillReadableByGrant(
+          grant,
+          (r.workspaceId as string | null | undefined) ?? null
+        )
       );
     }),
 
@@ -116,6 +198,16 @@ export const skillsRouter = router({
         workspaceId: input.workspaceId,
       });
 
+      // A skill the key's `skill.read` does not reach is absent to it, as a
+      // row the floor hides (EXECUTABLE_SKILLS).
+      if (
+        !skillReadableByGrant(
+          getRequestGrant(),
+          result.skill.workspaceId ?? null
+        )
+      ) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
+      }
       return result.skill;
     }),
 

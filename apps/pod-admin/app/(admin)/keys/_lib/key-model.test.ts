@@ -1,6 +1,7 @@
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CATEGORY_LABEL,
+  categoryLabel,
   categorize,
   holderHref,
   holderName,
@@ -9,11 +10,14 @@ import {
   managedKeys,
   normalizeScopes,
   isPodAppAccessKey,
+  keySpaceOptions,
   keyTypeCounts,
   queryKeys,
   type UnifiedKey,
   keysOfHolderHref,
+  KEY_STATUS_FILTERS,
 } from "./key-model";
+import { en, fr } from "./copy";
 
 const key = (over: Partial<UnifiedKey>): UnifiedKey => ({
   id: "k1",
@@ -74,9 +78,18 @@ describe("categorize", () => {
   });
 
   it("labels app, computer and agent with the vocabulary's nouns", () => {
-    expect(CATEGORY_LABEL.app).toBe("Connected app");
-    expect(CATEGORY_LABEL.computer).toBe("Computer");
-    expect(CATEGORY_LABEL.agent).toBe("Agent");
+    expect(categoryLabel("app")).toBe("Connected app");
+    expect(categoryLabel("computer")).toBe("Computer");
+    expect(categoryLabel("agent")).toBe("Agent");
+    // The rest come from the keys catalog, in en and fr (P2 slice 8).
+    expect(categoryLabel("cli")).toBe("Command line");
+    setAmbientCatalogLocale("fr");
+    try {
+      expect(categoryLabel("cli")).toBe("Ligne de commande");
+      expect(categoryLabel("system")).toBe("Système");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });
 
@@ -141,11 +154,87 @@ describe("keyStatus", () => {
   it("no expiry or a far one is active", () => {
     expect(keyStatus({ isActive: true })).toEqual({
       kind: "healthy",
-      label: "Active",
+      label: "Works",
+      quiet: true,
     });
     expect(
       keyStatus({ isActive: true, expiresAt: "2027-01-01T00:00:00Z" })
-    ).toEqual({ kind: "healthy", label: "Active" });
+    ).toEqual({
+      kind: "healthy",
+      label: "Works",
+      quiet: true,
+    });
+  });
+
+  // Deny by default (P5): an active key with no live grant may touch nothing.
+  // Rules out: "Active" read off isActive + expiry alone (the Synap AI key
+  // before the person sets its access said "Active").
+  it.each(["ungranted", "ended"] as const)(
+    "an active key whose access is %s says No access, a warning",
+    (access) => {
+      expect(keyStatus({ isActive: true, access })).toEqual({
+        kind: "stale",
+        label: en["status.noAccess"],
+      });
+      // It outranks "expiring soon": the key does nothing already.
+      expect(
+        keyStatus({ isActive: true, expiresAt: "2026-10-15T00:00:00Z", access })
+      ).toEqual({ kind: "stale", label: "No access" });
+    }
+  );
+
+  it("a granted key stays Active; revoked and expired still win over no access", () => {
+    expect(keyStatus({ isActive: true, access: "granted" })).toEqual({
+      kind: "healthy",
+      label: "Works",
+      quiet: true,
+    });
+    expect(keyStatus({ isActive: false, access: "ungranted" }).label).toBe(
+      "Revoked"
+    );
+    expect(
+      keyStatus({
+        isActive: true,
+        expiresAt: "2026-10-11T00:00:00Z",
+        access: "ungranted",
+      }).label
+    ).toBe("Expired");
+  });
+
+  it("No access has its copy in both catalogs", () => {
+    expect(en["status.noAccess"]).toBe("No access");
+    expect(fr["status.noAccess"]).toBe("Aucun accès");
+  });
+});
+
+describe("queryKeys status filter: expiry only", () => {
+  // `live` holds expired keys too: it says what it leaves out, never "Active".
+  it("names the default filter by its exception", () => {
+    expect(KEY_STATUS_FILTERS[0]).toEqual({
+      key: "live",
+      label: "Not revoked",
+    });
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-12T12:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("a key with no access that expires soon is still in the expiring filter", () => {
+    const soon = key({
+      id: "soon",
+      expiresAt: "2026-10-15T00:00:00Z",
+      access: "ungranted",
+    });
+    expect(
+      queryKeys(
+        [soon],
+        { search: "", type: null, status: "expiring" },
+        "recent"
+      ).map((k) => k.id)
+    ).toEqual(["soon"]);
   });
 });
 
@@ -164,7 +253,7 @@ describe("holderHref", () => {
       holderHref(
         key({ userId: "c 1", holder: { kind: "computer", name: "devbox" } })
       )
-    ).toBe("/computers/c%201");
+    ).toBe("/devices/c%201");
   });
 
   it("opens an agent's key on its agent page (the key's holder id)", () => {
@@ -197,7 +286,7 @@ describe("keyHref", () => {
           holder: { kind: "computer", name: "devbox" },
         })
       )
-    ).toBe("/computers/c1");
+    ).toBe("/devices/c1");
   });
 
   it("opens a space key with no holder page on its space's keys tab", () => {
@@ -209,7 +298,7 @@ describe("keyHref", () => {
           holder: { kind: "person", name: "x" },
         })
       )
-    ).toBe("/workspaces/ws1?tab=api-keys&focus=k%201");
+    ).toBe("/keys?space=ws1&focus=k%201");
   });
 
   it("is null for a pod-wide key with no holder page", () => {
@@ -260,7 +349,7 @@ describe("a pod app's access key is the app's, not a key to manage", () => {
   });
 
   it("a sign-in token keeps its App badge", () => {
-    expect(CATEGORY_LABEL[categorize(signIn)]).toBe(CATEGORY_LABEL.app);
+    expect(categoryLabel(categorize(signIn))).toBe(categoryLabel("app"));
   });
 });
 
@@ -362,5 +451,40 @@ describe("keysOfHolderHref: an agent's page opens its keys", () => {
     expect(new URL(href, "https://pod.test").searchParams.get("q")).toBe(
       "Scout & Co"
     );
+  });
+});
+
+describe("queryKeys space filter (a space's Keys door)", () => {
+  const keys = [
+    key({ id: "here", workspaceId: "ws1" }),
+    key({ id: "there", workspaceId: "ws2" }),
+    key({ id: "podwide", workspaceId: null }),
+  ];
+  const ids = (space: string | null) =>
+    queryKeys(keys, { search: "", type: null, status: "all", space }, "name")
+      .map((k) => k.id)
+      .sort();
+
+  it("keeps only the keys confined to the space, all of them without one", () => {
+    expect(ids("ws1")).toEqual(["here"]);
+    expect(ids(null)).toEqual(["here", "podwide", "there"]);
+  });
+});
+
+describe("keySpaceOptions", () => {
+  const spaces = [
+    { id: "ws1", name: "B" },
+    { id: "ws2", name: "A" },
+    { id: "ws3", name: "C" },
+  ];
+  it("offers the spaces holding a key, and the chosen one even with none", () => {
+    const keys = [key({ workspaceId: "ws1" })];
+    expect(keySpaceOptions(spaces, keys, null).map((o) => o.id)).toEqual([
+      "ws1",
+    ]);
+    expect(keySpaceOptions(spaces, keys, "ws3").map((o) => o.id)).toEqual([
+      "ws1",
+      "ws3",
+    ]);
   });
 });

@@ -25,6 +25,11 @@ import {
   parseProcessIdentity,
   getRequestProcess,
   parseRunnerState,
+  parseRunReport,
+  parseRunReason,
+  RUN_REASON_MAX,
+  runWithRunReport,
+  getRequestRunReport,
   getRequestRunnerState,
   RUNNER_STATES,
   runWithReportedModel,
@@ -405,5 +410,111 @@ describe("no grant for a verdict about the person (runWithoutGrant)", () => {
     );
     // No grant in force: a plain call.
     expect(runWithoutGrant(() => getRequestGrant())).toBeUndefined();
+  });
+});
+
+describe("the run report (0497)", () => {
+  const from = (h: Record<string, string>) => (name: string) => h[name];
+  const SID = "0F1E2D3C-4B5A-4968-8776-655443322110";
+
+  it("parses every header a worker's run sends, normalised", () => {
+    expect(
+      parseRunReport(
+        from({
+          "x-synap-session": SID,
+          "x-synap-running":
+            "Mac-A:42:1761600000000, junk,mac-a:42:1761600000000",
+          "x-synap-run-exit": "137",
+          "x-synap-run-verdict": "Done",
+          "x-synap-runner": "synap-worker/1.4.0",
+          "x-synap-runner-mode": "once",
+        })
+      )
+    ).toEqual({
+      sessionId: SID.toLowerCase(),
+      running: ["mac-a:42:1761600000000"],
+      exitCode: "137",
+      verdict: "done",
+      launchedBy: "worker",
+      once: true,
+    });
+    expect(parseRunReport(from({ "x-synap-run-exit": "SIGTERM" }))).toEqual({
+      exitCode: "SIGTERM",
+    });
+  });
+
+  it("drops what does not parse, and says nothing when nothing does", () => {
+    expect(
+      parseRunReport(
+        from({
+          "x-synap-session": "not-a-uuid",
+          "x-synap-running": "junk",
+          "x-synap-run-exit": "exit 1",
+          "x-synap-run-verdict": "great",
+          "x-synap-runner": "claude-code/2.0",
+          "x-synap-runner-mode": "forever",
+        })
+      )
+    ).toBeUndefined();
+  });
+
+  it("the reason (0537) rides with the verdict: decoded, one line, capped; never without a verdict", () => {
+    const why =
+      "un environnement inscriptible est nécessaire pour créer le pack Musique.";
+    // What the CLI sends: percent-encoded UTF-8 (a header must be a ByteString).
+    expect(
+      parseRunReport(
+        from({
+          "x-synap-run-verdict": "blocked",
+          "x-synap-run-reason": encodeURIComponent(why),
+        })
+      )
+    ).toEqual({ verdict: "blocked", reason: why });
+    // No verdict: the reason is not kept, and alone it says nothing.
+    expect(
+      parseRunReport(from({ "x-synap-run-reason": encodeURIComponent(why) }))
+    ).toBeUndefined();
+    // A reason that does not decode is dropped; the verdict stands.
+    expect(
+      parseRunReport(
+        from({ "x-synap-run-verdict": "failed", "x-synap-run-reason": "100%" })
+      )
+    ).toEqual({ verdict: "failed" });
+  });
+
+  it("parseRunReason: control characters become one space, cut to RUN_REASON_MAX whole characters", () => {
+    expect(parseRunReason(encodeURIComponent("a\u0000b\n\tc\u2028d  e"))).toBe(
+      "a b c d e"
+    );
+    expect(parseRunReason(encodeURIComponent("é".repeat(400)))).toBe(
+      "é".repeat(RUN_REASON_MAX)
+    );
+    const emoji = parseRunReason(encodeURIComponent("😀".repeat(400)))!;
+    expect(Array.from(emoji)).toHaveLength(RUN_REASON_MAX);
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF]$/);
+    expect(parseRunReason(encodeURIComponent(" \n "))).toBeUndefined();
+    expect(parseRunReason("%E9")).toBeUndefined();
+    expect(parseRunReason(undefined)).toBeUndefined();
+  });
+
+  it("parseRunReason: invisible bidi and zero-width marks are dropped, joiners kept", () => {
+    expect(
+      parseRunReason(
+        encodeURIComponent(
+          "pay \u202Eexe.txt\u202C\u2066x\u2069\u200By\u200E\u200F\uFEFFz"
+        )
+      )
+    ).toBe("pay exe.txtxyz");
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    expect(parseRunReason(encodeURIComponent(family))).toBe(family);
+  });
+
+  it("rides the request: read inside, gone outside", () => {
+    expect(
+      runWithRunReport(from({ "x-synap-runner-mode": "once" }), () =>
+        getRequestRunReport()
+      )
+    ).toEqual({ once: true });
+    expect(getRequestRunReport()).toBeUndefined();
   });
 });

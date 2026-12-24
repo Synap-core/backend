@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => {
   const dir = `${process.env.TMPDIR ?? "/tmp"}/pod-updates-status-${process.pid}-${Date.now()}`;
   process.env.SYNAP_LAST_UPDATE_PATH = `${dir}/last-update.json`;
+  process.env.SYNAP_AUTO_UPDATE_STATUS_PATH = `${dir}/auto-update.json`;
   return {
     dir,
     settings: undefined as unknown,
@@ -123,6 +124,7 @@ async function status() {
       settings: { auto: boolean; channel: string; explicit: boolean } | null;
       settingsRead: string;
       lastUpdate: { read: string; outcome?: Record<string, unknown> };
+      host: Record<string, unknown> & { read: string };
     };
   };
 }
@@ -270,6 +272,65 @@ describe("GET /api/provision/status → updates", () => {
     const body = await status();
     expect(body.updates.settings).toBeNull();
     expect(body.updates.settingsRead).toBe("failed");
+  });
+});
+
+describe("GET /api/provision/status → updates.host (founder, 11 Dec 2026)", () => {
+  const HOST = join(h.dir, "auto-update.json");
+  const reset = async () => {
+    const { mkdirSync, rmSync } = await import("node:fs");
+    mkdirSync(h.dir, { recursive: true });
+    rmSync(HOST, { recursive: true, force: true });
+  };
+
+  it("before the first heal tick: absent", async () => {
+    await reset();
+    const body = await status();
+    expect(body.updates.host).toEqual({ read: "absent" });
+  });
+
+  it("carries what the host does and where each value came from", async () => {
+    await reset();
+    writeFileSync(
+      HOST,
+      JSON.stringify({
+        version: 1,
+        checkedAt: "2026-12-11T10:02:00Z",
+        timer: "enabled",
+        effective: {
+          auto: true,
+          channel: "fast",
+          window: "03:00-05:00",
+          pinned: false,
+        },
+        source: {
+          auto: "pod",
+          channel: "pod",
+          window: "default",
+          pinned: "default",
+        },
+        operator: "absent",
+        pod: { read: "ok", auto: true, channel: "fast", explicit: true },
+      })
+    );
+    const body = await status();
+    expect(body.updates.host).toMatchObject({
+      read: "ok",
+      timer: "enabled",
+      effective: { auto: true, channel: "fast" },
+      source: { auto: "pod", channel: "pod" },
+      pod: { read: "ok", explicit: true },
+    });
+  });
+
+  // Catches: a host file the backend cannot read folded into "absent" (the
+  // CP and the page would say "the host has not reported yet" forever).
+  it("a failed read is unreadable, never absent", async () => {
+    await reset();
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(HOST); // a directory where the file should be: EISDIR
+    const body = await status();
+    expect(body.updates.host.read).toBe("unreadable");
   });
 });
 

@@ -30,8 +30,6 @@
  * still caught by the per-file count):
  *   - views.ts: whiteboard VIEW content (tldraw JSON, the Yjs canonical for a
  *     whiteboard). Different semantics; the plan leaves whiteboards untouched.
- *   - sync.ts: `/receive-file`, the federation replica write of a remote pod's
- *     file under the remote's own key. Out of the content plane.
  */
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -47,10 +45,6 @@ const EXEMPT: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason:
       "whiteboard view content (tldraw JSON), not the text content plane — `save` and `updateContent` (the hub/MCP/approval canvas door, 32710558d) each push it to the Yjs canonical key",
-  },
-  "packages/api/src/routers/sync.ts": {
-    count: 1,
-    reason: "federation replica write under the remote pod's key",
   },
 };
 
@@ -160,9 +154,14 @@ describe("document content has ONE write door", () => {
  */
 const CREATE_EXEMPT: Record<string, { count: number; reason: string }> = {
   "packages/api/src/routers/views.ts": {
-    count: 4,
+    count: 3,
     reason:
-      "whiteboard/canvas VIEW content (tldraw JSON) — create ×2, `save` and `updateContent` canvas writes",
+      "whiteboard/canvas VIEW content (tldraw JSON) — create, `save` and `updateContent` canvas writes",
+  },
+  "packages/api/src/services/whiteboards/scoped-board.ts": {
+    count: 1,
+    reason:
+      "the empty canvas (tldraw JSON `{}`) of a place's board, made by the one board resolver (moved out of views.ts)",
   },
   "packages/database/src/utils/create-default-whiteboard.ts": {
     count: 1,
@@ -174,7 +173,8 @@ const CREATE_EXEMPT: Record<string, { count: number; reason: string }> = {
   },
   "packages/api/src/routers/sync.ts": {
     count: 1,
-    reason: "federation replica write under the remote pod's key",
+    reason:
+      "federation replica write, under the peer's own namespace sync/<peerId>/ (sync-replica-scope.ts)",
   },
   "packages/api/src/utils/store-entity-source-blob.ts": {
     count: 1,

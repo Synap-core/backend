@@ -22,8 +22,8 @@ import "dotenv/config";
 import { Hono, type Context as HonoContext } from "hono";
 import { HTTPException } from "hono/http-exception";
 
-import { logger } from "hono/logger";
 import { redactSecretPath } from "./middleware/redact-secret-path.js";
+import { responseCompression } from "./middleware/response-compression.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { POD_FEATURES } from "@synap-core/types/device";
 import { secureHeaders } from "hono/secure-headers";
@@ -57,6 +57,7 @@ import {
   refuseGuestSession,
   podAccessOf,
   appSessionMiddleware,
+  mcpToolTimings,
 } from "@synap/api";
 import { serve } from "@hono/node-server";
 import { parseProcessRole, stopBoss, stopLocalSyncDriver } from "@synap/jobs";
@@ -70,10 +71,12 @@ import {
   watchPodRateLimits,
 } from "./middleware/security.js";
 import { usageTelemetry } from "./middleware/usage-telemetry.js";
+import { accessLog } from "./middleware/access-log.js";
 import { eventLoopWatch } from "./status/event-loop-watch.js";
 import { configuredPodAdminBase } from "./pod-admin-config.js";
 import { registerInviteBounce } from "./invite-bounce.js";
 import { registerLinkCloudBounce } from "./link-cloud-bounce.js";
+import { registerCodeHostBounce } from "./code-host-bounce.js";
 import {
   dispatchOpen,
   OPEN_CLIENT_PARAM,
@@ -84,7 +87,11 @@ import {
   packageUpdateOpenTarget,
   podAdminBrowserUrl,
 } from "./open-dispatch.js";
-import { setupEventBroadcasting, skillRuntimeHealth } from "@synap/api";
+import {
+  cachedSearchReadiness,
+  setupEventBroadcasting,
+  skillRuntimeHealth,
+} from "@synap/api";
 import { configureLocalMode, safeTokenEqual } from "@synap/auth";
 import { buildKratosProxyTargetUrl } from "./kratos-proxy-url.js";
 import { trpcSessionGate } from "./trpc-session-gate.js";
@@ -285,6 +292,12 @@ if (!hasConfiguredOrigins() && process.env.NODE_ENV === "production") {
   );
 }
 
+// Compression OUTERMOST, before every other middleware: the ones below read
+// and rebuild bodies (tRPC envelope, 5xx sanitizer), so they must see plain
+// JSON, and the compressor must see the final answer. Streams are never
+// encoded; see middleware/response-compression.ts.
+app.use("*", responseCompression());
+
 // Every /trpc answer is a tRPC response, the refusals below included (the
 // CORS 403, the size limit's 413, the rate limit's 429, the session gate's
 // 401): OUTERMOST on /trpc, so it sees what every middleware answered. See
@@ -297,7 +310,7 @@ app.use("*", publicDoorTransport);
 app.use("*", podEdgeCorsMiddleware);
 
 // Security Middleware
-app.use("*", requestSizeLimit); // Max 10MB requests
+app.use("*", requestSizeLimit); // 10MB a body, by the bytes that arrive
 // Mounted on "*" BEFORE every route, so tRPC and the backend's own
 // /.ory/kratos/public/* proxy (pod-admin's whoami) are keyed alike.
 // Usage telemetry (0364) wraps the limiter so it counts the limiter's own
@@ -323,15 +336,12 @@ apiLogger.info("Security middleware registered");
 // HTTP Cache Headers — see pod-edge-cors.ts (extracted verbatim, Sites W3).
 app.use("*", httpCacheHeadersMiddleware);
 
-// Logging — the path is redacted first: two routes carry their capability IN
-// the path (calendar ICS feed, agent setup hand-off), and a subscribed calendar
-// client would otherwise write its permanent token to stdout every 5 minutes.
-app.use(
-  "*",
-  logger((message, ...rest) =>
-    console.log(redactSecretPath(message), ...rest.map(String))
-  )
-);
+// Logging — one line in, one line out, with the time, the calling key's id
+// prefix and the client (middleware/access-log.ts). The path is redacted first:
+// routes carry their capability IN the path (calendar ICS feed, agent setup
+// hand-off), and a subscribed calendar client would otherwise write its
+// permanent token to stdout every 5 minutes.
+app.use("*", accessLog());
 
 // Data check for /health — see status/pod-data-status.ts for why a data alarm
 // is a body field ("degraded" + `data`) and never a non-200.
@@ -354,14 +364,19 @@ const podAuthHealth = cachedAuthHealth({
       : process.env.KRATOS_PUBLIC_URL || "http://localhost:4433",
 });
 
+// Search readiness for /health — Typesense's own /health (ok:true), the same
+// read as the pod's `search` resource alert (@synap/search readiness.ts).
+const podSearchHealth = cachedSearchReadiness();
+
 // Health check (public, no auth). HTTP 200 whenever the process serves.
 app.get("/health", async (c) => {
-  const [data, authHealth] = await Promise.all([
+  const [data, authHealth, searchHealth] = await Promise.all([
     podDataHealth(),
     podAuthHealth(),
+    podSearchHealth(),
   ]);
   return c.json({
-    status: healthStatusFor(data, authHealth),
+    status: healthStatusFor(data, authHealth, searchHealth),
     // ready · starting (boot hooks still running) · unknown (data check could
     // not answer). Body-only, like `data`: see readinessFor.
     readiness: readinessFor(data, startupHooksState()),
@@ -381,7 +396,7 @@ app.get("/health", async (c) => {
     //
     // DO NOT gate a deploy check on this field: it is not derived from the
     // running build, so it looks identical whether or not a deploy landed.
-    apiTypesVersion: "1.34.3",
+    apiTypesVersion: "1.34.6",
     mode: "multi-user",
     auth: "ory-stack",
     // Feature marks a client reads before it uses a newer door (0395:
@@ -398,6 +413,14 @@ app.get("/health", async (c) => {
     // Kratos /health/ready: "not_ready" also reads "degraded" (the CP health
     // check counts it as a failed check). `auth` above stays the stack name.
     authHealth,
+    // Typesense /health: "not_ready" (wedged, loading, or not answering) also
+    // reads "degraded"; "unknown" = no search engine configured. Status, time
+    // and a fixed phrase only (never the host or the raw error).
+    search: {
+      status: searchHealth.status,
+      checkedAt: searchHealth.checkedAt,
+      ...(searchHealth.error ? { error: searchHealth.error } : {}),
+    },
     // Where code skills run (intelligence-service, or the pod's runner pool)
     // and, for the pool, whether it can: `unavailable` + `reason` when a
     // runner cannot start. Body-only, like `data`.
@@ -643,6 +666,10 @@ registerInviteBounce(app);
 // Where the CP's claim-access hop lands (`link-cloud-bounce.ts`).
 registerLinkCloudBounce(app);
 
+// ─── /admin/code-host → this pod's console code-host card ────────────────
+// Where the CP's GitHub confirm page sends the person back (`code-host-bounce.ts`).
+registerCodeHostBounce(app);
+
 // ── Deep-link bounce (public, no auth) ──────────────────────────────────────
 // An https URL — clickable anywhere (Discord, email, chat). Humans hitting
 // proposal | entity | view | automation | session (and an untyped uuid) 302
@@ -713,6 +740,8 @@ function applyOpenDispatch(
     view: c.req.query("view"),
     // `?flowType=` addresses a RUN (`{flowType, id}`); kept only on a run link.
     flowType: c.req.query("flowType"),
+    // `?surface=` opens the object's page on one attached surface.
+    surface: c.req.query("surface"),
   });
   // Same URL 302s or 200s by User-Agent — never let a CDN cache the bot bounce
   // for a human (or the reverse). `?client=` is part of the URL, so it varies
@@ -1111,6 +1140,17 @@ app.post(
   }
 );
 
+// Renderer host modules at sha-addressed, immutable URLs (decision a2e3315c):
+// pod admin reads `renderers.hostModuleManifest`, then each module here, and
+// the browser keeps each one across page loads. Same principals as the
+// `renderers.hostModules` query (see routers/renderer-modules.ts).
+import { createRendererModulesRouter } from "./routers/renderer-modules.js";
+import { rendererModulesDeps } from "./routers/renderer-modules-deps.js";
+app.route(
+  "/api/renderers/modules",
+  createRendererModulesRouter(rendererModulesDeps)
+);
+
 // AI Providers — public model discovery for the synap CLI (keys never returned)
 import { providersRouter } from "./routers/providers.js";
 app.route("/api/hub/providers", providersRouter);
@@ -1139,6 +1179,12 @@ app.route("/api/provision", provisionRouter);
 
 import { federationRouter } from "./routers/federation.js";
 app.route("/api/federation", federationRouter);
+// Provider account access (contract b64cc9f4, Pod item 4): the federation
+// issuer's one-time setup/recovery link, `POST /api/federation/account-access`.
+// Contract: @synap-core/types/account-recovery (AccountAccess*).
+import { createAccountAccessRouter } from "./routers/federation-account-access.js";
+import { accountAccessDeps } from "./routers/federation-account-access-deps.js";
+app.route("/api/federation", createAccountAccessRouter(accountAccessDeps));
 
 // Account recovery (pod recovery codes, Cloud trust, "Can't sign in?" doors).
 // Contract: @synap-core/types/account-recovery.
@@ -1171,6 +1217,11 @@ app.route("/api/backup", createBackupKitRouter(backupKitDeps));
 // Connector sync endpoint (ES256 JWT from CP, pulls records from Nango)
 import { connectorsRouter as connectorsRestRouter } from "./routers/connectors.js";
 app.route("/api/connectors", connectorsRestRouter);
+
+// Code-host events (ES256 JWT from CP, bound to the body's hash): the GitHub
+// App deliveries the CP forwards to pods holding a verified connection.
+import { codeHostEventsRouter } from "@synap/api";
+app.route("/api/code-host", codeHostEventsRouter);
 
 // Unified inbound webhook surface — all third-party providers under /api/webhooks/*
 // Auth is per-provider (HMAC, Bearer token, or static secret — handled inside each router).
@@ -1308,9 +1359,11 @@ app.route("/api/files", fileUploadApp);
 
 // Dictation speech-to-text (multipart — not tRPC). Pod → IS over Hub Protocol.
 // GET|POST /api/media/transcribe — auth applied inside mediaTranscribeApp.
-// Each POST is a paid Whisper call, so it shares the AI limit with chat. Hono
-// runs middleware in registration order: this MUST precede the route mount.
-app.use("/api/media/transcribe", aiRateLimitMiddleware);
+// Each POST is a paid Whisper call, so it shares the AI limit with chat. The
+// GET is a status read (Home asks once per visit): it is NOT charged, or the
+// reads alone would spend the shared AI budget. Hono runs handlers in
+// registration order: this MUST precede the route mount.
+app.post("/api/media/transcribe", aiRateLimitMiddleware);
 app.route("/api/media", mediaTranscribeApp);
 
 // AI rate limiting — charged once per AI procedure in the request, batched or
@@ -1734,6 +1787,12 @@ process.on("uncaughtException", (error) => {
       await usageTelemetry.flushNow();
     } catch (err) {
       apiLogger.error({ err }, "Error flushing usage telemetry");
+    }
+    try {
+      mcpToolTimings.stop();
+      await mcpToolTimings.flushNow();
+    } catch (err) {
+      apiLogger.error({ err }, "Error flushing MCP tool timings");
     }
     try {
       await stopBoss();

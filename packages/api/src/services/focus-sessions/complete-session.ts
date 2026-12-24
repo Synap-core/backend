@@ -68,13 +68,16 @@ import {
   setSessionStatus,
   setRunStatus,
   oweSlotTransitions,
-  LIVE_RUN_STATUSES,
   workUnitActorOf,
   type WorkUnitActor,
 } from "@synap/database";
 import { WORKER_TARGET_REASONS } from "@synap-core/types/workers";
-import { isDeliverableOutstanding } from "@synap-core/types/units";
+import {
+  isDeliverableOutstanding,
+  LIVE_RUN_STATUSES,
+} from "@synap-core/types/units";
 import { ASK_LIMITS } from "@synap-core/types/ask";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type { FocusSession } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { retirementForClose } from "./owed-outputs.js";
@@ -88,13 +91,11 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../../utils/permission-check.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
-import { logEvent } from "../../lib/event-helpers.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_CLOSED_EVENT_TYPE,
 } from "./close-event.js";
 import {
   isTerminalSessionStatus,
@@ -106,7 +107,10 @@ import {
   cancelRecordMetadataSql,
   type SessionCancelRecord,
 } from "./cancel-session.js";
-import type { SessionVerdict } from "@synap-core/types/focus-sessions";
+import {
+  sessionClosedAs,
+  type SessionVerdict,
+} from "@synap-core/types/focus-sessions";
 import { loadSessionEvaluationSummary } from "./evaluations/record.js";
 import {
   boundReason,
@@ -120,6 +124,10 @@ import {
   type WaitingAtClose,
 } from "./close-not-done.js";
 import { sessionNameField } from "./session-update-goal.js";
+import {
+  NOT_TAKEN_REPORT_KEY,
+  type NotTakenRecord,
+} from "./session-closed-as.js";
 import { createLogger } from "@synap-core/core";
 import {
   isPinnedStrategy,
@@ -129,6 +137,7 @@ import {
 import { settleParentAutomationRunFromChild } from "@synap/jobs";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { FOLLOWED_VIA_METADATA_KEY } from "./follow-markers.js";
+import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
 
 const logger = createLogger({ module: "complete-focus-session" });
 
@@ -138,6 +147,13 @@ export const SESSION_FAILED_RUN_ERROR = "The session closed as failed.";
 export interface CompleteFocusSessionParams {
   sessionId: string;
   userId: string;
+  /**
+   * The move that caused this close (a reaction, a Wait): recorded on the
+   * session's transition, its retired slots' transitions AND its owed
+   * `closed` fact, so a rule that hears the fact counts one link deeper.
+   * Absent: the close starts a chain.
+   */
+  cause?: TransitionCause | null;
   agentUserId?: string;
   /** Short human-readable outcome — surfaced in session lists. */
   summary?: string;
@@ -184,6 +200,14 @@ export interface CompleteFocusSessionParams {
    * a run's end) passes the system.
    */
   actor?: WorkUnitActor;
+  /**
+   * The step is SKIPPED: an arm of a decision that chose another option (P5,
+   * `decision-arms.ts`). Recorded on `verification_report.notTaken`, which
+   * the dependency rule reads as `skipped` (it holds none of its
+   * dependents). Read only on a `cancelled` close by the system actor; a
+   * caller-sent report never carries it.
+   */
+  notTaken?: NotTakenRecord;
 }
 
 /** One of the closing agent's still-open questions, as the refusal lists it. */
@@ -482,20 +506,27 @@ export type CompleteFocusSessionResult = {
 };
 
 /**
- * The report this close writes: the caller's, with any `closedNotDone` it
- * sent dropped (this door alone writes it), plus the door's own record. An
+ * The report this close writes: the caller's, with any `closedNotDone` or
+ * `notTaken` it sent dropped (this door alone writes them: a sent `notTaken`
+ * would free the step's dependents), plus the door's own records. An
  * explicit `null` (clear the report) stays `null`.
  */
 export function withoutCallerCloseRecord(
   report: Record<string, unknown> | null | undefined,
-  closedNotDone: ClosedNotDoneRecord | undefined
+  closedNotDone: ClosedNotDoneRecord | undefined,
+  notTaken?: NotTakenRecord
 ): Record<string, unknown> | null | undefined {
   if (report === null) return null;
+  const own = {
+    ...(closedNotDone ? { closedNotDone } : {}),
+    ...(notTaken ? { [NOT_TAKEN_REPORT_KEY]: notTaken } : {}),
+  };
   if (report === undefined)
-    return closedNotDone ? { closedNotDone } : undefined;
+    return Object.keys(own).length > 0 ? own : undefined;
   const rest = { ...report };
   delete rest.closedNotDone;
-  return closedNotDone ? { ...rest, closedNotDone } : rest;
+  delete rest[NOT_TAKEN_REPORT_KEY];
+  return { ...rest, ...own };
 }
 
 /**
@@ -621,9 +652,15 @@ export async function completeFocusSession(
   // `closedNotDone` is written by this door only: a caller-sent one is
   // dropped. An explicit `null` report (clear it) is honoured as sent; the
   // record then lives in the room line, the close event and the result.
+  // A skip (P5) is the system's, on a cancel only (`decision-arms.ts`).
+  const notTaken =
+    terminalStatus === "cancelled" && params.actor?.kind === "system"
+      ? params.notTaken
+      : undefined;
   const verificationReport = withoutCallerCloseRecord(
     params.verificationReport,
-    closedNotDone
+    closedNotDone,
+    notTaken
   );
 
   // Lifecycle close must not be blocked by session forceProposeWrites (pack mode).
@@ -822,7 +859,14 @@ export async function completeFocusSession(
     unfinishedOutputs,
   });
 
-  const [updated] = await db.transaction(async (tx) => {
+  // The close's event (plan E2): owed in the transaction below, with the
+  // data it carries. Its grade is read HERE, outside the transaction: a read
+  // on the pool from inside it would hold the row lock for a second
+  // connection (and, on a one-connection database, wait on itself).
+  const grades = await loadSessionEvaluationSummary(session);
+  const closeVerdict = grades.verdict;
+  let closeOwed: OwedEvent | undefined;
+  const updated = await db.transaction(async (tx) => {
     // Every exit may retire a slot now, so every exit reads the array under
     // the lock it writes it with.
     const [locked] = await tx
@@ -882,6 +926,7 @@ export async function completeFocusSession(
       to: terminalStatus,
       actor: params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
       reason: params.cancelReason ?? null,
+      cause: params.cause ?? null,
       set: {
         closedAt: new Date(),
         ...(retirement ? { expectedOutputs: retirement.outputs } : {}),
@@ -907,9 +952,44 @@ export async function completeFocusSession(
         actor:
           params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
         reason: `Its session was ${terminalStatus}.`,
+        cause: params.cause ?? null,
       });
     }
-    return rows;
+    // THE CLOSE EVENT is OWED here, in the close's own transaction
+    // (durable-events plan E2, FULL delivery): it commits iff the close does.
+    // The one owed fact is BOTH halves: its delivery appends the ONE `events`
+    // history row (through the shared repository, so its hooks run) and only
+    // then fans out to every reactor; the sweeper delivers it if the dispatch
+    // after commit is lost. Its data is the close as it now stands, with the
+    // grade read before the transaction (the close changes neither the
+    // criteria nor their evaluations).
+    const closed = rows[0];
+    // No row moved (the session is gone): nothing is closed, so nothing
+    // above commits either (its questions stay open) and no fact is owed.
+    if (!closed) {
+      throw new Error(
+        `Focus session ${sessionId} was not closed: no row moved`
+      );
+    }
+    closeOwed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_CLOSE_ACTION,
+      subjectId: closed.id,
+      userId: params.userId,
+      workspaceId: closed.workspaceId,
+      sessionId: closed.id,
+      agentUserId: params.agentUserId ?? null,
+      source: params.agentUserId ? "intelligence" : "api",
+      data: closeEventDataOf(closed, {
+        userId: params.userId,
+        summary,
+        verdict: closeVerdict,
+        closedNotDone,
+      }),
+      cause: params.cause ?? null,
+      delivery: "full",
+    });
+    return closed;
   });
 
   // A successful close drops this subject from that playbook's pin list.
@@ -1068,12 +1148,23 @@ export async function completeFocusSession(
   // The grade at close. For a person's close it is computed, never enforced
   // (founder decision: their close never blocks on criteria); an agent's
   // `closed` was checked above (F11). Unmet required criteria are said out loud.
-  const { verdict } = await loadSessionEvaluationSummary(updated);
+  const verdict = closeVerdict;
   if (verdict.requiredUnmet > 0) {
     warnings.push(
       `${verdict.requiredUnmet} required criteri${verdict.requiredUnmet === 1 ? "on" : "a"} not met — session closed anyway, flagged.`
     );
   }
+
+  // Closed without passing the goal's criterion it was started for: never
+  // required, so the count above does not say it.
+  const goalNotPassed =
+    terminalStatus === "closed"
+      ? goalCriteriaNotPassedLine(
+          { trackId: session.trackId ?? null, criteria: grades.criteria },
+          grades.evaluations
+        )
+      : null;
+  if (goalNotPassed) warnings.push(goalNotPassed);
 
   // The override is said where the person reads the work: ONE system line in
   // the session's room (no room is minted for it). The close has committed; a
@@ -1101,62 +1192,12 @@ export async function completeFocusSession(
   }
 
   // ── THE CLOSE EVENT ────────────────────────────────────────────────────────
-  // Closing a session is a fact about the work, and until now it left no trace
-  // anyone could react to or read back: no automation could fire on it, the
-  // unblock reactor had nothing to listen for, and the Why spine had no row.
-  //
-  // BOTH halves are required and they are not substitutes. `emitSideEffects` is
-  // the TRANSIENT reactor hop (pg-boss): it reaches the automation trigger
-  // matcher and the webhook fan-out, and it is gone the moment it is handled.
-  // `logEvent` is the PERSISTED history row on the events spine — the only half
-  // a later reader (session history, the Why pane) can ever see. Emitting only
-  // the first is the integration-continent defect: live firing with no history.
-  const eventData = {
-    sessionId: updated.id,
-    workspaceId: updated.workspaceId,
-    projectId: updated.projectId,
-    userId: params.userId,
-    subjectId: updated.subjectEntityId,
-    playbookId: updated.playbookId,
-    origin: updated.origin,
-    goal: updated.goal,
-    status: updated.status,
-    ...(summary !== undefined ? { summary } : {}),
-    // Additive: reactors that do not know it ignore it.
-    verdict,
-    ...(closedNotDone ? { closedNotDone } : {}),
-    // How the run ended, as a playbook link reads it (`run_ended`): `done`
-    // only when it closed with no required work left open; and whether the
-    // session was only ATTACHED to its playbook, not run under it.
-    closedAs:
-      updated.status === "closed" && !closedNotDone ? "done" : "not_done",
-    attached:
-      (updated.metadata as Record<string, unknown> | null)?.[
-        FOLLOWED_VIA_METADATA_KEY
-      ] != null,
-  };
-
-  await logEvent(params.userId, FOCUS_SESSION_CLOSED_EVENT_TYPE, eventData, {
-    subjectId: updated.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: params.agentUserId ? "intelligence" : "api",
-    ...(params.agentUserId
-      ? { metadata: { agentUserId: params.agentUserId } }
-      : {}),
-  });
-
-  // `emitSideEffects` composes `${subjectType}.${action}.completed`, which is
-  // exactly FOCUS_SESSION_CLOSED_EVENT_TYPE — the constants are the SAME two
-  // halves, so the emitted type and the persisted type can never diverge.
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_CLOSE_ACTION,
-    subjectId: updated.id,
-    userId: params.userId,
-    workspaceId: updated.workspaceId,
-    sessionId: updated.id,
-    data: eventData,
-  });
+  // Owed in the close's transaction above (FULL delivery): delivered now,
+  // after commit. One fact, both halves: the persisted `events` row (the Why
+  // spine, session history, Hub SSE) is appended FIRST, then the reactors
+  // (the automation matcher, the unblock reactor, webhooks...), each once.
+  // Never throws; what fails stays owed and the sweeper retries it.
+  if (closeOwed) await dispatchOwed(closeOwed);
 
   return {
     session: updated,
@@ -1213,4 +1254,48 @@ async function unpinClosedSubject(session: {
       "closed session did not drop its pin"
     );
   }
+}
+
+/** The `focus_session.closed` event's data (`SessionClosedPayload`). */
+type CloseEventData = Record<string, unknown>;
+
+/**
+ * The close event's data, from the closed row: built ONCE, in the close's
+ * transaction (owed) and logged and emitted after commit, the same object.
+ */
+function closeEventDataOf(
+  closed: FocusSession,
+  close: {
+    userId: string;
+    summary: string | undefined;
+    verdict: SessionVerdict;
+    closedNotDone: ClosedNotDoneRecord | undefined;
+  }
+): CloseEventData {
+  const { summary, verdict, closedNotDone } = close;
+  return {
+    sessionId: closed.id,
+    workspaceId: closed.workspaceId,
+    projectId: closed.projectId,
+    userId: close.userId,
+    subjectId: closed.subjectEntityId,
+    playbookId: closed.playbookId,
+    origin: closed.origin,
+    goal: closed.goal,
+    status: closed.status,
+    ...(summary !== undefined ? { summary } : {}),
+    // Additive: reactors that do not know it ignore it.
+    verdict,
+    ...(closedNotDone ? { closedNotDone } : {}),
+    // How the run ended, as a playbook link reads it (`run_ended`) and the
+    // dependency rule reads "delivered": THE derivation (`sessionClosedAs`);
+    // and whether the session was only ATTACHED to its playbook, not run
+    // under it. Every exit is terminal; a status that is not reads not_done.
+    closedAs:
+      sessionClosedAs(closed.status, closedNotDone != null) ?? "not_done",
+    attached:
+      (closed.metadata as Record<string, unknown> | null)?.[
+        FOLLOWED_VIA_METADATA_KEY
+      ] != null,
+  };
 }

@@ -56,7 +56,9 @@ import {
   type TransitionWait,
 } from "@synap-core/types/lifecycle";
 import { insertTransitionOutbox } from "./transition-outbox.js";
+import { bindHoldWaits } from "../waits/hold-waits.js";
 import { transitionStamp } from "./transition-stamp.js";
+import { entityFactWorkspaceId } from "../../utils/home-space-visibility.js";
 import {
   HoldRefusedError,
   assertHoldWaitRefOwned,
@@ -256,9 +258,10 @@ export interface ApplyStatusMoveInput {
    */
   strict?: boolean;
   /**
-   * The caller's lens. Stamped on the transition when the target itself has no
-   * workspace (a pod-wide kind), so the trigger hop — workspace-scoped — can
-   * still match it, exactly as `entities.update` routes a pod-wide entity.
+   * The caller's lens. Stamped on the transition only when neither the
+   * target nor the entity names a space (an un-homed pod-wide row,
+   * `entityFactWorkspaceId`), so the trigger hop — workspace-scoped — can
+   * still match it, exactly as `entities.update` routes such an entity.
    */
   lensWorkspaceId?: string | null;
   /**
@@ -471,7 +474,12 @@ export async function applyStatusMove(
 
     const fromOption = findLifecycleOption(target.lifecycle, current);
     const [profileRow] = await tx
-      .select({ type: entities.type, properties: entities.properties })
+      .select({
+        type: entities.type,
+        properties: entities.properties,
+        workspaceId: entities.workspaceId,
+        homeWorkspaceId: entities.homeWorkspaceId,
+      })
       .from(entities)
       .where(eq(entities.id, target.entityId))
       .limit(1);
@@ -502,12 +510,25 @@ export async function applyStatusMove(
       ...(input.approvedBy && input.proposalId
         ? { approvedBy: input.approvedBy }
         : {}),
-      workspaceId: target.workspaceId ?? input.lensWorkspaceId ?? null,
+      // The space the move's fact names: a role stamped in a space moves
+      // there; else the entity's, by THE rule its create, update, delete and
+      // restore follow (`entityFactWorkspaceId`: its space, else its home).
+      // The lens alone stamped a homed record's move with the mover's lens,
+      // unlike its other facts (finding #2126). An un-homed pod-wide record
+      // still takes the lens: the transition's one space is also its trigger
+      // hop's route (a follow-up splits them, as the entity doors do).
+      workspaceId:
+        target.workspaceId ??
+        entityFactWorkspaceId(profileRow) ??
+        input.lensWorkspaceId ??
+        null,
       ...stamp,
       hold: held.hold,
       ...(wait ? { wait } : {}),
       ...(input.cause ? { cause: input.cause } : {}),
     };
+    // A pause's `until`, resume and review are its Wait, in this transaction.
+    await bindHoldWaits(tx, transition);
     await insertTransitionOutbox(tx, transition, input.emitContext);
     return { status: "moved", transition };
   });

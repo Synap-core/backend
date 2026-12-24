@@ -40,7 +40,6 @@ import {
   canonicalLifecycleOptionKey,
   classifyStatusMove,
   resolveStatusMoveTarget,
-  expireProposalsStaleAfterMove,
   listHolds,
   type ApplyStatusMoveResult,
   type StatusMoveActor,
@@ -54,7 +53,6 @@ import {
   type Hold,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
-import { createLogger } from "@synap-core/core";
 import {
   checkPermissionOrPropose,
   previewPermissionDecision,
@@ -62,11 +60,12 @@ import {
 import { roleWriteGrantSpace } from "../../utils/role-write-grant.js";
 import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
 import { mayWriteStatusTarget } from "./status-write-floor.js";
-import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
-
-const logger = createLogger({ module: "move-status" });
+import {
+  endMergedMove,
+  findMergeablePendingMove,
+} from "./merge-pending-move.js";
 
 export interface MoveStatusInput {
   entityId: string;
@@ -221,6 +220,11 @@ export type MoveStatusResult =
        * (`subject-move-gate.ts`).
        */
       stageGate?: { sessionId: string; stageKey: string };
+      /**
+       * The same move (same thing, same destination) was already pending: it
+       * was folded into that open proposal, whose id is `proposalId`.
+       */
+      deduped?: true;
     }
   | { status: "denied"; reason: string }
   | {
@@ -422,6 +426,18 @@ export async function moveStatus(
         target,
         to,
       }));
+    // SUCCESSIVE MOVES, ONE REQUEST (founder, 4 Dec 2026): this agent's own
+    // move of this thing still pending, extended forward by this one, makes
+    // this request a PATH (`merge-pending-move.ts`); the older one is ended
+    // as replaced once this one is filed. Governance below is unchanged.
+    const merge =
+      agent && input.actor.agentUserId && !podProposes
+        ? await findMergeablePendingMove({
+            agentUserId: input.actor.agentUserId,
+            target,
+            to,
+          })
+        : null;
     const data = {
       id: input.entityId,
       entityId: input.entityId,
@@ -437,6 +453,9 @@ export async function moveStatus(
       ...(occurredAt ? { occurredAt: occurredAt.toISOString() } : {}),
       // Why a reaction moved it (the replay restamps it, entity-transition.ts).
       ...(input.cause ? { cause: input.cause } : {}),
+      // Every step, in order (the last is `to`): applied one by one at
+      // approval, or up to the step the person stops at.
+      ...(merge ? { path: merge.path } : {}),
     };
     // The key's grant is checked on the row's own workspace — a pod-wide
     // entity is pod-scope, never the caller's lens (S7). A ROLE's move is a
@@ -539,11 +558,26 @@ export async function moveStatus(
       return { status: "denied", reason: perm.reason };
     }
     if ("proposalId" in perm) {
+      if (
+        merge &&
+        perm.proposalId !== merge.olderId &&
+        !(perm as { deduped?: boolean }).deduped
+      ) {
+        await endMergedMove({
+          olderId: merge.olderId,
+          replacementId: perm.proposalId,
+          entityId: input.entityId,
+          userId: input.actor.userId,
+        });
+      }
       return {
         status: "proposed",
         proposalId: perm.proposalId,
         reviewUrl: perm.reviewUrl,
         proposalType: perm.proposalType,
+        // The same move was already waiting: folded into the open proposal
+        // (its id above), never a second row.
+        ...(perm.deduped ? { deduped: true as const } : {}),
       };
     }
     if (podProposes) {
@@ -575,24 +609,11 @@ export async function moveStatus(
   });
   if (result.status === "moved") {
     // Owed in the move's transaction; a failed delivery stays owed (sweeper).
+    // The pending proposals this move made stale (any actor's move, F16) are
+    // retired by the one transition reactor this delivery runs
+    // (`services/proposals/retire-satisfied-reactor.ts`), as for every
+    // writer's move: a failure there never fails the move.
     await dispatchLifecycleTransition(result.transition.transitionId);
-    // A person decided: pending agent proposals that believed another status
-    // are stale, never left counting toward a worker's backlog (L2, F16). The
-    // move already landed, so a failure here is logged, not thrown.
-    if (result.transition.actorKind === "human") {
-      try {
-        const expired = await expireProposalsStaleAfterMove(
-          db,
-          result.transition
-        );
-        if (expired.length) markProposalNotificationsActioned(expired);
-      } catch (err) {
-        logger.warn(
-          { err, entityId: input.entityId },
-          "stale agent proposals not expired after a person's move"
-        );
-      }
-    }
   }
   return result;
 }

@@ -30,6 +30,7 @@
  * Scope: CREATE-GRAPH proposal types (`import.graph` / `capture.graph`).
  */
 
+import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../services/import/import-graph-proposal-types.js";
 import { createHash } from "crypto";
 import {
   authoredByUser,
@@ -41,6 +42,8 @@ import {
   type db,
   and,
   eq,
+  ne,
+  isNull,
   inArray,
   desc,
   drizzleSql,
@@ -54,9 +57,10 @@ import {
 } from "../services/retrieval/stopwords.js";
 import { tokenize } from "../services/retrieval/understand-query.js";
 import { openLink } from "./deep-links.js";
+import { IMPORT_SOURCE_DOCUMENT_PROPERTY } from "../import/import-stable-identity.js";
 
 /** The create-graph proposal types whose operations[] we can scan in v1. */
-const CAPTURE_GRAPH_PROPOSAL_TYPES = ["import.graph", "capture.graph"] as const;
+const CAPTURE_GRAPH_PROPOSAL_TYPES = IMPORT_GRAPH_PROPOSAL_TYPES;
 
 // ── RECALL half (Wave 3): text-match the caller's OWN pending queue ──────────
 //
@@ -197,6 +201,11 @@ export async function findPendingTextMatches(
     /** Pre-tokenized terms (re-tokenized/filtered defensively). */
     queryTerms?: string[];
     limit?: number;
+    /**
+     * The asker's space lens (`ask`): only proposals filed in that space. A
+     * space-scoped answer must not count or show pending work from elsewhere.
+     */
+    workspaceId?: string;
   }
 ): Promise<PendingTextMatch[]> {
   const raw =
@@ -247,7 +256,7 @@ export async function findPendingTextMatches(
           ownAgentUserFilter(proposals.createdBy, params.userId)
         ),
         // STRICT pending — an approved op's entity is already in the graph.
-        eq(proposals.status, ProposalStatus.PENDING)
+        eq(proposals.status, ProposalStatus.PENDING),
         // NO TYPE FLOOR on the RECALL lane — deliberately unlike the dedup lane
         // (now the duplicate door's pending leg), which keeps a type floor because it must
         // compare create-ops to avoid filing a duplicate.
@@ -265,6 +274,10 @@ export async function findPendingTextMatches(
         // summary" — and every proposal carries a summary. Widening admits
         // more CANDIDATES, never more matches: a row still needs the term floor
         // against the query's terms, and the block is capped.
+        // The asker's space lens, when it has one.
+        params.workspaceId
+          ? eq(proposals.workspaceId, params.workspaceId)
+          : undefined
       )
     )
     // Newest first: a fixed scan window over the owner-floored pending queue,
@@ -449,7 +462,23 @@ export function computeImportGraphIdempotencyKey(input: {
         title: op.title,
         description: op.description,
         content: op.content,
-        properties: op.properties,
+        properties: withoutRunProvenance(op.properties),
+      });
+    } else if (
+      op.op === "update_entity" &&
+      op.patch.properties?.sourcePath !== undefined
+    ) {
+      // A re-import's change to a file it imported before (every such patch
+      // names the file's `sourcePath`, import-stable-identity): part of what
+      // the graph means, so a re-sent analyze of the same edit dedups and a
+      // later edit files its own proposal. Other updates (an identity fill,
+      // which never carries the import's own keys) are left out, as before,
+      // so every existing key is unchanged.
+      entities.push({
+        ref: op.ref,
+        profileSlug: `update:${op.entityId}`,
+        title: op.patch.title,
+        properties: withoutRunProvenance(op.patch.properties),
       });
     } else if (op.op === "create_relation") {
       relations.push({
@@ -468,6 +497,24 @@ export function computeImportGraphIdempotencyKey(input: {
     entities,
     relations,
   });
+}
+
+/**
+ * Properties minus the per-run pointer to the staged source document
+ * (`IMPORT_SOURCE_DOCUMENT_PROPERTY`): each run stages its own rows for the
+ * same files, so folding it in would make no re-sent analyze ever dedup.
+ */
+function withoutRunProvenance(
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!properties || !(IMPORT_SOURCE_DOCUMENT_PROPERTY in properties)) {
+    return properties;
+  }
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(properties)) {
+    if (k !== IMPORT_SOURCE_DOCUMENT_PROPERTY) rest[k] = v;
+  }
+  return rest;
 }
 
 /** Recursively sort object keys so JSON.stringify is order-independent. */
@@ -512,16 +559,54 @@ export async function findPriorCaptureGraphProposal(
           ProposalStatus.PENDING,
           ProposalStatus.AUTO_APPROVED,
         ]),
-        inArray(
-          proposals.proposalType,
-          CAPTURE_GRAPH_PROPOSAL_TYPES as unknown as string[]
-        ),
+        inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
         drizzleSql`${proposals.data} ->> 'idempotencyKey' = ${params.idempotencyKey}`
       )
     )
     .orderBy(desc(proposals.createdAt))
     .limit(1);
   return rows[0] ?? null;
+}
+
+/**
+ * The caller's own PENDING import proposals of one source root (the folder a
+ * CLI names by `sourceRootId`, stamped on the proposal as
+ * `data.sourceRootId`), in the same space, other than `excludeId`. A re-run
+ * of that root that files a new proposal replaces them (finding d7f3d867:
+ * an edit during a pending import filed a second full proposal for the same
+ * files, and approving both doubled every record). Same authorship floor as
+ * `findPriorCaptureGraphProposal`; a proposal filed before the root was
+ * stamped is not found (it stays, as before).
+ */
+export async function findPendingImportsOfSourceRoot(
+  database: typeof db,
+  params: {
+    userId: string;
+    sourceRootId: string;
+    workspaceId: string | null;
+    excludeId: string;
+  }
+): Promise<Array<{ id: string }>> {
+  return database
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        or(
+          eq(proposals.createdBy, params.userId),
+          ownAgentUserFilter(proposals.agentUserId, params.userId),
+          ownAgentUserFilter(proposals.createdBy, params.userId)
+        ),
+        eq(proposals.status, ProposalStatus.PENDING),
+        inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
+        drizzleSql`${proposals.data} ->> 'sourceRootId' = ${params.sourceRootId}`,
+        params.workspaceId === null
+          ? isNull(proposals.workspaceId)
+          : eq(proposals.workspaceId, params.workspaceId),
+        ne(proposals.id, params.excludeId)
+      )
+    )
+    .orderBy(desc(proposals.createdAt));
 }
 
 /**
@@ -552,10 +637,7 @@ export async function findRejectedConnectionSyncImport(
       and(
         authoredByUser(params.userId),
         eq(proposals.status, ProposalStatus.REJECTED),
-        inArray(
-          proposals.proposalType,
-          CAPTURE_GRAPH_PROPOSAL_TYPES as unknown as string[]
-        ),
+        inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
         drizzleSql`${proposals.data} ->> 'idempotencyKey' = ${params.idempotencyKey}`,
         drizzleSql`${proposals.data} -> 'connectionSync' ->> 'connectionId' = ${params.connectionId}`,
         drizzleSql`${proposals.data} -> 'connectionSync' -> 'kinds' = ${JSON.stringify(params.kinds)}::jsonb`

@@ -44,7 +44,11 @@ import * as schema from "@synap/database/schema";
 import { grantOfScope, runWithGrant } from "@synap/database";
 import type { GrantScope } from "@synap/governance-policy/grants";
 import { checkPermissionOrPropose } from "./permission-check.js";
-import { grantRequestForWrite, grantWriteDenial } from "./grant-write-check.js";
+import {
+  FENCED_KEY_NEVER_FILES,
+  grantRequestForWrite,
+  grantWriteDenial,
+} from "./grant-write-check.js";
 
 const WS = randomUUID();
 const OTHER_WS = randomUUID();
@@ -285,5 +289,169 @@ describe("a capability run is checked on its intent", () => {
     const key = keyOf(["capability.run"]);
     for (const intent of ["publish_post", "send_message", undefined])
       expect(await grantWriteDenial(run(intent), key), intent).toBeNull();
+  });
+});
+
+describe("round 2: a session's blocker release is a write of that session", () => {
+  // The AI preset's link and session verbs: it may link and update sessions,
+  // never delete a link (`@synap-core/types/grants` presets).
+  const aiLike = grantOfScope({
+    permissions: ["link.create", "session.create", "session.update"],
+    workspaceIds: [WS],
+  });
+  const release = (namedWs: string | null | undefined) => ({
+    subjectType: "link",
+    action: "delete",
+    workspaceId: WS,
+    data: {},
+    ...(namedWs !== undefined
+      ? {
+          namedPermission: {
+            subject: "session",
+            action: "update",
+            workspaceId: namedWs,
+          },
+        }
+      : {}),
+  });
+
+  it("without the session's write grant named, the agent key is refused link.delete (the round-2 refusal)", async () => {
+    expect(await grantWriteDenial(release(undefined), aiLike)).toContain(
+      '"link.delete"'
+    );
+  });
+
+  it("with it named, session.update in the session's space permits the release", async () => {
+    expect(await grantWriteDenial(release(WS), aiLike)).toBeNull();
+  });
+
+  it("but not in a space the key is not pinned to, nor for a key that may not update sessions", async () => {
+    expect(await grantWriteDenial(release(OTHER_WS), aiLike)).not.toBeNull();
+    const readOnly = grantOfScope({
+      permissions: ["link.create", "session.read"],
+      workspaceIds: [WS],
+    });
+    expect(await grantWriteDenial(release(WS), readOnly)).not.toBeNull();
+  });
+});
+
+// Decision 15d8816a: a key limited to spaces never files a skill, an
+// automation or a playbook, on ANY door. Review 8a3cf0d7: the capture plan
+// refused them, but the direct tools (`synap_create_skill`, `_automation`,
+// `_playbook` and their updates, Hub REST) pass the gate's rung 0, which let a
+// fenced key whose grant names the act in its space through. Rules out: the
+// refusal living in the plan only; a pinned `*` or a named pattern letting it
+// through; the refusal reaching an unfenced key or another act.
+describe("a key limited to spaces never files a skill, an automation or a playbook", () => {
+  const SUBJECTS = ["skill", "automation", "playbook"] as const;
+  const REFUSED =
+    /^A key limited to spaces cannot file an? (skill|automation|playbook):/;
+  const fenced = (permissions: string[]) =>
+    grantOfScope({ permissions, workspaceIds: [WS] });
+
+  const FILED = [
+    ["skill", "create"],
+    ["skill", "update"],
+    ["automation", "create"],
+    ["automation", "update"],
+    ["playbook", "create"],
+  ] as const;
+
+  it("refuses the create, and the change of a skill or an automation, whatever the grant holds in its space", async () => {
+    for (const [subjectType, action] of FILED)
+      for (const permissions of [
+        ["*"],
+        [`${subjectType}`],
+        [`${subjectType}.${action}`],
+      ]) {
+        const reason = await grantWriteDenial(
+          { subjectType, action, workspaceId: WS },
+          fenced(permissions)
+        );
+        expect(reason, `${subjectType}.${action} ${permissions}`).toMatch(
+          REFUSED
+        );
+        expect(reason).toBe(FENCED_KEY_NEVER_FILES[subjectType]);
+      }
+  });
+
+  it("refuses it at the write gate every direct door passes, never as a proposal", async () => {
+    for (const subjectType of SUBJECTS) {
+      const r = (await runWithGrant(fenced(["*"]), () =>
+        checkPermissionOrPropose({
+          userId: "human-1",
+          workspaceId: WS,
+          subjectType,
+          action: "create",
+          data: {},
+        } as Parameters<typeof checkPermissionOrPropose>[0])
+      )) as { denied?: boolean; reason?: string; proposalId?: string };
+      expect(r.denied, subjectType).toBe(true);
+      expect(r.reason).toMatch(REFUSED);
+      expect(r.proposalId).toBeUndefined();
+    }
+  });
+
+  // A pod app edits a step of a playbook in its own space with the
+  // `playbook.update` the person gave it by name (site-crm, Content Studio).
+  it("leaves a playbook's change to the grant: in its space with playbook.update, never beyond", async () => {
+    const edit = { subjectType: "playbook", action: "update", workspaceId: WS };
+    expect(
+      await grantWriteDenial(edit, fenced(["playbook.update"]))
+    ).toBeNull();
+    expect(
+      await grantWriteDenial(
+        { ...edit, workspaceId: OTHER_WS },
+        fenced(["playbook.update"])
+      )
+    ).toContain('"playbook.update"');
+  });
+
+  // The AI preset's shape: limited in what it may do, pinned to no space.
+  // Founder, 17 Dec 2026: it holds these inside the pod (`ai-preset.tripwire`).
+  it("leaves a key limited in what it may do but pinned to no space to the grant", async () => {
+    const preset = grantOfScope({
+      permissions: ["skill.create", "automation.update", "playbook.create"],
+    });
+    for (const [subjectType, action] of [
+      ["skill", "create"],
+      ["automation", "update"],
+      ["playbook", "create"],
+    ] as const)
+      expect(
+        await grantWriteDenial(
+          { subjectType, action, workspaceId: WS },
+          preset
+        ),
+        `${subjectType}.${action}`
+      ).toBeNull();
+  });
+
+  it("leaves an unbounded key, and a fenced key's other acts, to the grant", async () => {
+    const full = grantOfScope({ permissions: ["*"] });
+    for (const subjectType of SUBJECTS)
+      expect(
+        await grantWriteDenial(
+          { subjectType, action: "create", workspaceId: WS },
+          full
+        )
+      ).toBeNull();
+    expect(
+      await grantWriteDenial(
+        { subjectType: "playbook", action: "run", workspaceId: WS },
+        fenced(["playbook.run"])
+      )
+    ).toBeNull();
+    expect(
+      await grantWriteDenial(
+        {
+          subjectType: "entity",
+          action: "create",
+          workspaceId: WS,
+          data: { profileSlug: "task" },
+        },
+        fenced(["*"])
+      )
+    ).toBeNull();
   });
 });

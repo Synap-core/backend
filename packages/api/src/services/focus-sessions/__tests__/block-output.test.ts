@@ -427,6 +427,7 @@ describe("addOutput — declaring a blocked slot stamps its clock", () => {
       blockedReason: "decision",
       why: "Ada is not a LinkedIn contact yet",
       unblocks: "the outreach step",
+      unblocksTarget: { criterion: "invite-sent" },
       ref: { kind: "entity", id: "44444444-4444-4444-8444-444444444444" },
       ask: {
         mode: "choose",
@@ -441,6 +442,7 @@ describe("addOutput — declaring a blocked slot stamps its clock", () => {
       blocks: { entityId: "33333333-3333-4333-8333-333333333333" },
       blockerKey: "not_connected",
       clearedBy: { answer: true },
+      subjectKey: "deploy-target:eu",
     };
     // The MCP door and the approval executor both parse through this schema
     // before `applyOutputMutations`: the path under test is wire → store.

@@ -43,6 +43,9 @@ vi.mock("@synap/database", async (importOriginal) => {
       endpoint: "http://is.local",
       apiKey: "k",
     }),
+    // No pod embedding model chosen: the IS default (`readPodEmbeddingModel`
+    // reads the real pod_settings otherwise, outside this PGlite).
+    readPodEmbeddingModel: async () => undefined,
   };
 });
 

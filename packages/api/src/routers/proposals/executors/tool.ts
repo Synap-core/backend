@@ -1,8 +1,21 @@
 import { TRPCError } from "@trpc/server";
-import { db, proposals, eq, tools, transitionProposal } from "@synap/database";
+import {
+  db,
+  proposals,
+  eq,
+  ownerOfProposal,
+  tools,
+  transitionProposal,
+} from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
+import { z } from "zod";
+import {
+  toolMethodRowSpecSchema,
+  writeToolMethodRows,
+} from "../../../services/capabilities/tool-methods.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import type { Context } from "../../../context.js";
@@ -57,28 +70,68 @@ export function registerToolExecutors(): void {
         proposal.workspaceId ??
         null;
 
-      const [tool] = await db
-        .insert(tools)
-        .values({
-          workspaceId: wsLens,
-          // Preserve the AUTHOR (mirrors automation/create): the agent wrote the
-          // change, the human only approved it.
-          createdBy: proposal.agentUserId ?? userId,
-          name,
-          kind: kind as (typeof tools.$inferInsert)["kind"],
-          description: (innerData.description as string | null) ?? undefined,
-          inputSchema:
-            (innerData.inputSchema as Record<string, unknown> | null) ?? {},
-          credentialRef:
-            (innerData.credentialRef as string | null) ?? undefined,
-          executor:
-            (innerData.executor as (typeof tools.$inferInsert)["executor"]) ??
-            "is-agent",
-          config: (innerData.config as Record<string, unknown> | null) ?? {},
-          metadata:
-            (innerData.metadata as Record<string, unknown> | null) ?? {},
-        })
-        .returning();
+      const owner = await ownerOfProposal(db, proposal, userId);
+      const authBinding = toolAuthBindingSchema.safeParse(
+        innerData.authBinding
+      );
+      // Several ways to connect: the stored method rows land with the anchor,
+      // in one transaction (tools.create validated them before proposing).
+      const methods = z
+        .array(toolMethodRowSpecSchema)
+        .min(1)
+        .optional()
+        .safeParse(innerData.methods);
+      if (!methods.success) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Tool proposal carries unreadable methods: ${methods.error.message}`,
+        });
+      }
+      const insertAnchor = async (database: typeof db) =>
+        database
+          .insert(tools)
+          .values({
+            workspaceId: wsLens,
+            createdBy: owner.ownerId,
+            agentUserId: owner.agentUserId,
+            name,
+            kind: kind as (typeof tools.$inferInsert)["kind"],
+            description: (innerData.description as string | null) ?? undefined,
+            inputSchema:
+              (innerData.inputSchema as Record<string, unknown> | null) ?? {},
+            credentialRef:
+              (innerData.credentialRef as string | null) ?? undefined,
+            // Validated by `tools.create`'s input before it was proposed; an
+            // older proposal without it gets the column default (static).
+            ...(authBinding.success ? { authBinding: authBinding.data } : {}),
+            executor:
+              (innerData.executor as (typeof tools.$inferInsert)["executor"]) ??
+              "is-agent",
+            config: (innerData.config as Record<string, unknown> | null) ?? {},
+            metadata:
+              (innerData.metadata as Record<string, unknown> | null) ?? {},
+          })
+          .returning();
+      const methodRows = methods.data;
+      // The tool, its methods and its fact commit together (durable events
+      // W-d1); the fact is delivered after the grant seed below, as before.
+      const { tool, owed } = await db.transaction(async (tx) => {
+        const rows = await insertAnchor(tx as unknown as typeof db);
+        if (methodRows) await writeToolMethodRows(tx, rows[0]!, methodRows);
+        const row = rows[0]!;
+        return {
+          tool: row,
+          owed: await oweEvent(tx, {
+            subjectType: "tool",
+            action: "create",
+            subjectId: row.id,
+            userId,
+            workspaceId: wsLens ?? null,
+            data: {},
+            delivery: "full",
+          }),
+        };
+      });
 
       // Seed the enforcement grant — the same conservative policy the
       // definition applier uses on its synchronous `created` branch
@@ -96,13 +149,7 @@ export function registerToolExecutors(): void {
         );
       }
 
-      emitSideEffects({
-        subjectType: "tool",
-        action: "create",
-        subjectId: tool.id,
-        userId,
-        ...(wsLens ? { workspaceId: wsLens } : {}),
-      });
+      await dispatchOwed(owed);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -144,8 +191,7 @@ export function registerToolExecutors(): void {
   // approver; the only gate is `assertWorkspaceWrite` on the loaded row
   // (`{ workspaceId, ownerId: createdBy }`), which is an explicit AUTHORIZATION
   // floor. Replaying as the row's owner would step past it, so the approver
-  // must clear it themselves. A pod-wide tool created BY an agent
-  // (`tool/create` stamps `createdBy: proposal.agentUserId ?? userId`) is
+  // must clear it themselves. A pod-wide tool owned by another person is
   // therefore not deletable by a different human here — a loud FORBIDDEN that
   // exactly matches what the direct path does, never a silent no-op.
   registerProposalExecutor({

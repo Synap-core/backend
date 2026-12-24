@@ -7,9 +7,8 @@
  *
  * A cell instance is a concrete, addressable cell living in a workspace:
  *   - config-only cells (the common case), or
- *   - content cells whose versioned HTML/markdown lives in a `documents` row
- *     (`createHtmlCell` reuses the existing MinIO document path — it does NOT
- *     invent its own storage).
+ *   - placements of a page: an html-embed cell points at an html document
+ *     the HTML page door wrote (`createHtmlCell`); the cell holds no content.
  *
  * Polymorphic relations: `link` creates a relation with a CELL source endpoint
  * and an ENTITY target endpoint, exercising the additive polymorphic columns
@@ -31,17 +30,20 @@ import {
   desc,
   getDb,
   eventRepository,
-  createDocumentWithContent,
   RelationRepository,
   RelationDefRepository,
   SYSTEM_RELATION_TYPES,
-  normalizeDocumentType,
   cellInstances,
   documents,
   entities,
 } from "@synap/database";
 import { requireUserId } from "../utils/user-scoped.js";
+import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import {
+  createHtmlCellInstance,
+  insertCellInstance,
+} from "../services/cells/create-cell-instance.js";
 
 // ============================================================================
 // SCHEMAS
@@ -63,6 +65,8 @@ const CreateHtmlCellSchema = z.object({
   html: z.string(),
   name: z.string().optional(),
   workspaceId: z.string().uuid().optional(),
+  /** What the page reads through the frame bridge (checked by the page door). */
+  reads: z.unknown().optional(),
 });
 
 // ============================================================================
@@ -125,32 +129,28 @@ export const cellInstancesRouter = router({
         }
       }
 
-      const [row] = await db
-        .insert(cellInstances)
-        .values({
-          workspaceId,
-          userId,
-          cellType: input.cellType,
-          config: input.config ?? {},
-          name: input.name,
-          isTemplate: input.isTemplate ?? false,
-          sourceDocumentId: input.sourceDocumentId,
-          createdByKind: "user",
-          trustLevel: "trusted",
-        })
-        .returning();
+      const row = await insertCellInstance({
+        workspaceId,
+        userId,
+        cellType: input.cellType,
+        config: input.config,
+        name: input.name,
+        isTemplate: input.isTemplate,
+        sourceDocumentId: input.sourceDocumentId,
+      });
 
       return serialize(row);
     }),
 
   /**
-   * Create an HTML cell.
+   * Create an HTML cell: a person's page, placed as a cell.
    *
-   * Reuses the EXISTING document-creation path (MinIO via @synap/storage,
-   * mirroring `documents.create` in routers/documents.ts:90-143): build a
-   * storage key, upload the html to MinIO, insert a versioned `documents` row,
-   * then create a `cell_instances` row of cellType 'html-embed' referencing it.
-   * This is the canonical document/MinIO path — no bespoke blob storage.
+   * ONE HTML write door: the page is written
+   * by the HTML page door (`createHtmlPage`: the same checks and stored shape
+   * as every html document, `type: "html"`, its reads on `metadata.reads`),
+   * and the html-embed cell is only a placement pointing at it. A person's
+   * own create is ungoverned, as `documents.create` is; a refused page is
+   * BAD_REQUEST before anything is written.
    */
   createHtmlCell: workspaceProcedure
     .input(CreateHtmlCellSchema)
@@ -169,36 +169,16 @@ export const cellInstancesRouter = router({
       // land in `workspaceId`, which the input may name. Editor+ there (F10).
       await assertWorkspaceWrite(db, userId, { workspaceId });
 
-      const title = input.name ?? "HTML Cell";
-
-      // 1. Create the backing document through the ONE create door
-      //    (fresh-key upload + row + v1 checkpoint).
-      const document = await createDocumentWithContent(db, eventRepository, {
-        ownerUserId: userId,
+      // The page door's checks, refused before any write; then the page
+      // (through the door, which checks again) and its placement cell.
+      const page = assertHtmlPage({ content: input.html, reads: input.reads });
+      const row = await createHtmlCellInstance({
         workspaceId,
-        title,
-        type: normalizeDocumentType("text", "text"),
-        extension: "html",
-        content: input.html,
-        mimeType: "text/html",
-        provenance: { createdByKind: "human" },
+        userId,
+        html: input.html,
+        name: input.name,
+        ...(page.reads ? { reads: page.reads } : {}),
       });
-
-      // 2. Create the html-embed cell referencing the versioned document.
-      const [row] = await db
-        .insert(cellInstances)
-        .values({
-          workspaceId,
-          userId,
-          cellType: "html-embed",
-          config: {},
-          name: input.name,
-          isTemplate: false,
-          sourceDocumentId: document.id,
-          createdByKind: "user",
-          trustLevel: "trusted",
-        })
-        .returning();
 
       return serialize(row);
     }),
@@ -470,6 +450,21 @@ export const cellInstancesRouter = router({
         },
         userId
       );
+      // The cell is ATTACHED to the entity (links `attaches`, the one store
+      // of an object's surfaces): the relation above is the typed graph edge
+      // the person drew, never read as a surface. Same gate as the relation
+      // above (the person's own write).
+      const { insertAttachment } =
+        await import("../services/surfaces/attach.js");
+      await insertAttachment({
+        anchor: { kind: "entity", id: input.entityId },
+        surface: { type: "cell_instance", id: input.cellId },
+        workspaceId:
+          (entity as { workspaceId?: string | null }).workspaceId ?? null,
+        createdBy: userId,
+        meta: {},
+        attribution: { agentUserId: ctx.agentUserId ?? null },
+      });
 
       return { id: relation.id, status: "created" as const };
     }),

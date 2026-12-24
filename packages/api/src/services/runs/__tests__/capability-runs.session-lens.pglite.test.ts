@@ -51,12 +51,14 @@ import {
   events,
   workspaces,
   workspaceMembers,
+  apiKeys,
   podMembers,
   users,
   projectMembers,
   boxRuns,
   hostJobs,
 } from "@synap/database/schema";
+import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import { listRuns } from "../index.js";
 
 type ColumnLike = {
@@ -177,12 +179,16 @@ async function insertDirectEvent(row: {
   );
 }
 
+// Relative to now (inside the runs feed window), midnight UTC yesterday.
+const BASE_MS = Math.floor(Date.now() / DAY_MS) * DAY_MS - DAY_MS;
+
 const ids = (runs: Array<{ id: string }>) => runs.map((r) => r.id).sort();
 
 beforeAll(async () => {
   for (const t of [
     workspaces,
     workspaceMembers,
+    apiKeys,
     proposals,
     events,
     podMembers,
@@ -205,7 +211,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await h.client!.exec(`delete from proposals; delete from events;`);
 
-  const t = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+  const t = (n: number) => new Date(BASE_MS + n * MINUTE_MS).toISOString();
   await insertProposal({
     id: PROP_A,
     proposalType: "capability.run",
@@ -362,7 +368,7 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
     await insertDirectEvent({
       correlationId: randomUUID(),
       sessionId: SESSION_A,
-      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 8)).toISOString(),
+      timestamp: new Date(BASE_MS + 8 * MINUTE_MS).toISOString(),
       userId: "someone-else",
     });
     const runs = await listRuns({
@@ -389,7 +395,7 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
         USER,
         SESSION_A,
         JSON.stringify({ name: "chart_csv", language: "python" }),
-        new Date(Date.UTC(2026, 0, 1, 0, 9)).toISOString(),
+        new Date(BASE_MS + 9 * MINUTE_MS).toISOString(),
       ]
     );
     await h.client!.query(
@@ -400,7 +406,7 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
         QUEUING,
         randomUUID(),
         SESSION_A,
-        new Date(Date.UTC(2026, 0, 1, 0, 9)).toISOString(),
+        new Date(BASE_MS + 9 * MINUTE_MS).toISOString(),
         JSON.stringify({
           verbId: "chart_csv",
           runResult: { status: "queued", boxRunId: BOX, message: "Queued" },
@@ -439,7 +445,7 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
   it("a hosted verb run answers the session lens, and its queuing proposal is not a second run", async () => {
     const HOST = randomUUID();
     const QUEUING = randomUUID();
-    const at = new Date(Date.UTC(2026, 0, 1, 0, 10)).toISOString();
+    const at = new Date(BASE_MS + 10 * MINUTE_MS).toISOString();
     await h.client!.query(
       `insert into host_jobs (id, kind, installation_id, user_id, machine_user_id, session_id, spec, parameters, status, attempt, queued_at, created_at, updated_at)
        values ($1, 'verb', $2, $3, 'machine-x', $4, $5::jsonb, '{}'::jsonb, 'queued', 0, $6, now(), now())`,

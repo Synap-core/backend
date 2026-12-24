@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { GOVERNANCE_RUNGS } from "../agent-matrix/index.js";
 import {
   GOVERNANCE_RUNG_LABELS,
-  MATRIX_MARK_LABELS,
   resolveGovernanceRungLabel,
   resolveMatrixMarkLabel,
 } from "./index.js";
@@ -26,14 +25,12 @@ describe("agent × work matrix words", () => {
     expect(resolveGovernanceRungLabel(null)).toBe("");
   });
 
-  it("names the four marks", () => {
-    expect(Object.keys(MATRIX_MARK_LABELS).sort()).toEqual([
-      "ask",
-      "auto",
-      "mixed",
-      "off",
-    ]);
-    expect(resolveMatrixMarkLabel("auto")).toBe("Acts");
+  it("says each verdict with the run mode's word, in both languages", () => {
+    expect(resolveMatrixMarkLabel("auto")).toBe("Goes ahead");
+    expect(resolveMatrixMarkLabel("ask")).toBe("Asks first");
+    expect(resolveMatrixMarkLabel("off")).toBe("Never");
+    expect(resolveMatrixMarkLabel("off", "fr")).toBe("Jamais");
     expect(resolveMatrixMarkLabel("mixed")).toBe("Mixed");
+    expect(resolveMatrixMarkLabel("mixed", "fr")).toBe("Mixte");
   });
 });

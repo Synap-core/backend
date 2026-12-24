@@ -102,8 +102,10 @@ export function registerWorkReleaseRoutes(app: HubHono): void {
       "A key pinned to spaces (a pod app) reads the snapshots recorded in " +
       "those spaces when it reads `dev` events (`event.dev.read` or " +
       "`event.read`), the sessions its `session` grant reaches, never the " +
-      "holders, and the recorded PR facts only when it reads dev events " +
-      "in every space: each " +
+      "holders, and the recorded PR facts: all of them when it reads dev " +
+      "events in every space, else only the merge facts (merged or closed, " +
+      "when, `liveOnPod`) of the PRs its snapshots list, and none when it " +
+      "may record dev events itself: each " +
       "part it does not reach is `withheld` in `sources`, and `narrowed` " +
       "says what was read.",
     responses: {

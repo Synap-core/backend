@@ -10,9 +10,29 @@
  * (`loadAgentOwner`, `governance-rules.ts`). This file is the one place that
  * turns "a row's owner" into "the person it stands for", so the write gate and
  * the automation run check cannot read it two ways.
+ *
+ * Two facts, two questions. `users.createdByUserId` is ACCOUNTABILITY (who
+ * answers for the agent's rows; the readings above). `api_keys.linkedUserId` is
+ * ACTING-FOR (whose person the agent's calls run as; {@link agentsActingFor}).
+ * A pod-wide agent that serves every member (the Capture agent, the
+ * Intelligence Service personas, a `podWide` key) is accountable to the person
+ * who installed it but acts for nobody in particular.
+ *
+ * Membership and ownership diverge on purpose for an agent nobody owns: it
+ * acts through NO membership ({@link membershipHolderIds}), while the rows it
+ * writes are owned by the pod owner ({@link ownerAndActor}).
  */
-import { and, eq, inArray } from "drizzle-orm";
-import { users } from "../schema/index.js";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  sql,
+  type AnyColumn,
+} from "drizzle-orm";
+import { apiKeys, podMembers, users } from "../schema/index.js";
 
 type OwnerRow = {
   id: string;
@@ -49,6 +69,159 @@ export async function personOfOwner(
     .limit(1)) as OwnerRow[];
   if (!owner) return undefined;
   return personOfRow(owner);
+}
+
+/**
+ * The ids read as a PERSON: a `users` row whose type is not `agent`. A person's
+ * holder set is exactly itself (the subquery below yields `{userId}` for any
+ * row that is not an agent), and a user's type never changes, so once read
+ * here `membershipHolderIds` names the person as a literal instead of the
+ * subquery. Each subquery costs Postgres planning on every statement that
+ * carries it, and the api's statements are never prepared, so nothing
+ * amortises it: the channel read floor carries 29 of them, and naming the
+ * person instead cut its planning on a live pod from 26-42 ms to 11-18 ms.
+ * An agent, an unknown id and a column keep the subquery: an agent's holders
+ * follow its live keys, which do change.
+ */
+const knownPersons = new Set<string>();
+const learning = new Set<string>();
+const KNOWN_PERSONS_MAX = 10_000;
+
+type PersonLookup = (userId: string) => Promise<boolean>;
+let lookupPerson: PersonLookup | undefined;
+
+/**
+ * Let `membershipHolderIds` learn which ids are persons, through `database`.
+ * Called once by a server process at boot; without it every holder set stays
+ * the subquery.
+ */
+export function registerPersonLookup(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any
+): void {
+  lookupPerson = async (userId) => {
+    const [row] = (await database
+      .select({ userType: users.userType })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)) as Array<{ userType: string }>;
+    return row !== undefined && row.userType !== "agent";
+  };
+}
+
+/** Forget every learned person and the lookup (tests). */
+export function resetKnownPersons(): void {
+  knownPersons.clear();
+  learning.clear();
+  lookupPerson = undefined;
+}
+
+/**
+ * Read once, in the background, whether `userId` is a person. The statement
+ * being built keeps the subquery; a later one uses the literal. A failed read
+ * learns nothing, so the subquery stays.
+ */
+function learnPerson(userId: string): void {
+  if (!lookupPerson || learning.has(userId)) return;
+  if (learning.size >= KNOWN_PERSONS_MAX) learning.clear();
+  learning.add(userId);
+  lookupPerson(userId)
+    .then((isPerson) => {
+      if (!isPerson) return;
+      if (knownPersons.size >= KNOWN_PERSONS_MAX) knownPersons.clear();
+      knownPersons.add(userId);
+    })
+    .catch(() => {
+      learning.delete(userId);
+    });
+}
+
+/**
+ * Whose space and project memberships `userId` acts through, as a subquery for
+ * `inArray(<member user id column>, …)`: an agent is never a member, it acts
+ * FOR the persons its live keys are linked to and, with no live linked key
+ * (the Capture agent, a persona, a pod-wide key), for the person who installed
+ * it (`created_by_user_id`); none when nobody owns it. Anyone else holds their
+ * own. A request made with a key linked to a person already arrives as that
+ * person. The role it gets there is capped (`agentRoleCap`, permissions.ts).
+ *
+ * Plain table names, never column objects: a relational query re-aliases the
+ * columns of a raw fragment to its own table. `userId` may be an outer query's
+ * column (a correlated audience read): the inner tables are aliased, so it
+ * names the outer row.
+ */
+export function membershipHolderIds(userId: string | AnyColumn) {
+  if (typeof userId === "string") {
+    if (knownPersons.has(userId)) return sql`(${userId})`;
+    learnPerson(userId);
+  }
+  return sql`(SELECT COALESCE(k.linked_user_id, u.created_by_user_id) FROM users u LEFT JOIN api_keys k ON k.user_id = u.id AND k.linked_user_id IS NOT NULL AND k.is_active AND k.revoked_at IS NULL WHERE u.id = ${userId} AND u.user_type = 'agent' UNION ALL SELECT ${userId} WHERE NOT EXISTS (SELECT 1 FROM users a WHERE a.id = ${userId} AND a.user_type = 'agent'))`;
+}
+
+export interface OwnerAndActor {
+  ownerId: string;
+  agentUserId: string | null;
+}
+
+/** The pod's owner: the oldest live `owner` pod member who is a person. */
+async function podOwner(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any
+): Promise<string | null> {
+  const [row] = (await database
+    .select({ id: podMembers.userId })
+    .from(podMembers)
+    .innerJoin(users, eq(users.id, podMembers.userId))
+    .where(
+      and(
+        eq(podMembers.podRole, "owner"),
+        isNull(podMembers.removedAt),
+        ne(users.userType, "agent")
+      )
+    )
+    .orderBy(asc(podMembers.createdAt))
+    .limit(1)) as Array<{ id: string }>;
+  return row?.id ?? null;
+}
+
+/**
+ * The owner and actor of a row `principalId` writes: a person owns it, the
+ * agent is only the actor. Every agent-reachable insert stamps this, so a
+ * caller handing in an agent id cannot make the agent the owner. An agent
+ * nobody is recorded as installing is owned by the pod owner (the rule of
+ * migration 0445); `ownerId` stays `principalId` only for a system id, or on a
+ * pod with no live human owner. A failed read throws.
+ */
+export async function ownerAndActor(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  principalId: string,
+  agentUserId?: string | null
+): Promise<OwnerAndActor> {
+  const person = await personOfOwner(database, principalId);
+  const isAgent = person !== undefined && person !== principalId;
+  const owner = person === null ? await podOwner(database) : (person ?? null);
+  return {
+    ownerId: owner ?? principalId,
+    agentUserId: agentUserId || (isAgent ? principalId : null),
+  };
+}
+
+/**
+ * The owner and actor of a row an approval creates: the person the proposal
+ * was filed for, never the approver; the agent that wrote it is the actor.
+ */
+export function ownerOfProposal(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  proposal: { subjectUserId?: string | null; agentUserId?: string | null },
+  approverId: string
+): Promise<OwnerAndActor> {
+  return ownerAndActor(
+    database,
+    proposal.subjectUserId ?? proposal.agentUserId ?? approverId,
+    proposal.agentUserId
+  );
 }
 
 /**
@@ -99,4 +272,28 @@ export async function actorsOfSamePerson(
       and(eq(users.userType, "agent"), eq(users.createdByUserId, person))
     )) as Array<{ id: string }>;
   return Array.from(new Set([person, actorId, ...agents.map((a) => a.id)]));
+}
+
+/**
+ * The agents that act FOR `personId`: every `userType = 'agent'` user holding
+ * an api key whose `linkedUserId` is that person (a surface agent's
+ * `hub_inbound` key, an app's or a computer's `user_pat`; revoked keys count,
+ * so a re-minted key for the same agent cannot revive what was taken away).
+ * An agent with no key linked to a person (the Capture agent, an Intelligence
+ * Service persona, a `podWide` key) acts for nobody and is never in this set.
+ * One read. A FAILED read throws.
+ */
+export async function agentsActingFor(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  personId: string
+): Promise<string[]> {
+  const rows = (await database
+    .selectDistinct({ id: users.id })
+    .from(apiKeys)
+    .innerJoin(users, eq(users.id, apiKeys.userId))
+    .where(
+      and(eq(users.userType, "agent"), eq(apiKeys.linkedUserId, personId))
+    )) as Array<{ id: string }>;
+  return rows.map((r) => r.id);
 }

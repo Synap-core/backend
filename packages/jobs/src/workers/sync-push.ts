@@ -20,9 +20,13 @@ import {
   events,
   eq,
   and,
+  or,
+  inArray,
+  isNull,
   drizzleSql,
   advanceOutboundSyncCursorAfterPushSuccess,
   openSyncPeerToken,
+  screenSyncEventsForPeer,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 
@@ -160,14 +164,14 @@ async function pushToPeer(
     ];
 
     if (peer.workspaceIds && peer.workspaceIds.length > 0) {
-      // Filter to events whose data->>'workspaceId' matches one of the configured workspace IDs.
-      // Events without a workspaceId in data (e.g. pod-level profiles) are included too,
-      // since they're not workspace-scoped and should sync regardless.
-      const wsPlaceholders = peer.workspaceIds
-        .map((id) => `'${id.replace(/'/g, "''")}'`)
-        .join(", ");
+      // A pre-filter only (parameterized): events that claim one of the
+      // peer's spaces or none. The ONE screen below decides, as on receive.
+      const workspaceIdExpr = drizzleSql<string>`(${events.data}->>'workspaceId')`;
       conditions.push(
-        drizzleSql`(${events.data}->>'workspaceId' IN (${drizzleSql.raw(wsPlaceholders)}) OR ${events.data}->>'workspaceId' IS NULL)`
+        or(
+          inArray(workspaceIdExpr, peer.workspaceIds),
+          isNull(workspaceIdExpr)
+        )!
       );
     }
 
@@ -188,9 +192,19 @@ async function pushToPeer(
       return;
     }
 
+    // The ONE screen, as on receive (sync-row-spaces.ts): a scoped peer never
+    // gets a space-less (pod-wide, personal) row or a row of a space it was
+    // not granted. The cursor still covers the whole fetched batch (a withheld
+    // event is never sent later); a batch with nothing left is sent empty so
+    // the cursor moves the usual way. A whole-pod peer: everything, no read.
+    const { admitted } = await screenSyncEventsForPeer(
+      batch,
+      peer.workspaceIds
+    );
+
     // Build payload
     const payload = {
-      events: batch.map((evt) => ({
+      events: admitted.map((evt) => ({
         id: evt.id,
         type: evt.type,
         subjectType: evt.subjectType,
@@ -266,11 +280,16 @@ async function pushToPeer(
       syncPeerId: peer.id,
       direction: peer.direction,
       cursorIso: payload.cursor,
-      eventsSent: batch.length,
+      eventsSent: admitted.length,
     });
 
     logger.info(
-      { peerId: peer.id, eventsSent: batch.length, cursor: payload.cursor },
+      {
+        peerId: peer.id,
+        eventsSent: admitted.length,
+        withheld: batch.length - admitted.length,
+        cursor: payload.cursor,
+      },
       "Sync push batch sent successfully"
     );
   } catch (error) {

@@ -1,0 +1,26 @@
+/**
+ * `@synap-core/types/whiteboard` — the contract of the whiteboard place door.
+ *
+ * - `resources.ts`: what a caller asks for (`PlaceOnBoardRequestSchema`, the
+ *   one `BoardResourceRef` union), what it gets back, why it can be refused.
+ * - `records.ts`: the tldraw 2.4.6 records a placement writes (pure builder),
+ *   the frozen persisted names (shape types, meta keys, room and map names).
+ * - `apply.ts`: what a write does to the records the board holds NOW (pure;
+ *   the realtime server runs it on the live map).
+ * - `fractional-index.ts`: tldraw's index key, "the one above".
+ * - `proposed-board.ts`: a pending board change (`update_shapes`,
+ *   `delete_shapes`) as the board's cell draws it (`CellFrameProposedField`).
+ * - `place.ts`: the board of a place (`BoardPlace`: pod, space, project or
+ *   junction) and the resolve door's request and reply.
+ *
+ * Consumers: the backend door (Hub `POST /whiteboards/:viewId/placements`,
+ * MCP `synap_place_on_board`), the IS place tools, the browser (pending mark
+ * and Approve / Reject on `meta.pending` shapes).
+ */
+
+export * from "./resources.js";
+export * from "./records.js";
+export * from "./apply.js";
+export { indexAbove, isValidIndexKey } from "./fractional-index.js";
+export * from "./proposed-board.js";
+export * from "./place.js";

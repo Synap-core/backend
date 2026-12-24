@@ -64,8 +64,16 @@ function service(): SearchService {
   const svc = new SearchService();
   // The member-workspace floor reads the database; these rows are the caller's own.
   (
-    svc as unknown as { resolveVisibleWorkspaceIds: () => Promise<string[]> }
-  ).resolveVisibleWorkspaceIds = async () => [];
+    svc as unknown as {
+      resolveEntityFloorSpaces: () => Promise<{
+        visibleWorkspaceIds: string[];
+        homeWorkspaceIds: string[];
+      }>;
+    }
+  ).resolveEntityFloorSpaces = async () => ({
+    visibleWorkspaceIds: [],
+    homeWorkspaceIds: [],
+  });
   return svc;
 }
 

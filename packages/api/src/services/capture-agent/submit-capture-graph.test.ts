@@ -217,3 +217,85 @@ describe("submitCaptureGraph — workspace placement routing", () => {
     expect(result.writeReceipt.effectiveWorkspaceId).toBeNull();
   });
 });
+
+/**
+ * A plan files no question (the interim contract until decision D2 files it at
+ * approval): an agent's `create_document` step or entity body holding a
+ * question DEFINITION is refused at submit, before any proposal is filed
+ * (`ask-definition-guard.ts`). A person's graph is not judged here.
+ */
+describe("submitCaptureGraph — an agent's unfiled question definition", () => {
+  const DEFINITION = [
+    ":::synap-ask",
+    "```json",
+    '{"key":"ship","ask":{"mode":"confirm"}}',
+    "```",
+    "",
+    "Ship it?",
+    ":::",
+  ].join("\n");
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(resolveGraphWorkspaceFromSlugs).mockResolvedValue({
+      workspaceId: null,
+      rung: 6,
+      reason: "no entity's kind or role implies a workspace → pod-wide",
+      confidence: 1,
+      candidates: [],
+      ask: false,
+    });
+    vi.spyOn(
+      ProfileResolutionService.prototype,
+      "resolveProfile"
+    ).mockResolvedValue(null as any);
+    vi.spyOn(
+      ProfileResolutionService.prototype,
+      "getEntityScope"
+    ).mockResolvedValue("pod" as any);
+  });
+
+  it.each([
+    [
+      "a create_document step",
+      {
+        entities: [],
+        plan: {
+          documents: [
+            { ref: "d1", title: "Plan", content: `Plan.\n\n${DEFINITION}\n` },
+          ],
+        },
+      },
+    ],
+    [
+      "an entity body",
+      {
+        entities: [
+          {
+            ref: "n1",
+            profileSlug: "note",
+            title: "Plan",
+            content: `Plan.\n\n${DEFINITION}\n`,
+          },
+        ],
+      },
+    ],
+  ])("%s is refused before any proposal is filed", async (_name, graph) => {
+    const filed = vi.spyOn(
+      await import("../../utils/event-backed-proposal.js"),
+      "createEventBackedProposal"
+    );
+    await expect(
+      submitCaptureGraph({
+        userId: "user-1",
+        agentUserId: "agent-1",
+        workspaceId: null,
+        ...(graph as any),
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("does not file questions"),
+    });
+    expect(filed).not.toHaveBeenCalled();
+  });
+});

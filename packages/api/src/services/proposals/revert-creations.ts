@@ -13,25 +13,16 @@
  * not deleted at all — they ride the entity's soft delete.
  */
 
-import {
-  db,
-  and,
-  eq,
-  inArray,
-  entities,
-  links,
-  relations,
-  PropertyIndexService,
-} from "@synap/database";
+import { db, inArray, entities, relations } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { DEPENDENCY_LINK_TYPES } from "@synap-core/types/connections";
-import { recordLinkMutation } from "../links/dependency-links.js";
 import type { ProposalRevertPlan } from "../../routers/proposals/revert.js";
 import type {
   DocumentEditSkip,
   DocumentEditTarget,
 } from "../document-patch/document-edit-undo.js";
 import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import { auditLog } from "../../utils/audit-log.js";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { syncRelationToPropertyOnDelete } from "../../utils/property-relation-sync.js";
 import {
   entityBodyChange,
@@ -386,10 +377,21 @@ export async function revertProposalCreations(args: {
   ) => Promise<void>;
   database?: typeof db;
 }): Promise<ProposalCreationsRevert> {
-  const { proposal, plan, userId } = args;
+  const { proposal, userId } = args;
   const database = args.database ?? db;
   const record = ((proposal.data as { materialized?: unknown } | null)
     ?.materialized ?? {}) as CompleteMaterializedRecord;
+  // A session taken back out of a goal: what followed it there goes with it,
+  // and a goal that has ended refuses (`goal-filing-undo.ts`).
+  const { withGoalFilingUndo } = await import("../tracks/goal-filing-undo.js");
+  const plan = await withGoalFilingUndo(
+    args.plan,
+    // A run the pod filed was born in the goal: everything under it followed.
+    (proposal.data as { filedBecause?: unknown } | null)?.filedBecause ||
+      !record.stampedAt
+      ? null
+      : new Date(record.stampedAt)
+  );
   const outcomeOf = (result: SafeRevertResult): ProposalCreationsRevert => {
     const undone = undoneRecord(result.reverted);
     return {
@@ -430,31 +432,14 @@ export async function revertProposalCreations(args: {
           .where(inArray(entities.id, entityRowIds))
       : [];
 
-  // Dependency / replacement edges announce their removal on the spine like
-  // every forward write does (`recordLinkMutation`), so a rule on
-  // `link.delete` also sees an undo.
-  const linkRows =
-    (plan.linkIds ?? []).length > 0
-      ? await database
-          .select({
-            id: links.id,
-            workspaceId: links.workspaceId,
-            fromType: links.fromType,
-            fromId: links.fromId,
-            toType: links.toType,
-            toId: links.toId,
-            linkType: links.linkType,
-          })
-          .from(links)
-          .where(
-            and(
-              inArray(links.id, plan.linkIds ?? []),
-              inArray(links.linkType, [...DEPENDENCY_LINK_TYPES])
-            )
-          )
-      : [];
-
   const writeInTransaction = args.writeInTransaction;
+  const entityById = new Map(entityRows.map((e) => [e.id, e]));
+  const reason = { reason: "proposal.revert", proposalId: proposal.id };
+  // Each record this undo retires OWES `entity.delete.completed` in the
+  // undo's own transaction (durable events E-gamma): a rolled-back undo owes
+  // nothing, a committed one can never lose its facts. Pod-scoped and
+  // session-stamped as the proposal; `profileSlug` is fan-out only.
+  let owedDeletes: Array<{ entityId: string; owed: OwedEvent }> = [];
   const result = await safeRevert({
     targets: revertTargetsFromPlan(plan),
     mode: "skip_touched",
@@ -464,15 +449,59 @@ export async function revertProposalCreations(args: {
     sourceProposalId: proposal.id,
     sessionId: proposal.sessionId,
     touchedByPass: args.pass ?? null,
+    // Every link it removes owes `link.delete.completed` (reason `undo`) in
+    // the undo's transaction, through THE link door, so a rule on
+    // `link.delete` also sees an undo.
+    actor: {
+      userId,
+      proposalId: proposal.id,
+      sessionId: proposal.sessionId,
+    },
     ...(args.ownSessionIds ? { ownSessionIds: args.ownSessionIds } : {}),
-    ...(writeInTransaction
-      ? {
-          alsoInTransaction: (tx, inner) =>
-            writeInTransaction(tx, outcomeOf(inner)),
-        }
-      : {}),
+    alsoInTransaction: async (tx, inner) => {
+      const owed: Array<{ entityId: string; owed: OwedEvent }> = [];
+      for (const entityId of undoneRecord(inner.reverted).entityIds ?? []) {
+        owed.push({
+          entityId,
+          owed: await oweEvent(tx, {
+            subjectType: "entity",
+            action: "delete",
+            subjectId: entityId,
+            userId,
+            workspaceId: proposal.workspaceId ?? null,
+            sessionId: proposal.sessionId ?? null,
+            data: {
+              profileSlug: entityById.get(entityId)?.type ?? undefined,
+              ...reason,
+            },
+            delivery: "full",
+          }),
+        });
+      }
+      await writeInTransaction?.(tx, outcomeOf(inner));
+      owedDeletes = owed;
+    },
     database,
   });
+
+  // Committed: each fact's one `events` row is the audit row under its owed
+  // id (the delivery adopts it), its payload as before; then delivered. A
+  // throw before the delivery leaves it owed: the outbox sweeper delivers it.
+  for (const { entityId, owed } of owedDeletes) {
+    await auditLog({
+      subjectType: "entity",
+      action: "delete",
+      phase: "completed",
+      subjectId: entityId,
+      userId,
+      workspaceId: proposal.workspaceId,
+      sessionId: proposal.sessionId,
+      data: reason,
+      id: owed.id,
+      timestamp: owed.at,
+    });
+    await dispatchOwed(owed);
+  }
 
   const outcome = outcomeOf(result);
   if (args.pass) {
@@ -500,14 +529,6 @@ export async function revertProposalCreations(args: {
     entityRows,
     database,
   });
-  for (const row of linkRows) {
-    if (!(outcome.undone.linkIds ?? []).includes(row.id)) continue;
-    recordLinkMutation("delete", row, userId, {
-      proposalId: proposal.id,
-      sessionId: proposal.sessionId,
-    });
-  }
-
   return outcome;
 }
 
@@ -542,21 +563,8 @@ function emitRevertEvents(args: {
     sessionId: proposal.sessionId,
   };
   const reason = { reason: "proposal.revert", proposalId: proposal.id };
-  const entityById = new Map(args.entityRows.map((e) => [e.id, e]));
-
-  for (const entityId of undone.entityIds ?? []) {
-    void recordDomainMutation({
-      ...base,
-      subjectType: "entity",
-      action: "delete",
-      subjectId: entityId,
-      data: {
-        profileSlug: entityById.get(entityId)?.type ?? undefined,
-        ...reason,
-      },
-      logData: reason,
-    });
-  }
+  // The retired records' `entity.delete` facts are owed in the undo's
+  // transaction (`revertProposalCreations`), not emitted here.
 
   for (const row of args.relationRows) {
     if (!(undone.relationIds ?? []).includes(row.id)) continue;
@@ -611,15 +619,8 @@ function emitRevertEvents(args: {
       data: { changedKeys, ...reason },
       logData: reason,
     });
-    const row = entityById.get(diff.entityId);
-    if (row?.profileId && changedKeys.length > 0) {
-      void reindexAfterRestore(
-        args.database,
-        diff.entityId,
-        row.profileId,
-        row.workspaceId
-      );
-    }
+    // The property index follows the restored values by itself: the
+    // database keeps it on every entity write (migration 0479).
   }
 
   // A restored config row is an UPDATE of that row (its earlier text is back).
@@ -649,31 +650,5 @@ function emitRevertEvents(args: {
         },
       });
     }
-  }
-}
-
-async function reindexAfterRestore(
-  database: typeof db,
-  entityId: string,
-  profileId: string,
-  workspaceId: string | null
-): Promise<void> {
-  try {
-    const [row] = await database
-      .select({ properties: entities.properties })
-      .from(entities)
-      .where(eq(entities.id, entityId))
-      .limit(1);
-    await new PropertyIndexService(database).reindexEntity(
-      entityId,
-      (row?.properties ?? {}) as Record<string, unknown>,
-      profileId,
-      workspaceId
-    );
-  } catch (err) {
-    logger.warn(
-      { err, entityId },
-      "revert: property reindex after restore failed (values restored)"
-    );
   }
 }

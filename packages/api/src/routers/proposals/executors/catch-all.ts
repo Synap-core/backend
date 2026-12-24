@@ -2,8 +2,16 @@ import { TRPCError } from "@trpc/server";
 import { db, getDb, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { auditLog } from "../../../utils/audit-log.js";
-import { addSessionBlocker } from "../../../services/focus-sessions/session-blocked-by.js";
+import {
+  addSessionBlocker,
+  RELEASE_DIFFERS_ERROR,
+} from "../../../services/focus-sessions/session-blocked-by.js";
 import { applyApprovedDependencyLink } from "../../../services/links/dependency-links.js";
+import {
+  parseReleaseOn,
+  RELEASE_ON_KEY,
+  RELEASE_ON_PROBLEM,
+} from "@synap-core/types/connections";
 import {
   linkProjectToWorkspace,
   USES_PURPOSE_KEY,
@@ -38,7 +46,6 @@ import { reportApproved } from "./shared.js";
  *     materializeRelation — `if (action !== "create") { warn; return; }`
  *     materializeLink / materializeProjectMember / materializeRelationDef — same
  *     materializeCommand  — `if (action !== "execute") { warn; return; }`
- *     materializeWorkspace— `if (action !== "join")    { warn; return; }`
  *
  * So `cell` and `relation` were listed as materialized subjects, and the two
  * governed doors `cell/update` and `relation/update` therefore SAILED PAST the
@@ -85,7 +92,6 @@ const MATERIALIZED_DOORS = new Set([
   "view/delete",
   "command/execute",
   "cell/create",
-  "workspace/join",
   "link/create",
   "relation/create",
   "projectMember/create",
@@ -114,10 +120,6 @@ const ACKNOWLEDGED_NOOP_KEYS: Record<string, string> = {
   "context/link":
     "DELIBERATE — `context.*` is in DEFAULT_AUTO_APPROVE; same shape as " +
     "bento/arrange. The link is written on the direct path.",
-  "whiteboard/place":
-    "DELIBERATE — whiteboard placement is applied inline by its own REST route; " +
-    'the materializer\'s `case "whiteboard"` explicitly logs "not yet ' +
-    'supported" and skips rather than hard-failing. Approval records the ack.',
 };
 
 /**
@@ -186,6 +188,20 @@ async function applyApprovedBlockedBy(
     );
   }
 
+  // The PR whose merge releases the edge (`metadata.releaseOn`), as the
+  // filing door wrote it: read again, the proposer authored the JSON.
+  const meta =
+    data.metadata && typeof data.metadata === "object"
+      ? (data.metadata as Record<string, unknown>)
+      : null;
+  const releaseOn =
+    meta && RELEASE_ON_KEY in meta
+      ? parseReleaseOn(meta[RELEASE_ON_KEY])
+      : null;
+  if (meta && RELEASE_ON_KEY in meta && !releaseOn) {
+    throw refuse(RELEASE_ON_PROBLEM);
+  }
+
   // `from --blocked_by--> to` ≡ addBlocker(sessionId: from, blocker: to).
   // `addSessionBlocker` derives the edge's workspace from the blocked
   // session's own row, not `proposal.workspaceId` (the REQUEST's workspace,
@@ -194,6 +210,7 @@ async function applyApprovedBlockedBy(
     sessionId: data.fromId,
     blockerSessionId: data.toId,
     userId: ownerUserId,
+    ...(releaseOn ? { releaseOn } : {}),
   });
   if (!result.linked) {
     throw refuse(
@@ -201,7 +218,9 @@ async function applyApprovedBlockedBy(
         ? "a session cannot block itself."
         : result.reason === "cycle"
           ? "the blocker now waits, directly or through others, on the session it would block — approving it would make them wait on each other."
-          : "both sessions must still exist and belong to the proposal's owner. One was deleted or is not theirs. Retry once that is true."
+          : result.reason === "release_differs"
+            ? RELEASE_DIFFERS_ERROR
+            : "both sessions must still exist and belong to the proposal's owner. One was deleted or is not theirs. Retry once that is true."
     );
   }
 

@@ -18,7 +18,7 @@ import { AlertTriangle, Check, Lock, Pause, User } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  MATRIX_MARKS,
+  matrixMarkMode,
   type MatrixAgentRow,
   type MatrixColumn,
 } from "@synap-core/types/agent-matrix";
@@ -27,10 +27,7 @@ import {
   resolveNextRungOutcomeView,
   type NextRungOutcome,
 } from "@synap-core/types/trust-ladder";
-import {
-  resolveGovernanceRungLabel,
-  resolveMatrixMarkLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveGovernanceRungLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { computerHref } from "../../../../../lib/console-nav";
 import {
@@ -45,8 +42,11 @@ import {
 } from "../../../../../lib/agent-matrix/matrix-view-model";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { DetailDrawer } from "../../../components/detail-drawer";
+import { matrixT } from "./copy";
 import { toneTextClass } from "./mark-tone";
+import { VerdictMark } from "../../../components/verdict-mark";
 import { useWidenCell } from "../../../../_lib/presence/use-sensitive-actions";
+import { personError } from "../../../../_lib/person-error";
 
 export interface WhyTarget {
   row: MatrixRow;
@@ -78,13 +78,8 @@ export function WhyDrawer({
       headerRight={
         mark ? (
           <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
-            <span
-              className={["text-[15px]", toneTextClass(mark.tone)].join(" ")}
-              aria-hidden
-            >
-              {mark.glyph}
-            </span>
-            {mark.splitWords ? `${mark.label}: ${mark.splitWords}` : mark.label}
+            <VerdictMark mode={mark.mode} />
+            {mark.splitWords}
           </span>
         ) : undefined
       }
@@ -113,6 +108,7 @@ function AgentWhy({
   column: MatrixColumn;
   onChanged: () => void;
 }) {
+  const t = matrixT();
   const cell = agent.cells[column.id];
   const probes = useMemo(
     () => (cell ? probeViews(column, cell) : []),
@@ -135,7 +131,7 @@ function AgentWhy({
     onError: (err) =>
       addToast({
         title: "Couldn’t take it back",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       }),
   });
@@ -176,39 +172,30 @@ function AgentWhy({
       {agent.paused && (
         <p className="flex items-center gap-2 text-[12.5px] text-status-stale">
           <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Paused — it takes no work until someone resumes it.
+          {t("why.paused")}
         </p>
       )}
       {column.kind === "floors" && (
         <p className="flex items-center gap-2 text-[12.5px] text-foreground/70">
           <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Platform limits. No rule can widen them.
+          {t("why.floors")}
         </p>
       )}
 
       <ul className="flex flex-col divide-y divide-foreground/[0.06]">
         {probes.map((p) => {
-          const m = MATRIX_MARKS[p.answer.verdict];
           return (
             <li key={p.probe.key} className="flex flex-col gap-1 py-3">
               <div className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className={["w-4 text-[14px]", toneTextClass(m.tone)].join(
-                    " "
-                  )}
-                >
-                  {m.glyph}
-                </span>
                 <span className="flex-1 text-[13px] font-medium text-foreground">
                   {p.title}
                 </span>
-                <span className="text-[12px] text-foreground/70">
-                  {resolveMatrixMarkLabel(p.answer.verdict)}
-                </span>
+                <VerdictMark mode={matrixMarkMode(p.answer.verdict)} />
               </div>
               <p className="pl-6 text-[12px] text-foreground/70">
-                Decided by: {resolveGovernanceRungLabel(p.answer.rung)}
+                {t("why.decidedBy", {
+                  rung: resolveGovernanceRungLabel(p.answer.rung),
+                })}
               </p>
               <p className="pl-6 text-[11.5px] text-foreground/65">
                 {p.answer.reason}
@@ -219,7 +206,7 @@ function AgentWhy({
                 p.answer.computerAsks &&
                 p.answer.rung !== "host-asks-first" && (
                   <p className="pl-6 text-[11.5px] text-foreground/65">
-                    Its computer asks first here too.
+                    {t("why.computerAsks")}
                   </p>
                 )}
               {p.answer.ruleId && (
@@ -231,7 +218,7 @@ function AgentWhy({
                     variant="flat"
                     radius="md"
                   >
-                    Open approval
+                    {t("why.openApproval")}
                   </Button>
                   <Button
                     size="sm"
@@ -240,7 +227,7 @@ function AgentWhy({
                     radius="md"
                     onPress={() => setRevokeId(p.answer.ruleId)}
                   >
-                    Take back
+                    {t("why.takeBack")}
                   </Button>
                 </div>
               )}
@@ -252,8 +239,7 @@ function AgentWhy({
       {heldBy && (
         <div className="flex flex-wrap items-center gap-3 border-t border-foreground/[0.06] pt-4">
           <p className="min-w-0 flex-1 text-[12.5px] text-foreground/70">
-            An agent never does more than the computer it runs on, so a rule for
-            this agent alone would change nothing here.
+            {t("why.heldBy")}
           </p>
           <Button
             as={Link}
@@ -262,7 +248,7 @@ function AgentWhy({
             variant="flat"
             radius="md"
           >
-            Open its computer
+            {t("why.openComputer")}
           </Button>
         </div>
       )}
@@ -299,7 +285,7 @@ function AgentWhy({
         isOpen={revokeId !== null}
         onClose={() => setRevokeId(null)}
         onConfirm={() => revokeId && revoke.mutate({ id: revokeId })}
-        title="Take back this approval?"
+        title={t("why.takeBack.title")}
         consequence="The agent asks first again for everything this approval allowed, in every cell it decided. You can widen it again later."
         confirmLabel="Take back"
         isPending={revoke.isPending}
@@ -315,6 +301,7 @@ function GroupWhy({
   target: WhyTarget;
   onOpenAgent: (agent: MatrixAgentRow) => void;
 }) {
+  const t = matrixT();
   const [showAll, setShowAll] = useState(false);
   const members = showAll
     ? target.row.members
@@ -332,25 +319,15 @@ function GroupWhy({
                 onClick={() => onOpenAgent(a)}
                 className="flex w-full items-center gap-2 py-2.5 text-left outline-none hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <span
-                  aria-hidden
-                  className={[
-                    "w-4 text-[14px]",
-                    m ? toneTextClass(m.tone) : "",
-                  ].join(" ")}
-                >
-                  {m?.glyph}
-                </span>
                 <span className="flex-1 truncate text-[13px] text-foreground">
                   {a.name}
                 </span>
-                <span className="text-[12px] text-foreground/70">
-                  {m
-                    ? m.splitWords
-                      ? `${m.label}: ${m.splitWords}`
-                      : m.label
-                    : ""}
-                </span>
+                {m && (
+                  <span className="flex items-center gap-1.5 text-[12px] text-foreground/70">
+                    <VerdictMark mode={m.mode} />
+                    {m.splitWords}
+                  </span>
+                )}
               </button>
             </li>
           );
@@ -363,7 +340,7 @@ function GroupWhy({
           radius="md"
           onPress={() => setShowAll(true)}
         >
-          Show all {target.row.members.length}
+          {t("why.showAll", { n: target.row.members.length })}
         </Button>
       )}
     </div>

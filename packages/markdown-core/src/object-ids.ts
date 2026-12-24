@@ -22,14 +22,20 @@
  * (`/open/<id>`, `?id=<id>`, `<id>-v2`).
  */
 import type { Root } from "mdast";
-import { splitInlineMarkers } from "./markers.js";
+import { splitInlineMarkers, type ReferenceKind } from "./markers.js";
+import { UUID_SOURCE } from "./object-id-pattern.js";
 
-/** The scheme of a reference whose kind the author did not write. */
-export const OBJECT_REF_SCHEME = "object";
+/**
+ * The scheme of a reference whose kind the author did not write: a bare id,
+ * or a type-less marker (`[[<id>|Ana]]`, the `object` reference kind).
+ */
+export const OBJECT_REF_SCHEME = "object" satisfies ReferenceKind;
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** An id standing on its own: not inside a path, a query, an address or a longer token. */
-const OBJECT_ID_RE = new RegExp(`(?<![\\w/:.=#?&@-])${UUID}(?![\\w/-])`, "gi");
+const OBJECT_ID_RE = new RegExp(
+  `(?<![\\w/:.=#?&@-])${UUID_SOURCE}(?![\\w/-])`,
+  "gi"
+);
 
 /** Containers whose words are never prose to rewrite. */
 const SKIP: ReadonlySet<string> = new Set([
@@ -140,7 +146,7 @@ export function remarkObjectIds() {
 /**
  * A reference in prose: the kind its marker names, already mapped to an open
  * kind by the surface (`doc` → `document`), or `null` when the author wrote
- * only the id (`object://<id>`).
+ * no kind (`object://<id>`: a bare id, or `[[<id>|Ana]]`).
  */
 export interface ReferenceTarget {
   markerKind: string | null;
@@ -222,12 +228,17 @@ export type ReferenceView =
 /**
  * THE rule for drawing a reference, on every surface.
  *
- * A BARE id is a chip only once the lookup names it: until then, and when
- * nobody this reader can see has it, it stays the text the author wrote (it
- * may not be an object at all); a broken lookup keeps the text and marks it.
- * A MARKER is always a chip on its own kind's page: its label wins, else the
- * looked-up name, else its kind's noun (never empty, never the id). A
- * labelled marker reads right without the lookup, so it carries no mark.
+ * A reference with NO kind (a bare id, or a type-less marker `[[<id>|Ana]]`)
+ * is a chip only once the lookup names it: until then, and when nobody this
+ * reader can see has it, it stays the words the author wrote (the marker's
+ * label, else the id: it may not be an object at all); a broken lookup keeps
+ * the words and marks it. Once named, the real name wins, the label is the
+ * fallback.
+ * A TYPED marker is always a chip: its label wins, else the looked-up name,
+ * else its kind's noun (never empty, never the id). A labelled marker reads
+ * right without the lookup, so it carries no mark. It opens the kind the
+ * lookup says the id IS (`[[entity:<documentId>]]` opens the document), and
+ * the kind it was written as until the lookup answers.
  */
 export function referenceView(
   target: ReferenceTarget,
@@ -237,12 +248,13 @@ export function referenceView(
 ): ReferenceView {
   const ready = read.state === "ready" ? read : null;
   const failed = read.state === "failed";
+  const own = label.trim();
   if (target.markerKind === null) {
-    if (!ready) return { kind: "text", text: target.id, failed };
+    if (!ready) return { kind: "text", text: own || target.id, failed };
     const identityKind = ready.profileSlug ?? ready.type;
     return {
       kind: "chip",
-      text: ready.name ?? nounFor(identityKind),
+      text: ready.name || own || nounFor(identityKind),
       identityKind,
       opens: ready.openable ? { kind: ready.type, id: target.id } : null,
       pending: false,
@@ -252,12 +264,14 @@ export function referenceView(
   const identityKind = ready
     ? (ready.profileSlug ?? ready.type)
     : target.markerKind;
-  const own = label.trim();
   return {
     kind: "chip",
     text: own || ready?.name || nounFor(identityKind),
     identityKind,
-    opens: { kind: target.markerKind, id: target.id },
+    opens: {
+      kind: ready?.openable ? ready.type : target.markerKind,
+      id: target.id,
+    },
     pending: !own && read.state === "loading",
     failed: !own && failed,
   };

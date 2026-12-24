@@ -94,6 +94,44 @@ describe("buildSynthesisContext — the omission names the items it dropped", ()
   });
 });
 
+describe("buildSynthesisContext — a source carries its documentId", () => {
+  const mixed = (count: number, bodyChars: number): AskAnswer[] =>
+    [
+      {
+        substrate: "structured",
+        status: "ok",
+        items: Array.from({ length: count }, (_, i) => ({
+          id: `ent-${i}`,
+          title: `Entity ${i}`,
+          content: "z".repeat(bodyChars),
+          // Even rows have an attached document, odd rows none (null, as the
+          // entities column returns it).
+          documentId: i % 2 === 0 ? `doc-${i}` : null,
+        })),
+      },
+    ] as unknown as AskAnswer[];
+
+  it("carries documentId when the row has one, and NO key when it has none", () => {
+    const { sources } = buildSynthesisContext(mixed(4, 100));
+    expect(sources).toHaveLength(4);
+    expect(sources[0]!.documentId).toBe("doc-0");
+    expect(sources[2]!.documentId).toBe("doc-2");
+    // ABSENT, not null: the key itself must not exist.
+    expect("documentId" in sources[1]!).toBe(false);
+    expect("documentId" in sources[3]!).toBe(false);
+  });
+
+  it("an omitted source carries it too (same shape as `sources`)", () => {
+    const { truncated } = buildSynthesisContext(mixed(20, 1500));
+    expect(truncated!.omittedSources.length).toBeGreaterThan(0);
+    for (const s of truncated!.omittedSources) {
+      const i = Number(s.id.replace("ent-", ""));
+      if (i % 2 === 0) expect(s.documentId).toBe(`doc-${i}`);
+      else expect("documentId" in s).toBe(false);
+    }
+  });
+});
+
 describe("synthesizeAnswer — the ids survive BOTH synthesis outcomes", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.unstubAllGlobals());

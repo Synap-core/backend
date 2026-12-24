@@ -216,6 +216,42 @@ describe("CpBrokerConnector — refusals and idempotency", () => {
     });
   });
 
+  it("getConnectionResult: carries the granted scopes the control plane projects", async () => {
+    const answer = (extra: Record<string, unknown>) =>
+      json({
+        connection: {
+          connectionId: "c",
+          provider: "github",
+          createdAt: null,
+          lastFetchedAt: null,
+          hasError: false,
+          objectScoped: false,
+          ...extra,
+        },
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(answer({ grantedScopes: ["repo", "user"] }))
+    );
+    const listed = await broker.getConnectionResult("user-1", "github", "c");
+    expect(listed.ok && listed.connection?.grantedScopes).toEqual([
+      "repo",
+      "user",
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(answer({ grantedScopes: null }))
+    );
+    const none = await broker.getConnectionResult("user-1", "github", "c");
+    expect(none.ok && none.connection?.grantedScopes).toBeNull();
+
+    // A control plane that does not project them yet: unknown, not "none".
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({})));
+    const silent = await broker.getConnectionResult("user-1", "github", "c");
+    expect(silent.ok && silent.connection?.grantedScopes).toBeUndefined();
+  });
+
   it("getConnectionResult: 404 is an ANSWER (null); faults stay typed, never null", async () => {
     vi.stubGlobal(
       "fetch",

@@ -18,7 +18,9 @@ import { z } from "zod";
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import { VIEW_TYPE_KEYS } from "@synap-core/types/renderables";
 import { createLogger } from "@synap-core/core";
-import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
+import { router, protectedProcedure } from "../trpc.js";
+import { viewsShownWhere } from "../services/extensions/hidden.js";
+import { viewsAdminList } from "./views-admin-list.js";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -34,7 +36,6 @@ import {
   asc,
   type SQL,
   views,
-  workspaces,
   documents,
   documentVersions,
   entities,
@@ -49,20 +50,20 @@ import {
   getDb,
   eventRepository,
   ViewRepository,
-  WorkspaceRepository,
-  ProfileRepository,
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   projectMembers,
   listableEntityWhere,
-  isUniqueViolation,
+  holdEchoes,
+  getRequestGrant,
+  type EchoReceipt,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { ViewEvents } from "../lib/event-helpers.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { deleteDocumentAndBlobs } from "../utils/delete-document-and-blobs.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { verifyPermission, getWorkspaceMembership } from "@synap/database";
 import {
   checkPermissionOrPropose,
@@ -75,12 +76,18 @@ import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
+import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
 } from "../utils/view-visibility.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
+import {
+  ScopedBoardError,
+  resolveScopedSurface,
+} from "../services/whiteboards/scoped-board.js";
+import { boardPlaceOf } from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -219,6 +226,10 @@ import {
 } from "@synap-core/types";
 
 const logger = createLogger({ module: "views" });
+
+/** `views.execute`: the largest page a caller may ask for, and the deepest offset. */
+const VIEW_EXECUTE_MAX_LIMIT = 500;
+const VIEW_EXECUTE_MAX_OFFSET = 100_000;
 
 /**
  * Validate filters a client sends back for a view (a save, or ephemeral
@@ -459,6 +470,42 @@ async function findViewByIdentity(
     .limit(1);
   return row ?? null;
 }
+
+/**
+ * THE ONE `events` ROW of a view's fact (durable events W-a, the project
+ * doors' echo adoption): the repository's echo is appended under the owed
+ * fact's id and time, so the owed delivery adopts it instead of a second
+ * row. Live 17 Dec 2026: every create or rename of a view in a space landed
+ * TWO rows of one fact, the echo (its own id, no `workspace_id`) beside an
+ * audit row under the owed id, and neither named the agent or its session.
+ * The echo now carries what the audit row did: the space, the session the
+ * write belongs to (`ctx.sessionId`, the verified handle), the agent that
+ * made it (`ctx.agentUserId`, set by the key doors, never the body), the
+ * correlation and the app whose key wrote it.
+ */
+export function viewFactReceipt(
+  ctx: { agentUserId?: string | null; sessionId?: string | null },
+  workspaceId: string | null | undefined,
+  correlationId?: string
+): EchoReceipt {
+  return {
+    id: randomUUID(),
+    at: new Date(),
+    workspaceId: workspaceId ?? null,
+    sessionId: ctx.sessionId ?? null,
+    agentUserId: ctx.agentUserId ?? null,
+    correlationId: correlationId ?? null,
+    appId: getRequestGrant()?.clientId ?? null,
+  };
+}
+
+/** The owed fact's own columns, from the same receipt as its echo. */
+const owedOf = (fact: EchoReceipt) => ({
+  id: fact.id,
+  at: fact.at,
+  agentUserId: fact.agentUserId ?? null,
+  sessionId: fact.sessionId ?? null,
+});
 
 export const viewsRouter = router({
   /**
@@ -811,59 +858,55 @@ export const viewsRouter = router({
 
       const dbInstance = await getDb();
       const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
 
-      const createdView = await viewRepo.create(
-        {
-          id: viewId,
-          type: input.type,
-          name: input.name,
-          description: input.description,
-          documentId: docId,
-          yjsRoomId,
-          workspaceId: effectiveWorkspaceId,
-          projectId: pinnedProjectId,
+      // The row and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const fact = viewFactReceipt(ctx, effectiveWorkspaceId, correlationId);
+      const { createdView, owed } = await dbInstance.transaction(async (tx) => {
+        const viewRepo = new ViewRepository(tx, echoes.repo);
+        const row = await viewRepo.create(
+          {
+            id: viewId,
+            type: input.type,
+            name: input.name,
+            description: input.description,
+            documentId: docId,
+            yjsRoomId,
+            workspaceId: effectiveWorkspaceId,
+            projectId: pinnedProjectId,
+            userId: ctx.userId,
+            scopeProfileIds: input.scopeProfileIds,
+            scopeMode: input.scopeMode || "explicit",
+            query: (input.query || {}) as Record<string, unknown>,
+            config: (input.config || {}) as Record<string, unknown>,
+            embeddedViewIds: input.embeddedViewIds || [],
+            metadata: baseMetadata,
+          },
+          ctx.userId,
+          fact
+        );
+        const owedFact = await oweEvent(tx, {
+          ...owedOf(fact),
+          subjectType: "view",
+          action: "create",
+          subjectId: viewId,
           userId: ctx.userId,
-          scopeProfileIds: input.scopeProfileIds,
-          scopeMode: input.scopeMode || "explicit",
-          query: (input.query || {}) as Record<string, unknown>,
-          config: (input.config || {}) as Record<string, unknown>,
-          embeddedViewIds: input.embeddedViewIds || [],
-          metadata: baseMetadata,
-        },
-        ctx.userId
-      );
-
-      // Emit .completed event
-      auditLog({
-        subjectType: "view",
-        action: "create",
-        phase: "completed",
-        subjectId: viewId,
-        userId: ctx.userId,
-        workspaceId: effectiveWorkspaceId,
-        correlationId,
-        data: {
-          id: viewId,
-          type: input.type,
-          name: input.name,
-          ...(docId ? { documentId: docId } : {}),
-        },
+          workspaceId: effectiveWorkspaceId ?? null,
+          data: {
+            id: viewId,
+            type: input.type,
+            name: input.name,
+          },
+          delivery: "full",
+        });
+        return { createdView: row, owed: owedFact };
       });
+      // The echo IS the fact's one events row (the owed id): the delivery
+      // below adopts it (`viewFactReceipt`).
+      await echoes.flush();
 
-      // Side-effects (search indexing, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "view",
-        action: "create",
-        subjectId: viewId,
-        userId: ctx.userId,
-        workspaceId: effectiveWorkspaceId,
-        data: {
-          id: viewId,
-          type: input.type,
-          name: input.name,
-        },
-      });
+      // Side-effects (search indexing, webhooks): the owed fact's delivery.
+      await dispatchOwed(owed);
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -936,6 +979,7 @@ export const viewsRouter = router({
       const results = await db.query.views.findMany({
         where: and(
           workspaceCondition,
+          await viewsShownWhere(),
           input.type && input.type !== "all"
             ? eq(views.type, input.type)
             : undefined,
@@ -953,6 +997,9 @@ export const viewsRouter = router({
 
       return buildPaginatedResponse(results, input);
     }),
+
+  /** Pod admin › Display: every view of the pod, every space. */
+  adminList: viewsAdminList,
 
   /**
    * Get Home bento view for a workspace (workspace-level, user-level, or effective).
@@ -1014,15 +1061,15 @@ export const viewsRouter = router({
    * Resolve the canonical SCOPED SURFACE for a lens (workspace / project /
    * session), auto-creating it if it doesn't exist yet.
    *
-   * A scoped surface is the ONE canonical whiteboard / home / bento per lens —
-   * marked with `metadata.scopedSurface === true` and (for whiteboard/bento)
-   * unique per (type, workspace_id, project_id) via 0166's partial unique index.
+   * A scoped surface is the ONE canonical whiteboard / home / bento per place —
+   * marked with `metadata.scopedSurface === true` and unique per
+   * (type, workspace_id, project_id), plus the owner for the pod place (one pod
+   * board per person), via `views_scoped_surface_uniq_idx` (0166, 0573).
    * Ordinary user boards carry no marker and are unconstrained.
    *
-   * Scoping (mirrors getHome): workspace access is gated via verifyPermission and
-   * the query is filtered on `workspace_id` so cross-workspace isolation holds.
-   * `project_id` is filtered as a direct column; session is ephemeral and lives in
-   * `metadata.sessionId` (no column).
+   * Access and the find live in `resolveScopedSurface`
+   * (`services/whiteboards/scoped-board.ts`): the space must be readable, the
+   * project visible; session is ephemeral and lives in `metadata.sessionId`.
    *
    * FIXES the bug where a whiteboard showed nothing under a project lens: the
    * caller now resolves/creates a project-scoped board instead of dereferencing a
@@ -1038,197 +1085,30 @@ export const viewsRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const workspaceId = input.workspaceId ?? null;
-      const projectId = input.projectId ?? null;
-      const sessionId = input.sessionId ?? null;
-
-      // Access gate — same workspace check getHome uses, so cross-workspace
-      // isolation holds. Pod-wide (no workspace) surfaces are user-owned.
-      if (workspaceId) {
-        const permResult = await verifyPermission({
-          db,
-          userId: ctx.userId,
-          workspace: { id: workspaceId },
-          requiredPermission: "read",
-        });
-        if (!permResult.allowed)
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: permResult.reason ?? "Insufficient permissions",
-          });
-      }
-
-      const isScopedSurface = (m: unknown) =>
-        (m as Record<string, unknown> | null)?.scopedSurface === true;
-      const metaSessionId = (m: unknown) =>
-        (m as Record<string, unknown> | null)?.sessionId ?? null;
-
-      // Scope the query on the access columns (workspace_id via the lens floor,
-      // project_id direct) so a forged scope can never reach another workspace's
-      // surface. Held in a const so the post-conflict re-read below uses the
-      // EXACT same predicate as the initial find.
-      const scopeWhere = and(
-        eq(views.type, input.type),
-        workspaceId
-          ? and(
-              eq(views.workspaceId, workspaceId),
-              viewLensWhere(ctx.userId, workspaceId)
-            )
-          : and(isNull(views.workspaceId), eq(views.userId, ctx.userId)),
-        projectId ? eq(views.projectId, projectId) : isNull(views.projectId)
-      );
-
-      // Find the marked canonical surface for this scope (session lives in
-      // metadata, not a column, so it's filtered in JS).
-      const findCanonicalSurface = async () => {
-        const candidates = await db.query.views.findMany({ where: scopeWhere });
-        return (
-          candidates.find(
-            (v) =>
-              isScopedSurface(v.metadata) &&
-              metaSessionId(v.metadata) === sessionId
-          ) ?? null
-        );
-      };
-
-      const existing = await findCanonicalSurface();
-      if (existing) return { view: existing, status: "resolved" as const };
-
-      // None found — CREATE the canonical surface for this scope.
-      const category = getViewCategory(input.type);
-      const viewId = randomUUID();
-
-      // Canvas surfaces (whiteboard, mindmap) need a document for Yjs + MinIO +
-      // versioning; a yjsRoomId is derived from it. Structured/bento surfaces
-      // store config directly in views.config.
-      let docId: string | null = null;
-      if (category === "canvas") {
-        const contentStr = JSON.stringify({});
-        const contentBuffer = Buffer.from(contentStr, "utf-8");
-        const storageKey = storage.buildPath(
-          ctx.userId,
-          input.type,
-          viewId,
-          "json"
-        );
-        const uploadResult = await storage.upload(storageKey, contentBuffer, {
-          contentType: "application/json",
-        });
-
-        docId = randomUUID();
-        const versionId = randomUUID();
-        const snapshot = await uploadDocumentVersionSnapshot({
-          userId: ctx.userId,
-          documentId: docId,
-          versionId,
-          documentType: input.type,
-          mimeType: "application/json",
-          content: contentStr,
-        });
-
-        const [doc] = await db
-          .insert(documents)
-          .values({
-            id: docId,
-            userId: ctx.userId,
-            workspaceId: workspaceId ?? undefined,
-            type: input.type,
-            title: input.type,
-            storageUrl: uploadResult.url,
-            storageKey: uploadResult.path,
-            size: uploadResult.size,
-            mimeType: "application/json",
-            currentVersion: 1,
-            lastSavedVersion: 1,
-          })
-          .returning();
-
-        await db.insert(documentVersions).values({
-          id: versionId,
-          documentId: doc.id,
-          version: 1,
-          ...storedVersionValues(snapshot),
-          author: "user",
-          authorId: ctx.userId,
-          message: "Initial version",
-        });
-      }
-
-      const yjsRoomId = docId ? `whiteboard-${docId}` : undefined;
-
-      const dbInstance = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
-
+      // ONE resolver (`services/whiteboards/scoped-board.ts`), shared with
+      // Hub `POST /boards/resolve` and the place door by place. This door
+      // keeps making the surface on visit (the desktop app and the web canvas
+      // rely on it); a lazy read is the Hub door's `create: false`.
       try {
-        const createdView = await viewRepo.create(
-          {
-            id: viewId,
-            type: input.type,
-            name: input.type,
-            documentId: docId,
-            yjsRoomId,
-            workspaceId,
-            projectId,
-            userId: ctx.userId,
-            config: {},
-            metadata: {
-              scopedSurface: true,
-              createdBy: ctx.userId,
-              ...(sessionId ? { sessionId } : {}),
-            },
-          },
-          ctx.userId
-        );
-
-        return { view: createdView, status: "created" as const };
-      } catch (err) {
-        // Two concurrent resolvers can both pass the find above and race the
-        // insert; `views_scoped_surface_uniq_idx` guarantees only one wins.
-        // The loser must CONVERGE on the winner's board, not surface a raw
-        // unique-violation (same 23505 pattern as relations.ts).
-        if (!isUniqueViolation(err)) throw err;
-
-        // Best-effort: reap the loser's orphaned canvas document + version so
-        // the race leaves no stray rows (storage object is left; harmless).
-        // Log reap failures — a swallowed delete leaks an empty doc row with
-        // zero observability otherwise.
-        if (docId) {
-          await db
-            .delete(documentVersions)
-            .where(eq(documentVersions.documentId, docId))
-            .catch((reapErr: unknown) =>
-              logger.warn(
-                { err: reapErr, docId },
-                "resolveScopedSurface: failed to reap orphan documentVersions"
-              )
-            );
-          await db
-            .delete(documents)
-            .where(eq(documents.id, docId))
-            .catch((reapErr: unknown) =>
-              logger.warn(
-                { err: reapErr, docId },
-                "resolveScopedSurface: failed to reap orphan document"
-              )
-            );
-        }
-
-        const winner = await findCanonicalSurface();
-        if (winner) return { view: winner, status: "resolved" as const };
-        // The winner exists (the index rejected us) but is invisible to THIS
-        // caller's find predicate (different userId on a multi-user pod, or a
-        // different metadata.sessionId). Surface a clean conflict instead of
-        // leaking the raw driver 23505 across the tRPC boundary. The underlying
-        // shared-canonical-board semantics are a flagged product decision.
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "The canonical surface for this scope already exists but is not visible to you.",
+        return await resolveScopedSurface({
+          userId: ctx.userId,
+          type: input.type,
+          place: boardPlaceOf(input),
+          sessionId: input.sessionId ?? null,
         });
+      } catch (err) {
+        if (err instanceof ScopedBoardError) {
+          throw new TRPCError({
+            code:
+              err.reason === "forbidden"
+                ? "FORBIDDEN"
+                : err.reason === "not_found"
+                  ? "NOT_FOUND"
+                  : "CONFLICT",
+            message: err.message,
+          });
+        }
+        throw err;
       }
     }),
 
@@ -1259,6 +1139,7 @@ export const viewsRouter = router({
       let content = {};
       if (input.includeContent !== false && view.documentId) {
         const doc = await db.query.documents.findFirst({
+          columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
 
@@ -1308,6 +1189,35 @@ export const viewsRouter = router({
          * echoes back cannot fail the run.
          */
         filters: z.array(z.unknown()).optional(),
+        /**
+         * EPHEMERAL page: when present, they replace the stored query's
+         * `limit` / `offset` for this execution only (the stored pair is
+         * pagination, not part of what the view shows). `hasMore` in the
+         * answer says whether a next page exists.
+         */
+        limit: z.number().int().min(1).max(VIEW_EXECUTE_MAX_LIMIT).optional(),
+        offset: z.number().int().min(0).max(VIEW_EXECUTE_MAX_OFFSET).optional(),
+        /**
+         * `false`: the rows without the relations between them (the lean
+         * answer a frame's view tile reads: about 37% of a 100-row page was
+         * relations no tile draws, report 1eb818d9 #13). Not read is not
+         * empty: the answer then carries NO `relations` key. Default: read.
+         */
+        includeRelations: z.boolean().optional(),
+        /**
+         * NARROW, never replace (frame contract 54, plan dedcc7ab): a host's
+         * search and filters ANDed onto the view's RESOLVED filters (stored,
+         * or the ephemeral `filters` above) inside the same access scope. They
+         * can only remove rows; the stored filters are never dropped, and no
+         * scope, lens or visibility condition is touched. `search` is a
+         * literal text match on title or preview (wildcards escaped).
+         */
+        narrow: z
+          .object({
+            search: z.string().trim().min(1).max(200).optional(),
+            filters: ViewFiltersSchema.max(10).optional(),
+          })
+          .optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1357,19 +1267,34 @@ export const viewsRouter = router({
         filters: storedFilters = [],
         sorts = [],
         search,
-        limit = 100,
-        offset = 0,
+        limit: storedLimit = 100,
+        offset: storedOffset = 0,
       } = query;
+      // A stored pair predates the zod door (JSONB): read as a whole number,
+      // so `limit + 1` below is arithmetic, never string concatenation.
+      const whole = (v: unknown, fallback: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
+      };
+      const limit = input.limit ?? whole(storedLimit, 100);
+      const offset = input.offset ?? whole(storedOffset, 0);
 
       // Ephemeral filters (input) replace the stored ones for this run. Stored
       // rows predate the zod door: they are REPAIRED into the grammar where
       // the meaning is unambiguous, and what cannot be repaired is dropped,
       // logged and returned as `droppedFilters` — one old row never fails
       // the whole view.
-      const { filters, dropped: droppedFilters } = input.filters
-        ? resolveViewFiltersOrThrow(input.id, input.filters, storedFilters)
-        : sanitizeStoredViewFilters(storedFilters);
+      const { filters: resolvedFilters, dropped: droppedFilters } =
+        input.filters
+          ? resolveViewFiltersOrThrow(input.id, input.filters, storedFilters)
+          : sanitizeStoredViewFilters(storedFilters);
       if (!input.filters) warnDroppedFilters(input.id, droppedFilters);
+      // The host's narrow is APPENDED to what resolved (compileFilters ANDs
+      // the list): the stored filters stay, the narrow only removes rows.
+      const filters: ViewFilter[] = [
+        ...(resolvedFilters ?? []),
+        ...(input.narrow?.filters ?? []),
+      ];
 
       const conditions: any[] = [];
 
@@ -1540,6 +1465,14 @@ export const viewsRouter = router({
           sql`(${entities.title} ILIKE ${`%${search}%`} OR ${entities.preview} ILIKE ${`%${search}%`})`
         );
       }
+      // The host's search: its OWN condition next to the stored one (both
+      // ANDed), escaped so "50%" matches literally.
+      if (input.narrow?.search) {
+        const narrowed = `%${escapeLikePattern(input.narrow.search)}%`;
+        conditions.push(
+          sql`(${entities.title} ILIKE ${narrowed} OR ${entities.preview} ILIKE ${narrowed})`
+        );
+      }
 
       // Build order by clauses with STRICT validation
       const orderByClause: any[] = [];
@@ -1589,10 +1522,17 @@ export const viewsRouter = router({
         .orderBy(
           ...(orderByClause.length > 0
             ? orderByClause
-            : [desc(entities.createdAt)])
+            : [desc(entities.createdAt)]),
+          // A unique last key: rows that tie on the sort (one import shares
+          // one created_at) keep one order, so no page skips or repeats them.
+          asc(entities.id)
         )
-        .limit(limit)
+        // One row past the page: it says whether a next page exists, and
+        // is never returned.
+        .limit(limit + 1)
         .offset(offset);
+      const hasMore = fetchedEntities.length > limit;
+      if (hasMore) fetchedEntities = fetchedEntities.slice(0, limit);
 
       // Apply manual ordering if present (from metadata)
       const metadata = view.metadata as ViewMetadata | undefined;
@@ -1615,15 +1555,20 @@ export const viewsRouter = router({
         facetSlugs: facetSlugsByEntity.get(entity.id) ?? [],
       }));
 
-      // Get relations between entities
+      // The relations BETWEEN the page's rows (unless the caller asked the
+      // lean page). Both ends in the page, so both ends are rows the reader's
+      // floor already returned: a relation from a row to something the
+      // reader cannot read (its id, kind, type, metadata, space, author)
+      // never leaves here (finding cc957f47; it was `source OR target`).
       const entityIds = fetchedEntities.map((e) => e.id);
+      const withRelations = input.includeRelations !== false;
       const fetchedRelations =
-        entityIds.length > 0
+        withRelations && entityIds.length > 0
           ? await db
               .select()
               .from(relations)
               .where(
-                or(
+                and(
                   inArray(relations.sourceEntityId, entityIds),
                   inArray(relations.targetEntityId, entityIds)
                 )
@@ -1655,11 +1600,13 @@ export const viewsRouter = router({
         query,
         config: view.config || {},
         entities: annotatedEntities,
-        relations: fetchedRelations,
+        ...(withRelations ? { relations: fetchedRelations } : {}),
         columns: finalColumns,
         // Filters that did not apply (stored rows outside the grammar). A
         // dropped filter WIDENS the result, so a surface must say so.
         droppedFilters,
+        // A next page exists (`offset + limit` onward).
+        hasMore,
       };
     }),
 
@@ -1705,6 +1652,7 @@ export const viewsRouter = router({
       // Save content to storage + create version snapshot
       if (view.documentId) {
         const doc = await db.query.documents.findFirst({
+          columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
 
@@ -1866,75 +1814,73 @@ export const viewsRouter = router({
         );
       }
 
-      // Direct DB update via ViewRepository
+      // Direct DB update via ViewRepository: the write and its fact commit
+      // together (durable events W-d2).
       const dbInstance = await getDb();
       const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
 
-      const updatedView = await viewRepo.update(
-        input.id,
-        {
-          name: input.name,
-          type: input.type,
-          description: input.description,
-          scopeProfileIds: input.scopeProfileIds,
-          scopeMode: input.scopeMode,
-          // The update door does not take `entityIds`: a fixed-set view keeps
-          // its members across a filter/sort edit instead of silently
-          // widening to the whole kind.
-          query: input.query
-            ? ({
-                ...(Array.isArray(
-                  (view.query as { entityIds?: unknown } | null)?.entityIds
-                )
-                  ? {
-                      entityIds: (view.query as { entityIds: unknown[] })
-                        .entityIds,
-                    }
-                  : {}),
-                ...input.query,
-              } as Record<string, unknown>)
-            : undefined,
-          config: input.config as Record<string, unknown> | undefined,
-          embeddedViewIds: input.embeddedViewIds,
-          schemaSnapshot: input.schemaSnapshot as
-            Record<string, unknown> | undefined,
-          snapshotUpdatedAt: input.snapshotUpdatedAt,
-          // Merge the metadata patch onto existing metadata (never replace).
-          metadata: input.metadata
-            ? { ...metadata, ...input.metadata }
-            : undefined,
-        },
-        ctx.userId
-      );
-
-      // Audit log (fire-and-forget)
-      auditLog({
-        subjectType: "view",
-        action: "update",
-        phase: "completed",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: {
-          id: input.id,
-          name: input.name,
-          type: input.type,
-        },
+      const echoes = holdEchoes(eventRepo);
+      const fact = viewFactReceipt(ctx, view.workspaceId);
+      const { updatedView, owed } = await dbInstance.transaction(async (tx) => {
+        const viewRepo = new ViewRepository(tx, echoes.repo);
+        const row = await viewRepo.update(
+          input.id,
+          {
+            name: input.name,
+            type: input.type,
+            description: input.description,
+            scopeProfileIds: input.scopeProfileIds,
+            scopeMode: input.scopeMode,
+            // The update door does not take `entityIds`: a fixed-set view keeps
+            // its members across a filter/sort edit instead of silently
+            // widening to the whole kind.
+            query: input.query
+              ? ({
+                  ...(Array.isArray(
+                    (view.query as { entityIds?: unknown } | null)?.entityIds
+                  )
+                    ? {
+                        entityIds: (view.query as { entityIds: unknown[] })
+                          .entityIds,
+                      }
+                    : {}),
+                  ...input.query,
+                } as Record<string, unknown>)
+              : undefined,
+            config: input.config as Record<string, unknown> | undefined,
+            embeddedViewIds: input.embeddedViewIds,
+            schemaSnapshot: input.schemaSnapshot as
+              Record<string, unknown> | undefined,
+            snapshotUpdatedAt: input.snapshotUpdatedAt,
+            // Merge the metadata patch onto existing metadata (never replace).
+            metadata: input.metadata
+              ? { ...metadata, ...input.metadata }
+              : undefined,
+          },
+          ctx.userId,
+          fact
+        );
+        const owedFact = await oweEvent(tx, {
+          ...owedOf(fact),
+          subjectType: "view",
+          action: "update",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: view.workspaceId ?? null,
+          data: {
+            id: input.id,
+            name: input.name || view.name,
+          },
+          delivery: "full",
+        });
+        return { updatedView: row, owed: owedFact };
       });
+      await echoes.flush();
 
-      // Side-effects (search indexing, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "view",
-        action: "update",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: {
-          id: input.id,
-          name: input.name || view.name,
-        },
-      });
+      // The echo flushed above IS the fact's one events row (the owed id).
+
+      // Side-effects (search indexing, webhooks): the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "updated",
@@ -2012,6 +1958,7 @@ export const viewsRouter = router({
       let newVersion = 0;
       if (view.documentId) {
         doc = await db.query.documents.findFirst({
+          columns: { workingState: false },
           where: eq(documents.id, view.documentId),
         });
 
@@ -2107,38 +2054,42 @@ export const viewsRouter = router({
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
 
-      await viewRepo.delete(input.id, ctx.userId);
+      // The delete and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const fact = viewFactReceipt(ctx, view.workspaceId);
+      const owed = await dbInstance.transaction(async (tx) => {
+        await new ViewRepository(tx, echoes.repo).delete(
+          input.id,
+          ctx.userId,
+          fact
+        );
+        return oweEvent(tx, {
+          ...owedOf(fact),
+          subjectType: "view",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: view.workspaceId ?? null,
+          data: { id: input.id },
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       // Also delete the associated document — through the ONE door, which removes
       // the row AND its storage objects. A bare `db.delete(documents)` here used to
       // orphan the board's entire tldraw snapshot in MinIO, plus every version blob
       // (the `document_versions` CASCADE drops the rows holding those keys first).
+      // After the commit: a blob delete cannot roll back.
       if (view.documentId) {
         await deleteDocumentAndBlobs(view.documentId);
       }
 
-      // Audit log (fire-and-forget)
-      auditLog({
-        subjectType: "view",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: { id: input.id },
-      });
+      // The echo flushed above IS the fact's one events row (the owed id).
 
-      // Side-effects (search de-index, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "view",
-        action: "delete",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: { id: input.id },
-      });
+      // Side-effects (search de-index, webhooks): the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return { success: true, status: "deleted" };
     }),
@@ -2229,7 +2180,7 @@ export const viewsRouter = router({
       await assertViewAccess(view, ctx.userId, "read");
 
       // Only structured views have columns
-      if (view.category !== "structured") {
+      if (getViewCategory(view.type) !== "structured") {
         return { columns: [] };
       }
 
@@ -2257,128 +2208,6 @@ export const viewsRouter = router({
       );
 
       return { columns };
-    }),
-
-  /**
-   * Lazily create (or return existing) bento view for a profile.
-   *
-   * The viewId is stored in workspace.settings.profileBentoViewIds[profileSlug]
-   * (not on the profile row) so system/shared profiles can have different bento
-   * views per workspace. Uses mergeSettings for an atomic JSONB patch.
-   */
-  ensureProfileBento: workspaceProcedure
-    .input(z.object({ profileSlug: z.string() }))
-    .mutation(async ({ input, ctx }) => {
-      const dbConn = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-
-      // 1. Check workspace settings for an existing bento view ID (O(1) lookup)
-      const workspace = await dbConn.query.workspaces.findFirst({
-        where: eq(workspaces.id, ctx.workspaceId),
-      });
-      if (!workspace) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Workspace not found",
-        });
-      }
-
-      const settings = (workspace.settings ?? {}) as Record<string, unknown>;
-      const profileBentoViewIds = (settings.profileBentoViewIds ??
-        {}) as Record<string, string>;
-      const existingViewId = profileBentoViewIds[input.profileSlug];
-      if (existingViewId) {
-        return { viewId: existingViewId };
-      }
-
-      // 2. Find the profile
-      const profileRepo = new ProfileRepository(dbConn);
-      const profile = await profileRepo.getBySlugForWorkspace(
-        input.profileSlug,
-        ctx.workspaceId
-      );
-      if (!profile) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: `Profile '${input.profileSlug}' not found`,
-        });
-      }
-
-      // 3. Build default blocks and create bento view
-      const color =
-        ((profile.uiHints as Record<string, unknown>)?.color as
-          string | undefined) ?? "#6366F1";
-      const rawIcon = (profile.uiHints as Record<string, unknown>)?.icon as
-        string | undefined;
-      const icon = rawIcon
-        ? rawIcon
-            .split("-")
-            .map((s: string) => s.charAt(0).toUpperCase() + s.slice(1))
-            .join("")
-        : "Database";
-      const slug = profile.slug;
-
-      const blocks = [
-        {
-          id: `${slug}-header`,
-          kind: "widget",
-          widgetType: "section-header",
-          pos: { x: 0, y: 0, w: 12, h: 2 },
-          config: {
-            title: profile.displayName,
-            icon,
-            profileSlug: slug,
-            color,
-          },
-        },
-        {
-          id: `${slug}-count`,
-          kind: "widget",
-          widgetType: "stat-card",
-          pos: { x: 0, y: 2, w: 3, h: 3 },
-          config: {
-            label: `Total ${profile.displayName}s`,
-            aggregation: "count",
-            profileSlug: slug,
-            icon,
-            color,
-          },
-        },
-        {
-          id: `${slug}-table`,
-          kind: "widget",
-          widgetType: "view-table",
-          pos: { x: 0, y: 5, w: 12, h: 9 },
-          config: { profileSlug: slug },
-        },
-      ];
-
-      const viewRepo = new ViewRepository(dbConn, eventRepo);
-      const newView = await viewRepo.create(
-        {
-          name: profile.displayName,
-          type: "bento",
-          scopeProfileIds: [profile.id],
-          config: { layout: "bento", blocks },
-          metadata: { isProfileBento: true, profileSlug: slug },
-          workspaceId: ctx.workspaceId,
-          userId: ctx.userId,
-        },
-        ctx.userId
-      );
-
-      // 4. Atomically merge the new viewId into workspace settings
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
-      await workspaceRepo.mergeSettings(
-        ctx.workspaceId,
-        { profileBentoViewIds: { ...profileBentoViewIds, [slug]: newView.id } },
-        ctx.userId
-      );
-
-      return { viewId: newView.id };
     }),
 });
 

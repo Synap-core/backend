@@ -318,6 +318,7 @@ describe("runs.getRun — exact lookup is independent from feed windows", () => 
       workspaceId: "workspace-1",
       subjectEntityId: null,
       error: null,
+      stopReason: "budget",
       outputSummary: { summary: "Done" },
       triggeredBy: "event",
       stepsCompleted: 1,
@@ -348,6 +349,8 @@ describe("runs.getRun — exact lookup is independent from feed windows", () => 
     });
 
     expect(detail?.run.id).toBe(oldRunId);
+    // The row's stop reason reaches the wire (a no-change turn reads so).
+    expect(detail?.run.stopReason).toBe("budget");
     // The detail query is a direct by-id lookup, not "newest 100 then filter".
     expect(exactRunQuery.limit).toHaveBeenCalledWith(1);
     const where = exactRunQuery._captured.where as {
@@ -581,8 +584,9 @@ describe("runs.listRunsPage — keyset pagination over the merged feed", () => {
     });
 
     expect(page.runs.map((r) => r.id)).toEqual(legacy.map((r) => r.id));
-    // One row of over-fetch is how "more exists" is known without a count.
-    expect(pageQuery.limit).toHaveBeenCalledWith(3);
+    // Two rows of over-fetch: the cursor's own row (re-read) and the one that
+    // says "more exists" without a count.
+    expect(pageQuery.limit).toHaveBeenCalledWith(4);
     // No cursor → no bound pushed into the ledger.
     expect(hasLt(pageQuery._captured.where as { and: unknown[] })).toBe(false);
     expect(decodeRunCursor(page.nextCursor!)).toEqual({

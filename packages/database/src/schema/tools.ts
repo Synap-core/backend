@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { ABSTRACT_INTENTS } from "@synap-core/types/capability-intents";
+import { TOOL_AUTH_BINDINGS } from "@synap-core/types/capability-manifest";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 
 /** The kind of integration a Tool represents. */
@@ -39,6 +40,11 @@ export type ToolExecutorRef = "is-agent" | "external-agent" | "hybrid";
  *                `entity(subjectId) --provides_credential--> secret` link.
  * Dynamic bindings let ONE tool ("Email", "LinkedIn") run against many accounts.
  */
+// The ONE list is TOOL_AUTH_BINDINGS (@synap-core/types/capability-manifest):
+// the column, the install check and the capability manifest read it. This
+// union is spelled out so @synap-core/api-types keeps exporting the name (an
+// alias derived from the const is inlined away by its bundler); the column's
+// `satisfies` below fails the build if the list gains a value it lacks.
 export type ToolAuthBinding =
   "static" | "per_user" | "per_agent" | "per_entity";
 
@@ -119,6 +125,12 @@ export type ToolVerbCatalogEntry = {
    * rejected at apply time.
    */
   intent?: string;
+  /**
+   * The ways to connect of this tool that may serve this verb, by key
+   * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+   * the dispatcher's pick; the verb's governance does not change with it.
+   */
+  methods?: string[];
 };
 
 export const tools = pgTable(
@@ -127,8 +139,10 @@ export const tools = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     /** Nullable = pod-wide (visible to all workspaces). */
     workspaceId: uuid("workspace_id"),
-    /** Owning principal — human user id or agent-user id. */
+    /** Owner: the person (an agent only if nobody installed it). */
     createdBy: text("created_by").notNull(),
+    /** Actor: the agent that authored it, null for a person's own. FK in SQL. */
+    agentUserId: text("agent_user_id"),
     name: text("name").notNull(),
     description: text("description"),
     kind: text("kind").$type<ToolKind>().notNull(),
@@ -140,11 +154,22 @@ export const tools = pgTable(
     credentialRef: text("credential_ref"),
     /** How the credential is resolved at execution — see ToolAuthBinding. */
     authBinding: text("auth_binding", {
-      enum: ["static", "per_user", "per_agent", "per_entity"],
+      enum: TOOL_AUTH_BINDINGS satisfies readonly ToolAuthBinding[],
     })
       .$type<ToolAuthBinding>()
       .notNull()
       .default("static"),
+    /**
+     * SEVERAL WAYS TO CONNECT (0491, design 26e884d9). A capability tool that
+     * declares `methods[]` installs as ONE anchor row (its name, governance,
+     * grants, verb catalog; the proposal target; `methodOf` NULL, no
+     * credentialRef) plus ONE row per method, each carrying that method's
+     * credentialRef, binding and config, `methodOf` = the anchor's id (FK in
+     * SQL, ON DELETE CASCADE) and `authMethod` = the method key. A plain tool
+     * leaves both NULL: it is its own one implicit method.
+     */
+    methodOf: uuid("method_of"),
+    authMethod: text("auth_method"),
     executor: text("executor", {
       enum: ["is-agent", "external-agent", "hybrid"],
     })
@@ -189,6 +214,7 @@ export const tools = pgTable(
     workspaceIdIdx: index("idx_tools_workspace_id").on(table.workspaceId),
     kindIdx: index("idx_tools_kind").on(table.kind),
     approvedIdx: index("idx_tools_approved").on(table.approved),
+    agentUserIdIdx: index("idx_tools_agent_user_id").on(table.agentUserId),
     // Pod-wide tools are keyed by their credentialRef: ONE pod-wide tool per
     // distinct credential reference. This partial unique index makes the
     // connection→tool materialization race-safe (concurrent syncToolRows for the
@@ -200,6 +226,10 @@ export const tools = pgTable(
     podwideCredentialRefIdx: uniqueIndex("idx_tools_podwide_credential_ref")
       .on(table.credentialRef)
       .where(sql`credential_ref IS NOT NULL AND workspace_id IS NULL`),
+    // One row per method of an anchor (0491).
+    methodOfIdx: uniqueIndex("idx_tools_method_of_auth_method")
+      .on(table.methodOf, table.authMethod)
+      .where(sql`method_of IS NOT NULL`),
   })
 );
 

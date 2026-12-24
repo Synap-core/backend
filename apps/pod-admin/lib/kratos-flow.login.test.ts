@@ -237,12 +237,12 @@ describe("unconfirmedSessionCopy", () => {
     const c = unconfirmedSessionCopy(f);
     expect(c.title).toBe("You're still signed in");
     expect(c.body).toBe(
-      "The pod asked for a short pause. You can continue in 7 seconds."
+      "Synap asked for a short pause. You can continue in 7 seconds."
     );
     expect(c.action).toBe("continue");
     expect(unconfirmedSessionCopy(f, 1).body).toMatch(/in 1 second\.$/);
     expect(unconfirmedSessionCopy(f, 0).body).toBe(
-      "The pod asked for a short pause. You can continue now."
+      "Synap asked for a short pause. You can continue now."
     );
   });
 

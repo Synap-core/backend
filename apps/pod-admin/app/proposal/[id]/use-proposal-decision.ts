@@ -27,6 +27,16 @@ export interface ApproveChoice {
   identityResolutionByRef?: Record<string, DuplicateResolution>;
   /** A graph's ONE answer for every twin not chosen one by one. */
   identityResolutionForTwins?: "keep_existing" | "separate";
+  /**
+   * The person's tick on an AI-made verb's own request: the verb then runs
+   * without review (`proposals.approve` `allowWithoutReview`).
+   */
+  allowWithoutReview?: boolean;
+  /**
+   * A move of several steps: approve only up to this one ("Stop at Fixed",
+   * `proposals.approve` `stopAt`). Absent: every step.
+   */
+  stopAt?: string;
 }
 
 /**
@@ -62,6 +72,8 @@ export function approveInput(
     ...(choice.identityResolutionForTwins
       ? { identityResolutionForTwins: choice.identityResolutionForTwins }
       : {}),
+    ...(choice.allowWithoutReview ? { allowWithoutReview: true } : {}),
+    ...(choice.stopAt ? { stopAt: choice.stopAt } : {}),
   };
 }
 
@@ -72,8 +84,16 @@ export function useProposalDecision(
     onRejected,
     expectedRevision,
     revertable,
+    quietApplied = false,
   }: {
     onRejected?: () => void;
+    /**
+     * The host says the decision itself (an object's own page draws
+     * "Approved by you · Undo" where the bar was): an answer that simply
+     * applied gets no toast. Partial, background and failed answers keep
+     * theirs: the host's line does not say them.
+     */
+    quietApplied?: boolean;
     /** `renderedRevision` of the proposal this page drew. */
     expectedRevision?: number;
     /** The request's own `revertable`: whether Undo can take an approve back. */
@@ -94,10 +114,12 @@ export function useProposalDecision(
       if ((result as { queued?: boolean }).queued) {
         showApprovalProgressToast(proposalId);
       } else {
-        showDecisionReceipt(
-          decisionReceipt(readApproveAnswer(result), { revertable }),
-          { proposalId, verb: "approve" }
-        );
+        const outcome = readApproveAnswer(result);
+        if (!(quietApplied && outcome.state === "applied"))
+          showDecisionReceipt(decisionReceipt(outcome, { revertable }), {
+            proposalId,
+            verb: "approve",
+          });
       }
       onDecided();
     },
@@ -107,10 +129,12 @@ export function useProposalDecision(
 
   const rejectMutation = trpc.proposals.reject.useMutation({
     onSuccess: (result) => {
-      showDecisionReceipt(decisionReceipt(readRejectAnswer(result)), {
-        proposalId,
-        verb: "reject",
-      });
+      const outcome = readRejectAnswer(result);
+      if (!(quietApplied && outcome.state === "applied"))
+        showDecisionReceipt(decisionReceipt(outcome), {
+          proposalId,
+          verb: "reject",
+        });
       onRejected?.();
       onDecided();
     },
@@ -128,24 +152,42 @@ export function useProposalDecision(
     onError: (e) =>
       showDecisionReceipt(decisionReceipt(decisionFailure("approve", e))),
   });
-  const approveWithChanges = (
-    parameterEdits: Record<string, string>,
+  // The same two calls carry any revision the page made: a tool run's
+  // edited text (`parameterEdits`), or a document edit cut down to the
+  // changes the reader accepted (`document-hunks-model.ts`). An approve that
+  // fails after the revision landed reads the request again: the page then
+  // draws the revision it now is, and its next press names that revision.
+  const approveRevised = (
+    data: Record<string, unknown>,
     choice: ApproveChoice = {}
   ) => {
-    if (expectedRevision === undefined) return;
+    // Never a press that does nothing: without the revision this page drew,
+    // the change cannot be bound to what was seen, so it is refused, said.
+    if (expectedRevision === undefined) {
+      showDecisionReceipt(
+        decisionReceipt({ state: "failed", verb: "approve" })
+      );
+      return;
+    }
     reviseMutation.mutate(
-      { proposalId, data: { parameterEdits }, expectedRevision },
+      { proposalId, data, expectedRevision },
       {
         onSuccess: () =>
-          approveMutation.mutate(
-            approveInput(proposalId, choice, expectedRevision + 1)
-          ),
+          void approveMutation
+            .mutateAsync(approveInput(proposalId, choice, expectedRevision + 1))
+            // The receipt said the failure (the hook's `onError`).
+            .catch(() => void utils.proposals.get.invalidate({ proposalId })),
       }
     );
   };
+  const approveWithChanges = (
+    parameterEdits: Record<string, string>,
+    choice: ApproveChoice = {}
+  ) => approveRevised({ parameterEdits }, choice);
 
   return {
     approveWithChanges,
+    approveRevised,
     approve: (choice?: ApproveChoice) =>
       approveMutation.mutate(
         approveInput(proposalId, choice, expectedRevision)

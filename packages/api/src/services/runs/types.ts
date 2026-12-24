@@ -53,25 +53,44 @@ export type FlowType =
   | "chat"
   | "agent_write";
 
-/** Normalised lifecycle across all ledgers. */
-export type RunStatus =
-  | "running"
-  | "completed"
-  | "failed"
-  | "proposed"
-  | "cancelled"
+/**
+ * Normalised lifecycle across all ledgers — THE list; the run doors' zod
+ * enums (tRPC `runs.list`, Hub REST `/runs`) are built from it.
+ */
+export const RUN_STATUSES = [
+  // 'queued' — a playbook run handed to its holder, not claimed yet.
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "proposed",
+  "cancelled",
   // 'skipped' (Wave 4.V3) — an automation run whose flow precondition gated it
   // out before any step ran. Only automation_runs produces it today.
-  | "skipped"
+  "skipped",
   // 'blocked_by_policy' — an automation run whose effect a governance verdict
   // refused (agent-produced trigger → human-owned automation → producer ladder /
   // policy floor blocked the THEN-action). A calm governance OUTCOME, not a
   // transport failure. Only automation_runs produces it today.
-  | "blocked_by_policy"
+  "blocked_by_policy",
   // 'waiting_on_you' (W2 calm) — a run the reaper found past its window with
   // its session still owing the person an open slot. Not failed, not running:
   // waiting on the human. automation_runs and playbook_runs produce it.
-  | "waiting_on_you";
+  "waiting_on_you",
+  // 'paused' — the `paused` lifecycle category for a ledger word the feed
+  // does not speak itself: a paused session, and a `stale` session or
+  // playbook run (the reaper found it quiet; it READS as paused everywhere,
+  // founder 2026-11-20). Not running, not ended.
+  "paused",
+  // 'blocked' — a playbook run nobody claimed inside its window: the person
+  // is asked (`run-blocked-ask.ts`). Not failed.
+  "blocked",
+] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
+export function isRunStatus(v: string | null | undefined): v is RunStatus {
+  return v != null && (RUN_STATUSES as readonly string[]).includes(v);
+}
 
 /** One run, ledger-agnostic. */
 export interface UnifiedRun {
@@ -109,6 +128,13 @@ export interface UnifiedRun {
   replayOf: string | null;
   summary: string | null;
   error: string | null;
+  /**
+   * Why a failed run stopped before it finished (`stop_reason`): `budget` (it
+   * reached a limit, nothing broke), `stages_left` (its turns kept ending
+   * early: a fault), `no_effect` (its turn changed nothing). Null on every
+   * other ledger.
+   */
+  stopReason: string | null;
   /** Who/what triggered the run (userId or "system"); null where the ledger has none. */
   triggeredBy: string | null;
   /** Steps that completed / failed (automation runs only; null for other ledgers). */
@@ -154,11 +180,22 @@ export interface RunGroup {
   hasRunning: boolean;
   /** Runs that completed. */
   completedCount: number;
-  /** Runs that failed (lifetime — the drill-down number). */
+  /**
+   * Runs that failed (lifetime — the drill-down number). A run that stopped at
+   * its token budget or step limit is not one: it is in `stoppedCount`.
+   */
   failedCount: number;
   /**
+   * Runs that STOPPED at their budget (lifetime): `failed` with
+   * `stopReason: 'budget'` (its token budget or step limit; the run's `error`
+   * says which). Nothing broke, so it is counted apart from `failedCount` and
+   * never makes a flow "failing".
+   */
+  stoppedCount: number;
+  /**
    * Runs that FAILED (`failed` only — a `blocked_by_policy` run is a calm
-   * governance outcome, not a failure) within the last
+   * governance outcome and a budget stop is in `stoppedCount`, neither is a
+   * failure) within the last
    * `RECENT_FAILURE_WINDOW_DAYS` (7, `@synap-core/types/run-activity`) days,
    * each dated by `coalesce(completedAt, startedAt)` — the HEALTH number. A
    * flow is "failing" iff this is > 0; a flow that failed 271 times in June

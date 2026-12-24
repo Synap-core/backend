@@ -696,7 +696,47 @@ describe("GET /status and PUT /cloud-trust", () => {
       courier: { configured: false, status: "catchall" },
       cloud: { trust: "sign_in", available: true, canEdit: true },
       session: { privileged: true, cloudOnly: true, canManage: false },
+      account: { podHeldFactor: true },
     });
+  });
+
+  it("an account whose only way in is Synap Cloud reads podHeldFactor false", async () => {
+    // No recovery codes, no pod-held Kratos credential: the account rule,
+    // not the session's methods (a Cloud session of an account WITH a
+    // password is cloudOnly too).
+    const world = makeWorld();
+    world.kratos.credential = false;
+    const res = await app(world).request("/status", {
+      headers: {
+        "x-test-session": session({
+          methods: [{ method: "oidc", provider: "cp" }],
+        }),
+      },
+    });
+    const body = await res.json();
+    expect(body.account).toEqual({ podHeldFactor: false });
+    // The first factor is allowed for exactly this account.
+    expect(body.session).toEqual({
+      privileged: true,
+      cloudOnly: true,
+      canManage: true,
+    });
+  });
+
+  it("a Cloud session of an account with a password it set reads podHeldFactor true", async () => {
+    const world = makeWorld({ trust: "sign_in_recovery" });
+    world.kratos.credential = true;
+    const res = await app(world).request("/status", {
+      headers: {
+        "x-test-session": session({
+          methods: [{ method: "oidc", provider: "cp" }],
+        }),
+      },
+    });
+    const body = await res.json();
+    expect(body.account).toEqual({ podHeldFactor: true });
+    // Under sign_in_recovery canManage is true either way: it cannot tell.
+    expect(body.session.canManage).toBe(true);
   });
 
   it("only a pod admin may change Cloud trust", async () => {
@@ -886,6 +926,7 @@ describe("GET /doors", () => {
       recoveryCode: false,
       email: false,
       cloud: false,
+      cloudSignIn: true,
     });
     await seed(world, CODES);
     world.deps.courierStatus = () => "configured";
@@ -894,7 +935,26 @@ describe("GET /doors", () => {
       recoveryCode: true,
       email: true,
       cloud: true,
+      cloudSignIn: true,
     });
+  });
+
+  // Contract b64cc9f4, Pod item 6: with no door, the hub leads with Synap
+  // Cloud sign-in when it works here, so it must be told apart from `cloud`
+  // (which also needs "sign in and recover").
+  it("cloudSignIn: wired and not turned off, whatever the recovery choice", async () => {
+    const world = makeWorld({ trust: "off" });
+    expect(
+      (await (await app(world).request("/doors")).json()).cloudSignIn
+    ).toBe(false);
+    await world.deps.writeCloudTrust("sign_in");
+    expect(
+      (await (await app(world).request("/doors")).json()).cloudSignIn
+    ).toBe(true);
+    world.deps.cloudSignInAvailable = async () => false;
+    expect(
+      (await (await app(world).request("/doors")).json()).cloudSignIn
+    ).toBe(false);
   });
 
   it("publishes podAdminUrl when the pod's admin URL is configured", async () => {
@@ -918,6 +978,7 @@ describe("GET /doors", () => {
       expect(res.status).toBe(200);
       expect(Object.keys(await res.json()).sort()).toEqual([
         "cloud",
+        "cloudSignIn",
         "email",
         "recoveryCode",
       ]);

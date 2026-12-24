@@ -1,7 +1,7 @@
 {
   "name": "@synap/storage",
   "version": "1.0.0",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "FSL-1.1-ALv2",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -21,6 +21,16 @@
       "types": "./dist/checksum.d.ts",
       "import": "./dist/checksum.js",
       "default": "./dist/checksum.js"
+    },
+    "./active-types": {
+      "types": "./dist/active-types.d.ts",
+      "import": "./dist/active-types.js",
+      "default": "./dist/active-types.js"
+    },
+    "./signed-get": {
+      "types": "./dist/signed-get.d.ts",
+      "import": "./dist/signed-get.js",
+      "default": "./dist/signed-get.js"
     },
     "./r2": {
       "types": "./dist/r2.d.ts",

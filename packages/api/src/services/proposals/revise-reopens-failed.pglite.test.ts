@@ -155,6 +155,13 @@ beforeAll(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
     [randomUUID(), WS, OWNER]
   );
+  // The kind the proposals create, pod-wide: a revision is checked by the
+  // filing check (`can-apply.ts`), whose create entry resolves the kind as
+  // the approval's replay does. The failure repaired here is a field value.
+  await q(
+    `insert into profiles (id, slug, scope, is_active, profile_kind, origin) values ($1, 'user_observation', 'system', true, 'kind', 'system')`,
+    [randomUUID()]
+  );
 }, 120_000);
 
 beforeEach(async () => {

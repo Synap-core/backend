@@ -125,7 +125,10 @@ describe("from-intent conductor firewalls", () => {
     const table = src.slice(start, src.indexOf("### 0."));
     const doors: Record<string, string> = {
       data: "synap_capture",
-      view: "synap_list_views",
+      // To SEE or SHOW something is the "surface" layer (a list, a board, a
+      // dashboard, a page, a deck); its find-first door
+      // keeps the tool name.
+      surface: "synap_list_views",
       capability: "synap_list_capabilities",
       session: "synap_start_session",
       // The person's word is "goal" (W5, 2026-10-23); its door keeps the
@@ -152,5 +155,27 @@ describe("from-intent conductor firewalls", () => {
     ) as Record<string, unknown>;
     expect(json["synap/from-intent"]).toBeTruthy();
     expect(json["synap-schema/extend-first"]).toBeTruthy();
+  });
+
+  // Lane G2 (decision 544dfb81): a project's home is the surface in its
+  // `detail` slot (pod admin's one Home resolution reads it first), offered
+  // in one line, and the link handed back is the project's own page. A
+  // whiteboard made with `synap_create_view` never becomes the home, and a
+  // `?surface=` link skips the project's page. LIMITATION: this scans the
+  // "Starting a project" section's PROSE; it cannot see an agent ignore it.
+  it("teaches a project's home as its detail-slot surface, offered, with the project link", () => {
+    const src = readFileSync(join(ROOT, "synap/from-intent.md"), "utf8");
+    const at = src.indexOf("### Starting a project");
+    expect(at).toBeGreaterThan(-1);
+    const end = src.indexOf("\n### ", at + 1);
+    const flow = src.slice(at, end === -1 ? undefined : end);
+    expect(flow.length).toBeGreaterThan(400);
+    expect(flow).toMatch(
+      /synap_create_surface[^\n]*body: "whiteboard"[^\n]*slot: "detail"/
+    );
+    expect(flow).toMatch(/\/open\/project\/<id>/);
+    expect(flow).not.toMatch(/\?surface=<id>/);
+    expect(flow).not.toMatch(/synap_create_view` \(type whiteboard\)/);
+    expect(flow).toMatch(/[Oo]ffer[^\n]*create it on yes/);
   });
 });

@@ -51,6 +51,8 @@ export const governanceCeilingAxisEnum = pgEnum("governance_ceiling_axis", [
   "linkedin_actions_daily",
   // 0430 — the day's compute spend maximums, summed (opt-in, no default).
   "compute_spend_daily_cents",
+  // 0467 — one agent's read-only recipe runs open at once for one person.
+  "read_recipe_open_runs",
 ]);
 export const GOVERNANCE_CEILING_AXES = governanceCeilingAxisEnum.enumValues;
 export type GovernanceCeilingAxis = (typeof GOVERNANCE_CEILING_AXES)[number];

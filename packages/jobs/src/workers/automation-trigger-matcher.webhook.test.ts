@@ -17,6 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const bossSend = vi.fn().mockResolvedValue(undefined);
 
@@ -62,7 +63,8 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: bossSend }),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
@@ -71,34 +73,36 @@ vi.mock("@synap-core/core", () => ({
   }),
 }));
 
-vi.mock("@synap/database", () => ({
-  // The pod-wide branch answers to the event's PERSON (decision 782c862e):
-  // the event actor alone here, no person lookup consuming select results.
-  actorsOfSamePerson: async (_db: unknown, id: string) => [id],
-  personsOfOwners: async () => new Map(),
-  podWideAutomationAnswersTo: () => ({}),
-  db: {
-    query: {
-      focusSessions: { findFirst: () => Promise.resolve(null) },
-      links: { findMany: () => Promise.resolve([]) },
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The pod-wide branch answers to the event's PERSON (decision 782c862e):
+    // the event actor alone here, no person lookup consuming select results.
+    actorsOfSamePerson: async (_db: unknown, id: string) => [id],
+    personsOfOwners: async () => new Map(),
+    podWideAutomationAnswersTo: () => ({}),
+    db: {
+      query: {
+        focusSessions: { findFirst: () => Promise.resolve(null) },
+        links: { findMany: () => Promise.resolve([]) },
+      },
+      select: (...args: unknown[]) => selectSpy(...args),
+      insert: () => makeThenable([{ id: "run-webhook" }]),
+      update: () => makeThenable(undefined),
     },
-    select: (...args: unknown[]) => selectSpy(...args),
-    insert: () => makeThenable([{ id: "run-webhook" }]),
-    update: () => makeThenable(undefined),
-  },
-  eq: () => ({}),
-  and: () => ({}),
-  or: () => ({}),
-  isNull: () => ({}),
-  inArray: () => ({}),
-  drizzleSql: () => ({}),
-  automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
-  automationRuns: {},
-  automationClaims: { id: "id" },
-  playbookAutomations: {},
-  workspaceMembers: {},
-  workspaces: {},
-}));
+    eq: () => ({}),
+    and: () => ({}),
+    or: () => ({}),
+    isNull: () => ({}),
+    inArray: () => ({}),
+    drizzleSql: () => ({}),
+    automations: { id: "id", workspaceId: "workspace_id", runCount: 0 },
+    automationRuns: {},
+    automationClaims: { id: "id" },
+    playbookAutomations: {},
+    workspaceMembers: {},
+    workspaces: {},
+  })
+);
 
 const { handleAutomationTriggerMatch } =
   await import("./automation-trigger-matcher.js");
@@ -253,5 +257,115 @@ describe("webhook trigger ingress → run creation", () => {
     expect(bossSend).not.toHaveBeenCalled();
     // Exactly one select (event-typed); the webhook select is never issued.
     expect(selectSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Pollers-vs-push plan b14ac588, G1: an automation that lists the events (and
+// per event the actions) it acts on is dropped BEFORE the dispatcher, so a
+// delivery it does not answer to writes no run row and queues no job. None
+// listed: every delivery, as before.
+describe("webhook event filter → no run for a delivery it does not answer to", () => {
+  beforeEach(() => {
+    bossSend.mockClear();
+    selectSpy.mockClear();
+    insertValues.mockClear();
+    selectCall = 0;
+    selectResults = [];
+  });
+
+  const FILTERED = {
+    id: "auto-filtered",
+    triggerConfig: {
+      webhookSubscriptionId: SUB_ID,
+      webhookEvents: ["pull_request", "check_suite"],
+      webhookActions: { pull_request: ["opened", "closed"] },
+    },
+    workspaceId: "ws-1",
+  };
+  const deliver = (event: string | undefined, payload: unknown) =>
+    handleAutomationTriggerMatch({
+      data: {
+        ...WEBHOOK_EVENT,
+        data: {
+          subscriptionId: SUB_ID,
+          payload,
+          ...(event ? { event } : {}),
+        },
+      },
+    });
+  /** The run rows written (a claim row carries no automationId). */
+  const fired = () =>
+    insertValues.mock.calls
+      .map((c) => (c[0] as { automationId?: string }).automationId)
+      .filter(Boolean);
+
+  it("an event it does not list (check_run): no run row, no job", async () => {
+    selectResults = [[], [FILTERED]];
+    await deliver("check_run", { action: "completed" });
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(bossSend).not.toHaveBeenCalled();
+  });
+
+  it("an action it does not list (pull_request labeled): no run row, no job", async () => {
+    selectResults = [[], [FILTERED]];
+    await deliver("pull_request", { action: "labeled" });
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(bossSend).not.toHaveBeenCalled();
+  });
+
+  it("a delivery that names no event: nothing for a filtered automation", async () => {
+    selectResults = [[], [FILTERED]];
+    await deliver(undefined, { action: "opened" });
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(bossSend).not.toHaveBeenCalled();
+  });
+
+  it("a listed event and action: one run, dispatched", async () => {
+    selectResults = [[], [FILTERED]];
+    await deliver("pull_request", { action: "opened" });
+    expect(fired()).toEqual(["auto-filtered"]);
+    expect(bossSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("a listed event with no action list (check_suite): any action runs", async () => {
+    selectResults = [[], [FILTERED]];
+    await deliver("check_suite", { action: "requested" });
+    expect(fired()).toEqual(["auto-filtered"]);
+  });
+
+  it("back-compat: an unfiltered automation on the same source still runs on every delivery", async () => {
+    selectResults = [
+      [],
+      [
+        FILTERED,
+        {
+          id: "auto-unfiltered",
+          triggerConfig: { webhookSubscriptionId: SUB_ID },
+          workspaceId: "ws-1",
+        },
+      ],
+    ];
+    await deliver("check_run", { action: "completed" });
+    expect(fired()).toEqual(["auto-unfiltered"]);
+    expect(bossSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stored filter the reader refuses fails CLOSED", async () => {
+    selectResults = [
+      [],
+      [
+        {
+          id: "auto-broken",
+          triggerConfig: {
+            webhookSubscriptionId: SUB_ID,
+            webhookEvents: "pull_request",
+          },
+          workspaceId: "ws-1",
+        },
+      ],
+    ];
+    await deliver("pull_request", { action: "opened" });
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(bossSend).not.toHaveBeenCalled();
   });
 });

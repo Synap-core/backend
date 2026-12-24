@@ -32,6 +32,7 @@ vi.mock("../../utils/post-run-summary.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  channels,
   focusSessions,
   proposals,
   automationRuns,
@@ -42,7 +43,9 @@ import {
   events,
   lifecycleTransitionOutbox,
   sessionStageRuns,
-  apiKeys,
+  sessionRunners,
+  links,
+  tools,
 } from "@synap/database/schema";
 import { handleFocusSessionReaper } from "../focus-session-reaper.js";
 import { handlePlaybookRunReaper } from "../playbook-run-reaper.js";
@@ -118,6 +121,8 @@ async function step(sessionId: string, status: string): Promise<void> {
 
 beforeAll(async () => {
   for (const t of [
+    // The run reaper reads the session's room (a post is activity).
+    channels,
     focusSessions,
     proposals,
     automationRuns,
@@ -128,7 +133,9 @@ beforeAll(async () => {
     events,
     lifecycleTransitionOutbox,
     sessionStageRuns,
-    apiKeys,
+    sessionRunners,
+    links,
+    tools,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerStoppedSessionStaler(async ({ sessionId }) => ({

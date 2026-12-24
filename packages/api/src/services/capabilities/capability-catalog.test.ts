@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   extractParamsSchema,
   deriveConnection,
+  connectionRefOf,
+  toolConnectRefs,
   verbType,
 } from "./capability-catalog.js";
 import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
@@ -229,5 +231,121 @@ describe("deriveConnection — provider connection health", () => {
     expect(deriveConnection(["nango://google"], false, conn)).toMatchObject({
       state: "missing",
     });
+  });
+});
+
+/**
+ * `deriveConnection` reads WHAT a capability needs from the shared
+ * `deriveCapabilityAuth` (@synap-core/types/capability-manifest), the rule the
+ * control plane's card hint also follows. The discriminating row: an MCP-only
+ * capability (the catalog's `datagouv`) used to read "needs a vault key"
+ * because any ref that was not nango:// or vault:// counted as one.
+ */
+describe("deriveConnection — what it needs, from the shared derivation", () => {
+  const none = {
+    providerConn: new Map<string, string>(),
+    providerAvailable: null,
+    vaultMeta: new Map(),
+    vaultExists: new Set<string>(["secret-1"]),
+    reauthConnIds: new Set<string>(),
+  };
+
+  it("an mcp:// tool with no vault[] needs no connection", () => {
+    expect(deriveConnection(["mcp://datagouv"], false, none)).toEqual({
+      required: false,
+      kind: null,
+      state: "missing",
+    });
+  });
+
+  it("an mcp:// tool whose server takes a vault[] key still needs that key", () => {
+    expect(deriveConnection(["mcp://freellmapi"], true, none)).toEqual({
+      required: true,
+      kind: "vault",
+      state: "missing",
+    });
+  });
+
+  it("a template-local vault ref needs a key; an existing vault:// reads its row", () => {
+    expect(deriveConnection(["apiKeySecret"], true, none)).toMatchObject({
+      required: true,
+      kind: "vault",
+      state: "missing",
+    });
+    expect(deriveConnection(["vault://secret-1"], false, none)).toMatchObject({
+      kind: "vault",
+      state: "connected",
+      account: "secret-1",
+    });
+  });
+});
+
+/**
+ * Several ways to connect one tool (design 26e884d9, slice M1): the tool is
+ * judged by the way that can work, so a capability whose preferred way is an
+ * OAuth provider but that also takes a key never says "nothing to connect"
+ * and never waits on the provider the person chose not to use.
+ */
+describe("connectionRefOf — a tool with several ways to connect", () => {
+  const conn = (providers: string[] = [], vault: string[] = []) => ({
+    providerConn: new Map(providers.map((p) => [p, `conn-${p}`])),
+    vaultExists: new Set(vault),
+  });
+  const github = {
+    name: "github",
+    methods: [
+      { key: "synap_app", credentialRef: "nango://github", acts: "bot" },
+      { key: "token", credentialRef: "githubToken", acts: "person" },
+    ],
+    preference: ["synap_app", "token"],
+  };
+
+  it("lists every way to connect, preferred first; a plain tool has one", () => {
+    expect(toolConnectRefs(github)).toEqual(["nango://github", "githubToken"]);
+    expect(toolConnectRefs({ credentialRef: "nango://google" })).toEqual([
+      "nango://google",
+    ]);
+    expect(toolConnectRefs({})).toEqual([null]);
+  });
+
+  it("a plain tool is judged by its one ref, unchanged", () => {
+    expect(connectionRefOf(["nango://google"], conn())).toBe("nango://google");
+    expect(connectionRefOf([null], conn())).toBeNull();
+  });
+
+  it("the way already connected wins, even when it is not the preferred one", () => {
+    expect(
+      connectionRefOf(["nango://github", "vault://s1"], conn([], ["s1"]))
+    ).toBe("vault://s1");
+    expect(
+      connectionRefOf(
+        ["nango://github", "vault://s1"],
+        conn(["github"], ["s1"])
+      )
+    ).toBe("nango://github");
+  });
+
+  it("with nothing connected, a key wins over a provider (the params carry a key)", () => {
+    const ref = connectionRefOf(toolConnectRefs(github), conn());
+    expect(ref).toBe("githubToken");
+    // ...so the card asks for a key, never "nothing to connect" (the bug: the
+    // anchor's own credentialRef is absent) and never a provider it cannot skip.
+    expect(
+      deriveConnection([ref], false, {
+        ...conn(),
+        providerAvailable: null,
+        vaultMeta: new Map(),
+        reauthConnIds: new Set(),
+      })
+    ).toMatchObject({
+      required: true,
+      kind: "vault",
+    });
+  });
+
+  it("only providers, none connected: the preferred one is asked for", () => {
+    expect(
+      connectionRefOf(["nango://github-app", "nango://github"], conn())
+    ).toBe("nango://github-app");
   });
 });

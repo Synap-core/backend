@@ -21,6 +21,11 @@ import {
   resolveReviewPackageLabel,
 } from "@synap-core/types/vocabulary";
 import type { ReviewRow } from "./review-rows";
+import type {
+  SweepHold,
+  SweepMark,
+} from "../../../_lib/object/views/proposed-sweep";
+import { requestEndsLine } from "@synap-core/types/ask";
 import type { RequestFamily } from "../../../_lib/request/family";
 
 export type ReviewRowVerb =
@@ -53,6 +58,14 @@ export interface ReviewRowView extends RequestRowView {
   action: ReviewRowVerb;
   /** May be approved from the row (routine, reversible, the viewer's own call). */
   inlineApprove: boolean;
+  /** An access request (P3) that may be allowed from the row. */
+  inlineAllow: boolean;
+  /** Why Approve all leaves it out, as the session page says it; else null. */
+  hold: SweepHold | null;
+  /** Taken, but "Can't be undone" (or a removal), as the session page marks it. */
+  mark: SweepMark | null;
+  /** "Ends 29 Dec if nobody decides", when it ends unanswered; else null. */
+  ends: string | null;
 }
 
 /** The kind tile's accessible name (its kind noun), when the row draws one. */
@@ -72,6 +85,8 @@ export function reviewRowView(
   // kind tile carries the family. A proposal's tile is the kind of thing it
   // creates or changes (a Person, a Rule), which only `proposals.list` names
   // (`proposalSubjectKind`); the lens row knows it only as "a proposal".
+  // Its title is the row's own (`row.title`: a request through the ONE title
+  // reader, as the session page says it), never a second wording.
   const what = base.what
     .filter((p) => p.kind !== "state")
     .map((p) =>
@@ -81,7 +96,9 @@ export function reviewRowView(
             objectKind: row.nounKind,
             noun: resolveObjectNoun(row.nounKind),
           }
-        : p
+        : p.kind === "text" && p.role === "title" && row.group !== "asks"
+          ? { ...p, text: row.title }
+          : p
     );
   // Who asked, in the ONE requester sentence (`proposalRequester`, D1/M5):
   // a proposal's row names its requester the way its review does.
@@ -111,5 +128,12 @@ export function reviewRowView(
             ? { kind: "answer" }
             : { kind: "review" },
     inlineApprove: row.inlineApprove,
+    inlineAllow: row.inlineAllow,
+    hold: row.hold,
+    mark: row.mark,
+    // Said once: a lifetime's countdown (`expiry`) already tells its end.
+    ends: base.what.some((p) => p.kind === "expiry")
+      ? null
+      : requestEndsLine(row.endsAt),
   };
 }

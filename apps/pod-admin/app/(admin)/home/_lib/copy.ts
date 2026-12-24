@@ -1,17 +1,21 @@
 /**
  * Home's words, as catalogs (`@synap-core/types/i18n`): English is the
  * source and the type. Client words (audit 110dd4ab G1): requests, never
- * proposals. The rows of the "Needs you" band are the health checks' own
- * sentences (`needs-you.ts`) and stay English for now; "Pod at a glance" is
- * the operator's (behind "All tools"). DRAFT French ("vous"), awaiting the
+ * proposals. The "Needs you" rows (`needs-you.ts`) say each health check in
+ * these words, never in the server's. A member reads this catalog, so the
+ * operator's own lines (the pod's machine, sync, "Pod at a glance") live in
+ * `app/_lib/pod-health/copy.ts`.
+ * DRAFT French ("vous"), awaiting the
  * founder's review.
  */
-import type { Catalog } from "@synap-core/types/i18n";
+import {
+  ambientCatalogLocale,
+  createT,
+  type Catalog,
+} from "@synap-core/types/i18n";
 
 export const en = {
   title: "Home",
-  "description.admin":
-    "What your AIs did, what waits for you, and how it runs.",
   "description.member": "What your AIs did and what waits for you.",
   "brief.title": "Morning brief",
   "brief.hint": "From your AIs, {when}",
@@ -20,12 +24,11 @@ export const en = {
   "brief.failed": "Couldn’t load the morning brief.",
   "brief.history": "See what was decided",
   "requests.title": "Requests waiting",
-  "requests.hint": "Approve or refuse what agents want to change.",
+  "requests.hint": "Approve or refuse what your AIs want to change.",
   "requests.seeAll":
     "{n, plural, one {See the request} other {See all # requests}}",
   "requests.seeAllFloor": "See all {n}+ requests",
   "requests.open": "Open requests",
-  "requests.work": "Open Work in the desktop app",
   "requests.empty": "Nothing waits for you.",
   "requests.failed": "Couldn’t count the requests.",
   "needsYou.title": "Needs you",
@@ -40,12 +43,86 @@ export const en = {
   "failed.health": "Couldn’t run the health checks.",
   "failed.sync": "Couldn’t load the sync status.",
   "failed.updates": "Couldn’t read the update status.",
+  "band.title": "Getting started",
+  "band.saved":
+    "Your setup is saved at step {n} of {of}. The next steps are not in the console yet.",
+  "band.change": "Change what Synap runs first",
+  "band.failed": "Couldn't load your setup progress.",
+  "finishSetup.line": "A few steps are left to set up.",
+  "finishSetup.open": "Finish setting up",
+  offline: "You’re offline. This shows again when you’re back online.",
+  "access.title": "My spaces",
+  "access.hint": "The spaces you work in",
+  "access.spaces.empty":
+    "You’re not in any space yet. An admin adds you to one.",
+  "access.spaces.failed": "Couldn’t load your spaces.",
+  "access.spaces.showAll": "Show all {n} spaces",
+  "artifacts.title": "Made for you",
+  "artifacts.hint": "What your AIs made for you, newest first",
+  "artifacts.empty":
+    "Nothing made for you recently. When one of your AIs makes something for you, it shows here.",
+  "artifacts.failed": "Couldn’t load what your AIs made for you.",
+  "artifacts.showAll": "Show all {n}",
+  "receipts.title": "Done for you",
+  "receipts.hint": "What AIs did in your spaces, and who decided it",
+  "receipts.empty":
+    "Nothing yet. What AIs do in your spaces is listed here once it is decided.",
+  "receipts.failed": "Couldn’t load what your AIs did.",
+  "receipts.all": "See all in History",
+  "check.unknown": "A check needs a look",
+  "check.passed": "One check passed",
+  "status.ok": "All good — nothing needs you right now.",
+  "status.count":
+    "{n, plural, one {# thing needs you.} other {# things need you.}}",
+  "age.underHour": "under an hour",
+  "age.hours": "{n}h",
+  "age.days": "{n} days",
+  "open.page": "Open {page}",
+  "backlog.headline":
+    "{n, plural, one {# change waiting for review} other {# changes waiting for review}}",
+  "backlog.headlineOldest":
+    "{n, plural, one {# change waiting for review} other {# changes waiting for review}} · oldest {age}",
+  "backlog.outside": "{n} more of yours sit outside your spaces",
+  "backlog.action": "Review",
+  "tools.headline":
+    "{n, plural, one {# installed tool is off} other {# installed tools are off}}",
+  "tools.secondary": "Nothing can use them until you turn them on.",
+  "tools.action": "Turn on in Tools",
+  "flows.headline": "{n, plural, one {# flow failing} other {# flows failing}}",
+  "flows.headlineWindow":
+    "{n, plural, one {# flow failing} other {# flows failing}} in the last {days} days",
+  "flows.worst": "“{name}” failed {n, plural, one {# time} other {# times}}",
+  "flows.failedRuns": "{n, plural, one {# failed run} other {# failed runs}}",
+  "flows.itemFailed": "failed {n, plural, one {# time} other {# times}}",
+  "flows.action": "Show flows",
+  "runs.aged":
+    "{n, plural, one {# run still going} other {# runs still going}}",
+  "runs.agedAfter":
+    "{n, plural, one {# run still going} other {# runs still going}} after {hours}h",
+  "runs.agedIdle":
+    "{n, plural, one {# run still going} other {# runs still going}}, {idle} more idle",
+  "runs.agedAfterIdle":
+    "{n, plural, one {# run still going} other {# runs still going}} after {hours}h, {idle} more idle",
+  "runs.idle":
+    "{n, plural, one {# run running but idle} other {# runs running but idle}}",
+  "runs.oldest": "Oldest: “{name}”, {age}",
+  "runs.running": "running",
+  "runs.runningFor": "running {age}",
+  "runs.idleItem": "idle",
+  "runs.idleFor": "idle {n} min",
+  "runs.action": "Show runs",
+  "twice.headline":
+    "{n, plural, one {# change was asked more than once} other {# changes were asked more than once}}",
+  "approve.headline": "You approve almost everything you are asked",
+  "approve.secondary":
+    "{pct}% of {n} answered. The review rules may be asking too much.",
+  "approve.action": "Tune rules",
+  "types.headline": "Some built-in record types need a look",
+  "console.headline": "Some pages of this console are failing to show",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   title: "Accueil",
-  "description.admin":
-    "Ce que vos IA ont fait, ce qui vous attend, et l’état du service.",
   "description.member": "Ce que vos IA ont fait et ce qui vous attend.",
   "brief.title": "Le point du matin",
   "brief.hint": "De vos IA, {when}",
@@ -54,12 +131,11 @@ export const fr: Catalog<typeof en> = {
   "brief.failed": "Impossible de charger le point du matin.",
   "brief.history": "Voir ce qui a été décidé",
   "requests.title": "Demandes en attente",
-  "requests.hint": "Acceptez ou refusez ce que les agents veulent changer.",
+  "requests.hint": "Acceptez ou refusez ce que vos IA veulent changer.",
   "requests.seeAll":
     "{n, plural, one {Voir la demande} other {Voir les # demandes}}",
   "requests.seeAllFloor": "Voir les {n}+ demandes",
   "requests.open": "Ouvrir les demandes",
-  "requests.work": "Ouvrir Work dans l’app de bureau",
   "requests.empty": "Rien ne vous attend.",
   "requests.failed": "Impossible de compter les demandes.",
   "needsYou.title": "À traiter",
@@ -75,4 +151,89 @@ export const fr: Catalog<typeof en> = {
   "failed.health": "Impossible de lancer les vérifications.",
   "failed.sync": "Impossible de charger l’état de la synchronisation.",
   "failed.updates": "Impossible de lire l’état des mises à jour.",
+  "band.title": "Pour démarrer",
+  "band.saved":
+    "Votre configuration est enregistrée à l’étape {n} sur {of}. Les étapes suivantes ne sont pas encore dans la console.",
+  "band.change": "Changer ce que Synap lance en premier",
+  "band.failed": "Impossible de charger l’avancement de votre configuration.",
+  "finishSetup.line": "Il reste quelques étapes de configuration.",
+  "finishSetup.open": "Terminer la configuration",
+  offline:
+    "Vous êtes hors ligne. Ceci réapparaîtra une fois la connexion revenue.",
+  "access.title": "Mes espaces",
+  "access.hint": "Les espaces où vous travaillez",
+  "access.spaces.empty":
+    "Vous n’êtes encore dans aucun espace. Un administrateur vous y ajoute.",
+  "access.spaces.failed": "Impossible de charger vos espaces.",
+  "access.spaces.showAll": "Voir les {n} espaces",
+  "artifacts.title": "Fait pour vous",
+  "artifacts.hint": "Ce que vos IA ont fait pour vous, le plus récent d’abord",
+  "artifacts.empty":
+    "Rien de fait pour vous récemment. Quand une de vos IA fait quelque chose pour vous, cela apparaît ici.",
+  "artifacts.failed": "Impossible de charger ce que vos IA ont fait pour vous.",
+  "artifacts.showAll": "Tout voir ({n})",
+  "receipts.title": "Fait en votre nom",
+  "receipts.hint": "Ce que les IA ont fait dans vos espaces, et qui l’a décidé",
+  "receipts.empty":
+    "Rien pour l’instant. Ce que les IA font dans vos espaces s’affiche ici une fois décidé.",
+  "receipts.failed": "Impossible de charger ce que vos IA ont fait.",
+  "receipts.all": "Tout voir dans l’Historique",
+  "check.unknown": "Une vérification demande votre attention",
+  "check.passed": "Une vérification réussie",
+  "status.ok": "Tout va bien : rien ne demande votre attention.",
+  "status.count":
+    "{n, plural, one {# point demande votre attention.} other {# points demandent votre attention.}}",
+  "age.underHour": "moins d’une heure",
+  "age.hours": "{n} h",
+  "age.days": "{n} jours",
+  "open.page": "Ouvrir {page}",
+  "backlog.headline":
+    "{n, plural, one {# changement à examiner} other {# changements à examiner}}",
+  "backlog.headlineOldest":
+    "{n, plural, one {# changement à examiner} other {# changements à examiner}} · le plus ancien : {age}",
+  "backlog.outside": "{n} autres des vôtres sont hors de vos espaces",
+  "backlog.action": "Examiner",
+  "tools.headline":
+    "{n, plural, one {# outil installé est désactivé} other {# outils installés sont désactivés}}",
+  "tools.secondary":
+    "Rien ne peut les utiliser tant que vous ne les activez pas.",
+  "tools.action": "Activer dans Outils",
+  "flows.headline":
+    "{n, plural, one {# flux en échec} other {# flux en échec}}",
+  "flows.headlineWindow":
+    "{n, plural, one {# flux en échec} other {# flux en échec}} sur les {days} derniers jours",
+  "flows.worst": "« {name} » a échoué {n, plural, one {# fois} other {# fois}}",
+  "flows.failedRuns":
+    "{n, plural, one {# exécution en échec} other {# exécutions en échec}}",
+  "flows.itemFailed": "{n, plural, one {# échec} other {# échecs}}",
+  "flows.action": "Voir les flux",
+  "runs.aged":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}}",
+  "runs.agedAfter":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}} après {hours} h",
+  "runs.agedIdle":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}}, {idle} autres inactives",
+  "runs.agedAfterIdle":
+    "{n, plural, one {# exécution toujours en cours} other {# exécutions toujours en cours}} après {hours} h, {idle} autres inactives",
+  "runs.idle":
+    "{n, plural, one {# exécution en cours mais inactive} other {# exécutions en cours mais inactives}}",
+  "runs.oldest": "La plus ancienne : « {name} », {age}",
+  "runs.running": "en cours",
+  "runs.runningFor": "en cours depuis {age}",
+  "runs.idleItem": "inactive",
+  "runs.idleFor": "inactive depuis {n} min",
+  "runs.action": "Voir les exécutions",
+  "twice.headline":
+    "{n, plural, one {# changement a été demandé plusieurs fois} other {# changements ont été demandés plusieurs fois}}",
+  "approve.headline": "Vous acceptez presque tout ce qu’on vous demande",
+  "approve.secondary":
+    "{pct} % de {n} réponses. Les règles de validation demandent peut-être trop souvent.",
+  "approve.action": "Ajuster les règles",
+  "types.headline": "Certains types de fiche intégrés sont à vérifier",
+  "console.headline": "Certaines pages de cette console ne s’affichent pas",
 };
+
+/** The words' translator, in the ambient catalog locale. */
+export function homeT() {
+  return createT(ambientCatalogLocale(), { en, fr });
+}

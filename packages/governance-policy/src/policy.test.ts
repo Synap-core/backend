@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  AGENT_CAPABILITY_DENIED,
   decideAgentPolicy,
   requiredPermissionFor,
   isAutoApproved,
@@ -75,6 +76,7 @@ const INVENTORIED_VERBS: Record<string, RequiredPermission> = {
   set_run_choice: "write", // playbooks.setRunChoice (run choice v3)
   grant_capability: "write",
   assign_agent: "write", // agent-hand-off.ts (focus_session roster add)
+  remove_agent: "write", // agent-hand-off.ts (focus_session roster removal)
   orchestrate: "write", // start-orchestrator.ts (focus_session orchestrate)
   register: "write", // widget-definitions.ts
   arrange: "write", // hub-protocol/views.ts bento.arrange
@@ -325,6 +327,38 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
     });
     expect(v.verdict).toBe("deny");
   });
+  it("1. CBAC: the refusal is typed and names the permission the limit lacks (ticket 3b7d2b)", () => {
+    const bare = decideAgentPolicy({
+      subjectType: "document",
+      action: "update",
+      agentCapabilities: ["entity.create"],
+    });
+    expect(bare).toMatchObject({
+      verdict: "deny",
+      reasonCode: AGENT_CAPABILITY_DENIED,
+      missingPermission: "document.update",
+    });
+    // A kind-qualified subject names the kind, as the grant grammar does.
+    const kinded = decideAgentPolicy({
+      subjectType: "entity",
+      action: "create",
+      subjectProfileSlug: "task",
+      agentCapabilities: ["entity.note.create"],
+    } as never);
+    expect(kinded).toMatchObject({
+      verdict: "deny",
+      missingPermission: "entity.task.create",
+    });
+    // What it names is exactly what would let it through.
+    expect(
+      agentHasCapability(
+        "entity.create",
+        "entity",
+        ["entity.task.create"],
+        "task"
+      )
+    ).toBe(true);
+  });
   it("1. CBAC: empty allowlist = unrestricted", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
@@ -346,11 +380,12 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
       reasonCode: "ADMIN",
     });
   });
-  it("2. ADMIN beats an auto-approve override that would allow it", () => {
+  it("2. ADMIN beats an auto rule that would allow it", () => {
     const v = decideAgentPolicy({
       subjectType: "agent",
       action: "create",
-      autoApproveFor: ["agent.create"],
+      governanceRuleVerdict: "auto",
+      governanceRuleNamesWrite: true,
     });
     expect(v.verdict).toBe("propose");
   });
@@ -481,17 +516,6 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
     });
   });
 
-  it("4. explicit autoApproveFor overrides writesRequireProposal", () => {
-    expect(
-      decideAgentPolicy({
-        subjectType: "entity",
-        action: "create",
-        writesRequireProposal: true,
-        autoApproveFor: ["entity.create"],
-      })
-    ).toEqual({ verdict: "execute" });
-  });
-
   it("5. writesRequireProposal → propose on writes, exempt pure reads", () => {
     expect(
       decideAgentPolicy({
@@ -511,32 +535,6 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
         writesRequireProposal: true,
       }).verdict
     ).toBe("execute"); // entity.read is auto-approved + pure read
-  });
-
-  it("6. agent-owned mode + destructive → propose (governanceMode path)", () => {
-    // Hard floor (2.5) intercepts before rung 6 too.
-    const v = decideAgentPolicy({
-      subjectType: "entity",
-      action: "delete",
-      governanceMode: "agent-owned",
-    });
-    expect(v).toEqual({
-      verdict: "propose",
-      reason: PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR,
-      reasonCode: "DESTRUCTIVE_HARD_FLOOR",
-    });
-  });
-  it("6. standard mode + destructive (not whitelisted) → default propose", () => {
-    const v = decideAgentPolicy({
-      subjectType: "entity",
-      action: "delete",
-      governanceMode: "default",
-    });
-    expect(v).toEqual({
-      verdict: "propose",
-      reason: PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR,
-      reasonCode: "DESTRUCTIVE_HARD_FLOOR",
-    });
   });
 
   it("7. channel block → deny; channel propose → propose; channel act → fall through", () => {
@@ -621,12 +619,13 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
   });
 
   it("property_def.create stays a widenable platform default (profile.create is floored — agent-schema-definition.test.ts)", () => {
-    // Rung 4 (explicit workspace autoApproveFor override).
+    // Rung 2.8 (an action rule naming it).
     expect(
       decideAgentPolicy({
         subjectType: "property_def",
         action: "create",
-        autoApproveFor: ["property_def.create"],
+        governanceRuleVerdict: "auto",
+        governanceRuleNamesWrite: true,
       }).verdict
     ).toBe("execute");
   });
@@ -661,13 +660,14 @@ describe("decideAgentPolicy — the ladder (precedence order)", () => {
 });
 
 describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
-  it("a broad autoApproveFor entry does NOT auto-approve delete/archive/purge/merge", () => {
-    for (const broad of ["entity.delete", "entity.*", "*"]) {
+  it("an auto rule (broad or naming it) does NOT auto-approve delete/archive/purge/merge", () => {
+    for (const namesWrite of [true, false]) {
       for (const action of ["delete", "archive", "purge", "merge"]) {
         const v = decideAgentPolicy({
           subjectType: "entity",
           action,
-          autoApproveFor: [broad],
+          governanceRuleVerdict: "auto",
+          governanceRuleNamesWrite: namesWrite,
         });
         expect(v).toEqual({
           verdict: "propose",
@@ -691,12 +691,12 @@ describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
       {
         subjectType: "entity",
         action: "merge",
-        autoApproveFor: ["entity.merge", "entity.*", "*"],
+        governanceRuleVerdict: "auto",
       },
       {
         subjectType: "entity",
         action: "merge",
-        autoApproveFor: ["entity.merge"],
+        governanceRuleVerdict: "auto",
         isAgentOwnedWorkspace: true,
       },
     ] as const) {
@@ -711,15 +711,11 @@ describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
     expect(isAutoApproved("entity.merge", DEFAULT_AUTO_APPROVE)).toBe(false);
   });
 
-  it("a non-destructive action in the same broad autoApproveFor list still auto-approves", () => {
-    // Note: bare "*" is not a supported glob in matchesActionPattern (only
-    // exact match or "<subject>.*" prefix) — that's a pre-existing, separate
-    // matching rule, not something this hard floor changes. "entity.*" is the
-    // broad pattern that actually matches here.
+  it("a non-destructive action under the same broad auto rule still auto-approves", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "create",
-      autoApproveFor: ["entity.*"],
+      governanceRuleVerdict: "auto",
     });
     expect(v).toEqual({ verdict: "execute" });
   });
@@ -729,7 +725,7 @@ describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
       subjectType: "entity",
       action: "delete",
       isAgentOwnedWorkspace: true,
-      autoApproveFor: ["*"],
+      governanceRuleVerdict: "auto",
     });
     expect(v).toEqual({
       verdict: "propose",
@@ -738,32 +734,47 @@ describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
     });
   });
 
-  it("allowDestructiveAutoApprove:true lets a matching autoApproveFor entry execute a destructive action", () => {
+  // The archive split (founder, 17 Dec 2026) replaced the raw "Crazy mode"
+  // opt-in: 2.5's ONE yield is the optimistic pod's, for a soft delete or an
+  // archive only.
+  it("the optimistic pod's yield lets an auto rule apply a soft delete", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "delete",
-      autoApproveFor: ["entity.delete"],
-      allowDestructiveAutoApprove: true,
+      governanceRuleVerdict: "auto",
+      floorsYield: { internal: true },
     });
     expect(v).toEqual({ verdict: "execute" });
   });
 
-  it("allowDestructiveAutoApprove:true still proposes when no rung below would execute", () => {
+  it("the yield never applies a hard delete, a purge or a merge", () => {
+    for (const [subjectType, action] of [
+      ["relation", "delete"],
+      ["entity", "purge"],
+      ["entity", "merge"],
+    ] as const) {
+      expect(
+        decideAgentPolicy({
+          subjectType,
+          action,
+          governanceRuleVerdict: "auto",
+          floorsYield: { internal: true },
+        }),
+        `${subjectType}.${action}`
+      ).toMatchObject({
+        verdict: "propose",
+        reasonCode: "DESTRUCTIVE_HARD_FLOOR",
+      });
+    }
+  });
+
+  it("the yield still proposes a soft delete when no rung below would execute", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "delete",
-      allowDestructiveAutoApprove: true,
+      floorsYield: { internal: true },
     });
     expect(v).toEqual({ verdict: "propose" });
-  });
-
-  it("allowDestructiveAutoApprove does not affect non-destructive actions", () => {
-    const v = decideAgentPolicy({
-      subjectType: "entity",
-      action: "create",
-      allowDestructiveAutoApprove: true,
-    });
-    expect(v.verdict).toBe("execute"); // unchanged: entity.create auto-approved as before
   });
 
   it("ADMIN_ACTIONS still precede the hard floor (step 2 wins)", () => {
@@ -784,11 +795,10 @@ describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
 describe("decideAgentPolicy — criteriaChange (an agent changing its own criteria)", () => {
   it("floors focus_session.update to a proposal with its OWN reason, not scope/identity", () => {
     // focus_session.update auto-approves via DEFAULT_AUTO_APPROVE (rung 8)
-    // and even under an explicit `*` autoApproveFor (rung 4).
+    // and under an `auto` rule (rung 2.8).
     const v = decideAgentPolicy({
       subjectType: "focus_session",
       action: "update",
-      autoApproveFor: ["*"],
       governanceRuleVerdict: "auto",
       criteriaChange: true,
     });
@@ -819,12 +829,11 @@ describe("decideAgentPolicy — criteriaChange (an agent changing its own criter
 
 describe("decideAgentPolicy — possibleDuplicate (a create with a possible twin)", () => {
   it("floors an auto-approved entity.create to a proposal with its OWN reason", () => {
-    // entity.create auto-approves via DEFAULT_AUTO_APPROVE and under a `*`
-    // list and an `auto` rule; a possible twin still goes to a person (B2c).
+    // entity.create auto-approves via DEFAULT_AUTO_APPROVE and under an `auto`
+    // rule; a possible twin still goes to a person (B2c).
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "create",
-      autoApproveFor: ["*"],
       governanceRuleVerdict: "auto",
       possibleDuplicate: true,
     });
@@ -882,11 +891,11 @@ describe("decideAgentPolicy — forcePropose (scope/identity change)", () => {
     });
   });
 
-  it("forces a proposal even with a broad explicit autoApproveFor (beats step 4 execute)", () => {
+  it("forces a proposal even under a broad auto rule (beats rung 2.8 execute)", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "update",
-      autoApproveFor: ["*"],
+      governanceRuleVerdict: "auto",
       forcePropose: true,
     });
     expect(v).toEqual({
@@ -969,13 +978,12 @@ describe("decideAgentPolicy — rung 2.07 pod-admin schema change", () => {
     ).toEqual(EXPECTED);
   });
 
-  it("beats ownership (3) and a wildcard autoApproveFor (4)", () => {
+  it("beats ownership (3) and the default list (8)", () => {
     expect(
       decideAgentPolicy({
         subjectType: "property_def",
         action: "create",
         isAgentOwnedWorkspace: true,
-        autoApproveFor: ["*"],
         podAdminSchemaChange: true,
       })
     ).toEqual(EXPECTED);
@@ -1275,7 +1283,7 @@ describe("decideAgentPolicy — rung 2.8 governance_rules store (safety tripwire
   it("a rule can NEVER auto-approve projectMember.create (a SCOPE CHANGE)", () => {
     // Granting project membership widens the grantee's read floor across every
     // workspace the project exposes (`exposureMemberWhere`). It must sit under
-    // the ADMIN floor so no rung-2.8 rule — nor a rung-4 autoApproveFor entry —
+    // the ADMIN floor so no rung-2.8 rule — nor ownership —
     // can lift it to auto-execute.
     expect(ADMIN_ACTIONS_LIVE as readonly string[]).toContain(
       "projectMember.create"
@@ -1294,7 +1302,7 @@ describe("decideAgentPolicy — rung 2.8 governance_rules store (safety tripwire
       subjectType: "projectMember",
       action: "create",
       writesRequireProposal: false,
-      autoApproveFor: ["projectMember.create", "*"],
+      isAgentOwnedWorkspace: true,
     });
     expect(viaOverride.verdict).toBe("propose");
     expect(viaOverride.reasonCode).toBe("ADMIN");
@@ -1314,7 +1322,7 @@ describe("decideAgentPolicy — rung 2.8 governance_rules store (safety tripwire
       subjectType: "relation",
       action: "expose",
       writesRequireProposal: false,
-      autoApproveFor: ["relation.*", "*"],
+      isAgentOwnedWorkspace: true,
     });
     expect(viaOverride.verdict).toBe("propose");
     expect(viaOverride.reasonCode).toBe("ADMIN");
@@ -1454,11 +1462,10 @@ describe("decideAgentPolicy — rung 2.55 untrusted origin (#4 provenance, tight
     });
   });
 
-  it("beats an explicit autoApproveFor (rung 4): untrusted proposes even with a broad glob", () => {
+  it("beats the default list (rung 8): untrusted proposes even on entity.create", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "create",
-      autoApproveFor: ["*", "entity.*"],
       originTrust: "untrusted",
     });
     expect(v).toEqual({
@@ -1655,12 +1662,12 @@ describe("decideAgentPolicy — rung 2.56 daily write ceiling (tighten-only)", (
     });
   });
 
-  it("beats an explicit autoApproveFor (rung 4) and a governance rule (rung 2.8)", () => {
+  it("beats the default list (rung 8) and a governance rule (rung 2.8)", () => {
     expect(
       decideAgentPolicy({
         subjectType: "entity",
         action: "create",
-        autoApproveFor: ["*", "entity.*"],
+        governanceRuleVerdict: "auto",
         ceilingVerdict: "propose",
       })
     ).toEqual({
@@ -2184,15 +2191,18 @@ describe("rung 2.05 — human gates can never auto-approve", () => {
       const verdict = decideAgentPolicy({
         subjectType,
         action,
-        // Every widening lever at once: owned workspace, a "*" allowlist, no
-        // proposal requirement, and a rule store saying "auto".
+        // Every widening lever at once: owned workspace, no proposal
+        // requirement, and a rule store saying "auto".
         isAgentOwnedWorkspace: true,
         writesRequireProposal: false,
-        autoApproveFor: ["*"],
         governanceRuleVerdict: "auto",
         capabilityGovernance: "auto",
         capabilityExecMode: "auto",
-        allowDestructiveAutoApprove: true,
+        floorsYield: {
+          agentDefinesKinds: true,
+          agentBuildsStructure: true,
+          internal: true,
+        },
       });
       expect(verdict.verdict).toBe("propose");
       expect(verdict.verdict === "propose" && verdict.reasonCode).toBe(
@@ -2216,13 +2226,14 @@ describe("rung 2.05 — human gates can never auto-approve", () => {
     }
   });
 
-  it("an explicit autoApproveFor entry naming the gate cannot widen it", () => {
+  it("an auto rule naming the gate cannot widen it", () => {
     for (const { subjectType, action } of pairs) {
       expect(
         decideAgentPolicy({
           subjectType,
           action,
-          autoApproveFor: [`${subjectType}.${action}`, `${subjectType}.*`],
+          governanceRuleVerdict: "auto",
+          governanceRuleNamesWrite: true,
         }).verdict
       ).toBe("propose");
     }
@@ -2248,14 +2259,14 @@ describe("rung 2.05 — human gates can never auto-approve", () => {
         decideAgentPolicy({
           subjectType: "focus_session",
           action,
-          autoApproveFor: ["*"],
+          governanceRuleVerdict: "auto",
           isAgentOwnedWorkspace: true,
         }).verdict
       ).toBe("propose");
     }
   });
 
-  it("floors the direct-door spelling a stored autoApproveFor row uses", () => {
+  it("floors the direct-door spelling a stored rule row uses", () => {
     // subject `focus_session` + action `dev.deploy_approval` composes
     // `focus_session.dev.deploy_approval`. A split on the first dot would
     // floor a different key and leave this one executable.
@@ -2266,8 +2277,8 @@ describe("rung 2.05 — human gates can never auto-approve", () => {
       const verdict = decideAgentPolicy({
         subjectType: "focus_session",
         action,
-        autoApproveFor: [`focus_session.${action}`, "focus_session.*", "*"],
         governanceRuleVerdict: "auto",
+        governanceRuleNamesWrite: true,
         isAgentOwnedWorkspace: true,
         writesRequireProposal: false,
       });
@@ -2284,7 +2295,6 @@ describe("rung 2.05 — human gates can never auto-approve", () => {
       decideAgentPolicy({
         subjectType: "entity",
         action: "create",
-        autoApproveFor: ["entity.create"],
       }).verdict
     ).toBe("execute");
   });
@@ -2324,11 +2334,15 @@ describe("rung 2.06 — command.execute can never auto-approve", () => {
       ...SHELL,
       isAgentOwnedWorkspace: true,
       writesRequireProposal: false,
-      autoApproveFor: ["*"],
       governanceRuleVerdict: "auto",
+      governanceRuleNamesWrite: true,
       capabilityGovernance: "auto",
       capabilityExecMode: "auto",
-      allowDestructiveAutoApprove: true,
+      floorsYield: {
+        agentDefinesKinds: true,
+        agentBuildsStructure: true,
+        internal: true,
+      },
     });
     expect(verdict.verdict).toBe("propose");
     expect(verdict.verdict === "propose" && verdict.reasonCode).toBe(
@@ -2342,24 +2356,17 @@ describe("rung 2.06 — command.execute can never auto-approve", () => {
     ).toBe("propose");
   });
 
-  it('autoApproveFor "*" (rung 4) cannot widen it', () => {
-    expect(decideAgentPolicy({ ...SHELL, autoApproveFor: ["*"] }).verdict).toBe(
-      "propose"
-    );
-  });
-
-  it('autoApproveFor "command.*" (rung 4 glob) cannot widen it', () => {
+  it("a rule naming the exact key cannot widen it", () => {
     expect(
-      decideAgentPolicy({ ...SHELL, autoApproveFor: ["command.*"] }).verdict
-    ).toBe("propose");
-    // ...nor the exact key spelled out.
-    expect(
-      decideAgentPolicy({ ...SHELL, autoApproveFor: ["command.execute"] })
-        .verdict
+      decideAgentPolicy({
+        ...SHELL,
+        governanceRuleVerdict: "auto",
+        governanceRuleNamesWrite: true,
+      }).verdict
     ).toBe("propose");
   });
 
-  it("the agent-owned-workspace path (rungs 3 and 6) cannot widen it", () => {
+  it("the agent-owned-workspace path (rung 3) cannot widen it", () => {
     expect(
       decideAgentPolicy({
         ...SHELL,
@@ -2384,7 +2391,8 @@ describe("rung 2.06 — command.execute can never auto-approve", () => {
       decideAgentPolicy({
         subjectType: "automation",
         action: "execute",
-        autoApproveFor: ["automation.execute"],
+        governanceRuleVerdict: "auto",
+        governanceRuleNamesWrite: true,
       }).verdict
     ).toBe("execute");
     expect(
@@ -2403,7 +2411,8 @@ describe("rung 2.06 — command.execute can never auto-approve", () => {
       decideAgentPolicy({
         subjectType: "capability",
         action: "execute",
-        autoApproveFor: ["capability.execute"],
+        governanceRuleVerdict: "auto",
+        governanceRuleNamesWrite: true,
       }).verdict
     ).toBe("execute");
   });

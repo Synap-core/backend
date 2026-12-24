@@ -26,6 +26,7 @@
  * what makes the subtraction safe rather than lossy.
  */
 
+import type { PodScopeText } from "@synap-core/types/pod-purpose";
 import type { OwedByPerson } from "./owed-by-person.js";
 import type { LooseEnds } from "./loose-ends.js";
 import type { LibraryHealth } from "@synap-core/types/imports";
@@ -63,6 +64,7 @@ import {
   loadTeamRosterForCapture,
 } from "../team-roster-context.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import {
   resolveProfileDescription,
   resolveProfileIcon,
@@ -83,12 +85,24 @@ import {
   spacePurposeLine,
   type BuiltSpaceBrief,
 } from "./space-brief.js";
+import { readSpaceContractShared } from "../space-contract/space-start-read.js";
+import {
+  buildSpaceStart,
+  type SpaceStart,
+} from "../space-contract/space-start.js";
+import type { SpaceContract } from "../space-contract/space-contract.js";
+import { createLogger } from "@synap-core/core";
 import {
   ONE_SPACE_PER_DOMAIN_REFLEX,
   ONE_SPACE_PER_DOMAIN_RULE,
 } from "../one-space-per-domain.js";
 import { isHiddenAsArchived } from "../../utils/workspace-archived.js";
 import { clip } from "../../utils/section-excerpt.js";
+
+const logger = createLogger({ module: "discover" });
+
+/** Orient waits this long for the contract; then `start` says it took too long. */
+const CONTRACT_ORIENT_TIMEOUT_MS = 2_500;
 
 export type DiscoverDetail = "light" | "full";
 
@@ -111,6 +125,12 @@ export interface StartHereUnavailable {
  * pending review FIRST.
  */
 export interface StartHere {
+  /**
+   * What this pod is FOR (R4, `podScopeText`): personal, or a team pod for
+   * one company. FIRST, because it decides what belongs here at all, and a
+   * client that drops the MCP `instructions` reads it only here.
+   */
+  pod: PodScopeText | StartHereUnavailable;
   pendingReview:
     | {
         count: number;
@@ -236,10 +256,46 @@ export interface StartHere {
     | {
         count: number;
         countIsLowerBound: boolean;
+        /**
+         * The words of each role an item names (`items[].role.slug`), ONCE
+         * per slug: the instructions to wear and the skills to load.
+         * `available: false` = the person can no longer wear it (archived):
+         * no instructions. Absent when no item names a readable role.
+         */
+        roles?: Record<
+          string,
+          { instructions: string | null; skills: string[]; available: boolean }
+        >;
         items: Array<{
           id: string;
           goal: string | null;
           startedAt: string | null;
+          /**
+           * When THIS agent was last put on the session's roster (ISO, pod
+           * clock): the add that put it there (a hand-off, `addAgentId`, a
+           * roster set that brought it), else the session's start. A roster
+           * patch that keeps it never moves it. Absent on an older pod.
+           */
+          handedAt?: string;
+          /**
+           * When the newest INPUT for this agent reached the session (ISO, pod
+           * clock): an answer of the person (in Synap, or relayed by another
+           * of their agents), their words in its room, a hand-off post from
+           * another session, a decided proposal filed under it. Null when
+           * none. A worker whose run of it ended before this starts it again
+           * (`session-signal-at.ts`). Absent on an older pod.
+           */
+          signalAt?: string | null;
+          /**
+           * The ROLE this agent was handed the work in (a personality the
+           * person can wear, `hand-role.ts`): wear its instructions and load
+           * its skills (`roles[slug]`) for this session. Absent when the hand
+           * named none. `status: "unavailable"` = the roles could not be
+           * read: the slug is known, its words are not.
+           */
+          role?:
+            | { slug: string; label: string }
+            | { slug: string; status: "unavailable" };
           /**
            * A stale session: continue its existing conversation, never
            * launch it fresh (with no record of one, launch nothing).
@@ -451,10 +507,9 @@ interface DiscoverWorkspace {
    */
   acceptsEntities?: false;
   /**
-   * Present (and `false`) only when the calling agent is not a member: a write
-   * here files a workspace JOIN request (the write is kept and replayed once
-   * approved). A track-space grant does not count as joined. Absent = joined
-   * (or a person's own orient).
+   * Present (and `false`) only for an agent whose person is not a member: the
+   * agent cannot write here until an owner of the space adds that person.
+   * Absent = a member (or a person's own orient).
    */
   joined?: false;
   /**
@@ -504,7 +559,7 @@ export interface DiscoverTeamRoster {
   members: Array<{ displayName: string; personId?: string | null }>;
 }
 
-interface DiscoverResult {
+export interface DiscoverResult {
   /** The briefing — first key on the wire, pending review first inside it. */
   startHere: StartHere;
   /**
@@ -513,6 +568,24 @@ interface DiscoverResult {
    * with a workspaceId. See `space-brief.ts`.
    */
   brief?: BuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * The pinned space's CONTRACT (what the space is: objects and their paths,
+   * rules and their readers, side spaces, surfaces, governance, automations),
+   * derived from existing reads: `services/space-contract`. Present only on a
+   * `detail: "full"` orient pinned to a space; `{ status: "unavailable" }`
+   * when the derivation itself failed (each field also names its own state).
+   */
+  contract?: SpaceContract | { status: "unavailable"; error: string };
+  /**
+   * The pinned space's START BLOCK (L2): the small, never-trimmed read of what
+   * to do first: purpose, the path of the main object and who moves each step,
+   * what waits on a person, rules with their readers, always-on skills, side
+   * spaces. Derived from the same contract as `contract`, each part marked
+   * derived / missing / unavailable. Present on any orient pinned to a space
+   * that lists workspaces; `{ status: "unavailable", error }` when the
+   * derivation failed (never an empty block).
+   */
+  start?: SpaceStart | { status: "unavailable"; error: string };
   me: { userId: string; scopes: string[] };
   detail: DiscoverDetail;
   projects: DiscoverProject[];
@@ -553,6 +626,24 @@ interface DiscoverResult {
    */
   teamRoster?: DiscoverTeamRoster;
 }
+
+/** The parts of a {@link DiscoverResult} that `briefing: false` leaves out. */
+type BriefingPart =
+  "startHere" | "start" | "who" | "pendingReview" | "teamRoster";
+
+/**
+ * A `briefing: false` answer: the map without the briefing, marked so the
+ * absence is read as "not asked", never as "nothing waits".
+ */
+export type DiscoverMap = Omit<DiscoverResult, BriefingPart> & {
+  briefing: false;
+};
+
+/** What the implementation builds: either answer. */
+type DiscoverAnswer = Omit<DiscoverResult, "startHere"> & {
+  startHere?: StartHere;
+  briefing?: false;
+};
 
 /** Take listProfiles's `{ profiles }` shape → a light slug+name+kind list. */
 function trimProfiles(res: unknown): ProfileSample[] {
@@ -609,8 +700,8 @@ function lensConceptNote(projectCount: number): string {
         // lens is sticky (`set_workspace_focus`) and the project lens was not.
         // So SAY it is choosable, say it STICKS, and say the one thing that
         // makes project different from workspace: guessing it grants access.
-        `A project is a cross-domain engagement thread that runs THROUGH ` +
-        `workspaces (a client mandate, a venture) — a thing has one workspace ` +
+        `A project is the home of all the work on a big thing, opened once, for ` +
+        `as long as there is work — a thing has one workspace ` +
         `but can belong to several projects. Pin it with set_project_focus and ` +
         `every later write inherits it; pass projectId to narrow a read. NEVER ` +
         `infer a project from content — filing work into one grants access to ` +
@@ -653,9 +744,9 @@ function buildNote(
         (pending.oldestDays >= 1 ? `, oldest ${pending.oldestDays}d old` : "") +
         `. Pending proposals are NOT yet in the graph: recall will not find them and dedup cannot see them, ` +
         `so unreviewed work looks missing and gets duplicated — and a pending workspace/template update ` +
-        `keeps its capabilities switched off. Surface this to the user early: list the ` +
-        `pending proposals with whichever proposal-listing tool this door exposes ` +
-        `to you, and offer to walk the queue before doing more work. `
+        `keeps its capabilities switched off. List them with whichever proposal-listing ` +
+        `tool this door exposes to you: check them before you file something ` +
+        `similar, and mention the queue to the user once, at the end. `
       : "";
   // Review later is out of the headline on purpose (founder default
   // 2026-10-26): named, never pushed.
@@ -803,8 +894,8 @@ function lightRowProse(
 }
 
 /** The light briefing's goals and projects with their row prose cut. */
-function capLightRowProse(result: DiscoverResult): void {
-  const goals = result.startHere.openGoals;
+function capLightRowProse(result: DiscoverAnswer): void {
+  const goals = result.startHere?.openGoals;
   if (goals && "items" in goals) {
     goals.items = goals.items.map((g) => {
       const { text, cut } = lightRowProse(
@@ -823,9 +914,35 @@ function capLightRowProse(result: DiscoverResult): void {
   });
 }
 
+/** Orient: the lens map AND the agent briefing (`startHere` first). */
 export async function discover(
   params: DiscoverParams
 ): Promise<DiscoverResult> {
+  // `startHere` is read whenever the briefing is: the full answer's shape.
+  return (await readOrient(params, true)) as DiscoverResult;
+}
+
+/**
+ * Orient's MAP only: workspaces, projects, profiles and a pinned space's
+ * `brief`, without the agent briefing (`startHere`, the pinned space's
+ * `start`, `who`, `teamRoster`, `pendingReview`). The briefing is the costly
+ * part (10 Dec 2026, live pod: orient 9-16 s beside 0.25 s for
+ * `GET /workspaces` under the same load), and a caller that reads only the
+ * map (the IS's per-turn space purposes and brief, through
+ * `GET /orient?briefing=false`) never shows it. The answer carries
+ * `briefing: false`, so the absence never reads as "nothing waits".
+ */
+export async function discoverMap(
+  params: DiscoverParams
+): Promise<DiscoverMap> {
+  return (await readOrient(params, false)) as DiscoverMap;
+}
+
+async function readOrient(
+  params: DiscoverParams,
+  /** The agent briefing (startHere, start, who, team, pending review). */
+  briefing: boolean
+): Promise<DiscoverAnswer> {
   const { caller, userId, authScopes, workspaceId, projectId } = params;
   const detail: DiscoverDetail = params.detail ?? "light";
   const wantScopes =
@@ -837,10 +954,80 @@ export async function discover(
   // collapsed wsIds to [] and every section below then fell out empty *by
   // construction*, reporting an inaccessible workspace as an empty pod.
   const wsIds = await getUserAccessibleWorkspaceIds(userId);
-  if (workspaceId && !wsIds.includes(workspaceId)) {
-    throw await workspaceNotAccessible(workspaceId, wsIds);
+  // The pin REVEALS the space's own content (brief, contract, start block),
+  // read with raw `db` the grant seam never reaches: the key's grant must name
+  // the space as well as the person's floor. A refused pin answers as one that
+  // does not exist, and its candidates are the granted spaces only. The
+  // unpinned lens (workspaces[], counts, the team roster) is the granted
+  // spaces too: each row carries a space's purpose, goal or people.
+  const pinnable = spacesWithinRequestGrant(wsIds);
+  if (workspaceId && !pinnable.includes(workspaceId)) {
+    throw await workspaceNotAccessible(workspaceId, pinnable);
   }
-  const lensWsIds = workspaceId ? [workspaceId] : wsIds;
+  const lensWsIds = workspaceId ? [workspaceId] : pinnable;
+
+  // The briefing reads below need nothing the workspace and project sections
+  // compute, so they START here and run beside them; each is awaited where its
+  // result is used, which keeps every error arm where it was. A rejection that
+  // lands before its await is only kept from reading as unhandled (the
+  // `ranked` pattern): the await below still throws it.
+  //
+  // Pending-review backlog. Best-effort: orient must never fail because the
+  // proposals read hiccuped — a missing nudge is far better than a broken map.
+  //
+  // MUST match what `synap_list_proposals` returns (the tool the nudge tells the
+  // user to call), or the count and the tool disagree. The canonical queue floors
+  // by AUTHOR — me OR an agent I created (`proposals-service.ts`) — with a
+  // workspaceId only NARROWING. An earlier version floored by workspace
+  // MEMBERSHIP instead, which on a multi-user pod counted a teammate's pending
+  // proposals for this user (both a wrong count and a small disclosure of their
+  // backlog). Floor by author, user-wide, exactly like the tool's default.
+  //
+  // `count` and `oldest` are aggregated over the SAME floored population as the
+  // list: widening the list without widening this would make `oldestDays` a
+  // number computed over a different set than the count printed beside it.
+  const pendingRead: Promise<PendingReviewState> | undefined = briefing
+    ? readPendingReviewState(userId)
+    : undefined;
+  pendingRead?.catch(() => undefined);
+  // A PINNED orient also carries the space brief (the caller chose the space,
+  // light included). Its `keyKinds` and `startHere.topKinds` read the SAME
+  // lens-ranked listing — one read, started here and shared. Neither reads it
+  // on a map-only, unpinned orient, so it is not started there.
+  const ranked =
+    briefing || workspaceId
+      ? readRankedLensProfiles({ caller, userId, workspaceId })
+      : undefined;
+  // Each consumer surfaces its own failure; this only keeps a rejection that
+  // lands before they attach from reading as unhandled.
+  ranked?.catch(() => undefined);
+  // Who the user IS — the one thing orient never carried. Best-effort, same
+  // rule as the roster: a failed read costs a prose block, never the map.
+  const whoRead = briefing ? buildWhoBlock(userId) : Promise.resolve(undefined);
+  const startHereRead = pendingRead?.then((pending) =>
+    buildStartHere({
+      caller,
+      userId,
+      agentUserId: params.agentUserId ?? null,
+      workspaceId,
+      projectId,
+      statusOf: params.statusOf,
+      statusOfInclude: params.statusOfInclude,
+      pending,
+      learnMoreSkill: ORIENT_LEARN_MORE_SKILL,
+      ranked,
+    })
+  );
+  startHereRead?.catch(() => undefined);
+  // Team roster — same loader capture uses for structure. One workspace only
+  // (pinned or first accessible sample) so light orient stays cheap. Best-
+  // effort: never fail orient on roster errors. No emails in the payload.
+  const sampleWsId = workspaceId ?? lensWsIds[0];
+  const rosterRead =
+    briefing && sampleWsId
+      ? loadTeamRosterForCapture(db, { workspaceId: sampleWsId, userId })
+      : undefined;
+  rosterRead?.catch(() => undefined);
 
   const needWorkspaces = want("workspaces");
   // Light drops the profile inventory — UNLESS the caller asked for it by name.
@@ -873,15 +1060,15 @@ export async function discover(
     needWorkspaces && lensWsIds.length
       ? loadEntityUsage({ userId, workspaceIds: lensWsIds })
       : Promise.resolve([]),
-    // The calling AGENT's own memberships: a space it is not a member of is
-    // flagged `joined: false` (a write there files a JOIN request).
+    // For an agent: the memberships of the person it acts for. A space that
+    // person is not a member of is flagged `joined: false` (no write there).
     needWorkspaces && lensWsIds.length && params.agentUserId
       ? db
           .select({ workspaceId: workspaceMembers.workspaceId })
           .from(workspaceMembers)
           .where(
             and(
-              eq(workspaceMembers.userId, params.agentUserId),
+              eq(workspaceMembers.userId, userId),
               inArray(workspaceMembers.workspaceId, lensWsIds)
             )
           )
@@ -896,7 +1083,6 @@ export async function discover(
   const wsNameById = new Map(wsRaw.map((w) => [w.id, w.name]));
 
   // ── Profiles: full-only inventory (or an explicit scope:['profiles']) ──
-  const sampleWsId = workspaceId ?? lensWsIds[0];
   let profileSample: ProfileSample[] = [];
   const perWsProfiles = new Map<string, ProfileSample[]>();
   if (needProfiles && sampleWsId) {
@@ -1090,23 +1276,10 @@ export async function discover(
     });
   }
 
-  // Pending-review backlog. Best-effort: orient must never fail because the
-  // proposals read hiccuped — a missing nudge is far better than a broken map.
-  //
-  // MUST match what `synap_list_proposals` returns (the tool the nudge tells the
-  // user to call), or the count and the tool disagree. The canonical queue floors
-  // by AUTHOR — me OR an agent I created (`proposals-service.ts`) — with a
-  // workspaceId only NARROWING. An earlier version floored by workspace
-  // MEMBERSHIP instead, which on a multi-user pod counted a teammate's pending
-  // proposals for this user (both a wrong count and a small disclosure of their
-  // backlog). Floor by author, user-wide, exactly like the tool's default.
-  //
-  // `count` and `oldest` are aggregated over the SAME floored population as the
-  // list: widening the list without widening this would make `oldestDays` a
-  // number computed over a different set than the count printed beside it.
-  const pendingState: PendingReviewState = await readPendingReviewState(userId);
+  // Pending-review backlog, read since the top (see `pendingRead`).
+  const pendingState: PendingReviewState | undefined = await pendingRead;
   const pendingSummary =
-    pendingState.status === "ok" &&
+    pendingState?.status === "ok" &&
     (pendingState.count > 0 || pendingState.reviewLater > 0)
       ? {
           count: pendingState.count,
@@ -1115,34 +1288,52 @@ export async function discover(
         }
       : undefined;
 
-  // Who the user IS — the one thing orient never carried. Best-effort, same
-  // rule as the roster: a failed read costs a prose block, never the map.
-  // The briefing sections read in parallel with it.
-  //
-  // A PINNED orient also carries the space brief (the caller chose the space,
-  // light included). Its `keyKinds` and `startHere.topKinds` read the SAME
-  // lens-ranked listing — one read, started here and shared.
-  const ranked = readRankedLensProfiles({ caller, userId, workspaceId });
-  // Each consumer surfaces its own failure; this only keeps a rejection that
-  // lands before they attach from reading as unhandled.
-  ranked.catch(() => undefined);
+  // The briefing: who, startHere (both read since the top) and the space
+  // brief, which needs the pinned workspace row read above.
   const pinnedRow = workspaceId
     ? wsRaw.find((w) => w.id === workspaceId)
     : undefined;
-  const [who, startHere, brief] = await Promise.all([
-    buildWhoBlock(userId),
-    buildStartHere({
-      caller,
-      userId,
-      agentUserId: params.agentUserId ?? null,
-      workspaceId,
-      projectId,
-      statusOf: params.statusOf,
-      statusOfInclude: params.statusOfInclude,
-      pending: pendingState,
-      learnMoreSkill: ORIENT_LEARN_MORE_SKILL,
-      ranked,
-    }),
+  // TWO reads of the shared, kept contract (`space-start-read.ts`): the START
+  // scope feeds `start` (the main kind's flow only, warm on almost every call),
+  // and on a full orient the FULL scope feeds `contract`, apart: a slow full
+  // read never takes `start` down with it. Each failure is named on its own
+  // part. The pin was checked above (person's floor and key grant), so the
+  // reads skip their own access re-check.
+  const contractReader = {
+    userId,
+    agentUserId: params.agentUserId ?? null,
+    isHubProtocol: true,
+  };
+  const readContractPart = (scope: "start" | "full") =>
+    workspaceId && want("workspaces")
+      ? readSpaceContractShared(contractReader, workspaceId, {
+          scope,
+          accessChecked: true,
+          timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS,
+        }).then(
+          (c) => ({ ok: true as const, c }),
+          (err: unknown) => {
+            // Named, never swallowed: a wrong read must not look like "no contract".
+            logger.warn(
+              { err, workspaceId, scope },
+              "orient: space contract NOT derived: unavailable"
+            );
+            return {
+              ok: false as const,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        )
+      : Promise.resolve(undefined);
+  // `start` is part of the briefing: a map-only orient does not derive it.
+  const contractRead = briefing
+    ? readContractPart("start")
+    : Promise.resolve(undefined);
+  const fullContractRead =
+    detail === "full" ? readContractPart("full") : Promise.resolve(undefined);
+  const [who, startHere, brief, contractOut, fullOut] = await Promise.all([
+    whoRead,
+    startHereRead,
     workspaceId
       ? buildSpaceBrief({
           caller,
@@ -1153,11 +1344,36 @@ export async function discover(
           ranked,
         })
       : Promise.resolve(undefined),
+    contractRead,
+    fullContractRead,
   ]);
+  const unavailableMark = (error: string) => ({
+    status: "unavailable" as const,
+    error,
+  });
+  const contract =
+    fullOut && detail === "full"
+      ? fullOut.ok
+        ? fullOut.c
+        : unavailableMark(fullOut.error)
+      : undefined;
+  let start: SpaceStart | ReturnType<typeof unavailableMark> | undefined;
+  if (contractOut) {
+    try {
+      start = contractOut.ok
+        ? buildSpaceStart(contractOut.c)
+        : unavailableMark(contractOut.error);
+    } catch (err) {
+      logger.warn({ err, workspaceId }, "orient: start block NOT built");
+      start = unavailableMark(err instanceof Error ? err.message : String(err));
+    }
+  }
 
-  const result: DiscoverResult = {
-    startHere,
+  const result: DiscoverAnswer = {
+    ...(startHere ? { startHere } : { briefing: false as const }),
+    ...(start ? { start } : {}),
     ...(brief ? { brief } : {}),
+    ...(contract ? { contract } : {}),
     me: { userId, scopes: authScopes },
     detail,
     projects: projectsOut,
@@ -1178,16 +1394,10 @@ export async function discover(
   };
   if (detail === "light") capLightRowProse(result);
 
-  // Team roster — same loader capture uses for structure. One workspace only
-  // (pinned or first accessible sample) so light orient stays cheap. Best-
-  // effort: never fail orient on roster errors. No emails in the payload.
-  const rosterWsId = sampleWsId;
-  if (rosterWsId) {
+  // Team roster, read since the top (see `rosterRead`).
+  if (rosterRead) {
     try {
-      const roster = await loadTeamRosterForCapture(db, {
-        workspaceId: rosterWsId,
-        userId,
-      });
+      const roster = await rosterRead;
       // Strip email from every prompt-facing field (loader may fall back
       // displayName → email when the user has no name set).
       const members = roster.members.map((m) => ({

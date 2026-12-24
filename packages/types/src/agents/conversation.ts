@@ -17,26 +17,28 @@
  * the command a person runs on the agent's computer to open it.
  */
 
-import { AGENT_HARNESSES } from "./harnesses.js";
+import {
+  reopenIdRegExp,
+  renderReopenCommand,
+  resolveHarnessFacts,
+  shellWord,
+  type HarnessTemplate,
+} from "./harnesses.js";
 import { parseReportedModel } from "./model-providers.js";
 
 const CONVERSATION_SEP = "|conv:";
 
-/** Harnesses whose conversation id we can turn into a reopen door (the registry's `reopen`). */
-export type AgentConversationHarness = Extract<
-  (typeof AGENT_HARNESSES)[number],
-  { reopen: unknown }
->["slug"];
-
 export interface AgentConversationRef {
-  harness: AgentConversationHarness;
+  /** The harness slug whose reopen template built the command. */
+  harness: string;
   /** The harness's own conversation id (Claude Code: the session UUID). */
   conversationId: string;
   /** Where it ran, when its client said so. Display only. */
   cwd: string | null;
   /**
    * The shell command that reopens it, on the computer it ran on. Built only
-   * from a validated id, so it is safe to show and copy as-is.
+   * from a validated id and template data, each word quoted when it is not
+   * plain, so it is safe to show and copy as-is.
    */
   resumeCommand: string;
 }
@@ -55,79 +57,71 @@ export function conversationOfClientKey(
 /**
  * The reopenable conversation recorded on a session's metadata, or null when
  * the work came from a conversation we cannot reopen (a hosted chat app, a
- * key-scoped client, a person).
+ * key-scoped client, a person). The reopen template is the installed
+ * template's (`templates`), else the harness floor's (`resolveHarnessFacts`);
+ * without `templates`, the floor's.
  */
 export function resolveAgentConversation(
   metadata:
-    { clientKey?: unknown; conversationCwd?: unknown } | null | undefined
+    { clientKey?: unknown; conversationCwd?: unknown } | null | undefined,
+  templates?: readonly HarnessTemplate[]
 ): AgentConversationRef | null {
   const clientKey =
     typeof metadata?.clientKey === "string" ? metadata.clientKey : null;
   const half = conversationOfClientKey(clientKey) ?? "";
   const at = half.indexOf(":");
-  const slug = at === -1 ? "" : half.slice(0, at);
-  const harness = AGENT_HARNESSES.find((h) => h.slug === slug && "reopen" in h);
-  if (!harness || !("reopen" in harness)) return null;
+  if (at === -1) return null;
+  const facts = resolveHarnessFacts(half.slice(0, at), templates);
+  if (!facts?.launch || !facts.reopen) return null;
   const id = half.slice(at + 1);
-  if (!harness.reopen.idPattern.test(id)) return null;
+  if (!reopenIdRegExp(facts.reopen.idPattern).test(id)) return null;
   const conversationId = id.toLowerCase();
   const cwd =
     typeof metadata?.conversationCwd === "string" && metadata.conversationCwd
       ? metadata.conversationCwd
       : null;
   return {
-    harness: harness.slug as AgentConversationHarness,
+    harness: facts.slug,
     conversationId,
     cwd,
-    resumeCommand: harness.reopen.command(conversationId),
+    resumeCommand: renderReopenCommand(
+      facts.launch.program,
+      facts.reopen.args,
+      conversationId
+    ),
   };
 }
 
-/** Harnesses a person can start with a command (the registry's `launch`). */
-export type AgentLaunchHarness = Extract<
-  (typeof AGENT_HARNESSES)[number],
-  { launch: unknown }
->["slug"];
-
 export interface AgentLaunchRef {
-  harness: AgentLaunchHarness;
+  /** The harness slug whose launch template built the command. */
+  harness: string;
   /**
    * The shell command that opens a new conversation, on the agent's computer.
-   * Rendered by the pod from the registry's template and validated values
+   * Rendered by the pod from the template's launch data and validated values
    * only, so it is safe to show and copy as-is.
    */
   command: string;
-}
-
-/** A value the shell takes as one plain word; anything else is quoted. */
-const PLAIN_WORD = /^[A-Za-z0-9._:/@=-]+$/;
-
-function shellWord(value: string): string {
-  return PLAIN_WORD.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /**
  * The command that opens an agent, or null when its harness has no launch
  * template, or when the model asked for is not a model id: a door that would
  * start ANOTHER model is worse than none. `model` is a default (a preset's),
- * never a fact about a run.
+ * never a fact about a run. The launch template is the installed template's
+ * (`templates`), else the harness floor's.
  */
 export function resolveAgentLaunch(input: {
   agentType: string | null | undefined;
   model?: string | null;
+  templates?: readonly HarnessTemplate[];
 }): AgentLaunchRef | null {
-  const harness = AGENT_HARNESSES.find(
-    (h) => h.slug === input.agentType && "launch" in h
-  );
-  if (!harness || !("launch" in harness)) return null;
-  const words: string[] = [harness.launch.program];
+  const facts = resolveHarnessFacts(input.agentType, input.templates);
+  if (!facts?.launch) return null;
+  const words: string[] = [shellWord(facts.launch.program)];
   if (input.model != null && input.model !== "") {
     const model = parseReportedModel(input.model);
-    if (!model || !harness.launch.modelFlag) return null;
-    words.push(harness.launch.modelFlag, shellWord(model));
+    if (!model || !facts.launch.modelFlag) return null;
+    words.push(facts.launch.modelFlag, shellWord(model));
   }
-  return {
-    harness: harness.slug as AgentLaunchHarness,
-    command: words.join(" "),
-  };
+  return { harness: facts.slug, command: words.join(" ") };
 }

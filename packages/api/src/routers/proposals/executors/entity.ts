@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertEntityTargetLive } from "../../../services/proposals/entity-target.js";
 import { twinsShownOnCard } from "../../../services/duplicates/find-duplicate-candidates.js";
 import {
   db,
@@ -12,9 +13,6 @@ import {
   getWorkspaceMembership,
   relations,
   ProfileResolutionService,
-  mergeEntities,
-  PropertyIndexService,
-  type MergeMaterializedStamp,
   type PropertyDecisionMap,
   type LinkEndpointType,
   type LinkType,
@@ -22,7 +20,7 @@ import {
   resolveMaterializedEntityHomeWorkspaceId,
   isDomainHomeWorkspace,
   DOMAIN_INTO_NON_DOMAIN_HOME_MESSAGE,
-  expirePendingCreatesOfLandedRecord,
+  retireProposalsSatisfiedBy,
   transitionProposal,
 } from "@synap/database";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
@@ -43,7 +41,12 @@ import {
   readEntityUndoSnapshot,
   stampEntityUpdate,
 } from "../../../services/proposals/stamp-materialized.js";
-import { emitSideEffects } from "@synap/events";
+import {
+  applyEntityMerge,
+  emitEntityMergeEffects,
+  type AppliedEntityMerge,
+  type EntityMergeStamp,
+} from "../../../services/entities/entity-merge.js";
 import type { Context } from "../../../context.js";
 import {
   registerProposalExecutor,
@@ -65,11 +68,17 @@ import {
   type IdentityReceipt,
 } from "./identity-resolution.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
   attachSourceBlob,
   stagedSourceBlobFrom,
 } from "../../../utils/store-entity-source-blob.js";
+import {
+  applyHeldMediaLinksOnApproval,
+  readHeldMediaLinks,
+} from "../../../services/media-copy/held-media-links.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-entity" });
 
@@ -99,7 +108,13 @@ type EntityApproverCaller = ReturnType<
  */
 async function entityApproverCaller(
   userId: string,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /**
+   * The proposal this approval replays: the internal channel
+   * (`governanceProposalId`) `entities.update` reads, so its write-time retire
+   * never ends the very proposal being approved.
+   */
+  governanceProposalId?: string
 ): Promise<EntityApproverCaller> {
   let workspaceRole = "owner";
   if (workspaceId) {
@@ -118,6 +133,7 @@ async function entityApproverCaller(
     userId,
     workspaceId,
     workspaceRole,
+    ...(governanceProposalId ? { governanceProposalId } : {}),
   } as unknown as Context);
 }
 
@@ -516,6 +532,25 @@ export function registerEntityExecutors(): void {
         }
       }
 
+      // A held FILE's links (the one media door, `hold-external-media`): the
+      // door could not link a file that did not exist yet, so the proposal
+      // carries the asked links and they are made now, as the approver,
+      // through the governed relations door. A link not made is logged and
+      // never fails the approval of the file itself.
+      const heldMediaLinks = readHeldMediaLinks(
+        innerData.heldMediaLinks,
+        input.proposalId
+      );
+      if (createdEntity?.id && heldMediaLinks) {
+        await applyHeldMediaLinksOnApproval({
+          proposalId: input.proposalId,
+          fileEntityId: createdEntity.id,
+          approverUserId: userId,
+          ownerUserId: proposal.subjectUserId ?? userId,
+          record: heldMediaLinks,
+        });
+      }
+
       // Did this approval MERGE onto an entity that already existed independently
       // of this proposal? `deduplicated` alone isn't enough: a retry (re-approve,
       // or an approve after APPROVAL_FAILED) re-runs this executor and dedups onto
@@ -583,8 +618,9 @@ export function registerEntityExecutors(): void {
       // approval already landed.
       if (createdEntity?.id) {
         try {
-          const expired = await expirePendingCreatesOfLandedRecord(
+          const expired = await retireProposalsSatisfiedBy(
             {
+              kind: "record_landed",
               record: innerData,
               entityId: createdEntity.id,
               ownerUserId: proposal.subjectUserId ?? userId,
@@ -657,7 +693,10 @@ export function registerEntityExecutors(): void {
       }
 
       const [row] = await db
-        .select({ systemData: entities.systemData })
+        .select({
+          systemData: entities.systemData,
+          workspaceId: entities.workspaceId,
+        })
         .from(entities)
         .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
         .limit(1);
@@ -678,6 +717,19 @@ export function registerEntityExecutors(): void {
           updatedAt: new Date(),
         })
         .where(eq(entities.id, entityId));
+      // The look is the entity's `detail` attachment, written
+      // as the proposal's owner; the field above is its mirror.
+      const { replaceDetailCellLook } =
+        await import("../../../services/surfaces/attach.js");
+      await replaceDetailCellLook({
+        anchor: { kind: "entity", id: entityId },
+        cellKey: ref?.cellKey ?? null,
+        props: (ref as { props?: Record<string, unknown> } | null)?.props,
+        workspaceId: row.workspaceId,
+        ownerUserId: proposal.subjectUserId ?? userId,
+        agentUserId: proposal.agentUserId ?? null,
+        proposalId: input.proposalId,
+      });
 
       // The registry does not flip the row: without this an applied renderer
       // change stayed `pending` forever.
@@ -714,10 +766,14 @@ export function registerEntityExecutors(): void {
         unknown
       >;
       const entityId = (innerData.id as string) || proposal.targetId;
+      // The record must still be there: the same check the filing ran
+      // (`can-apply.ts`), so a change to a deleted record fails the same way.
+      await assertEntityTargetLive({ entityId });
       // Membership + pod-wide rules: see `entityApproverCaller`.
       const entityCaller = await entityApproverCaller(
         userId,
-        proposal.workspaceId ?? null
+        proposal.workspaceId ?? null,
+        input.proposalId
       );
 
       // A governed MOVE (`entities.moveToWorkspace`) files under this same
@@ -838,6 +894,7 @@ export function registerEntityExecutors(): void {
   // `before`) is refused, not overwritten. `data.outcomes[ref]` records each.
   registerProposalExecutor({
     key: "entity/update_pack",
+    holdsItemDecisions: true,
     async execute({ proposal, userId, input, deps }) {
       if (await itemPackAlreadyApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
@@ -927,6 +984,8 @@ export function registerEntityExecutors(): void {
       const innerData = ((proposal.data as Record<string, unknown>)?.data ??
         {}) as Record<string, unknown>;
       const entityId = (innerData.id as string) || proposal.targetId;
+      // The record must still be there (the filing ran the same check).
+      await assertEntityTargetLive({ entityId });
       // Workspace-scoped: verify the approver's membership + role. Pod-wide
       // (null workspace): the approver owns the pod, run at pod scope.
       const wsId = proposal.workspaceId ?? undefined;
@@ -961,6 +1020,68 @@ export function registerEntityExecutors(): void {
       });
 
       // Report to IS telemetry (fire-and-forget — never blocks)
+      reportApproved(deps, proposal, input.proposalId);
+
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
+  // ── entity / purge ───────────────────────────────────────────────────────
+  // Delete for good, approved (founder decision 3, 19 Dec 2026). An AI asked
+  // (`requestEntityPurge`); this is the only way its request applies. It
+  // runs the pod admin's permanent delete (`purgeEntityForGood`, the body of
+  // `entities.adminDelete`) AS THE APPROVER, with the same authority that door
+  // requires: a pod admin. An agent credential never reaches here
+  // (`refuseAgentProposalApprover`). No undo: the row and its documents go.
+  registerProposalExecutor({
+    key: "entity/purge",
+    async execute({ proposal, payload, userId, input, deps }) {
+      void payload;
+      const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+        {}) as Record<string, unknown>;
+      const entityId = (innerData.id as string) || proposal.targetId;
+      if (!entityId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This delete-for-good request names no record.",
+        });
+      }
+      if (!(await isPodAdmin(userId))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only a pod admin can approve deleting a record for good. Nothing was deleted.",
+        });
+      }
+      const purged = await purgeEntityForGood(entityId);
+      if (!purged) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "This record no longer exists (it was already deleted for good).",
+        });
+      }
+      logger.info(
+        { entityId, type: purged.type, approvedBy: userId },
+        "entity/purge approved: entity permanently deleted"
+      );
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+
       reportApproved(deps, proposal, input.proposalId);
 
       deps.emitProposalReviewed(
@@ -1086,12 +1207,12 @@ export function registerEntityExecutors(): void {
       const ownerUserId =
         (typeof raw.sourceId === "string" && raw.sourceId) || winnerRow.userId;
 
-      let result;
+      let applied: AppliedEntityMerge;
       try {
-        result = await mergeEntities(db, {
+        applied = await applyEntityMerge({
           winnerId: raw.winnerId,
           loserId: raw.loserId,
-          userId: ownerUserId,
+          ownerUserId,
         });
       } catch (err) {
         logger.warn(
@@ -1107,72 +1228,17 @@ export function registerEntityExecutors(): void {
         });
       }
 
-      // Winner properties may have grown (fill-null) — reindex hot props
-      // (email etc.) so identity/filter paths stay correct.
-      if (winnerRow.profileId) {
-        try {
-          const indexService = new PropertyIndexService(db);
-          const winnerAfter = await db.query.entities.findFirst({
-            where: eq(entities.id, result.winnerId),
-            columns: { properties: true, profileId: true, workspaceId: true },
-          });
-          if (winnerAfter?.profileId) {
-            await indexService.reindexEntity(
-              result.winnerId,
-              (winnerAfter.properties as Record<string, unknown>) ?? {},
-              winnerAfter.profileId,
-              winnerAfter.workspaceId
-            );
-          }
-        } catch (err) {
-          // Best-effort — merge already committed; search side-effects still run.
-          void err;
-        }
-      }
+      // The winner's grown properties reach the property index by
+      // themselves: the database keeps it on every entity write (0479).
 
-      // Invertibility stamp for full unmerge (mirrors MergeMaterializedStamp).
-      const m = result.materialized;
+      // Invertibility stamp for full unmerge (mirrors MergeMaterializedStamp),
+      // built by the shared path (`services/entities/entity-merge.ts`).
       const mergeStamp: NonNullable<ProposalMaterializedRecord["merge"]> &
-        MergeMaterializedStamp & { winnerId: string; loserId: string } = {
-        winnerId: result.winnerId,
-        loserId: result.loserId,
-        movedSignalIds: m.movedSignalIds,
-        movedExternalLinkIds: m.movedExternalLinkIds,
-        movedFacetIds: m.movedFacetIds,
-        rewiredRelations: m.rewiredRelations,
-        documentMoved: m.documentMoved,
-        // Also stamp bare ids for older clients that still read rewiredRelationIds.
-        rewiredRelationIds: m.rewiredRelations.map((r) => r.id),
-      };
-      if (m.winnerFacetIds?.length)
-        mergeStamp.winnerFacetIds = m.winnerFacetIds;
-      if (m.rewiredMessageLinkIds?.length) {
-        mergeStamp.rewiredMessageLinkIds = m.rewiredMessageLinkIds;
-      }
-      if (m.rewiredLinkIds?.length)
-        mergeStamp.rewiredLinkIds = m.rewiredLinkIds;
-      if (m.deletedRelationIds?.length) {
-        mergeStamp.deletedRelationIds = m.deletedRelationIds;
-      }
+        EntityMergeStamp = applied.stamp;
 
       // Full pre-merge snapshots from mergeEntities (title/preview/properties/
       // documentId/systemData). Overlay detector snapshots so review UI fields
       // (profileSlug etc.) are preserved while unmerge always has enough.
-      const fullWinnerSnapshot = {
-        title: result.previousWinnerSnapshot.title,
-        preview: result.previousWinnerSnapshot.preview,
-        properties: result.previousWinnerSnapshot.properties,
-        documentId: result.previousWinnerSnapshot.documentId,
-        systemData: result.previousWinnerSnapshot.systemData,
-      };
-      const fullLoserSnapshot = {
-        title: result.previousLoserSnapshot.title,
-        preview: result.previousLoserSnapshot.preview,
-        properties: result.previousLoserSnapshot.properties,
-        documentId: result.previousLoserSnapshot.documentId,
-        systemData: result.previousLoserSnapshot.systemData,
-      };
-
       const nextData = {
         ...raw,
         sourceId: raw.sourceId ?? ownerUserId,
@@ -1181,11 +1247,11 @@ export function registerEntityExecutors(): void {
         // restores the exact pre-merge entity state.
         previousWinnerSnapshot: {
           ...(raw.previousWinnerSnapshot ?? {}),
-          ...fullWinnerSnapshot,
+          ...applied.previousWinnerSnapshot,
         },
         previousLoserSnapshot: {
           ...(raw.previousLoserSnapshot ?? {}),
-          ...fullLoserSnapshot,
+          ...applied.previousLoserSnapshot,
         },
         materialized: {
           ...(typeof raw.materialized === "object" && raw.materialized
@@ -1207,22 +1273,12 @@ export function registerEntityExecutors(): void {
       });
 
       // Search/embeddings/realtime — mergeEntities is data-plane only.
-      const governanceWorkspaceId = proposal.workspaceId ?? null;
-      emitSideEffects({
-        subjectType: "entity",
-        action: "update",
-        subjectId: result.winnerId,
-        userId: ownerUserId,
-        workspaceId: governanceWorkspaceId,
-        data: { reason: "entity.merge", loserId: result.loserId },
-      });
-      emitSideEffects({
-        subjectType: "entity",
-        action: "delete",
-        subjectId: result.loserId,
-        userId: ownerUserId,
-        workspaceId: governanceWorkspaceId,
-        data: { reason: "entity.merge", winnerId: result.winnerId },
+      emitEntityMergeEffects({
+        winnerId: applied.winnerId,
+        loserId: applied.loserId,
+        profileSlug: applied.profileSlug,
+        ownerUserId,
+        workspaceId: proposal.workspaceId ?? null,
       });
 
       // Report to IS telemetry (fire-and-forget — never blocks)

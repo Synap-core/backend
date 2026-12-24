@@ -30,6 +30,11 @@ const h = vi.hoisted(() => ({
   events: [] as string[],
 }));
 
+// The approver may make a cell live (owner/admin, founder 7 Dec 2026): the
+// rule itself is `cell-live-authority`'s, pinned in its own tests.
+vi.mock("../../../services/cells/cell-live-authority.js", () => ({
+  cellLiveRefusal: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -40,7 +45,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const db = drizzle(client, { schema });
   return { ...actual, db, getDb: async () => db };
 });
-vi.mock("../execution-registry.js", () => ({
+vi.mock("../execution-registry.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../execution-registry.js")>()),
   registerProposalExecutor: (e: {
     key: string;
     execute: (a: unknown) => Promise<unknown>;
@@ -231,9 +237,22 @@ describe("cell/define with placeOn — define and place in one act", () => {
       viewId: HEALTH,
       viewName: "Health",
     });
-    await expect(approve(id)).resolves.toEqual({ success: true });
+    const result = await approve(id);
 
     expect(await cellRows("generated:replies-by-week")).toBe(1);
+    // What it landed is the row it wrote (the landed stamp reads this).
+    const [cell] = (
+      await q<{ id: string }>(
+        `select id from widget_definitions where type_key = $1`,
+        ["generated:replies-by-week"]
+      )
+    ).rows;
+    expect(result).toEqual({
+      success: true,
+      primaryId: cell!.id,
+      primaryKind: "cell",
+      primaryRole: "created",
+    });
     const blocks = await blocksOf(HEALTH);
     expect(blocks).toHaveLength(2);
     expect(blocks[0]).toEqual(EXISTING_TILE);

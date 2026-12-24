@@ -8,10 +8,11 @@ import {
   eq,
   inArray,
   getWorkspaceMembership,
-  LIVE_RUN_STATUSES,
   setRunStatus,
   transitionProposal,
+  ownerOfProposal,
 } from "@synap/database";
+import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
 // @synap/database — the database package's `ensure-external-channel.ts` says so
 // explicitly. Importing it from @synap/database is a compile error, which is how
@@ -21,6 +22,7 @@ import { ProposalStatus } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import type { GuidanceDeclaration } from "@synap-core/types/guidance";
 import type { PlaybookRunner } from "@synap/playbooks";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import type { Context } from "../../../context.js";
 import {
   registerProposalExecutor,
@@ -62,20 +64,24 @@ export function missingRunArgs(input: {
  * Why an approved run did not start — ONE sentence per non-running outcome of
  * `playbooks.run`, shown after "Couldn't apply — ". Each one says what to do.
  */
-export function notStartedReason(result: {
-  status: "proposed" | "blocked" | "skipped" | "draft" | "already_running";
-  message: string;
-  session?: { id?: unknown } | null;
-}): string {
+export function notStartedReason(
+  result: {
+    status: "proposed" | "blocked" | "skipped" | "draft" | "already_running";
+    message: string;
+    session?: { id?: unknown } | null;
+  },
+  /** What a live run is the one run of: its subject, else the goal's check. */
+  on: "record" | "check" = "record"
+): string {
   if (result.status === "already_running") {
     // One live run per object: the person already has a live run of this
-    // playbook on this record, so approving would start a second one. The
+    // playbook on this record (or on this goal's check), so approving would start a second one. The
     // claim is released: approve again once that run has ended.
     const id =
       typeof result.session?.id === "string"
         ? ` (session ${result.session.id})`
         : "";
-    return `this playbook is already running on this record${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
+    return `this playbook is already running on this ${on}${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
   }
   if (result.status === "proposed") {
     // The approver's OWN check refused (the agent's policy is not consulted on
@@ -101,8 +107,9 @@ export function registerPlaybookExecutors(): void {
   // (object-proposal manifest W1) A gated playbook RAW create lands here on
   // approval (the promote path emits `playbook/promote` — its own executor
   // below — so this key materializes exactly one shape). Materializes via the
-  // SAME playbooksRouter.create the direct path uses — re-run as the APPROVER
-  // with NO agentUserId + no source, so the gate auto-grants for the operator.
+  // SAME playbooksRouter.create the direct path uses — re-run as the person
+  // the proposal was filed for (never the approver) with NO agentUserId + no
+  // source, so the gate grants on that person's role.
   // The propose gate widened `data` to the full create input (goalTemplate is
   // required by createInputSchema).
   //
@@ -150,13 +157,26 @@ export function registerPlaybookExecutors(): void {
           message: "No workspace access",
         });
       }
+      const owner = await ownerOfProposal(db, proposal, userId);
+      const ownerMembership =
+        owner.ownerId === userId
+          ? membership
+          : await getWorkspaceMembership(db, workspaceId, owner.ownerId);
+      if (!ownerMembership) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "The person this playbook was proposed for is not a member of its space.",
+        });
+      }
       const { playbooksRouter } = await import("../../playbooks.js");
       const playbookCaller = playbooksRouter.createCaller({
         db,
         authenticated: true as const,
-        userId,
+        userId: owner.ownerId,
         workspaceId,
-        workspaceRole: membership.role,
+        workspaceRole: ownerMembership.role,
+        approvedAuthorAgentUserId: owner.agentUserId,
       } as unknown as Context);
       const createArgs = {
         ...(isLikelyUUID(proposal.targetId)
@@ -221,6 +241,9 @@ export function registerPlaybookExecutors(): void {
         // `playbooks.create`; read back so an approved playbook keeps them.
         runner: innerData.runner as PlaybookRunner | null | undefined,
         requires: innerData.requires as string[] | undefined,
+        // Its declared work type (0501). Re-validated by `playbooks.create`;
+        // read back so an approved playbook keeps it.
+        work: innerData.work as WorkProtocol | undefined,
       };
       // The replay must APPLY, never re-propose — see `assertApplied`.
       const created = await playbookCaller.create(
@@ -265,7 +288,7 @@ export function registerPlaybookExecutors(): void {
   //
   // Replays through the SAME playbooksRouter.update the direct path uses, as
   // the APPROVER (no agentUserId ⇒ the re-entrant gate auto-grants), so the
-  // definition-version bump, cron re-materialization and events are identical
+  // definition-version bump, activator convergence and events are identical
   // to a direct update.
   registerProposalExecutor({
     key: "playbook/update",
@@ -345,7 +368,15 @@ export function registerPlaybookExecutors(): void {
         "scope",
         "runner",
         "requires",
+        "work",
         "metadata",
+        // The base it was proposed on: the update writes only what still
+        // holds it, and merges stages onto the current list (4f3db0c9).
+        "__editBase",
+        // A proposal filed with no field-level base (the lessons scanner's)
+        // carries the version it read: the update refuses (CONFLICT) when the
+        // playbook moved since, never lays a stale stage list over a newer one.
+        "expectedVersion",
       ] as const;
       const patch: Record<string, unknown> = { id: playbookId };
       for (const key of REPLAYED) {
@@ -463,11 +494,10 @@ export function registerPlaybookExecutors(): void {
   // path is reachable by construction, not by accident.
   //
   // ⚠️ Archiving is TWO writes, not one: `playbooks.status = 'archived'` AND
-  // `materializePlaybookCronAutomation`, which tears down the backing cron.
+  // the activator pass, which retires what fires it (its schedule included).
   // Setting the status alone would leave a live automation firing a playbook
-  // nothing surfaces (the S1 note at the direct call site says so explicitly).
-  // So this replays through `playbooksRouter.archive` rather than writing the
-  // column — ONE door, both effects, and it cannot drift from the direct path.
+  // nothing surfaces. So this replays through `playbooksRouter.archive` rather
+  // than writing the column — ONE door, both effects.
   //
   // Re-running the gated procedure does NOT re-propose: the caller ctx carries
   // no `agentUserId`, so `checkPermissionOrPropose` takes the human path and
@@ -561,7 +591,7 @@ export function registerPlaybookExecutors(): void {
   // gate-made proposal does NOT throw: it emits `.validated`, flips the row
   // APPROVED and returns success. So the user approved a playbook run, saw
   // green, and the playbook never ran. EVERY agent-initiated run — the MCP
-  // `synap_run_playbook` door (mcp/handlers/build.ts) always passes an
+  // launch door (`synap_start_session` `launch: true`, mcp/handlers/build.ts) always passes an
   // `agentUserId`, so it always proposes — has been in that state.
   //
   // PAYLOAD: the gate stores FLAT `data: { playbookId, name }` — note the key
@@ -689,12 +719,36 @@ export function registerPlaybookExecutors(): void {
       // arguments the gate discarded (see the ⚠️ note above).
       const playbook = await db.query.playbooks.findFirst({
         where: eq(playbooks.id, playbookId),
-        columns: { id: true, name: true, params: true, subjectProfile: true },
+        columns: {
+          id: true,
+          name: true,
+          params: true,
+          subjectProfile: true,
+          workspaceId: true,
+          status: true,
+        },
       });
       if (!playbook) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Playbook to run no longer exists",
+        });
+      }
+      // RESOLVED BEFORE THE DISPATCH CLAIM: a playbook the run door would
+      // refuse here (another space's, or retired since it was proposed) is
+      // refused by that same rule (`playbookRunRefusal`, what
+      // `resolveRunnablePlaybook` applies) BEFORE `dispatchExternalOnce`
+      // claims the proposal. Thrown inside the claim it kept the claim, and
+      // the next approval read "may already have reached the service" about
+      // a run that never started (ticket e93cf92b, same class as e74a086c).
+      // Imported lazily, as `resolveRunnablePlaybook` is above.
+      const { playbookRunRefusal } =
+        await import("../../../services/playbooks/playbook-lifecycle.js");
+      const notRunnable = await playbookRunRefusal(playbook, workspaceId, db);
+      if (notRunnable) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `Cannot apply this approval: ${notRunnable} Nothing was started.`,
         });
       }
       const declaredParams = Array.isArray(playbook.params)
@@ -750,6 +804,16 @@ export function registerPlaybookExecutors(): void {
       // by `proposeRulePlaybookRun`) lists `subjectIds`; a single one carries
       // `subjectId`. Same door, same arguments, for each.
       const subjects = readBatchSubjectIds(inner);
+      // The role the run's agent wears (`handedRole`), THE approval rule
+      // (`roleAtApproval`): one archived since is dropped and said back, the
+      // run still handed and started.
+      const roleRefusals: string[] = [];
+      const { roleAtApproval } =
+        await import("../../../services/focus-sessions/hand-role.js");
+      const approvedRole =
+        typeof inner.handToAgentId === "string"
+          ? await roleAtApproval(userId, inner, roleRefusals)
+          : null;
       const rosterAgentIds = [
         ...new Set(
           [
@@ -803,6 +867,15 @@ export function registerPlaybookExecutors(): void {
           typeof inner.trackStage === "string"
             ? { trackStage: inner.trackStage }
             : {}),
+          // The goal's criteria it was proposed to work on (checked again).
+          ...(typeof inner.trackId === "string" &&
+          Array.isArray(inner.goalCriterionKeys)
+            ? {
+                goalCriterionKeys: inner.goalCriterionKeys.filter(
+                  (k): k is string => typeof k === "string"
+                ),
+              }
+            : {}),
           // The goal + agent the run was asked WITH (a propose-mode rule's
           // `goalOverride` / `agentType`, or a gated `playbooks.run` that named
           // them). Without these an approved rule run silently fell back to
@@ -822,6 +895,8 @@ export function registerPlaybookExecutors(): void {
           inner.handToAgentId.trim() !== ""
             ? { handToAgentId: inner.handToAgentId.trim() }
             : {}),
+          // ...in the role it was asked to wear, still wearable (above).
+          ...(approvedRole ? { role: approvedRole } : {}),
           // Synap AI asked for this run stays Synap AI once approved.
           ...(inner.runOn === "synap_ai" ? { runOn: "synap_ai" as const } : {}),
           // Who works each step, as asked: re-validated by the run door.
@@ -846,7 +921,7 @@ export function registerPlaybookExecutors(): void {
             : {}),
           // A run asked as "start another" stays one once approved; without
           // it the door answers `already_running` while a run is live on the
-          // subject (one live run per object).
+          // subject, or on the goal's check when it has none.
           ...(inner.startAnother === true ? { startAnother: true } : {}),
         });
       // ONE RUN PER SUBJECT for a RULE's run (an activator's proposal): the
@@ -929,7 +1004,13 @@ export function registerPlaybookExecutors(): void {
         // again once the reason is fixed. A batch whose first subject was
         // already running and whose rest started nothing says the first
         // subject's reason (approve again once that run has ended).
-        return { delivered: false as const, reason: notStartedReason(result) };
+        return {
+          delivered: false as const,
+          reason: notStartedReason(
+            result,
+            !firstSubject && inner.goalCriterionKeys ? "check" : "record"
+          ),
+        };
       });
 
       // A run that starts now supersedes an earlier failed attempt: the
@@ -966,8 +1047,11 @@ export function registerPlaybookExecutors(): void {
       const firstSessionId = receipt?.started[0]?.sessionId;
       return {
         success: true,
+        ...(roleRefusals.length > 0 ? { refusals: roleRefusals } : {}),
         // The approve response's "what this created" (REST/CLI callers).
-        ...(firstSessionId ? { primaryId: firstSessionId } : {}),
+        ...(firstSessionId
+          ? { primaryId: firstSessionId, primaryKind: "session" }
+          : {}),
         ...(batch
           ? {
               batch: {

@@ -83,6 +83,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { PGlite } from "@electric-sql/pglite";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -95,12 +96,13 @@ import {
   projects,
   workspaces,
   workspaceMembers,
+  apiKeys,
   projectMembers,
   podMembers,
   users,
   profiles,
   profileProperties,
-  profileWorkspaceAccess,
+  spaceAccess,
   propertyDefs,
   playbooks,
   skills,
@@ -148,18 +150,21 @@ async function freshDb() {
     projects,
     workspaces,
     workspaceMembers,
+    apiKeys,
     projectMembers,
     podMembers,
     users,
     profiles,
     profileProperties,
-    profileWorkspaceAccess,
+    spaceAccess,
     playbooks,
     skills,
     automations,
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
+  // `subject_entered_status` (0556, 0558), kept by its trigger on `events`.
+  await installEventProjections((sql) => client.exec(sql));
   await client.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );
@@ -637,6 +642,93 @@ describe("lifecycle.board — one column, paged (Show all N)", () => {
     const caller = await lifecycleCaller();
     const page = await caller.board({ profileSlug: "deal", column: "won" });
     expect(page.columns[0]!.items.map((i) => i.id)).toEqual([recent]);
+  });
+});
+
+describe("lifecycle.board — the host's search (frame contract 54)", () => {
+  it("counts, total, stuck and a column page cover only the matching rows; a search is a literal text match", async () => {
+    const client = await freshDb();
+    // Three drafts and a negotiation match "acme"; the rest do not. One
+    // title holds a literal "50%", another "500" (an unescaped % would match
+    // both).
+    for (let i = 0; i < 3; i++) {
+      await thing(client, {
+        status: "draft",
+        title: `Acme draft ${i}`,
+        createdDaysAgo: 30 - i,
+      });
+    }
+    await thing(client, {
+      status: "draft",
+      title: "Other draft",
+      createdDaysAgo: 30,
+    });
+    await thing(client, {
+      status: "negotiating",
+      title: "Acme talks",
+      createdDaysAgo: 2,
+    });
+    await thing(client, {
+      status: "negotiating",
+      title: "Other talks",
+      createdDaysAgo: 2,
+    });
+    await thing(client, {
+      status: "draft",
+      title: "Discount 50% off",
+      createdDaysAgo: 1,
+    });
+    await thing(client, {
+      status: "draft",
+      title: "Discount 500 units",
+      createdDaysAgo: 1,
+    });
+    const caller = await lifecycleCaller();
+
+    const all = await caller.board({ profileSlug: "deal" });
+    const narrowed = await caller.board({
+      profileSlug: "deal",
+      search: "  ACME ",
+    });
+    const col = (b: typeof all, key: string) =>
+      b.columns.find((c) => c.key === key)!;
+    expect(col(all, "draft").count).toBe(6);
+    expect(col(narrowed, "draft").count).toBe(3);
+    expect(col(narrowed, "negotiating").count).toBe(1);
+    expect(narrowed.total).toBe(4);
+    expect(narrowed.live).toBe(4);
+    // Every stuck mark and item comes from the same narrowed rows.
+    expect(
+      col(narrowed, "draft")
+        .items.map((i) => i.name)
+        .sort()
+    ).toEqual(["Acme draft 0", "Acme draft 1", "Acme draft 2"]);
+    expect(col(narrowed, "draft").stuck).toBe(3);
+
+    const page = await caller.board({
+      profileSlug: "deal",
+      search: "acme",
+      column: "draft",
+      limit: 2,
+    });
+    expect(page.columns[0]!.count).toBe(3);
+    expect(page.columns[0]!.items).toHaveLength(2);
+    expect(page.nextCursor).toBe("2");
+    const next = await caller.board({
+      profileSlug: "deal",
+      search: "acme",
+      column: "draft",
+      limit: 2,
+      cursor: page.nextCursor!,
+    });
+    expect(next.columns[0]!.items).toHaveLength(1);
+    expect(next.nextCursor).toBeNull();
+
+    const literal = await caller.board({ profileSlug: "deal", search: "50%" });
+    expect(literal.total).toBe(1);
+    expect(literal.columns.flatMap((c) => c.items.map((i) => i.name))).toEqual([
+      "Discount 50% off",
+    ]);
   });
 });
 

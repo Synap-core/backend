@@ -9,42 +9,26 @@
  * button, and the card named a role slug.
  */
 
-import { Button, Card, CardBody } from "@heroui/react";
+import { Button, Card, CardBody, addToast } from "@heroui/react";
 import { ShieldOff, LogOut } from "lucide-react";
 import Link from "next/link";
 import { consolePath } from "@synap-core/types/console";
-import { publicPodUrl } from "../../lib/public-pod-url";
-import { clearPersistedQueryCache } from "../../lib/query-persist";
+import { signOutOfConsole } from "../../lib/kratos-flow";
 import { forbiddenT } from "./copy";
-
-const POD_URL = publicPodUrl();
 
 export default function ForbiddenPage() {
   const t = forbiddenT();
   const handleSignOut = async () => {
-    // What this browser kept of the pod leaves with the session.
-    await clearPersistedQueryCache();
-    // Initiate Kratos browser logout. Kratos returns a logout URL we
-    // navigate to — that endpoint clears the session cookie and redirects.
     try {
-      const res = await fetch(
-        `${POD_URL}/.ory/kratos/public/self-service/logout/browser`,
-        {
-          credentials: "include",
-          headers: { Accept: "application/json" },
-        }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as { logout_url?: string };
-        if (data.logout_url) {
-          window.location.assign(data.logout_url);
-          return;
-        }
-      }
+      await signOutOfConsole();
     } catch {
-      // Fall through to a hard reload so middleware re-checks auth.
+      // The pod did not confirm: stay signed in and say so.
+      addToast({
+        title: t("signOutFailed"),
+        description: t("signOutFailedHint"),
+        color: "danger",
+      });
     }
-    window.location.assign("/");
   };
 
   return (

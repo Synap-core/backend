@@ -10,6 +10,7 @@ import {
   factOutcomeWarnings,
 } from "../outcome-declarations.js";
 import { mergeExpectedOutputs } from "../update-session.js";
+import { sessionCriteriaSchema } from "../../../schemas/session-criteria.js";
 
 /**
  * `outcomes[]` (A4) is an ALIAS over today's storage. The test that matters
@@ -126,6 +127,43 @@ describe("update: outcomes UPSERT by key", () => {
     expect(out).not.toHaveProperty("criteria");
   });
 
+  // P8 (pathways): a fact the pod measures keeps its measure on the way to
+  // the criterion; the criteria door then checks it.
+  it("a fact's verify.params become its criterion's check.params", () => {
+    const measure = {
+      op: "lifecycle.board",
+      params: { profileSlug: "deal", column: "won" },
+      threshold: 3,
+      comparator: "gte",
+    };
+    const { criteria } = splitOutcomes(
+      outcomeDeclarationsSchema.parse([
+        {
+          key: "three-won",
+          label: "Three deals won",
+          kind: "fact",
+          verify: {
+            kind: "capability",
+            capability: "measure.check",
+            params: measure,
+          },
+        },
+      ])
+    );
+    expect(criteria).toEqual([
+      {
+        key: "three-won",
+        statement: "Three deals won",
+        check: {
+          kind: "capability",
+          capability: "measure.check",
+          params: measure,
+        },
+      },
+    ]);
+    expect(sessionCriteriaSchema.safeParse(criteria).success).toBe(true);
+  });
+
   it("refuses a malformed key and an unknown field (strict)", () => {
     expect(
       outcomeDeclarationsSchema.safeParse([{ label: "X", key: "Not A Slug" }])
@@ -194,5 +232,124 @@ describe("declaresVerify — an outcome with `verify` says what done means (tick
         outcomeDeclarationsSchema.parse([{ kind: "document", label: "Deck" }])
       )
     ).toBe(false);
+  });
+});
+
+describe("a fact outcome names the output it checks: outputKey (finding 09ba3d2d)", () => {
+  // The dogfood call (session 944df158): a person-graded fact about the
+  // `checklist` output, declared through the recommended `outcomes` shape.
+  const declared = [
+    { key: "checklist", label: "Checklist", kind: "document" },
+    {
+      key: "checklist-ok",
+      label: "The checklist reads right",
+      kind: "fact",
+      verify: { kind: "human" },
+      outputKey: "checklist",
+    },
+  ];
+
+  it("is stored on the criterion, as the criteria alias stores it", () => {
+    const { criteria } = splitOutcomes(
+      outcomeDeclarationsSchema.parse(declared)
+    );
+    expect(criteria).toEqual([
+      {
+        key: "checklist-ok",
+        statement: "The checklist reads right",
+        outputKey: "checklist",
+        check: { kind: "human" },
+      },
+    ]);
+    // The start merge (MCP and Hub REST start) carries it.
+    expect(
+      mergeOutcomesForStart({
+        outcomes: outcomeDeclarationsSchema.parse(declared),
+      }).criteria?.[0]?.outputKey
+    ).toBe("checklist");
+    // A proposed start stores the merged criteria; its replay parses them
+    // with the doors' strict schema, which keeps the pairing.
+    expect(sessionCriteriaSchema.parse(criteria)[0]?.outputKey).toBe(
+      "checklist"
+    );
+  });
+
+  it("an update upserts it onto the stored criterion", () => {
+    const stored: SessionCriterion[] = [
+      {
+        key: "checklist-ok",
+        statement: "The checklist reads right",
+        check: { kind: "human" },
+      },
+    ];
+    const next = upsertOutcomes(
+      { expectedOutputs: [], criteria: stored },
+      outcomeDeclarationsSchema.parse([declared[1]])
+    );
+    expect(next.criteria).toHaveLength(1);
+    expect(next.criteria[0]?.outputKey).toBe("checklist");
+  });
+
+  it("is refused when it is not an output key, or sits on a deliverable", () => {
+    const bad = outcomeDeclarationsSchema.safeParse([
+      { ...declared[1], outputKey: "Checklist!" },
+    ]);
+    expect(bad.success).toBe(false);
+    expect(bad.error?.issues[0]?.path).toEqual([0, "outputKey"]);
+
+    const onDeliverable = outcomeDeclarationsSchema.safeParse([
+      { label: "Checklist", kind: "document", outputKey: "other" },
+    ]);
+    expect(onDeliverable.success).toBe(false);
+    expect(onDeliverable.error?.issues[0]?.message).toMatch(/kind: "fact"/);
+  });
+
+  it("CONTROL: a fact with no outputKey stores none", () => {
+    const { criteria } = splitOutcomes(
+      outcomeDeclarationsSchema.parse([{ label: "Tests pass", kind: "fact" }])
+    );
+    expect(criteria[0]).not.toHaveProperty("outputKey");
+  });
+});
+
+describe("round 2: a question's resolvesWhen on an outcome (the current field, not only the deprecated expectedOutputs)", () => {
+  const question = {
+    key: "deploy-go",
+    label: "Deploy go",
+    owner: "human",
+    blockedReason: "decision",
+    why: "The release waits on it",
+    ask: { mode: "confirm", prompt: "Deploy the release?" },
+    resolvesWhen: { moves: "pr:synap-core/backend#12" },
+  };
+
+  it("parses beside its ask and lands on the slot the update door vets and stamps", () => {
+    const outcomes = outcomeDeclarationsSchema.parse([question]);
+    const { expectedOutputs } = upsertOutcomes(
+      { expectedOutputs: [], criteria: [] },
+      outcomes
+    );
+    expect(expectedOutputs).toEqual([
+      expect.objectContaining({
+        key: "deploy-go",
+        owner: "human",
+        resolvesWhen: { moves: "pr:synap-core/backend#12" },
+      }),
+    ]);
+  });
+
+  it("a malformed one is refused, never dropped", () => {
+    expect(
+      outcomeDeclarationsSchema.safeParse([
+        { ...question, resolvesWhen: { to: "merged" } },
+      ]).success
+    ).toBe(false);
+  });
+
+  it("a fact outcome says it cannot keep one", () => {
+    const outcomes = outcomeDeclarationsSchema.parse([
+      { ...question, kind: "fact" },
+    ]);
+    expect(factOutcomeWarnings(outcomes)[0]).toContain("`resolvesWhen`");
   });
 });

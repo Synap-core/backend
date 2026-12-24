@@ -129,7 +129,10 @@ describe("a pre-allocated proposal id is inserted before it is stamped onto FK r
    *
    * `routers/entities/create.ts:1179` writes `sourceProposalId:
    * ctx.governanceProposalId` straight onto the entities row, and
-   * `relations.ts` (×3) and `entities/facets.ts` do the same for their tables.
+   * `relations.ts` (×3; the create insert now lives in
+   * `services/links/relation-writer.ts`, which stamps `caller.governanceProposalId`:
+   * same FK value, same pre-allocated receipt, forwarded by `relations.ts`)
+   * and `entities/facets.ts` do the same for their tables.
    * So EVERY producer of `governanceProposalId` is a producer of a
    * `source_proposal_id` FK value. Migration 0107 adds
    * `<t>_source_proposal_id_fkey` for EACH of `['entities','documents',
@@ -155,11 +158,13 @@ describe("a pre-allocated proposal id is inserted before it is stamped onto FK r
     "routers/capture.ts":
       "text-lane capture receipt — pre-allocates the id and inserts the row before building the materialize ctx (the lexical case enforces that).",
     "services/import-orchestrator.ts":
-      "import apply / applyLarge — stamps `input.proposalId`, the analyze-time proposal `resolveApplyOperations` just loaded as PENDING, so the FK target exists.",
+      "import apply — stamps `input.proposalId`, the analyze-time proposal `resolveApplyOperations` just loaded as PENDING, so the FK target exists.",
     "routers/proposals/executors/playbook.ts":
       "playbook/run and playbook/run-choice approval replays — each stamps `proposal.id`, a row loaded from the DB, so the FK target already exists; the run replay also tells `playbooks.run` to gate on the approver, not the agent.",
     "services/proposals/redecide-graph-revision.ts":
       "re-decide of an agent's revised graph — stamps `claimed.id`, the row its compare-and-set just RETURNED (pending → auto_approved), so the FK target exists.",
+    "routers/relations.ts":
+      "forwards the router's own `ctx.governanceProposalId` into the single link writer's caller (`writeRelation`, services/links/relation-writer.ts) — it mints nothing, so the writer stamps whatever id the approval path or the capture door already holds (the rows those doors insert first).",
     "services/forms/direct-materialize.ts":
       "guest form DIRECT mode (Sites W4) — stamps `input.receiptId`, the gate's `autoApprovedProposalId`, which the gate returns only AFTER its receipt insert succeeded (absent when that insert failed), so the FK target exists.",
   };
@@ -218,9 +223,16 @@ describe("a pre-allocated proposal id is inserted before it is stamped onto FK r
       )
     ).toBe(true);
 
-    // The import producer stamps the id of a proposal it READ, never a minted one.
+    // The link router only FORWARDS its ctx value into the writer's caller:
+    // never a freshly minted id.
+    expect(found.get("routers/relations.ts")).toEqual([
+      "ctx.governanceProposalId",
+    ]);
+
+    // The import producer stamps the id of a proposal it READ, never a minted
+    // one: `apply` (its second producer, `applyLarge`, was removed in intake
+    // waves 3+6).
     expect(found.get("services/import-orchestrator.ts")).toEqual([
-      "input.proposalId",
       "input.proposalId",
     ]);
 

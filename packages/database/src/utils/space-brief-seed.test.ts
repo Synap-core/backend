@@ -208,3 +208,54 @@ describe("tripwires", () => {
     );
   });
 });
+
+describe("space brief three-way stamp: declared intents", () => {
+  const A: WorkspaceSpaceBrief = {
+    ...V1,
+    intents: [{ phrase: "write a LinkedIn post", locale: "en" }],
+  };
+
+  it("a template that declares intents seeds and stamps them", () => {
+    const { stored, seed } = install(A);
+    expect(stored.intents).toEqual(A.intents);
+    expect(seed.fields.intents).toBe(hashBriefField(A.intents));
+  });
+
+  it("untouched: the template's new list lands; owner-edited: kept, reported only when the template moved", () => {
+    const { stored, seed } = install(A);
+    const v2: WorkspaceSpaceBrief = {
+      ...A,
+      intents: [
+        { phrase: "write a LinkedIn post", locale: "en" },
+        { phrase: "rédiger un post LinkedIn", locale: "fr" },
+      ],
+    };
+    const updated = convergeSpaceBrief({
+      stored,
+      seed,
+      template: projectTemplateBrief(v2),
+    });
+    expect(updated.next?.intents).toEqual(v2.intents);
+    expect(updated.outcomes.intents).toBe("updated");
+    expect(updated.conflicts).toEqual([]);
+
+    const edited = {
+      ...stored,
+      intents: [{ phrase: "plan the editorial calendar" }],
+    };
+    const same = convergeSpaceBrief({
+      stored: edited,
+      seed,
+      template: projectTemplateBrief(A),
+    });
+    expect(same.next).toBeNull();
+    expect(same.outcomes.intents).toBe("kept");
+    const moved = convergeSpaceBrief({
+      stored: edited,
+      seed,
+      template: projectTemplateBrief(v2),
+    });
+    expect(moved.next).toBeNull();
+    expect(moved.conflicts).toEqual([{ field: "intents", reason: "edited" }]);
+  });
+});

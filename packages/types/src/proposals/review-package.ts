@@ -7,7 +7,7 @@
  * long a proposal stays answerable) and not a needs-you bucket (which decides
  * the order of a page): it is "these items take the same decision", so a
  * reviewer makes one kind of decision at a time instead of five in random
- * order. Eight packages, in a fixed order, by stakes:
+ * order. Nine packages, in a fixed order, by stakes:
  *
  *   questions        an agent waits on an answer (owed slots, asks, stage gates)
  *   access           who may act or see (vault, grants, keys, members, installs)
@@ -19,6 +19,11 @@
  *   knowledge        what agents learned (`import.graph`, `capture.graph`,
  *                    knowledge / decision / research creates)
  *   bookkeeping      an agent's notes on its own session
+ *   heads-up         news no one asks you to decide: a notification out of
+ *                    the headline (a status signal, an automation that
+ *                    stopped or spoke). Decision a93a7086 Q9: notifications
+ *                    leave Needs-you and the questions package for a Heads-up
+ *                    lane.
  *
  * ONE function, {@link reviewPackageOf}, decides it for every surface — the pod
  * stamps it on needs-you rows, pod-admin, browser and relay group by it — so no
@@ -51,6 +56,7 @@ export const REVIEW_PACKAGES = [
   "hand-offs",
   "knowledge",
   "bookkeeping",
+  "heads-up",
 ] as const;
 export type ReviewPackage = (typeof REVIEW_PACKAGES)[number];
 
@@ -119,6 +125,7 @@ export const REVIEW_PACKAGE_LAYOUTS: Readonly<
   "hand-offs": ["by-agent", "list"],
   knowledge: ["gallery", "list"],
   bookkeeping: ["by-session", "list"],
+  "heads-up": ["list"],
 };
 
 export function defaultReviewLayout(pkg: ReviewPackage): ReviewLayout {
@@ -217,6 +224,12 @@ export interface ReviewPackageInput {
    * which is what a pending proposal almost always is.
    */
   filedByPerson?: boolean | null;
+  /**
+   * A needs-you row that asks nothing: a notification no real asker raised
+   * (its registry role `from_system`, drawn in the From the system fold). It
+   * files under `heads-up`, never `questions` (decision a93a7086 Q9).
+   */
+  headsUp?: boolean | null;
 }
 
 /** What decided a package — `fallback` means no rule knew the item. */
@@ -263,6 +276,9 @@ const BY_PAIR: Readonly<Record<string, ReviewPackage>> = {
   "agent/updateCapabilities": "access",
   "app/connect": "access",
   "vault/grant": "access",
+  // A person's yes to a fact an unverified source reported: a question,
+  // answered once, that what waits on the fact goes on after.
+  "observation/observation.accept": "questions",
   // A space's inbound source minted and its secret handed to a host.
   "webhook/inbound_source.connect": "access",
   // A playbook run hands work to an agent; a capability or command run is an
@@ -285,6 +301,8 @@ const BY_PROPOSAL_TYPE: Readonly<Record<string, ReviewPackage>> = {
   "dev.plan_approval": "questions",
   "playbook.stage_gate": "questions",
   assign_agent: "hand-offs",
+  // Its other half: who works the session, an agent taken off it.
+  remove_agent: "hand-offs",
   "import.graph": "knowledge",
   "capture.graph": "knowledge",
   "vault.request": "access",
@@ -347,10 +365,14 @@ const ACCESS_TARGETS: ReadonlySet<string> = new Set([
 /** Targets whose writes change what agents and the pod FOLLOW. */
 const HOW_TARGETS: ReadonlySet<string> = new Set([
   "agentTemplate",
+  // A pod-local duty an agent asked to add: what agents are FOR.
+  "agentDuty",
   // A capability asked for one of the person's computers (installation/request).
   "installation",
   "skill",
   "rule",
+  // A personality an agent asked to make, change or archive: what agents wear.
+  "personality",
   "playbook",
   "automation",
   "tool",
@@ -383,6 +405,8 @@ const DATA_TARGETS: ReadonlySet<string> = new Set([
   "view",
   "bento",
   "whiteboard",
+  // A screen made for, put on or taken off one object.
+  "surface",
   "workspace",
   "proactive",
   "messaging",
@@ -419,6 +443,7 @@ function packageOfHeldWrites(data: unknown): ReviewPackage {
 function decide(input: ReviewPackageInput): ReviewPackageDecision {
   const kind = input.kind ?? null;
   if (kind && kind !== "proposal-cluster") {
+    if (input.headsUp === true) return { package: "heads-up", rule: "signal" };
     return {
       package: ACCESS_SIGNAL_KINDS.has(kind) ? "access" : "questions",
       rule: "signal",

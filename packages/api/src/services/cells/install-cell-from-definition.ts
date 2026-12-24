@@ -21,6 +21,10 @@
 
 import { defineCell } from "./define-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
+import type {
+  CellBridgeDeclaredReads,
+  CellBridgeDeclaredWrites,
+} from "@synap-core/types/cell-bridge";
 import {
   CONTENT_KINDS,
   isPackageCellRendererType,
@@ -109,6 +113,13 @@ export interface PackageCellDefinition {
    * omit-is-silence in `defineCell` (insert-only there, like `defaultSize`).
    */
   minSize?: { w: number; h: number };
+  /**
+   * The reads the cell's frame declares (`CellBridgeDeclaredReads`, checked
+   * by `defineCell` against the ceiling: a bad entry refuses the install).
+   * Absent ⇒ `defineCell` stores the read ops the code names (finding
+   * e8258461: a cell that declares nothing reads nothing).
+   */
+  reads?: CellBridgeDeclaredReads;
 }
 
 export interface InstallCellFromDefinitionInput {
@@ -150,6 +161,24 @@ export interface InstallCellFromDefinitionInput {
    * commit (`emitCellWritten`, see `DefineCellInput.tx`).
    */
   tx?: DbOrTx;
+  /**
+   * The reads the cell's frame declares (`[]` = none allowed; the frame read
+   * door refuses an undeclared op), set by a renderer bundle
+   * (`installRendererBundle`). Absent: the package's own `definition.reads`,
+   * else `defineCell` keeps what is stored and adds the ops the code names.
+   */
+  reads?: CellBridgeDeclaredReads;
+  /**
+   * Renderer bundles only (`installRendererBundle`): the writes the cell's
+   * frame declares, `null` for none. Absent: left as stored (omit-is-silence).
+   */
+  writes?: CellBridgeDeclaredWrites | null;
+  /** With `writes`: a live op may be declared (`DefineCellInput.liveRoomAllowed`). */
+  liveRoomAllowed?: true;
+  /** With `reads`: a bundle's declaration, held to the read ceiling (`DefineCellInput.bundleReads`). */
+  bundleReads?: true;
+  /** Renderer bundles only: the cell's config (`{ editorSchema }`). */
+  defaultConfig?: Record<string, unknown>;
   userId: string;
 }
 
@@ -220,7 +249,23 @@ export async function installCellFromDefinition(
     // Omitted when the caller has no version to give, so an upsert can never
     // erase a stamp a versioned install wrote — see `packageVersion`.
     version: input.packageVersion ?? undefined,
+    // Every caller is a person's install (tRPC `cells.install`,
+    // `market.install`, `/packages/apply`, a renderer bundle; `defineCell`
+    // refuses an acting agent): the frame of what they installed writes
+    // directly (`resolveViewTrust`).
+    trustLevel: "installed",
     tx: input.tx,
+    ...(input.reads !== undefined
+      ? { reads: input.reads }
+      : Array.isArray(definition.reads)
+        ? { reads: definition.reads }
+        : {}),
+    ...(input.writes !== undefined ? { writes: input.writes } : {}),
+    ...(input.liveRoomAllowed ? { liveRoomAllowed: true as const } : {}),
+    ...(input.bundleReads ? { bundleReads: true as const } : {}),
+    ...(input.defaultConfig !== undefined
+      ? { defaultConfig: input.defaultConfig }
+      : {}),
     userId: input.userId,
   });
 }

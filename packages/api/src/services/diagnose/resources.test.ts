@@ -29,13 +29,17 @@ vi.mock("../pod-health/index.js", async (importOriginal) => {
 const { gatherResourcesSignal, summarizeResources } =
   await import("./resources.js");
 
-function evaluation(level: "ok" | "warning" | "critical", hostState = "fresh") {
+function evaluation(
+  level: "ok" | "warning" | "critical",
+  hostState = "fresh",
+  readings: Array<Record<string, unknown>> = []
+) {
   return {
     evaluation: {
       level,
       hostState,
       hostSampledAt: null,
-      readings: [],
+      readings,
       state: {
         version: 1,
         hostSampledAt: null,
@@ -104,5 +108,42 @@ describe("diagnose › resources", () => {
     );
     expect(section.status).toBe("ok");
     expect(section.headline).toMatch(/does not report memory or disks yet/);
+  });
+
+  // The console failing renders is a warning READING, not an alert: the
+  // section still has to say it (finding: the 10 Dec 2026 console outage).
+  it("a console failing renders puts the section at attention and says why", async () => {
+    h.read = evaluation("ok", "fresh", [
+      {
+        key: "console",
+        kind: "console",
+        value: 4,
+        mark: "warning",
+        detail: { state: "degraded", lastDigest: "9876" },
+      },
+    ]);
+    const section = summarizeResources(
+      (await gatherResourcesSignal({ userId: "u" }))!
+    );
+    expect(section.status).toBe("attention");
+    expect(section.headline).toBe(
+      "The console is failing page renders (4 in the last minute, last error digest 9876)"
+    );
+  });
+
+  it("an ok or unreadable console changes nothing in the section", async () => {
+    for (const [mark, value] of [
+      ["ok", 0],
+      ["unavailable", null],
+    ] as const) {
+      h.read = evaluation("ok", "fresh", [
+        { key: "console", kind: "console", value, mark, detail: {} },
+      ]);
+      const section = summarizeResources(
+        (await gatherResourcesSignal({ userId: "u" }))!
+      );
+      expect(section.status).toBe("ok");
+      expect(section.headline).toMatch(/within their limits/);
+    }
   });
 });

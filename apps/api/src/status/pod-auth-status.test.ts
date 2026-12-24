@@ -87,4 +87,13 @@ describe("/health authHealth (Kratos readiness)", () => {
       healthStatusFor({ ...DATA_OK, status: "empty" }, { status: "ready" })
     ).toBe("degraded");
   });
+
+  it("healthStatusFor: search not ready degrades; ready or unknown search does not", () => {
+    const READY = { status: "ready" } as const;
+    expect(healthStatusFor(DATA_OK, READY, { status: "not_ready" })).toBe(
+      "degraded"
+    );
+    expect(healthStatusFor(DATA_OK, READY, { status: "ready" })).toBe("ok");
+    expect(healthStatusFor(DATA_OK, READY, { status: "unknown" })).toBe("ok");
+  });
 });

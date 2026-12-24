@@ -22,8 +22,10 @@ import {
   entities,
   profiles,
   entityFacets,
-  profileWorkspaceAccess,
+  spaceAccess,
   workspaceMembers,
+  apiKeys,
+  users,
   workspaces,
   podMembers,
 } from "@synap/database";
@@ -73,8 +75,10 @@ beforeAll(async () => {
     entities,
     profiles,
     entityFacets,
-    profileWorkspaceAccess,
+    spaceAccess,
     workspaceMembers,
+    apiKeys,
+    users,
     workspaces,
     podMembers,
   ]) {

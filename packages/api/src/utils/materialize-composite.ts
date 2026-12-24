@@ -21,18 +21,25 @@ import {
   updateOperationTargetId,
   normalizeProposalSource,
   opRef,
+  PRIMARY_REF,
   registerEntityRef,
   resolveCompositeRef,
   type CompositeCreateEntityOp,
   type CompositeProposalOperation,
   type CompositeUpdateOperation,
+  type CompositeWorkspaceRelationDef,
   type CompositeViewType,
+  type PlanBlockerKind,
 } from "@synap-core/types/proposals";
 import {
+  planCrossKindEdges,
+  planPlaybookDefinition,
   planSessionEdges,
   sessionOpsRootFirst,
+  trackOpsRootFirst,
   type PlanSessionEdge,
 } from "../services/capture-agent/capture-plan.js";
+import type { PlaybookDefinition } from "../schemas/playbook-definition.js";
 import { createLogger } from "@synap-core/core";
 // RELATION_SLUGS is the single source of truth in @synap/database (owned by the
 // governed entity materializer). Imported here so this composite path and the
@@ -46,6 +53,9 @@ import {
   type IdentityResolutionInput,
 } from "../routers/proposals/executors/identity-resolution.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
+import { isImportSourceProvider } from "../import/import-stable-identity.js";
+import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
+import type { EntityFilter } from "@synap-core/types/views";
 import {
   advanceExistingFacet,
   type AdvanceableFacet,
@@ -357,16 +367,8 @@ export interface MaterializeAutomationResult {
   ref: string;
   opIndex: number;
   automationId: string;
-  /** What the op ASKED for. */
+  /** What the op ASKED for (`enabled: true`). */
   enabledRequested: boolean;
-  /**
-   * What was actually materialized. ALWAYS false: approve-first means an
-   * automation never arrives already running, so the op's `enabled` is
-   * overridden here and the override is REPORTED rather than swallowed.
-   */
-  enabled: false;
-  /** True when the op said `enabled: true` and we forced it off. */
-  enabledOverridden: boolean;
 }
 
 /** Per-op result for a `create_rule` op. */
@@ -378,13 +380,41 @@ export interface MaterializeRuleResult {
   automationIds: string[];
 }
 
-/** Per-op result for a `create_playbook` op (a DRAFT process). */
+/** Per-op result for a `create_playbook` op. */
 export interface MaterializePlaybookResult {
   ref: string;
   opIndex: number;
   playbookId: string;
-  /** Always "draft" — what the op asked for is never honoured over this. */
-  status: "draft";
+  /** What the door wrote: the caller decides from the op and the approval. */
+  status: "draft" | "active";
+}
+
+/** Per-op result for a `create_workspace` op (a domain's space). */
+export interface MaterializeWorkspaceResult {
+  ref: string;
+  opIndex: number;
+  workspaceId: string;
+  /** The template apply reused a space a retry of this approval made. */
+  linked: boolean;
+}
+
+/** Per-op result for a `define_kind` op. */
+export interface MaterializeKindResult {
+  ref: string;
+  opIndex: number;
+  profileId: string;
+  /** The stored slug: what a playbook or a view of this batch names. */
+  slug: string;
+  /** The kind a retry of this approval already made. */
+  linked: boolean;
+}
+
+/** Per-op result for a `declare_lifecycle` op. */
+export interface MaterializeLifecycleResult {
+  ref: string;
+  opIndex: number;
+  profileId: string;
+  propertyDefId: string;
 }
 
 /** Per-op result for a `create_view` op (a List over the bundle's things). */
@@ -441,6 +471,8 @@ export interface MaterializeUpdateResult {
   targetId: string;
   before: Record<string, unknown>;
   after: Record<string, unknown>;
+  /** An `update_entity` that rewrote the body (`patch.body`): its undo record. */
+  documentEdit?: DocumentEditRecord;
 }
 
 /** Per-op result for a `create_project` op (connected plan). */
@@ -477,6 +509,49 @@ export interface MaterializeLinkResult {
   linkId?: string;
   /** The edge was already in the graph — not created by this run. */
   preExisting?: true;
+}
+
+/** Per-op result for a `create_track` op (connected plan). */
+export interface MaterializeTrackResult {
+  ref: string;
+  opIndex: number;
+  trackId: string;
+  /** The start door handed back a LIVE goal of the same name — not this run's row. */
+  linked?: boolean;
+  /** The goal→goal `blocked_by` edges this run wrote for it (`links` ids). */
+  blockerLinkIds?: string[];
+}
+
+/** One step → decision / goal `blocked_by` edge a plan applied. */
+export interface MaterializeCrossLinkResult {
+  opIndex: number;
+  fromSessionId: string;
+  toKind: "entity" | "track";
+  toId: string;
+  /** As declared (a ref or a real id per side) — the edge's identity in a record. */
+  requested: { from: string; to: string };
+  linkId?: string;
+  /** The edge was already in the graph — not created by this run. */
+  preExisting?: true;
+}
+
+/** One existing step a re-plan changed (`update_session`), before and after. */
+export interface MaterializeSessionUpdateResult {
+  ref: string;
+  opIndex: number;
+  sessionId: string;
+  before: { title: string | null; goal: string; status: string };
+  after: { title: string | null; goal: string; status: string };
+}
+
+/** One existing `blocked_by` edge a re-plan dropped (`remove_link`). */
+export interface MaterializeLinkRemovalResult {
+  opIndex: number;
+  fromSessionId: string;
+  toKind: PlanBlockerKind;
+  toId: string;
+  /** False when the edge was already gone (a no-op, nothing to restore). */
+  removed: boolean;
 }
 
 /** Per-op result for a `create_document` op (connected plan). */
@@ -564,8 +639,12 @@ export interface MaterializeResult {
   automations: MaterializeAutomationResult[];
   /** Rule Loop (NS1): rules created by `create_rule` ops. */
   rules: MaterializeRuleResult[];
-  /** Draft processes created by `create_playbook` ops. Empty by default. */
+  /** Processes created by `create_playbook` ops. Empty by default. */
   playbooks: MaterializePlaybookResult[];
+  /** A domain: spaces, kinds and lifecycles its ops made. Absent when none. */
+  workspaces?: MaterializeWorkspaceResult[];
+  kinds?: MaterializeKindResult[];
+  lifecycles?: MaterializeLifecycleResult[];
   /** Lists created by `create_view` ops. Empty by default. */
   views: MaterializeViewResult[];
   /** Cells defined by `create_cell` ops (a playbook's UI). */
@@ -579,6 +658,12 @@ export interface MaterializeResult {
   sessions: MaterializeSessionResult[];
   links: MaterializeLinkResult[];
   documents: MaterializeDocumentResult[];
+  /** Goals (`create_track`) a plan started. */
+  tracks?: MaterializeTrackResult[];
+  /** Step → decision / goal edges, and a re-plan's edits. */
+  crossLinks?: MaterializeCrossLinkResult[];
+  sessionUpdates?: MaterializeSessionUpdateResult[];
+  linkRemovals?: MaterializeLinkRemovalResult[];
 }
 
 /**
@@ -623,8 +708,23 @@ export type AutomationCreateCaller = {
     description?: string;
     triggerType: "event" | "cron" | "webhook" | "manual";
     flowDefinition: unknown;
-    /** Always false — the materializer never asks for a running automation. */
-    enabled: false;
+    /**
+     * The status asked for: true = active, false = draft, absent = none
+     * stated. The door decides (`automationStatusAtCreate`): a person's
+     * approval of the batch activates it.
+     */
+    enabled?: boolean;
+    /** Its space; absent = the batch's. */
+    workspaceId?: string;
+    /**
+     * The rest of the `automations.create` body, as the op wrote it:
+     * `triggerConfig` (absent: the caller reads
+     * `flowDefinition.triggerConfig`), `metadata` (its `dataContract`),
+     * `state`.
+     */
+    triggerConfig?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    state?: Record<string, unknown>;
   }) => Promise<{ id: string }>;
 };
 
@@ -638,18 +738,69 @@ export type RuleCreateCaller = {
 };
 
 /**
- * A DRAFT process (`create_playbook`). Routes to the EXISTING `playbooks.create`
- * door (wired by `buildRuleLoopCallers`), always with `status: "draft"`.
+ * A process (`create_playbook`). Routes to the EXISTING `playbooks.create`
+ * door (wired by `buildRuleLoopCallers`), which decides its status: the op's
+ * `draft` keeps it off; otherwise a person's approval makes it active.
+ *
+ * The input is the playbook DEFINITION the op carries, whole
+ * (`planPlaybookDefinition`: stages, expectedOutputs, activators, criteria,
+ * params, guidance, tools, runner, metadata…), with its subject's kind
+ * resolved; the door parses it with its own schema.
  */
 export type PlaybookCreateCaller = {
+  create: (
+    input: Partial<Omit<PlaybookDefinition, "status" | "subjectProfile">> & {
+      name: string;
+      goalTemplate: string;
+      /** Absent: a playbook on no subject (it runs on a schedule). */
+      subjectProfile?: {
+        profileSlug?: string;
+        statusProperty?: string;
+      } & Record<string, unknown>;
+      /** The status asked for; absent = none stated. */
+      status?: "draft" | "active";
+      /** Its space; absent = the batch's. */
+      workspaceId?: string;
+    }
+  ) => Promise<{ id: string; status: "draft" | "active" }>;
+};
+
+/**
+ * A domain's space (`create_workspace`), its kinds (`define_kind`) and their
+ * lifecycles (`declare_lifecycle`), each through its existing door as the
+ * approver (wired by `buildRuleLoopCallers`). A row a retry of the same
+ * approval already made comes back `linked`.
+ */
+export type WorkspaceCreateCaller = {
   create: (input: {
+    ref: string;
     name: string;
     description?: string;
-    goalTemplate: string;
-    subjectProfile: { profileSlug: string; statusProperty?: string };
-    /** Always "draft" — the materializer never asks for a live process. */
-    status: "draft";
-  }) => Promise<{ id: string }>;
+    relationDefs?: CompositeWorkspaceRelationDef[];
+  }) => Promise<{ id: string; linked: boolean }>;
+};
+
+export type KindDefineCaller = {
+  define: (input: {
+    ref: string;
+    slug: string;
+    displayName: string;
+    description?: string;
+    icon?: string;
+    entityScope?: "pod" | "workspace";
+    fields: Array<Record<string, unknown>>;
+    /** Its home; absent = the batch's. */
+    workspaceId?: string;
+  }) => Promise<{ id: string; slug: string; linked: boolean }>;
+};
+
+export type LifecycleDeclareCaller = {
+  declare: (input: {
+    profileId: string;
+    property?: string;
+    options: Array<Record<string, unknown>>;
+    initialStatus?: string;
+  }) => Promise<{ propertyDefId: string }>;
 };
 
 /**
@@ -667,7 +818,13 @@ export type ViewCreateCaller = {
     /** The group container (real entity id), recorded on the view config. */
     containerEntityId?: string;
     config?: Record<string, unknown>;
-  }) => Promise<{ id: string }>;
+    /** A saved filter (`query.filters`) instead of a fixed set. */
+    filters?: EntityFilter[];
+    /** Pin to a project (`views.projectId`). */
+    projectId?: string;
+    /** Reuse the view held under this key in the same space, else stamp it. */
+    stableKey?: string;
+  }) => Promise<{ id: string; linked?: boolean }>;
 };
 
 /**
@@ -718,6 +875,8 @@ export type CompositeUpdateCaller = {
   apply: (op: CompositeUpdateOperation) => Promise<{
     before: Record<string, unknown>;
     after: Record<string, unknown>;
+    /** An `update_entity` that rewrote the body: what it changed, for undo. */
+    documentEdit?: DocumentEditRecord;
   }>;
 };
 
@@ -773,8 +932,63 @@ export interface PlanCallers {
        * plan door exists to remove.
        */
       criteria: Array<Record<string, unknown>>;
+      /**
+       * The step's parent when it already exists at this point: an existing
+       * session (`parentSessionId`) or one this plan created earlier (P1 runs
+       * parents first). Passed AT create, like a direct `start_session`, so the
+       * child is born with what the door derives from its parent (project,
+       * goal, space). P2 still writes the `spawned_from` edge, idempotently.
+       */
+      parentSessionId?: string | null;
+      /**
+       * P4 / B5: the step's birth and time. `awaitsBlockers` = this plan links
+       * a `blocked_by` FROM it in P2 (after every session exists), so the
+       * door births it planned as a start that names its blockers would be.
+       */
+      startNow?: boolean;
+      awaitsBlockers?: boolean;
+      plannedFor?: string | null;
+      dueBy?: string | null;
+      /** The goal it works toward (an existing id, or one this plan started). */
+      trackId?: string | null;
       /** `linked` = the door reused an existing open session (never compensated). */
     }) => Promise<{ id: string; linked?: boolean }>;
+    /**
+     * A re-plan's change to an EXISTING step through THE session update door,
+     * as the applying person. Returns the patched fields before and after.
+     */
+    update: (input: {
+      sessionId: string;
+      patch: {
+        title?: string | null;
+        goal?: string;
+        status?: "active" | "paused";
+      };
+    }) => Promise<{
+      before: MaterializeSessionUpdateResult["before"];
+      after: MaterializeSessionUpdateResult["after"];
+    }>;
+  };
+  /**
+   * A goal through THE start-goal door (`startTrack`), as the plan's owner,
+   * then its goal→goal `blocked_by` edges through THE governed dependency door.
+   */
+  trackCaller: {
+    create: (input: {
+      name: string;
+      projectId: string;
+      direction?: string;
+      kpi?: Record<string, unknown>;
+      criteria?: Array<Record<string, unknown>>;
+      workKind?: string;
+      endState?: string;
+      /** The goal it serves, when it already exists (in-plan parents first). */
+      parentGoalId?: string;
+    }) => Promise<{ id: string; linked: boolean }>;
+    addBlockers: (input: {
+      trackId: string;
+      blockerTrackIds: string[];
+    }) => Promise<{ linkIds: string[] }>;
   };
   linkCaller: {
     create: (input: {
@@ -782,6 +996,20 @@ export interface PlanCallers {
       fromSessionId: string;
       toSessionId: string;
     }) => Promise<{ linkId: string | null; preExisting: boolean }>;
+    /** A step waits on a decision or a goal: THE governed dependency door. */
+    createCrossKind: (input: {
+      fromSessionId: string;
+      toKind: "entity" | "track";
+      toId: string;
+      /** A decision's option: the step waits on that arm only. */
+      option?: string;
+    }) => Promise<{ linkId: string | null; preExisting: boolean }>;
+    /** Drop an existing `blocked_by` edge through the door that owns it. */
+    remove: (input: {
+      fromSessionId: string;
+      toKind: PlanBlockerKind;
+      toId: string;
+    }) => Promise<{ removed: boolean }>;
   };
   documentCaller: {
     create: (input: {
@@ -825,13 +1053,6 @@ export interface MaterializeOptions {
    */
   source?: string;
   /**
-   * Pre-existing ref→realId mappings from EARLIER chunks of a chunked import.
-   * Seeded into pass 1's map so pass 2 relations whose endpoints were created in
-   * a previous chunk still resolve. Used by `applyLarge`; omitted for a single
-   * call. Entities created in THIS call append to (and override) the seed.
-   */
-  seedRefToRealId?: Record<string, string>;
-  /**
    * Operation-keyed idempotency (U1). When present, each created entity is keyed
    * in an external-link store by `${namespace}:${op.ref}` where `namespace` is a
    * CLIENT-STABLE id (import proposalId / capture idempotencyKey). Before
@@ -868,16 +1089,6 @@ export interface MaterializeOptions {
     ) => Promise<string | null>;
   };
   /**
-   * Cross-CHUNK within-proposal dedup guard. `applyLarge` calls this materializer
-   * once per chunk; the in-call "duplicate op.ref → create separate, don't merge"
-   * guard is otherwise reset every chunk, so a producer that emits the same
-   * `op.ref` in two different chunks would have the second chunk treat the first's
-   * registered key as a prior-run retry hit and MERGE two distinct entities.
-   * Passing one shared Set across every chunk of a single apply makes the guard
-   * span the whole proposal. Omitted for a single call (the local Set suffices).
-   */
-  idemSeen?: Set<string>;
-  /**
    * Facet attacher (Kind + Facets) — when provided, each create_entity op's
    * declared `facets` are attached right after that entity resolves (created
    * OR linked-existing). Omitted → ops carrying `facets` are silently
@@ -888,8 +1099,12 @@ export interface MaterializeOptions {
   skillCaller?: SkillCreateCaller;
   automationCaller?: AutomationCreateCaller;
   ruleCaller?: RuleCreateCaller;
-  /** Draft process (`create_playbook`) — wired with the Rule Loop callers. */
+  /** Process (`create_playbook`) — wired with the Rule Loop callers. */
   playbookCaller?: PlaybookCreateCaller;
+  /** A domain (`create_workspace`, `define_kind`, `declare_lifecycle`) — likewise. */
+  workspaceCaller?: WorkspaceCreateCaller;
+  kindCaller?: KindDefineCaller;
+  lifecycleCaller?: LifecycleDeclareCaller;
   /** List (`create_view`) — wired with the Rule Loop callers. */
   viewCaller?: ViewCreateCaller;
   /** A playbook's UI (`create_cell`, `bind_renderer`) — wired with the Rule Loop callers. */
@@ -931,6 +1146,19 @@ export interface MaterializeOptions {
    */
   identityResolutionForTwins?: "keep_existing" | "separate";
   /**
+   * A CAPTURE applies what it can (founder, 3 Dec 2026; revises the "stop at
+   * the first failure" reading of decision D2 for captures): a create_entity
+   * op that throws is recorded as a failed member and every op that does not
+   * depend on it still applies. A relation with a failed endpoint WAITS (it
+   * is not tried, and not reported as failed). The call still throws at the
+   * end, with every failed member and every waiting op on its
+   * {@link PartialMaterialization}, so each caller's failure writer records
+   * the request as partly applied. Ignored inside a connected plan, which
+   * stays all-or-none, and never applied to a same-name twin refusal (the
+   * reviewer answers it first).
+   */
+  applyWhatItCan?: boolean;
+  /**
    * Disposition ref for a create_entity op. Approve passes this because the
    * operations array may already have rejected ops removed, so `$opN` is NOT
    * the index in this array. Default: `op.ref ?? opRef(index)`.
@@ -966,6 +1194,26 @@ export interface PartialMaterialization {
   result: MaterializeResult;
   /** The op being applied when it threw; -1 when none had started. */
   failedOpIndex: number;
+  /**
+   * `applyWhatItCan`: every member (create_entity op) that failed while the
+   * rest went on, in op order, with what it threw. `failedOpIndex` is the
+   * first of them.
+   */
+  memberFailures?: Array<{ opIndex: number; error: unknown }>;
+  /**
+   * `applyWhatItCan`: ops not tried because they depend on a failed member
+   * (a relation with a failed endpoint), with the failed ops they wait on.
+   */
+  waiting?: Array<{ opIndex: number; on: number[] }>;
+}
+
+/** A same-name twin refusal: the reviewer answers it before anything goes on. */
+function isWeakDedupConflict(err: unknown): boolean {
+  return (
+    err instanceof TRPCError &&
+    err.code === "CONFLICT" &&
+    readWeakDedupWire(err.cause) !== null
+  );
 }
 
 const PARTIAL_BY_ERROR = new WeakMap<object, PartialMaterialization>();
@@ -999,6 +1247,16 @@ function appliedRowsOf(
     })),
     ...result.rules.map((r) => ({ kind: "rule", id: r.ruleId })),
     ...result.playbooks.map((p) => ({ kind: "playbook", id: p.playbookId })),
+    ...(result.workspaces ?? [])
+      .filter((w) => !w.linked)
+      .map((w) => ({ kind: "workspace", id: w.workspaceId })),
+    ...(result.kinds ?? [])
+      .filter((k) => !k.linked)
+      .map((k) => ({ kind: "profile", id: k.profileId })),
+    ...(result.lifecycles ?? []).map((l) => ({
+      kind: "lifecycle",
+      id: l.propertyDefId,
+    })),
     ...result.views.map((v) => ({ kind: "view", id: v.viewId })),
     ...(result.cells ?? [])
       .filter((c) => c.created)
@@ -1016,6 +1274,22 @@ function appliedRowsOf(
       .filter((l) => l.linkId && !l.preExisting)
       .map((l) => ({ kind: "link", id: l.linkId as string })),
     ...result.documents.map((d) => ({ kind: "document", id: d.documentId })),
+    ...(result.tracks ?? [])
+      .filter((t) => !t.linked)
+      .map((t) => ({ kind: "track", id: t.trackId })),
+    ...(result.crossLinks ?? [])
+      .filter((l) => l.linkId && !l.preExisting)
+      .map((l) => ({ kind: "link", id: l.linkId as string })),
+    ...(result.sessionUpdates ?? []).map((u) => ({
+      kind: "session_update",
+      id: u.sessionId,
+    })),
+    ...(result.linkRemovals ?? [])
+      .filter((r) => r.removed)
+      .map((r) => ({
+        kind: "link_removal",
+        id: `${r.fromSessionId}>${r.toKind}:${r.toId}`,
+      })),
   ];
 }
 
@@ -1047,6 +1321,9 @@ export async function materializeCompositeGraph(
       (op.op === "create_automation" && !options?.automationCaller) ||
       (op.op === "create_rule" && !options?.ruleCaller) ||
       (op.op === "create_playbook" && !options?.playbookCaller) ||
+      (op.op === "create_workspace" && !options?.workspaceCaller) ||
+      (op.op === "define_kind" && !options?.kindCaller) ||
+      (op.op === "declare_lifecycle" && !options?.lifecycleCaller) ||
       (op.op === "create_view" && !options?.viewCaller) ||
       (op.op === "create_cell" && !options?.cellCaller) ||
       (op.op === "bind_renderer" && !options?.rendererCaller) ||
@@ -1093,6 +1370,13 @@ export async function materializeCompositeGraph(
   // `planCallers.compensate`. There is no DB transaction across these doors
   // (each opens its own), so compensation IS the atomicity.
   let currentOpIndex = -1;
+  // `applyWhatItCan` (outside a plan): the members that failed while the rest
+  // went on, their refs (what a relation names them by), and the ops that
+  // wait on them.
+  const memberFailures: PartialMaterialization["memberFailures"] =
+    options?.applyWhatItCan === true && !planMode ? [] : undefined;
+  const failedMemberRefs = new Map<string, number>();
+  const waitingOps: NonNullable<PartialMaterialization["waiting"]> = [];
   const failPlanStep = (opIndex: number, err: unknown): void => {
     if (!planMode) return;
     const op = operations[opIndex];
@@ -1107,11 +1391,8 @@ export async function materializeCompositeGraph(
 
   // Pass 1 — entities → ref→realId map. An op may LINK an existing entity
   // (existingEntityId) instead of creating one; in that case we register its
-  // refs and skip creation. Seeded with earlier-chunk refs (chunked imports) so
-  // pass-2 relations across chunk boundaries resolve.
-  const refToRealId: Record<string, string> = {
-    ...(options?.seedRefToRealId ?? {}),
-  };
+  // refs and skip creation.
+  const refToRealId: Record<string, string> = {};
   const entities: MaterializeEntityResult[] = [];
   let primaryId = "";
   let created = 0;
@@ -1119,9 +1400,15 @@ export async function materializeCompositeGraph(
   // duplicate `op.ref` within ONE proposal silently merging two distinct
   // entities (a producer bug): a second op with the same key creates a separate
   // entity instead of linking to the first. Cross-CALL retries (key registered
-  // in a prior call, absent here) still link correctly. `applyLarge` passes a
-  // shared Set so the guard spans every chunk of one apply (see `idemSeen`).
-  const idemSeenThisCall = options?.idemSeen ?? new Set<string>();
+  // in a prior call, absent here) still link correctly.
+  const idemSeenThisCall = new Set<string>();
+  // Records THIS approval made: created in this call, or created by an earlier
+  // attempt it resumes (a lineage-checked retry hit). They are sibling items of
+  // the graph the reviewer approved, never a same-name twin to ask about: an
+  // import of two files that share a title (Writings/IA.md and Info/IA.md)
+  // stopped on the second one, and "use existing" then merged the two notes
+  // (finding 27dd4762, proposal 59631338).
+  const madeByThisApproval = new Set<string>();
   // Progress (background approval). One counter set for the whole call.
   const progress: MaterializeProgress = {
     phase: "entities",
@@ -1154,6 +1441,8 @@ export async function materializeCompositeGraph(
       Extract<CompositeProposalOperation, { op: "create_entity" }>["facets"]
     >;
   }> = [];
+  // The pass order below is what a session's approval follows across its
+  // proposals (`sessionApprovalOrder`, types): keep the two in step.
   // ── Pass 0 — Rule Loop CONFIG ops (NS1) ────────────────────────────────
   // Skills and automations are created BEFORE entities so that (a) a
   // `create_rule` op in pass 3 can resolve `factRef` / `behaviourRefs` through
@@ -1180,6 +1469,33 @@ export async function materializeCompositeGraph(
   const sessionResults: MaterializeSessionResult[] = [];
   const linkResults: MaterializeLinkResult[] = [];
   const documentResults: MaterializeDocumentResult[] = [];
+  const trackResults: MaterializeTrackResult[] = [];
+  const workspaceResults: MaterializeWorkspaceResult[] = [];
+  const kindResults: MaterializeKindResult[] = [];
+  const lifecycleResults: MaterializeLifecycleResult[] = [];
+  // The stored slug of each kind this batch defined, by its op ref.
+  const kindSlugByRef = new Map<string, string>();
+  // The space an op names: a space this batch made (`workspaceRef`), or an id.
+  // A ref whose space did not land throws, so the op is skipped, named.
+  const spaceOf = (op: {
+    workspaceRef?: string;
+    workspaceId?: string;
+  }): string | undefined =>
+    op.workspaceRef
+      ? resolveCompositeRef(refToRealId, op.workspaceRef)
+      : op.workspaceId;
+  const kindSlugOf = (ref: string): string => {
+    const slug = kindSlugByRef.get(ref);
+    if (!slug) {
+      throw new Error(
+        `the kind "${ref}" was not defined, so there is nothing to name`
+      );
+    }
+    return slug;
+  };
+  const crossLinkResults: MaterializeCrossLinkResult[] = [];
+  const sessionUpdateResults: MaterializeSessionUpdateResult[] = [];
+  const linkRemovalResults: MaterializeLinkRemovalResult[] = [];
 
   const buildResult = (): MaterializeResult => ({
     created,
@@ -1195,6 +1511,9 @@ export async function materializeCompositeGraph(
     automations: automationResults,
     rules: ruleResults,
     playbooks: playbookResults,
+    ...(workspaceResults.length > 0 ? { workspaces: workspaceResults } : {}),
+    ...(kindResults.length > 0 ? { kinds: kindResults } : {}),
+    ...(lifecycleResults.length > 0 ? { lifecycles: lifecycleResults } : {}),
     views: viewResults,
     ...(cellResults.length > 0 ? { cells: cellResults } : {}),
     ...(rendererResults.length > 0 ? { renderers: rendererResults } : {}),
@@ -1203,6 +1522,14 @@ export async function materializeCompositeGraph(
     sessions: sessionResults,
     links: linkResults,
     documents: documentResults,
+    ...(trackResults.length > 0 ? { tracks: trackResults } : {}),
+    ...(crossLinkResults.length > 0 ? { crossLinks: crossLinkResults } : {}),
+    ...(sessionUpdateResults.length > 0
+      ? { sessionUpdates: sessionUpdateResults }
+      : {}),
+    ...(linkRemovalResults.length > 0
+      ? { linkRemovals: linkRemovalResults }
+      : {}),
   });
 
   // One update op through the update caller. Per-op resilient like every
@@ -1223,7 +1550,8 @@ export async function materializeCompositeGraph(
     }
     const targetId = updateOperationTargetId(op);
     try {
-      const { before, after } = await options.updateCaller.apply(op);
+      const { before, after, documentEdit } =
+        await options.updateCaller.apply(op);
       registerEntityRef(refToRealId, i, op.ref, targetId, false);
       updateResults.push({
         ref: op.ref,
@@ -1232,6 +1560,7 @@ export async function materializeCompositeGraph(
         targetId,
         before,
         after,
+        ...(documentEdit ? { documentEdit } : {}),
       });
     } catch (err) {
       logger.warn(
@@ -1255,10 +1584,130 @@ export async function materializeCompositeGraph(
         updateOperationTargetId(op),
         false
       );
+    } else if (op.op === "update_session") {
+      // A re-plan's step update names an existing session: its ref is known
+      // before any write, so a `create_link` from it resolves.
+      registerEntityRef(refToRealId, i, op.ref, op.sessionId, false);
     }
   });
 
   try {
+    // ── Pass D — A DOMAIN: spaces, then kinds, then lifecycles ───────────
+    // First of all, so every op after may live in a space this batch makes
+    // and name a kind it defines.
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "create_workspace") continue;
+      currentOpIndex = i;
+      const workspaceCaller = options?.workspaceCaller;
+      if (!workspaceCaller) {
+        throw new Error(
+          "materializeCompositeGraph: create_workspace op reached pass execution with no workspaceCaller (preflight bypassed)"
+        );
+      }
+      try {
+        const made = await workspaceCaller.create({
+          ref: op.ref,
+          name: op.name,
+          ...(op.description ? { description: op.description } : {}),
+          ...(op.relationDefs?.length ? { relationDefs: op.relationDefs } : {}),
+        });
+        registerEntityRef(refToRealId, i, op.ref, made.id, false);
+        workspaceResults.push({
+          ref: op.ref,
+          opIndex: i,
+          workspaceId: made.id,
+          linked: made.linked,
+        });
+      } catch (err) {
+        logger.warn(
+          { err, ref: op.ref, name: op.name },
+          "Skipping create_workspace op (batch continues)"
+        );
+        failPlanStep(i, err);
+      }
+    }
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "define_kind") continue;
+      currentOpIndex = i;
+      const kindCaller = options?.kindCaller;
+      if (!kindCaller) {
+        throw new Error(
+          "materializeCompositeGraph: define_kind op reached pass execution with no kindCaller (preflight bypassed)"
+        );
+      }
+      try {
+        const workspaceId = spaceOf(op);
+        const made = await kindCaller.define({
+          ref: op.ref,
+          slug: op.slug,
+          displayName: op.displayName,
+          ...(op.description ? { description: op.description } : {}),
+          ...(op.icon ? { icon: op.icon } : {}),
+          ...(op.entityScope ? { entityScope: op.entityScope } : {}),
+          fields: op.fields ?? [],
+          ...(workspaceId ? { workspaceId } : {}),
+        });
+        registerEntityRef(refToRealId, i, op.ref, made.id, false);
+        kindSlugByRef.set(op.ref, made.slug);
+        kindResults.push({
+          ref: op.ref,
+          opIndex: i,
+          profileId: made.id,
+          slug: made.slug,
+          linked: made.linked,
+        });
+      } catch (err) {
+        logger.warn(
+          { err, ref: op.ref, slug: op.slug },
+          "Skipping define_kind op (batch continues)"
+        );
+        failPlanStep(i, err);
+      }
+    }
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "declare_lifecycle") continue;
+      currentOpIndex = i;
+      const lifecycleCaller = options?.lifecycleCaller;
+      if (!lifecycleCaller) {
+        throw new Error(
+          "materializeCompositeGraph: declare_lifecycle op reached pass execution with no lifecycleCaller (preflight bypassed)"
+        );
+      }
+      try {
+        const profileId = op.kindRef
+          ? resolveCompositeRef(refToRealId, op.kindRef)
+          : (op.profileId as string);
+        const declared = await lifecycleCaller.declare({
+          profileId,
+          ...(op.property ? { property: op.property } : {}),
+          options: op.options,
+          ...(op.initialStatus ? { initialStatus: op.initialStatus } : {}),
+        });
+        registerEntityRef(
+          refToRealId,
+          i,
+          op.ref,
+          declared.propertyDefId,
+          false
+        );
+        lifecycleResults.push({
+          ref: op.ref,
+          opIndex: i,
+          profileId,
+          propertyDefId: declared.propertyDefId,
+        });
+      } catch (err) {
+        logger.warn(
+          { err, ref: op.ref },
+          "Skipping declare_lifecycle op (batch continues)"
+        );
+        failPlanStep(i, err);
+      }
+    }
+
     for (let i = 0; i < operations.length; i++) {
       const op = operations[i];
       if (op.op !== "create_skill") continue;
@@ -1290,6 +1739,64 @@ export async function materializeCompositeGraph(
       }
     }
 
+    // ── Pass 0p — PROCESSES (`create_playbook`) ───────────────────────────
+    // Before the automations, so a flow may run a playbook this batch makes
+    // by its name (`playbookName`, stamped to its id by the automation door).
+    // Through the EXISTING `playbooks.create` door, which decides the status.
+    // Per-op resilient like the Rule Loop config ops.
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "create_playbook") continue;
+      currentOpIndex = i;
+      if (!options?.playbookCaller) {
+        // Unreachable — the fail-closed preflight above already refused this
+        // batch. Kept as a narrowing guard that THROWS (never skips).
+        throw new Error(
+          "materializeCompositeGraph: create_playbook op reached pass execution with no playbookCaller (preflight bypassed)"
+        );
+      }
+      try {
+        const profileSlug = op.subjectProfileRef
+          ? kindSlugOf(op.subjectProfileRef)
+          : op.subjectProfile?.profileSlug;
+        const workspaceId = spaceOf(op);
+        // The whole definition the op carries, passed through; only the
+        // subject's kind is resolved (a kind this batch defined).
+        const { subjectProfile: _subject, ...definition } =
+          planPlaybookDefinition(op);
+        const created = await options.playbookCaller.create({
+          ...(definition as Partial<
+            Omit<PlaybookDefinition, "status" | "subjectProfile">
+          >),
+          name: op.name,
+          goalTemplate: op.goalTemplate,
+          ...(profileSlug || op.subjectProfile
+            ? {
+                subjectProfile: {
+                  ...(op.subjectProfile ?? {}),
+                  ...(profileSlug ? { profileSlug } : {}),
+                },
+              }
+            : {}),
+          ...(op.status ? { status: op.status } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+        });
+        registerEntityRef(refToRealId, i, op.ref, created.id, false);
+        playbookResults.push({
+          ref: op.ref,
+          opIndex: i,
+          playbookId: created.id,
+          status: created.status,
+        });
+      } catch (err) {
+        logger.warn(
+          { err, ref: op.ref, name: op.name },
+          "Skipping create_playbook op (batch continues)"
+        );
+        failPlanStep(i, err);
+      }
+    }
+
     for (let i = 0; i < operations.length; i++) {
       const op = operations[i];
       if (op.op !== "create_automation") continue;
@@ -1302,32 +1809,25 @@ export async function materializeCompositeGraph(
           "materializeCompositeGraph: create_automation op reached pass execution with no automationCaller (preflight bypassed)"
         );
       }
-      const enabledRequested = op.enabled === true;
       try {
-        // FORCED DISABLED. Approve-first: an automation never arrives already
-        // running, even when the op says `enabled: true`. The override is
-        // reported on the result rather than swallowed.
+        const workspaceId = spaceOf(op);
         const created = await options.automationCaller.create({
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
           triggerType: op.triggerType,
           flowDefinition: op.flowDefinition,
-          enabled: false,
+          ...(op.enabled === undefined ? {} : { enabled: op.enabled }),
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(op.triggerConfig ? { triggerConfig: op.triggerConfig } : {}),
+          ...(op.metadata ? { metadata: op.metadata } : {}),
+          ...(op.state ? { state: op.state } : {}),
         });
-        if (enabledRequested) {
-          logger.info(
-            { ref: op.ref, name: op.name, automationId: created.id },
-            "create_automation asked for enabled:true — materialized DISABLED (approve-first)"
-          );
-        }
         registerEntityRef(refToRealId, i, op.ref, created.id, false);
         automationResults.push({
           ref: op.ref,
           opIndex: i,
           automationId: created.id,
-          enabledRequested,
-          enabled: false,
-          enabledOverridden: enabledRequested,
+          enabledRequested: op.enabled === true,
         });
       } catch (err) {
         logger.warn(
@@ -1343,11 +1843,24 @@ export async function materializeCompositeGraph(
     // filed into a project this same plan creates. The subject binding waits
     // for the entities (pass P0b below) — a subject may be an entity the plan
     // creates.
-    if (planCallers) {
-      for (let i = 0; i < operations.length; i++) {
-        const op = operations[i];
-        if (op.op !== "create_project") continue;
-        currentOpIndex = i;
+    //
+    // An import's proposed project (`resilient`) is per-op: one that does not
+    // apply (or a call site with no project door) is named and skipped, and
+    // its members are filed into no project (below), never a refused batch.
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "create_project") continue;
+      currentOpIndex = i;
+      if (!planCallers) {
+        // Unreachable for a plan (refused at the preflight); a resilient
+        // project with no project door is skipped, named.
+        logger.warn(
+          { ref: op.ref, name: op.name },
+          "Skipping create_project op: this call site wired no project door (batch continues)"
+        );
+        continue;
+      }
+      try {
         const project = await planCallers.projectCaller.create({
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
@@ -1359,372 +1872,452 @@ export async function materializeCompositeGraph(
           projectId: project.id,
           linked: project.linked,
         });
+      } catch (err) {
+        if (op.resilient !== true) throw err;
+        logger.warn(
+          { err, ref: op.ref, name: op.name },
+          "Skipping create_project op (batch continues, its members file into no project)"
+        );
       }
     }
+    // The refs of resilient projects that did not apply: what is filed into
+    // one is filed into none, and a view pinned to one is not made.
+    const projectNotMade = (ref: string | undefined): boolean =>
+      !!ref &&
+      refToRealId[ref] === undefined &&
+      operations.some(
+        (o) => o.op === "create_project" && o.ref === ref && o.resilient
+      );
 
     for (let i = 0; i < operations.length; i++) {
       const op = operations[i];
       if (op.op !== "create_entity") continue;
       currentOpIndex = i;
-
-      // Guard (narrow, exact-match): drop a materialized entity whose title OR
-      // profileSlug EXACTLY equals a known relation slug (trimmed, case-insensitive)
-      // — a misclassified edge-type from IS structure/import output. Skip + warn;
-      // NEVER throw, so the rest of a multi-entity batch still materializes.
-      // (Inside a PLAN the skip is a failed step — see PLAN MODE above.)
-      const titleKey = op.title?.trim().toLowerCase();
-      const slugKey = op.profileSlug?.trim().toLowerCase();
-      if (
-        (titleKey && RELATION_SLUGS.has(titleKey)) ||
-        (slugKey && RELATION_SLUGS.has(slugKey))
-      ) {
-        logger.warn(
-          {
-            title: op.title,
-            profileSlug: op.profileSlug,
-            source: materializeSource,
-          },
-          "Skipping materialized entity: title/type collides with a known relation slug (likely misclassified edge-type from IS structure/import output)"
-        );
-        failPlanStep(
-          i,
-          `"${op.title ?? op.profileSlug}" collides with a relation type name and cannot be created as an entity`
-        );
-        await settle("entities", "failed");
-        continue;
-      }
-
-      // A plan entity filed into a project the SAME plan creates.
-      const opProjectId =
-        op.projectId ??
-        (op.projectRef
-          ? resolveCompositeRef(refToRealId, op.projectRef)
-          : undefined);
-
-      let realId: string;
-      let linkedExisting = false;
-      let resultProfileSlug = op.profileSlug;
-      let degradedFrom: string | undefined;
-      let propertiesDropped: true | undefined;
-      let contentDropped: true | undefined;
-      let documentId: string | undefined;
-      let propertyDiff: EntityPropertyDiff | undefined;
-      let linkedByRetry: true | undefined;
-      let identity: (IdentityReceipt & { ref: string }) | undefined;
-      // Disposition key. `$opN` uses the caller's original index when approve
-      // passed `entityRef` — this array may already have rejected ops removed.
-      const resolvedRef = options?.entityRef?.(op, i) ?? op.ref ?? opRef(i);
-      const resolution = options?.identityResolutionByRef?.[resolvedRef];
-      // Operation-keyed idempotency (U1): if this op already materialized under
-      // the caller's stable namespace (a retry), link the prior entity instead of
-      // re-creating. Keyed by `${namespace}:${op.ref}` — distinct ops have
-      // distinct refs, so two same-named entities never collide.
-      const idemExternalId =
-        options?.idempotency && op.ref
-          ? `${options.idempotency.namespace}:${op.ref}`
-          : undefined;
-      let idemHitId: string | null = null;
-      if (
-        options?.idempotency &&
-        idemExternalId &&
-        !op.existingEntityId &&
-        // Only honor a hit from a PRIOR call (a real retry). A hit on a key already
-        // created in THIS call is a within-proposal duplicate ref → do NOT merge.
-        !idemSeenThisCall.has(idemExternalId)
-      ) {
-        idemHitId = await options.idempotency.lookup(
-          options.idempotency.provider,
-          idemExternalId
-        );
-      }
-
-      // Resolve BEFORE the create/link branch so separate and the update verbs
-      // share one helper. Absent key, an op-level existingEntityId link, or an
-      // idempotent retry hit: unchanged (a resolution is never guessed onto them).
-      let resolutionDecision:
-        Awaited<ReturnType<typeof applyIdentityResolution>> | undefined;
-      if (resolution && !op.existingEntityId && !idemHitId) {
-        const ports = entityIdentityPorts(entityCaller);
-        resolutionDecision = await applyIdentityResolution({
-          resolution,
-          proposed: {
-            title: op.title ?? null,
-            description: op.description ?? null,
-            content: op.content ?? null,
-            properties: op.properties ?? null,
-          },
-          load: ports.load,
-          update: ports.update,
-        });
-      }
-
-      if (op.existingEntityId) {
-        // `existingEntityId` is normally a real entity UUID, but a chunked import
-        // may link to an entity CREATED in an earlier chunk — in that case it is a
-        // synthetic ref present in the seeded map. Resolve through the seed (no-op
-        // for a real UUID, which is absent from the map).
-        realId = refToRealId[op.existingEntityId] ?? op.existingEntityId;
-        linkedExisting = true;
-      } else if (idemHitId) {
-        // Same namespace + ref seen before → link the prior entity (retry-safe,
-        // no duplicate). Treated exactly like the existingEntityId link branch.
-        realId = idemHitId;
-        linkedExisting = true;
-        if (await options?.idempotency?.ownsRetry?.(idemHitId)) {
-          linkedByRetry = true;
-        }
-        if (idemExternalId) idemSeenThisCall.add(idemExternalId);
-      } else if (resolutionDecision && !resolutionDecision.keepBoth) {
-        realId = resolutionDecision.receipt.entityId;
-        linkedExisting = true;
-        identity = { ...resolutionDecision.receipt, ref: resolvedRef };
-      } else {
-        // Per-op workspace pin (multi-home import graphs): when the op carries
-        // `targetWorkspaceId`, pass it through to entities.create (membership
-        // validated there) and force workspaceScoped so the entity lands in that
-        // workspace even for pod-default profiles. Ops without a pin keep the
-        // caller's ambient flag (proposal.approve path unchanged).
-        const opTargetWorkspaceId = op.targetWorkspaceId;
-        let result: Awaited<ReturnType<EntityCreateCaller["create"]>>;
-        const createInput = {
-          profileSlug: op.profileSlug,
-          title: op.title || "Untitled",
-          description: op.description,
-          properties: op.properties,
-          content: op.content, // long-form body → linked document
-          ...(opProjectId ? { projectId: opProjectId } : {}),
-          ...(opTargetWorkspaceId
-            ? { targetWorkspaceId: opTargetWorkspaceId }
-            : {}),
-          source: materializeSource,
-          // Explicit workspace-scope request: pin to the target (or ambient)
-          // workspace even for pod-default profiles. Per-op pin forces true;
-          // otherwise imports may set options.workspaceScoped, while proposal
-          // approve leaves it false so pod-default profiles stay global.
-          workspaceScoped: opTargetWorkspaceId
-            ? true
-            : (options?.workspaceScoped ?? false),
-          // The reviewer owns a same-name twin (B2b) on an APPROVAL:
-          // `separate` ⇒ keep both; no verb ⇒ keep both for a twin the card
-          // SHOWED, refuse (with candidates, so the card asks) a twin it did
-          // not. Auto-apply and imports pass neither: the capture door
-          // already checked at file time.
-          ...(options?.askReviewerOnDuplicate
-            ? {
-                approvalDuplicate: resolutionDecision?.keepBoth
-                  ? ("keep_both" as const)
-                  : ("ask_reviewer" as const),
-                ...(!resolutionDecision &&
-                options.reviewedTwinIdsByRef?.[resolvedRef]?.length
-                  ? {
-                      approvalReviewedTwinIds:
-                        options.reviewedTwinIdsByRef[resolvedRef],
-                    }
-                  : {}),
-              }
-            : {}),
-        };
-        // Set when the reviewer's answer for every twin made this op keep both.
-        let keptBothForTwins = false;
-        try {
-          result = await entityCaller.create(createInput);
-        } catch (err) {
-          // The same-name gate refused, and the reviewer already answered for
-          // every twin no per-ref choice covers (`identityResolutionForTwins`).
-          const twinIds =
-            options?.identityResolutionForTwins &&
-            !resolution &&
-            !planMode &&
-            err instanceof TRPCError &&
-            err.code === "CONFLICT"
-              ? (readWeakDedupWire(err.cause)?.candidates.map((c) => c.id) ??
-                null)
-              : null;
-          if (!twinIds || twinIds.length === 0) {
-            rethrowIfWeakDedup(err, resolvedRef);
-            throw err;
-          }
-          if (options?.identityResolutionForTwins === "separate") {
-            result = await entityCaller.create({
-              ...createInput,
-              approvalDuplicate: "keep_both" as const,
-            });
-            keptBothForTwins = true;
-          } else if (twinIds.length === 1) {
-            const decision = await applyIdentityResolution({
-              resolution: {
-                verb: "keep_existing",
-                existingEntityId: twinIds[0],
-              },
-              proposed: {
-                title: op.title ?? null,
-                description: op.description ?? null,
-                content: op.content ?? null,
-                properties: op.properties ?? null,
-              },
-              ...entityIdentityPorts(entityCaller),
-            });
-            if (decision.keepBoth) throw err;
-            identity = { ...decision.receipt, ref: resolvedRef };
-            // Linked exactly like a strong-signal dedup below: counted as
-            // already there, and a revert never deletes the existing record.
-            result = { id: decision.receipt.entityId, deduplicated: true };
-          } else {
-            entitiesSkipped.push({
-              ref: resolvedRef,
-              title: op.title ?? null,
-              existingIds: twinIds,
-            });
-            await settle("entities", "skipped");
-            continue;
-          }
-        }
+      try {
+        // Guard (narrow, exact-match): drop a materialized entity whose title OR
+        // profileSlug EXACTLY equals a known relation slug (trimmed, case-insensitive)
+        // — a misclassified edge-type from IS structure/import output. Skip + warn;
+        // NEVER throw, so the rest of a multi-entity batch still materializes.
+        // (Inside a PLAN the skip is a failed step — see PLAN MODE above.)
+        const titleKey = op.title?.trim().toLowerCase();
+        const slugKey = op.profileSlug?.trim().toLowerCase();
         if (
-          (resolutionDecision?.keepBoth || keptBothForTwins) &&
-          (result as { id?: string }).id
+          (titleKey && RELATION_SLUGS.has(titleKey)) ||
+          (slugKey && RELATION_SLUGS.has(slugKey))
         ) {
-          identity = {
-            verb: "separate",
-            entityId: (result as { id: string }).id,
-            ref: resolvedRef,
-          };
-        }
-        // A door that answers "proposed" did not create anything. Inside a
-        // plan it is a failed step. Outside one there is no entity to carry on
-        // with: the old path kept going with an undefined id and died later on
-        // whatever wrote it first (live 2026-10-18: "No values to set" from the
-        // idempotency link), so the failure now names what happened.
-        const proposedInstead =
-          (result as { status?: string } | undefined)?.status === "proposed";
-        if (planMode && proposedInstead) {
+          logger.warn(
+            {
+              title: op.title,
+              profileSlug: op.profileSlug,
+              source: materializeSource,
+            },
+            "Skipping materialized entity: title/type collides with a known relation slug (likely misclassified edge-type from IS structure/import output)"
+          );
           failPlanStep(
             i,
-            "the entity create was routed to a proposal instead of being created"
+            `"${op.title ?? op.profileSlug}" collides with a relation type name and cannot be created as an entity`
           );
-        } else if (proposedInstead) {
-          const filed = (result as { proposalId?: string }).proposalId;
-          // A TRPCError, so the receipt's stored sentence IS this one (the
-          // failure classifier keeps a tRPC message; a plain Error reads
-          // "an internal error occurred") and its class is `conflict`.
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: `"${op.title || op.profileSlug}" was routed to review${filed ? ` (proposal ${filed})` : ""} instead of being created, so this graph could not be applied.`,
-          });
+          await settle("entities", "failed");
+          continue;
         }
-        realId = (result as { id: string }).id;
-        // A caller may report the ACTUAL profile it created (e.g. capture's
-        // retry-as-note downgrades the slug); prefer it for the response.
-        resultProfileSlug =
-          (result as { profileSlug?: string }).profileSlug ?? op.profileSlug;
-        // Carry caller-reported salvage/downgrade provenance through (additive).
-        degradedFrom = (result as { degradedFrom?: string }).degradedFrom;
-        propertiesDropped = (result as { propertiesDropped?: true })
-          .propertiesDropped;
-        // entities.create resolve-then-merge: a strong-signal dedup returns the
-        // PRE-EXISTING entity with `deduplicated: true` (it enriched properties +
-        // attached roles, but did NOT create a row). Treat it exactly like an
-        // existingEntityId link so revert never DELETES the pre-existing entity and
-        // the created-count stays honest. If this op carried a long-form `content`
-        // body, the merge silently discards it (create only overwrites properties on
-        // a dedup) — flag it so the body isn't lost without a trace.
-        if ((result as { deduplicated?: boolean }).deduplicated === true) {
-          linkedExisting = true;
-          // What the merge overwrote on the matched entity (entities.create
-          // reports it) — the only undoable trace of a merge.
-          const reportedDiff = (result as { propertyDiff?: EntityPropertyDiff })
-            .propertyDiff;
-          if (reportedDiff) propertyDiff = reportedDiff;
-          // B3: entities.create now RECOVERS a dropped body onto the deduped entity
-          // when it safely can (no existing body to clobber) and reports the
-          // residual via `contentDropped`. Prefer that signal; fall back to the old
-          // "any content on a dedup is dropped" heuristic only if an older door
-          // omits it.
-          const reportedDropped = (result as { contentDropped?: boolean })
-            .contentDropped;
-          if (reportedDropped !== undefined) {
-            if (reportedDropped) contentDropped = true;
-          } else if (op.content && op.content.trim().length > 0) {
-            contentDropped = true;
-          }
-        } else {
-          created++;
-          // The body document minted with the entity. Direct-write callers
-          // report it top-level; the entities.create door carries it on the
-          // returned entity row.
-          const reportedDocumentId =
-            (result as { documentId?: unknown }).documentId ??
-            (result as { entity?: { documentId?: unknown } | null }).entity
-              ?.documentId;
-          if (typeof reportedDocumentId === "string") {
-            documentId = reportedDocumentId;
-          }
-        }
-        // Register the op's stable key so a retry under the same namespace links
-        // this entity instead of re-creating it.
-        if (options?.idempotency && idemExternalId) {
-          await options.idempotency.register(
-            realId,
-            options.idempotency.provider,
+
+        // A plan entity filed into a project the SAME plan creates.
+        const opProjectId =
+          op.projectId ??
+          (op.projectRef && !projectNotMade(op.projectRef)
+            ? resolveCompositeRef(refToRealId, op.projectRef)
+            : undefined);
+
+        let realId: string;
+        let linkedExisting = false;
+        let resultProfileSlug = op.profileSlug;
+        let degradedFrom: string | undefined;
+        let propertiesDropped: true | undefined;
+        let contentDropped: true | undefined;
+        let documentId: string | undefined;
+        let propertyDiff: EntityPropertyDiff | undefined;
+        let linkedByRetry: true | undefined;
+        let identity: (IdentityReceipt & { ref: string }) | undefined;
+        // Disposition key. `$opN` uses the caller's original index when approve
+        // passed `entityRef` — this array may already have rejected ops removed.
+        const resolvedRef = options?.entityRef?.(op, i) ?? op.ref ?? opRef(i);
+        const resolution = options?.identityResolutionByRef?.[resolvedRef];
+        // Operation-keyed idempotency (U1): if this op already materialized under
+        // the caller's stable namespace (a retry), link the prior entity instead of
+        // re-creating. Keyed by `${namespace}:${op.ref}` — distinct ops have
+        // distinct refs, so two same-named entities never collide.
+        //
+        // An imported file's STABLE key (an `import:` link the op declares,
+        // `import-stable-identity.ts`) is its key instead: the same file applied
+        // again — this proposal retried, or a second run's proposal filed before
+        // the first was approved — links the entity it already made, never a
+        // second one. Its link is registered by the `externalLinks` pass below.
+        const stableLink = options?.idempotency
+          ? op.externalLinks?.find((l) => isImportSourceProvider(l.provider))
+          : undefined;
+        const idemProvider =
+          stableLink?.provider ?? options?.idempotency?.provider;
+        const idemExternalId = stableLink
+          ? stableLink.externalId
+          : options?.idempotency && op.ref
+            ? `${options.idempotency.namespace}:${op.ref}`
+            : undefined;
+        const idemSeenKey =
+          idemExternalId !== undefined
+            ? stableLink
+              ? `${stableLink.provider}\0${idemExternalId}`
+              : idemExternalId
+            : undefined;
+        let idemHitId: string | null = null;
+        if (
+          options?.idempotency &&
+          idemProvider &&
+          idemExternalId &&
+          idemSeenKey &&
+          !op.existingEntityId &&
+          // Only honor a hit from a PRIOR call (a real retry). A hit on a key already
+          // created in THIS call is a within-proposal duplicate ref → do NOT merge.
+          !idemSeenThisCall.has(idemSeenKey)
+        ) {
+          idemHitId = await options.idempotency.lookup(
+            idemProvider,
             idemExternalId
           );
-          idemSeenThisCall.add(idemExternalId);
         }
-      }
 
-      // External records this entity mirrors (a connection sync's Google event,
-      // contact, …) — registered through the same link door on EVERY resolution
-      // path (created, retry-linked, deduped, pinned existing), so an approved
-      // import carries its provider links + url + connection immediately instead
-      // of waiting for a later sync to adopt the entity.
-      if (op.externalLinks && op.externalLinks.length > 0) {
-        if (options?.idempotency) {
-          for (const link of op.externalLinks) {
+        // Resolve BEFORE the create/link branch so separate and the update verbs
+        // share one helper. Absent key, an op-level existingEntityId link, or an
+        // idempotent retry hit: unchanged (a resolution is never guessed onto them).
+        let resolutionDecision:
+          Awaited<ReturnType<typeof applyIdentityResolution>> | undefined;
+        if (resolution && !op.existingEntityId && !idemHitId) {
+          const ports = entityIdentityPorts(entityCaller);
+          resolutionDecision = await applyIdentityResolution({
+            resolution,
+            proposed: {
+              title: op.title ?? null,
+              description: op.description ?? null,
+              content: op.content ?? null,
+              properties: op.properties ?? null,
+            },
+            load: ports.load,
+            update: ports.update,
+          });
+        }
+
+        if (op.existingEntityId) {
+          // `existingEntityId` is normally a real entity UUID; a ref created
+          // earlier in this call resolves through the map (no-op for a real
+          // UUID, which is absent from it).
+          realId = refToRealId[op.existingEntityId] ?? op.existingEntityId;
+          linkedExisting = true;
+        } else if (idemHitId) {
+          // Same namespace + ref seen before → link the prior entity (retry-safe,
+          // no duplicate). Treated exactly like the existingEntityId link branch.
+          realId = idemHitId;
+          linkedExisting = true;
+          if (await options?.idempotency?.ownsRetry?.(idemHitId)) {
+            linkedByRetry = true;
+            madeByThisApproval.add(idemHitId);
+          }
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
+        } else if (resolutionDecision && !resolutionDecision.keepBoth) {
+          realId = resolutionDecision.receipt.entityId;
+          linkedExisting = true;
+          identity = { ...resolutionDecision.receipt, ref: resolvedRef };
+        } else {
+          // Per-op workspace pin (multi-home import graphs): when the op carries
+          // `targetWorkspaceId`, pass it through to entities.create (membership
+          // validated there) and force workspaceScoped so the entity lands in that
+          // workspace even for pod-default profiles. Ops without a pin keep the
+          // caller's ambient flag (proposal.approve path unchanged).
+          const opTargetWorkspaceId = op.targetWorkspaceId;
+          let result: Awaited<ReturnType<EntityCreateCaller["create"]>>;
+          const createInput = {
+            profileSlug: op.profileSlug,
+            title: op.title || "Untitled",
+            description: op.description,
+            properties: op.properties,
+            content: op.content, // long-form body → linked document
+            ...(op.bodyAsDocument ? { bodyAsDocument: true } : {}),
+            ...(opProjectId ? { projectId: opProjectId } : {}),
+            ...(opTargetWorkspaceId
+              ? { targetWorkspaceId: opTargetWorkspaceId }
+              : {}),
+            source: materializeSource,
+            // Explicit workspace-scope request: pin to the target (or ambient)
+            // workspace even for pod-default profiles. Per-op pin forces true;
+            // otherwise imports may set options.workspaceScoped, while proposal
+            // approve leaves it false so pod-default profiles stay global.
+            workspaceScoped: opTargetWorkspaceId
+              ? true
+              : (options?.workspaceScoped ?? false),
+            // The reviewer owns a same-name twin (B2b) on an APPROVAL:
+            // `separate` ⇒ keep both; no verb ⇒ keep both for a twin the card
+            // SHOWED, refuse (with candidates, so the card asks) a twin it did
+            // not. Auto-apply and imports pass neither: the capture door
+            // already checked at file time.
+            ...(options?.askReviewerOnDuplicate
+              ? {
+                  approvalDuplicate: resolutionDecision?.keepBoth
+                    ? ("keep_both" as const)
+                    : ("ask_reviewer" as const),
+                  ...(!resolutionDecision &&
+                  options.reviewedTwinIdsByRef?.[resolvedRef]?.length
+                    ? {
+                        approvalReviewedTwinIds:
+                          options.reviewedTwinIdsByRef[resolvedRef],
+                      }
+                    : {}),
+                }
+              : {}),
+          };
+          // Set when the reviewer's answer for every twin made this op keep both.
+          let keptBothForTwins = false;
+          try {
+            result = await entityCaller.create(createInput);
+          } catch (err) {
+            // The same-name gate refused. Its candidates, less the records this
+            // approval made itself (siblings, `madeByThisApproval`): those are
+            // never twins, so a refusal naming only siblings keeps both.
+            const conflictIds =
+              !resolution &&
+              !planMode &&
+              err instanceof TRPCError &&
+              err.code === "CONFLICT"
+                ? (readWeakDedupWire(err.cause)?.candidates.map((c) => c.id) ??
+                  null)
+                : null;
+            const outsideIds =
+              conflictIds?.filter((id) => !madeByThisApproval.has(id)) ?? [];
+            // The reviewer already answered for every twin no per-ref choice
+            // covers (`identityResolutionForTwins`): only twins outside it.
+            const twinIds = options?.identityResolutionForTwins
+              ? outsideIds
+              : null;
+            if (
+              conflictIds &&
+              conflictIds.length > 0 &&
+              outsideIds.length === 0
+            ) {
+              result = await entityCaller.create({
+                ...createInput,
+                approvalDuplicate: "keep_both" as const,
+              });
+            } else if (!twinIds || twinIds.length === 0) {
+              rethrowIfWeakDedup(err, resolvedRef);
+              throw err;
+            } else if (options?.identityResolutionForTwins === "separate") {
+              result = await entityCaller.create({
+                ...createInput,
+                approvalDuplicate: "keep_both" as const,
+              });
+              keptBothForTwins = true;
+            } else if (twinIds.length === 1) {
+              const decision = await applyIdentityResolution({
+                resolution: {
+                  verb: "keep_existing",
+                  existingEntityId: twinIds[0],
+                },
+                proposed: {
+                  title: op.title ?? null,
+                  description: op.description ?? null,
+                  content: op.content ?? null,
+                  properties: op.properties ?? null,
+                },
+                ...entityIdentityPorts(entityCaller),
+              });
+              if (decision.keepBoth) throw err;
+              identity = { ...decision.receipt, ref: resolvedRef };
+              // Linked exactly like a strong-signal dedup below: counted as
+              // already there, and a revert never deletes the existing record.
+              result = { id: decision.receipt.entityId, deduplicated: true };
+            } else {
+              entitiesSkipped.push({
+                ref: resolvedRef,
+                title: op.title ?? null,
+                existingIds: twinIds,
+              });
+              await settle("entities", "skipped");
+              continue;
+            }
+          }
+          if (
+            (resolutionDecision?.keepBoth || keptBothForTwins) &&
+            (result as { id?: string }).id
+          ) {
+            identity = {
+              verb: "separate",
+              entityId: (result as { id: string }).id,
+              ref: resolvedRef,
+            };
+          }
+          // A door that answers "proposed" did not create anything. Inside a
+          // plan it is a failed step. Outside one there is no entity to carry on
+          // with: the old path kept going with an undefined id and died later on
+          // whatever wrote it first (live 2026-10-18: "No values to set" from the
+          // idempotency link), so the failure now names what happened.
+          const proposedInstead =
+            (result as { status?: string } | undefined)?.status === "proposed";
+          if (planMode && proposedInstead) {
+            failPlanStep(
+              i,
+              "the entity create was routed to a proposal instead of being created"
+            );
+          } else if (proposedInstead) {
+            const filed = (result as { proposalId?: string }).proposalId;
+            // A TRPCError, so the receipt's stored sentence IS this one (the
+            // failure classifier keeps a tRPC message; a plain Error reads
+            // "an internal error occurred") and its class is `conflict`.
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: `"${op.title || op.profileSlug}" was routed to review${filed ? ` (proposal ${filed})` : ""} instead of being created, so this graph could not be applied.`,
+            });
+          }
+          realId = (result as { id: string }).id;
+          // A caller may report the ACTUAL profile it created (e.g. capture's
+          // retry-as-note downgrades the slug); prefer it for the response.
+          resultProfileSlug =
+            (result as { profileSlug?: string }).profileSlug ?? op.profileSlug;
+          // Carry caller-reported salvage/downgrade provenance through (additive).
+          degradedFrom = (result as { degradedFrom?: string }).degradedFrom;
+          propertiesDropped = (result as { propertiesDropped?: true })
+            .propertiesDropped;
+          // entities.create resolve-then-merge: a strong-signal dedup returns the
+          // PRE-EXISTING entity with `deduplicated: true` (it enriched properties +
+          // attached roles, but did NOT create a row). Treat it exactly like an
+          // existingEntityId link so revert never DELETES the pre-existing entity and
+          // the created-count stays honest. If this op carried a long-form `content`
+          // body, the merge silently discards it (create only overwrites properties on
+          // a dedup) — flag it so the body isn't lost without a trace.
+          if ((result as { deduplicated?: boolean }).deduplicated === true) {
+            linkedExisting = true;
+            // What the merge overwrote on the matched entity (entities.create
+            // reports it) — the only undoable trace of a merge.
+            const reportedDiff = (
+              result as { propertyDiff?: EntityPropertyDiff }
+            ).propertyDiff;
+            if (reportedDiff) propertyDiff = reportedDiff;
+            // B3: entities.create now RECOVERS a dropped body onto the deduped entity
+            // when it safely can (no existing body to clobber) and reports the
+            // residual via `contentDropped`. Prefer that signal; fall back to the old
+            // "any content on a dedup is dropped" heuristic only if an older door
+            // omits it.
+            const reportedDropped = (result as { contentDropped?: boolean })
+              .contentDropped;
+            if (reportedDropped !== undefined) {
+              if (reportedDropped) contentDropped = true;
+            } else if (op.content && op.content.trim().length > 0) {
+              contentDropped = true;
+            }
+          } else {
+            created++;
+            madeByThisApproval.add(realId);
+            // The body document minted with the entity. Direct-write callers
+            // report it top-level; the entities.create door carries it on the
+            // returned entity row.
+            const reportedDocumentId =
+              (result as { documentId?: unknown }).documentId ??
+              (result as { entity?: { documentId?: unknown } | null }).entity
+                ?.documentId;
+            if (typeof reportedDocumentId === "string") {
+              documentId = reportedDocumentId;
+            }
+          }
+          // Register the op's stable key so a retry under the same namespace links
+          // this entity instead of re-creating it. A stable import key is
+          // registered with the op's other `externalLinks` below.
+          if (options?.idempotency && idemExternalId && !stableLink) {
             await options.idempotency.register(
               realId,
-              link.provider,
-              link.externalId,
-              { url: link.url ?? null, connectionId: link.connectionId ?? null }
+              options.idempotency.provider,
+              idemExternalId
             );
           }
-        } else {
-          logger.warn(
-            { ref: op.ref, count: op.externalLinks.length },
-            "materialize-composite: op declares externalLinks but the caller passed no link door (idempotency) — links NOT registered"
-          );
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         }
-      }
 
-      registerEntityRef(refToRealId, i, op.ref, realId, !primaryId);
-      if (!primaryId) primaryId = realId;
-      entities.push({
-        ref: op.ref,
-        opIndex: i,
-        entityId: realId,
-        profileSlug: resultProfileSlug,
-        linked: linkedExisting,
-        ...(op.targetWorkspaceId ? { workspaceId: op.targetWorkspaceId } : {}),
-        ...(opProjectId ? { projectId: opProjectId } : {}),
-        ...(degradedFrom ? { degradedFrom } : {}),
-        ...(propertiesDropped ? { propertiesDropped: true as const } : {}),
-        ...(contentDropped ? { contentDropped: true as const } : {}),
-        ...(documentId ? { documentId } : {}),
-        ...(propertyDiff ? { propertyDiff } : {}),
-        ...(linkedByRetry ? { linkedByRetry } : {}),
-        ...(identity ? { identity } : {}),
-      });
+        // External records this entity mirrors (a connection sync's Google event,
+        // contact, …) — registered through the same link door on EVERY resolution
+        // path (created, retry-linked, deduped, pinned existing), so an approved
+        // import carries its provider links + url + connection immediately instead
+        // of waiting for a later sync to adopt the entity.
+        if (op.externalLinks && op.externalLinks.length > 0) {
+          if (options?.idempotency) {
+            for (const link of op.externalLinks) {
+              await options.idempotency.register(
+                realId,
+                link.provider,
+                link.externalId,
+                {
+                  url: link.url ?? null,
+                  connectionId: link.connectionId ?? null,
+                }
+              );
+            }
+          } else {
+            logger.warn(
+              { ref: op.ref, count: op.externalLinks.length },
+              "materialize-composite: op declares externalLinks but the caller passed no link door (idempotency) — links NOT registered"
+            );
+          }
+        }
 
-      // Declared facets are attached in pass 1.5 below (once every create_entity
-      // op has resolved), not here — a facet's `contextRef` may point at an
-      // entity created LATER in this same batch, which pass 1 can't resolve yet.
-      if (op.facets && op.facets.length > 0) {
-        pendingFacetAttaches.push({
+        registerEntityRef(refToRealId, i, op.ref, realId, !primaryId);
+        if (!primaryId) primaryId = realId;
+        entities.push({
+          ref: op.ref,
           opIndex: i,
-          ...(op.ref ? { ref: op.ref } : {}),
-          realId,
-          facets: op.facets,
+          entityId: realId,
+          profileSlug: resultProfileSlug,
+          linked: linkedExisting,
+          ...(op.targetWorkspaceId
+            ? { workspaceId: op.targetWorkspaceId }
+            : {}),
+          ...(opProjectId ? { projectId: opProjectId } : {}),
+          ...(degradedFrom ? { degradedFrom } : {}),
+          ...(propertiesDropped ? { propertiesDropped: true as const } : {}),
+          ...(contentDropped ? { contentDropped: true as const } : {}),
+          ...(documentId ? { documentId } : {}),
+          ...(propertyDiff ? { propertyDiff } : {}),
+          ...(linkedByRetry ? { linkedByRetry } : {}),
+          ...(identity ? { identity } : {}),
         });
+
+        // Declared facets are attached in pass 1.5 below (once every create_entity
+        // op has resolved), not here — a facet's `contextRef` may point at an
+        // entity created LATER in this same batch, which pass 1 can't resolve yet.
+        if (op.facets && op.facets.length > 0) {
+          pendingFacetAttaches.push({
+            opIndex: i,
+            ...(op.ref ? { ref: op.ref } : {}),
+            realId,
+            facets: op.facets,
+          });
+        }
+        await settle("entities", linkedExisting ? "linked" : "created");
+      } catch (err) {
+        // A CAPTURE MEMBER APPLIES ON ITS OWN (founder, 3 Dec 2026): a member
+        // that cannot be filed is recorded and the rest goes on, instead of
+        // stopping the whole capture at the first one ("1 filed · 3 not
+        // tried"). Outside `applyWhatItCan`, and for a same-name twin (the
+        // reviewer answers that one before anything goes on: B2b), the throw
+        // keeps its historic meaning.
+        if (!memberFailures || isWeakDedupConflict(err)) throw err;
+        memberFailures.push({ opIndex: i, error: err });
+        failedMemberRefs.set(`$op${i}`, i);
+        if (op.ref) failedMemberRefs.set(op.ref, i);
+        // `$primary` names the FIRST entity: when that one failed, an edge to
+        // it waits rather than landing on whichever record comes next.
+        if (!primaryId && !failedMemberRefs.has(PRIMARY_REF)) {
+          failedMemberRefs.set(PRIMARY_REF, i);
+        }
+        logger.warn(
+          { err, ref: op.ref, profileSlug: op.profileSlug },
+          "Capture member not filed (the rest of the capture goes on)"
+        );
+        await settle("entities", "failed");
       }
-      await settle("entities", linkedExisting ? "linked" : "created");
     }
 
     // Pass 1.5 — declared facets (Kind + Facets), after every create_entity op
@@ -1847,17 +2440,28 @@ export async function materializeCompositeGraph(
         // somebody's live project: rebinding its subject from this plan would
         // silently retitle it — the same reason `projects.create` skips the
         // bind on a dedup. The step fails instead of doing half of itself.
+        // An import's project reused by name keeps its subject: its members
+        // are filed into it, nothing else is touched.
         if (project.linked) {
           failPlanStep(
             project.opIndex,
             `an active project named "${op.name}" already exists (${project.projectId}); the plan would rebind its subject — rename the project step or drop its subject`
           );
+          continue;
         }
-        await planCallers.projectCaller.setSubject({
-          projectId: project.projectId,
-          subjectEntityId,
-        });
-        project.subjectEntityId = subjectEntityId;
+        try {
+          await planCallers.projectCaller.setSubject({
+            projectId: project.projectId,
+            subjectEntityId,
+          });
+          project.subjectEntityId = subjectEntityId;
+        } catch (err) {
+          if (op.resilient !== true) throw err;
+          logger.warn(
+            { err, ref: op.ref, projectId: project.projectId },
+            "create_project: subject not bound (the project stays, with no subject)"
+          );
+        }
       }
     }
 
@@ -1877,6 +2481,21 @@ export async function materializeCompositeGraph(
     const relationOps = operations
       .map((op, index) => ({ op, index }))
       .filter(({ op }) => op.op === "create_relation")
+      .filter(({ op, index }) => {
+        // An edge to a member that failed WAITS for it: not tried now, so it
+        // is neither linked nor reported failed, and a later apply of the
+        // same request lands it once the member is filed.
+        const r = op as Extract<
+          CompositeProposalOperation,
+          { op: "create_relation" }
+        >;
+        const on = [r.sourceRef, r.targetRef]
+          .map((ref) => failedMemberRefs.get(ref))
+          .filter((at): at is number => at !== undefined);
+        if (on.length === 0) return true;
+        waitingOps.push({ opIndex: index, on: [...new Set(on)] });
+        return false;
+      })
       .map(({ op, index }) => {
         relationOpIndexes.push(index);
         const r = op as Extract<
@@ -1920,11 +2539,107 @@ export async function materializeCompositeGraph(
     }
 
     if (planCallers) {
+      // The steps that WAIT on something in this plan (a `blocked_by` FROM
+      // them, P2 below): born planned unless they say startNow (P4).
+      const waiting = new Set(
+        planSessionEdges(operations)
+          .filter((e) => e.type === "blocked_by")
+          .flatMap((e) => ("ref" in e.from ? [e.from.ref] : []))
+      );
+      // A wait on a decision or a goal is a wait too (P4): a step whose ONLY
+      // blocker is a cross-kind link is born planned, not active.
+      for (const e of planCrossKindEdges(operations)) {
+        if ("ref" in e.from) waiting.add(e.from.ref);
+      }
+      // ── Plan pass PT — GOALS, parents before children ──────────────────
+      // Before every session, so a session's `trackRef` resolves AT create
+      // (it is born in its goal, like `start_session` + `trackId`). The goal
+      // it serves is passed at start when it exists (an existing id, or an
+      // in-plan goal started earlier in this pass).
+      for (const i of trackOpsRootFirst(operations)) {
+        const op = operations[i];
+        if (op.op !== "create_track") continue;
+        currentOpIndex = i;
+        const projectId =
+          op.projectId ??
+          (op.projectRef
+            ? resolveCompositeRef(refToRealId, op.projectRef)
+            : undefined);
+        if (!projectId) {
+          failPlanStep(i, "a goal lives in a project: none was given");
+          continue;
+        }
+        const parentGoalId =
+          op.parentGoalId ??
+          (op.parentRef
+            ? trackResults.find((t) => t.ref === op.parentRef)?.trackId
+            : undefined);
+        const track = await planCallers.trackCaller.create({
+          name: op.name,
+          projectId,
+          ...(op.direction ? { direction: op.direction } : {}),
+          ...(op.kpi ? { kpi: op.kpi } : {}),
+          ...(op.criteria ? { criteria: op.criteria } : {}),
+          ...(op.workKind ? { workKind: op.workKind } : {}),
+          ...(op.endState ? { endState: op.endState } : {}),
+          ...(parentGoalId ? { parentGoalId } : {}),
+        });
+        registerEntityRef(refToRealId, i, op.ref, track.id, false);
+        trackResults.push({
+          ref: op.ref,
+          opIndex: i,
+          trackId: track.id,
+          ...(track.linked ? { linked: true } : {}),
+        });
+        // A LIVE goal of that name was handed back: somebody's goal. Placing
+        // it or making it wait from this plan would change it silently — the
+        // same reason a reused project's subject is never rebound.
+        if (
+          track.linked &&
+          (parentGoalId ||
+            (op.blockedByRefs?.length ?? 0) +
+              (op.blockedByTrackIds?.length ?? 0) >
+              0)
+        ) {
+          failPlanStep(
+            i,
+            `a live goal named "${op.name}" already exists in this project (${track.id}); the plan would place it or make it wait — rename the goal step, or file the sessions with its trackId`
+          );
+        }
+      }
+      // Goal → goal `blocked_by`, once every goal exists (either direction).
+      for (const result of trackResults) {
+        const op = operations[result.opIndex];
+        if (op.op !== "create_track") continue;
+        const blockerTrackIds = [
+          ...(op.blockedByRefs ?? []).map((ref) =>
+            resolveCompositeRef(refToRealId, ref)
+          ),
+          ...(op.blockedByTrackIds ?? []),
+        ];
+        if (blockerTrackIds.length === 0) continue;
+        currentOpIndex = result.opIndex;
+        const { linkIds } = await planCallers.trackCaller.addBlockers({
+          trackId: result.trackId,
+          blockerTrackIds,
+        });
+        result.blockerLinkIds = linkIds;
+      }
+
       // ── Plan pass P1 — SESSIONS, parents before children ───────────────
       for (const i of sessionOpsRootFirst(operations)) {
         const op = operations[i];
         if (op.op !== "create_session") continue;
         currentOpIndex = i;
+        // The parent, when it exists already: an existing id, or an in-plan
+        // session created earlier in this pass (looked up among the sessions
+        // only, so a ref naming another kind never reaches the door). A parent
+        // not created yet falls back to the P2 edge alone.
+        const inPlanParent = op.parentRef
+          ? sessionResults.find((s) => s.ref === op.parentRef)
+          : undefined;
+        const parentSessionId =
+          op.parentSessionId ?? inPlanParent?.sessionId ?? null;
         const session = await planCallers.sessionCaller.create({
           title: op.title ?? null,
           goal: op.goal,
@@ -1940,6 +2655,16 @@ export async function materializeCompositeGraph(
               : null),
           expectedOutputs: op.expectedOutputs ?? [],
           criteria: op.criteria ?? [],
+          parentSessionId,
+          ...(op.startNow === true ? { startNow: true } : {}),
+          ...(waiting.has(op.ref) ? { awaitsBlockers: true } : {}),
+          ...(op.plannedFor ? { plannedFor: op.plannedFor } : {}),
+          ...(op.dueBy ? { dueBy: op.dueBy } : {}),
+          trackId:
+            op.trackId ??
+            (op.trackRef
+              ? resolveCompositeRef(refToRealId, op.trackRef)
+              : null),
         });
         registerEntityRef(refToRealId, i, op.ref, session.id, false);
         sessionResults.push({
@@ -1947,6 +2672,51 @@ export async function materializeCompositeGraph(
           opIndex: i,
           sessionId: session.id,
           ...(session.linked ? { linked: true } : {}),
+        });
+      }
+
+      // ── Plan pass P2r — RE-PLAN EDITS on existing steps ─────────────────
+      // BEFORE any edge is added: a re-plan that reverses a dependency drops
+      // A → B before it adds B → A, so the cycle refusal never meets the edge
+      // it is replacing. A step's own fields go through THE session update
+      // door, then the blocked_by edges the re-plan drops.
+      for (let i = 0; i < operations.length; i++) {
+        const op = operations[i];
+        if (op.op !== "update_session") continue;
+        currentOpIndex = i;
+        const { before, after } = await planCallers.sessionCaller.update({
+          sessionId: op.sessionId,
+          patch: op.patch,
+        });
+        sessionUpdateResults.push({
+          ref: op.ref,
+          opIndex: i,
+          sessionId: op.sessionId,
+          before,
+          after,
+        });
+      }
+      for (let i = 0; i < operations.length; i++) {
+        const op = operations[i];
+        if (op.op !== "remove_link") continue;
+        currentOpIndex = i;
+        const toKind: PlanBlockerKind = op.toEntityId
+          ? "entity"
+          : op.toTrackId
+            ? "track"
+            : "session";
+        const toId = op.toEntityId ?? op.toTrackId ?? op.toSessionId ?? "";
+        const { removed } = await planCallers.linkCaller.remove({
+          fromSessionId: op.fromSessionId,
+          toKind,
+          toId,
+        });
+        linkRemovalResults.push({
+          opIndex: i,
+          fromSessionId: op.fromSessionId,
+          toKind,
+          toId,
+          removed,
         });
       }
 
@@ -1974,6 +2744,39 @@ export async function materializeCompositeGraph(
           requested: {
             from: "ref" in edge.from ? edge.from.ref : edge.from.sessionId,
             to: "ref" in edge.to ? edge.to.ref : edge.to.sessionId,
+          },
+          ...(link.linkId ? { linkId: link.linkId } : {}),
+          ...(link.preExisting ? { preExisting: true as const } : {}),
+        });
+      }
+
+      // ── Plan pass P2x — STEP → DECISION / GOAL edges ───────────────────
+      // After every session and goal exists (P1, PT), and every entity (pass
+      // 1): THE governed dependency door, approved by this plan.
+      for (const edge of planCrossKindEdges(operations)) {
+        currentOpIndex = edge.opIndex;
+        const fromSessionId =
+          "ref" in edge.from
+            ? resolveCompositeRef(refToRealId, edge.from.ref)
+            : edge.from.sessionId;
+        const toId =
+          "ref" in edge.to
+            ? resolveCompositeRef(refToRealId, edge.to.ref)
+            : edge.to.id;
+        const link = await planCallers.linkCaller.createCrossKind({
+          fromSessionId,
+          toKind: edge.to.kind,
+          toId,
+          ...(edge.option ? { option: edge.option } : {}),
+        });
+        crossLinkResults.push({
+          opIndex: edge.opIndex,
+          fromSessionId,
+          toKind: edge.to.kind,
+          toId,
+          requested: {
+            from: "ref" in edge.from ? edge.from.ref : edge.from.sessionId,
+            to: "ref" in edge.to ? edge.to.ref : edge.to.id,
           },
           ...(link.linkId ? { linkId: link.linkId } : {}),
           ...(link.preExisting ? { preExisting: true as const } : {}),
@@ -2063,50 +2866,6 @@ export async function materializeCompositeGraph(
       }
     }
 
-    // ── Pass 4 — DRAFT PROCESS ops (capture → process) ────────────────────
-    // Through the EXISTING `playbooks.create` door, always `status: "draft"`
-    // (forced here, whatever the op says). Per-op resilient like the Rule
-    // Loop config ops: a failed draft never discards the capture beside it.
-    for (let i = 0; i < operations.length; i++) {
-      const op = operations[i];
-      if (op.op !== "create_playbook") continue;
-      currentOpIndex = i;
-      if (!options?.playbookCaller) {
-        // Unreachable — the fail-closed preflight above already refused this
-        // batch. Kept as a narrowing guard that THROWS (never skips).
-        throw new Error(
-          "materializeCompositeGraph: create_playbook op reached pass execution with no playbookCaller (preflight bypassed)"
-        );
-      }
-      try {
-        const created = await options.playbookCaller.create({
-          name: op.name,
-          ...(op.description ? { description: op.description } : {}),
-          goalTemplate: op.goalTemplate,
-          subjectProfile: {
-            profileSlug: op.subjectProfile.profileSlug,
-            ...(op.subjectProfile.statusProperty
-              ? { statusProperty: op.subjectProfile.statusProperty }
-              : {}),
-          },
-          status: "draft",
-        });
-        registerEntityRef(refToRealId, i, op.ref, created.id, false);
-        playbookResults.push({
-          ref: op.ref,
-          opIndex: i,
-          playbookId: created.id,
-          status: "draft",
-        });
-      } catch (err) {
-        logger.warn(
-          { err, ref: op.ref, name: op.name },
-          "Skipping create_playbook op (batch continues)"
-        );
-        failPlanStep(i, err);
-      }
-    }
-
     // ── Pass 5 — LISTS (`create_view`) ─────────────────────────────────────
     // LAST, so every member ref resolves against the fully populated map
     // (entities from pass 1, a group container included). Through the
@@ -2134,16 +2893,33 @@ export async function materializeCompositeGraph(
         const containerEntityId = op.containerRef
           ? resolveCompositeRef(refToRealId, op.containerRef)
           : undefined;
+        // Pinned to an import's project that was not made: not made either.
+        if (projectNotMade(op.projectRef)) {
+          logger.warn(
+            { ref: op.ref, projectRef: op.projectRef },
+            "Skipping create_view op: its project was not made (batch continues)"
+          );
+          continue;
+        }
+        const pinnedProjectId =
+          op.projectId ??
+          (op.projectRef
+            ? resolveCompositeRef(refToRealId, op.projectRef)
+            : undefined);
+        const viewWorkspaceId = spaceOf(op);
         const created = await options.viewCaller.create({
           name: op.name,
           viewType: op.viewType,
-          ...(op.workspaceId ? { workspaceId: op.workspaceId } : {}),
+          ...(viewWorkspaceId ? { workspaceId: viewWorkspaceId } : {}),
           ...(op.scopeProfileSlugs?.length
             ? { scopeProfileSlugs: op.scopeProfileSlugs }
             : {}),
           entityIds,
           ...(containerEntityId ? { containerEntityId } : {}),
           ...(op.config ? { config: op.config } : {}),
+          ...(op.filters?.length ? { filters: op.filters } : {}),
+          ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
+          ...(op.stableKey ? { stableKey: op.stableKey } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, created.id, false);
         viewResults.push({
@@ -2181,7 +2957,7 @@ export async function materializeCompositeGraph(
           name: op.name,
           rendererSource: op.rendererSource,
           ...(op.description ? { description: op.description } : {}),
-          workspaceId: op.workspaceId ?? null,
+          workspaceId: spaceOf(op) ?? null,
           ...(op.contentKind ? { contentKind: op.contentKind } : {}),
         });
         cellKeyByRef.set(op.ref, defined.typeKey);
@@ -2222,12 +2998,16 @@ export async function materializeCompositeGraph(
             `bind_renderer "${op.ref}": its cell "${op.cellRef}" was not defined, so there is nothing to bind`
           );
         }
+        // A target this batch made (`target.ref`) resolves to its real id.
+        const targetId = op.target.ref
+          ? resolveCompositeRef(refToRealId, op.target.ref)
+          : (op.target.id as string);
         const bound = await options.rendererCaller.bind({
           targetKind: op.target.kind,
-          targetId: op.target.id,
+          targetId,
           slot: op.slot,
           scope: op.scope,
-          workspaceId: op.workspaceId ?? null,
+          workspaceId: spaceOf(op) ?? null,
           cellKey,
         });
         rendererResults.push({
@@ -2235,7 +3015,7 @@ export async function materializeCompositeGraph(
           opIndex: i,
           bindingId: bound.bindingId,
           targetKind: op.target.kind,
-          targetId: op.target.id,
+          targetId,
           slot: op.slot,
           scope: op.scope,
           cellKey,
@@ -2269,6 +3049,8 @@ export async function materializeCompositeGraph(
           operations,
           result: buildResult(),
           failedOpIndex: currentOpIndex,
+          ...(memberFailures?.length ? { memberFailures } : {}),
+          ...(waitingOps.length > 0 ? { waiting: waitingOps } : {}),
         });
       }
       throw err;
@@ -2314,6 +3096,24 @@ export async function materializeCompositeGraph(
     progress.phase = "finishing";
     progress.done = progress.total;
     await options.onProgress({ ...progress });
+  }
+  // Applied what it could, but not all of it: the first failed member's own
+  // error is thrown (its class and sentence are the request's), carrying what
+  // landed, every failed member and every op waiting on one.
+  const firstFailure = memberFailures?.[0];
+  if (firstFailure) {
+    const err =
+      firstFailure.error && typeof firstFailure.error === "object"
+        ? firstFailure.error
+        : new Error(String(firstFailure.error));
+    PARTIAL_BY_ERROR.set(err, {
+      operations,
+      result: buildResult(),
+      failedOpIndex: firstFailure.opIndex,
+      memberFailures: memberFailures!,
+      ...(waitingOps.length > 0 ? { waiting: waitingOps } : {}),
+    });
+    throw err;
   }
   return buildResult();
 }

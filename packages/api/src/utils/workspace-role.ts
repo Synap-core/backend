@@ -15,18 +15,20 @@ import {
 } from "@synap-core/types/console";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
-import { db, eq, and, inArray, isNull } from "@synap/database";
+import {
+  db,
+  eq,
+  and,
+  inArray,
+  getWorkspaceMembership,
+  podAdmins,
+  podRoleOf,
+} from "@synap/database";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 
 /** The caller's role in a workspace, or undefined if not a member. */
 export async function getWorkspaceRole(userId: string, workspaceId: string) {
-  const membership = await db.query.workspaceMembers.findFirst({
-    where: and(
-      eq(workspaceMembers.workspaceId, workspaceId),
-      eq(workspaceMembers.userId, userId)
-    ),
-    columns: { role: true },
-  });
+  const membership = await getWorkspaceMembership(db, workspaceId, userId);
   return membership?.role;
 }
 
@@ -74,46 +76,143 @@ export async function isPodAdmin(userId: string): Promise<boolean> {
 export type PodAdminRole = (typeof POD_ADMIN_ROLES)[number];
 
 /**
- * The person's pod-admin role — `owner` or `admin` of the `pod-admin` system
- * workspace — or null when they are neither. The query behind `isPodAdmin`, so
- * the two can never disagree; a FAILED read throws, never reads as null.
+ * The person's pod-admin role — `owner` or `admin` of the pod — or null when
+ * they are neither. The query behind `isPodAdmin`, so the two can never
+ * disagree; a FAILED read throws, never reads as null. A wrapper of THE
+ * reader, `podRoleOf` (@synap/database utils/pod-role.ts, R3 W2): it answers
+ * from the live Pod Admin space and compares `pod_members` in shadow. `db`
+ * is passed on purpose: the reader then uses this package's client.
  */
 export async function getPodAdminRole(
   userId: string
 ): Promise<PodAdminRole | null> {
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    // An archived pod-admin space grants no admin power: the same rule as
-    // `projectPodUserAccess` (@synap/database), so the two reads never split.
-    where: and(
-      eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
-      isNull(workspaces.archivedAt)
-    ),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return null;
-  const membership = await db.query.workspaceMembers.findFirst({
-    where: and(
-      eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-      eq(workspaceMembers.userId, userId),
-      inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
-    ),
-    columns: { role: true },
-  });
-  return (membership?.role as PodAdminRole | undefined) ?? null;
+  return podRoleOf(userId, db);
 }
 
 /**
- * Does `target`'s pod-admin role outrank `actor`'s? The owner outranks an
- * admin, an admin outranks everyone else. A pod admin may not act on the
- * account of someone above them (e.g. unlink the owner's sign-in).
+ * Every pod admin's role in ONE read (the batched twin of
+ * {@link getPodAdminRole}, same rule: THE reader `podAdmins`) — for a door
+ * that reads many people at once ("Who can do what", `access.list`). A
+ * person absent from the map is not a pod admin; a FAILED read throws.
+ */
+export async function podAdminRolesOf(): Promise<Map<string, PodAdminRole>> {
+  const { admins } = await podAdmins(db);
+  return new Map(admins.map((a) => [a.userId, a.role]));
+}
+
+/**
+ * Does `target`'s role outrank `actor`'s? The owner outranks an admin, an
+ * admin outranks everyone else. A pod admin may not act on the account of
+ * someone above them (e.g. unlink the owner's sign-in), and a space manager
+ * may not change or remove a member above them (`mayActOnMember`). The same
+ * rank reads a pod-admin role and a space role: both are owner > admin > the
+ * rest.
  */
 export function podAdminRoleOutranks(
-  target: PodAdminRole | null,
-  actor: PodAdminRole | null
+  target: string | null | undefined,
+  actor: string | null | undefined
 ): boolean {
-  const rank = (role: PodAdminRole | null) =>
+  const rank = (role: string | null | undefined) =>
     role === "owner" ? 2 : role === "admin" ? 1 : 0;
   return rank(target) > rank(actor);
+}
+
+/**
+ * May a member holding `actorRole` in a space change or remove a member
+ * holding `targetRole` there? Only a manager of the space (owner or admin),
+ * and only someone the target does not outrank: an admin never demotes or
+ * removes an owner, an editor changes nobody's role. Pure: the rule
+ * `assertMayManageMember` and `removeFromPod` share. The last-owner rule is
+ * separate (it needs a count).
+ */
+export function mayActOnMember(
+  actorRole: string | null | undefined,
+  targetRole: string | null | undefined
+): boolean {
+  return (
+    isSpaceManageRole(actorRole) && !podAdminRoleOutranks(targetRole, actorRole)
+  );
+}
+
+/**
+ * THE guard for changing a member's role or removing a member from a space
+ * (owner protection): the actor manages the space and is not outranked by the
+ * target (`mayActOnMember`), and the space's last owner is never demoted or
+ * removed. Called by the doors AFTER the governance gate granted the write,
+ * so a proposal's replay checks its approver. Throws FORBIDDEN, or
+ * BAD_REQUEST for the last owner. A failed read throws.
+ */
+export async function assertMayManageMember(args: {
+  actorId: string;
+  workspaceId: string;
+  targetUserId: string;
+  /** The role the target ends with; `null` = removed from the space. */
+  newRole: string | null;
+}): Promise<void> {
+  const { actorId, workspaceId, targetUserId, newRole } = args;
+  const rows = await db.query.workspaceMembers.findMany({
+    where: and(
+      eq(workspaceMembers.workspaceId, workspaceId),
+      inArray(workspaceMembers.userId, [actorId, targetUserId])
+    ),
+    columns: { userId: true, role: true },
+  });
+  const actorRole = rows.find((r) => r.userId === actorId)?.role;
+  const targetRole = rows.find((r) => r.userId === targetUserId)?.role;
+  if (!mayActOnMember(actorRole, targetRole)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: isSpaceManageRole(actorRole)
+        ? "You cannot change or remove a member whose role is above yours."
+        : "Only the space's owners and admins can change or remove its members.",
+    });
+  }
+  if (targetRole === "owner" && newRole !== "owner") {
+    const owners = await db.query.workspaceMembers.findMany({
+      where: and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.role, "owner")
+      ),
+      columns: { userId: true },
+    });
+    if (owners.length <= 1) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Cannot demote or remove the last owner of a space. Make another member an owner first.",
+      });
+    }
+  }
+}
+
+/**
+ * In the `pod-admin` system space, only the pod's OWNER changes a role or
+ * removes a member (founder, 15 Dec 2026): a role there IS pod admin, so an
+ * admin who could grant or remove it would hand out or take away the pod
+ * itself. Admins keep their rights in every other space. A no-op for any
+ * other space; called by the doors next to `assertMayManageMember`. Throws
+ * FORBIDDEN; a failed read throws.
+ */
+export async function assertPodOwnerForPodAdminSpace(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const ws = await db.query.workspaces.findFirst({
+    where: eq(workspaces.id, args.workspaceId),
+    columns: { systemSlug: true },
+  });
+  if (ws?.systemSlug !== POD_ADMIN_SYSTEM_SLUG) return;
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (actor?.role !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the pod's owner can make or remove a pod admin.",
+    });
+  }
 }
 
 /**
@@ -132,7 +231,7 @@ export async function canManageMcpServer(
  * THE management gate for an `mcp_servers` row — every door that writes one
  * (the settings router and the capability applier) calls it. Same scope rule as
  * `canManageMcpServer`; `level: "owner"` narrows a workspace row to its owner
- * (approval). Throws FORBIDDEN.
+ * or a pod admin (approval). Throws FORBIDDEN.
  */
 export async function requireServerManager(
   userId: string,
@@ -145,10 +244,14 @@ export async function requireServerManager(
   }
   const role = await getWorkspaceRole(userId, workspaceId);
   if (level === "owner") {
-    if (role !== "owner") {
+    // A pod admin approves too: the operator of a managed pod is copied into
+    // spaces as `admin`, never `owner`, and already approves pod-wide servers
+    // (whose tools reach every space), a wider act than one space's.
+    if (role !== "owner" && !(await isPodAdmin(userId))) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "Only workspace owners can approve MCP server tool access.",
+        message:
+          "Only workspace owners and pod admins can approve MCP server tool access.",
       });
     }
     return;
@@ -187,28 +290,11 @@ export async function requireServerManager(
 export async function materializePodAdminsIntoWorkspace(
   workspaceId: string
 ): Promise<void> {
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    where: eq(workspaces.systemSlug, "pod-admin"),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return;
-
-  const podAdmins = await db.query.workspaceMembers.findMany({
-    where: and(
-      eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-      inArray(workspaceMembers.role, ["owner", "admin"])
-    ),
-    columns: { userId: true, role: true },
-  });
-  if (podAdmins.length === 0) return;
-
-  // One row per user, owner-first: a user who is both owner and admin of the
-  // pod-admin workspace materializes as `owner`.
-  const roleByUser = new Map<string, "owner" | "admin">();
-  for (const m of podAdmins) {
-    if (roleByUser.get(m.userId) === "owner") continue;
-    roleByUser.set(m.userId, m.role === "owner" ? "owner" : "admin");
-  }
+  // THE reader (R3 W2): the live Pod Admin space's owner and admins, one row
+  // per person, owner first (a person both owner and admin is `owner`).
+  const { admins } = await podAdmins(db);
+  if (admins.length === 0) return;
+  const roleByUser = new Map(admins.map((a) => [a.userId, a.role]));
 
   await db
     .insert(workspaceMembers)

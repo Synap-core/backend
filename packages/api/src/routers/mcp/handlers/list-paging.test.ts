@@ -48,6 +48,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { readHandlers } from "./read.js";
 import { sessionHandlers } from "./session.js";
+import { parseToolArgs } from "../define-tool.js";
 import type { McpToolContext } from "./shared.js";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -117,13 +118,21 @@ beforeAll(async () => {
   // order stable across pages.
   for (let i = 0; i < SESSION_COUNT; i++) {
     await h.client!.query(
-      `insert into focus_sessions (id, user_id, goal, status, started_at, created_at, updated_at, track_id)
-       values (gen_random_uuid(), $1, $2, 'active', $3, now(), now(), $4)`,
+      `insert into focus_sessions (id, user_id, goal, status, started_at, created_at, updated_at, track_id, metadata)
+       values (gen_random_uuid(), $1, $2, 'active', $3, now(), now(), $4, $5)`,
       [
         USER,
         `Goal ${i}`,
         new Date(Date.UTC(2026, 9, 1, 0, Math.floor(i / 2))),
         i < TRACK_SESSION_COUNT ? TRACK : null,
+        // One planned step (B5): its dates ride on metadata.
+        i === 0
+          ? JSON.stringify({
+              plannedFor: "2027-01",
+              dueBy: "2027-01-31",
+              prompt: "long prompt",
+            })
+          : null,
       ]
     );
   }
@@ -198,11 +207,12 @@ describe("synap_get_entities — sort", () => {
     expect(getEntities.mock.calls[0]![0]).not.toHaveProperty("orderBy");
   });
 
-  it("an unknown sortBy is an error, never a silently unsorted list", async () => {
-    getEntities.mockClear();
-    const out = await call({ sortBy: "dueDate" });
-    expect(out.error).toMatch(/Unsupported sort/);
-    expect(getEntities).not.toHaveBeenCalled();
+  it("an unknown sortBy is refused at the door, never a silently unsorted list", () => {
+    const out = parseToolArgs("synap_get_entities", { sortBy: "dueDate" });
+    expect(out.ok).toBe(false);
+    expect(out.ok ? "" : JSON.stringify(out.result.content)).toMatch(
+      /invalid input[\s\S]*sortBy/
+    );
   });
 
   it("'who haven't I spoken to in a month' reaches the list door whole", async () => {
@@ -264,6 +274,17 @@ describe("synap_list_sessions — pages past 50", () => {
     );
     expect(out.count).toBe(TRACK_SESSION_COUNT);
     for (const r of out.sessions) expect(r.trackId).toBe(TRACK);
+    // A planned step's dates are on its lean row (ticket d37eed); a step with
+    // none carries no date key, and the row never carries metadata.
+    const dated = out.sessions.filter(
+      (r: Record<string, unknown>) => "plannedFor" in r
+    );
+    expect(dated).toHaveLength(1);
+    expect(dated[0]).toMatchObject({
+      plannedFor: "2027-01",
+      dueBy: "2027-01-31",
+    });
+    expect(dated[0]).not.toHaveProperty("metadata");
   });
 
   it("lean is the default row; full keeps every column", async () => {
@@ -310,13 +331,12 @@ describe("synap_list_sessions — pages past 50", () => {
     expect(out.unknownFields).toEqual(["nope"]);
   });
 
-  it("an unknown detail is named, not silently lean", async () => {
-    const out = json(
-      (await sessionHandlers.synap_list_sessions!(
-        ctx("synap_list_sessions", { detail: "huge" })
-      )) as { content: Array<{ text?: string }> }
+  it("an unknown detail is refused at the door, not silently lean", () => {
+    const out = parseToolArgs("synap_list_sessions", { detail: "huge" });
+    expect(out.ok).toBe(false);
+    expect(out.ok ? "" : JSON.stringify(out.result.content)).toMatch(
+      /invalid input[\s\S]*detail/
     );
-    expect(out.error).toMatch(/Unknown detail 'huge'/);
   });
 
   it("still caps a page at 50", async () => {

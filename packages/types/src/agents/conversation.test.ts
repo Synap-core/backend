@@ -10,6 +10,7 @@ import {
   resolveAgentConversation,
   resolveAgentLaunch,
 } from "./conversation.js";
+import type { HarnessTemplate } from "./harnesses.js";
 
 const ID = "8c34a72b-b1c1-4c37-9c1f-02920b69ccb2";
 
@@ -125,5 +126,129 @@ describe("resolveAgentLaunch", () => {
     expect(
       resolveAgentLaunch({ agentType: "claude-code", model: null })?.command
     ).toBe("claude");
+  });
+});
+
+/**
+ * The facts come from the INSTALLED templates first, the floor second
+ * (decision 99fec634). Rows a looser rule would get wrong: a harness the
+ * floor cannot reopen but its template can (floor-only reader: no door); a
+ * template pattern that admits a hostile id (the command quotes it, never
+ * runs it); a third-party template of an official harness (Synap's own is
+ * read first, not whichever row comes first); a template that declares a
+ * launch and no reopen (no reopen door mixed from the floor's).
+ */
+describe("installed templates first, the floor second", () => {
+  const hermes: HarnessTemplate = {
+    slug: "hermes",
+    name: "Hermes Agent",
+    harness: "hermes",
+    launch: { program: "hermes", modelFlag: "-m" },
+    reopen: { idPattern: "[a-z0-9]{6}", args: ["chat", "--resume", "{id}"] },
+    doors: ["pod"],
+  };
+
+  it("a template's reopen is a door the floor does not have", () => {
+    const meta = { clientKey: "key:abc|conv:hermes:abc123" };
+    expect(resolveAgentConversation(meta)).toBeNull();
+    expect(resolveAgentConversation(meta, [hermes])).toEqual({
+      harness: "hermes",
+      conversationId: "abc123",
+      cwd: null,
+      resumeCommand: "hermes chat --resume abc123",
+    });
+    // Matched whole: a longer id is not this harness's.
+    expect(
+      resolveAgentConversation({ clientKey: "key:abc|conv:hermes:abc1234" }, [
+        hermes,
+      ])
+    ).toBeNull();
+  });
+
+  it("a loose template pattern still never reaches the shell unquoted", () => {
+    const loose = { ...hermes, reopen: { idPattern: ".+", args: ["{id}"] } };
+    expect(
+      resolveAgentConversation(
+        { clientKey: "key:abc|conv:hermes:x;rm -rf ~" },
+        [loose]
+      )?.resumeCommand
+    ).toBe("hermes 'x;rm -rf ~'");
+    expect(
+      resolveAgentLaunch({
+        agentType: "hermes",
+        templates: [{ ...hermes, launch: { program: "a;b" } }],
+      })?.command
+    ).toBe("'a;b'");
+  });
+
+  it("a template's launch and model flag open it", () => {
+    expect(
+      resolveAgentLaunch({ agentType: "hermes", model: "gpt-5" })
+    ).toBeNull();
+    expect(
+      resolveAgentLaunch({
+        agentType: "hermes",
+        model: "gpt-5",
+        templates: [hermes],
+      })
+    ).toEqual({ harness: "hermes", command: "hermes -m gpt-5" });
+  });
+
+  it("Synap's own template of a harness is read before a third party's", () => {
+    const official: HarnessTemplate = {
+      slug: "claude-code",
+      name: "Claude Code",
+      harness: "claude-code",
+      launch: null,
+    };
+    const thirdParty: HarnessTemplate = {
+      slug: "acme/claude-code",
+      name: "Acme Claude",
+      harness: "claude-code",
+      launch: { program: "acme-claude" },
+    };
+    // Official first in the list or last: its (empty) launch falls to the floor.
+    for (const templates of [
+      [thirdParty, official],
+      [official, thirdParty],
+    ]) {
+      expect(
+        resolveAgentLaunch({ agentType: "claude-code", templates })?.command
+      ).toBe("claude");
+    }
+  });
+
+  it("a template's launch without reopen gives no reopen door", () => {
+    expect(
+      resolveAgentConversation(
+        { clientKey: `key:abc|conv:claude-code:${ID}` },
+        [
+          {
+            slug: "claude-code",
+            name: "Claude Code",
+            harness: "claude-code",
+            launch: { program: "claude" },
+            reopen: null,
+          },
+        ]
+      )
+    ).toBeNull();
+  });
+
+  it("an empty template field reads the floor's (installed catalog without launch facts yet)", () => {
+    const installed: HarnessTemplate = {
+      slug: "claude-code",
+      name: "Claude Code",
+      harness: "claude-code",
+      launch: null,
+      reopen: null,
+      doors: null,
+    };
+    expect(
+      resolveAgentConversation(
+        { clientKey: `key:abc|conv:claude-code:${ID}` },
+        [installed]
+      )?.resumeCommand
+    ).toBe(`claude --resume ${ID}`);
   });
 });

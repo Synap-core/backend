@@ -4,9 +4,13 @@
  * One agent, the one body (`AgentObject`), drawn in two frames: its console
  * page `/agents/:id` (`agentHref`), which a row on Agents opens and where
  * `/open/agent/:id` sends a pod admin, and the `/open/agent/:id` receiver card
- * a member lands on from a link (it was a drawer until 2026-10-30; the drawer
- * drew these same sections). Where it stands, its scorecard, how its writes
- * land, and what the viewer may do to it.
+ * a member lands on from a link (it was a drawer until 2026-10-30).
+ *
+ * Its header says WHO (founder, 10–11 Dec 2026): who it works for, its role
+ * (a door to Permissions), its state (a word only for an exception) and
+ * Pause / Resume. Its body is four tabs (`agent-tabs.tsx`): Runs on · Knows ·
+ * May do · Activity. What gets a can't-start agent working leads, above the
+ * tabs (what drives it).
  *
  *   • Facts — the roster row (`agentUsers.list`, floored to the viewer: an
  *     agent in a space the viewer cannot see is not on it).
@@ -33,10 +37,21 @@
  * page then names it from the scorecard and says the rest is not visible.
  */
 
-import { Button, Chip, addToast } from "@heroui/react";
-import { Pause, Play, Plug, Trash2 } from "lucide-react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalHeader,
+  addToast,
+} from "@heroui/react";
+import { ChevronRight, MoreHorizontal, Pause, Play } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   agentPostureOfWriteMode,
   resolveAgentReachMark,
@@ -48,11 +63,8 @@ import {
 import { trpc } from "../../../../lib/trpc";
 import { useSetAgentPosture } from "../../presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
-import { formatRelative, readableError } from "../../../../lib/format";
-import { ExitLink } from "../../../../lib/exit-link";
-import { openIn } from "../../../../lib/open-in";
+import { formatRelative } from "../../../../lib/format";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
-import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { navHref } from "../../../../lib/console-nav";
 import { keysOfHolderHref } from "../../../(admin)/keys/_lib/key-model";
 import {
@@ -64,14 +76,27 @@ import {
 } from "../../../../lib/agent-writes/agent-writes";
 import { computerHref } from "../../../../lib/console-nav";
 import { WriteModeChoice } from "../../write-mode-choice";
-import { agentTrustDoor } from "./agent-trust-door";
+import { AgentApprovals, agentExceptionsHref } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
+import { AgentMove } from "./agent-move";
+import { AgentLiveRuns } from "./agent-live-runs";
+import { RunMark } from "./session-run";
+import { MOVE_ANCHOR } from "../agent-runs";
+import { focusAnchor } from "../fix-anchor";
+import { CommandLine } from "../../command-line";
+import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
+import { SynapAiAccess } from "../../access/synap-ai-access";
+import { AgentAccess } from "../../access/agent-access";
 import { objectViewsT } from "./copy";
 import {
   AGENT_PAUSE_NOTE,
+  agentListMark,
+  agentOwnerOf,
   agentReviewHref,
+  agentRunsOnOf,
   agentsByCreator,
   buildAgentRoster,
+  yourAiMark,
   hostComputerHref,
   isAgentPaused,
   keyCountsLine,
@@ -83,42 +108,78 @@ import {
   type AgentRowView,
   type AgentWakeView,
 } from "../../../(admin)/agents/_lib/agent-roster";
+import {
+  AgentStateMark,
+  OwnerFace,
+  type AgentOwnerFace,
+} from "../../../(admin)/agents/_lib/agent-list-row";
+import {
+  AgentRoleChip,
+  AgentRoleLead,
+  useAgentRoles,
+} from "../../../(admin)/agents/_lib/agent-role-chip";
+import { agentRoleFace } from "../../../(admin)/agents/_lib/agent-role";
+import {
+  en as agentsEn,
+  fr as agentsFr,
+} from "../../../(admin)/agents/_lib/copy";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import {
+  AgentKnowsTab,
+  ManagedModelLine,
+  RunsOnChoice,
+  SynapAiConnect,
+  TabDoor,
+} from "./agent-tabs";
 import { FactsGrid, type Fact } from "../facts-grid";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { personError } from "../../person-error";
+import { SectionTitle } from "../../../(admin)/components/section-title";
+
+const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
 /** Names a person by id: "You", their name from the pod's members, or null. */
 export type OwnerName = (userId: string | null | undefined) => string | null;
 
-/** The viewer's id and the `OwnerName` reader both agent frames use. */
+/**
+ * The viewer's id and the readers both agent frames use: `ownerName` names a
+ * person for a sentence ("You" for the viewer); `personName` is always their
+ * name, what an avatar's initials are read from (never "You": "YO").
+ */
 export function useAgentPeople(): {
   viewerId: string | null;
   ownerName: OwnerName;
+  personName: OwnerName;
 } {
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
   const members = trpc.workspaces.listPodMembers.useQuery(undefined, {
     staleTime: 60_000,
   });
   const viewerId = me.data?.id ?? null;
-  const ownerName = useMemo(() => {
+  return useMemo(() => {
     const byId = new Map(
       (members.data ?? []).map((m) => [m.id, m.name ?? m.email])
     );
-    return (userId: string | null | undefined): string | null => {
+    const personName = (userId: string | null | undefined): string | null =>
+      userId ? (byId.get(userId) ?? null) : null;
+    const ownerName = (userId: string | null | undefined): string | null => {
       if (!userId) return null;
       if (userId === viewerId) return "You";
       return byId.get(userId) ?? null;
     };
+    return { viewerId, ownerName, personName };
   }, [members.data, viewerId]);
-  return { viewerId, ownerName };
 }
 
 /** A titled block of the agent body. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-[12px] font-medium text-foreground">{title}</h3>
+      <SectionTitle title={title} />
       {children}
     </section>
   );
@@ -129,23 +190,41 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const FACT_LINK =
   "rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-export function agentFacts(
+export function agentFacts(...args: Parameters<typeof agentFactParts>): Fact[] {
+  const parts = agentFactParts(...args);
+  return [...parts.main, ...parts.details];
+}
+
+/**
+ * An agent's facts, in two parts (founder, 10–11 Dec 2026): `main`, what the
+ * Runs on tab's face says (its computer once, whether it can start, what
+ * acts for you); `details`, the machine detail one step away (where it came
+ * from, its keys, the last machine it was seen on).
+ */
+export function agentFactParts(
   view: AgentRowView,
   ownerName: OwnerName,
   /** The Keys list narrowed to this agent, for a viewer who may open Keys. */
   keysHref: string | null = null,
   /** Where its owner opens, for a frame that has a page for people. */
   ownerHref?: (userId: string) => string,
-  /** Its template and whether it can be woken (`agentUsers.roster`). */
-  wake: AgentWakeView = { kind: "unknown" }
-): Fact[] {
+  /** Its template and whether it can start (`agentUsers.roster`). */
+  wake: AgentWakeView = { kind: "unknown" },
+  /** The page's header already says who it works for. */
+  ownerInHeader = false,
+  /** Reads a failed fact again: `reach` the list, `wake` the roster. */
+  retry: { reach?: () => void; wake?: () => void } = {}
+): { main: Fact[]; details: Fact[] } {
+  const t = objectViewsT();
   const row = view.row;
   const reach = resolveAgentReachMark(row);
   const origin = originLine(row.origin, row.hostSeat);
   const owner = ownerName(row.createdByUserId);
   const computerHref = hostComputerHref(row);
-  return [
-    ...(owner
+  const main: Fact[] = [
+    // Who it answers to is the header's "Works for" on its page; a frame
+    // with no header line (`AgentFactsSection`) still lists it here.
+    ...(owner && !ownerInHeader
       ? [
           {
             label: "Answers to",
@@ -163,13 +242,11 @@ export function agentFacts(
           },
         ]
       : []),
-    ...(origin ? [{ label: "Came from", value: origin }] : []),
-    // The computer it runs on is the object; the key's host label is only
-    // the fallback for an agent that is not on one.
+    // The computer it runs on is the object, said once.
     ...(row.hostComputer && computerHref
       ? [
           {
-            label: "Runs on",
+            label: t("agent.runsOn.computer"),
             value: (
               <Link href={computerHref} className={FACT_LINK}>
                 {row.hostComputer.name}
@@ -177,9 +254,34 @@ export function agentFacts(
             ),
           },
         ]
-      : view.mark.host
-        ? [{ label: "Last machine", value: view.mark.host, mono: true }]
-        : []),
+      : []),
+    ...(reach
+      ? [
+          {
+            label: "Reach",
+            value: reach.error ? (
+              <ResourceRowError
+                compact
+                message={`${reach.label} — ${reachErrorSentence(reach.error.code)}`}
+                onRetry={retry.reach}
+              />
+            ) : (
+              reach.label
+            ),
+          },
+        ]
+      : []),
+    ...(row.operatedByViewer
+      ? [{ label: "Acts for", value: "You — it can see and pick up your work" }]
+      : []),
+    ...wakeFacts(wake, retry.wake),
+  ];
+  const details: Fact[] = [
+    ...(origin ? [{ label: "Came from", value: origin }] : []),
+    // The key's host label: only for an agent that is on no computer.
+    ...(!(row.hostComputer && computerHref) && view.mark.host
+      ? [{ label: "Last machine", value: view.mark.host, mono: true }]
+      : []),
     {
       label: "Keys",
       value: keysHref ? (
@@ -190,73 +292,151 @@ export function agentFacts(
         keyCountsLine(row)
       ),
     },
-    ...(reach
-      ? [
-          {
-            label: "Reach",
-            value: reach.error ? (
-              <span className="text-status-down">
-                {reach.label} — {reachErrorSentence(reach.error.code)}
-              </span>
-            ) : (
-              reach.label
-            ),
-          },
-        ]
-      : []),
-    ...(row.operatedByViewer
-      ? [{ label: "Acts for", value: "You — it can see and pick up your work" }]
-      : []),
-    ...wakeFacts(wake),
   ];
+  return { main, details };
 }
 
 /**
- * Its template, and whether the pod can get it working. When it can't, the
- * reason and the fix in plain words, with the door the fix names: the
- * command to run (with its name), or its computer's page.
+ * Its template, and whether the pod can get it working, as one word. When it
+ * can't, why and the fix are not a fact: they lead the page (the header's
+ * mark, `AgentCantStartMark`, and the first section, `AgentStartFix`).
  */
-function wakeFacts(wake: AgentWakeView): Fact[] {
+function wakeFacts(wake: AgentWakeView, onRetry?: () => void): Fact[] {
+  const t = objectViewsT();
   if (wake.kind === "unknown") return [];
   if (wake.kind === "unavailable")
     return [
       {
-        label: "Wake",
+        label: t("agent.start.label"),
         value: (
-          <span className="text-status-down">
-            Couldn&apos;t load whether it can be woken.
-          </span>
+          <ResourceRowError
+            compact
+            message={t("agent.start.failed")}
+            onRetry={onRetry}
+          />
         ),
       },
     ];
   return [
     // The pod's own agents need no template: name one only when there is.
     ...(wake.template ? [{ label: "Template", value: wake.template }] : []),
-    {
-      label: "Wake",
-      value: wake.cantWake ? (
-        <span className="flex flex-col gap-1">
-          <span className="text-status-down">
-            {wake.state}
-            {wake.why ? `: ${wake.why}` : ""}
-          </span>
-          {wake.fix && <span>{wake.fix}</span>}
-          {wake.command && (
-            <code className="w-fit rounded bg-content2 px-1.5 py-0.5 font-mono text-[11.5px]">
-              {wake.command}
-            </code>
-          )}
-          {wake.fixHref && (
-            <Link href={wake.fixHref} className={FACT_LINK}>
-              Open its computer
-            </Link>
-          )}
-        </span>
-      ) : (
-        wake.state
-      ),
-    },
+    { label: t("agent.start.label"), value: wake.state },
   ];
+}
+
+/**
+ * "● Can’t start · No computer": the header's mark when the pod cannot get
+ * this agent working, beside its one-sentence summary. Nothing otherwise.
+ */
+function AgentCantStartMark({ wake }: { wake: AgentWakeView }) {
+  if (wake.kind !== "known" || !wake.cantWake) return null;
+  return (
+    <span className="mr-2 inline-flex" data-agent="cant-start">
+      <RunMark
+        tone="warning"
+        label={wake.why ? `${wake.state} · ${wake.why}` : wake.state}
+      />
+    </span>
+  );
+}
+
+/**
+ * What gets a can't-start agent working, first on its page (what drives
+ * it): the fix in one sentence, the command its computer runs (for that
+ * computer's OS, with its one Copy), and the page the fix names. Omitted
+ * when it can start, or when the pod names no fix.
+ */
+function AgentStartFix({
+  wake,
+  filled,
+  agentUserId,
+  agentName,
+  mayResume,
+  mayMove,
+}: {
+  wake: AgentWakeView;
+  /** The page's one filled button, when its header has no primary. */
+  filled: boolean;
+  agentUserId: string;
+  agentName: string;
+  /** The viewer may pause or resume it (its owner or a pod admin). */
+  mayResume: boolean;
+  /** This page draws its "Computer" section (where it is moved onto one). */
+  mayMove: boolean;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const resume = trpc.agentUsers.setPaused.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.agentUsers.list.invalidate(),
+        utils.agentUsers.roster.invalidate(),
+      ]);
+    },
+    onError: (err) => {
+      redirectToLoginIfUnauthorized(err);
+    },
+  });
+  if (wake.kind !== "known" || !wake.cantWake || !wake.fix) return null;
+  const style = {
+    size: "sm" as const,
+    radius: "md" as const,
+    color: filled ? ("primary" as const) : ("default" as const),
+    variant: filled ? ("solid" as const) : ("flat" as const),
+    className: "self-start",
+  };
+  // The act that fixes it, here: resume it in place; put the reader on its
+  // Computer section; else the page the fix names. None the viewer can't do.
+  let act: ReactNode = null;
+  if (wake.reason === "paused") {
+    act = mayResume ? (
+      <Button
+        {...style}
+        isLoading={resume.isPending}
+        onPress={() => resume.mutate({ agentUserId, paused: false })}
+      >
+        {t("run.resume", { agent: agentName })}
+      </Button>
+    ) : null;
+  } else if (wake.reason === "no_computer") {
+    act = mayMove ? (
+      <Button {...style} onPress={() => focusAnchor(MOVE_ANCHOR)}>
+        {t("run.door.move")}
+      </Button>
+    ) : null;
+  } else if (wake.fixHref) {
+    act = (
+      <Button as={Link} href={wake.fixHref} {...style}>
+        {wake.fixKind === "marketplace"
+          ? t("run.door.marketplace")
+          : t("run.door.computer")}
+      </Button>
+    );
+  }
+  return (
+    <Section title={t("agent.start.title")}>
+      <p className="text-[12.5px] text-foreground/75">{wake.fix}</p>
+      {wake.setup && (
+        <>
+          <CommandLine command={wake.setup.command} />
+          {wake.setup.note && (
+            <p className="text-[12px] text-foreground/65">{wake.setup.note}</p>
+          )}
+          {wake.setup.noteCommand && (
+            <CommandLine command={wake.setup.noteCommand} />
+          )}
+        </>
+      )}
+      {resume.error && (
+        <WriteRefusal
+          focus
+          title={t("run.resumeFailed", { agent: agentName })}
+          detail={writeRefusalDetail(resume.error)}
+        />
+      )}
+      {act}
+    </Section>
+  );
 }
 
 /** The facts as a drawer section. */
@@ -295,6 +475,7 @@ export function AgentScorecard({
   ownerId: string | null | undefined;
   ownerName: OwnerName;
 }) {
+  const t = objectViewsT();
   const card = trpc.diagnose.agent.useQuery(
     { agentId },
     { enabled: readable, staleTime: 60_000 }
@@ -303,7 +484,7 @@ export function AgentScorecard({
   if (!readable) {
     const owner = ownerName(ownerId);
     return (
-      <Section title="Scorecard">
+      <Section title={t("scorecard.title")}>
         <p className="text-[12.5px] text-foreground/65">
           {owner
             ? `Only the agent's owner (${owner}) or a pod admin can see its scorecard.`
@@ -315,27 +496,18 @@ export function AgentScorecard({
 
   if (card.isLoading) {
     return (
-      <Section title="Scorecard">
+      <Section title={t("scorecard.title")}>
         <div className="h-16 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
       </Section>
     );
   }
   if (card.isError || !card.data || "error" in card.data) {
     return (
-      <Section title="Scorecard">
-        <div className="flex items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            Couldn&apos;t load the scorecard.
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void card.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+      <Section title={t("scorecard.title")}>
+        <ResourceRowError
+          message={t("scorecard.failed")}
+          onRetry={() => void card.refetch()}
+        />
       </Section>
     );
   }
@@ -343,7 +515,7 @@ export function AgentScorecard({
   const s = card.data;
   if (s.counts.total === 0) {
     return (
-      <Section title="Scorecard">
+      <Section title={t("scorecard.title")}>
         <p className="text-[12.5px] text-foreground/65">
           It has not proposed a change you can see yet.
         </p>
@@ -351,16 +523,16 @@ export function AgentScorecard({
     );
   }
   return (
-    <Section title="Scorecard">
+    <Section title={t("scorecard.title")}>
       <p className="text-[12.5px] text-foreground">
         {percent(s.rates.approveRate)} of its last {s.counts.total} changes were
         approved, {percent(s.rates.rejectRate)} refused.
       </p>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Approved" value={s.counts.approved} />
-        <Stat label="Refused" value={s.counts.rejected} />
-        <Stat label="Waiting" value={s.counts.pending} />
-        <Stat label="Edited first" value={s.counts.revised} />
+        <Stat label={t("scorecard.approved")} value={s.counts.approved} />
+        <Stat label={t("scorecard.refused")} value={s.counts.rejected} />
+        <Stat label={t("scorecard.waiting")} value={s.counts.pending} />
+        <Stat label={t("scorecard.edited")} value={s.counts.revised} />
       </dl>
       {s.rejectionReasons.length > 0 && (
         <p className="text-[12px] text-foreground/65">
@@ -395,18 +567,64 @@ function Stat({ label, value }: { label: string; value: number }) {
 // ─── Governance ─────────────────────────────────────────────────────
 
 /**
- * How its writes land: the one sentence, and — for the person who connected
- * it or a pod admin (`mayChange`, the server's own gate) — the control that
- * sets it pod-wide (`agentUsers.setPosture`, THE posture writer). Per-space
- * ask-first overrides stay listed under it: inside that space they win.
+ * May do's exceptions (UX review r2, 14 Dec 2026): READ here; the rules'
+ * home is Permissions › Exceptions, its one door, filtered to this agent.
+ * Rows are where (or what) and the shared verdict (`AgentApprovals`).
+ *
+ * Its posture (how its writes land) is different: it is the agent's OWN
+ * default, so its one home IS this page (lead decision, 14 Dec 2026), and
+ * Exceptions' posture rows link back here (`approvals-model`: way back
+ * "agent"). Its Everywhere row carries THE posture choice's one quiet Change
+ * (`agentUsers.setPosture`, in a dialog), for the person who connected it or
+ * a pod admin (`mayChange`, the server's own gate). This is its home, not a
+ * stopgap: keep it.
  */
 export function AgentGovernance({
   agentUserId,
   mayChange,
+  viewerIsPodAdmin,
 }: {
   agentUserId: string;
   mayChange: boolean;
+  /** Offers the door into the console. */
+  viewerIsPodAdmin: boolean;
 }) {
+  const t = objectViewsT();
+  const [choosing, setChoosing] = useState(false);
+  return (
+    <section className="flex flex-col gap-2" data-agent-exceptions="">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[12px] font-medium text-foreground">
+          {t("agent.approvals.title")}
+        </h3>
+        {viewerIsPodAdmin && (
+          <TabDoor
+            href={agentExceptionsHref(agentUserId)}
+            label={t("agent.exceptions.door")}
+          />
+        )}
+      </div>
+      <AgentApprovals
+        agentUserId={agentUserId}
+        readOnly={!viewerIsPodAdmin}
+        onChangeWrites={mayChange ? () => setChoosing(true) : undefined}
+      />
+      {choosing ? (
+        <Modal isOpen onOpenChange={(o) => !o && setChoosing(false)} size="lg">
+          <ModalContent>
+            <ModalHeader>{t("agent.writes.title")}</ModalHeader>
+            <ModalBody className="pb-6">
+              <AgentWritesChoice agentUserId={agentUserId} />
+            </ModalBody>
+          </ModalContent>
+        </Modal>
+      ) : null}
+    </section>
+  );
+}
+
+/** THE posture choice (`agentUsers.setPosture`), in May do's Change dialog. */
+function AgentWritesChoice({ agentUserId }: { agentUserId: string }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
   const gov = trpc.agentUsers.governance.useQuery(
@@ -433,90 +651,43 @@ export function AgentGovernance({
       });
     },
   });
+  if (gov.isLoading)
+    return (
+      <div className="h-10 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
+    );
+  if (gov.isError || !gov.data)
+    return (
+      <ResourceRowError
+        message={t("agent.writes.loadFailed")}
+        onRetry={() => void gov.refetch()}
+      />
+    );
   return (
-    <Section title="How its writes land">
-      {gov.isLoading ? (
-        <div className="h-10 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
-      ) : gov.error?.data?.code === "NOT_FOUND" ? (
-        // The door answers NOT_FOUND to anyone the agent does not answer to.
-        <p className="text-[12.5px] text-foreground/65">
-          Only its owner, the people it works for, or a pod admin can see how
-          its writes land.
+    <div className="flex flex-col gap-2">
+      <WriteModeChoice
+        label={t("agent.writes.title")}
+        // The pick shows while the pod saves it; a refused one falls back.
+        value={
+          setPosture.isPending && setPosture.variables
+            ? (setPosture.variables.posture ?? "pod-default")
+            : currentWriteMode(gov.data)
+        }
+        isDisabled={setPosture.isPending}
+        lines={writeModeLines(gov.data)}
+        onChange={(mode) =>
+          setPosture.mutate({
+            agentUserId,
+            posture: agentPostureOfWriteMode(mode),
+          })
+        }
+      />
+      <ComputerDecidesLine read={gov.data} />
+      {gov.data.postures.spaces.length > 0 && (
+        <p className="text-[12px] text-foreground/65">
+          {t("agent.writes.spacesNote")}
         </p>
-      ) : gov.isError || !gov.data ? (
-        <div className="flex items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            Couldn&apos;t load its governance.
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void gov.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
-      ) : (
-        <>
-          {mayChange ? (
-            <WriteModeChoice
-              label="How its writes land"
-              // The pick shows while the pod saves it; a refused one falls back.
-              value={
-                setPosture.isPending && setPosture.variables
-                  ? (setPosture.variables.posture ?? "pod-default")
-                  : currentWriteMode(gov.data)
-              }
-              isDisabled={setPosture.isPending}
-              lines={writeModeLines(gov.data)}
-              onChange={(mode) =>
-                setPosture.mutate({
-                  agentUserId,
-                  posture: agentPostureOfWriteMode(mode),
-                })
-              }
-            />
-          ) : (
-            <>
-              <p className="text-[12.5px] text-foreground">{gov.data.line}</p>
-              <p className="text-[12px] text-foreground/65">
-                {t("agent.writes.whoMay")}
-              </p>
-            </>
-          )}
-          <ComputerDecidesLine read={gov.data} />
-          {gov.data.postures.spaces.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <p className="text-[12px] text-foreground/65">
-                {t("agent.writes.spacesNote")}
-              </p>
-              <ul className="flex flex-col gap-1 text-[12px] text-foreground/65">
-                {gov.data.postures.spaces.map((sp) => (
-                  <li key={sp.workspaceId}>
-                    {t("agent.writes.space", {
-                      space: sp.name,
-                      mode: writeModeLabel(sp.posture),
-                    })}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {mayChange && (
-              <Link
-                href={navHref("settings")}
-                className="inline-flex min-h-6 items-center self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
-              >
-                {t("agent.writes.podDefault")}
-              </Link>
-            )}
-            <AgentTrustDoorLine agentUserId={agentUserId} />
-          </div>
-        </>
       )}
-    </Section>
+    </div>
   );
 }
 
@@ -548,112 +719,57 @@ function ComputerDecidesLine({
   );
 }
 
-/** Where this agent's trust is changed, for this viewer (`agent-trust-door.ts`). */
-function AgentTrustDoorLine({ agentUserId }: { agentUserId: string }) {
-  const door = agentTrustDoor(useConsoleRole(), agentUserId);
-  return door.kind === "link" ? (
-    <Link
-      href={door.href}
-      className="inline-flex min-h-6 items-center self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
-    >
-      {door.label}
-    </Link>
-  ) : (
-    <p className="text-[12px] text-foreground/65">{door.text}</p>
-  );
-}
-
-// ─── Paused ─────────────────────────────────────────────────────────
+// ─── Details ────────────────────────────────────────────────────────
 
 /**
- * Pause or resume it (`agentUsers.setPaused`). The state shows to anyone who
- * can open the agent; the button only to its owner or a pod admin
- * (`viewerCanDisconnect`, the pod's verdict). A pod that serves no `pausedAt`
- * draws nothing, never a guessed "running".
+ * The Runs on tab's "Details": the machine detail a person rarely needs
+ * (founder, 10–11 Dec 2026: no keys, OS user or duty on the tab's face).
+ * Closed, and open when the address asks for its Duty section (`#job`).
  */
-export function AgentPause({
-  row,
-}: {
-  row: {
-    id: string;
-    name?: string | null;
-    pausedAt?: string | Date | null;
-    viewerCanDisconnect?: boolean;
-  };
-}) {
-  const utils = trpc.useUtils();
-  const set = trpc.agentUsers.setPaused.useMutation({
-    onSuccess: async (res) => {
-      addToast({
-        title: res.pausedAt
-          ? `${row.name ?? "Agent"} paused`
-          : `${row.name ?? "Agent"} resumed`,
-        description: res.pausedAt
-          ? "It takes no work until you resume it."
-          : "It can be handed work again.",
-        color: "default",
-      });
-      await utils.agentUsers.list.invalidate();
-    },
-    onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't change this",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
-    },
-  });
-  if (row.pausedAt === undefined) return null;
-  const paused = isAgentPaused(row);
-  const mayChange = row.viewerCanDisconnect === true;
+function AgentDetails({ facts, job }: { facts: Fact[]; job: ReactNode }) {
+  const t = objectViewsT();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (window.location.hash === "#job") setOpen(true);
+  }, []);
+  if (facts.length === 0 && !job) return null;
   return (
-    <Section title={resolveActionLabel("pause", "imperative")}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Chip size="sm" variant="flat" color={paused ? "warning" : "default"}>
-          {resolveStatusLabel(paused ? "paused" : "active")}
-        </Chip>
-        <p className="text-[12.5px] text-foreground/75">
-          {paused && row.pausedAt
-            ? `Paused ${formatRelative(row.pausedAt)}. ${AGENT_PAUSE_NOTE}`
-            : "Pausing it stops new work until you resume it."}
-        </p>
+    <details
+      open={open || undefined}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      className="group flex flex-col"
+      data-agent-details=""
+    >
+      <summary className="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 self-start rounded-sm text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden
+          className="h-3.5 w-3.5 transition-transform group-open:rotate-90"
+        />
+        {t("agent.details")}
+      </summary>
+      <div className="flex flex-col gap-5 pt-3">
+        {facts.length > 0 && <FactsGrid facts={facts} columns={2} />}
+        {job}
       </div>
-      {mayChange ? (
-        <Button
-          variant="flat"
-          size="sm"
-          radius="md"
-          startContent={
-            paused ? (
-              <Play className="h-3.5 w-3.5" />
-            ) : (
-              <Pause className="h-3.5 w-3.5" />
-            )
-          }
-          className="self-start text-[12.5px]"
-          isLoading={set.isPending}
-          onPress={() => set.mutate({ agentUserId: row.id, paused: !paused })}
-        >
-          {resolveActionLabel(paused ? "resume" : "pause", "imperative")}
-        </Button>
-      ) : (
-        <p className="text-[12px] text-foreground/65">
-          Only its owner or a pod admin can pause it.
-        </p>
-      )}
-    </Section>
+    </details>
   );
 }
 
 // ─── Actions ────────────────────────────────────────────────────────
 
-export function AgentActions({
+/**
+ * The header's ⋯ menu (founder, 10–11 Dec 2026: Disconnect is never a red
+ * bar on the page): Disconnect when the pod says the viewer may, and Remove
+ * for a pod admin. Each opens its confirm, which names what it cuts. Nothing
+ * to offer: no menu.
+ */
+export function AgentMoreMenu({
   view,
   roster,
   viewerId,
   viewerIsPodAdmin,
   ownerName,
+  agentName,
   onRemoved,
 }: {
   view: AgentRowView;
@@ -662,8 +778,11 @@ export function AgentActions({
   /** Remove is pod-admin only (`removeByUserId`); offered to admins only. */
   viewerIsPodAdmin: boolean;
   ownerName: OwnerName;
+  /** The name the page's title gives it. */
+  agentName: string;
   onRemoved: () => void;
 }) {
+  const t = objectViewsT();
   const utils = trpc.useUtils();
   const row = view.row;
   const [confirm, setConfirm] = useState<null | "disconnect" | "remove">(null);
@@ -683,7 +802,7 @@ export function AgentActions({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Disconnect failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -706,7 +825,7 @@ export function AgentActions({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Remove failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -727,38 +846,49 @@ export function AgentActions({
 
   if (!view.mark.canDisconnect && !canRemove) return null;
 
-  return (
-    <Section title="Actions">
-      <div className="flex flex-col gap-2">
-        {view.mark.canDisconnect && (
-          <Button
-            variant="flat"
-            size="sm"
-            radius="md"
-            color="danger"
-            startContent={<Plug className="h-3.5 w-3.5" />}
-            className="justify-start text-[12.5px]"
-            onPress={() => setConfirm("disconnect")}
-          >
-            Disconnect
-          </Button>
-        )}
-        {canRemove && (
-          <Button
-            variant="flat"
-            size="sm"
-            radius="md"
-            color="danger"
-            startContent={<Trash2 className="h-3.5 w-3.5" />}
-            className="justify-start text-[12.5px]"
-            onPress={() => setConfirm("remove")}
-          >
+  const items = [
+    ...(view.mark.canDisconnect
+      ? [
+          <DropdownItem key="disconnect" className="text-danger" color="danger">
+            {t("agent.more.disconnect")}
+          </DropdownItem>,
+        ]
+      : []),
+    ...(canRemove
+      ? [
+          <DropdownItem key="remove" className="text-danger" color="danger">
             {siblings.length > 1
-              ? `Remove all ${siblings.length} agents ${creator} created`
-              : "Remove agent"}
+              ? t("agent.more.removeAll", { n: siblings.length, creator })
+              : t("agent.more.remove")}
+          </DropdownItem>,
+        ]
+      : []),
+  ];
+
+  return (
+    <>
+      <Dropdown placement="bottom-end">
+        <DropdownTrigger>
+          <Button
+            size="sm"
+            radius="md"
+            variant="light"
+            isIconOnly
+            aria-label={t("agent.more", { agent: agentName })}
+            data-agent-more=""
+          >
+            <MoreHorizontal aria-hidden className="h-4 w-4" />
           </Button>
-        )}
-      </div>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={t("agent.more", { agent: agentName })}
+          onAction={(key) =>
+            setConfirm(key === "remove" ? "remove" : "disconnect")
+          }
+        >
+          {items}
+        </DropdownMenu>
+      </Dropdown>
 
       <ConfirmModal
         isOpen={confirm === "disconnect"}
@@ -826,7 +956,7 @@ export function AgentActions({
         confirmLabel={siblings.length > 1 ? "Remove all" : "Remove agent"}
         isPending={remove.isPending}
       />
-    </Section>
+    </>
   );
 }
 
@@ -855,7 +985,33 @@ export function AgentObject({
   const rosterRead = trpc.agentUsers.roster.useQuery(undefined, {
     staleTime: 30_000,
   });
-  const { viewerId, ownerName } = useAgentPeople();
+  const { viewerId, ownerName, personName } = useAgentPeople();
+  const ta = useT(AGENTS_CATALOGS);
+  // The roles its access is matched against (Permissions' list, lane W3).
+  const roles = useAgentRoles();
+  // Pause / Resume, in the header (`agentUsers.setPaused`: its owner or a pod
+  // admin, the pod's gate served as `viewerCanDisconnect`). A refusal stays
+  // on the page (`WriteRefusal`), never a toast that folds.
+  const utils = trpc.useUtils();
+  const pause = trpc.agentUsers.setPaused.useMutation({
+    onSuccess: async (res) => {
+      addToast({
+        title: res.pausedAt
+          ? resolveStatusLabel("paused")
+          : resolveActionLabel("resume", "past"),
+        description: res.pausedAt ? AGENT_PAUSE_NOTE : undefined,
+        color: "default",
+      });
+      await Promise.all([
+        utils.agentUsers.list.invalidate(),
+        utils.agentUsers.roster.invalidate(),
+        utils.synapAi.status.invalidate(),
+      ]);
+    },
+    onError: (err) => {
+      redirectToLoginIfUnauthorized(err);
+    },
+  });
   const roster = useMemo(
     () =>
       buildAgentRoster(list.data ?? [], [], viewerId, (iso) =>
@@ -864,6 +1020,46 @@ export function AgentObject({
     [list.data, viewerId]
   );
   const view = roster.find((v) => v.row.id === id) ?? null;
+  // Its computer's OS, so the command that lets it start agents is the one
+  // for that OS: read from the viewer's own computers, and only when the
+  // pod says nothing on its computer starts agents (`no_waker`).
+  const hostId = view?.row.hostComputer?.id ?? null;
+  const wakeRow = rosterRead.data?.agents.find((a) => a.agentUserId === id);
+  const computers = trpc.machines.list.useQuery(undefined, {
+    enabled: !!hostId && wakeRow?.wake.why === "no_waker",
+    staleTime: 60_000,
+    retry: false,
+  });
+  const hostPlatform =
+    computers.data?.find((m) => m.id === hostId)?.platform ?? null;
+  // The viewer's own Synap AI (their personal agent): what it may do is ONE
+  // grant, its pod-held key's (decision 9bd40dfc), so its page reads and
+  // edits that key, never the agent's limits (`SynapAiAccess`). The same read
+  // Intelligence › Your AI and the chat gate use (`synapAi.status`).
+  const synapAiRead = trpc.synapAi.status.useQuery(undefined, {
+    staleTime: 30_000,
+  });
+  const synapAi =
+    synapAiRead.data?.agentUserId === id ? synapAiRead.data : null;
+  // Every area on the shared scale, then what it may never do; on May do
+  // the card is its role's (`lead`), with Change on it: the role said once.
+  const accessSection = (role?: { title: string; lead: ReactNode }) =>
+    synapAi ? (
+      <SynapAiAccess
+        keyId={synapAi.keyId}
+        title={role?.title}
+        lead={role?.lead}
+        everyArea
+      />
+    ) : (
+      // Every other AI: the same chooser, saved as its one limit (its keys).
+      <AgentAccess
+        agentUserId={id}
+        title={role?.title}
+        lead={role?.lead}
+        everyArea
+      />
+    );
   // Off the roster, the scorecard is the one read that can still name it —
   // and only for those the pod lets read it.
   const card = trpc.diagnose.agent.useQuery(
@@ -877,13 +1073,6 @@ export function AgentObject({
   }
   const listFail = loadFailure(list.error, "Agent");
   if (listFail) return frame.failure({ kind: "agent", id, failure: listFail });
-
-  const openInApp = (
-    <ExitLink
-      exit={openIn({ kind: "objectInApp", objectKind: "agent", id })}
-      label="Open in app"
-    />
-  );
 
   if (!view) {
     const scorecard = card.data && !("error" in card.data) ? card.data : null;
@@ -904,7 +1093,6 @@ export function AgentObject({
         summary:
           "It works in spaces you are not in, so only its scorecard and governance show here.",
         breadcrumb: frame.breadcrumb?.(title),
-        secondaryActions: openInApp,
       },
       children: (
         <div className="flex flex-col gap-5">
@@ -914,9 +1102,16 @@ export function AgentObject({
             ownerId={null}
             ownerName={ownerName}
           />
+          {/* What it can do (Access P1, 2A): the pod reads it for its
+              owner or a pod admin, and says who may change it. */}
+          {accessSection()}
           {/* Off the roster its creator is unknown here: the control is
               offered to a pod admin only (the server decides either way). */}
-          <AgentGovernance agentUserId={id} mayChange={viewerIsPodAdmin} />
+          <AgentGovernance
+            agentUserId={id}
+            mayChange={viewerIsPodAdmin}
+            viewerIsPodAdmin={viewerIsPodAdmin}
+          />
         </div>
       ),
       advanced: { ids: [{ label: "Agent id", value: id }] },
@@ -924,15 +1119,136 @@ export function AgentObject({
   }
 
   const row = view.row;
-  const title = row.name ?? row.email ?? "Agent";
+  const tv = objectViewsT();
+  const wake = agentWakeView(row, agentWakeSource(rosterRead), hostPlatform);
+  const runsOn = agentRunsOnOf(row, agentWakeSource(rosterRead));
+  // Its "Computer" section (moving it onto one): its owner or a pod admin;
+  // never the pod's own agent, nor one reached through the Synap account
+  // (it runs on no computer by design).
+  const mayMove =
+    view.mark.kind !== "builtIn" &&
+    !synapAi &&
+    !viaSynapAccount(row) &&
+    (view.ownedByViewer || viewerIsPodAdmin);
+  // A person's Synap AI is named by what it is, never by its generated
+  // address: the viewer's own "Synap AI", another person's "<name>’s".
+  const otherOwner = row.isPersonalAgent
+    ? ownerName(row.createdByUserId)
+    : null;
+  const title = synapAi
+    ? tv("agent.synapAi.title")
+    : row.isPersonalAgent && otherOwner
+      ? ta("synapAi.of", { owner: otherOwner })
+      : (row.name ?? row.email ?? "Agent");
+  // The state marks the exception (polish rule 1): its word in the header's
+  // pill only for Needs your OK, Paused, Not connected; a healthy agent's dot
+  // and time sit in the "who" line.
+  const mark = synapAi ? yourAiMark(synapAi) : agentListMark(view);
+  const paused = synapAi ? synapAi.paused : isAgentPaused(row);
+  const mayPause =
+    row.viewerCanDisconnect === true && row.pausedAt !== undefined;
+  const pauseButton = mayPause ? (
+    <Button
+      size="sm"
+      radius="md"
+      variant={paused ? "solid" : "flat"}
+      color={paused && !view.needsReview ? "primary" : "default"}
+      startContent={
+        paused ? (
+          <Play aria-hidden className="h-3.5 w-3.5" />
+        ) : (
+          <Pause aria-hidden className="h-3.5 w-3.5" />
+        )
+      }
+      isLoading={pause.isPending}
+      onPress={() => pause.mutate({ agentUserId: row.id, paused: !paused })}
+    >
+      {resolveActionLabel(paused ? "resume" : "pause", "imperative")}
+    </Button>
+  ) : null;
+  const owner = agentOwnerOf(row);
+  // The avatar reads the person's NAME (their initials); "You" is only the
+  // word written beside it.
+  const ownerFace: AgentOwnerFace =
+    owner?.kind === "pod"
+      ? { kind: "pod" }
+      : owner
+        ? (() => {
+            const name = personName(owner.id);
+            return name
+              ? {
+                  kind: "person" as const,
+                  name,
+                  label: ownerName(owner.id) ?? name,
+                  href: ownerHref ? ownerHref(owner.id) : null,
+                }
+              : null;
+          })()
+        : null;
+  // Its role: the pod's answer (`grantRoles.holders`); a Synap AI with no
+  // grant on its key has none yet (it is not connected).
+  const roleFace =
+    synapAi && !synapAi.connected
+      ? ({ kind: "none" } as const)
+      : agentRoleFace(row.id, roles, {
+          noOwnAccess: !!row.builtIn || (!!row.isPersonalAgent && !synapAi),
+        });
+  const unset = !!synapAi && !synapAi.connected;
+  const facts = agentFactParts(
+    view,
+    ownerName,
+    viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
+    ownerHref,
+    wake,
+    !!ownerFace,
+    {
+      reach: () => void list.refetch(),
+      wake: () => void rosterRead.refetch(),
+    }
+  );
+  // The computer is shown once (its fact); moving it is one step away, open
+  // when it runs on none (then moving it IS the fix).
+  const onComputer = !!row.hostComputer;
+  const moreMenu = !synapAi ? (
+    <AgentMoreMenu
+      view={view}
+      roster={roster}
+      viewerId={viewerId}
+      viewerIsPodAdmin={viewerIsPodAdmin}
+      ownerName={ownerName}
+      agentName={title}
+      onRemoved={onRemoved}
+    />
+  ) : null;
   return frame.object({
     header: {
       kind: "agent",
+      mark: <AgentMark name={title} size="lg" ai={!!row.isPersonalAgent} />,
+      noun: synapAi ? tv("agent.yourAi") : undefined,
       title,
-      summary: view.sentence,
-      status: view.status,
+      summary: (
+        <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+          <AgentCantStartMark wake={wake} />
+          {!mark.word && <AgentStateMark mark={mark} />}
+          {ownerFace && (
+            <span className="inline-flex items-center gap-1.5">
+              {tv("agent.worksFor")}
+              <OwnerFace owner={ownerFace} />
+            </span>
+          )}
+          <AgentRoleChip face={roleFace} />
+        </span>
+      ),
+      status: mark.word
+        ? {
+            kind: mark.exception === "not_connected" ? "unknown" : "stale",
+            label: mark.word,
+          }
+        : undefined,
       breadcrumb: frame.breadcrumb?.(title),
-      primaryAction: view.needsReview ? (
+      // Not connected yet: Connect is the role choice's own (May do), never
+      // a second one up here; and never Pause.
+      primaryAction: unset ? undefined : view.needsReview ? (
         <Button
           as={Link}
           href={agentReviewHref(row)}
@@ -942,53 +1258,186 @@ export function AgentObject({
         >
           Decide in Review
         </Button>
+      ) : paused ? (
+        pauseButton
       ) : undefined,
-      secondaryActions: openInApp,
+      secondaryActions:
+        !unset && (view.needsReview || !paused) ? pauseButton : undefined,
+      overflow: moreMenu,
     },
-    facts: agentFacts(
-      view,
-      ownerName,
-      viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
-      ownerHref,
-      agentWakeView(row, agentWakeSource(rosterRead))
-    ),
     children: (
       <div className="flex flex-col gap-5">
-        <AgentScorecard
-          agentId={row.id}
-          readable={view.ownedByViewer || viewerIsPodAdmin}
-          ownerId={row.createdByUserId}
-          ownerName={ownerName}
-        />
-        <AgentGovernance
-          agentUserId={row.id}
-          mayChange={mayChangeWrites({
-            viewerId,
-            creatorId: row.createdByUserId,
-            viewerIsPodAdmin,
-          })}
-        />
-        <AgentPause row={row} />
-        {/* 0395: what it is FOR on its computer — its owner only. */}
-        {row.hostComputer && view.ownedByViewer && (
-          <AgentJob
-            agentUserId={row.id}
-            computerName={row.hostComputer.name}
-            role={row.agentRole ?? null}
-            name={row.name ?? null}
-            seat={row.hostSeat ?? null}
+        {pause.error && (
+          <WriteRefusal
+            focus
+            title={tv("agent.pause.failed")}
+            detail={writeRefusalDetail(pause.error)}
           />
         )}
-        <AgentActions
-          view={view}
-          roster={roster}
-          viewerId={viewerId}
-          viewerIsPodAdmin={viewerIsPodAdmin}
-          ownerName={ownerName}
-          onRemoved={onRemoved}
+        {/* What drives it first: when it can't start, what gets it working.
+            A paused agent's Resume is the header's primary already. */}
+        <AgentStartFix
+          wake={wake}
+          filled={!view.needsReview && !paused}
+          agentUserId={row.id}
+          agentName={title}
+          mayResume={row.viewerCanDisconnect === true && !mayPause}
+          mayMove={mayMove}
         />
       </div>
     ),
+    tabs: [
+      {
+        key: "runs",
+        label: tv("agent.tab.runs"),
+        content: (
+          <div className="flex flex-col gap-5">
+            {mayMove ? (
+              // Moving it is the computer's one door: closed while it runs
+              // on one (its fact names it), open when it runs on none.
+              <details
+                className="group flex flex-col gap-4"
+                open={!onComputer || undefined}
+                data-agent-move-door=""
+              >
+                <summary className="cursor-pointer list-none rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+                  <RunsOnChoice
+                    runsOn={runsOn}
+                    door={
+                      <span className="inline-flex min-h-6 items-center text-[12.5px] font-medium text-primary">
+                        <span className="group-open:hidden">
+                          {tv("agent.runsOn.move")}
+                        </span>
+                        <span className="hidden group-open:inline">
+                          {tv("agent.runsOn.moveClose")}
+                        </span>
+                      </span>
+                    }
+                  />
+                </summary>
+                <div className="pt-4">
+                  <AgentMove agentUserId={row.id} showCurrent={!onComputer} />
+                </div>
+              </details>
+            ) : (
+              <RunsOnChoice
+                runsOn={runsOn}
+                line={
+                  runsOn === "managed" ? (
+                    <ManagedModelLine
+                      ownerId={
+                        synapAi ? viewerId : (row.createdByUserId ?? null)
+                      }
+                      viewerIsPodAdmin={viewerIsPodAdmin}
+                    />
+                  ) : undefined
+                }
+                door={
+                  runsOn === "managed" && viewerIsPodAdmin ? (
+                    <TabDoor
+                      href={navHref("intelligence")}
+                      label={tv("agent.runsOn.providers")}
+                    />
+                  ) : undefined
+                }
+              />
+            )}
+            {facts.main.length > 0 && (
+              <FactsGrid facts={facts.main} columns={2} />
+            )}
+            {/* The machine detail, one step away: where it came from, its
+                keys, and (its owner, an agent on a computer) the OS user it
+                runs as. Opens on `#job` (a held place links here). */}
+            <AgentDetails
+              facts={facts.details}
+              job={
+                view.ownedByViewer &&
+                !synapAi &&
+                view.mark.kind !== "builtIn" &&
+                !viaSynapAccount(row) ? (
+                  <AgentJob
+                    agentUserId={row.id}
+                    computerName={row.hostComputer?.name ?? null}
+                    role={row.agentRole ?? null}
+                    seat={row.hostSeat ?? null}
+                  />
+                ) : null
+              }
+            />
+          </div>
+        ),
+      },
+      {
+        key: "knows",
+        label: tv("agent.tab.knows"),
+        content: (
+          <AgentKnowsTab
+            agentUserId={row.id}
+            synapAi={!!row.isPersonalAgent}
+            mayChangePersonalities={
+              !!viewerId && viewerId === row.createdByUserId
+            }
+            viewerId={viewerId}
+          />
+        ),
+      },
+      {
+        key: "may",
+        label: tv("agent.tab.may"),
+        content: (
+          <div className="flex flex-col gap-5">
+            {synapAi && !synapAi.connected ? (
+              <SynapAiConnect
+                keyId={synapAi.keyId}
+                agentUserId={synapAi.agentUserId}
+                grants={synapAi.grants}
+              />
+            ) : (
+              accessSection(
+                roleFace.kind === "none"
+                  ? undefined
+                  : {
+                      title: tv("agent.role.title"),
+                      lead: <AgentRoleLead face={roleFace} />,
+                    }
+              )
+            )}
+            {/* Its exceptions apply once it has a role to hold them. */}
+            {!unset && (
+              <AgentGovernance
+                agentUserId={row.id}
+                mayChange={mayChangeWrites({
+                  viewerId,
+                  creatorId: row.createdByUserId,
+                  viewerIsPodAdmin,
+                })}
+                viewerIsPodAdmin={viewerIsPodAdmin}
+              />
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "activity",
+        label: tv("agent.tab.activity"),
+        content: (
+          <div className="flex flex-col gap-5">
+            <AgentLiveRuns agentId={row.id} />
+            <AgentScorecard
+              agentId={row.id}
+              readable={view.ownedByViewer || viewerIsPodAdmin}
+              ownerId={row.createdByUserId}
+              ownerName={ownerName}
+            />
+          </div>
+        ),
+      },
+    ].filter(
+      // A Synap AI with no role yet knows nothing and did nothing: only how
+      // it runs and the role to connect it (review, ag-lea-connect).
+      (tab) => !unset || tab.key === "runs" || tab.key === "may"
+    ),
+    defaultTab: unset ? "may" : undefined,
     advanced: {
       ids: [
         { label: "Agent id", value: row.id },

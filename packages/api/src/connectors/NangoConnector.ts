@@ -13,6 +13,7 @@ import type {
 } from "./ConnectionBroker.js";
 import { createLogger } from "@synap-core/core";
 import { credentialCause } from "./nango-dead-credential.js";
+import { grantedScopesFromCredentials } from "./granted-scopes.js";
 
 const logger = createLogger({ module: "nango-connector" });
 
@@ -60,6 +61,10 @@ const NangoConnectionSchema = z.object({
   // the PROACTIVE "this credential is dead" signal the health mirror needs —
   // otherwise a dead connection only surfaces when a dispatch picks it.
   errors: z.array(z.unknown()).nullable().optional(),
+  // The credential, on the by-id read only (`GET /connection/:id`). Read for
+  // its granted scopes and nothing else (`grantedScopesFromCredentials`); it
+  // never leaves this module.
+  credentials: z.unknown().optional(),
 });
 
 type NangoConnectionRow = z.infer<typeof NangoConnectionSchema>;
@@ -309,6 +314,11 @@ export class NangoConnector implements SyncConnector, ConnectionBroker {
         lastSyncAt: c.last_fetched_at ? new Date(c.last_fetched_at) : undefined,
         hasError: Array.isArray(c.errors) && c.errors.length > 0,
         objectScoped: isObjectScoped(c),
+        // No credentials in the answer = Nango did not say: keep what is stored.
+        grantedScopes:
+          c.credentials == null
+            ? undefined
+            : grantedScopesFromCredentials(c.credentials),
       },
     };
   }

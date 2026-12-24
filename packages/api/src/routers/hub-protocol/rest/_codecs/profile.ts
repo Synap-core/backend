@@ -9,7 +9,16 @@
  */
 
 import { z } from "@hono/zod-openapi";
+import { KIND_RELEVANCES } from "@synap-core/types/profiles/space-relevance";
 import { uuidQueryParam } from "./_openapi.js";
+
+/** How a kind matters to the named space (`kindRelevanceIn`). */
+export const KindRelevanceSchema = z
+  .enum(KIND_RELEVANCES)
+  .optional()
+  .describe(
+    "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
+  );
 
 /** Wire shape for a profile row. */
 export const WireProfileSchema = z
@@ -45,6 +54,7 @@ export const WireProfileSchema = z
       .describe(
         "For role profiles, the primary-kind slugs this facet may attach to."
       ),
+    relevance: KindRelevanceSchema,
     createdAt: z.union([z.string(), z.date()]).optional(),
     updatedAt: z.union([z.string(), z.date()]).optional(),
   })
@@ -96,6 +106,7 @@ export const WireProfileDigestSchema = z
       .describe(
         "For role profiles, the primary-kind slugs this facet may attach to."
       ),
+    relevance: KindRelevanceSchema,
   })
   .openapi("ProfileDigest");
 
@@ -203,7 +214,7 @@ export const CreatePropertyDefRequestSchema = z
  * PATCH /property-defs/:id request — the EDIT door.
  *
  * Every field is optional, but at least one of slug / valueType / constraints /
- * uiHints / initialStatus must be present: an update naming nothing would apply nothing and
+ * uiHints / initialStatus / temporalRole must be present: an update naming nothing would apply nothing and
  * report success, which is the receipt lie this door exists to retire.
  */
 export const UpdatePropertyDefRequestSchema = z
@@ -223,6 +234,15 @@ export const UpdatePropertyDefRequestSchema = z
       .optional()
       .describe(
         "A declared lifecycle's initial status: the option key a new thing or role starts in when its creator names none; null clears it. Refused on a property that is not a lifecycle, or a key that is not one of its options."
+      ),
+    temporalRole: z
+      .object({
+        profileId: z.string().uuid(),
+        role: z.enum(["at", "start", "end", "due"]).nullable(),
+      })
+      .optional()
+      .describe(
+        "Say this DATE field is when one kind's records happen, so the time window counts it: `at` (one moment), `start`, `end`, or `due`; null clears it. Stored on that kind's link to the field; every record of the kind is re-indexed. Refused for a field the kind does not link, a field that is not a date, or a role an ancestor kind gives another field."
       ),
     agentUserId: z.string().optional(),
     sourceMessageId: z.string().optional(),

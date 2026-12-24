@@ -19,6 +19,7 @@ import {
   WORKER_MAX_PENDING_APPROVALS_CEILING,
   WORKER_SKIP_REASONS,
   isLinkActivatorKey,
+  isScheduleActivatorKey,
   skippedByOnly,
   skippedByUnless,
 } from "@synap-core/types/workers";
@@ -38,14 +39,16 @@ import {
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
 import { logger } from "../automation-executor-logger.js";
+import { runEntityVisibilityWhere } from "../entity-query-scope.js";
 import { isUuid } from "@synap-core/types/property-render";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../automation-executor-types.js";
 
 /**
@@ -171,9 +174,8 @@ export async function executePlaybookRun(
      *   subject): a repeat returns `{ status: "skipped", reason:
      *   "already_proposed" }`.
      *
-     * Set by `buildPlaybookRunFlowDefinition` from the playbook's
-     * `schedule.mode` (run | appointment) and by the rule grammar's `__mode`
-     * (propose). Read through `readPlaybookRunMode` — the ONE place that
+     * Set by the rule grammar's `__mode` (a schedule activator's
+     * `appointment`, a rule's `propose`). Read through `readPlaybookRunMode` — the ONE place that
      * decides what an absent/unknown mode means (`run`).
      */
     mode?: PlaybookRunMode;
@@ -190,7 +192,7 @@ export async function executePlaybookRun(
   ownerId: string,
   // F2 safety floor: the chain context of the automation run spawning this
   // playbook's agent — forwarded to the spine, which stamps it onto the session.
-  automationContext?: ExecutionPayload["automationContext"],
+  automationContext?: RunChainContext,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. A playbook_run launches an
   // IS agent session AS the owner (`userId: ownerId`); an agent-produced trigger
   // firing a HUMAN-owned automation would launder that agent kickoff through
@@ -287,21 +289,22 @@ export async function executePlaybookRun(
     (context.trigger.payload.subjectId as string | undefined) ??
     null;
 
-  // Bind the subject ONLY if it's an entity the run can legitimately see — its
-  // own workspace OR a pod-wide (workspaceId NULL) entity. A crafted
-  // paramsMapping / trigger payload must not bind a session to an entity in
-  // another workspace (write-side IDOR guard; the column has no FK).
+  // Bind the subject ONLY if the run's owner can read it in the run's space
+  // (a run's entity floor, `runEntityVisibilityWhere`: this space's records
+  // and the owner's pod-wide ones). A crafted paramsMapping or
+  // trigger payload must not bind a session to an entity of another space or
+  // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
   if (candidateSubjectId) {
     const subj = await db.query.entities.findFirst({
-      columns: { id: true, workspaceId: true, properties: true },
-      where: eq(entities.id, candidateSubjectId),
+      columns: { id: true, properties: true },
+      where: and(
+        eq(entities.id, candidateSubjectId),
+        runEntityVisibilityWhere(workspaceId, ownerId)
+      ),
     });
-    if (
-      subj &&
-      (subj.workspaceId === workspaceId || subj.workspaceId === null)
-    ) {
+    if (subj) {
       resolvedSubjectId = subj.id;
       subjectProperties =
         (subj.properties as Record<string, unknown> | null) ?? null;
@@ -313,10 +316,16 @@ export async function executePlaybookRun(
     }
   }
 
+  // A schedule tick has no thing yet: the spine reads `unless` / `only` off
+  // each thing of its set.
+  const tickOverSet =
+    !resolvedSubjectId && isScheduleActivatorKey(data.worker?.key);
+
   // ── UNLESS: the worker leaves this thing out (its activator's `unless`). ────
   // Before the proposal and before the run, so a left-out thing files nothing
   // and starts nothing (Content OS's Repurpose: a post sent for another one).
   if (
+    !tickOverSet &&
     data.worker?.unless &&
     skippedByUnless(data.worker.unless, subjectProperties)
   ) {
@@ -330,7 +339,11 @@ export async function executePlaybookRun(
   // ── ONLY: the worker keeps this thing only for one of its values. ──────────
   // Same place as unless: a thing whose value is not listed files nothing and
   // starts nothing (Content OS: Produce a video only for a video post).
-  if (data.worker?.only && skippedByOnly(data.worker.only, subjectProperties)) {
+  if (
+    !tickOverSet &&
+    data.worker?.only &&
+    skippedByOnly(data.worker.only, subjectProperties)
+  ) {
     return {
       status: "skipped",
       reason: WORKER_SKIP_REASONS.onlyValues,
@@ -411,7 +424,10 @@ export async function executePlaybookRun(
         (await countWorkerPendingApprovals(automationContext.automationId)) >=
         max
       ) {
-        return heldByBacklog(producerAgentUserId);
+        return heldByBacklog(
+          producerAgentUserId,
+          automationContext?.requestedByAgentUserId
+        );
       }
     }
     // The run a person would approve must be able to run. The SAME unattended
@@ -433,6 +449,11 @@ export async function executePlaybookRun(
     if (!readiness.ready) throw new Error(readiness.message);
     const proposed = await proposeRulePlaybookRun({
       ownerId,
+      // Always a proposal (propose mode): the author files it, as before the
+      // owner's approval existed (0466) — attribution, not governance.
+      actorAgentUserId:
+        automationContext.authorAgentUserId ??
+        automationContext.actorAgentUserId,
       workspaceId,
       automationId: automationContext.automationId,
       automationRunId: automationContext.automationRunId,
@@ -440,6 +461,8 @@ export async function executePlaybookRun(
       playbookName: data.playbookName,
       params: resolvedParams,
       subjectId: resolvedSubjectId ?? null,
+      pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
+      requestedByAgentUserId: automationContext.requestedByAgentUserId,
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this
@@ -466,7 +489,9 @@ export async function executePlaybookRun(
     return proposed.deduped
       ? {
           status: "skipped",
-          reason: AUTOMATION_SKIP_REASONS.alreadyProposed,
+          reason: proposed.declined
+            ? AUTOMATION_SKIP_REASONS.declinedUnchanged
+            : AUTOMATION_SKIP_REASONS.alreadyProposed,
           proposalId: proposed.proposalId,
         }
       : { status: "proposed", proposalId: proposed.proposalId };
@@ -687,7 +712,10 @@ export async function executePlaybookRun(
   // because no session exists.
   if (result.session == null) {
     if (data.worker && result.skipped === WORKER_SKIP_REASONS.approvalsBacklog)
-      return heldByBacklog(producerAgentUserId);
+      return heldByBacklog(
+        producerAgentUserId,
+        automationContext?.requestedByAgentUserId
+      );
     return {
       status: "skipped",
       reason: result.skipped ?? "no-subject",
@@ -725,14 +753,34 @@ export async function executePlaybookRun(
  * against the same agent the first fire was.
  */
 function heldByBacklog(
-  producerAgentUserId: string | null | undefined
+  producerAgentUserId: string | null | undefined,
+  /** An agent asked for the held run (0466): its release keeps that agent. */
+  requestedByAgentUserId?: string | null
 ): Record<string, unknown> {
   return {
     status: "skipped",
     reason: WORKER_SKIP_REASONS.approvalsBacklog,
     [WORKER_HELD_OUTPUT_KEY]: true,
     ...(producerAgentUserId ? { producerAgentUserId } : {}),
+    ...(requestedByAgentUserId ? { requestedByAgentUserId } : {}),
   };
+}
+
+/**
+ * The subject came from what the run read (`loop.` / `steps.`), not from the
+ * trigger, nor from an id written in the rule (one fixed thing it works on
+ * every time).
+ */
+function subjectPickedByRule(
+  mapping: Record<string, string> | undefined,
+  resolved: Record<string, unknown>
+): boolean {
+  const from =
+    resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
+  if (typeof from !== "string") return false;
+  return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
+    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+  );
 }
 
 /**

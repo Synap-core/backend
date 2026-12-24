@@ -52,6 +52,7 @@ vi.mock("../schema/links.js", () => ({
     toId: "l.to_id",
     linkType: "l.link_type",
   },
+  LINK_UNIQUE_EDGE_CONFLICT: { conflict: "links-unique-edge" },
 }));
 vi.mock("drizzle-orm", () => ({
   and: vi.fn((...args: unknown[]) => ({ and: args })),
@@ -113,6 +114,9 @@ describe("recordSessionSpawn", () => {
     });
     // Idempotent on idx_links_unique_edge — a repeat push must not error.
     expect(onConflictMock).toHaveBeenCalledTimes(1);
+    expect(onConflictMock).toHaveBeenCalledWith({
+      conflict: "links-unique-edge",
+    });
   });
 
   it("REJECTS a parent owned by another user — the lookup itself is owner-floored", async () => {

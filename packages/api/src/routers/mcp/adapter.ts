@@ -29,7 +29,6 @@ import {
   runWithWriteSessionLedger,
 } from "@synap/database";
 import { toolError } from "./tool-errors.js";
-import { SUPERSEDES_TOOLS } from "./supersedes-tools.js";
 import {
   fileSuperseding,
   leftFailedNote,
@@ -42,9 +41,11 @@ import {
 } from "./write-session-report.js";
 import {
   createHubProtocolCaller,
+  isReadOnlyTool,
   pickAdvisoryWorkspaceId,
   resolveSessionHandle,
   type McpHandlerMap,
+  type McpToolHandler,
   type SessionAttributionReport,
 } from "./handlers/shared.js";
 import { readHandlers } from "./handlers/read.js";
@@ -60,10 +61,18 @@ import { trackHandlers } from "./handlers/track.js";
 import { trackParticipantHandlers } from "./handlers/track-participants.js";
 import { workerHandlers } from "./handlers/workers.js";
 import { installationHandlers } from "./handlers/installations.js";
+import { accessHandlers } from "./handlers/access.js";
+import { packageUpdateHandlers } from "./handlers/package-updates.js";
 import { fileHandlers } from "./handlers/files.js";
 import { devApprovalHandlers } from "./handlers/dev-approval.js";
+import { documentDeleteHandlers } from "./handlers/document-delete.js";
+import { documentReleaseHandlers } from "./handlers/document-release.js";
+import { personalityHandlers } from "./handlers/personality.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
+import { withReviewSet, writeReviewSet } from "./review-set.js";
+import { runToolWithWriteReceipt } from "./write-receipt.js";
+import { declaredArgNames, DOOR_WRITE_KEY_ARG } from "./define-tool.js";
 import {
   takeProposalUpdates,
   type ProposalUpdate,
@@ -72,15 +81,12 @@ import {
 export { isReadOnlyTool, pickAdvisoryWorkspaceId } from "./handlers/shared.js";
 
 /**
- * THE dispatch map — every MCP tool name declared in `tools/index.ts`
- * resolves to exactly one handler here. Merged from the per-domain files;
- * a tool declared in `tools/index.ts` but missing here falls through to
- * `executeMCPToolViaHubProtocol`'s `Unknown MCP tool` error, same as the
- * old switch's `default:`. Kept alias: `synap_capture_graph` (deprecated,
- * not declared in `tools/index.ts` `list()`) maps to the same handler as
- * `synap_capture` — see `handlers/capture.ts`.
+ * THE dispatch map — every tool `tools/index.ts` defines resolves to exactly
+ * one handler here, merged from the per-domain files: a defined tool with no
+ * handler, or a handler for no defined tool, does not compile. An old name
+ * (`aliases` on a definition) reaches here as its tool's (`tools.execute`).
  */
-const TOOL_HANDLERS: McpHandlerMap = {
+export const TOOL_HANDLERS = {
   ...readHandlers,
   ...entityHandlers,
   ...captureHandlers,
@@ -94,12 +100,87 @@ const TOOL_HANDLERS: McpHandlerMap = {
   ...trackParticipantHandlers,
   ...workerHandlers,
   ...installationHandlers,
+  ...accessHandlers,
+  ...packageUpdateHandlers,
   ...fileHandlers,
   ...devApprovalHandlers,
+  ...documentDeleteHandlers,
+  ...documentReleaseHandlers,
+  ...personalityHandlers,
   ...askPersonHandlers,
-};
+  // `synap_load_skill` and `synap_call_tool` are answered by the door itself
+  // (`tools.execute`, `mcp/index.ts`), never dispatched here.
+} satisfies Required<
+  Omit<McpHandlerMap, "synap_load_skill" | "synap_call_tool">
+>;
 
+/**
+ * The handler a tool name dispatches to (undefined: an unknown tool). Its
+ * `ctx.args` is the door's parse of THAT tool's input (`parseToolArgs`).
+ */
+export function mcpToolHandler(toolName: string): McpToolHandler | undefined {
+  return (TOOL_HANDLERS as unknown as Record<string, McpToolHandler>)[toolName];
+}
+
+/**
+ * THE dispatcher every MCP tool call goes through (`tools.execute`, and so
+ * `synap_call_tool`'s inner call). A write call runs under the one write
+ * wrapper (`write-receipt.ts` → `write-requests.ts`): a twin of a call still
+ * running gets `outcome: "in_progress"`, a retry of a call whose reply was
+ * never delivered gets that reply marked `writeAck: "duplicate-ignored"`
+ * (neither runs the handler again), and a call past its budget answers
+ * `outcome: "pending"` with an `operationId`.
+ */
 export async function executeMCPToolViaHubProtocol(
+  toolName: string,
+  args: Record<string, unknown>,
+  userId: string,
+  apiKeyScopes: string[],
+  _sessionUserId?: string,
+  agentUserId?: string,
+  keyType?: string | null,
+  keyWorkspaceId?: string | null,
+  signal?: AbortSignal
+): Promise<CallToolResult> {
+  return runToolWithWriteReceipt(
+    {
+      toolName,
+      args,
+      userId,
+      agentUserId,
+      readOnly: await isReadOnlyTool(toolName),
+    },
+    () =>
+      executeToolCall(
+        toolName,
+        handlerArgs(toolName, args),
+        userId,
+        apiKeyScopes,
+        _sessionUserId,
+        agentUserId,
+        keyType,
+        keyWorkspaceId,
+        signal
+      )
+  );
+}
+
+/**
+ * The arguments a handler sees: the undeclared write key
+ * (`DOOR_WRITE_KEY_ARG`) is the dispatcher's, read above by the write
+ * receipt; a tool that declares it keeps it.
+ */
+function handlerArgs(
+  toolName: string,
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  if (!Object.hasOwn(args, DOOR_WRITE_KEY_ARG)) return args;
+  if (declaredArgNames(toolName)?.includes(DOOR_WRITE_KEY_ARG)) return args;
+  const { [DOOR_WRITE_KEY_ARG]: _key, ...rest } = args;
+  return rest;
+}
+
+async function executeToolCall(
   toolName: string,
   args: Record<string, unknown>,
   userId: string,
@@ -172,9 +253,9 @@ export async function executeMCPToolViaHubProtocol(
   // only consulted when NEITHER an explicit `args.workspaceId` NOR a bound
   // service-key pin resolved anything above — priority is explicit-per-call >
   // service-key pin > agent's live focus. MCP *write* tools that need a
-  // concrete home (capture text, create_project/playbook, run_playbook) must
+  // concrete home (capture text, create_project/playbook, a playbook launch) must
   // NOT fall back to membership[0] when this is still null — they reject via
-  // `rejectMissingWriteWorkspace` (run_playbook also falls through to the
+  // `rejectMissingWriteWorkspace` (a launch also falls through to the
   // playbook's own workspaceId, then subject/session, before rejecting).
   // Catalog/read tools like list_playbooks use listAllPage (user floor) — no
   // membership[0]. Never overrides, never 403s: a
@@ -218,7 +299,7 @@ export async function executeMCPToolViaHubProtocol(
       )
     : caller;
 
-  const handler = TOOL_HANDLERS[toolName];
+  const handler = mcpToolHandler(toolName);
   if (!handler) {
     throw new Error(
       `Unknown MCP tool: ${toolName}. Call synap_load_skill("catalog") for skills or synap_list_capabilities({query}) to find capabilities.`
@@ -262,16 +343,12 @@ export async function executeMCPToolViaHubProtocol(
         ? runWithNamedSession(session.sessionId, invokeHandler)
         : invokeHandler();
   // D3 (plan 8032a127): a write that REPLACES a failed proposal names it
-  // (`supersedes`, on SUPERSEDES_TOOLS only: any other tool refuses it).
-  // The ONE door `fileSuperseding` (also Hub REST's) refuses it before the
-  // handler when the name cannot be replaced (the insert door checks it
-  // again, and the request kind, against the row it files); otherwise the
-  // proposal this call files for it ends it.
-  if (args.supersedes !== undefined && !SUPERSEDES_TOOLS.includes(toolName)) {
-    return toolError(
-      `${toolName} does not take \`supersedes\` — NOTHING WAS CHANGED. Only ${SUPERSEDES_TOOLS.join(", ")} file a request that replaces a failed one.`
-    );
-  }
+  // (`supersedes`, declared only by a definition that says `supersedes`:
+  // any other tool's input check refuses it as an unknown key). The ONE door
+  // `fileSuperseding` (also Hub REST's) refuses it before the handler when
+  // the name cannot be replaced (the insert door checks it again, and the
+  // request kind, against the row it files); otherwise the proposal this
+  // call files for it ends it.
   const named = readSupersedes(args.supersedes);
   if (!named.ok) return toolError(named.problem);
   const supersedes = named.id;
@@ -336,13 +413,28 @@ export async function executeMCPToolViaHubProtocol(
         await takeProposalUpdates(agentUserId, userId, sessionId)
       )
     : attributed;
+  // ONE LINK FOR THE PENDING SET: a write that filed a proposal also hands
+  // the agent `reviewSetUrl` — this agent's proposals still pending in the
+  // same session, this one included (`review-set.ts`). Every proposed write
+  // passes here, so no handler builds it.
+  const withSet =
+    !digested.isError && ledger.proposals.length > 0
+      ? withReviewSet(
+          digested,
+          await writeReviewSet({
+            agentUserId,
+            filed: ledger.proposals,
+            filings: ledger.filings,
+          })
+        )
+      : digested;
   // MCP Apps: a UI-tagged tool also returns its payload as `structuredContent`
   // for the host's iframe. LAST, so it is read back from the final text block
   // — `link`, `attribution` and `proposalUpdates` included — and the two
   // copies never diverge.
   // THE reply cap, applied last on the text the agent reads (and so on what
   // the structured copy is built from): one door for every tool.
-  return withUiStructuredContent(toolName, capReply(toolName, digested));
+  return withUiStructuredContent(toolName, capReply(toolName, withSet));
 }
 
 /**

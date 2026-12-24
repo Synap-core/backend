@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   jobs: [] as Array<{ name: string; data: Record<string, unknown> }>,
   tierChecks: [] as string[],
+  emits: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -53,21 +54,30 @@ vi.mock("../utils/tier-check.js", () => ({
   },
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: () => undefined,
-  getBoss: () => ({
-    send: async (name: string, data: Record<string, unknown>) => {
-      h.jobs.push({ name, data });
-    },
-  }),
-}));
+// The create OWES its fact (`oweEvent`, real, into `event_outbox`), captured
+// here; the after-commit delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => h.emits.push(f)),
+    emitSideEffects: () => undefined,
+    dispatchOwed: async () => 0,
+    getBoss: () => ({
+      send: async (name: string, data: Record<string, unknown>) => {
+        h.jobs.push({ name, data });
+      },
+    }),
+  };
+});
 
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   workspaces,
   workspaceMembers,
   syncGeneration,
+  eventOutbox,
 } from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { workspacesRouter } from "./workspaces.js";
@@ -82,7 +92,7 @@ const caller = () =>
   } as never);
 
 beforeAll(async () => {
-  for (const t of [workspaces, workspaceMembers, syncGeneration])
+  for (const t of [workspaces, workspaceMembers, syncGeneration, eventOutbox])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   // The CRM template is installed on this pod, in another space.
   await h.client!.query(
@@ -116,6 +126,22 @@ describe("workspaces.create — a settings blob never carries a template identit
       templateName: "Notes",
     });
     expect(init?.data.packageSlug).toBeUndefined();
+  });
+
+  it("the Space created fact is owed with the new space as its workspace, so a trigger on it fires", async () => {
+    h.emits.length = 0;
+    const res = (await caller().create({ name: "Fresh space" })) as {
+      status: string;
+      workspaceId: string;
+    };
+    expect(res.status).toBe("created");
+    const emitted = h.emits.find(
+      (e) => e.subjectType === "workspace" && e.action === "create"
+    );
+    expect(emitted).toMatchObject({
+      subjectId: res.workspaceId,
+      workspaceId: res.workspaceId,
+    });
   });
 
   it("the name is still the identity: a taken name is a typed 409", async () => {

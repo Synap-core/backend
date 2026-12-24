@@ -9,6 +9,7 @@ import type {
   AutomationEdge,
   RunPathTaken,
 } from "@synap/database";
+import { isUnfiledAskDefinitionError } from "@synap/database";
 import { isRetryableError } from "@synap/intelligence-client";
 import { isPolicyBlocked } from "../utils/automation-governance.js";
 import { isWorkflowGuardBlocked } from "./steps/control-flow.js";
@@ -166,6 +167,11 @@ export function decideStepRetry(
   // non-retryable BEFORE the transient check.
   if (isPolicyBlocked(err) || isWorkflowGuardBlocked(err))
     return { retry: false, reason: "non-retryable" };
+  // A body holding a question that was never sent (`ask-definition-guard.ts`)
+  // is refused the same way on every attempt: a FAILURE (not a policy
+  // block), and never worth a second try.
+  if (isUnfiledAskDefinitionError(err))
+    return { retry: false, reason: "non-retryable" };
   // Terminality is checked FIRST, before attempts: on the LAST attempt the
   // distinction is still worth reporting, and it costs nothing.
   if (!isRetryableError(err)) return { retry: false, reason: "non-retryable" };
@@ -212,6 +218,8 @@ const RETRY_UNSAFE_OUTPUT_TYPES = new Set<string>(["entity_create", "webhook"]);
  *             `switch`, `*_query`, `delay`), the CAS `claim` node (its second
  *             insert conflicts and replays the winner), `output` types that
  *             re-write the same value (`entity_update`, `set_state`,
+ *             `move_named`: a compare-and-set move out of `from`, an append
+ *             skipped when the line is already there,
  *             `facet_*`, `relation_create`) or carry a deterministic
  *             (runId, nodeId, loopIndex) id + `onConflictDoNothing`
  *             (`notification`, `channel_message`), and `skill`/`capability` —

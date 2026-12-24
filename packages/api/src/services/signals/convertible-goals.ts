@@ -57,6 +57,14 @@ export async function listConvertibleGoals(args: {
   access: AccessContext;
 }): Promise<ConvertibleGoalsSignalInput> {
   const kinds: string[] = [...GOAL_CONVERTIBLE_KINDS];
+  // The read below is floored and filters on `coalesce(slug, type)`, which no
+  // index serves: ~120 ms on every Home count of a pod that holds none of
+  // these kinds, which is most pods now that the catalog retired them. A
+  // candidate needs a profile slug or a type in `kinds`, so when neither
+  // exists the answer is empty (0.6 ms on the founder's pod, 201 profiles).
+  if (!(await anyConvertibleKind(kinds))) {
+    return { rows: [], truncated: false, newestAt: null };
+  }
   const found = await db
     .select({
       id: entities.id,
@@ -106,6 +114,27 @@ export async function listConvertibleGoals(args: {
     truncated: found.length > CONVERTIBLE_GOALS_SCAN_LIMIT,
     newestAt: rows[0]?.createdAt ?? null,
   };
+}
+
+/**
+ * Whether any profile or live entity could carry one of `kinds`, unfloored.
+ * Through the query builder, never `db.execute`: postgres-js returns the row
+ * array and PGlite `{ rows }`, so a raw read shaped for one breaks the other.
+ */
+async function anyConvertibleKind(kinds: string[]): Promise<boolean> {
+  const [profile, entity] = await Promise.all([
+    db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(inArray(profiles.slug, kinds))
+      .limit(1),
+    db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(and(inArray(entities.type, kinds), isNull(entities.deletedAt)))
+      .limit(1),
+  ]);
+  return profile.length > 0 || entity.length > 0;
 }
 
 /** entity id → the projects it is filed in (`belongs_to_project`) that the caller can see. */

@@ -17,8 +17,10 @@
  *     its items in its goal; the parent pauses, its step row waits;
  *   - 70 items, batch 10: seven batches, never more than three running, the
  *     next one starting as one ends; the last close finishes the step;
- *   - a failed child: the parent still finishes the step, moves on, stops
- *     waiting on that child, and its agent is told which part failed;
+ *   - a child that did not deliver (failed, or closed with required work
+ *     open): the step ends failed, the parent stops waiting on that child,
+ *     stays on the step, and its agent is told which part did not; a
+ *     cancelled child is skipped: the step is done without it, the part listed;
  *   - a replayed close starts nothing and settles nothing twice;
  *   - `max` caps the items; a step that `uses` a playbook runs that playbook;
  *   - `over` naming no list: the step fails and the room says why;
@@ -27,6 +29,7 @@
  *   - a batch whose run never started is failed by the sweep, which then
  *     finishes the step; a batch claimed a minute ago is left alone.
  */
+import { closedNotDoneReport } from "../__tests__/closed-not-done-report.js";
 import {
   describe,
   it,
@@ -49,6 +52,9 @@ const h = vi.hoisted(() => ({
   turns: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -125,6 +131,8 @@ const REVIEW_CAPPED = randomUUID();
 const REVIEW_SEVEN = randomUUID();
 const REVIEW_USES = randomUUID();
 const ONE_AREA = randomUUID();
+/** An agent on a computer (its own door key: `pull`), as claude-web is. */
+const PULL_AGENT = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -243,10 +251,14 @@ const systemLines = (channelId: string) =>
     [channelId]
   ).then((r) => r.rows.map((m) => m.content));
 
-async function endChild(id: string, status: "closed" | "failed" | "cancelled") {
+async function endChild(
+  id: string,
+  status: "closed" | "failed" | "cancelled",
+  closedNotDone = false
+) {
   await q(
-    `update focus_sessions set status = $2, closed_at = now() where id = $1`,
-    [id, status]
+    `update focus_sessions set status = $2, closed_at = now(), verification_report = $3::jsonb where id = $1`,
+    [id, status, JSON.stringify(closedNotDone ? closedNotDoneReport() : null)]
   );
 }
 
@@ -262,12 +274,25 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
   );
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await h.client!.exec(
     `create unique index on channel_members (channel_id, member_id)`
   );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'Antoine', 'human')`,
     [USER]
+  );
+  await q(
+    `insert into users (id, email, name, user_type, agent_type) values ($1, 'w@x.test', 'Claude (Web)', 'agent', 'claude-web')`,
+    [PULL_AGENT]
+  );
+  await q(
+    `insert into api_keys (id, user_id, key_type, linked_user_id) values ($1, $2, 'hub_inbound', $3)`,
+    [randomUUID(), PULL_AGENT, USER]
   );
   await q(`insert into workspaces (id, name) values ($1, 'Studio')`, [WS]);
   await q(
@@ -505,16 +530,16 @@ describe("a batch whose run never started", () => {
     const { sessionId, channelId } = await orphan(60);
     expect(await sweepOrphanedFanOuts()).toBe(1);
     const step = await stepRow(sessionId);
-    expect(step.status).toBe("done");
+    expect(step.status).toBe("failed");
     expect(step.fan_out!.children[0]!.status).toBe("failed");
     const parent = await session(sessionId);
     expect(parent.status).toBe("active");
-    expect(parent.current_stage).toBe("summarize");
+    expect(parent.current_stage).not.toBe("summarize");
     expect(
       (await systemLines(channelId)).find((l) =>
-        l.startsWith("Step Review is done")
+        l.startsWith("Step Review failed")
       )
-    ).toContain("part 1 failed.");
+    ).toContain("part 1 did not");
   });
 
   it("a batch claimed a minute ago is still starting: the sweep leaves it", async () => {
@@ -525,7 +550,7 @@ describe("a batch whose run never started", () => {
 });
 
 describe("the children close", () => {
-  it("one failed: the parent still finishes the step, stops waiting on it, moves on and names it", async () => {
+  it("one failed: the step ends failed, the parent stops waiting on it, stays on the step and names it", async () => {
     const { sessionId, channelId } = await startParent(REVIEW, {
       findingIds: ids(70),
     });
@@ -546,14 +571,20 @@ describe("the children close", () => {
     expect(await settleStageChild(kids[1]!.id)).toEqual({
       status: "settled_already",
     });
+    // It stops holding: released with its reason, the row kept as history (L5).
     expect(
       (
         await q(
-          `select 1 from links where from_id = $1 and to_id = $2 and link_type = 'blocked_by'`,
+          `select state, release_reason from links where from_id = $1 and to_id = $2 and link_type = 'blocked_by'`,
           [sessionId, kids[1]!.id]
         )
       ).rows
-    ).toHaveLength(0);
+    ).toEqual([
+      {
+        state: "released",
+        release_reason: "The child ended without delivering",
+      },
+    ]);
     expect((await session(sessionId)).status).toBe("paused");
 
     await endChild(kids[0]!.id, "closed");
@@ -562,25 +593,124 @@ describe("the children close", () => {
     expect(await settleStageChild(kids[2]!.id)).toEqual({
       status: "fan_out_done",
       failed: [2],
-      toStage: "summarize",
     });
 
     const parent = await session(sessionId);
     expect(parent.status).toBe("active");
-    expect(parent.current_stage).toBe("summarize");
-    expect((await stepRow(sessionId)).status).toBe("done");
+    expect(parent.current_stage).not.toBe("summarize");
+    expect((await stepRow(sessionId)).status).toBe("failed");
     const told = (await systemLines(channelId)).find((l) =>
-      l.startsWith("Step Review is done")
+      l.startsWith("Step Review failed")
     );
-    expect(told).toContain("2 of 3 runs delivered; part 2 failed.");
+    expect(told).toContain("part 2");
     expect(told).toContain(`part 2 (30 items)`);
     expect(told).toContain("FAILED");
     // The run's agent gets one turn with what each child did.
     const turns = h.turns.filter((t) =>
-      String(t.content).startsWith("Step Review is done")
+      String(t.content).startsWith("Step Review failed")
     );
     expect(turns).toHaveLength(1);
     // The turn answers the room line it was told in (the door reads it).
     expect(turns[0]!.userMessageId).toBeTruthy();
+  });
+
+  /**
+   * Finding dd19a067: the fan-out's end told the run's agent with a Synap AI
+   * turn whenever `runOn` named no agent, so a run HELD by a pull agent (one
+   * that started the session on the playbook) got a "meta" turn in its
+   * place. The holder is read: the room is told, no turn starts.
+   */
+  it("the fan-out ends on a run its pull agent holds: the room is told, no Synap AI turn starts", async () => {
+    const { sessionId, channelId } = await startParent(REVIEW, {
+      findingIds: ids(70),
+    });
+    await q(
+      `update playbook_runs set holder = $2::jsonb where session_id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          kind: "agent",
+          id: PULL_AGENT,
+          assignedAt: "2026-11-28T13:00:00.000Z",
+          claimedAt: "2026-11-28T13:00:00.000Z",
+        }),
+      ]
+    );
+    const kids = await children(sessionId);
+    for (const kid of kids) {
+      await endChild(kid.id, "closed");
+      await settleStageChild(kid.id);
+    }
+    expect(
+      (await systemLines(channelId)).some((l) =>
+        l.startsWith("Step Review is done")
+      )
+    ).toBe(true);
+    expect(
+      h.turns.filter((t) => String(t.content).startsWith("Step Review"))
+    ).toHaveLength(0);
+  });
+
+  it("one cancelled is skipped: the step is done without it and the part is listed", async () => {
+    const { sessionId, channelId } = await startParent(REVIEW, {
+      findingIds: ids(70),
+    });
+    const kids = await children(sessionId);
+    await endChild(kids[0]!.id, "closed");
+    await settleStageChild(kids[0]!.id);
+    await endChild(kids[1]!.id, "cancelled");
+    await settleStageChild(kids[1]!.id);
+    await endChild(kids[2]!.id, "closed");
+    expect(await settleStageChild(kids[2]!.id)).toEqual({
+      status: "fan_out_done",
+      failed: [],
+      toStage: "summarize",
+    });
+    expect((await stepRow(sessionId)).status).toBe("done");
+    expect((await session(sessionId)).current_stage).toBe("summarize");
+    const told = (await systemLines(channelId)).find((l) =>
+      l.startsWith("Step Review is done")
+    );
+    expect(told).toContain("SKIPPED (cancelled)");
+  });
+
+  it("every part cancelled: the step is cancelled, the run does not advance and waits", async () => {
+    const { sessionId } = await startParent(REVIEW, { findingIds: ids(70) });
+    const kids = await children(sessionId);
+    for (const kid of kids) {
+      await endChild(kid.id, "cancelled");
+      await settleStageChild(kid.id);
+    }
+    expect((await stepRow(sessionId)).status).toBe("cancelled");
+    const parent = await session(sessionId);
+    expect(parent.current_stage).not.toBe("summarize");
+    expect(parent.status).toBe("paused");
+  });
+
+  it("one closed with required work open is not delivered: the step ends failed and names the child", async () => {
+    const { sessionId, channelId } = await startParent(REVIEW, {
+      findingIds: ids(70),
+    });
+    const kids = await children(sessionId);
+    await endChild(kids[0]!.id, "closed");
+    await settleStageChild(kids[0]!.id);
+    await endChild(kids[1]!.id, "closed", true);
+    await settleStageChild(kids[1]!.id);
+    await endChild(kids[2]!.id, "closed");
+    expect(await settleStageChild(kids[2]!.id)).toEqual({
+      status: "fan_out_done",
+      failed: [2],
+    });
+    const step = await stepRow(sessionId);
+    expect(step.status).toBe("failed");
+    expect(step.fan_out!.children[1]).toMatchObject({
+      status: "failed",
+      error: "closed with required work open",
+    });
+    expect((await session(sessionId)).current_stage).not.toBe("summarize");
+    const told = (await systemLines(channelId)).find((l) =>
+      l.startsWith("Step Review failed")
+    );
+    expect(told).toContain(kids[1]!.id);
   });
 });

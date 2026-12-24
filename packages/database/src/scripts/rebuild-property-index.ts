@@ -6,10 +6,11 @@
  * recomputes them from the entity rows so a drifted (corrupted, partially
  * migrated, or hand-edited) index can be restored deterministically.
  *
- *   - entity_property_index: reindexEntity() DELETEs the entity's rows and
- *     re-derives them from the entity's `properties` through the effective-
- *     property lens (a destructive-per-entity rebuild — the projection is
- *     wholly replaced from truth).
+ *   - entity_property_index: reindexEntity() calls `synap_index_entity`, the
+ *     door the database's own trigger uses (migration 0479): it DELETEs the
+ *     entity's rows and re-derives them from the entity's `properties`
+ *     through the effective-property lens (the projection is wholly replaced
+ *     from truth).
  *   - entity_identity_signals: registerIdentitySignals() — the idempotent
  *     one-door (onConflictDoNothing). Additive by design: it re-registers every
  *     strong atom the entity's properties currently imply; it does not prune
@@ -49,13 +50,7 @@ export async function rebuildEntityProjections(
   // 1. Property index — needs a profile to resolve which props are effective
   //    (and thus indexable). Legacy rows without a profile carry no index.
   if (entity.profileId) {
-    const indexService = new PropertyIndexService(db);
-    await indexService.reindexEntity(
-      entity.id,
-      properties,
-      entity.profileId,
-      entity.workspaceId
-    );
+    await new PropertyIndexService(db).reindexEntity(entity.id);
   }
 
   // 2. Identity signals — idempotent door, keyed off the entity's own props.

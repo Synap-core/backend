@@ -6,12 +6,14 @@
  *
  *   1. the reactor sees every transition (`action === 'transition'`) whose
  *      subject type some rule listens to, and queues ONE job for it
- *      (`singletonKey reaction:<eventId>`: a redelivered move is one job);
+ *      (`singletonKey reaction:<eventId>` with `REACTION_FACT_DEDUP_SECONDS`:
+ *      a redelivered move is one job);
  *   2. the job reads the move from the transition log (the truth, not the
  *      event copy), lists the rules (`listReactions`, built-in and declared)
  *      that match it, and has each one's effect PLAN its writes (read only);
- *   3. the guards decide (`decideReactionWrites`): paused, chaining, depth,
- *      order, conflicts, and D3 (done/lost is proposed);
+ *   3. the guards decide (`decideDispatch`, the one dispatcher the
+ *      automation matcher shares): paused, chaining, depth, order,
+ *      conflicts, and D3 (done/lost is proposed);
  *   4. each write goes through the TARGET's own door as the `system`, with a
  *      `cause` (`{reactionId, transitionId, chainId, depth}`), so the
  *      target's history says "moved because X moved"; a compare-and-set that
@@ -36,8 +38,11 @@
  * registry.
  */
 import {
+  and,
   db,
   eq,
+  eventOutbox,
+  events,
   lifecycleTransitionOutbox,
   proposals,
   recordReactionOutcomes,
@@ -45,31 +50,53 @@ import {
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { createLogger } from "@synap-core/core";
-import type {
-  AnyTransitionPayload,
-  TransitionSubjectType,
+import {
+  isReactionCause,
+  type AnyTransitionPayload,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import {
   BUILT_IN_REACTIONS,
   bornReceiptTransition,
-  decideReactionWrites,
+  decideDispatch,
   declaredSubjectTypes,
+  factReactionMatches,
+  isReactableFactType,
+  isReactionFact,
   listReactions,
+  listenedFactTypes,
   reactionMatches,
   reactionReason,
   type DecidedWrite,
   type PlannedWrite,
   type ReactionDeclaration,
+  type ReactionFact,
   type ReactionLogCode,
+  type ReactionTrigger,
 } from "../utils/reactions.js";
 import {
   reactionEffectOf,
   type ReactionEffectOutcome,
+  type ReactionJobAttempt,
 } from "../utils/reaction-effects.js";
 
 const logger = createLogger({ module: "reactions" });
 
 export const REACTIONS_QUEUE = "reactions";
+
+/**
+ * The dedup window of a move's job (`singletonSeconds`). On this
+ * STANDARD-policy queue a bare `singletonKey` dedups nothing (pg-boss 10.4.2,
+ * `src/plans.js`: only `job_i4`, over `singleton_on`, indexes it for a
+ * standard queue, and `singleton_on` is set only with `singletonSeconds`). A
+ * key names ONE move (its transition id) or one receipt (its proposal id), so
+ * one job per key per window is right: an hour, as the hold resume's
+ * (`HOLD_RESUME_FACT_DEDUP_SECONDS`), wider than a redelivery after a crash
+ * between the send and the outbox settle. Residual: a redelivery across a
+ * clock-aligned hour boundary is a second job, whose writes are
+ * compare-and-sets (a second apply of one rule finds the status moved).
+ */
+export const REACTION_FACT_DEDUP_SECONDS = 3600;
 
 /**
  * One move (`transitionId`, off the outbox), or one RECEIPT born
@@ -79,8 +106,10 @@ export const REACTIONS_QUEUE = "reactions";
  * `proposal-transition.ts`), so its door queues this job itself.
  */
 export type ReactionsJobData =
-  | { transitionId: string; bornProposalId?: undefined }
-  | { bornProposalId: string; transitionId?: undefined };
+  | { transitionId: string; bornProposalId?: undefined; eventId?: undefined }
+  | { bornProposalId: string; transitionId?: undefined; eventId?: undefined }
+  /** A durable fact (R4): the `events` row's id, read again by the job. */
+  | { eventId: string; transitionId?: undefined; bornProposalId?: undefined };
 
 export interface ReactionsJobResult {
   applied: number;
@@ -130,13 +159,80 @@ async function readBornReceipt(
   return row ? bornReceiptTransition(row) : null;
 }
 
-const subjectOf = (t: AnyTransitionPayload) =>
-  `${t.subjectType}:${t.subjectId}`;
+/**
+ * A durable fact (R4), read off the log, never off the delivery's payload:
+ * its outbox row (when it was owed, the chain it recorded), then THE
+ * `events` row the delivery appended under the same id and time. Null when
+ * either is gone, when it was never delivered, or when its type is not one
+ * a rule may listen to (`isReactableFactType`).
+ */
+async function readFact(eventId: string): Promise<ReactionFact | null> {
+  const [owed] = await db
+    .select({
+      createdAt: eventOutbox.createdAt,
+      cause: eventOutbox.cause,
+      type: eventOutbox.type,
+      payload: eventOutbox.payload,
+    })
+    .from(eventOutbox)
+    .where(eq(eventOutbox.id, eventId))
+    .limit(1);
+  if (!owed) {
+    // Pruned (7 days after delivery) or never owed: nothing to read again.
+    logger.warn(
+      { eventId },
+      "reactions: a fact's outbox row is gone; its rules do not run"
+    );
+    return null;
+  }
+  // Only a fact owed for FULL delivery: a shadow fact still reaches its
+  // reactors through the door's older emit, which a crash can lose.
+  if (owed.payload?.delivery !== "full") return null;
+  if (!isReactableFactType(owed.type)) return null;
+  const [row] = await db
+    .select({
+      type: events.type,
+      subjectType: events.subjectType,
+      subjectId: events.subjectId,
+      userId: events.userId,
+      workspaceId: events.workspaceId,
+      sessionId: events.sessionId,
+      agentUserId: events.agentUserId,
+      timestamp: events.timestamp,
+      data: events.data,
+    })
+    // read-guard: equality on the row's own timestamp prunes to one chunk
+    .from(events)
+    .where(and(eq(events.id, eventId), eq(events.timestamp, owed.createdAt)))
+    .limit(1);
+  if (!row || row.type !== owed.type) return null;
+  return {
+    kind: "fact",
+    transitionId: eventId,
+    type: row.type,
+    subjectType: row.subjectType,
+    subjectId: row.subjectId,
+    userId: row.userId,
+    workspaceId: row.workspaceId ?? null,
+    sessionId: row.sessionId ?? null,
+    agentUserId: row.agentUserId ?? null,
+    occurredAt: new Date(row.timestamp).toISOString(),
+    ...(owed.cause ? { cause: owed.cause } : {}),
+    data:
+      row.data && typeof row.data === "object"
+        ? (row.data as Record<string, unknown>)
+        : {},
+  };
+}
+
+const subjectOf = (t: ReactionTrigger) => `${t.subjectType}:${t.subjectId}`;
+/** What happened, for the log: a move's status, a fact's type. */
+const happenedOf = (t: ReactionTrigger) => (isReactionFact(t) ? t.type : t.to);
 const targetOf = (w: PlannedWrite) =>
   `${w.target.subjectType}:${w.target.subjectId}`;
 
 function logEntry(
-  t: AnyTransitionPayload,
+  t: ReactionTrigger,
   d: {
     reaction: ReactionDeclaration;
     write: PlannedWrite;
@@ -172,14 +268,20 @@ function logEntry(
 
 /** Apply (or propose) one decided write; never throws for a refusal. */
 async function applyOne(
-  t: AnyTransitionPayload,
-  d: DecidedWrite
+  t: ReactionTrigger,
+  d: DecidedWrite,
+  attempt: ReactionJobAttempt | undefined
 ): Promise<
   ReactionEffectOutcome | { status: "needs_proposal" | "effect_unavailable" }
 > {
   const effect = reactionEffectOf(d.reaction.do.effect);
   if (!effect) return { status: "effect_unavailable" };
-  const ctx = { transition: t, reaction: d.reaction, cause: d.cause };
+  const ctx = {
+    transition: t,
+    reaction: d.reaction,
+    cause: d.cause,
+    ...(attempt ? { attempt } : {}),
+  };
   if (d.mode === "propose") {
     if (!effect.propose) return { status: "needs_proposal" };
     return effect.propose(d.write, ctx);
@@ -188,23 +290,31 @@ async function applyOne(
 }
 
 /**
- * The job: one move, every rule that matches it. A failed write throws after
- * the others ran and were logged, so pg-boss retries the move; a write that
- * already landed is then `unchanged` (its compare-and-set no longer matches),
- * so a retry never moves anything twice.
+ * The job: one move (or one durable fact, R4), every rule that matches it.
+ * A failed write throws after the others ran and were logged, so pg-boss
+ * retries it; a write that already landed is then `unchanged` (its
+ * compare-and-set no longer matches, or the act's own key holds), so a retry
+ * never moves or sends anything twice. `attempt`: which try this is, as
+ * pg-boss counts it (the worker passes its job's metadata); an effect that
+ * must act on its LAST try reads it (`ReactionEffectContext.attempt`).
  */
 export async function handleReactions(
-  data: ReactionsJobData
+  data: ReactionsJobData,
+  attempt?: ReactionJobAttempt
 ): Promise<ReactionsJobResult> {
   const result: ReactionsJobResult = { applied: 0, proposed: 0, skipped: 0 };
-  const t = data.bornProposalId
-    ? await readBornReceipt(data.bornProposalId)
-    : data.transitionId
-      ? await readTransition(data.transitionId)
-      : null;
+  const t: ReactionTrigger | null = data.eventId
+    ? await readFact(data.eventId)
+    : data.bornProposalId
+      ? await readBornReceipt(data.bornProposalId)
+      : data.transitionId
+        ? await readTransition(data.transitionId)
+        : null;
   if (!t) return result;
   const all = await listReactions();
-  const matching = all.filter((r) => reactionMatches(r, t));
+  const matching = all.filter((r) =>
+    isReactionFact(t) ? factReactionMatches(r, t) : reactionMatches(r, t)
+  );
   if (matching.length === 0) return result;
 
   const log: ReactionLogEntry[] = [];
@@ -233,17 +343,41 @@ export async function handleReactions(
       });
       continue;
     }
+    if (isReactionFact(t)) {
+      if (!effect.planFact) {
+        // A move's effect reads a move's statuses: a fact has none.
+        log.push({
+          reactionId: reaction.id,
+          outcome: "skipped",
+          code: "effect_unavailable",
+          reason: reactionReason("effect_unavailable", null),
+          detail: `effect ${reaction.do.effect} does not act on a fact`,
+          userId: t.userId,
+          sourceTransitionId: t.transitionId,
+          source: subjectOf(t),
+          target: null,
+          to: null,
+          chainId: t.cause?.chainId ?? t.transitionId,
+          depth: (t.cause?.depth ?? 0) + 1,
+          workspaceId: t.workspaceId ?? null,
+        });
+        continue;
+      }
+      planned.push({ reaction, writes: await effect.planFact(t, reaction) });
+      continue;
+    }
     planned.push({ reaction, writes: await effect.plan(t, reaction) });
   }
 
-  const causedBy = t.cause?.reactionId
-    ? (all.find((r) => r.id === t.cause!.reactionId) ?? null)
-    : null;
-  const { decided, skipped } = decideReactionWrites({
-    source: t,
-    planned,
-    causedBy,
-  });
+  // Only a reaction's cause names a rule; an automation's names none here.
+  const ruleId =
+    t.cause && isReactionCause(t.cause) ? t.cause.reactionId : undefined;
+  const causedBy = ruleId ? (all.find((r) => r.id === ruleId) ?? null) : null;
+  // THE dispatcher, shared with the automation matcher (R2).
+  const { decided, skipped } = decideDispatch({
+    cause: t.cause ?? null,
+    reactions: { source: t, planned, causedBy },
+  }).reactions;
   for (const s of skipped) {
     log.push(logEntry(t, s, "skipped", s.code, s.reason, s.detail));
   }
@@ -251,7 +385,7 @@ export async function handleReactions(
   let failure: unknown = null;
   for (const d of decided) {
     try {
-      const out = await applyOne(t, d);
+      const out = await applyOne(t, d, attempt);
       switch (out.status) {
         case "applied":
           result.applied++;
@@ -262,7 +396,7 @@ export async function handleReactions(
               "applied",
               "applied",
               d.write.say.applied,
-              `${subjectOf(t)} -> ${t.to}`
+              `${subjectOf(t)} -> ${happenedOf(t)}`
             )
           );
           break;
@@ -358,6 +492,13 @@ function someRuleListens(payload: {
     subjectType: payload.subjectType as TransitionSubjectType,
     to: d.to,
     category: d.category as AnyTransitionPayload["category"],
+    // The WHEN's own-lifecycle and not-from filters, so a role's move or a
+    // move between two closed options queues no job for a rule that skips it.
+    role: typeof d.role === "string" ? d.role : null,
+    fromCategory:
+      typeof d.fromCategory === "string"
+        ? (d.fromCategory as AnyTransitionPayload["category"])
+        : null,
   };
   return (
     BUILT_IN_REACTIONS.some((r) => reactionMatches(r, move)) ||
@@ -366,14 +507,53 @@ function someRuleListens(payload: {
 }
 
 /**
- * Every move some rule listens to: sent to the queue (off the emit path),
- * where the job decides. A redelivered move is one job, not two.
+ * A DURABLE fact some rule listens to (R4): THE outbox delivery of a fact
+ * owed in full (`owedDelivery: "full"`, set only by that delivery; the
+ * door's older emit carries `durable` and the same `eventId` but never it),
+ * of a type the catalog lets a rule listen to, named by a rule. A move is
+ * never one (its own path above); a fact in shadow never reaches this
+ * reactor, by either emit.
+ */
+function factTypeOf(payload: {
+  subjectType: string;
+  action: string;
+  durable?: boolean;
+  owedDelivery?: "full" | "shadow" | "signal" | "log";
+  eventId?: string | null;
+}): string | null {
+  if (payload.action === "transition") return null;
+  if (
+    payload.durable !== true ||
+    payload.owedDelivery !== "full" ||
+    typeof payload.eventId !== "string"
+  ) {
+    return null;
+  }
+  const type = `${payload.subjectType}.${payload.action}.completed`;
+  return isReactableFactType(type) && listenedFactTypes().has(type)
+    ? type
+    : null;
+}
+
+/**
+ * Every move, and every durable fact (R4), some rule listens to: sent to the
+ * queue (off the emit path), where the job decides. A redelivered move or
+ * fact is one job, not two: the key is the move's id, or the fact's.
  */
 export const reactionsReactor: Reactor = {
   id: "reactions",
   match: (payload) =>
-    payload.action === "transition" && someRuleListens(payload),
+    (payload.action === "transition" && someRuleListens(payload)) ||
+    factTypeOf(payload) !== null,
   async handler(payload, { boss }) {
+    if (factTypeOf(payload) !== null) {
+      const eventId = payload.eventId!;
+      await boss.send(REACTIONS_QUEUE, { eventId } satisfies ReactionsJobData, {
+        singletonKey: `reaction:fact:${eventId}`,
+        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+      });
+      return;
+    }
     // The move's own id (the outbox key; the event row's id is the same).
     const transitionId =
       typeof payload.data?.transitionId === "string"
@@ -383,7 +563,10 @@ export const reactionsReactor: Reactor = {
     await boss.send(
       REACTIONS_QUEUE,
       { transitionId } satisfies ReactionsJobData,
-      { singletonKey: `reaction:${transitionId}` }
+      {
+        singletonKey: `reaction:${transitionId}`,
+        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
+      }
     );
   },
 };
@@ -418,6 +601,7 @@ export async function queueReceiptReactions(proposalId: string): Promise<void> {
       { bornProposalId: proposalId } satisfies ReactionsJobData,
       {
         singletonKey: `reaction:born:${proposalId}`,
+        singletonSeconds: REACTION_FACT_DEDUP_SECONDS,
         startAfter: RECEIPT_REACTIONS_DELAY_S,
       }
     );
@@ -431,7 +615,11 @@ export async function queueReceiptReactions(proposalId: string): Promise<void> {
 
 let registered = false;
 
-/** Register the reactor; called once where the workers register. */
+/**
+ * Register the reactor. Called by apps/api's side-effect-reactors starter, in
+ * EVERY process role: the reactor runs where the move is appended, and an
+ * API-only process appends moves too. Idempotent.
+ */
 export function registerReactionsReactor(): void {
   if (registered) return;
   registered = true;

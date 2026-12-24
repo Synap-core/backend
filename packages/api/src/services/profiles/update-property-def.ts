@@ -20,7 +20,7 @@
  * create sibling.
  */
 
-import { getDb } from "@synap/database";
+import { getDb, type PropertyRole, type TemporalRole } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import { propertyDefsRouter } from "../../routers/property-defs.js";
 
@@ -44,6 +44,10 @@ export interface UpdatePropertyDefInput {
   uiHints?: Record<string, unknown>;
   /** A declared lifecycle's initial status (`null` clears it). */
   initialStatus?: string | null;
+  /** This date field's temporal role on one kind (`null` clears it). */
+  temporalRole?: { profileId: string; role: TemporalRole | null };
+  /** This field's property role on one kind, any role (`null` clears it). */
+  role?: { profileId: string; role: PropertyRole | null };
 }
 
 export interface UpdatePropertyDefResult {
@@ -77,6 +81,10 @@ export async function updatePropertyDef(
       ...(input.initialStatus !== undefined
         ? { initialStatus: input.initialStatus }
         : {}),
+      ...(input.temporalRole !== undefined
+        ? { temporalRole: input.temporalRole }
+        : {}),
+      ...(input.role !== undefined ? { role: input.role } : {}),
     });
 
   return {

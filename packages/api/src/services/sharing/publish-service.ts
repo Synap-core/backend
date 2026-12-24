@@ -17,14 +17,22 @@
  *     boolean; a Date becomes its ISO string), re-filtered through the SAME
  *     `projectPublishedProperties` the read uses (identity keys and id-valued
  *     properties never enter the row);
- *   - `published_document_version_id` — the latest `document_versions`
- *     checkpoint of the record's document, if it has one.
+ *   - `published_document_version_id` — the record's document's RELEASE when
+ *     it has one (`documents.released_version_id`, versions plan b24e4f1a
+ *     slice 5), so the public copy does not drift as drafts continue; a
+ *     document never released keeps the latest `document_versions` checkpoint;
+ *   - for an HTML page (Surfaces P6b, `published-page.ts`): its declared reads,
+ *     run as the publisher, and its anchor's brand, under the reserved key
+ *     `@page` of the same snapshot — what its `window.synap.query` answers
+ *     from in published mode. Never a live read.
  * Re-publishing takes a NEW snapshot and a new pin; the URL stays the same.
  *
  * WHAT CAN BE PUBLISHED. An entity, or a document (which resolves to its
- * owning entity — documents follow their entity). Views and projects are
- * refused: the public read serves entities only. A pod-wide record (no
- * workspace) is refused: there is no workspace policy to publish it under.
+ * owning entity — documents follow their entity). An HTML page (a
+ * `type: "html"` document, never an entity's body) has no owning entity: it
+ * is published as ITSELF (`resource_type = 'document'`). Views and projects
+ * are refused. A pod-wide record (no workspace) is refused: there is no
+ * workspace policy to publish it under.
  * The policy must say `public.read = 'direct'` for the requested kind (the
  * default denies public entirely).
  *
@@ -50,9 +58,17 @@
 
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
-import { getDb, and, eq, isNull, desc } from "@synap/database";
+import {
+  getDb,
+  getRequestApiKeyId,
+  and,
+  eq,
+  isNull,
+  desc,
+} from "@synap/database";
 import {
   entities,
+  documents,
   documentVersions,
   resourceShares,
   workspaces,
@@ -70,12 +86,24 @@ import {
 } from "./exposure-policy.js";
 import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
+import { isFramePage } from "../surfaces/frame-read.js";
+import { isPublicCopyText } from "@synap-core/types/documents";
+import {
+  PUBLISHED_PAGE_KEY,
+  buildPublishedPage,
+  pageReadsForReview,
+} from "./published-page.js";
 import {
   agentOf,
   attributedShareCaller,
+  isShareRefusal,
   mayReceiveShareSecret,
   type ShareActor,
 } from "./share-service.js";
+import {
+  owningEntityOrder,
+  owningEntityWhere,
+} from "../document-owner/document-owner.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 
@@ -92,18 +120,24 @@ export interface PublishRequest {
 /** The validated, authorized plan — what the gate carries and approval replays. */
 export interface PublishPlan {
   requestedKind: "entity" | "document";
-  entityId: string;
+  /** What the publication row names: an entity, or an HTML page published as itself. */
+  resourceType: "entity" | "document";
+  resourceId: string;
   workspaceId: string;
   documentId: string | null;
   /** The policy's public `fields` allowlist for the requested kind. */
   fields: string[];
 }
 
-/** Load the record a publish names. A document resolves to its owning entity. */
+/**
+ * Load the record a publish names. A document resolves to its owning entity;
+ * an HTML page (no owning entity) is its own record.
+ */
 async function loadRecord(
   database: Db,
   req: PublishRequest
 ): Promise<{
+  kind: "entity" | "document";
   id: string;
   workspaceId: string | null;
   ownerId: string;
@@ -123,27 +157,92 @@ async function loadRecord(
     })
     .from(entities)
     .where(
-      and(
-        req.resourceType === "entity"
-          ? eq(entities.id, req.resourceId)
-          : eq(entities.documentId, req.resourceId),
-        isNull(entities.deletedAt)
-      )
+      req.resourceType === "entity"
+        ? and(eq(entities.id, req.resourceId), isNull(entities.deletedAt))
+        : owningEntityWhere(req.resourceId)
     )
+    // A document resolves to its owner by the ONE owner rule (the one
+    // `documents.get` names), never to whichever row comes first.
+    .orderBy(...owningEntityOrder())
     .limit(1);
+  if (!row && req.resourceType === "document") {
+    const [page] = await database
+      .select({
+        id: documents.id,
+        workspaceId: documents.workspaceId,
+        userId: documents.userId,
+        type: documents.type,
+        mimeType: documents.mimeType,
+      })
+      .from(documents)
+      .where(and(eq(documents.id, req.resourceId), isNull(documents.deletedAt)))
+      .limit(1);
+    if (page && isFramePage(page)) {
+      return {
+        kind: "document",
+        id: page.id,
+        workspaceId: page.workspaceId,
+        ownerId: page.userId,
+        documentId: page.id,
+      };
+    }
+  }
   if (!row) {
     throw req.resourceType === "entity"
-      ? notFound("Entity")
-      : badRequest(
-          "This document has no owning entity, so it cannot be published (a document follows its entity)."
-        );
+      ? new TRPCError({
+          code: "NOT_FOUND",
+          message: "Entity not found",
+          cause: new PublishRecordRefused("not_found"),
+        })
+      : new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This document has no owning entity, so it cannot be published (a document follows its entity; only an HTML page is published as itself).",
+          cause: new PublishRecordRefused("no_owner"),
+        });
   }
   return {
+    kind: "entity",
     id: row.id,
     workspaceId: row.workspaceId,
     ownerId: row.userId,
     documentId: row.documentId ?? null,
   };
+}
+
+/**
+ * The cause of {@link planPublish}'s policy refusal: the record resolved (a
+ * document to its owner, an HTML page to itself) and the person may write it,
+ * but the space's exposure policy denies publishing this kind. Carries the
+ * resolved record, so a surface can still read the record's publication and
+ * name the space whose policy decides. Never sent to a client (tRPC does not
+ * serialize a cause).
+ */
+export class PublishPolicyDenied extends Error {
+  constructor(
+    readonly record: {
+      resourceType: "entity" | "document";
+      resourceId: string;
+      workspaceId: string;
+    }
+  ) {
+    super("The space's exposure policy denies publishing this kind.");
+    this.name = "PublishPolicyDenied";
+  }
+}
+
+/**
+ * Why {@link planPublish} refused a record before any policy was read: it
+ * does not exist (`not_found`), it is a document no entity owns and not an
+ * HTML page (`no_owner`), or it is pod-wide, so no space's policy covers it
+ * (`pod_wide`). Carried as the refusal's cause, so a surface can say which
+ * and the one next step (`public-copy.ts`). Never sent to a client.
+ */
+export class PublishRecordRefused extends Error {
+  constructor(readonly reason: "not_found" | "no_owner" | "pod_wide") {
+    super(`The record cannot be published: ${reason}.`);
+    this.name = "PublishRecordRefused";
+  }
 }
 
 /**
@@ -158,9 +257,11 @@ export async function planPublish(
 ): Promise<PublishPlan> {
   const record = await loadRecord(database, req);
   if (!record.workspaceId) {
-    throw badRequest(
-      "A pod-wide record has no workspace policy to publish it under."
-    );
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "A pod-wide record has no workspace policy to publish it under.",
+      cause: new PublishRecordRefused("pod_wide"),
+    });
   }
   await assertWorkspaceWrite(database, userId, {
     workspaceId: record.workspaceId,
@@ -177,15 +278,41 @@ export async function planPublish(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `This workspace's exposure policy does not allow publishing a ${kind}.`,
+      // The ONE refusal a surface tells apart (`public-copy.ts`): the record
+      // resolved and the person may write it; only the space's policy says no.
+      cause: new PublishPolicyDenied({
+        resourceType: record.kind,
+        resourceId: record.id,
+        workspaceId: record.workspaceId,
+      }),
     });
   }
   return {
     requestedKind: kind,
-    entityId: record.id,
+    resourceType: record.kind,
+    resourceId: record.id,
     workspaceId: record.workspaceId,
     documentId: record.documentId,
     fields: resolvePublicFields(ws.settings, kind),
   };
+}
+
+/**
+ * The publish plan `userId` would get for this record, or `null` when the gate
+ * refuses: {@link planPublish} itself, never a second rule. A failed read
+ * throws, never `null`.
+ */
+export async function planPublishOrRefused(
+  database: Db,
+  userId: string,
+  req: PublishRequest
+): Promise<PublishPlan | null> {
+  try {
+    return await planPublish(database, userId, req);
+  } catch (err) {
+    if (isShareRefusal(err)) return null;
+    throw err;
+  }
 }
 
 /** A property value the snapshot may hold, or `undefined` to leave it out. */
@@ -205,13 +332,27 @@ export async function buildPublishedSnapshot(
   plan: PublishPlan
 ): Promise<Record<string, string | number | boolean>> {
   if (plan.fields.length === 0) return {};
-  const [row] = await database
-    .select({ title: entities.title, properties: entities.properties })
-    .from(entities)
-    .where(eq(entities.id, plan.entityId))
-    .limit(1);
-  if (!row) throw notFound("Entity");
-  const props = (row.properties ?? {}) as Record<string, unknown>;
+  // An HTML page published as itself has a title and no properties.
+  const [row] =
+    plan.resourceType === "document"
+      ? await database
+          .select({ title: documents.title })
+          .from(documents)
+          .where(
+            and(eq(documents.id, plan.resourceId), isNull(documents.deletedAt))
+          )
+          .limit(1)
+      : await database
+          .select({ title: entities.title, properties: entities.properties })
+          .from(entities)
+          .where(eq(entities.id, plan.resourceId))
+          .limit(1);
+  if (!row)
+    throw notFound(plan.resourceType === "document" ? "Document" : "Entity");
+  const props = ("properties" in row ? (row.properties ?? {}) : {}) as Record<
+    string,
+    unknown
+  >;
   const raw: Record<string, unknown> = {};
   for (const key of plan.fields) {
     const v = scalar(key === "title" ? row.title : props[key]);
@@ -220,7 +361,37 @@ export async function buildPublishedSnapshot(
   return projectPublishedProperties(raw);
 }
 
-/** The latest checkpoint of a record's document: what a publish pins. */
+/**
+ * What a publish pins: the document's RELEASE when it has one, else its latest
+ * checkpoint. The release pointer has no foreign key (0533 §2), so it is
+ * resolved by joining on (id, document_id, kind = 'release'): a dangling
+ * pointer, or one naming another document's row, falls back to the latest
+ * checkpoint, never to another document's text. ONE pin column
+ * (`published_document_version_id`) holds either; a pin to a superseded
+ * release stays until the next publish.
+ */
+export async function publishPinId(
+  database: Db,
+  documentId: string | null
+): Promise<string | null> {
+  if (!documentId) return null;
+  const [released] = await database
+    .select({ id: documentVersions.id })
+    .from(documents)
+    .innerJoin(
+      documentVersions,
+      and(
+        eq(documentVersions.id, documents.releasedVersionId),
+        eq(documentVersions.documentId, documents.id),
+        eq(documentVersions.kind, "release")
+      )
+    )
+    .where(eq(documents.id, documentId))
+    .limit(1);
+  return released?.id ?? (await latestCheckpointId(database, documentId));
+}
+
+/** The latest checkpoint of a record's document (a publish's fallback pin). */
 export async function latestCheckpointId(
   database: Db,
   documentId: string | null
@@ -255,6 +426,8 @@ export type PublishResult =
       publishedFields: string[];
       pinned: boolean;
       rowsWritten: number;
+      /** An HTML page: how many declared reads its snapshot answers, and how many it holds as errors. */
+      page?: { reads: number; failed: number };
     };
 
 /**
@@ -272,6 +445,11 @@ export async function publishResource(
   );
   const database = await getDb();
   const plan = await planPublish(database, actor.userId, req);
+  // An HTML page: the reads its publication will freeze onto the public web,
+  // shown to whoever reviews the publish (decision D2).
+  const pageReads = (await isPageDocument(database, plan.documentId))
+    ? await pageReadsForReview(database, plan.documentId!)
+    : null;
 
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
@@ -287,9 +465,10 @@ export async function publishResource(
       audience: "public",
       resourceType: req.resourceType,
       resourceId: req.resourceId,
-      resolvedResourceType: "entity",
-      resolvedResourceId: plan.entityId,
+      resolvedResourceType: plan.resourceType,
+      resolvedResourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
+      ...(pageReads ? { pageReads } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -301,6 +480,7 @@ export async function publishResource(
   return applyPublish(database, plan, {
     userId: actor.userId,
     agentUserId,
+    agentApiKeyId: agentUserId ? (getRequestApiKeyId() ?? null) : null,
     // Belt and braces: an agent is never granted here (ADMIN floor); if it
     // ever were, it still gets no token; nor does a key.
     mintToken: mayReceiveShareSecret(actor, agentUserId),
@@ -318,12 +498,30 @@ export async function applyPublish(
   opts: {
     userId: string;
     agentUserId?: string | null;
+    /** The key the agent's publish proposal was filed with (its grant bounds the page's reads). */
+    agentApiKeyId?: string | null;
     sourceProposalId?: string;
     mintToken: boolean;
   }
 ): Promise<Extract<PublishResult, { status: "published" | "republished" }>> {
   const snapshot = await buildPublishedSnapshot(database, plan);
-  const pin = await latestCheckpointId(database, plan.documentId);
+  const pin = await publishPinId(database, plan.documentId);
+  // An HTML page also keeps what its published mode answers from.
+  const page = (await isPageDocument(database, plan.documentId))
+    ? await buildPublishedPage(database, {
+        publisherUserId: opts.userId,
+        documentId: plan.documentId!,
+        proposedBy: opts.agentUserId
+          ? {
+              agentUserId: opts.agentUserId,
+              apiKeyId: opts.agentApiKeyId ?? null,
+            }
+          : null,
+      })
+    : null;
+  const stored: Record<string, unknown> = page
+    ? { ...snapshot, [PUBLISHED_PAGE_KEY]: page }
+    : snapshot;
   const now = new Date();
 
   const [live] = await database
@@ -342,8 +540,8 @@ export async function applyPublish(
     .from(resourceShares)
     .where(
       and(
-        eq(resourceShares.resourceType, "entity"),
-        eq(resourceShares.resourceId, plan.entityId),
+        eq(resourceShares.resourceType, plan.resourceType),
+        eq(resourceShares.resourceId, plan.resourceId),
         eq(resourceShares.audience, "public"),
         isNull(resourceShares.revokedAt),
         // The record's STANDALONE publication only: a site member row (0336)
@@ -373,7 +571,7 @@ export async function applyPublish(
         // A live publication never loses its pin (0276 trigger); keep the old
         // one if the document has no checkpoint now.
         publishedDocumentVersionId: pin ?? live.pin,
-        publishedProperties: snapshot,
+        publishedProperties: stored,
         ...(minted
           ? { tokenHash: hashToken(minted), tokenPrefix: minted.slice(0, 6) }
           : {}),
@@ -397,8 +595,8 @@ export async function applyPublish(
     const [row] = await database
       .insert(resourceShares)
       .values({
-        resourceType: "entity",
-        resourceId: plan.entityId,
+        resourceType: plan.resourceType,
+        resourceId: plan.resourceId,
         workspaceId: plan.workspaceId,
         audience: "public",
         anchorProjectId: null,
@@ -406,7 +604,7 @@ export async function applyPublish(
         publishedAt: now,
         publishedBy: opts.userId,
         publishedDocumentVersionId: pin,
-        publishedProperties: snapshot,
+        publishedProperties: stored,
         createdBy: opts.userId,
         permissions: { read: true },
         tokenHash: minted ? hashToken(minted) : null,
@@ -434,15 +632,22 @@ export async function applyPublish(
     data: {
       op: "publish",
       shareId,
-      resourceType: "entity",
-      resourceId: plan.entityId,
+      resourceType: plan.resourceType,
+      resourceId: plan.resourceId,
       publishedFields: Object.keys(snapshot),
       pinned: !!(pin ?? live?.pin),
       outcome: status,
     },
   });
 
-  const pageUrl = minted ? sharePageUrl(minted) : undefined;
+  // The page link: a showcase site's for every body; pod admin's own only
+  // for a body its page draws (a text document), never one it would show
+  // as "can't be shown here" (the link is handed out once).
+  const pageUrl = minted
+    ? sharePageUrl(minted, {
+        podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
+      })
+    : undefined;
   return {
     status,
     shareId,
@@ -454,7 +659,52 @@ export async function applyPublish(
     publishedFields: Object.keys(snapshot),
     pinned: !!(pin ?? live?.pin),
     rowsWritten,
+    ...(page
+      ? {
+          page: {
+            reads: page.reads.length,
+            failed: page.reads.filter((r) => !r.ok).length,
+          },
+        }
+      : {}),
   };
+}
+
+/** The record's body document (its type and mime type), or null. */
+async function bodyDocument(
+  database: Db,
+  documentId: string | null
+): Promise<{ type: string; mimeType: string | null } | null> {
+  if (!documentId) return null;
+  const [doc] = await database
+    .select({ type: documents.type, mimeType: documents.mimeType })
+    .from(documents)
+    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
+    .limit(1);
+  return doc ?? null;
+}
+
+/** Is this document an HTML page (what a published page is made of)? */
+async function isPageDocument(
+  database: Db,
+  documentId: string | null
+): Promise<boolean> {
+  const doc = await bodyDocument(database, documentId);
+  return !!doc && isFramePage(doc);
+}
+
+/**
+ * Does pod admin's own public copy page draw this record's body? The ONE
+ * rule (`isPublicCopyText`, `@synap-core/types/documents`) the Share popover
+ * reads too: only then is pod admin's page handed out as the copy's link
+ * (`sharePageUrl`).
+ */
+export async function podAdminDrawsBody(
+  database: Db,
+  documentId: string | null
+): Promise<boolean> {
+  const doc = await bodyDocument(database, documentId);
+  return !!doc && isPublicCopyText(doc.type);
 }
 
 /**
@@ -485,7 +735,7 @@ export async function unpublishResource(
     .set({ state: "draft", updatedAt: new Date() })
     .where(
       and(
-        eq(resourceShares.resourceType, "entity"),
+        eq(resourceShares.resourceType, record.kind),
         eq(resourceShares.resourceId, record.id),
         eq(resourceShares.audience, "public"),
         eq(resourceShares.state, "published"),
@@ -506,7 +756,7 @@ export async function unpublishResource(
       data: {
         op: "unpublish",
         shareId,
-        resourceType: "entity",
+        resourceType: record.kind,
         resourceId: record.id,
       },
     });
@@ -557,7 +807,7 @@ export async function revokePublication(
     })
     .where(
       and(
-        eq(resourceShares.resourceType, "entity"),
+        eq(resourceShares.resourceType, record.kind),
         eq(resourceShares.resourceId, record.id),
         eq(resourceShares.audience, "public"),
         isNull(resourceShares.revokedAt)
@@ -577,7 +827,7 @@ export async function revokePublication(
     data: {
       op: "revoke_publication",
       shareId,
-      resourceType: "entity",
+      resourceType: record.kind,
       resourceId: record.id,
       revoked: true,
     },

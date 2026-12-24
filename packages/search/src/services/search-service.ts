@@ -7,13 +7,38 @@ import { getTypesenseAdminClient } from "../client.js";
 import type { SearchResult } from "../types/index.js";
 import type { MultiSearchRequestSchema } from "../types/index.js";
 import { POD_WIDE_WORKSPACE_SCOPE } from "../utils/workspace-scope.js";
-import { getDb, eq, podVisibleWorkspaceWhere } from "@synap/database";
+import {
+  getDb,
+  eq,
+  inArray,
+  membershipHolderIds,
+  podVisibleWorkspaceWhere,
+} from "@synap/database";
 import * as schema from "@synap/database/schema";
+
+/**
+ * The agent owner types every caller may read: the agents catalog's shared
+ * built-ins (`visibleAgentFilter`, packages/api routers/agents.ts).
+ */
+export const SHARED_AGENT_OWNER_TYPES = ["system", "provider"] as const;
+
+/** The entity floor's spaces when the search reads no entity. */
+const NO_FLOOR_SPACES = {
+  visibleWorkspaceIds: [] as string[],
+  homeWorkspaceIds: [] as string[],
+};
 
 export interface UnifiedSearchOptions {
   query: string;
   userId: string;
   workspaceId?: string;
+  /**
+   * Several spaces (a project's): the NON-entity collections keep only rows of
+   * these spaces, inside the index query, so the page is drawn from them. An
+   * entity is narrowed by the caller (a record is filed in a project by a
+   * relation the index does not hold). Ignored when `workspaceId` is set.
+   */
+  workspaceIds?: string[];
   collections?: string[];
   limit?: number;
   page?: number;
@@ -24,6 +49,13 @@ export interface UnifiedSearchOptions {
   viewTypes?: string[];
   tags?: string[];
   status?: string[];
+  /**
+   * Leave out hits carrying ANY of these statuses / tags (a typed
+   * `-status:done`, `-tag:old`). A filter on the index query, like `status`
+   * and `tags`, so the page is drawn from inside it.
+   */
+  excludeStatus?: string[];
+  excludeTags?: string[];
   prefix?: boolean;
   facetBy?: string[];
   /**
@@ -54,6 +86,12 @@ export interface SearchResponse {
   results: SearchResult[];
   found: number;
   searchTimeMs: number;
+  /**
+   * Collections the index refused to search (an `error` in its answer), so a
+   * caller can tell "found nothing" from "could not search". Absent when all
+   * were searched.
+   */
+  failedCollections?: Array<{ collection: string; error: string }>;
   facetCounts?: Record<string, Record<string, number>>;
 }
 
@@ -111,7 +149,13 @@ const COLLECTION_QUERIES: Record<string, CollectionQuery> = {
   documents: { queryBy: "title", highlightFull: "title" },
   views: { queryBy: "name", highlightFull: "name" },
   channels: { queryBy: "title", highlightFull: "title" },
-  agents: { queryBy: "title", highlightFull: "title" },
+  // An agent has a `name`, never a `title`: querying `title` made Typesense
+  // refuse every agents search (the multi-search dropped it silently).
+  agents: {
+    queryBy: "name,description",
+    weights: "2,1",
+    highlightFull: "name",
+  },
   messages: { queryBy: "content", highlightFull: "content" },
 };
 
@@ -163,9 +207,9 @@ export class SearchService {
     // collection is in play — the entity filter admits rows shared into a
     // workspace the caller belongs to (membership/role-lens), closing the gap
     // where a shared entity is in `entities.list` but not in Cmd-K / recall.
-    const visibleWorkspaceIds = collections.includes("entities")
-      ? await this.resolveVisibleWorkspaceIds(options.userId)
-      : [];
+    const floorSpaces = collections.includes("entities")
+      ? await this.resolveEntityFloorSpaces(options.userId)
+      : NO_FLOOR_SPACES;
 
     // Build multi-search request
     const searches: MultiSearchRequestSchema["searches"] = collections.map(
@@ -177,7 +221,7 @@ export class SearchService {
           filter_by: this.buildFilter({
             ...options,
             collection,
-            visibleWorkspaceIds,
+            ...floorSpaces,
           }),
           sort_by: "_text_match:desc,updatedAt:desc",
           per_page: options.limit || 20,
@@ -213,8 +257,21 @@ export class SearchService {
     const allResults: SearchResult[] = [];
     let totalFound = 0;
     let totalSearchTime = 0;
+    const failedCollections: Array<{ collection: string; error: string }> = [];
 
     response.results.forEach((result: any, index: number) => {
+      // A collection Typesense refused to search (an unknown field, a missing
+      // collection) answers with `error`, never a throw: say so, it was
+      // dropped silently before (every agents search, finding 2d40acc3).
+      if (result?.error) {
+        console.warn(
+          `[search] ${collections[index]} was not searched: ${result.error}`
+        );
+        failedCollections.push({
+          collection: collections[index]!,
+          error: String(result.error).slice(0, 200),
+        });
+      }
       if ("hits" in result && result.hits) {
         totalFound += result.found || 0;
         totalSearchTime += result.search_time_ms || 0;
@@ -256,6 +313,7 @@ export class SearchService {
       results: allResults.slice(0, options.limit || 20),
       found: totalFound,
       searchTimeMs: totalSearchTime,
+      ...(failedCollections.length > 0 ? { failedCollections } : {}),
       facetCounts:
         Object.keys(facetCounts).length > 0 ? facetCounts : undefined,
     };
@@ -298,10 +356,10 @@ export class SearchService {
     // Entity floor parity (see `search`): resolve the caller's member workspaces
     // so a membership/role-lens-shared entity is found. Skipped for the channelId
     // short-circuit (its own multi-author gate) and non-entity collections.
-    const visibleWorkspaceIds =
+    const floorSpaces =
       collection === "entities" && !options.channelId
-        ? await this.resolveVisibleWorkspaceIds(options.userId)
-        : [];
+        ? await this.resolveEntityFloorSpaces(options.userId)
+        : NO_FLOOR_SPACES;
 
     const searchParams: any = {
       q: query,
@@ -309,7 +367,7 @@ export class SearchService {
       filter_by: this.buildFilter({
         ...options,
         collection,
-        visibleWorkspaceIds,
+        ...floorSpaces,
       }),
       sort_by: "_text_match:desc,updatedAt:desc",
       per_page: options.limit || 20,
@@ -373,22 +431,43 @@ export class SearchService {
    * tripwire (`search-db-visibility-parity.test.ts`) guards this mirror against
    * drift with `getUserWorkspaceIds` + the DB `accessScopeWhere` floor.
    */
-  private async resolveVisibleWorkspaceIds(userId: string): Promise<string[]> {
+  private async resolveEntityFloorSpaces(userId: string): Promise<{
+    visibleWorkspaceIds: string[];
+    homeWorkspaceIds: string[];
+  }> {
     const db = await getDb();
-    const memberRows = await db.query.workspaceMembers.findMany({
-      where: eq(schema.workspaceMembers.userId, userId),
-      columns: { workspaceId: true },
-    });
-    const ids = new Set(memberRows.map((r) => r.workspaceId));
-    // Through the ONE pod-visible door (`podVisibleWorkspaceWhere`): a GUEST
-    // (Sites W2) and an unknown principal get no pod-visible workspace, so the
-    // keyword floor cannot widen a guest past the DB floor.
-    const podReadable = await db.query.workspaces.findMany({
-      where: podVisibleWorkspaceWhere(userId),
-      columns: { id: true },
-    });
-    for (const w of podReadable) ids.add(w.id);
-    return [...ids];
+    const [memberRows, podReadable, ownedRows] = await Promise.all([
+      db.query.workspaceMembers.findMany({
+        where: inArray(
+          schema.workspaceMembers.userId,
+          membershipHolderIds(userId)
+        ),
+        columns: { workspaceId: true },
+      }),
+      // Through the ONE pod-visible door (`podVisibleWorkspaceWhere`): a GUEST
+      // (Sites W2) and an unknown principal get no pod-visible workspace, so
+      // the keyword floor cannot widen a guest past the DB floor.
+      db.query.workspaces.findMany({
+        where: podVisibleWorkspaceWhere(userId),
+        columns: { id: true },
+      }),
+      db.query.workspaces.findMany({
+        where: eq(schema.workspaces.ownerId, userId),
+        columns: { id: true },
+      }),
+    ]);
+    const members = memberRows.map((r) => r.workspaceId);
+    return {
+      visibleWorkspaceIds: [
+        ...new Set([...members, ...podReadable.map((w) => w.id)]),
+      ],
+      // `homeSpaceSharedWhere` (packages/database home-space-visibility.ts):
+      // a space the caller BELONGS to (member or owner), never a merely
+      // pod-visible one.
+      homeWorkspaceIds: [
+        ...new Set([...members, ...ownedRows.map((w) => w.id)]),
+      ],
+    };
   }
 
   /**
@@ -406,6 +485,12 @@ export class SearchService {
    *   the real `accessScopeWhere` floor and DOES cover exposure; Cmd-K keyword
    *   results do not. Do not claim full parity here.
    *
+   * - `agents`: the agents catalog's floor (`visibleAgentFilter`): the shared
+   *   built-ins (`ownerType` system / provider) for every caller, and the
+   *   caller's own adjuncts (`ownerUserId`, see AgentIndexer). Never
+   *   `userId:=caller`: an agent's `userId` is its actor, so that matched no
+   *   agent at all.
+   *
    * - other collections: owner-only (`userId:=caller`) — their sharing model is
    *   not denormalized; behaviour-preserving. Empty `visibleWorkspaceIds` also
    *   falls back to owner-only (byte-for-byte the pre-parity filter).
@@ -414,16 +499,38 @@ export class SearchService {
     userId: string;
     collection?: string;
     visibleWorkspaceIds?: string[];
+    homeWorkspaceIds?: string[];
   }): string {
-    const owner = `userId:=${filterLiteral(options.userId, "userId")}`;
-    const wsIds = options.visibleWorkspaceIds ?? [];
-    if (options.collection === "entities" && wsIds.length > 0) {
-      const shared = `visibleInWorkspaces:=[${wsIds
-        .map((w) => filterLiteral(w, "visibleWorkspaceIds"))
-        .join(",")}]`;
-      return `(${owner} || ${shared})`;
+    if (options.collection === "agents") {
+      return `(ownerType:=[${SHARED_AGENT_OWNER_TYPES.map((t) =>
+        filterLiteral(t, "ownerType")
+      ).join(
+        ","
+      )}] || ownerUserId:=${filterLiteral(options.userId, "userId")})`;
     }
-    return owner;
+    const owner = `userId:=${filterLiteral(options.userId, "userId")}`;
+    if (options.collection !== "entities") return owner;
+    const wsIds = options.visibleWorkspaceIds ?? [];
+    const homeIds = options.homeWorkspaceIds ?? [];
+    const branches = [owner];
+    if (wsIds.length > 0) {
+      branches.push(
+        `visibleInWorkspaces:=[${wsIds
+          .map((w) => filterLiteral(w, "visibleWorkspaceIds"))
+          .join(",")}]`
+      );
+    }
+    // A pod-wide entity homed in a space the caller belongs to. The field is
+    // set only on pod-wide rows (EntityIndexer), so it never widens a
+    // workspace row.
+    if (homeIds.length > 0) {
+      branches.push(
+        `homeWorkspaceId:=[${homeIds
+          .map((w) => filterLiteral(w, "homeWorkspaceIds"))
+          .join(",")}]`
+      );
+    }
+    return branches.length === 1 ? owner : `(${branches.join(" || ")})`;
   }
 
   /**
@@ -432,15 +539,19 @@ export class SearchService {
   private buildFilter(options: {
     userId: string;
     workspaceId?: string;
+    workspaceIds?: string[];
     channelId?: string;
     collection?: string;
     visibleWorkspaceIds?: string[];
+    homeWorkspaceIds?: string[];
     entityTypes?: string[];
     facetSlugs?: string[];
     documentTypes?: string[];
     viewTypes?: string[];
     tags?: string[];
     status?: string[];
+    excludeStatus?: string[];
+    excludeTags?: string[];
     libraryOnly?: boolean;
     updatedSince?: number;
     updatedUntil?: number;
@@ -461,8 +572,27 @@ export class SearchService {
     }
 
     const collection = options.collection;
+    // A project's spaces (never with a single space): non-entity rows of those
+    // spaces only. A pod-wide row (its own scope value) is not a space's.
+    if (
+      !options.workspaceId &&
+      options.workspaceIds &&
+      collection !== "entities"
+    ) {
+      filters.push(
+        options.workspaceIds.length > 0
+          ? `workspaceId:=[${options.workspaceIds
+              .map((w) => filterLiteral(w, "workspaceIds"))
+              .join(",")}]`
+          : "workspaceId:=`__no_space__`"
+      );
+    }
+    // Typesense's "any of these values" is `field:=[a,b]` (the same list as
+    // `noneOf` below). The old `field:=(a|b)` is not filter syntax: the engine
+    // refused it ("unbalanced parentheses"), so every search narrowed by a kind
+    // or a status failed (seen live on palette.search, 22 Dec 2026).
     const anyOf = (values: string[], field: string) =>
-      `(${values.map((v) => filterLiteral(v, field)).join("|")})`;
+      `[${values.map((v) => filterLiteral(v, field)).join(",")}]`;
 
     if (collection === "entities" && options.entityTypes?.length) {
       filters.push(`entityType:=${anyOf(options.entityTypes, "entityTypes")}`);
@@ -496,6 +626,16 @@ export class SearchService {
 
     if (options.status?.length) {
       filters.push(`status:=${anyOf(options.status, "status")}`);
+    }
+
+    // `:!=[a,b]`: none of these (Typesense's not-in form, values as literals).
+    const noneOf = (values: string[], field: string) =>
+      `[${values.map((v) => filterLiteral(v, field)).join(",")}]`;
+    if (options.excludeStatus?.length) {
+      filters.push(`status:!=${noneOf(options.excludeStatus, "status")}`);
+    }
+    if (options.excludeTags?.length) {
+      filters.push(`tags:!=${noneOf(options.excludeTags, "tags")}`);
     }
 
     // Numbers only, never a caller string: a non-integer is not a window.

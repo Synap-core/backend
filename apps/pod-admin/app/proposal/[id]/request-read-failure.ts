@@ -41,7 +41,6 @@ export function requestReadFailure(
   if (!error && hasData) return null;
   const t = proposalPageT();
   const wording = {
-    inApp: false,
     notFound: t("read.notFound"),
     forbidden: t("read.forbidden"),
     failed: t("read.failed"),

@@ -1,13 +1,18 @@
 "use client";
 
 /**
- * Pod health's body, presentational: every state the page answers (loading,
- * failed with Retry, unreadable, ready) from props only, so a render test
- * pins each one. The data and the mutations live in `../page.tsx`.
+ * Pod health's Machine section (pod health W3, plan Q1, brief D3): the pod's
+ * machine against its alert thresholds, as pod admin's own section of the
+ * page (its host actions are writes, which a frame cannot make). Every state
+ * it answers (loading, failed with Retry, unreadable, ready) from props only,
+ * so a render test pins each one. The data and the mutations live in
+ * `../page.tsx`.
  *
- * Progressive disclosure: the state sentence and its mark first; the readings
- * (worst first); the actions that help the CURRENT alerts only (none when all
- * is well); the thresholds behind "Change thresholds".
+ * Progressive disclosure: the mark and the state sentence first; behind
+ * "Readings and what frees room", the readings (worst first), the actions
+ * that help the CURRENT alerts only (none when all is well) and the
+ * thresholds behind "Change thresholds". Its buttons are never filled: the
+ * page's one filled button is the header's.
  */
 
 import { Button, Input, Select, SelectItem } from "@heroui/react";
@@ -29,10 +34,7 @@ import { formatBytes } from "@synap-core/types/value-format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { CommandLine } from "../../../_lib/command-line";
 import { navHref } from "../../../../lib/console-nav";
-import { ExitLink } from "../../../../lib/exit-link";
-import { WORK_EXIT } from "../../../../lib/open-in";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../components/confirm-modal";
 import {
@@ -63,6 +65,7 @@ import {
   type ThresholdMetric,
   type Thresholds,
 } from "./health-model";
+import type { MachineState } from "./health-page-model";
 
 const READING_ICONS: Record<string, LucideIcon> = {
   readings: RadioTower,
@@ -79,56 +82,54 @@ const READING_ICONS: Record<string, LucideIcon> = {
   backup: Archive,
 };
 
-export type HealthBodyState =
-  | { kind: "loading" }
-  | { kind: "failed"; onRetry: () => void }
-  | { kind: "unreadable"; onRetry: () => void }
-  | { kind: "ready"; view: PodHealthView };
-
 export interface HealthHandlers {
   onHostAction: (action: HostAction, service?: string) => void;
   /** The action whose request is being sent right now, if any. */
   sendingAction: HostAction | null;
+  /** The pod has a Control Plane link: its operator is told of a stopped host by the CP's poll. */
+  cpLinked?: boolean;
   onSaveThresholds: (patch: Thresholds) => void;
   savingThresholds: boolean;
 }
 
-export function HealthBody({
+export function MachineSection({
   state,
   handlers,
   now = Date.now(),
 }: {
-  state: HealthBodyState;
+  state: MachineState;
   handlers: HealthHandlers;
   now?: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
+  let body: ReactNode;
   if (state.kind === "loading") {
-    return (
-      <div className="flex flex-col gap-4" aria-busy="true">
-        <SectionCard title={t("section.readings")}>
-          <ResourceRowSkeleton count={4} />
-        </SectionCard>
+    body = (
+      <div aria-busy="true">
+        <ResourceRowSkeleton count={2} />
       </div>
     );
-  }
-  if (state.kind !== "ready") {
-    // A failed read is an error with Retry, never an empty healthy page.
-    return (
-      <SectionCard title={t("section.readings")}>
-        <ResourceRowError
-          message={
-            state.kind === "failed" ? t("read.failed") : t("read.unreadable")
-          }
-          onRetry={state.onRetry}
-        />
-      </SectionCard>
+  } else if (state.kind !== "ready") {
+    // A failed read is an error with Retry, never an empty healthy section.
+    body = (
+      <ResourceRowError
+        message={
+          state.kind === "failed" ? t("read.failed") : t("read.unreadable")
+        }
+        onRetry={state.onRetry}
+      />
     );
+  } else {
+    body = <MachineReady view={state.view} handlers={handlers} now={now} />;
   }
-  return <HealthReady view={state.view} handlers={handlers} now={now} />;
+  return (
+    <SectionCard title={t("machine.title")}>
+      <div data-testid="health-machine">{body}</div>
+    </SectionCard>
+  );
 }
 
-function HealthReady({
+function MachineReady({
   view,
   handlers,
   now,
@@ -141,14 +142,11 @@ function HealthReady({
   const locale = useConsoleLocale();
   const { sentence, more } = stateSentence(t, view, locale, now);
   const tone = markTone(view.level);
-  const rows = readingRows(t, view, locale, now);
-  const cards = actionsFor(view);
-  const [showThresholds, setShowThresholds] = useState(false);
-  const router = useRouter();
+  const [open, setOpen] = useState(false);
 
   return (
-    <div className="flex flex-col gap-4">
-      <section
+    <div className="flex flex-col gap-3">
+      <div
         aria-live="polite"
         className="flex flex-wrap items-center gap-3"
         data-testid="health-state"
@@ -158,9 +156,44 @@ function HealthReady({
         )}
         <p className="text-[15px] font-medium text-foreground">{sentence}</p>
         {more && <p className="text-[13px] text-foreground/65">{more}</p>}
-      </section>
+      </div>
+      <div>
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          aria-expanded={open}
+          onPress={() => setOpen((v) => !v)}
+        >
+          {open ? t("machine.details.hide") : t("machine.details.show")}
+        </Button>
+      </div>
+      {open && <MachineDetails view={view} handlers={handlers} now={now} />}
+    </div>
+  );
+}
 
+/** Behind the disclosure: readings, what frees room, the thresholds. */
+export function MachineDetails({
+  view,
+  handlers,
+  now,
+}: {
+  view: PodHealthView;
+  handlers: HealthHandlers;
+  now: number;
+}) {
+  const t = useT(HEALTH_CATALOGS);
+  const locale = useConsoleLocale();
+  const rows = readingRows(t, view, locale, now);
+  const cards = actionsFor(view);
+  const [showThresholds, setShowThresholds] = useState(false);
+  const router = useRouter();
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="health-machine-details">
       <SectionCard
+        variant="flat"
         title={t("section.readings")}
         hint={t("section.readings.hint")}
       >
@@ -187,11 +220,14 @@ function HealthReady({
                     ? { kind: row.tone, label: row.markLabel }
                     : undefined
                 }
-                // The backup reading is a door to the page that owns it.
+                // The backup and disk readings are doors to the pages that
+                // own them (a disk's forecast lives on Storage).
                 onSelect={
                   row.key === "backup"
                     ? () => router.push(navHref("backups"))
-                    : undefined
+                    : reading?.kind === "disk"
+                      ? () => router.push(navHref("storage"))
+                      : undefined
                 }
               />
             );
@@ -201,6 +237,7 @@ function HealthReady({
 
       {cards.length > 0 && (
         <SectionCard
+          variant="flat"
           title={t("section.actions")}
           hint={t("section.actions.hint")}
         >
@@ -240,7 +277,8 @@ function HealthReady({
   );
 }
 
-function ActionCardView({
+/** One action the host offers, with its last answer (Health and Storage). */
+export function ActionCardView({
   card,
   view,
   handlers,
@@ -248,7 +286,7 @@ function ActionCardView({
 }: {
   card: ActionCard;
   view: PodHealthView;
-  handlers: HealthHandlers;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction" | "cpLinked">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
@@ -280,9 +318,6 @@ function ActionCardView({
           >
             {t("action.pause.agents")}
           </Button>
-          {/* Runs left the console (`WORK_MOVED_TO_APP`): what is running
-              now is Work › Moving now, in the desktop app. */}
-          <ExitLink exit={WORK_EXIT.moving} label={t("action.pause.runs")} />
         </div>
       </ActionBlock>
     );
@@ -290,11 +325,14 @@ function ActionCardView({
 
   if (card.kind === "readings") {
     return (
+      // Never a command to type on the server (founder, 21 Dec 2026).
       <ActionBlock
         title={t("action.readings.title")}
-        body={t("action.readings.body")}
+        body={t(
+          handlers.cpLinked ? "action.readings.linked" : "action.readings.body"
+        )}
       >
-        <CommandLine command="synap doctor" />
+        {null}
       </ActionBlock>
     );
   }
@@ -351,7 +389,7 @@ function RestartBlock({
 }: {
   services: string[];
   view: PodHealthView;
-  handlers: HealthHandlers;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
@@ -461,7 +499,11 @@ function ThresholdsForm({
     setDraft((d) => ({ ...d, [m]: { ...d[m], [field]: value } }));
 
   return (
-    <SectionCard title={t("section.thresholds")} hint={t("thresholds.hint")}>
+    <SectionCard
+      variant="flat"
+      title={t("section.thresholds")}
+      hint={t("thresholds.hint")}
+    >
       <form
         className="flex flex-col gap-4"
         noValidate
@@ -529,6 +571,7 @@ function ThresholdsForm({
             type="submit"
             size="sm"
             radius="md"
+            variant="flat"
             color="primary"
             isLoading={saving}
           >

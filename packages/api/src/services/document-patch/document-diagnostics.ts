@@ -43,6 +43,7 @@ import {
   frameNetworkCodeRefusal,
   frameNetworkLoads,
   htmlByteLength,
+  unknownFrameTokens,
 } from "@synap-core/types/cell-bridge";
 import {
   ATTENTION_CLASSES,
@@ -63,6 +64,10 @@ import {
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
 } from "@synap-core/markdown-core/columns";
+import {
+  frameNavigations,
+  type FrameNavigationKind,
+} from "./html-navigation.js";
 
 export const DOCUMENT_DIAGNOSTIC_CODES = [
   "unknown_key",
@@ -117,6 +122,20 @@ export const DOCUMENT_DIAGNOSTIC_CODES = [
    * the page runs and draws without them (system fonts, no picture).
    */
   "network_assets",
+  /**
+   * A stored HTML page that reads a `var(--synap-…)` token no host declares
+   * (`--synap-bg`, `--synap-fg`): that colour or font has no value in any
+   * theme. A warning: the page still runs.
+   */
+  "unknown_token",
+  /**
+   * A stored HTML page that sends its frame (or a new window) to another
+   * address: `location = …`, `<meta http-equiv="refresh">`, `window.open`,
+   * a `_top` / `_parent` link, a form posting outside (`html-navigation.ts`).
+   * What it read can leave in that URL. A warning, never a refusal: the scan
+   * is static and can be evaded; the frame host's CSP is the fence.
+   */
+  "navigation",
 ] as const;
 export type DocumentDiagnosticCode = (typeof DOCUMENT_DIAGNOSTIC_CODES)[number];
 
@@ -235,7 +254,7 @@ export const GRAMMAR_FIX: Record<DocumentDiagnosticCode, string> = {
   missing_attr:
     "Name what the embed shows: `id` (synap-entity), `viewId` (synap-view), `cellKey` or `instanceId` (synap-cell), `sessionId` and `slot` (synap-ask: an existing question; a new one is a ```json block with `ask`).",
   unknown_key:
-    'Call synap_list_widgets({ surface: "document" }) for the keys a document can embed.',
+    'Call synap_list_cells({ placement: "document" }) for the keys a document can embed.',
   not_found:
     "Search with synap_find (entities) or synap_list_views (views) and use an id it returns.",
   not_visible:
@@ -248,7 +267,7 @@ export const GRAMMAR_FIX: Record<DocumentDiagnosticCode, string> = {
     "Write it as markdown or a Synap directive; HTML belongs only inside an `html-embed` cell's props.",
   banned_phrase:
     'Say what happened and what to do next, plainly ("Couldn’t …"), without "Oops", "Sorry" or "Something went wrong".',
-  over_cap: `Lower the limit to the cap and let "Show all" open the full list (synap_list_widgets({ surface: "document" }) shows each cell's props).`,
+  over_cap: `Lower the limit to the cap and let "Show all" open the full list (synap_list_cells({ placement: "document" }) shows each cell's props).`,
   chart_no_finding:
     "Write one sentence after the chart's ```json block saying what it shows; the phone and exports read that sentence.",
   freeze_failed:
@@ -257,6 +276,10 @@ export const GRAMMAR_FIX: Record<DocumentDiagnosticCode, string> = {
     "Put the code in the page itself (an inline `<script>`, bundled with its libraries), or build a frame cell that reads React and `@synap/kit` from the host (`synap cell build`).",
   network_assets:
     "Inline the styles (a `<style>` block), embed fonts and images as `data:` URLs, or leave them out: the page draws with the system fonts.",
+  navigation:
+    "Keep the page in its frame: open a pod object with `window.synap.open(kind, id)`, show an outside address as a plain link the reader clicks, and never put what the page read into a URL.",
+  unknown_token:
+    "Use only the token names the host declares (var(--synap-color), var(--synap-muted), var(--synap-background), var(--synap-background-surface), var(--synap-border-color), var(--synap-primary), var(--synap-font-body)…); the skill `system/surfaces/html` lists them.",
 };
 
 const KIND_OF_DIRECTIVE: Record<
@@ -285,7 +308,7 @@ function firstOf(
  * served for as long as their text does not change. Bump it whenever the
  * checker's verdicts change meaning.
  */
-export const DOCUMENT_DIAGNOSTICS_CHECKER = 5;
+export const DOCUMENT_DIAGNOSTICS_CHECKER = 6;
 
 /**
  * Codes a flow may stamp: run-time facts only; content codes are derived,
@@ -355,7 +378,7 @@ function designOfCell(
 const LENS_SECTION_KEY = "lens-section";
 
 /** The one fix for a `lens-section` whose props cannot be drawn as written. */
-const LENS_SECTION_FIX = `Set \`section\` to one of ${ATTENTION_CLASSES.join(", ")}; \`empty\` to one of ${LENS_SECTION_EMPTY_ANSWERS.join(", ")}; \`limit\` to a number from ${LENS_SECTION_LIMIT_MIN} to ${LENS_SECTION_LIMIT_MAX} (synap_list_widgets({ surface: "document" }) shows the props).`;
+const LENS_SECTION_FIX = `Set \`section\` to one of ${ATTENTION_CLASSES.join(", ")}; \`empty\` to one of ${LENS_SECTION_EMPTY_ANSWERS.join(", ")}; \`limit\` to a number from ${LENS_SECTION_LIMIT_MIN} to ${LENS_SECTION_LIMIT_MAX} (synap_list_cells({ placement: "document" }) shows the props).`;
 
 /** What readers see of a `lens-section` problem, said to its author. */
 function lensSectionMessage(problem: LensSectionBlockProblem): {
@@ -491,7 +514,7 @@ export async function diagnoseDocument(
           code: "bad_props",
           severity: "error",
           message: `"${key}" needs props.${missing.join(", props.")}; without ${missing.length === 1 ? "it" : "them"} the cell renders empty.`,
-          fix: `Add ${missing.map((k) => `"${k}"`).join(", ")} to the embed's \`\`\`json block (synap_list_widgets({ surface: "document" }) shows each key's props).`,
+          fix: `Add ${missing.map((k) => `"${k}"`).join(", ")} to the embed's \`\`\`json block (synap_list_cells({ placement: "document" }) shows each key's props).`,
           ...at,
         });
       }
@@ -559,7 +582,8 @@ export const PAGE_OVER_CAP_FIX =
  * is not markdown: no directive, embed or design rule applies to it, only the
  * frame it runs in. Its checks are what the frame refuses (the shared rules,
  * `@synap-core/types/cell-bridge`): the network policy, and the size a host
- * runs, measured in UTF-8 bytes as the hosts measure it. The author reads at
+ * runs, measured in UTF-8 bytes as the hosts measure it; and, advisory, where
+ * it sends its frame (`navigation`, `html-navigation.ts`). The author reads at
  * write and read time the same verdict the reader's host shows instead of
  * running the page. Pure: no catalog, no access read.
  */
@@ -593,5 +617,47 @@ export function diagnoseHtmlPage(html: string): DocumentDiagnostic[] {
       fix: GRAMMAR_FIX.network_assets,
     });
   }
+  for (const token of unknownFrameTokens(html)) {
+    out.push({
+      code: "unknown_token",
+      severity: "warning",
+      message: `This page reads var(${token.name}), a token no host declares${token.count > 1 ? ` (${token.count} reads)` : ""}: the nearest real one is var(${token.nearest}).`,
+      fix: GRAMMAR_FIX.unknown_token,
+      line: lineOfOffset(html, token.index),
+    });
+  }
+  // Advisory only (finding 24f75df1): a static scan an author can evade;
+  // the frame host's CSP is what stops the navigation.
+  for (const nav of frameNavigations(html)) {
+    out.push({
+      code: "navigation",
+      severity: "warning",
+      message: `${NAVIGATION_SENTENCE[nav.kind]}${nav.count > 1 ? ` (${nav.count} places)` : ""}: whatever it puts in that address (what it read as its reader) leaves the pod with it, and hosts may stop it.`,
+      fix: GRAMMAR_FIX.navigation,
+      line: lineOfOffset(html, nav.index),
+    });
+  }
   return out;
+}
+
+/** What each kind of navigation does, as the start of its warning. */
+const NAVIGATION_SENTENCE: Record<FrameNavigationKind, string> = {
+  location:
+    "This page sends its frame to another address (it sets `location` or calls `location.assign` / `location.replace`)",
+  "meta-refresh": 'This page redirects itself (`<meta http-equiv="refresh">`)',
+  "window-open": "This page opens a new window (`window.open`)",
+  "top-target":
+    'This page has links that replace the page around it (`target="_top"` or `"_parent"`)',
+  "external-form":
+    "This page has a form that posts to an outside address (`<form action>` with a full URL)",
+};
+
+/** 1-based line of an offset in `text`. */
+function lineOfOffset(text: string, offset: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < offset;) {
+    line += 1;
+    i = text.indexOf("\n", i + 1);
+  }
+  return line;
 }

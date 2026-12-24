@@ -1,0 +1,33 @@
+-- 0526: whether an installed agent template is one of Synap's own (finding
+-- e538c0b8, plan d8d386c6).
+--
+--   agent_templates.official — true when the template was installed from the
+--     official source's catalog row (never a supplied definition) AND
+--     published by the official vendor (`isOfficialAgentTemplate`,
+--     packages/api/src/services/agent-templates/install.ts, the ONE
+--     predicate). Written by `installAgentTemplate`. The
+--     roster and `GET /api/hub/agent-templates` serve it, so a computer's
+--     worker re-pins a changed wake of an official template (whose update the
+--     person applied on the pod) without a terminal, while a third-party
+--     template's change still asks. What is SERVED is this column AND the
+--     wake still equal to the catalog baseline's (`servedOfficial`,
+--     installed.ts): a local wake edit, a kept "mine" or an Undo of an applied
+--     wake update serves false until the catalog's wake is applied again.
+--
+-- Three states, on purpose (review of #1956, option a):
+--   NULL  = installed before 0526: not yet known. Served false (the safe
+--           side: the worker keeps asking) until the official catalog pass
+--           (`installOfficialAgentTemplates`, at boot and after each catalog
+--           sync) settles it with the predicate's answer for its catalog row.
+--   true / false = written explicitly by every install from 0526 on. A
+--           definition a person supplied (`market.install` with a
+--           `definition`) is not the catalog's content and stores false.
+-- The pass settles only NULL rows and demotes a true row whose catalog row is
+-- no longer official; it never promotes a false row, so a supplied-definition
+-- install of a listed official slug stays false. One source for the
+-- predicate, no SQL twin of it: hence no default and no backfill here.
+--
+-- Pod-level table: no owner, no space.
+
+ALTER TABLE "agent_templates"
+  ADD COLUMN IF NOT EXISTS "official" boolean;

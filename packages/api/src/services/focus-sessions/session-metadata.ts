@@ -1,6 +1,8 @@
 import {
   drizzleSql,
   focusSessions,
+  SESSION_HANDED_AT_KEY,
+  SESSION_HANDED_ROLE_KEY,
   SESSION_STARTED_BY_AGENT_KEY,
   SESSION_WORKSPACE_PLACEMENT_KEY,
 } from "@synap/database";
@@ -57,6 +59,13 @@ export const HELD_RUN_META_KEY = "heldRun";
 export const MESSAGE_WAKE_META_KEY = "messageWake";
 
 /**
+ * The wakes a resumed hold gave the session's holder in the current window
+ * (`wake-session-holder.ts`): `{ since, count }`. Server-owned: a forged
+ * count would mute the holder, a forged window would lift the cap.
+ */
+export const HOLDER_WAKE_META_KEY = "holderWake";
+
+/**
  * The `focus_sessions.metadata` keys ONLY the server writes, because the
  * server decides on them: an intent that answers an ask by itself, the reads
  * revoked at close, the propose-only governance of a playbook run, the client
@@ -76,7 +85,12 @@ export const MESSAGE_WAKE_META_KEY = "messageWake";
  * started it (`SESSION_STARTED_BY_AGENT_KEY` — a forged one hides handed work
  * from that agent's `handedToYou`, or shows it its own), and the rung that
  * placed it in its space (`SESSION_WORKSPACE_PLACEMENT_KEY` — a forged one
- * would widen an app grant's reach over the session). A client or
+ * would widen an app grant's reach over the session), and when each agent
+ * was put on the roster (`SESSION_HANDED_AT_KEY`, `markHandedAtSql` only — a
+ * forged time fakes a hand-back to the worker or hides a session nobody runs
+ * from the person), and the role each was handed in (`SESSION_HANDED_ROLE_KEY`,
+ * written with its hand time only — a forged one dresses the worker in a role
+ * nobody gave it). A client or
  * agent metadata write never carries them
  * ({@link withoutServerOwnedSessionMetadata}).
  */
@@ -90,6 +104,7 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   RUN_TURNS_META_KEY,
   HELD_RUN_META_KEY,
   MESSAGE_WAKE_META_KEY,
+  HOLDER_WAKE_META_KEY,
   "run",
   DEV_LOOP_METADATA_KEY,
   CHECK_GATE_METADATA_KEY,
@@ -97,6 +112,8 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   "conversion",
   "recalled",
   SESSION_STARTED_BY_AGENT_KEY,
+  SESSION_HANDED_AT_KEY,
+  SESSION_HANDED_ROLE_KEY,
   SESSION_WORKSPACE_PLACEMENT_KEY,
 ] as const;
 

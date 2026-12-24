@@ -2433,7 +2433,12 @@ describe("checkPermissionOrPropose — anonymous principal routed through decide
       const result = await anonymousWrite({
         subjectType,
         action,
-        data: { id: `${subjectType}-${action}` },
+        // A command the approval could run: one with none is refused at
+        // filing (`can-apply.ts`), which is not the floor this test pins.
+        data: {
+          id: `${subjectType}-${action}`,
+          ...(subjectType === "command" ? { command: "ls -la" } : {}),
+        },
       });
       expect(
         "granted" in result && result.granted === false,
@@ -3062,12 +3067,15 @@ describe("checkPermissionOrPropose — 4d pod-admin schema change (property_def/
 describe("checkPermissionOrPropose — agent receipt names the deciding governance rule", () => {
   let insertedRows: Record<string, unknown>[];
 
-  function setupAgentFlow(ruleRow: Record<string, unknown> | null) {
+  function setupAgentFlow(
+    ruleRow: Record<string, unknown> | null,
+    agentMetadata: Record<string, unknown> = {}
+  ) {
     mockDbSelect.mockImplementation((fields: Record<string, unknown> = {}) => {
       const keys = Object.keys(fields);
       let rows: unknown[] = [];
       if (keys.includes("userType")) {
-        rows = [{ userType: "agent", agentMetadata: {} }];
+        rows = [{ userType: "agent", agentMetadata }];
       } else if (keys.includes("settings")) {
         rows = [{ settings: {}, workspaceType: "personal" }];
       } else if (keys.length === 1 && keys[0] === "n") {
@@ -3158,5 +3166,48 @@ describe("checkPermissionOrPropose — agent receipt names the deciding governan
 
     expect(result).toMatchObject({ granted: true });
     expect(receiptAutoApprove().governanceRuleId).toBeUndefined();
+  });
+
+  // LAB POD (UI loop D1): the same would-be proposal.
+  const proposeRule = {
+    id: "rule-propose-1",
+    principalKind: "any",
+    scopeKind: "workspace",
+    targetKind: "action",
+    targetPattern: "entity.update",
+    targetProfile: null,
+    verdict: "propose",
+    createdAt: new Date(),
+  };
+
+  it("a non-lab pod files the proposal a `propose` rule asks for", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    setupAgentFlow(proposeRule);
+    const result = await agentUpdate();
+    expect(result).not.toMatchObject({ granted: true });
+    expect(
+      insertedRows.find((r) => r.status === "auto_approved")
+    ).toBeUndefined();
+    vi.unstubAllEnvs();
+  });
+
+  it("a lab pod applies a default proposal and the receipt says `lab-pod`", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    setupAgentFlow(null, { writesRequireProposal: true });
+    const result = await agentUpdate();
+    expect(result).toMatchObject({ granted: true });
+    expect(receiptAutoApprove().reason).toBe("lab-pod");
+    vi.unstubAllEnvs();
+  });
+
+  it("review switch: a lab pod still files the proposal a person's `propose` rule asks for", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    setupAgentFlow(proposeRule);
+    const result = await agentUpdate();
+    expect(result).not.toMatchObject({ granted: true });
+    expect(
+      insertedRows.find((r) => r.status === "auto_approved")
+    ).toBeUndefined();
+    vi.unstubAllEnvs();
   });
 });

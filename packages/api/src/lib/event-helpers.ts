@@ -59,6 +59,14 @@ export async function logEvent(
     subjectType?: string;
     metadata?: Record<string, any>;
     source?: string;
+    /**
+     * The row's id and timestamp, when the fact is also OWED (`oweEvent`,
+     * durable-events plan E2): the owed event's id and time, so this row IS
+     * the fact's one `events` row and its delivery appends nothing more
+     * (`events` is keyed on (id, timestamp)). Default: a fresh id, now.
+     */
+    id?: string;
+    timestamp?: Date;
   },
   /**
    * Optional executor — pass a Drizzle transaction handle to append the event
@@ -67,7 +75,7 @@ export async function logEvent(
    */
   executor: Pick<typeof db, "insert"> = db
 ): Promise<string> {
-  const eventId = randomUUID();
+  const eventId = options?.id ?? randomUUID();
   await executor.insert(events).values({
     id: eventId,
     userId,
@@ -77,7 +85,7 @@ export async function logEvent(
     subjectType: options?.subjectType || "unknown",
     metadata: options?.metadata || {},
     source: normalizeEventSource(options?.source),
-    timestamp: new Date(),
+    timestamp: options?.timestamp ?? new Date(),
   });
 
   console.log(`[Event] ${type}`, { userId, subjectId: options?.subjectId });

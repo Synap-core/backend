@@ -54,6 +54,7 @@ import {
   resolveSynapAccountMint,
   type SynapAccountClient,
 } from "../../../services/synap-account-client.js";
+import { loadInstalledAgentTemplates } from "../../../services/agent-templates/installed.js";
 import { mapCpScopesToPodScopes } from "../../oauth/config.js";
 import {
   controlPlaneIssuerScopes,
@@ -194,7 +195,10 @@ export function registerMcpRedeemRoutes(app: HubHono): void {
     const scopes = mapCpScopesToPodScopes(row.scopes);
     // `row.agentType` is the consent path's marker (always "claude-web"); the
     // agent minted follows the client the CP named.
-    const mint = resolveSynapAccountMint(client);
+    const mint = resolveSynapAccountMint(
+      client,
+      await loadInstalledAgentTemplates()
+    );
 
     try {
       // Mint the client's agent key NOW via the ONE door. Agent USER is

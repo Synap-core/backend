@@ -15,7 +15,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { deriveGatePairFromOperations } from "@synap/governance-policy";
 import { assertCaptureProjectPinVisible } from "../services/capture-agent/resolve-capture-project.js";
-import { captureGraphMemberProposes } from "../services/capture-agent/capture-graph-governance.js";
+import { captureGraphMemberVerdict } from "../services/capture-agent/capture-graph-governance.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
 import type { Context } from "../context.js";
@@ -23,6 +23,11 @@ import { entitiesRouter } from "./entities.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { aiRateLimitMiddleware } from "../middleware/ai-rate-limit.js";
 import { resolveVerifiedSessionId } from "./hub-protocol/_middleware/session.js";
+import {
+  IMPORT_ATTACHMENT_KEPT,
+  importAttachmentKeptSaid,
+  isImportRunSession,
+} from "../services/import/import-run-attachment.js";
 import {
   capturePlanKey,
   recordStructureIntake,
@@ -108,8 +113,15 @@ import type {
   StructuredFollowUp,
   WorkspaceTiebreakResult,
 } from "@synap/intelligence-client";
-import { classifyAiFailure, type AiFailureClass } from "../utils/ai-failure.js";
+import { describeAiFailure, type AiFailureClass } from "../utils/ai-failure.js";
+import type { IsFailureAction } from "@synap-core/types";
+import { resolveAiFailureState } from "@synap-core/types/ai-availability";
 import { classifyDegradedReason } from "../services/capture-agent/capture-degraded-guidance.js";
+import {
+  captureFileMedia,
+  IMAGE_FORMAT_NOT_READ,
+  unreadImageKeptSentence,
+} from "../services/capture-agent/capture-file-media.js";
 import { findDegradedCaptureIdentity } from "../services/capture-agent/degraded-capture-identity.js";
 import {
   eq,
@@ -164,6 +176,7 @@ import {
   fetchWorkspaceRoutingThreshold,
 } from "../services/routing-memory.js";
 import { loadTeamRosterForCapture } from "../services/team-roster-context.js";
+import { getAgentFocusProjectId } from "../services/agent-identity-service.js";
 import {
   AI_KIND,
   BELOW_GATE_CONFIDENCE,
@@ -199,6 +212,7 @@ import {
   linkEntityToProject,
   EntityBodyService,
   getRequestGrant,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import {
   materializeCompositeGraph,
@@ -280,16 +294,23 @@ function readCapturedLink(
  * inside the service, so capture is never blocked. The prior path stamped the
  * document with default `human` provenance — preserved here.
  */
-async function resolveCapturedBody(params: {
+export async function resolveCapturedBody(params: {
   content: string | undefined | null;
   title?: string;
   userId: string;
   workspaceId?: string | null;
   db: unknown;
   eventRepo: typeof eventRepository;
+  /**
+   * The agent whose capture this is (`ctx.agentUserId`). The body keeps its
+   * `human` stamp (above), so the body door cannot see the agent: its words
+   * holding a question DEFINITION are refused here (`ask-definition-guard`).
+   */
+  agentUserId: string | null | undefined;
 }): Promise<{ documentId?: string; inlineContent?: string }> {
   const { content, title, userId, workspaceId, db, eventRepo } = params;
   if (!content) return {};
+  assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
   const body = await new EntityBodyService(db, eventRepo).setBody({
     // Storage-path key only (mirrors the old random-uuid path — the entity does
     // not exist yet at this pre-create point).
@@ -461,13 +482,17 @@ export function resolveDegradedFallbackKind(
  *                  when the call reported none;
  *   attempts     — structure calls made, retries included;
  *   failureClass — the ONE failure door's class (`utils/ai-failure.ts`): what
- *                  a reader needs to say whether retrying can help.
+ *                  a reader needs to say whether retrying can help;
+ *   action       — the payer action the IS stated for this caller on an
+ *                  account refusal (`top_up`, `ask_admin`, …), as the failure
+ *                  door read it; absent when it stated none (never guessed).
  */
 export interface DegradedCaptureDetail {
   cause: StructureFailure["cause"] | "empty" | "unknown";
   status?: number;
   attempts: number;
   failureClass: AiFailureClass;
+  action?: IsFailureAction;
 }
 
 /** The detail of a structure call that answered nothing usable (null or auth). */
@@ -486,12 +511,37 @@ export function degradedDetailForFailure(
     failure.status !== undefined ? { status: failure.status } : {},
     failure.failure ? { failure: failure.failure } : {}
   );
+  const described = describeAiFailure(evidence);
   return {
     cause: failure.cause,
     ...(failure.status !== undefined ? { status: failure.status } : {}),
     attempts,
-    failureClass: classifyAiFailure(evidence),
+    failureClass: described.class,
+    // "none" is no payer action: an operator state carries it, and the field
+    // promises the action a payer can take.
+    ...(described.action && described.action !== "none"
+      ? { action: described.action }
+      : {}),
   };
+}
+
+/**
+ * The `degradedReason` of a structure call that answered nothing usable
+ * (not an auth throw). An IS refusal envelope whose code proves an AI
+ * availability state (credits, plan, payment, a paused budget, a provider or
+ * service state) is reported AS that code, the IS's own token, as the IS
+ * already reports `llm_budget_exceeded` on a degraded answer. Read as
+ * `is_invalid_response` it would say "reachable, transient, retry" beside a
+ * `failureClass` of `account_quota`, and every door that branches on the
+ * reason would tell the caller to try again.
+ */
+export function degradedReasonForFailure(
+  failure: StructureFailure | undefined
+): DegradedCaptureReasonOrUnknown {
+  const code = (failure?.failure as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" && resolveAiFailureState(code) !== null
+    ? code
+    : "is_invalid_response";
 }
 
 /**
@@ -1032,6 +1082,7 @@ const captureBaseRouter = router({
         workspaceId,
         db: database,
         eventRepo,
+        agentUserId: ctx.agentUserId,
       });
       if (inlineContent !== undefined) {
         properties = { ...properties, content: inlineContent };
@@ -1439,6 +1490,18 @@ const captureBaseRouter = router({
         deprecatedCapturePaths("structure", input)
       );
 
+      // A file's media type is its BYTES', never its extension's: every
+      // reader below (the image model, the kept original) gets the true one
+      // (finding be596c79: an AVIF named .png was sent as image/png).
+      const fileMedia = input.file ? captureFileMedia(input.file) : null;
+      if (
+        input.file &&
+        fileMedia &&
+        fileMedia.mimeType !== input.file.mimeType
+      ) {
+        input.file = { ...input.file, mimeType: fileMedia.mimeType };
+      }
+
       // Text is optional now (a `file` may carry the payload instead); guard
       // every `input.text` use. The item-fallback below needs SOME text, so use
       // a safe local that prefers text and falls back to a filename hint.
@@ -1493,6 +1556,10 @@ const captureBaseRouter = router({
       // THE one bulk derivation: the caller's flag, or a run already holding a
       // file source. Decides the IS vision spend lane below.
       let visionBulk = input.bulk === true;
+      // A file sent INTO an import run is kept as the run's source and never
+      // read here (`import-run-attachment.ts`, findings 55b7a7b1, 6e48cee9):
+      // the run whose verified session is an import run, else null.
+      let importRunSessionId: string | null = null;
       if (input.file) {
         const fileSha256 = fileSha256Of(
           Buffer.from(
@@ -1501,18 +1568,35 @@ const captureBaseRouter = router({
           )
         );
         const sourceSha256 = input.sourceSha256?.toLowerCase();
+        const runSessionId = await resolveVerifiedSessionId(
+          userId,
+          ctx.sessionId,
+          input.sessionId
+        );
+        if (
+          runSessionId &&
+          (await isImportRunSession(database, userId, runSessionId))
+        ) {
+          importRunSessionId = runSessionId;
+        }
         if (!input.reanalyze) {
           // Scoped: the SAME workspace this capture lands in, and a run whose
           // work still stands. A photo imported into another workspace, or into
-          // a run that was undone (or filed nothing), is analyzed afresh.
+          // a run that was undone (or filed nothing), is analyzed afresh. Into
+          // an import run, a file a live run KEPT (not read) is already
+          // imported too: a re-run of the same bytes creates nothing.
           const known = await findKnownSourceHashes({
             database,
             userId,
             hashes: sourceSha256 ? [fileSha256, sourceSha256] : [fileSha256],
             workspaceId: workspaceId ?? null,
+            ...(importRunSessionId ? { preferInEffect: true } : {}),
           });
           const analyzed = known.find(
-            (k) => k.status === "analyzed" && k.inEffect
+            (k) =>
+              k.inEffect &&
+              (k.status === "analyzed" ||
+                (importRunSessionId !== null && k.status === "kept_unanalyzed"))
           );
           if (analyzed) {
             // Same shape as a plan with nothing in it, plus where it lives.
@@ -1539,11 +1623,6 @@ const captureBaseRouter = router({
             return alreadyImportedAnswer;
           }
         }
-        const runSessionId = await resolveVerifiedSessionId(
-          userId,
-          ctx.sessionId,
-          input.sessionId
-        );
         if (runSessionId) {
           const run = await countRunFileSources({
             database,
@@ -1854,6 +1933,7 @@ const captureBaseRouter = router({
         const r = result as {
           degraded?: unknown;
           degradedReason?: unknown;
+          degradedDetail?: { failureClass?: unknown };
           extraction?: {
             text?: unknown;
             textTruncated?: unknown;
@@ -1911,6 +1991,12 @@ const captureBaseRouter = router({
                     typeof r.degradedReason === "string"
                       ? r.degradedReason
                       : "unknown",
+                  // What the degraded-capture sweep reads to re-structure it
+                  // later as the same actor (`restructure-degraded-captures.ts`).
+                  ...(typeof r.degradedDetail?.failureClass === "string"
+                    ? { failureClass: r.degradedDetail.failureClass }
+                    : {}),
+                  agentUserId: ctx.agentUserId ?? null,
                 },
               }
             : {}),
@@ -1976,6 +2062,9 @@ const captureBaseRouter = router({
       //   is_auth_error      — IS rejected the pod credentials (401/403)
       //   is_invalid_response — IS reachable but returned null (5xx/validation/
       //                         timeout/network) — NOT a credentials problem
+      //   <IS refusal code>   — the IS refused for an availability state
+      //                         (`credits_empty`, `account_quota_exceeded`, …;
+      //                         `degradedReasonForFailure`)
       //   `degradedDetail` says which cause and failure class, so a reader can
       //   tell a 402 (never retry) from a cut stream (issue 1c252b3b).
       //
@@ -2123,6 +2212,65 @@ const captureBaseRouter = router({
         ...(visionModelId ? { visionModelId } : {}),
         timeoutMs: STRUCTURE_TIMEOUT_MS,
       };
+      // A file sent into an IMPORT run: kept as the run's source, never read
+      // and applied outside the run's one review (findings 55b7a7b1,
+      // 6e48cee9). Whether it was kept is said from the intake's own report.
+      if (importRunSessionId && input.file) {
+        const said = importAttachmentKeptSaid(input.file.filename);
+        const keptUnread = await finishIntake({
+          ...(await degradedWithIdentity(IMPORT_ATTACHMENT_KEPT, {
+            cause: "unknown",
+            attempts: 0,
+            failureClass: "unknown",
+          })),
+          extraction: {
+            kind: input.file.mimeType.startsWith("image/") ? "image" : "file",
+            extractor: "pod",
+            degraded: true,
+            degradedReason: IMPORT_ATTACHMENT_KEPT,
+            warnings: [said],
+          },
+        });
+        const kept = unreadImageKeptSentence(keptUnread.intake);
+        return {
+          ...keptUnread,
+          extraction: {
+            ...keptUnread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
+      }
+      // A photo in a format the image model does not read (AVIF, HEIC) and
+      // nothing else to structure: the reading step is skipped and the reason
+      // said. The run tries to keep the file as its source (a file not read
+      // keeps its bytes); whether it did is said from the intake's own
+      // report, never assumed (finding be596c79). Never sent to be refused
+      // and reported as an outage.
+      if (fileMedia?.notReadByVision && !input.text?.trim()) {
+        const unread = await finishIntake({
+          ...(await degradedWithIdentity(IMAGE_FORMAT_NOT_READ, {
+            cause: "unknown",
+            attempts: 0,
+            failureClass: "unknown",
+          })),
+          extraction: {
+            kind: "image",
+            extractor: "vision",
+            degraded: true,
+            degradedReason: IMAGE_FORMAT_NOT_READ,
+            warnings: [fileMedia.notReadByVision.message],
+          },
+        });
+        const kept = unreadImageKeptSentence(unread.intake);
+        const said = fileMedia.notReadByVision.message;
+        return {
+          ...unread,
+          extraction: {
+            ...unread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
+      }
       let structureResult: Awaited<ReturnType<typeof client.structure>>;
       // Attempts made: one, plus each retry `onRetry` reports (an auth throw
       // leaves the loop without an outcome to read them from).
@@ -2200,7 +2348,7 @@ const captureBaseRouter = router({
         );
         return finishIntake(
           await degradedWithIdentity(
-            "is_invalid_response",
+            degradedReasonForFailure(structureFailure),
             degradedDetailForFailure(structureFailure, structureAttempts)
           ),
           { podDegraded: true }
@@ -3693,13 +3841,22 @@ const captureBaseRouter = router({
       const batchRelatedEntityIds = input.entities
         .map((e) => e.existingEntityId)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
+      // Rung 3.5 (the agent's DECLARED focus, `synap_set_project_focus`), read
+      // exactly as `entities.create` and the capture-graph receipt read it: a
+      // proposed capture already landed there (the pending ladder reads it), an
+      // applied one did not. Agents only; humans declare no focus.
       const projectPlacement = await resolveProjectPlacement(database, {
         userId,
         explicitProjectId: input.projectId,
         sessionId: sessionId ?? null,
+        focusProjectId:
+          !input.projectId && ctx.agentUserId
+            ? await getAgentFocusProjectId(ctx.agentUserId)
+            : null,
         relatedEntityIds: batchRelatedEntityIds,
       });
-      // A rung-1 pin was verified visible at the top of this procedure.
+      // A rung-1 pin was verified visible at the top of this procedure; a
+      // focus when it was set; `linkEntityToProject` checks both again.
       const resolvedProjectId = projectPlacement.projectId;
       // AI advisory: only when NO deterministic project resolved AND the AI's
       // pick clears the confidence floor. Recorded on the capture proposal (a
@@ -3786,6 +3943,20 @@ const captureBaseRouter = router({
         gateOperations,
         captureSourceLabel
       );
+      // A captured body files no question: an agent's body (its `content`, or
+      // the inline `properties.content`) holding a question DEFINITION is
+      // refused here, before the gate, so no proposal carries it raw
+      // (`resolveCapturedBody` refuses it again where the body is written).
+      assertNoUnfiledAskDefinition(
+        input.entities.flatMap((e) => {
+          const inline = (e.properties as { content?: unknown } | undefined)
+            ?.content;
+          return [e.content ?? "", typeof inline === "string" ? inline : ""];
+        }),
+        ctx.agentUserId,
+        "write",
+        "body"
+      );
       // An EMPTY capture (`entities: []`, `relations: []` — zod accepts it) has
       // no write to gate, and `deriveGatePairFromOperations` refuses an empty
       // batch by design: a gate that cannot name its write must not invent one.
@@ -3817,17 +3988,21 @@ const captureBaseRouter = router({
       //
       // Agent doors only: a human/CLI/webhook caller passes no `agentUserId`,
       // the agent ladder does not apply, and the gate's own RBAC decides.
-      // `captureGraphMemberProposes` scores each member with the signals its
-      // own door gates on (kind, and the born-status lifecycle floor).
-      const anyMemberProposes =
-        !!ctx.agentUserId &&
-        gateOperations.length > 0 &&
-        (await captureGraphMemberProposes({
-          agentUserId: ctx.agentUserId,
-          userId,
-          workspaceId: workspaceId ?? null,
-          operations: gateOperations,
-        }));
+      // `captureGraphMemberVerdict` scores each member with the signals its
+      // own door gates on (kind, and the born-status lifecycle floor), and
+      // says WHY the first proposing member proposes: the forced batch is
+      // filed with that reason, as the graph door files it (a decision born
+      // accepted reads "Starts as final", not "Changes its kind", 6dada149).
+      const memberVerdict =
+        !!ctx.agentUserId && gateOperations.length > 0
+          ? await captureGraphMemberVerdict({
+              agentUserId: ctx.agentUserId,
+              userId,
+              workspaceId: workspaceId ?? null,
+              operations: gateOperations,
+            })
+          : null;
+      const anyMemberProposes = memberVerdict?.proposes === true;
 
       const perm: PermissionResult =
         gateOperations.length === 0
@@ -3869,7 +4044,12 @@ const captureBaseRouter = router({
               // Any member the resolver would park parks the WHOLE batch. The
               // derived pair still names the write; this stops it SPEAKING for
               // members it does not cover.
-              ...(anyMemberProposes ? { forcePropose: true } : {}),
+              ...(anyMemberProposes
+                ? {
+                    forcePropose: true,
+                    forcedForMemberReason: memberVerdict?.reasonCode ?? null,
+                  }
+                : {}),
               correlationId: captureId,
               sessionId: runSessionId ?? undefined,
               sourceMessageId:
@@ -4181,6 +4361,7 @@ const captureBaseRouter = router({
             workspaceId,
             db: database,
             eventRepo,
+            agentUserId: ctx.agentUserId,
           });
           const properties: Record<string, unknown> = {
             ...(op.properties ?? {}),
@@ -4318,6 +4499,9 @@ const captureBaseRouter = router({
             logger.warn({ err, type }, "Relation creation failed, skipping"),
           {
             source: "capture",
+            // A capture applies what it can: a member that cannot be filed
+            // is recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+            applyWhatItCan: true,
             // Rule Loop callers — the SAME three canonical doors proposal
             // approval wires. Without them a config op in this batch would
             // materialize when the write was GOVERNED and be silently dropped

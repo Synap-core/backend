@@ -53,6 +53,15 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "ai",
   },
   {
+    id: "degraded-capture-sweep",
+    name: "Degraded Capture Sweep",
+    description:
+      "Every 30min, runs the api-side sweep (in-process) which structures text captures that were saved raw because the AI was unavailable or over quota, oldest first, through the Structure again door as the actor who captured them (an agent's capture becomes its proposal). Probes each owner's AI first and stops at the first quota or unavailable answer without marking anything; at most 5 per run and 40 per day; a capture that fails 3 times for another reason is left alone with its reason.",
+    triggers: ["cron:*/30 * * * *"],
+    outputs: ["proposal.created"],
+    category: "ai",
+  },
+  {
     id: "fireflies-ingest",
     name: "Fireflies Transcript Ingest",
     description:
@@ -168,7 +177,7 @@ export const workerRegistry: WorkerMetadata[] = [
     id: "chat-turn-reaper",
     name: "Chat Turn Reaper",
     description:
-      "Every 15min, fails chat_turns still status=running past CHAT_TURN_STUCK_HOURS (default 2h) with error='stuck_timeout'. Failsafe for mid-stream process crashes so the durable turn ledger never stays running forever; diagnose GLOBAL then sees them as failed (and as stuck while still running past its own threshold).",
+      "Every 15min, fails chat_turns still status=running past 30 min (CHAT_TURN_STUCK_HOURS overrides) with error='stuck_timeout'. A running turn reads as an agent at work on every surface, so a dead one must not stay. Failsafe for mid-stream process crashes so the durable turn ledger never stays running forever; diagnose GLOBAL then sees them as failed (and as stuck while still running past its own threshold).",
     triggers: ["cron:*/15 * * * *"],
     category: "shared",
   },
@@ -278,6 +287,15 @@ export const workerRegistry: WorkerMetadata[] = [
     outputs: [],
     category: "shared",
   },
+  {
+    id: "ended-run-grade",
+    name: "Ended Run Grading",
+    description:
+      "On-demand (enqueued when a playbook run the pod ran closes as done). Asks the AI judge once about the run's judge criteria nobody graded yet, through the session evaluation door. No capability runs. The outcome, or why it could not be graded, is kept on the session (metadata.endedRunGrade). Never a cancelled, failed or unstarted run. A run that ended before this shipped is graded only when an operator starts a batch (grade-old-runs).",
+    triggers: ["queue:ended-run-grade"],
+    outputs: ["session_evaluations.insert"],
+    category: "ai",
+  },
 
   // ============================================================================
   // Shared Workers (cross-cutting concerns)
@@ -295,7 +313,7 @@ export const workerRegistry: WorkerMetadata[] = [
     id: "pod-hygiene-cleanup-pack",
     name: "Pod Hygiene Cleanup Pack",
     description:
-      "Weekly (Mon 04:20 UTC, before the 06:00 night shift). Files ONE pending pod_hygiene/cleanup_pack per human owner: idle stale work sessions to close, unused kinds to retire, asks left owed on ended sessions to withdraw, and producer-backed automations that never ran to archive (the automation-health warden's rule). The owner leaves items out one by one; nothing applies until they approve. Supersedes an undecided pack after 7 days.",
+      "Weekly (Mon 04:20 UTC, before the 06:00 night shift). Files ONE pending pod_hygiene/cleanup_pack per human owner: idle stale work sessions to close, unused kinds to retire, asks left owed on ended or stale sessions to withdraw, and producer-backed automations that never ran to archive (the automation-health warden's rule). The owner leaves items out one by one; nothing applies until they approve. Supersedes an undecided pack after 7 days.",
     triggers: ["cron:20 4 * * 1"],
     outputs: ["proposal.created"],
     category: "shared",

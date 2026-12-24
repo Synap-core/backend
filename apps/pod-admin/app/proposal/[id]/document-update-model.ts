@@ -21,6 +21,7 @@
  * Pure: the page reads the live document and passes it in.
  */
 
+import { isApplied } from "@synap-core/types/proposals/readings";
 import { isHtmlPageSource } from "@synap-core/types/renderables";
 
 /** A whole-body replacement that could be an HTML page: the one shape drawn. */
@@ -88,11 +89,6 @@ export interface HtmlPages {
   before: string | null;
 }
 
-/** An approved proposal's body is now the document itself, not its "before". */
-function isApplied(status: string): boolean {
-  return status === "approved" || status === "auto_approved";
-}
-
 /**
  * The two pages to draw. `liveContent` is the document's content as the viewer
  * reads it now (null while unread or when the read failed).
@@ -117,17 +113,36 @@ export function htmlPages(input: {
   return { before: input.liveContent, after: input.candidate.after };
 }
 
-/** The readings on offer, in order; the first is where it opens. */
-export type HtmlReading = "result" | "side" | "lines";
+/**
+ * The sides the one frame can show (founder, 7 Dec 2026: "the link to an
+ * update is a link to the view with, inside of it, the update"): the page as
+ * it is now, the page as it would be, and the source line by line.
+ */
+export type HtmlReading = "before" | "after" | "lines";
 
 /**
- * Result always (the new page is known). Before | After and Lines need both
- * pages whole and different: with no change between them there is nothing to
- * compare, and the panel says so instead of drawing the same page twice.
+ * After always (the new page is known); it is where the frame opens. Before
+ * and Lines need both pages whole and different: with no change between them
+ * there is nothing to compare, and the panel says so instead of drawing the
+ * same page twice.
  */
 export function htmlReadings(pages: HtmlPages): HtmlReading[] {
-  if (pages.before === null || pages.before === pages.after) return ["result"];
-  return ["result", "side", "lines"];
+  if (pages.before === null || pages.before === pages.after) return ["after"];
+  return ["before", "after", "lines"];
+}
+
+/**
+ * Whether the Before side IS the live page (the document's content as the
+ * viewer reads it now): true while nothing was stamped and the edit has not
+ * landed (`htmlPages` then reads before from the live document). Only then
+ * does Before run as the live page runs, reading the pod through the page's
+ * own door; a page kept from before an approval is a copy, and reads nothing.
+ */
+export function beforeIsLive(input: {
+  status: string;
+  envelope: unknown;
+}): boolean {
+  return appliedEdit(input.envelope) === null && !isApplied(input.status);
 }
 
 /** True when both pages are known and the same: nothing changes. */

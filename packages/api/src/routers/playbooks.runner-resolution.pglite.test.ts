@@ -12,7 +12,8 @@
  * `playbooks.run-choice.pglite.test.ts`.
  *
  * Asserted (each row rules out a rule the others would pass):
- *   - a role resolves to the person's agent; an agent that is not theirs is
+ *   - a role resolves to the person's agent — by its default (`agent_role`),
+ *     a personality it can also be (0506), or a preset; an agent that is not theirs is
  *     never taken (the route refuses it) and the run falls to the next rung;
  *     a role nobody has is passed over as `no_agent`;
  *   - a paused first choice is passed over (`refused`), the second takes it;
@@ -55,6 +56,9 @@ const h = vi.hoisted(() => ({
   gateAnswer: null as null | Record<string, unknown>,
 }));
 
+vi.mock("../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -164,7 +168,7 @@ const lastRun = () =>
   });
 const rosterOf = () =>
   q<{ to_id: string }>(
-    `select to_id from links where link_type = 'assigned_to'`
+    `select to_id from links where link_type = 'assigned_to' and state = 'active'`
   ).then((r) => r.rows);
 
 async function setRunner(runner: unknown, requires: string[] = []) {
@@ -187,12 +191,17 @@ beforeAll(async () => {
     seen.add(name);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   expect(seen.size).toBeGreaterThan(50);
   await h.client!.exec(
-    `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
+    `create unique index on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );
   await h.client!.exec(
-    `create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to'`
+    `create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to' and state = 'active'`
   );
   await q(
     `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, agent_role, agent_paused_at) values
@@ -296,6 +305,35 @@ describe("the playbook names a role", () => {
         },
       ],
     });
+  });
+
+  it("a role met by a personality the agent can also be (0506): that agent, as is", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into personalities (id, slug, name, scope, origin) values ($1, 'colorist', 'Colorist', 'pod', 'person')`,
+      [id]
+    );
+    await q(
+      `insert into agent_personalities (agent_user_id, personality_id) values ($1, $2)`,
+      [EDITOR_MAC, id]
+    );
+    try {
+      await setRunner({ role: "colorist" });
+      await asPerson().run({ playbookId: PLAYBOOK });
+      const runOn = (await lastRun()).run_on!;
+      expect(runOn).toMatchObject({
+        executor: "external-agent",
+        agentUserId: EDITOR_MAC,
+        via: "authored",
+      });
+      // Not a preset of that key: it runs as itself.
+      expect(runOn.preset).toBeUndefined();
+    } finally {
+      await q(`delete from agent_personalities where personality_id = $1`, [
+        id,
+      ]);
+      await q(`delete from personalities where id = $1`, [id]);
+    }
   });
 
   it("a role no agent of the person's has: passed over as no_agent", async () => {

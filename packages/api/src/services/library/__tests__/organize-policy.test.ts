@@ -37,7 +37,6 @@ describe("library/organize — always a proposal for an agent", () => {
         governanceRuleVerdict: "auto" as const,
         governanceRuleNamesWrite: true,
       },
-      { autoApproveFor: ["library.organize", "*"] },
     ]) {
       const v = decideAgentPolicy({
         ...base,
@@ -55,7 +54,6 @@ describe("library/organize — always a proposal for an agent", () => {
         governanceRuleVerdict: "auto" as const,
         governanceRuleNamesWrite: true,
       },
-      { autoApproveFor: ["library.organize", "*"] },
     ]) {
       expect(
         decideAgentPolicy({ ...base, ...widen } as never),

@@ -43,18 +43,23 @@ import {
   db,
   eq,
   and,
+  isNull,
   documents,
   focusSessions,
+  users,
   drizzleSql,
   SESSION_STARTED_BY_AGENT_KEY,
   claimDocumentRevision,
   emitDocumentContentReplaced,
   DocumentRevisionConflictError,
+  htmlPageSizeRefusal,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { emitSideEffects } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
+import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
 import { bodyWithoutTitleHeading } from "@synap-core/markdown-core/sections";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertQuestionMayBeFiled } from "./ask-governance.js";
@@ -79,6 +84,8 @@ import {
 } from "../document-scope/document-scope.js";
 import {
   DocumentPatchOpsSchema,
+  enforcePatchFloors,
+  hasPageOnlyOp,
   isSectionOnlyPatch,
   renderDocumentPatch,
   resolvePatchFields,
@@ -94,6 +101,15 @@ import {
   opsHoldAskDefinition,
 } from "./materialize-asks.js";
 import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
+import {
+  DRAFT_BASE_FIELD,
+  checkpointDraftBase,
+  draftConflictError,
+  mergeDraft,
+  mergesDrafts,
+  readDraftBase,
+  readDraftBaseContent,
+} from "./draft-merge.js";
 import {
   buildDocumentEditRecord,
   documentPatchPayload,
@@ -145,7 +161,8 @@ export async function loadPatchDocument(
       refreshAutomationId: documents.refreshAutomationId,
     })
     .from(documents)
-    .where(eq(documents.id, documentId))
+    // A deleted document takes no edit (its undo window keeps the row).
+    .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
@@ -707,6 +724,13 @@ export interface DocumentPatchProposalData {
   baseRevision: number;
   /** The checkpoint at filing — read only by readers that predate revisions. */
   baseVersion: number;
+  /**
+   * The checkpoint row holding the document as the edit was drafted on it
+   * (`draft-merge.ts`): an approval after the document moved merges the edit
+   * with what was written since, line by line, instead of refusing it.
+   * Absent on a page, and on proposals filed before it was recorded.
+   */
+  [DRAFT_BASE_FIELD]?: string;
   preview: SectionPreview[];
   /** `null` = the check could not run (`diagnosticsError` says why). */
   diagnostics: DocumentDiagnostic[] | null;
@@ -758,13 +782,40 @@ function writerOf(input: {
   systemAuthor: string | null;
   sessionState?: string;
   refresher?: string | null;
+  authorName?: string;
 }): PatchWriter {
   return {
     isMachine: Boolean(input.agentUserId) || Boolean(input.systemAuthor),
     author: input.agentUserId ?? input.systemAuthor ?? input.userId,
     ...(input.sessionState ? { sessionState: input.sessionState } : {}),
     ...(input.refresher ? { refresher: input.refresher } : {}),
+    ...(input.authorName ? { authorName: input.authorName } : {}),
   };
+}
+
+/**
+ * An agent's name as people read it ("Claude Code"), stamped on the sections
+ * it writes so their time mark says who wrote them. A failed read stamps no
+ * name (the mark then says "AI"): a name is never worth refusing a write.
+ */
+async function agentNameOf(
+  agentUserId: string | null
+): Promise<string | undefined> {
+  if (!agentUserId) return undefined;
+  try {
+    const [row] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, agentUserId))
+      .limit(1);
+    return row?.name?.trim() || undefined;
+  } catch (err) {
+    logger.warn(
+      { err, agentUserId },
+      "could not read the agent's name for a section stamp"
+    );
+    return undefined;
+  }
 }
 
 function checkpointMessage(
@@ -790,6 +841,13 @@ export async function applyDocumentPatch(
     await loadEditableDocument(input.userId, input.documentId);
   }
   const doc = await loadPatchDocument(input.documentId);
+  if (hasPageOnlyOp(parsedOps) && doc.type !== "html") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        'replace_block edits a block of an HTML page (a `type: "html"` document); this document is not one. Use upsert_section or replace_text.',
+    });
+  }
   // The name the document will carry, so the one-title rule strips a heading
   // equal to the NEW name when a patch renames and rewrites together.
   const rename = resolvePatchTitle(doc.title, parsedOps);
@@ -844,6 +902,7 @@ export async function applyDocumentPatch(
     systemAuthor,
     sessionState: input.session?.sessionState,
     refresher: refresherRun ? doc.refreshAutomationId : null,
+    authorName: await agentNameOf(agentUserId),
   });
   const baseContent = await readPatchDocumentContent(doc);
   const renderOptions = {
@@ -851,6 +910,13 @@ export async function applyDocumentPatch(
     allowRemovingEmbeds: input.allowRemovingEmbeds === true,
   };
   let rendered = renderDocumentPatch(baseContent, ops, renderOptions);
+  // An HTML page is at most 2 MB after an edit, as at create (review S4):
+  // refused BEFORE governance, so an oversized patch is never filed.
+  if (doc.type === "html") {
+    const tooLarge = htmlPageSizeRefusal(rendered.markdown);
+    if (tooLarge)
+      throw new TRPCError({ code: "BAD_REQUEST", message: tooLarge });
+  }
 
   // 4. Advisory diagnostics of the result.
   let diagnostics = await diagnoseForDocument(
@@ -858,6 +924,14 @@ export async function applyDocumentPatch(
     doc,
     input.userId
   );
+
+  // 4b. The base a machine's edit is drafted on, kept as a checkpoint, so an
+  // approval after the document moved can merge instead of refusing
+  // (`draft-merge.ts`). A person's own patch applies now: it needs none.
+  const draftBase =
+    writer.isMachine && base.revision !== undefined
+      ? await checkpointDraftBase(doc, base.revision)
+      : undefined;
 
   // 5. Governance.
   const sectionOnly = isSectionOnlyPatch(ops);
@@ -895,6 +969,7 @@ export async function applyDocumentPatch(
       ops,
       baseRevision: base.revision ?? doc.contentRevision,
       baseVersion: doc.currentVersion,
+      ...(draftBase ? { [DRAFT_BASE_FIELD]: draftBase } : {}),
       preview: rendered.previews,
       ...diagnosticsFields(diagnostics),
       allowRemovingEmbeds: input.allowRemovingEmbeds === true,
@@ -941,7 +1016,13 @@ export async function applyDocumentPatch(
   // has passed and a dry run of governance (and the agent's proposal cap) does
   // not refuse the write (`ask-governance.ts`; no proposal is filed by it).
   // Only an agent's write: the pod's own (closing report) and a person's never are.
-  if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops)) {
+  // An ask block the edit carries back byte-identical (a whole-text resend of
+  // a document that already holds one) is left alone: a stored block nobody
+  // changed never refuses an edit and is never filed by it (review F4).
+  const askOptions = {
+    unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
+  };
+  if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {
         ...gateBase(),
@@ -951,14 +1032,18 @@ export async function applyDocumentPatch(
       },
       agentUserId
     );
-    const materialized = await materializeAskDefinitionsInOps(ops, {
-      userId: input.userId,
-      agentUserId,
-      sessionId: input.session
-        ? (input.session.ambientSessionId ?? null)
-        : (input.ambientSessionId ?? null),
-      namedSessionId: provenanceSessionId ?? null,
-    });
+    const materialized = await materializeAskDefinitionsInOps(
+      ops,
+      {
+        userId: input.userId,
+        agentUserId,
+        sessionId: input.session
+          ? (input.session.ambientSessionId ?? null)
+          : (input.ambientSessionId ?? null),
+        namedSessionId: provenanceSessionId ?? null,
+      },
+      askOptions
+    );
     if (materialized.changed) {
       ops = materialized.ops;
       rendered = renderDocumentPatch(baseContent, ops, renderOptions);
@@ -968,6 +1053,22 @@ export async function applyDocumentPatch(
         input.userId
       );
     }
+  }
+  // The DOCUMENT after the edit is judged, not only the text the ops carry:
+  // an op that removes the comment around a stored block makes it visible
+  // (review 8). Blocks carried back unchanged are left alone; an agent's
+  // definitions in the ops were filed above and are references now. Anyone
+  // who cannot file a question (an unattributed key) is refused here, before
+  // the gate; a person's write and the pod's own keep their bytes. An HTML
+  // page is not markdown: no `:::synap-ask` renders in it.
+  if (!systemAuthor && doc.type !== "html") {
+    assertNoUnfiledAskDefinition(
+      [rendered.markdown],
+      agentUserId,
+      "write",
+      "edit",
+      { unchanged: unchangedAskBlocks(baseContent, rendered.markdown) }
+    );
   }
   // A prose question for the person, with no ask block anywhere in the
   // result: one advisory line on the receipt (`ask-nudge.ts`), agents only.
@@ -1002,11 +1103,25 @@ export async function applyDocumentPatch(
     };
   }
 
+  // Applied at once under a receipt: the sections it writes name that receipt
+  // (`proposal`), as an approved request's do, so the time mark on a section
+  // opens the event that wrote it. Only the stamp differs from what passed
+  // the gate.
+  const receiptId =
+    "autoApprovedProposalId" in perm && perm.autoApprovedProposalId
+      ? perm.autoApprovedProposalId
+      : null;
+  const written = receiptId
+    ? renderDocumentPatch(baseContent, ops, {
+        ...renderOptions,
+        writer: { ...writer, proposal: receiptId },
+      })
+    : rendered;
   const applied = await writePatch({
     doc,
     base,
     baseContent,
-    newContent: rendered.markdown,
+    newContent: written.markdown,
     author: agentUserId
       ? { kind: "ai", id: agentUserId }
       : systemAuthor
@@ -1029,7 +1144,7 @@ export async function applyDocumentPatch(
         documentEdit: buildDocumentEditRecord({
           documentId: doc.id,
           before: baseContent,
-          after: rendered.markdown,
+          after: written.markdown,
           rename,
         }),
       },
@@ -1095,11 +1210,14 @@ export async function suggestDocumentPatch(input: {
     doc,
     input.userId
   );
+  // The base it is drafted on: accepted after the document moved, it merges.
+  const draftBase = await checkpointDraftBase(doc, baseRevision);
   const data: DocumentPatchProposalData = {
     documentId: doc.id,
     ops,
     baseRevision,
     baseVersion: doc.currentVersion,
+    ...(draftBase ? { [DRAFT_BASE_FIELD]: draftBase } : {}),
     preview: rendered.previews,
     ...diagnosticsFields(diagnostics),
     allowRemovingEmbeds: false,
@@ -1138,6 +1256,8 @@ export async function suggestDocumentPatch(input: {
 // ─── The approval half ───────────────────────────────────────────────────────
 
 type ApprovableProposal = {
+  /** The request's id: stamped as `proposal` on each section it writes. */
+  id?: string;
   targetId: string;
   agentUserId: string | null;
   createdBy?: string | null;
@@ -1240,14 +1360,29 @@ export async function applyApprovedDocumentPatch(
     resolvePatchFields(ops),
     podDocumentScopeFloor(approverUserId)
   );
-  const base: PatchBase =
+  const draftedBase: PatchBase =
     baseRevision !== undefined
       ? { revision: baseRevision }
       : { version: baseVersion! };
-  if (base.revision !== undefined) {
-    assertDocumentBaseRevision(base.revision, doc.contentRevision);
-  } else {
-    assertDocumentBaseVersion(base.version, doc.currentVersion);
+  // The document moved since the edit was drafted: a text document whose
+  // proposal recorded its base merges line by line with what was written
+  // since (`draft-merge.ts`); anything else keeps the strict rule.
+  // A base row that is gone (or names another document) leaves nothing to
+  // merge from: the strict rule answers.
+  const draftBase = readDraftBase(inner);
+  const draftedOn =
+    draftedBase.revision !== undefined &&
+    draftedBase.revision !== doc.contentRevision &&
+    draftBase !== undefined &&
+    mergesDrafts(doc)
+      ? await readDraftBaseContent(doc.id, draftBase)
+      : null;
+  if (draftedOn === null) {
+    if (draftedBase.revision !== undefined) {
+      assertDocumentBaseRevision(draftedBase.revision, doc.contentRevision);
+    } else {
+      assertDocumentBaseVersion(draftedBase.version, doc.currentVersion);
+    }
   }
 
   const systemAuthor =
@@ -1267,15 +1402,65 @@ export async function applyApprovedDocumentPatch(
     author: author ?? proposal.agentUserId ?? systemAuthor ?? humanAuthor,
     ...(sessionState ? { sessionState } : {}),
     ...(refresher ? { refresher } : {}),
+    ...(proposal.id ? { proposal: proposal.id } : {}),
   };
+  // The drafting agent's name (P1c): only when the words are the agent's.
+  const authorName =
+    isMachine &&
+    proposal.agentUserId &&
+    (author ?? proposal.agentUserId) === proposal.agentUserId
+      ? await agentNameOf(proposal.agentUserId)
+      : undefined;
+  if (authorName) writer.authorName = authorName;
+  const allowRemovingEmbeds = inner.allowRemovingEmbeds === true;
+  // The document as it is now: what the write compares and replaces.
   const baseContent = await readPatchDocumentContent(doc);
-  const rendered = renderDocumentPatch(baseContent, ops, {
-    writer,
-    allowRemovingEmbeds: inner.allowRemovingEmbeds === true,
-  });
+  let newContent: string;
+  let base: PatchBase = draftedBase;
+  if (draftedOn !== null) {
+    // Ours: the edit as drafted, on the text it was drafted on (its floors
+    // judged there, as at filing). Theirs: the document now.
+    const ours = renderDocumentPatch(draftedOn, ops, {
+      writer,
+      allowRemovingEmbeds,
+    }).markdown;
+    const merge = mergeDraft(draftedOn, ours, baseContent);
+    if (merge.kind === "conflict") throw draftConflictError(merge.conflicts);
+    // The floors again, on the merged text against the document now: a
+    // section the person took over since the edit was drafted is theirs.
+    enforcePatchFloors(baseContent, merge.markdown, {
+      isMachine: writer.isMachine,
+      allowRemovingEmbeds,
+    });
+    newContent = merge.markdown;
+    // Written over the document as it is now (the claim's compare-and-set
+    // still refuses a write that lands in between).
+    base = { revision: doc.contentRevision };
+  } else {
+    newContent = renderDocumentPatch(baseContent, ops, {
+      writer,
+      allowRemovingEmbeds,
+    }).markdown;
+  }
+  // An agent's edit filed before the patch door filed question definitions
+  // (5b in `applyDocumentPatch`) may still carry one raw: refused with the
+  // fix, never written as a block nobody can answer (`ask-definition-guard`).
+  // A block it carries back unchanged from the document as it is now is left
+  // alone (review F4).
+  assertNoUnfiledAskDefinition(
+    [newContent],
+    systemAuthor ? null : proposal.agentUserId,
+    "approval",
+    "document",
+    {
+      unchanged: unchangedAskBlocks(baseContent, newContent),
+      // The pod's own words (a system author) are kept in any request.
+      ...(systemAuthor ? { writer: "person" as const } : {}),
+    }
+  );
   // Re-diagnosed at approval: an embedded object may have gone since filing.
   const diagnostics = await diagnoseForDocument(
-    rendered.markdown,
+    newContent,
     doc,
     approverUserId
   );
@@ -1283,7 +1468,7 @@ export async function applyApprovedDocumentPatch(
     doc,
     base,
     baseContent,
-    newContent: rendered.markdown,
+    newContent,
     // PROVENANCE: the agent drafted the words; the approver is on the proposal.
     author: proposal.agentUserId
       ? { kind: "ai", id: proposal.agentUserId }
@@ -1302,7 +1487,7 @@ export async function applyApprovedDocumentPatch(
     edit: buildDocumentEditRecord({
       documentId: doc.id,
       before: baseContent,
-      after: rendered.markdown,
+      after: newContent,
       rename,
     }),
   };

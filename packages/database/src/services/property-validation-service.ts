@@ -4,6 +4,7 @@
  * Validates and casts entity properties against profile schemas.
  */
 
+import { parseRepeat } from "@synap-core/types/repeat";
 import {
   type ProfileResolutionService,
   type EffectiveProperty,
@@ -11,6 +12,7 @@ import {
 import { PropertyValueType } from "../schema/property-defs.js";
 import { suggestClosest } from "./did-you-mean.js";
 import { resolvePropertyOptions } from "../utils/property-presentation.js";
+import { SERVER_DERIVED_PROPERTY_KEYS } from "../utils/worked-in.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "property-validation-service" });
@@ -38,6 +40,8 @@ export interface UnmodeledProperty {
   key: string;
   /** Closest VALID property slug, when one is close enough to be a likely typo. */
   didYouMean?: string;
+  /** The kind's status field the value was moved to (a batch create). */
+  movedTo?: string;
 }
 
 /**
@@ -62,6 +66,47 @@ export interface ModeledField {
   format?: string;
   /** This field is the kind's lifecycle: it moves through the status door. */
   lifecycle?: true;
+}
+
+/**
+ * Unknown keys whose nearest field is the kind's LIFECYCLE (`status` on a
+ * decision, whose field is `decisionStatus`): stored verbatim, the value moves
+ * nothing. Pure, over a validation result's `unmodeled` and `modeled`.
+ */
+export function misnamedLifecycleKeys(
+  unmodeled: readonly UnmodeledProperty[],
+  modeled: readonly ModeledField[]
+): Array<{ key: string; field: string }> {
+  const lifecycle = new Set(
+    modeled.filter((f) => f.lifecycle).map((f) => f.key)
+  );
+  return unmodeled.flatMap((u) =>
+    u.didYouMean && lifecycle.has(u.didYouMean)
+      ? [{ key: u.key, field: u.didYouMean }]
+      : []
+  );
+}
+
+/**
+ * `properties` with each misnamed lifecycle key moved to its field, never over
+ * a value the field already has. Pure; `moved` is what actually moved.
+ */
+export function moveMisnamedLifecycle(
+  properties: Record<string, unknown>,
+  misnamed: ReadonlyArray<{ key: string; field: string }>
+): {
+  properties: Record<string, unknown>;
+  moved: Array<{ key: string; field: string }>;
+} {
+  const out = { ...properties };
+  const moved = misnamed.filter(
+    (m) => Object.hasOwn(out, m.key) && !Object.hasOwn(out, m.field)
+  );
+  for (const { key, field } of moved) {
+    out[field] = out[key];
+    delete out[key];
+  }
+  return { properties: out, moved };
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -222,6 +267,9 @@ export class PropertyValidationService {
         // stays at DEBUG: flexible-schema clients legitimately send extra keys
         // on every write, and a warn per key would be steady noise.
         if (ENTITY_COLUMN_KEYS.has(key)) continue;
+        // Stamped by the server on any kind (`utils/worked-in.ts`), not
+        // written by this caller: kept, never reported.
+        if (SERVER_DERIVED_PROPERTY_KEYS.has(key)) continue;
         const didYouMean = suggestClosest(
           key,
           effectiveProperties.map((p) => p.slug)
@@ -312,26 +360,45 @@ export class PropertyValidationService {
     unmodeled: UnmodeledProperty[];
     modeled: ModeledField[];
     issues: PropertyIssue[];
+    /**
+     * The kind's status sent under another key, validated as its field: the
+     * caller moves it in its own bag with `moveMisnamedLifecycle` (a batch
+     * lane), or refuses the write with the field's name (an agent's create).
+     */
+    moved: Array<{ key: string; field: string }>;
   }> {
-    const merged: Record<string, unknown> = {
-      ...(opts?.profileDefaults ?? {}),
-      ...properties,
+    const check = (bag: Record<string, unknown>) => {
+      const merged: Record<string, unknown> = {
+        ...(opts?.profileDefaults ?? {}),
+        ...bag,
+      };
+      if (opts?.title !== undefined && !("title" in merged)) {
+        merged.title = opts.title;
+      }
+      return this.validateProperties(merged, profileId, workspaceId, {
+        enforceRequired: true,
+      });
     };
-    if (opts?.title !== undefined && !("title" in merged)) {
-      merged.title = opts.title;
-    }
-    const result = await this.validateProperties(
-      merged,
-      profileId,
-      workspaceId,
-      { enforceRequired: true }
+    let result = await check(properties);
+    const { properties: movedBag, moved } = moveMisnamedLifecycle(
+      properties,
+      misnamedLifecycleKeys(result.unmodeled, result.modeled)
     );
+    if (moved.length > 0) result = await check(movedBag);
     return {
       valid: result.valid,
       errors: result.errors,
-      unmodeled: result.unmodeled,
+      unmodeled: [
+        ...result.unmodeled,
+        ...moved.map((m) => ({
+          key: m.key,
+          didYouMean: m.field,
+          movedTo: m.field,
+        })),
+      ],
       modeled: result.modeled,
       issues: result.issues,
+      moved,
     };
   }
 
@@ -511,6 +578,15 @@ export class PropertyValidationService {
           new URL(str);
         } catch {
           errors.push({ message: `Invalid URI format: ${str}` });
+        }
+      }
+      // A repeat rule (recurring items): the ONE parser decides, so a rule
+      // the next-item door could not read is refused here, at write, with
+      // the parser's reason, never stored to fail later in the sweep.
+      if (constraints.format === "repeat") {
+        const parsed = parseRepeat(str);
+        if (!parsed.ok) {
+          errors.push({ message: `Invalid repeat: ${parsed.reason}` });
         }
       }
       if (constraints.format === "date-time") {

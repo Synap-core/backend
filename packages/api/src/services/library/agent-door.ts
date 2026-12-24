@@ -23,7 +23,7 @@ import { TRPCError } from "@trpc/server";
 export const AGENT_USE_CAPTURE = "AGENT_USE_CAPTURE" as const;
 
 export const AGENT_USE_CAPTURE_MESSAGE =
-  "The Library holds what a person keeps. An agent sends its words, links and files to synap_capture; it may propose how to organise the Library (synap_organize_library).";
+  "The Personal library holds what a person keeps. An agent sends its words, links and files to synap_capture; it may propose how to organise the Personal library (synap_organize_library).";
 
 export function isAgentCaller(caller: {
   agentUserId?: string | null;

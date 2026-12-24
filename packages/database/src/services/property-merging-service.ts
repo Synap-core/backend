@@ -8,7 +8,7 @@
 import { ProfileResolutionService } from "./profile-resolution-service.js";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
-import { entityPropertyIndex } from "../schema/entity-property-index.js";
+import { isIndexedProperty } from "./property-index-service.js";
 
 /**
  * Merged property from multiple profiles
@@ -17,7 +17,7 @@ export interface MergedProperty {
   slug: string;
   propertyDefIds: string[]; // property_defs.id values (for indexing)
   valueType: string;
-  indexed: boolean; // True if ANY propertyDefId is indexed
+  indexed: boolean; // True when EVERY profile in scope indexes it (isIndexedProperty)
   profiles: string[]; // Profile IDs that have this property
   // UI hints from first profile (or merged)
   uiHints?: Record<string, unknown>;
@@ -36,33 +36,19 @@ export class PropertyMergingService {
   }
 
   /**
-   * Get indexed property definition IDs (pre-fetch to avoid N+1)
-   * Uses the "hot properties" list from PropertyIndexService
-   */
-  private async getIndexedPropertyDefIds(
-    db: PostgresJsDatabase<typeof schema>
-  ): Promise<Set<string>> {
-    // Option A: Query entity_property_index for distinct propertyDefIds
-    // This tells us which properties are actually indexed
-    const indexed = await db
-      .selectDistinct({ propertyDefId: entityPropertyIndex.propertyDefId })
-      .from(entityPropertyIndex);
-
-    const indexedSet = new Set(indexed.map((row) => row.propertyDefId));
-
-    return indexedSet;
-  }
-
-  /**
    * Merge properties from multiple profiles (used by multi-profile views).
    *
    * When `workspaceId` is provided, overlay props owned by other workspaces
    * are excluded from the merge — a view rendered in workspace A sees A's
    * own overlays plus all base props, never B's overlays.
+   *
+   * `_db` is unused since `indexed` is derived from the declaration (it was
+   * read for a `SELECT DISTINCT` over the whole `entity_property_index` on
+   * every merge); kept so the callers' signature does not move.
    */
   async mergePropertiesFromProfiles(
     scopeProfileIds: string[],
-    db: PostgresJsDatabase<typeof schema>,
+    _db: PostgresJsDatabase<typeof schema>,
     workspaceId?: string | null
   ): Promise<Map<string, MergedProperty>> {
     if (scopeProfileIds.length === 0) {
@@ -70,9 +56,6 @@ export class PropertyMergingService {
     }
 
     const merged = new Map<string, MergedProperty>();
-
-    // Pre-fetch indexed property definitions (avoid N+1)
-    const indexedPropertyDefIds = await this.getIndexedPropertyDefIds(db);
 
     // Get effective properties from all profiles, through the workspace lens
     for (const profileId of scopeProfileIds) {
@@ -92,7 +75,9 @@ export class PropertyMergingService {
             slug: prop.slug,
             propertyDefIds: [propertyDefId],
             valueType: prop.valueType,
-            indexed: indexedPropertyDefIds.has(propertyDefId), // Pre-fetched check
+            // Derived from the declaration (`isIndexedProperty`, the rule the
+            // index WRITER follows), never from a scan of the index itself.
+            indexed: isIndexedProperty(prop),
             profiles: [profileId],
             uiHints: (prop.uiHints || {}) as Record<string, unknown>,
             constraints: (prop.constraints || {}) as Record<string, unknown>,
@@ -114,9 +99,12 @@ export class PropertyMergingService {
           // Add propertyDefId to list
           existing.propertyDefIds.push(propertyDefId);
 
-          // Update indexed if this propertyDefId is indexed
-          if (indexedPropertyDefIds.has(propertyDefId)) {
-            existing.indexed = true;
+          // The indexed path reads `propertyDefId IN (...)` for EVERY profile
+          // in scope: it is trusted only when each profile indexes its def,
+          // else one profile's rows would silently drop out of the filter
+          // (the JSONB path answers it instead).
+          if (!isIndexedProperty(prop)) {
+            existing.indexed = false;
           }
 
           // Add profile to list

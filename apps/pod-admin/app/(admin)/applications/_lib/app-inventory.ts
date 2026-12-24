@@ -30,19 +30,21 @@ import {
 import { summarizeAppConnectRequest } from "@synap-core/types/proposals/intent";
 import { resolveConnectionStateLabel } from "@synap-core/types/vocabulary";
 import { DAY_MS } from "../../../../lib/format";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusKind, StatusMark } from "../../components/status-pill";
+import { applicationsT } from "./copy";
 
 // ─── How it connects ─────────────────────────────────────────────────────────
 
 export const APP_VIAS = ["key", "sign-in", "mcp"] as const;
 export type AppVia = (typeof APP_VIAS)[number];
 
-/** The "How it connects" chip, and the filter chip of the same model. */
-export const VIA_LABEL: Record<AppVia, string> = {
-  key: "Key",
-  "sign-in": "Sign in with your pod",
-  mcp: "Claude/MCP",
-};
+/**
+ * The "How it connects" chip, and the filter chip of the same model: catalog
+ * words (en + fr, `copy.ts`), in the ambient catalog locale.
+ */
+export function viaLabel(via: AppVia): string {
+  return applicationsT()(`via.${via}` as const);
+}
 
 /** `?via=` → a model; anything else (absent, stale, typo) is the whole list. */
 export function parseVia(value: string | null | undefined): AppVia | null {
@@ -80,13 +82,13 @@ const STATE_PILL: Record<ConnectionState, StatusKind> = {
   available: "unknown",
 };
 
-export function statePill(state: ConnectionState): {
-  kind: StatusKind;
-  label: string;
-} {
+export function statePill(state: ConnectionState): StatusMark {
+  const kind = STATE_PILL[state];
   return {
-    kind: STATE_PILL[state],
+    kind,
     label: resolveConnectionStateLabel(state, "app"),
+    // Healthy is quiet: a dot, the word kept for assistive tech.
+    ...(kind === "healthy" ? { quiet: true } : {}),
   };
 }
 
@@ -161,7 +163,7 @@ export interface AppRowView {
   reach: string;
   lastUsedAt: Date | string | null;
   state: ConnectionState;
-  status: { kind: StatusKind; label: string };
+  status: StatusMark;
   /** People counted in the header line ("16 people use them"). */
   peopleCount: number;
 }
@@ -312,6 +314,24 @@ const STATE_RANK: Record<ConnectionState, number> = {
   available: 3,
   revoked: 4,
 };
+
+/**
+ * What the "What it can reach" cell draws: ONE summary per row. A key app
+ * (not asking) is a holder: its chip and one-line sentence come from the ONE
+ * holder read (`AccessSummary`, `access.forHolder`). Every other row (and a
+ * key app still asking) draws its own sentence, clipped to one line with the
+ * whole sentence on hover. Two readings side by side (a chip from one read, a
+ * sentence from another) disagreed and overlapped (founder dogfood, 8 Dec 2026).
+ */
+export function reachCell(
+  row: Pick<AppRowView, "via" | "id" | "state" | "reach">
+):
+  | { kind: "holder"; holder: { kind: "app"; id: string } }
+  | { kind: "sentence"; text: string } {
+  return row.via === "key" && row.state !== "asking"
+    ? { kind: "holder", holder: { kind: "app", id: row.id } }
+    : { kind: "sentence", text: row.reach };
+}
 
 export function sortRows(rows: readonly AppRowView[]): AppRowView[] {
   return [...rows].sort(

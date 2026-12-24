@@ -9,6 +9,10 @@
  */
 
 import { PROPOSAL_SOURCES } from "@synap-core/types/proposals";
+import {
+  chainCauseOf,
+  type AutomationChainCause,
+} from "@synap-core/types/lifecycle";
 import { z } from "zod";
 import {
   db,
@@ -350,6 +354,7 @@ export const FACET_SOURCE_ENUM = z.enum(PROPOSAL_SOURCES).optional();
  * Automation chain-tracking context, mirroring `SideEffectPayload["automationContext"]`.
  * Accepted as an optional input field on the facet doors so an automation-triggered
  * facet write threads its chainDepth into the cycle guard instead of restarting at 0.
+ * Pinned to `AutomationChainCause` both ways at compile time below.
  */
 export const AUTOMATION_CONTEXT_INPUT = z
   .object({
@@ -358,8 +363,21 @@ export const AUTOMATION_CONTEXT_INPUT = z
     chainDepth: z.number(),
     rootRunId: z.string().optional(),
     chainAutomationIds: z.array(z.string()).optional(),
+    unverified: z.literal(true).optional(),
   })
   .optional();
+
+type _AutomationContextInput = NonNullable<
+  z.infer<typeof AUTOMATION_CONTEXT_INPUT>
+>;
+type _AutomationContextInputIsTheRecord = [
+  _AutomationContextInput,
+  AutomationChainCause,
+] extends [AutomationChainCause, _AutomationContextInput]
+  ? true
+  : never;
+const _automationContextInputIsTheRecord: _AutomationContextInputIsTheRecord = true;
+void _automationContextInputIsTheRecord;
 
 /**
  * Bounded-concurrency guard for the fire-and-forget `registerIdentitySignals`
@@ -374,7 +392,8 @@ const MAX_INFLIGHT_SIGNAL_WRITES = 25;
 let inFlightSignalWrites = 0;
 const signalWriteQueue: Array<() => void> = [];
 
-export function runSignalWrite(task: () => Promise<void>): void {
+/** `task`'s value is not read: a signal write is fire-and-forget (it may say how many it wrote). */
+export function runSignalWrite(task: () => Promise<unknown>): void {
   const start = () => {
     inFlightSignalWrites++;
     // Promise.resolve().then(task): a synchronous throw from task() would
@@ -459,6 +478,10 @@ export function emitFacetSideEffects(opts: {
     origin: opts.origin,
     proposalId: opts.proposalId,
   }).then((origin) => {
+    // The chain leaves this door as THE cause record (reactions plan R2); the
+    // input keeps its older names.
+    const cause = chainCauseOf({ automationContext: opts.automationContext });
+    const chain = cause ? { cause } : {};
     emitSideEffects({
       subjectType: "entity_facet",
       action: opts.action,
@@ -466,7 +489,7 @@ export function emitFacetSideEffects(opts: {
       userId: opts.userId,
       workspaceId: commonWs,
       sessionId: opts.sessionId ?? null,
-      automationContext: opts.automationContext,
+      ...chain,
       data: {
         entityId: opts.entityId,
         facetId: opts.facetId,
@@ -495,7 +518,7 @@ export function emitFacetSideEffects(opts: {
       userId: opts.userId,
       workspaceId: commonWs,
       sessionId: opts.sessionId ?? null,
-      automationContext: opts.automationContext,
+      ...chain,
       data: {
         facetChange: true,
         facetAction: opts.action,

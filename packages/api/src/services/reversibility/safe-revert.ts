@@ -57,6 +57,7 @@ import {
   playbookRuns,
   projects,
   links,
+  liveLinkWhere,
   views,
   documents,
   widgetDefinitions,
@@ -64,14 +65,22 @@ import {
   drizzleSql,
   ProfileResolutionService,
   columnsForValue,
+  setAutomationStatus,
 } from "@synap/database";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
   entityFieldApiName,
   type EntityDiffField,
 } from "../../utils/entity-property-diff.js";
 import { SESSION_UNDO_COLUMNS } from "../focus-sessions/session-undo.js";
 import { removeProjectPillarEdges } from "../../utils/project-workspace.js";
+import {
+  deleteLinks,
+  mergeLinkWrites,
+  type LinkActor,
+  type LinkWrite,
+} from "../links/links-service.js";
 import { documentOwnedByAnotherObject } from "../entity-body/document-ownership.js";
 
 export type RevertTarget =
@@ -291,6 +300,12 @@ export interface SafeRevertOptions {
     tx: RevertTransaction,
     result: SafeRevertResult
   ) => Promise<void>;
+  /**
+   * Who the undo is for: the links it removes go through THE link door
+   * (`links-service.ts`), which owes their `link.delete.completed`
+   * (reason `undo`) in this transaction and names this person.
+   */
+  actor: LinkActor;
   database?: Database;
 }
 
@@ -312,6 +327,8 @@ interface InspectContext {
    * close door (`completeFocusSession`) — not a "use" of a project it retires.
    */
   sessionIds: string[];
+  /** Sessions whose row THIS undo puts back. */
+  patchedSessionIds: string[];
   /** Links retired by THIS undo — never a "use" of a project it also retires. */
   linkIds: string[];
   /** Bindings revoked by THIS undo — never a "use" of a cell it also retires. */
@@ -319,6 +336,9 @@ interface InspectContext {
   sessionId: string | null;
   subjectEntityId: string | null;
   pass: RevertPass | null;
+  actor: LinkActor;
+  /** The door's link writes this undo made: their after-commit runs once it commits. */
+  linkWrites: LinkWrite[];
 }
 
 function changedAfter(ts: Date | null | undefined, since: Date | null) {
@@ -511,8 +531,8 @@ async function inspectAutomation(
   if ((runs?.n ?? 0) > 0) {
     return skip(target, "in_use", "the automation has already run");
   }
-  // Materialized as a draft, always. Anything else means someone turned it on.
-  if (row.status !== "draft" || changedAfter(row.updatedAt, ctx.since)) {
+  // Born draft or (approved) active; any move since stamps `updatedAt`.
+  if (changedAfter(row.updatedAt, ctx.since)) {
     return skip(
       target,
       "edited_since",
@@ -655,7 +675,8 @@ async function inspectCell(
     .select({ n: count() })
     .from(views)
     .where(
-      drizzleSql`jsonb_path_exists(coalesce(${views.config}, '{}'::jsonb), '$.blocks[*] ? (@.widgetType == $key)', jsonb_build_object('key', ${row.typeKey}::text))`
+      // A cell tile in either spelling: legacy `widgetType`, the one Block's `cellKey`.
+      drizzleSql`jsonb_path_exists(coalesce(${views.config}, '{}'::jsonb), '$.blocks[*] ? (@.widgetType == $key || @.cellKey == $key)', jsonb_build_object('key', ${row.typeKey}::text))`
     );
   if ((placed?.n ?? 0) > 0) {
     return skip(target, "in_use", "a dashboard places the cell");
@@ -765,6 +786,42 @@ async function inspectLink(
   // Hard-deleted like a relation: absent means nothing left to undo.
   if (!row) return skip(target, "already_reverted", "the link is already gone");
   return null;
+}
+
+/**
+ * `project --uses--> space` is an index: another session of the project in
+ * that space needs it, and a purpose a person wrote on it is theirs. The
+ * sessions this undo moves back out are not a use.
+ */
+async function usesEdgeStillNeeded(
+  tx: RevertTransaction,
+  linkId: string,
+  ctx: InspectContext
+): Promise<boolean> {
+  const [edge] = await tx
+    .select()
+    .from(links)
+    .where(and(eq(links.id, linkId), liveLinkWhere()));
+  if (
+    edge?.linkType !== "uses" ||
+    edge.fromType !== "project" ||
+    edge.toType !== "workspace"
+  )
+    return false;
+  if ((edge.metadata as { purpose?: unknown } | null)?.purpose) return true;
+  const [others] = await tx
+    .select({ n: count() })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.projectId, edge.fromId),
+        eq(focusSessions.workspaceId, edge.toId),
+        ctx.patchedSessionIds.length > 0
+          ? not(inArray(focusSessions.id, ctx.patchedSessionIds))
+          : undefined
+      )
+    );
+  return (others?.n ?? 0) > 0;
 }
 
 async function inspectProperty(
@@ -1053,24 +1110,30 @@ async function apply(
         .where(and(eq(entities.id, target.id), isNull(entities.deletedAt)));
       if (ctx.sessionId) {
         // The session did not produce it any more.
-        await tx
-          .delete(links)
-          .where(
-            and(
-              eq(links.fromType, "session"),
-              eq(links.fromId, ctx.sessionId),
-              eq(links.toType, "entity"),
-              eq(links.toId, target.id),
-              eq(links.linkType, "produced")
-            )
-          );
+        ctx.linkWrites.push(
+          await deleteLinks(
+            tx,
+            {
+              edge: {
+                fromType: "session",
+                fromId: ctx.sessionId,
+                toType: "entity",
+                toId: target.id,
+                linkType: "produced",
+              },
+            },
+            { actor: ctx.actor, reason: "undo" }
+          )
+        );
       }
       return;
     case "automation":
-      await tx
-        .update(automations)
-        .set({ status: "archived", updatedAt: now })
-        .where(eq(automations.id, target.id));
+      await setAutomationStatus(tx, {
+        id: target.id,
+        from: AUTOMATION_STATUSES,
+        to: "archived",
+        set: { updatedAt: now },
+      });
       return;
     case "skill":
     case "rule":
@@ -1115,10 +1178,16 @@ async function apply(
         .where(eq(projects.id, target.id));
       return;
     case "link": {
-      const [removed] = await tx
-        .delete(links)
-        .where(eq(links.id, target.id))
-        .returning();
+      // An index edge something else needs since is kept: the rest of the undo
+      // stands on its own.
+      if (await usesEdgeStillNeeded(tx, target.id, ctx)) return;
+      const write = await deleteLinks(
+        tx,
+        { ids: [target.id] },
+        { actor: ctx.actor, reason: "undo" }
+      );
+      ctx.linkWrites.push(write);
+      const removed = write.rows[0];
       // A reverted `project --uses--> workspace` edge takes the project's
       // goals' pillar edges to that space with it, as the unlink door does.
       if (
@@ -1126,10 +1195,13 @@ async function apply(
         removed.fromType === "project" &&
         removed.toType === "workspace"
       ) {
-        await removeProjectPillarEdges(tx, {
-          projectId: removed.fromId,
-          workspaceId: removed.toId,
-        });
+        ctx.linkWrites.push(
+          await removeProjectPillarEdges(
+            tx,
+            { projectId: removed.fromId, workspaceId: removed.toId },
+            { actor: ctx.actor, reason: "undo" }
+          )
+        );
       }
       return;
     }
@@ -1162,6 +1234,9 @@ export async function safeRevert(
     ),
     facetIds: opts.targets.flatMap((t) => (t.kind === "facet" ? [t.id] : [])),
     sessionIds: opts.ownSessionIds ?? [],
+    patchedSessionIds: opts.targets.flatMap((t) =>
+      t.kind === "row_patch" && t.table === "focus_session" ? [t.id] : []
+    ),
     linkIds: opts.targets.flatMap((t) => (t.kind === "link" ? [t.id] : [])),
     rendererBindingIds: opts.targets.flatMap((t) =>
       t.kind === "renderer_binding" ? [t.id] : []
@@ -1169,6 +1244,8 @@ export async function safeRevert(
     sessionId: opts.sessionId ?? null,
     subjectEntityId: opts.subjectEntityId ?? null,
     pass: opts.touchedByPass ?? null,
+    actor: opts.actor,
+    linkWrites: [],
   };
 
   const result = await database.transaction(async (tx) => {
@@ -1196,16 +1273,19 @@ export async function safeRevert(
     await opts.alsoInTransaction?.(tx, result);
     return result;
   });
+  // The links it removed: their events, now the undo has committed (a
+  // rolled-back undo leaves no write here: `linkWrites` is only read after).
+  await mergeLinkWrites(...ctx.linkWrites).afterCommit();
   await tearDownArchivedPlaybooks(database, result.reverted);
   return result;
 }
 
 /**
  * An archived playbook is not live, so neither is what fires it: the SAME
- * teardown the archive doors run (`playbooksRouter.archive`) — its backing
- * cron automation and its activator rules. After the commit, because both read
- * the playbook's committed status. Without it, an undo archived the playbook
- * and its schedule kept firing (ticket cdf608a8).
+ * pass the archive doors run (`playbooksRouter.archive`) retires its
+ * activator rules, its schedule among them. After the commit, because it
+ * reads the playbook's committed status. Without it, an undo archived the
+ * playbook and its schedule kept firing.
  */
 async function tearDownArchivedPlaybooks(
   database: Database,
@@ -1213,16 +1293,13 @@ async function tearDownArchivedPlaybooks(
 ): Promise<void> {
   const ids = reverted.flatMap((t) => (t.kind === "playbook" ? [t.id] : []));
   if (ids.length === 0) return;
-  const { materializePlaybookCronAutomation } =
-    await import("../playbooks/cron-automation.js");
   const { convergePlaybookActivatorsSafely } =
     await import("../playbooks/playbook-activators.js");
   const rows = await database
-    .select()
+    .select({ id: playbooks.id, createdBy: playbooks.createdBy })
     .from(playbooks)
     .where(inArray(playbooks.id, ids));
   for (const row of rows) {
-    await materializePlaybookCronAutomation(row, { userId: row.createdBy });
     await convergePlaybookActivatorsSafely({
       playbookId: row.id,
       userId: row.createdBy,

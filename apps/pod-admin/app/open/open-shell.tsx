@@ -8,15 +8,21 @@
  */
 
 import type { ReactNode } from "react";
-import { CardBody } from "@heroui/react";
+import { Button, CardBody } from "@heroui/react";
+import { RotateCw } from "lucide-react";
 import { ReceiverShell, type ReceiverWidth } from "../_lib/receiver-shell";
 import { PageSkeleton } from "../(admin)/components/page-header";
 import { ObjectPage, type ObjectPageProps } from "../_lib/object/object-page";
 import type { LoadFailure } from "../_lib/object/load-failure";
-import { OpenInAppLink } from "../_lib/object/open-in-app-link";
+import type { ObjectCrumb } from "../_lib/object/object-header";
 import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
+import { openT } from "./copy";
+import type { PersonSubject } from "../_lib/object/share/person-section";
+import { OpenReader, type ReaderModes } from "./open-reader";
+import { PageReader } from "./open-page";
+import type { ReaderLayout } from "./reader-model";
 
 export function OpenCard({
   children,
@@ -40,11 +46,44 @@ export function OpenLoading({ label = "Loading…" }: { label?: string }) {
   );
 }
 
-/** An object page in the receiver card; `width` as `ReceiverShell` takes it. */
+/**
+ * An object page in the receiver card; `width` as `ReceiverShell` takes it.
+ * With `reader` (`readerLayout`: big content that is drawn), the same page
+ * reads in the whole window instead (`OpenReader`): its header becomes the
+ * bar, its facts and Advanced move into the bar's ⋯.
+ */
 export function OpenObject({
   width,
+  reader,
+  modes,
+  shareDocumentId,
+  shareSubject,
   ...props
-}: ObjectPageProps & { width?: ReceiverWidth }) {
+}: ObjectPageProps & {
+  width?: ReceiverWidth;
+  reader?: ReaderLayout | null;
+  /** The reader bar's modes (a document's Read · Source); reader only. */
+  modes?: ReaderModes | null;
+  /** The document Share's Download section copies; reader only. */
+  shareDocumentId?: string | null;
+  /** The view Share can invite a person to read; reader only. */
+  shareSubject?: PersonSubject | null;
+}) {
+  if (reader) {
+    return (
+      <OpenReader
+        layout={reader}
+        header={props.header}
+        facts={props.facts}
+        advanced={props.advanced}
+        modes={modes}
+        shareDocumentId={shareDocumentId}
+        shareSubject={shareSubject}
+      >
+        {props.children}
+      </OpenReader>
+    );
+  }
   return (
     <OpenCard width={width}>
       <ObjectPage {...props} />
@@ -54,21 +93,24 @@ export function OpenObject({
 
 /**
  * A page with nothing to render but a sentence: an invalid link, a failed
- * load, nothing found. `chip` names the state; the exit, when given, is the
- * way on (the app may still open what the web could not).
+ * load, nothing found. `chip` names the state.
  */
 export function OpenMessage({
   kind,
   title,
   message,
   chip,
-  appLink,
+  breadcrumb,
+  action,
 }: {
   kind: string;
   title: string;
   message: string;
   chip: string;
-  appLink?: { type: string; id: string };
+  /** The trail back, when the page opened from another object. */
+  breadcrumb?: ObjectCrumb[];
+  /** The one thing to do about it (a failure's Try again). */
+  action?: ReactNode;
 }) {
   return (
     <OpenObject
@@ -78,9 +120,8 @@ export function OpenMessage({
         title,
         summary: message,
         status: { kind: "unknown", label: chip },
-        secondaryActions: appLink ? (
-          <OpenInAppLink type={appLink.type} id={appLink.id} />
-        ) : undefined,
+        breadcrumb,
+        primaryAction: action,
       }}
     />
   );
@@ -89,11 +130,22 @@ export function OpenMessage({
 export function OpenFailure({
   kind,
   failure,
-  id,
+  breadcrumb,
+  onRetry,
+  retrying = false,
 }: {
   kind: string;
   failure: LoadFailure;
   id: string;
+  breadcrumb?: ObjectCrumb[];
+  /**
+   * Read it again. Offered only for a failure another try may clear: the
+   * message says "Try again", so the page holds the button that does it
+   * (page grammar §6: a failed state keeps its retry inside).
+   */
+  onRetry?: () => void;
+  /** The read is being asked again. */
+  retrying?: boolean;
 }) {
   return (
     <OpenMessage
@@ -101,7 +153,22 @@ export function OpenFailure({
       title={failure.title}
       message={failure.message}
       chip={failure.chip}
-      appLink={{ type: kind, id }}
+      breadcrumb={breadcrumb}
+      action={
+        onRetry && failure.retry ? (
+          <Button
+            size="sm"
+            variant="flat"
+            radius="full"
+            data-open-retry=""
+            startContent={<RotateCw aria-hidden className="h-3.5 w-3.5" />}
+            isLoading={retrying}
+            onPress={onRetry}
+          >
+            {openT()("failure.retry")}
+          </Button>
+        ) : undefined
+      }
     />
   );
 }
@@ -114,17 +181,30 @@ export function OpenFailure({
  */
 export function openWidth(props: {
   rail?: ObjectPageProps["rail"];
+  wide?: boolean;
   header?: { kind: string };
 }): ReceiverWidth | undefined {
-  return props.rail || objectReadsWide(props.header?.kind) ? "lg" : undefined;
+  return props.rail || props.wide || objectReadsWide(props.header?.kind)
+    ? "lg"
+    : undefined;
 }
 
-/** The receiver card as an object page's frame — every hosted kind draws in it. */
+/** An object's receiver page: `/open/<kind>/<id>`. */
+export function openPath(kind: string, id: string): string {
+  return `/open/${kind}/${encodeURIComponent(id)}`;
+}
+
+/**
+ * The receiver card as an object page's frame — every hosted kind draws in
+ * it. A cell that IS its object's page reads in the whole window instead,
+ * with only the window controls (`PageReader`): full screen.
+ */
 export const OPEN_FRAME: ObjectFrame = {
   loading: (label) => <OpenLoading label={label} />,
   failure: ({ kind, id, failure }) => (
     <OpenFailure kind={kind} id={id} failure={failure} />
   ),
   object: (props) => <OpenObject width={openWidth(props)} {...props} />,
-  pathFor: (kind, id) => `/open/${kind}/${encodeURIComponent(id)}`,
+  page: (page) => <PageReader {...page} />,
+  pathFor: openPath,
 };

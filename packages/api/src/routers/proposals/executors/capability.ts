@@ -6,6 +6,7 @@ import {
   and,
   skills,
   knowledgeRepository,
+  ownerOfProposal,
   transitionProposal,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -18,6 +19,7 @@ import {
 } from "../../../services/capabilities/execute-capability.js";
 import {
   applyMarketInstall,
+  assertApproverMayInstall,
   type MarketInstallKind,
 } from "../../../services/capabilities/marketplace-install.js";
 import { setCapabilityRenderer } from "../../../services/capabilities/set-capability-renderer.js";
@@ -224,6 +226,10 @@ export function registerCapabilityExecutors(): void {
               | { connectionId?: string; contextObjectId?: string }
               | null
               | undefined) ?? undefined,
+          // Replay the way to connect the pick chose at propose time (several
+          // ways, design 26e884d9): the approved run acts with the identity
+          // that was reviewed, or is refused — never another way.
+          authMethod: (data.authMethod as string | null | undefined) ?? null,
           // BYPASS the capability-execution gate: a human already approved THIS
           // proposal, so this is the governed Door-2 re-entry — dispatch directly,
           // exactly once, without re-proposing (Wave 3a `alreadyApproved` contract).
@@ -605,6 +611,18 @@ export function registerCapabilityExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      // The approver may install it where it lands (finding 15f4851e),
+      // re-derived from the package as it is now: the install rung decided
+      // on the reach stamped when it was filed, this is the backstop.
+      await assertApproverMayInstall({
+        userId,
+        kind,
+        slug,
+        source: typeof data.source === "string" ? data.source : undefined,
+        version: data.version as string | null | undefined,
+        workspaceId: proposal.workspaceId ?? null,
+      });
+
       const installResult = await applyMarketInstall({
         kind,
         slug,
@@ -619,6 +637,10 @@ export function registerCapabilityExecutors(): void {
         params: (data.params ?? {}) as Record<string, unknown>,
         userId,
         workspaceId: proposal.workspaceId ?? null,
+        // The person approved an agent's install: their approval is the
+        // presence for its READS only (founder 13 Dec 2026, card
+        // tools-on-by-default on session 97983dfa); writes stay off.
+        enableOnInstall: "reads",
         // Approver is human authority — projectName mint is allowed here.
         projectId:
           typeof data.projectId === "string" ? data.projectId : undefined,
@@ -987,9 +1009,6 @@ export function registerCapabilityExecutors(): void {
   // to the insert. It is a CREATE, so no id is read at all — the row mints its
   // own, exactly as the direct path does.
   //
-  // AUTHOR: `createdBy: proposal.agentUserId ?? userId` mirrors the direct
-  // path's `input.agentUserId ?? userId` — the agent wrote it, the human only
-  // approved it.
   registerProposalExecutor({
     key: "capability/create",
     async execute({ proposal, userId, input, deps }) {
@@ -1043,9 +1062,11 @@ export function registerCapabilityExecutors(): void {
           ? (inner.metadata as Record<string, unknown>)
           : undefined;
 
+      const owner = await ownerOfProposal(db, proposal, userId);
       await resolveOrCreateContainer(db, {
         workspaceId: wsLens,
-        createdBy: proposal.agentUserId ?? userId,
+        createdBy: owner.ownerId,
+        agentUserId: owner.agentUserId,
         name,
         description: (inner.description as string | null) ?? undefined,
         templateKey,

@@ -19,8 +19,6 @@
 export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /agent-configs",
   "GET /agent-runs",
-  "GET /agent-skills/executable",
-  "GET /agent-skills/executable/:id",
   "GET /agent-users/:agentUserId/governance",
   "GET /agent-users/:agentUserId/presets",
   "GET /ai-providers",
@@ -61,7 +59,6 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /guidelines/:id/history",
   "GET /health",
   "GET /health/dependencies",
-  "GET /import/corpus-job/:jobId",
   "GET /knowledge",
   "GET /knowledge/:key",
   "GET /knowledge/search",
@@ -70,8 +67,6 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /library/readers",
   "GET /library/search",
   "GET /lifecycle/board",
-  "GET /lifecycle/home",
-  "GET /lifecycle/moving",
   "GET /lifecycle/throughput",
   "GET /links",
   "GET /manifest",
@@ -125,7 +120,6 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /vault/secrets",
   "GET /vector-search",
   "GET /whiteboards/:viewId/state",
-  "GET /workers",
   "GET /workflows/:kind/:id/feed",
   "GET /workflows/:kind/:id/place",
   "GET /workspaces/:workspaceId",
@@ -136,4 +130,4 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
 ];
 
 /** The baseline's size when it was cut; it only goes down. */
-export const UNCLASSIFIED_READ_ROUTES_CAP = 116;
+export const UNCLASSIFIED_READ_ROUTES_CAP = 110;

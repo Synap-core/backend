@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 let answer: unknown = null;
+/** What `views.get` failed with (null: it answered). */
+let viewError: unknown = null;
+/** Whether each `proposals.list` read was enabled (a non-board view reads none). */
+const proposalReads: boolean[] = [];
 /** What `flow.of` answers: the flow, a failure, or still loading. */
 let flowRead: { data?: unknown; error?: unknown; isLoading?: boolean } = {};
 /** The pod's renderer bundle: none installed unless a test installs it. */
@@ -11,32 +15,62 @@ const { renderers, answered } = vi.hoisted(() => ({
     status: { bundle: null, defaults: {}, installed: [] } as unknown,
     modules: undefined as unknown,
     cell: undefined as unknown,
+    /** A failed read of the shared parts or of the cell's code. */
+    modulesError: null as unknown,
+    cellError: null as unknown,
   },
-  answered: (data: () => unknown) => ({
+  answered: (data: () => unknown, error: () => unknown = () => null) => ({
     useQuery: () => ({
       data: data(),
-      error: null,
+      error: error(),
       isLoading: false,
       refetch: () => {},
     }),
   }),
 }));
-vi.mock("../../../lib/trpc", () => ({
+vi.mock("../../../lib/trpc", async () => ({
   trpc: {
+    // Share's person section (`shares.listShares` / `shares.share`): never opened here.
+    shares: (
+      await import("../../_lib/object/share/__tests__/shares-trpc-double")
+    ).sharesTrpcDouble(),
+    // The frame's context (contract v3): none to wear here.
+    surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: answered(() => renderers.status),
-      hostModules: answered(() => renderers.modules),
+      hostModuleManifest: answered(
+        () => renderers.modules,
+        () => renderers.modulesError
+      ),
     },
-    widgetDefinitions: { get: answered(() => renderers.cell) },
+    widgetDefinitions: {
+      get: answered(
+        () => renderers.cell,
+        () => renderers.cellError
+      ),
+      // The header's renderer switch: the cells' names.
+      listMeta: answered(() => []),
+    },
+    workspaces: { list: answered(() => []) },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {
         useQuery: () => ({
-          data: answer,
-          error: null,
+          data: viewError ? undefined : answer,
+          error: viewError,
           isLoading: false,
+          isFetching: false,
           refetch: () => {},
         }),
+      },
+    },
+    // The board's waiting changes (`useProposedChanges`): none here.
+    proposals: {
+      list: {
+        useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
+          proposalReads.push(opts?.enabled !== false);
+          return { data: { items: [] }, isError: false, refetch: () => {} };
+        },
       },
     },
     flow: {
@@ -56,10 +90,13 @@ vi.mock("../../../lib/trpc", () => ({
 
 import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
 import { ViewView } from "./view-view";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { describeView, viewKind, widgetCount } from "./view-summary";
 import { pipelineSnapshot, type FlowLike } from "./view-pipeline-model";
 import { openT } from "../copy";
+import { writePick } from "../../_lib/object/content/renderer-pick";
+import { BASIC_PICK } from "../../_lib/object/content/renderer-switch-model";
 
 const ID_A = "11111111-1111-4111-8111-111111111111";
 const ID_B = "22222222-2222-4222-8222-222222222222";
@@ -125,19 +162,19 @@ const BLOCKS = ["count", "by-state", "funnel", "recent"].map((id) => ({
 describe("/open/view: a view pod admin does not draw", () => {
   beforeEach(() => setAmbientCatalogLocale("en"));
 
-  it("a generated pipeline says what it shows, and that it opens in the app", () => {
+  it("a generated pipeline says what it shows, and that pod admin does not draw it yet", () => {
     answer = view({});
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("Finding by state, one column per state.");
-    expect(out).toContain("This view is worked in the Synap app");
-    expect(out).toContain("Open view in the app");
+    expect(out).toContain("This view is not drawn here yet");
   });
 
-  it("the hand-off is ONE primary action, not a corner link beside a card", () => {
+  it("the note sends the reader to no other app", () => {
     answer = view({});
     const out = renderToStaticMarkup(<ViewView id="v1" />);
-    expect(out.split("Open view in the app").length - 1).toBe(1);
+    expect(out).not.toContain("Open view in the app");
     expect(out).not.toContain("Open in app");
+    expect(out).not.toContain("synap://");
   });
 
   it("a generated dashboard counts its widgets and names its kind", () => {
@@ -147,7 +184,7 @@ describe("/open/view: a view pod admin does not draw", () => {
       config: { blocks: BLOCKS },
     });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
-    expect(out).toContain("A dashboard of 4 widgets over Finding.");
+    expect(out).toContain("A dashboard of 4 cells over Finding.");
   });
 
   it("a written description still wins over the derived sentence", () => {
@@ -155,7 +192,7 @@ describe("/open/view: a view pod admin does not draw", () => {
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("What the team triages each Monday.");
     expect(out).not.toContain("by state, one column per state");
-    expect(out).toContain("This view is worked in the Synap app");
+    expect(out).toContain("This view is not drawn here yet");
   });
 
   it("the words follow the locale", () => {
@@ -164,8 +201,8 @@ describe("/open/view: a view pod admin does not draw", () => {
       answer = view({});
       const out = renderToStaticMarkup(<ViewView id="v1" />);
       expect(out).toContain("Finding par état, une colonne par état.");
-      expect(out).toContain("Ouvrir la vue dans l’application");
-      expect(out).not.toContain("Open view in the app");
+      expect(out).toContain("Cette vue n’est pas encore dessinée ici");
+      expect(out).not.toContain("This view is not drawn here yet");
     } finally {
       setAmbientCatalogLocale("en");
     }
@@ -214,11 +251,11 @@ describe("/open/view: a pipeline's read-only snapshot", () => {
     expect(out).toContain("5 in no declared state");
   });
 
-  it("says it is a read-only summary and still hands off to the app", () => {
+  it("says it is a read-only summary, with no door to another app", () => {
     answer = view({});
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain("read-only summary");
-    expect(out).toContain("Open view in the app");
+    expect(out).not.toContain("Open view in the app");
   });
 
   it("a FAILED read says it failed; it is never drawn as an empty pipeline", () => {
@@ -248,13 +285,13 @@ describe("/open/view: a pipeline's read-only snapshot", () => {
     answer = view({ type: "bento", config: { blocks: BLOCKS } });
     const dash = renderToStaticMarkup(<ViewView id="v1" />);
     expect(dash).not.toContain(">By state<");
-    expect(dash).toContain("does not draw boards");
+    expect(dash).toContain("Nothing installed here draws this layout");
     expect(dash).not.toContain("read-only summary");
 
     answer = view({ config: {} });
     const nameless = renderToStaticMarkup(<ViewView id="v1" />);
     expect(nameless).not.toContain(">By state<");
-    expect(nameless).toContain("does not draw boards");
+    expect(nameless).toContain("Nothing installed here draws this layout");
   });
 
   it("the snapshot's words follow the locale", () => {
@@ -319,7 +356,7 @@ describe("describeView: only what the row carries", () => {
   it("never invents a kind: a dashboard that names none says only its size", () => {
     expect(
       describeView({ type: "bento", config: { blocks: [{ config: {} }] } }, t())
-    ).toBe("A dashboard of 1 widget.");
+    ).toBe("A dashboard of 1 cell.");
     expect(widgetCount({ blocks: [{}, {}] })).toBe(2);
   });
 
@@ -334,6 +371,28 @@ describe("describeView: only what the row carries", () => {
     expect(describeView({ type: null, config: "not an object" }, t())).toBe(
       "A saved view."
     );
+  });
+});
+
+describe("/open/view: the changes waiting on a board", () => {
+  beforeEach(() => {
+    setAmbientCatalogLocale("en");
+    proposalReads.length = 0;
+  });
+
+  it("a whiteboard reads the changes waiting on its board's document", () => {
+    answer = view({ type: "whiteboard", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads).toContain(true);
+  });
+
+  it("any other view, or a board with no document, reads none", () => {
+    answer = view({ type: "pipeline", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    answer = view({ type: "whiteboard", documentId: null });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads.length).toBeGreaterThan(0);
+    expect(proposalReads).not.toContain(true);
   });
 });
 
@@ -356,21 +415,17 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
       },
     ],
   };
-  beforeEach(() => {
+  beforeEach(async () => {
     setAmbientCatalogLocale("en");
     renderers.status = INSTALLED;
-    renderers.modules = {
-      notModified: false,
-      setSha256: "s1",
-      modules: {
-        react: "r",
-        reactDom: "rd",
-        reactDomClient: "rdc",
-        jsxRuntime: "jsx",
-        tokensCss: ":root{}",
-      },
-      kitExports: [],
-    };
+    // The bundle's manifest, each module downloaded (decision a2e3315c).
+    renderers.modules = await installHostModulesForTest({
+      react: "r",
+      reactDom: "rd",
+      reactDomClient: "rdc",
+      jsxRuntime: "jsx",
+      tokensCss: ":root{}",
+    });
     renderers.cell = {
       typeKey: BOARD,
       rendererType: "frame",
@@ -379,17 +434,18 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
   });
   afterEach(() => {
     renderers.status = { bundle: null, defaults: {}, installed: [] };
+    renderers.modulesError = null;
+    renderers.cellError = null;
   });
 
-  it("runs the board under the header in the module frame, with no hand-off card", () => {
+  it("runs the board under the header in the module frame, with no stop note", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     const frames = out.match(/<iframe\b[^>]*>/gi) ?? [];
     expect(frames).toHaveLength(1);
     expect(frames[0]).toContain(`sandbox="${CELL_MODULE_FRAME_SANDBOX}"`);
-    expect(out).not.toContain("This view is worked in the Synap app");
-    // The way to the app stays, as the object's own link.
-    expect(out).toContain("Open in app");
+    expect(out).not.toContain("This view is not drawn here yet");
+    expect(out).not.toContain("Open in app");
     // The card reads wide around the drawn view.
     expect(out).toContain("data-reads-wide");
   });
@@ -398,38 +454,134 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     answer = view({ type: "calendar" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out.match(/<iframe\b/gi) ?? []).toHaveLength(0);
-    expect(out).toContain("This view is worked in the Synap app");
+    expect(out).toContain("This view is not drawn here yet");
+  });
+
+  it("a drawn board reads in the whole window: the bar, then the filled body, no card", () => {
+    answer = view({ type: "board" });
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    expect(out).toContain('data-reader="fill"');
+    // The bar: the mark, the title, Share and the ⋯ menu.
+    expect(out).toContain("<svg");
+    expect(out).toMatch(/<h1[^>]*>Finding pipeline<\/h1>/);
+    expect(out).toContain(">Share</button>");
+    expect(out).not.toContain("Copy link");
+    expect(out).toContain('aria-label="More about Finding pipeline"');
+    // No receiver card around it: the card's page and its facts grid are gone.
+    expect(out).not.toContain("min-h-screen");
+    expect(out).not.toContain("<dl");
+    // The frame runs once, under the bar.
+    expect(out.indexOf("<iframe")).toBeGreaterThan(out.indexOf("</header>"));
+  });
+
+  // Catches: the card that names the view back under a failed draw: the
+  // failure stands alone, with Try again and the basic look.
+  it("a drawing that fails names its step and stands alone: Try again and the basic look", () => {
+    answer = view({ type: "board" });
+    renderers.cellError = {
+      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
+    };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    // Still the reader: the layout does not jump when a drawing fails.
+    expect(out).toContain('data-reader="fill"');
+    const body = out.slice(out.indexOf("</header>"));
+    expect(body).toContain("Couldn’t draw this view");
+    expect(body).toContain("Couldn’t load this renderer’s code.");
+    expect(body).toContain("Show the basic look");
+    expect(body).not.toContain("This view is not drawn here yet");
+    expect(body).not.toContain("Open view in the app");
+  });
+
+  it("shared parts that fail to load: the failure alone too", () => {
+    answer = view({ type: "board" });
+    renderers.modulesError = {
+      data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 },
+    };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    const body = out.slice(out.indexOf("</header>"));
+    expect(body).toContain("Couldn’t load the renderer’s shared parts.");
+    expect(body).toContain("SERVICE_UNAVAILABLE");
+    expect(body).toContain("Show the basic look");
+    expect(body).not.toContain("This view is not drawn here yet");
+    expect(body).not.toContain("Open view in the app");
+    expect(body.match(/<iframe\b/gi) ?? []).toHaveLength(0);
+  });
+
+  // Catches: the basic look saying nothing installed draws this layout when
+  // the person chose it over the renderer that does.
+  it("the basic look the person chose says so, never that nothing draws it", () => {
+    answer = view({ type: "board" });
+    writePick("view:v1", { pick: BASIC_PICK });
+    try {
+      const out = renderToStaticMarkup(<ViewView id="v1" />);
+      expect(out.match(/<iframe\b/gi) ?? []).toHaveLength(0);
+      expect(out).toContain("This view is not drawn here yet");
+      expect(out).toContain("You chose the basic look for this view.");
+      expect(out).not.toContain("Nothing installed here draws this layout");
+    } finally {
+      writePick("view:v1", null);
+    }
+  });
+
+  it("an undrawn layout never opens the reader", () => {
+    answer = view({ type: "calendar" });
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    expect(out).not.toContain("data-reader");
+    expect(out).toContain("min-h-screen");
   });
 });
 
 describe("/open/view: no renderer bundle on this pod", () => {
   beforeEach(() => setAmbientCatalogLocale("en"));
 
-  it("a pod admin reads it in ONE line inside the hand-off card, never a pill above it", () => {
+  it("a pod admin reads it in ONE line inside the stop note, never a pill above it", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(
       <ConsoleRoleProvider role="admin">
         <ViewView id="v1" />
       </ConsoleRoleProvider>
     );
-    const card = out.indexOf("This view is worked in the Synap app");
+    const card = out.indexOf("This view is not drawn here yet");
     const line = out.indexOf("Synap’s renderers aren’t on this pod.");
     expect(card).toBeGreaterThan(-1);
     expect(line).toBeGreaterThan(card);
-    expect(line).toBeLessThan(out.indexOf("Open view in the app"));
     expect(out).not.toContain("Not drawn");
   });
 
   it("a member is not told about the pod's setup", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
-    expect(out).toContain("This view is worked in the Synap app");
+    expect(out).toContain("This view is not drawn here yet");
     expect(out).not.toContain("Synap’s renderers aren’t on this pod.");
   });
 
-  it('the hand-off is the one door: no second "Open in app" in the header', () => {
+  it('no "Open in app" in the header', () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).not.toContain("Open in app");
+  });
+});
+
+describe("/open/view: a read that failed (dogfood, 17 Dec 2026)", () => {
+  beforeEach(() => setAmbientCatalogLocale("en"));
+  afterEach(() => {
+    viewError = null;
+  });
+
+  it("says Try again and holds the button that does it", () => {
+    viewError = { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    expect(out).toContain("This view couldn’t be loaded");
+    expect(out).toContain("data-open-retry");
+    expect(out).toContain("Try again");
+  });
+
+  it("not for a view that is not there or not yours: another try would not change it", () => {
+    for (const code of ["NOT_FOUND", "FORBIDDEN"]) {
+      viewError = { data: { code } };
+      expect(renderToStaticMarkup(<ViewView id="v1" />)).not.toContain(
+        "data-open-retry"
+      );
+    }
   });
 });

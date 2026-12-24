@@ -6,6 +6,11 @@
  * reader's own access (`profiles.get` for a kind; `entities.get` with its
  * profile for an existing record).
  *
+ * The existing record's read is also the object AS IT IS NOW on the viewer's
+ * floor (`target`): a pending change is drawn on it (its unchanged fields,
+ * a drifted field's value now), and a viewer it refuses sees only what the
+ * request sets (`proposed-object-model.ts`, design F7). One read, not two.
+ *
  * Definitions only NAME and TYPE fields; they never decide which fields show.
  * A read that fails or is still in flight leaves every field on the card,
  * labelled from its key — a reviewer is never shown less of the change because
@@ -15,6 +20,7 @@
 import type { EffectivePropertyDef } from "@synap-core/types/property-render";
 import { trpc } from "../../../lib/trpc";
 import { isUuid } from "../../../lib/format";
+import { targetReadOf, type TargetRead } from "./proposed-object-model";
 import {
   definitionsOf,
   type WirePropertyDef,
@@ -38,17 +44,19 @@ export function useRecordDefinitions({
   /** The existing record's kind, when its read answered. */
   targetKind: string | null;
   definitionsFor: (kind: string) => EffectivePropertyDef[] | undefined;
+  /** The existing record as it is now, on the viewer's floor; null = not read. */
+  target: TargetRead | null;
+  /** Read it again, after a failed read. */
+  retryTarget: () => void;
 } {
   const kindRead = trpc.profiles.get.useQuery(
     { identifier: createKind ?? "" },
     { enabled: !!createKind, retry: false }
   );
+  const targetEnabled = !!targetEntityId && isUuid(targetEntityId);
   const entityRead = trpc.entities.get.useQuery(
     { id: targetEntityId ?? "", includeProfile: true },
-    {
-      enabled: !!targetEntityId && isUuid(targetEntityId),
-      retry: false,
-    }
+    { enabled: targetEnabled, retry: false }
   );
   const graphReads = trpc.useQueries((t) =>
     graphKinds.map((kind) =>
@@ -78,5 +86,13 @@ export function useRecordDefinitions({
       entityData?.profile?.slug?.trim() ||
       null,
     definitionsFor: (kind) => byKind.get(kind),
+    target: targetReadOf({
+      enabled: targetEnabled,
+      isLoading: entityRead.isLoading,
+      error: entityRead.error as
+        { data?: { code?: string } | null } | null | undefined,
+      data: entityRead.data as Parameters<typeof targetReadOf>[0]["data"],
+    }),
+    retryTarget: () => void entityRead.refetch(),
   };
 }

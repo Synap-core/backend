@@ -147,6 +147,15 @@ export interface ProfileApplyResolution {
    * `shared` create would hit the very unique index we just stepped around.
    */
   createScope: string;
+  /**
+   * Only with `existing: "leave"`: an active same-slug kind or role exists and
+   * this space cannot use it. Nothing was written and nothing is returned: the
+   * caller MUST skip the profile (no create, no overlay) and report it.
+   *   • `not-in-this-space`  — shared, but not with this space (never was, or
+   *                            a person took it away).
+   *   • `limited-to-a-space` — it belongs to another space only.
+   */
+  leftOut?: "not-in-this-space" | "limited-to-a-space";
 }
 
 const normalizeKind = (k?: string | null): "kind" | "role" =>
@@ -184,6 +193,18 @@ export async function resolveProfileForApply(
     /** The user performing the apply (owner floor for multi-user promotion safety). */
     actorUserId: string;
     dryRun?: boolean;
+    /**
+     * What to do with a kind or role that EXISTS and this space cannot use.
+     * `"share"` (default): a person is creating the space, or installing onto
+     * it, so it is shared with it. `"leave"`: a template is re-applied to a
+     * space that exists, and never widens who can use an existing object.
+     */
+    existing?: "share" | "leave";
+    /**
+     * With `"leave"`: the profiles the same pass created. They are not
+     * "existing" yet, so another space of the pass still gets them.
+     */
+    createdInPass?: ReadonlySet<string>;
   }
 ): Promise<ProfileApplyResolution> {
   const base: ProfileApplyResolution = {
@@ -196,6 +217,8 @@ export async function resolveProfileForApply(
     deferredReason: null,
     createScope: opts.declaredScope,
   };
+  const leaves = (existing: Profile): boolean =>
+    opts.existing === "leave" && !opts.createdInPass?.has(existing.id);
   /**
    * A deferred promotion means the caller CREATES — and it must create at
    * `workspace` scope, never at the declared `shared`/`system` scope: the slug's
@@ -277,10 +300,22 @@ export async function resolveProfileForApply(
       canonical.scope === ProfileScope.SHARED ||
       canonical.scope === ProfileScope.SYSTEM
     ) {
+      if (
+        canonical.scope === ProfileScope.SHARED &&
+        leaves(canonical) &&
+        !(await profileRepo.getGrantedWorkspaces(canonical.id)).includes(
+          opts.workspaceId
+        )
+      )
+        return { ...base, leftOut: "not-in-this-space" };
       // NOT swallowed — for a `shared` canonical this grant is the whole reuse
       // (same reasoning as the pod-wide reuse branch).
       if (!opts.dryRun) {
-        await profileRepo.grantAccess(canonical.id, opts.workspaceId);
+        await profileRepo.grantAccess(
+          canonical.id,
+          opts.workspaceId,
+          opts.actorUserId
+        );
       }
     } else if (!(
       canonical.scope === ProfileScope.WORKSPACE &&
@@ -378,7 +413,7 @@ export async function resolveProfileForApply(
       // fails, the workspace still resolves the profile. Un-swallowing would
       // turn a harmless no-op into an apply-aborting error with no safety gain.
       await profileRepo
-        .grantAccess(accessible.id, opts.workspaceId)
+        .grantAccess(accessible.id, opts.workspaceId, opts.actorUserId)
         .catch(() => {});
     }
     if (
@@ -395,7 +430,11 @@ export async function resolveProfileForApply(
       // the people who wear the role. NOT swallowed, for that reason. It follows
       // a shared role's grant lifecycle: it cascades with the workspace.
       // A system KIND gets none: no reader keys a kind's reach on its grants.
-      await profileRepo.grantAccess(accessible.id, opts.workspaceId);
+      await profileRepo.grantAccess(
+        accessible.id,
+        opts.workspaceId,
+        opts.actorUserId
+      );
     }
     return {
       ...base,
@@ -482,10 +521,13 @@ export async function resolveProfileForApply(
     existing.scope === ProfileScope.SHARED ||
     existing.scope === ProfileScope.SYSTEM
   ) {
+    // Not accessible here (step 1), so the grant below would be NEW access.
+    if (existing.scope === ProfileScope.SHARED && leaves(existing))
+      return { ...base, leftOut: "not-in-this-space" };
     if (!opts.dryRun) {
       // NOT SWALLOWED — this grant is the whole reuse. We reached here because
       // step 1 proved the profile is NOT accessible from this workspace, and a
-      // `shared` row is reachable ONLY through the `profile_workspace_access`
+      // `shared` row is reachable ONLY through the `space_access`
       // join. So this insert is the single thing that makes the resolved profile
       // resolvable here. Swallowing it reported `reused: true` and a successful
       // provision while leaving the workspace holding a profile it cannot see —
@@ -495,7 +537,11 @@ export async function resolveProfileForApply(
       // (A `system` row needs no grant, but `grantAccess` is
       // onConflictDoNothing and harmless; the failure mode we care about is the
       // `shared` one.)
-      await profileRepo.grantAccess(existing.id, opts.workspaceId);
+      await profileRepo.grantAccess(
+        existing.id,
+        opts.workspaceId,
+        opts.actorUserId
+      );
     }
     return {
       ...base,
@@ -513,6 +559,7 @@ export async function resolveProfileForApply(
     existing.workspaceId &&
     existing.userId === opts.actorUserId
   ) {
+    if (leaves(existing)) return { ...base, leftOut: "limited-to-a-space" };
     // Can the slug's pod-wide seat actually be taken? `profiles_slug_system_shared_uniq`
     // is `(slug) WHERE scope IN ('system','shared')` with NO `is_active` predicate,
     // and `delete()` is a SOFT delete — so a soft-deleted shared row is invisible
@@ -528,14 +575,22 @@ export async function resolveProfileForApply(
 
     if (!opts.dryRun) {
       // ORDER IS LOAD-BEARING: a `shared` row is only reachable through the
-      // `profile_workspace_access` join, so the grants MUST land before the scope
+      // `space_access` join, so the grants MUST land before the scope
       // flip. Flipping first and then failing to grant would leave the owner
       // workspace with a profile it can no longer resolve — its entities would go
       // schema-less. `grantAccess` is onConflictDoNothing, so granting a row that
       // is still workspace-scoped is a harmless no-op. These two are NOT
       // swallowed: if the owner cannot be granted, we must not flip the scope.
-      await profileRepo.grantAccess(existing.id, existing.workspaceId);
-      await profileRepo.grantAccess(existing.id, opts.workspaceId);
+      await profileRepo.grantAccess(
+        existing.id,
+        existing.workspaceId,
+        opts.actorUserId
+      );
+      await profileRepo.grantAccess(
+        existing.id,
+        opts.workspaceId,
+        opts.actorUserId
+      );
       // The probe above closes the known race, but the seat can still be taken
       // concurrently. A unique violation here is NOT an abort: the row is simply
       // un-promotable, which is the deferral case. Degrade instead of throwing —

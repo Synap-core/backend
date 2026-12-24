@@ -1,5 +1,6 @@
 /**
- * The transition OUTBOX's state machine (0324, review D8). Storage only — the
+ * The transition OUTBOX's state machine (0324, review D8), a store of the one
+ * outbox engine (`services/outbox/engine.ts`). Storage only — the
  * dispatcher that appends the log row and runs the fan-out is
  * `dispatchLifecycleTransition` (@synap/events), which this package cannot
  * reach.
@@ -13,7 +14,6 @@
  * dispatchers never hold one row; the log row's id IS the transitionId; each
  * delivered fan-out key is recorded and skipped on a retry.
  */
-import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../../schema/index.js";
 import {
@@ -21,16 +21,34 @@ import {
   type LifecycleTransitionOutboxRow,
 } from "../../schema/lifecycle-transition-outbox.js";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
+import {
+  claimOutboxRow,
+  defineOutboxStore,
+  listDueOutboxRows,
+  settleOutboxRow,
+} from "../outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** How long one dispatcher holds a row before another may take it. */
-export const TRANSITION_OUTBOX_LEASE_SECONDS = 120;
-/** Retry backoff ceiling (2^attempts seconds, capped). */
-export const TRANSITION_OUTBOX_MAX_BACKOFF_SECONDS = 3600;
-/** The sweeper leaves fresh rows to the inline dispatch that follows the move. */
-export const TRANSITION_OUTBOX_SWEEP_GRACE_SECONDS = 30;
+/**
+ * This outbox as a store of the one engine (services/outbox/engine.ts). No
+ * attempt ceiling (a row is retried hourly forever: holds live here, it is
+ * never dropped) and least-tried first; the lease, backoff ceiling and sweep
+ * grace are the engine's defaults.
+ */
+export const TRANSITION_OUTBOX = defineOutboxStore({
+  name: "lifecycle_transition_outbox",
+  table: lifecycleTransitionOutbox,
+  id: "transitionId",
+  attempts: "attempts",
+  claimedUntil: "claimedUntil",
+  settledAt: "emittedAt",
+  owedAt: "createdAt",
+  lastError: "lastError",
+  maxAttempts: null,
+  order: "least-tried-first",
+});
 
 export interface ClaimedTransition {
   transition: AnyTransitionPayload;
@@ -65,23 +83,7 @@ export async function claimTransitionOutbox(
   db: Db,
   transitionId: string
 ): Promise<ClaimedTransition | null> {
-  const [row] = await db
-    .update(lifecycleTransitionOutbox)
-    .set({
-      attempts: sql`${lifecycleTransitionOutbox.attempts} + 1`,
-      claimedUntil: sql`now() + make_interval(secs => ${TRANSITION_OUTBOX_LEASE_SECONDS})`,
-    })
-    .where(
-      and(
-        eq(lifecycleTransitionOutbox.transitionId, transitionId),
-        isNull(lifecycleTransitionOutbox.emittedAt),
-        or(
-          isNull(lifecycleTransitionOutbox.claimedUntil),
-          lt(lifecycleTransitionOutbox.claimedUntil, sql`now()`)
-        )
-      )
-    )
-    .returning();
+  const row = await claimOutboxRow(TRANSITION_OUTBOX, db, transitionId);
   return row ? toClaimed(row) : null;
 }
 
@@ -122,42 +124,24 @@ export async function settleTransitionOutbox(
     error?: string | null;
   }
 ): Promise<void> {
-  await db
-    .update(lifecycleTransitionOutbox)
-    .set({
-      eventId: outcome.eventId,
-      delivered: outcome.delivered,
-      lastError: outcome.complete ? null : (outcome.error ?? "incomplete"),
-      emittedAt: outcome.complete ? sql`now()` : null,
-      claimedUntil: outcome.complete
-        ? null
-        : sql`now() + make_interval(secs => least(power(2, ${lifecycleTransitionOutbox.attempts})::int, ${TRANSITION_OUTBOX_MAX_BACKOFF_SECONDS}))`,
-    })
-    .where(eq(lifecycleTransitionOutbox.transitionId, transitionId));
+  await settleOutboxRow(TRANSITION_OUTBOX, db, transitionId, {
+    complete: outcome.complete,
+    // A complete delivery clears the last error.
+    error: outcome.complete ? null : outcome.error,
+    progress: { eventId: outcome.eventId, delivered: outcome.delivered },
+  });
 }
 
-/** Pending rows whose lease or backoff has lapsed, oldest first. */
+/**
+ * Pending rows whose lease or backoff has lapsed: the least-tried first, then
+ * the oldest. A row that keeps failing is retried at most hourly (the capped
+ * backoff, its `last_error` kept) and queues BEHIND every row tried fewer
+ * times, so no number of poison rows can fill the sweep ahead of a new move
+ * (finding 5226a61b: oldest-first let 400 failing rows take every slot).
+ */
 export async function listDueTransitions(
   db: Db,
   limit = 100
 ): Promise<string[]> {
-  const rows = await db
-    .select({ id: lifecycleTransitionOutbox.transitionId })
-    .from(lifecycleTransitionOutbox)
-    .where(
-      and(
-        isNull(lifecycleTransitionOutbox.emittedAt),
-        or(
-          isNull(lifecycleTransitionOutbox.claimedUntil),
-          lt(lifecycleTransitionOutbox.claimedUntil, sql`now()`)
-        ),
-        lt(
-          lifecycleTransitionOutbox.createdAt,
-          sql`now() - make_interval(secs => ${TRANSITION_OUTBOX_SWEEP_GRACE_SECONDS})`
-        )
-      )
-    )
-    .orderBy(asc(lifecycleTransitionOutbox.createdAt))
-    .limit(limit);
-  return rows.map((r) => r.id);
+  return listDueOutboxRows(TRANSITION_OUTBOX, db, limit);
 }

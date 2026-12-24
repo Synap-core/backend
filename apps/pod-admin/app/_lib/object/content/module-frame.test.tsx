@@ -15,27 +15,48 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_REFUSED,
+  CELL_FRAME_MOUNT_TIMEOUT_MS,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
+  CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameCsp,
   type CellFrameHostModules,
+  type CellFrameProposed,
+  type CellFrameStatus,
+  type CellFrameViewNarrow,
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
 
 vi.mock("../../../../lib/trpc", () => ({
-  trpc: { useUtils: () => ({ client: {} }) },
+  trpc: {
+    useUtils: () => ({ client: {} }),
+    // The frame's context (contract v3): none to wear here.
+    surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
+  },
 }));
 
 import {
   FRAME_INITIAL_HEIGHT,
+  FRAME_START_RETRIES,
+  FRAME_START_TIMEOUT_MS,
   ModuleFrame,
+  ModuleFrameEnd,
   ModuleSandbox,
   RendererSkeleton,
+  afterFrameStall,
   createModuleFrameHost,
+  frameFailureSubject,
+  moduleFrameChrome,
+  moduleFrameFailure,
+  moduleFrameStatusOf,
   observeNear,
+  observeNearness,
   readsToRefresh,
   writeErrorReceipt,
   writeReceipt,
+  type CellFramePageInit,
 } from "./module-frame";
+import type { FrameSurface } from "./frame-read-door";
 import { REFUSED_WRITE_ANSWER, UNREAD_WRITE_ANSWER } from "./bridge-writes";
 import { objectPage } from "./markdown-model";
 import type { BridgeClient } from "./html-bridge-reads";
@@ -93,6 +114,15 @@ describe("ModuleSandbox — the isolation", () => {
     expect(attr(tag!, "referrerpolicy")).toBe("no-referrer");
     expect(attr(tag!, "src")).toBeNull();
     expect(attr(tag!, "title")).toBe("Board");
+  });
+
+  it("a frame inline in a page wears its ring; a frame that IS the page's body (bare) wears none", () => {
+    expect(attr(tag!, "class")).toContain("ring-1");
+    const [bare] = iframes(
+      html(<ModuleSandbox srcDoc="<p>x</p>" title="Document" bare />)
+    );
+    expect(attr(bare!, "class")).not.toContain("ring-1");
+    expect(attr(bare!, "class")).not.toContain("rounded-lg");
   });
 });
 
@@ -161,6 +191,19 @@ function harness(
     mechanism?: "module" | "page";
     typeKey?: string;
     answer?: unknown;
+    locale?: "en" | "fr";
+    /** What the frame read door throws, when it refuses. */
+    readError?: Error;
+    /** The proposed state the host hands a declaring cell (contract v9). */
+    proposed?: CellFrameProposed;
+    /** A local pack's cell with writes off (`local-pack/`). */
+    readOnly?: boolean;
+    /** The surface its reads are checked as. */
+    readSurface?: FrameSurface;
+    /** A page cell's place (frame contract 37). */
+    pageInit?: CellFramePageInit;
+    /** The host's search and stage filter (frame contract 55). */
+    narrow?: CellFrameViewNarrow;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -181,8 +224,19 @@ function harness(
       get: { query: door("entities.get") },
     },
     relations: { create: { mutate: door("relations.create") } },
+    // THE frame read door: every read of the frame, as its surface.
+    surfaces: {
+      frameRead: {
+        query: async (input: unknown, options?: unknown) => {
+          calls.push(["surfaces.frameRead", input, options]);
+          if (opts.readError) throw opts.readError;
+          return opts.answer ?? { id: ENTITY };
+        },
+      },
+    },
   } as unknown as BridgeClient;
   const answers: unknown[] = [];
+  const statuses: CellFrameStatus[] = [];
   const onMessage = createModuleFrameHost({
     frameWindow: () => frame,
     client,
@@ -197,12 +251,35 @@ function harness(
       entityId: ENTITY,
     },
     theme: () => "dark",
+    ...(opts.locale ? { locale: () => opts.locale! } : {}),
     mechanism: opts.mechanism,
+    ...(opts.proposed ? { proposed: opts.proposed } : {}),
+    ...(opts.readOnly ? { readOnly: true } : {}),
+    ...(opts.readSurface ? { readSurface: opts.readSurface } : {}),
+    ...(opts.pageInit ? { pageInit: opts.pageInit } : {}),
+    ...(opts.narrow ? { narrow: () => opts.narrow } : {}),
     onWriteAnswer: (r) => answers.push(r),
+    onStatus: (s) => statuses.push(s),
+  });
+
+  // The frame's document hands over its reply port first (`frame-channel.ts`
+  // in the types leaf): every answer reaches it there, never on its window.
+  void onMessage({
+    source: frame,
+    origin: "null",
+    data: { type: "synap:hello" },
+    ports: [
+      {
+        postMessage: (m: unknown) => {
+          if ((m as { type?: unknown }).type !== "synap:channel:ready")
+            frame.postMessage(m);
+        },
+      },
+    ],
   });
   const send = (data: unknown, source: unknown = frame, origin = "null") =>
     onMessage({ source, origin, data });
-  return { posted, calls, answers, send, frame };
+  return { posted, calls, answers, statuses, send, frame };
 }
 
 const UPDATE = {
@@ -253,6 +330,307 @@ describe("createModuleFrameHost — which messages count", () => {
       theme: "dark",
       sdkVersion: "2",
     });
+  });
+
+  it("a page cell's init carries where it is placed and the host's inset; any other none", async () => {
+    // Frame contract 37: the host tells a page cell (and only it,
+    // `cellPageInit`) where it sits and how much of its top row the host's
+    // window controls take.
+    const page = harness({
+      pageInit: { placement: "side", hostInset: { start: 0, end: 84 } },
+    });
+    await page.send({ type: "synap:ready" });
+    expect(
+      (page.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).toMatchObject({
+      placement: "side",
+      hostInset: { start: 0, end: 84 },
+      theme: "dark",
+    });
+
+    const plain = harness();
+    await plain.send({ type: "synap:ready" });
+    const context = (
+      plain.posted[0]!.message as { context: Record<string, unknown> }
+    ).context;
+    expect(context).not.toHaveProperty("placement");
+    expect(context).not.toHaveProperty("hostInset");
+  });
+
+  it("init carries the console's language when the host knows it, and none otherwise", async () => {
+    const fr = harness({ locale: "fr" });
+    await fr.send({ type: "synap:ready" });
+    expect(
+      (fr.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).toMatchObject({ locale: "fr", theme: "dark" });
+
+    const none = harness();
+    await none.send({ type: "synap:ready" });
+    expect(
+      (none.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).not.toHaveProperty("locale");
+  });
+});
+
+describe("createModuleFrameHost — the host's narrow (frame contract 55)", () => {
+  it("init carries the host's search and stage filter when it has one, and none otherwise", async () => {
+    const narrowed = harness({
+      narrow: { search: "acme", statuses: ["open"] },
+    });
+    await narrowed.send({ type: "synap:ready" });
+    expect(
+      (narrowed.posted[0]!.message as { context: Record<string, unknown> })
+        .context
+    ).toMatchObject({ narrow: { search: "acme", statuses: ["open"] } });
+
+    const none = harness();
+    await none.send({ type: "synap:ready" });
+    expect(
+      (none.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).not.toHaveProperty("narrow");
+  });
+});
+
+describe("moduleFrameStatusOf — what a frame's status draws", () => {
+  it("ready draws the cell; an error the failed state; not-drawn the page's own content", () => {
+    expect(moduleFrameStatusOf({ state: "ready" })).toBe("ready");
+    expect(moduleFrameStatusOf({ state: "error", message: "boom" })).toBe(
+      "failed"
+    );
+    expect(
+      moduleFrameStatusOf({
+        state: "error",
+        message: "Not a list",
+        reason: "not-drawn",
+      })
+    ).toBe("not-drawn");
+  });
+
+  it("a frame opened without its subject needs input, never a failure (diagnosis 906929e9)", () => {
+    expect(
+      moduleFrameStatusOf({
+        state: "error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
+      })
+    ).toBe("needs-input");
+  });
+
+  it("the seam: a frame's synap:error with reason needs-subject reaches the host as needs input", async () => {
+    const h = harness();
+    await h.send({ type: "synap:ready" });
+    await h.send({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+    const last = h.statuses.at(-1);
+    expect(last).toMatchObject({ state: "error", reason: "needs-subject" });
+    expect(moduleFrameStatusOf(last!)).toBe("needs-input");
+    expect(moduleFrameFailure(last!)).toBeNull();
+  });
+});
+
+describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", () => {
+  const DOOR = <a href="/open/view/x">DOOR</a>;
+  const HANDOFF = <p>HANDOFF-CARD</p>;
+  /** What sits behind "Details", and only there. */
+  const details = (out: string) => out.slice(out.indexOf(">Details<"));
+
+  it("a cell that declines this object draws the page's own content, never a failure", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="not-drawn"
+        subject="view"
+        notDrawn={HANDOFF}
+        failedContent={HANDOFF}
+        door={DOOR}
+      />
+    );
+    expect(out).toBe("<p>HANDOFF-CARD</p>");
+  });
+
+  it("with no page content to show, a declined cell is one quiet line beside the door", () => {
+    const out = html(
+      <ModuleFrameEnd end="not-drawn" subject="view" door={DOOR} />
+    );
+    expect(out).toContain("This renderer doesn’t draw this.");
+    expect(out).toContain("DOOR");
+    expect(out).not.toContain("Couldn’t draw");
+    expect(out).not.toContain("Try again");
+  });
+
+  it("a frame opened without its subject asks for one: Display's empty state, no failure, no Try again", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="needs-input"
+        subject="view"
+        failedContent={HANDOFF}
+        door={DOOR}
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain('data-preview-state="empty"');
+    expect(out).toContain(
+      "This cell needs something to draw: pick a record or view"
+    );
+    expect(out).toContain("DOOR");
+    expect(out).not.toContain("Couldn’t draw");
+    expect(out).not.toContain("Try again");
+    // The page's own content stays, under the state.
+    expect(out.indexOf("This cell needs something")).toBeLessThan(
+      out.indexOf("HANDOFF-CARD")
+    );
+  });
+
+  it("a frame that never started names the step, its wait and its tries", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "start", attempts: 2 }}
+        subject="view"
+        failedContent={HANDOFF}
+        door={DOOR}
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain("Couldn’t draw this view");
+    expect(out).toContain("The renderer didn’t start within 20 seconds.");
+    expect(details(out)).toContain("Tries");
+    expect(details(out)).toContain(">2<");
+    expect(out).toContain("Try again");
+    expect(out).toContain("DOOR");
+    // The page's own content (its hand-off) stays, under the failure.
+    expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
+      out.indexOf("HANDOFF-CARD")
+    );
+  });
+
+  it("a frame that stopped says so; its own words sit only behind Details", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped", message: "rows is undefined" }}
+        subject="view"
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain("The renderer stopped.");
+    expect(details(out)).toContain("rows is undefined");
+    expect(out.slice(0, out.indexOf(">Details<"))).not.toContain(
+      "rows is undefined"
+    );
+  });
+
+  it("a failed frame names its renderer and what it was opened on, only behind Details", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{
+          step: "stopped",
+          message: "This renderer was opened without anything to show.",
+        }}
+        subject="cell"
+        identity={{
+          typeKey: "cell:synap-renderers:playbook",
+          anchor: { kind: "playbook", id: "pb-1" },
+        }}
+        onRetry={() => {}}
+      />
+    );
+    expect(details(out)).toContain("Renderer");
+    expect(details(out)).toContain("cell:synap-renderers:playbook");
+    expect(details(out)).toContain("Opened on");
+    expect(details(out)).toContain("playbook pb-1");
+    expect(out.slice(0, out.indexOf(">Details<"))).not.toContain(
+      "cell:synap-renderers:playbook"
+    );
+  });
+
+  it("frameFailureSubject: the renderer and the object, by kind and id (an entity by its kind's slug, a room by its channel, else nothing)", () => {
+    expect(
+      frameFailureSubject({
+        typeKey: "cell:synap-renderers:entity-card",
+        entityId: "e1",
+        profileSlug: "note",
+      })
+    ).toEqual({
+      renderer: "cell:synap-renderers:entity-card",
+      kind: "note",
+      id: "e1",
+    });
+    expect(
+      frameFailureSubject({
+        typeKey: "cell:synap-renderers:board",
+        viewId: "v1",
+      })
+    ).toEqual({
+      renderer: "cell:synap-renderers:board",
+      kind: "view",
+      id: "v1",
+    });
+    expect(
+      frameFailureSubject({
+        typeKey: "cell:synap-renderers:room",
+        filters: { channelId: "c1" },
+      })
+    ).toEqual({
+      renderer: "cell:synap-renderers:room",
+      kind: "channel",
+      id: "c1",
+    });
+    expect(frameFailureSubject({})).toEqual({
+      renderer: null,
+      kind: null,
+      id: null,
+    });
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped" }}
+        subject="cell"
+        identity={{ typeKey: "cell:synap-renderers:board" }}
+      />
+    );
+    expect(details(out)).toContain("nothing");
+  });
+
+  it("moduleFrameFailure: a frame's error is step 'stopped' with its words", () => {
+    expect(moduleFrameFailure({ state: "error", message: "boom" })).toEqual({
+      step: "stopped",
+      message: "boom",
+    });
+    expect(moduleFrameFailure({ state: "ready" })).toBeNull();
+    expect(
+      moduleFrameFailure({
+        state: "error",
+        message: "Not a list",
+        reason: "not-drawn",
+      })
+    ).toBeNull();
+    expect(
+      moduleFrameFailure({
+        state: "error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
+      })
+    ).toBeNull();
+  });
+});
+
+describe("a frame that never starts is started again ONCE by itself", () => {
+  it("one start waits the ready and mount windows (20 s)", () => {
+    expect(FRAME_START_TIMEOUT_MS).toBe(
+      CELL_FRAME_READY_TIMEOUT_MS + CELL_FRAME_MOUNT_TIMEOUT_MS
+    );
+    expect(FRAME_START_TIMEOUT_MS).toBe(20_000);
+  });
+
+  it("restarts once, then fails: never a loop", () => {
+    expect(FRAME_START_RETRIES).toBe(1);
+    expect(afterFrameStall(0)).toBe("restart");
+    expect(afterFrameStall(1)).toBe("fail");
+    expect(afterFrameStall(7)).toBe("fail");
   });
 });
 
@@ -311,18 +689,90 @@ describe("createModuleFrameHost — writes", () => {
     });
   });
 
-  it("reads go through the console's read door with the host's lens", async () => {
+  const READ = {
+    type: "synap:query",
+    id: "r1",
+    operation: "entities.get",
+    // The frame may not choose its lens: dropped before the door.
+    params: { id: ENTITY, workspaceId: "someone-elses-space" },
+  };
+
+  it("a read goes to THE frame read door as the cell's type, in the host's lens", async () => {
     const h = harness();
-    await h.send({
-      type: "synap:query",
+    await h.send(READ);
+    expect(h.calls).toEqual([
+      [
+        "surfaces.frameRead",
+        {
+          surface: { kind: "cell", typeKey: TYPE },
+          op: "entities.get",
+          params: { id: ENTITY },
+          workspaceId: "ws-1",
+          loadId: expect.any(String),
+          depth: 1,
+        },
+        undefined,
+      ],
+    ]);
+    expect(h.posted.at(-1)!.message).toEqual({
+      type: "synap:query:result",
       id: "r1",
-      operation: "entities.get",
-      params: { id: ENTITY, workspaceId: "someone-elses-space" },
+      data: { id: ENTITY },
     });
-    expect(h.calls).toEqual([["entities.get", { id: ENTITY }, undefined]]);
+  });
+
+  it("a local pack's cell reads as the person's draft, in the host's lens (local-pack)", async () => {
+    const draftId = "6f1c1f3e-8b1a-4c3e-9d1e-2a3b4c5d6e7f";
+    const h = harness({ readSurface: { kind: "draft", draftId } });
+    await h.send(READ);
+    expect(h.calls).toEqual([
+      [
+        "surfaces.frameRead",
+        {
+          surface: { kind: "draft", draftId },
+          op: "entities.get",
+          params: { id: ENTITY },
+          workspaceId: "ws-1",
+          loadId: expect.any(String),
+          depth: 1,
+        },
+        undefined,
+      ],
+    ]);
+  });
+
+  it("read-only (a local cell with writes off): every write is denied, no door is called", async () => {
+    const h = harness({ readOnly: true });
+    await h.send(UPDATE);
+    expect(h.calls).toEqual([]);
+    expect(h.posted.at(-1)!.message).toMatchObject({
+      type: "synap:mutate:result",
+      id: "w1",
+      status: "denied",
+    });
+  });
+
+  it("a read the door refuses reaches the frame as an error, never as data", async () => {
+    const h = harness({
+      readError: new Error(
+        'This cell does not declare the read "entities.get" with these params, so the pod refuses it.'
+      ),
+    });
+    await h.send(READ);
+    const answer = h.posted.at(-1)!.message;
+    expect(answer).toMatchObject({ type: "synap:query:result", id: "r1" });
+    expect(answer.error).toContain("does not declare the read");
+    expect(answer).not.toHaveProperty("data");
+  });
+
+  it("a frame with no type reads nothing: the door is never asked", async () => {
+    const h = harness({ typeKey: "" });
+    await h.send(READ);
+    expect(h.calls).toEqual([]);
     expect(h.posted.at(-1)!.message).toMatchObject({
       type: "synap:query:result",
       id: "r1",
+      error: "This view cannot read here.",
     });
   });
 });
@@ -446,6 +896,51 @@ describe("ModuleFrame — mounts only near the viewport", () => {
     let near = 0;
     observeNear({} as Element, () => (near += 1), undefined);
     expect(near).toBe(1);
+    const seen: boolean[] = [];
+    observeNearness({} as Element, (n) => seen.push(n), undefined);
+    expect(seen).toEqual([true]);
+  });
+
+  it("observeNearness reports every enter AND leave until stopped, at its margin", () => {
+    const made: Array<{
+      fire: (hit: boolean) => void;
+      disconnected: boolean;
+      margin?: string;
+    }> = [];
+    class FakeObserver {
+      record: (typeof made)[number];
+      constructor(
+        cb: (entries: Array<{ isIntersecting: boolean }>) => void,
+        init?: { rootMargin?: string }
+      ) {
+        this.record = {
+          fire: (hit) => cb([{ isIntersecting: hit }]),
+          disconnected: false,
+          margin: init?.rootMargin,
+        };
+        made.push(this.record);
+      }
+      observe() {}
+      disconnect() {
+        this.record.disconnected = true;
+      }
+    }
+    const seen: boolean[] = [];
+    const stop = observeNearness(
+      {} as Element,
+      (n) => seen.push(n),
+      FakeObserver as unknown as typeof IntersectionObserver,
+      "0px"
+    );
+    made[0]!.fire(true);
+    made[0]!.fire(false);
+    made[0]!.fire(true);
+    // A frame that left the screen is told so: it can unmount, and mount again.
+    expect(seen).toEqual([true, false, true]);
+    expect(made[0]!.disconnected).toBe(false);
+    expect(made[0]!.margin).toBe("0px");
+    stop?.();
+    expect(made[0]!.disconnected).toBe(true);
   });
 });
 
@@ -583,5 +1078,91 @@ describe("readsToRefresh — an applied write refreshes what the page shows", ()
         { typeKey: TYPE, viewId: VIEW }
       )
     ).toEqual({ entityIds: [] });
+  });
+});
+
+describe("createModuleFrameHost — a proposed state (frame contract v9)", () => {
+  const PROPOSED: CellFrameProposed = {
+    op: "update",
+    fields: [
+      {
+        path: "properties.status",
+        op: "change",
+        before: "doing",
+        after: "done",
+        drift: "unchanged",
+      },
+    ],
+  };
+
+  it("init carries exactly the state it was handed, and none without one", async () => {
+    const h = harness({ proposed: PROPOSED });
+    await h.send({ type: "synap:ready" });
+    const context = (
+      h.posted[0]!.message as { context: Record<string, unknown> }
+    ).context;
+    expect(context.proposed).toEqual(PROPOSED);
+    expect(context.entityId).toBe(ENTITY);
+
+    const plain = harness();
+    await plain.send({ type: "synap:ready" });
+    expect(
+      (plain.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).not.toHaveProperty("proposed");
+  });
+
+  it("every write from it is answered denied, and the pod's door is never asked", async () => {
+    const h = harness({ proposed: PROPOSED });
+    await h.send(UPDATE);
+    expect(h.calls).toEqual([]);
+    expect(h.answers).toEqual([]);
+    expect(h.posted.at(-1)!.message).toMatchObject({
+      type: "synap:mutate:result",
+      id: "w1",
+      status: "denied",
+      error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+    });
+  });
+});
+
+describe("moduleFrameChrome — a placed control cell is shown directly", () => {
+  const base = {
+    fill: false,
+    bare: false,
+    chrome: "card" as const,
+    starting: false,
+  };
+
+  it("chrome none: no ring, no Full size row, the skeleton in the frame's own height", () => {
+    expect(moduleFrameChrome({ ...base, chrome: "none" })).toEqual({
+      sandboxBare: true,
+      sizeRow: false,
+      ownSkeletonHeight: true,
+    });
+  });
+
+  it("every other caller keeps what it saw: a card has its ring and its Full size row; bare drops only the ring; fill drops both", () => {
+    expect(moduleFrameChrome(base)).toEqual({
+      sandboxBare: false,
+      sizeRow: true,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, bare: true })).toEqual({
+      sandboxBare: true,
+      sizeRow: true,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, fill: true })).toEqual({
+      sandboxBare: true,
+      sizeRow: false,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, starting: true }).sizeRow).toBe(false);
+  });
+
+  it("a skeleton takes the height it is given, else the frame's first", () => {
+    const h = (el: ReactElement) => /height:(\d+)px/.exec(html(el))?.[1];
+    expect(h(<RendererSkeleton height={240} />)).toBe("240");
+    expect(h(<RendererSkeleton />)).toBe(String(FRAME_INITIAL_HEIGHT));
   });
 });

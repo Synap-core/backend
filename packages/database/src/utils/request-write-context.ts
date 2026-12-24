@@ -20,7 +20,14 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { RUNNER_STATES, type RunnerState } from "@synap-core/types/units";
+import {
+  RUN_VERDICTS,
+  RUNNER_STATES,
+  type RunLauncher,
+  type RunnerState,
+  type RunVerdict,
+} from "@synap-core/types/units";
+import { isUuid } from "@synap-core/types/property-render";
 import { sql, type SQL } from "drizzle-orm";
 import { PROBE_KEY_SCOPE } from "../schema/api-keys.js";
 import { entities } from "../schema/entities.js";
@@ -42,6 +49,10 @@ export interface RequestWriteContext {
   readonly actingAgentUserId?: string;
   /** D4 — the agent a pod-signed IS delegation names for its turn (`act.sub`). */
   readonly delegatedTurnAgent?: DelegatedTurnAgent;
+  /** The channel a pod-signed IS delegation was signed for (its turn's conversation). */
+  readonly turnChannelId?: string;
+  /** The OUTSIDE AI that started this IS turn (`caller_agent`, decision 4). */
+  readonly turnCallerAgentUserId?: string;
   /** A1 — the session id the MCP door derived (guessed, not named). */
   readonly derivedSessionId?: string;
   /** The session the caller NAMED at the door (MCP `sessionId`, Hub `X-Session-Id`). */
@@ -62,6 +73,8 @@ export interface RequestWriteContext {
   readonly runnerState?: RunnerStateReport;
   /** 0389 — the model and provider the calling client says it runs on. */
   readonly reportedModel?: ReportedModel;
+  /** 0497 — what a worker's run says about itself (session, live runs, end). */
+  readonly runReport?: RunReport;
   /** W1 — what the calling key may touch (absent = a key with no grant). */
   readonly grant?: KeyGrant;
   /** B4 — the sessions this request's writes were FILED under (see below). */
@@ -70,10 +83,16 @@ export interface RequestWriteContext {
   readonly apiKeyId?: string;
   /** W-B1 — the held-writes pack a person approved, whose writes now replay. */
   readonly heldWritesApprovedBy?: string;
+  /** 0466 — an automation run is executing: no person is present. */
+  readonly insideAutomationRun?: true;
+  /** 0466 — a person approved a switch, not a flow: nothing is approved. */
+  readonly approvesNoDefinition?: true;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
   readonly supersedes?: SupersedesSlot;
+  /** The notices a write's transaction holds until it commits (see below). */
+  readonly heldNotices?: HeldNotices;
 }
 
 /**
@@ -98,6 +117,39 @@ const storage = new AsyncLocalStorage<RequestWriteContext>();
 /** Run `fn` with `patch` merged over the current store (nesting composes). */
 function runWithPatch<T>(patch: RequestWriteContext, fn: () => T): T {
   return storage.run({ ...storage.getStore(), ...patch }, fn);
+}
+
+/**
+ * Run `fn` as an automation run (0466): whatever it calls — a builtin verb
+ * that edits or switches on an automation, a router door replayed as the
+ * owner — runs for the owner with NO person present, so it can never stand
+ * for a person's approval (`isInsideAutomationRun`).
+ */
+export function runInsideAutomationRun<T>(fn: () => T): T {
+  return runWithPatch({ insideAutomationRun: true }, fn);
+}
+
+/** True while an automation run executes (see `runInsideAutomationRun`). */
+export function isInsideAutomationRun(): boolean {
+  return storage.getStore()?.insideAutomationRun === true;
+}
+
+/**
+ * Run `fn` as the replay of an approval that approves NO automation
+ * definition (0466): an `automation/activate` card is a switch, so the flow
+ * an agent's activation carries is applied but never stands for the
+ * person's approval (`approvesNoDefinition`).
+ */
+export function runApprovingNoDefinition<T>(fn: () => T): T {
+  return runWithPatch({ approvesNoDefinition: true }, fn);
+}
+
+/** True when no person's approval of a definition may be recorded here. */
+export function approvesNoDefinition(): boolean {
+  const store = storage.getStore();
+  return (
+    store?.insideAutomationRun === true || store?.approvesNoDefinition === true
+  );
 }
 
 /**
@@ -241,6 +293,53 @@ export function getDelegatedTurnAgent(): DelegatedTurnAgent | undefined {
   return storage.getStore()?.delegatedTurnAgent;
 }
 
+// ═══ Concern: TURN CONVERSATION ═══════════════════════════════════════════════
+//
+// The channel a pod-signed AI-service delegation was minted for (`channel_id`,
+// `mintIsDelegationToken`): the conversation the turn answers in. A BOUNDED
+// turn's grant names what the AI may read OF THE POD (`entity.*.read`, …),
+// never the conversation it is answering, so the channel grant clause read
+// that conversation as invisible (`Thread not found`, 2 Dec 2026). The read
+// floor admits this ONE channel beside the grant (`grantReadPredicate`,
+// `access/grant-read.ts`); the person's own channel floor still applies.
+// Entered only by `authenticateIsDelegation`, never by an API key's door.
+
+/** Run `fn` with the turn's own channel recorded; none enters no scope. */
+export function runWithTurnChannel<T>(
+  channelId: string | null | undefined,
+  fn: () => T
+): T {
+  return channelId ? runWithPatch({ turnChannelId: channelId }, fn) : fn();
+}
+
+/** The channel this request's AI-service turn was signed for, if any. */
+export function getTurnChannelId(): string | undefined {
+  return storage.getStore()?.turnChannelId;
+}
+
+// ═══ Concern: TURN CALLER (decision 4) ════════════════════════════════════════
+//
+// The OUTSIDE AI that started this AI-service turn (an agent key on the Hub
+// `/chat/turns` door), read from the pod-signed delegation's `caller_agent`.
+// Governance inside the turn judges Synap AI; the write gate reads this to
+// apply the outside AI's own write mode too, the stricter of the two
+// (`outside-agent-write-mode.ts`). Entered only by `authenticateIsDelegation`.
+
+/** Run `fn` with the turn's outside AI recorded; none enters no scope. */
+export function runWithTurnCallerAgent<T>(
+  agentUserId: string | null | undefined,
+  fn: () => T
+): T {
+  return agentUserId
+    ? runWithPatch({ turnCallerAgentUserId: agentUserId }, fn)
+    : fn();
+}
+
+/** The outside AI that started this request's AI-service turn, if any. */
+export function getTurnCallerAgentUserId(): string | undefined {
+  return storage.getStore()?.turnCallerAgentUserId;
+}
+
 // ═══ Concern: KEY GRANT (W1) ══════════════════════════════════════════════════
 //
 // The grant bounding the calling API key. Read by the write gate
@@ -362,7 +461,8 @@ export function callingKeyAttribution(): { apiKeyId?: string } {
 /**
  * HOW a write's `sessionId` was arrived at.
  * - `"explicit"`: the caller NAMED it (an ownership-checked handle, a proposal's
- *   own session, a parent session). It may place the write into its project.
+ *   own session, a parent session, or the ONE open session this MCP client
+ *   started itself). It may place the write into its project.
  * - `"derived"`: a door PICKED it — the MCP adapter's newest-session guess, or a
  *   session the permission gate minted/reused. It groups the write, and
  *   contributes NOTHING to project placement.
@@ -793,6 +893,150 @@ export function reportedModelColumns(own: {
   };
 }
 
+// ═══ Concern: RUN REPORT (0497) ══════════════════════════════════════════════
+//
+// What a worker's run says about itself on any key-auth call, parsed HERE once
+// for both doors (MCP and Hub REST). Header names are case-insensitive (the
+// doors read them through Hono). Telemetry: recorded on the run's
+// `session_runners` rows (`services/focus-sessions/session-runners.ts`) and
+// read by the served stamp (`worker-served.ts`); it never enters the client key.
+//
+//   X-Synap-Session      the focus session the run works (its MCP config)
+//   X-Synap-Running      the worker's poll: every live run's X-Synap-Process
+//   X-Synap-Run-Exit     the run's exit code, or its signal name (with `ended`)
+//   X-Synap-Run-Verdict  done | blocked | failed (with `ended`)
+//   X-Synap-Run-Reason   why, with the verdict: percent-encoded UTF-8, one
+//                        line, at most 300 characters once decoded (0537)
+//   X-Synap-Runner       `<program>/<version>`: which program launched it
+//   X-Synap-Runner-Mode  `once`: a one-shot worker, which never stamps the
+//                        agent's served time
+
+export const SESSION_HEADER = "x-synap-session";
+export const RUNNING_HEADER = "x-synap-running";
+export const RUN_EXIT_HEADER = "x-synap-run-exit";
+export const RUN_VERDICT_HEADER = "x-synap-run-verdict";
+export const RUN_REASON_HEADER = "x-synap-run-reason";
+export const RUNNER_PROGRAM_HEADER = "x-synap-runner";
+export const RUNNER_MODE_HEADER = "x-synap-runner-mode";
+
+/** The most processes one poll may name (a worker runs a handful at most). */
+export const RUNNING_MAX = 32;
+
+/** The program half of `X-Synap-Runner`, as a launcher (`RUN_LAUNCHERS`). */
+const LAUNCHER_OF: Readonly<Record<string, RunLauncher>> = {
+  "synap-worker": "worker",
+  "synap-waker": "waker",
+  "synap-bridge": "bridge",
+};
+
+/** The longest run reason kept, in characters (the CLI sends at most this). */
+export const RUN_REASON_MAX = 300;
+
+/**
+ * A run's reason as the pod keeps it: the header value percent-decoded (UTF-8),
+ * control characters and runs of whitespace made one space, cut to
+ * {@link RUN_REASON_MAX} characters (whole code points). `undefined` for an
+ * empty value or one that does not decode (a lone `%`, bytes that are not UTF-8).
+ */
+export function parseRunReason(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+  const line = decoded
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029]+/g, " ")
+    // Invisible marks that could reorder or hide what a person reads (bidi
+    // overrides and isolates, zero-width space, direction marks, BOM). The
+    // joiners U+200C/U+200D stay: scripts and emoji sequences need them.
+    .replace(/[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cut = Array.from(line).slice(0, RUN_REASON_MAX).join("").trim();
+  return cut || undefined;
+}
+
+/** An exit code (`0`, `137`, `-1`) or a signal name (`SIGTERM`). */
+const EXIT_RE = /^(?:-?\d{1,5}|SIG[A-Z0-9]{2,12})$/;
+
+export interface RunReport {
+  /** The session the run works (`X-Synap-Session`), a uuid. */
+  sessionId?: string;
+  /** The live runs a worker's poll names (`X-Synap-Running`), normalised process keys. */
+  running?: string[];
+  /** How the run's process ended (`X-Synap-Run-Exit`). */
+  exitCode?: string;
+  /** The run's verdict (`X-Synap-Run-Verdict`). */
+  verdict?: RunVerdict;
+  /** Why, with the verdict (`X-Synap-Run-Reason`, 0537): kept only with a verdict. */
+  reason?: string;
+  /** The program that launched it (`X-Synap-Runner`). */
+  launchedBy?: RunLauncher;
+  /** A one-shot worker (`X-Synap-Runner-Mode: once`). */
+  once?: boolean;
+}
+
+/**
+ * The run report in a request's headers, or undefined when it says nothing
+ * usable. `read` returns one header's value (any case of its name). A value
+ * that does not parse is dropped, never stored.
+ */
+export function parseRunReport(
+  read: (name: string) => string | null | undefined
+): RunReport | undefined {
+  const clean = (name: string) => {
+    const v = read(name)?.trim();
+    // eslint-disable-next-line no-control-regex
+    return v && v.length <= 2048 && !/[\x00-\x1F\x7F]/.test(v) ? v : "";
+  };
+  const session = clean(SESSION_HEADER);
+  const running = [
+    ...new Set(
+      clean(RUNNING_HEADER)
+        .split(",")
+        .map((p) => parseProcessIdentity(p)?.key)
+        .filter((k): k is string => !!k)
+    ),
+  ].slice(0, RUNNING_MAX);
+  const exit = clean(RUN_EXIT_HEADER);
+  const verdict = RUN_VERDICTS.find(
+    (v) => v === clean(RUN_VERDICT_HEADER).toLowerCase()
+  );
+  const reason = verdict ? parseRunReason(clean(RUN_REASON_HEADER)) : undefined;
+  const program = clean(RUNNER_PROGRAM_HEADER).split("/")[0] ?? "";
+  const launchedBy = Object.hasOwn(LAUNCHER_OF, program)
+    ? LAUNCHER_OF[program]
+    : undefined;
+  const once = clean(RUNNER_MODE_HEADER).toLowerCase() === "once";
+  const report: RunReport = {
+    ...(isUuid(session) ? { sessionId: session.toLowerCase() } : {}),
+    ...(running.length > 0 ? { running } : {}),
+    ...(EXIT_RE.test(exit) ? { exitCode: exit } : {}),
+    ...(verdict ? { verdict } : {}),
+    ...(reason ? { reason } : {}),
+    ...(launchedBy ? { launchedBy } : {}),
+    ...(once ? { once: true } : {}),
+  };
+  return Object.keys(report).length > 0 ? report : undefined;
+}
+
+/** Run `fn` with the request's run report; nothing usable enters no scope. */
+export function runWithRunReport<T>(
+  read: (name: string) => string | null | undefined,
+  fn: () => T
+): T {
+  const runReport = parseRunReport(read);
+  return runReport ? runWithPatch({ runReport }, fn) : fn();
+}
+
+/** What the calling run says about itself, when it said anything (0497). */
+export function getRequestRunReport(): RunReport | undefined {
+  return storage.getStore()?.runReport;
+}
+
 // ═══ Concern: WHERE THE WRITES LANDED (B4 2026-10-21) ═════════════════════════
 //
 // The MCP door answers every write with the session it was filed under (id +
@@ -809,9 +1053,21 @@ export interface WriteSessionFiling {
   readonly projectId: string | null;
 }
 
+/**
+ * One PENDING proposal this request filed (or was handed back as the identical
+ * one already pending), and the session its row names. Read by the MCP door to
+ * hand the agent ONE review link for its pending set (`reviewSetUrl`).
+ */
+export interface FiledProposal {
+  readonly id: string;
+  readonly sessionId: string | null;
+}
+
 /** Mutable on purpose: one ledger per request, appended to by the gate. */
 export interface WriteSessionLedger {
   readonly filings: WriteSessionFiling[];
+  /** The pending proposals this request filed, in filing order, each once. */
+  readonly proposals: FiledProposal[];
 }
 
 /** Run `fn` with an empty ledger the gate fills; read it with {@link getWriteSessionFilings}. */
@@ -819,7 +1075,7 @@ export function runWithWriteSessionLedger<T>(fn: () => T): {
   ledger: WriteSessionLedger;
   result: T;
 } {
-  const ledger: WriteSessionLedger = { filings: [] };
+  const ledger: WriteSessionLedger = { filings: [], proposals: [] };
   const result = runWithPatch({ writeSessions: ledger }, fn);
   return { ledger, result };
 }
@@ -843,6 +1099,20 @@ export function recordWriteSessionFiling(
     return;
   }
   ledger.filings.push({ sessionId, projectId: project });
+}
+
+/**
+ * Record that this request filed the pending proposal `id` (the insert door,
+ * `insertPendingProposal`, calls it for a new row and for a dedup hit alike).
+ * A no-op outside a ledger scope (every door but MCP), and each id once.
+ */
+export function recordFiledProposal(
+  id: string,
+  sessionId: string | null | undefined
+): void {
+  const ledger = storage.getStore()?.writeSessions;
+  if (!ledger || ledger.proposals.some((p) => p.id === id)) return;
+  ledger.proposals.push({ id, sessionId: sessionId ?? null });
 }
 
 // ═══ Concern: A FILING THAT REPLACES A FAILED PROPOSAL (plan 8032a127 D3) ════
@@ -908,4 +1178,57 @@ export function runWithHeldWritesApproved<T>(
 /** The approved held-writes pack this write replays, if any. */
 export function getHeldWritesApprovedBy(): string | undefined {
   return storage.getStore()?.heldWritesApprovedBy;
+}
+
+// ═══ Concern: NOTICES HELD UNTIL COMMIT ═══════════════════════════════════════
+//
+// A repository announces its write on the event bus (`emitCompleted`: the
+// `events` row and the realtime, SSE and peer-sync hooks) and a role attach
+// announces itself to the automation fan-out (`notifyFacetAttached`), each on
+// its OWN connection. Inside a caller's transaction that is a notice for a row
+// that may still roll back: a phantom. A door that runs repositories inside
+// its transaction (a connection sync owes each write's event in it) opens this
+// scope around the transaction: the notices are queued, dropped when the
+// transaction throws, and delivered in order by `release` once it committed.
+// Outside the scope a notice goes out at once, as before.
+
+/** Mutable on purpose: the notices queued, in order, by the scope's writes. */
+export interface HeldNotices {
+  readonly queue: Array<() => Promise<unknown>>;
+}
+
+/**
+ * Run the transaction `write` with its notices held; on success, `release`
+ * delivers them (call it after the commit). A throw drops them and rethrows.
+ */
+export async function holdNoticesUntilCommit<T>(
+  write: () => Promise<T>
+): Promise<{ result: T; release: () => Promise<void> }> {
+  const held: HeldNotices = { queue: [] };
+  const result = await runWithPatch({ heldNotices: held }, write);
+  return {
+    result,
+    release: async () => {
+      // Each notice is delivered even when an earlier one fails; the first
+      // failure is then thrown, as a notice sent at once would have been.
+      let failure: { err: unknown } | null = null;
+      for (const notice of held.queue.splice(0)) {
+        try {
+          await notice();
+        } catch (err) {
+          failure ??= { err };
+        }
+      }
+      if (failure) throw failure.err;
+    },
+  };
+}
+
+/** Send `notice` now, or queue it while a write's transaction holds notices. */
+export async function sendOrHoldNotice(
+  notice: () => Promise<unknown>
+): Promise<void> {
+  const held = storage.getStore()?.heldNotices;
+  if (held) held.queue.push(notice);
+  else await notice();
 }

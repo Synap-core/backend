@@ -210,7 +210,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       intent: "generate_media",
       description:
-        "Generate output: place a multi-slide artboard deck (carousel/deck) onto a whiteboard. Emits the same board:place placement the generate_carousel/generate_deck path produces.",
+        "Generate output: place a multi-slide artboard deck (carousel/deck) onto a whiteboard, one artboard per slide, through the governed place door (the same write as synap_place_on_board).",
       parameters: {
         type: "object",
         required: ["boardId", "preset", "slides"],
@@ -602,7 +602,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "REVISE a standing rule via skills.updateRule, which delegates to updateRuleGoverned — gated at { rule, update } with the acting agent attributed, so an agent edit returns { status: 'proposed', proposalId }. THREE-STATE fields: `expiresAt` and `sentence` each distinguish absent (leave alone) from null (clear/remove) from a value (set/replace); `automationIds` REPLACES the bound list. `draft: true` keeps the rule in draft, false/absent activates it.",
+        "REVISE a standing rule via skills.updateRule, which delegates to updateRuleGoverned — gated at { rule, update } with the acting agent attributed, so an agent edit returns { status: 'proposed', proposalId } and the approved rule stays in use until a person approves it. THREE-STATE fields: `expiresAt` and `sentence` each distinguish absent (leave alone) from null (clear/remove) from a value (set/replace); `automationIds` REPLACES the bound list. `draft: true` keeps the rule in draft, false/absent activates it.",
       parameters: {
         type: "object",
         required: ["ruleId", "intent", "scope"],
@@ -641,6 +641,65 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         properties: {
           profileId: { type: "string", format: "uuid" },
           reason: { type: "string" },
+        },
+      },
+    },
+    {
+      name: "pod_hygiene.propose_pack",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
+      parameters: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["action", "subjectId", "analysis"],
+              properties: {
+                action: {
+                  type: "string",
+                  enum: [
+                    "close_session",
+                    "withdraw_ask",
+                    "archive_automation",
+                    "retire_profile",
+                    "merge_entities",
+                    "merge_playbooks",
+                    "add_link",
+                    "retire_agent",
+                    "move_agent",
+                    "widen_auto_approve",
+                    "propose_reaction",
+                  ],
+                },
+                subjectId: { type: "string" },
+                qualifier: { type: "string" },
+                params: { type: "object" },
+                analysis: {
+                  type: "object",
+                  required: ["verdict", "claim"],
+                  properties: {
+                    verdict: {
+                      type: "string",
+                      enum: ["evidence", "inconclusive"],
+                    },
+                    claim: { type: "string", maxLength: 500 },
+                  },
+                },
+              },
+            },
+          },
+          sessionId: {
+            type: "string",
+            format: "uuid",
+            description: "The session the analysis ran in.",
+          },
         },
       },
     },
@@ -786,6 +845,42 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         },
       },
     },
+    {
+      name: "measure.check",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal count: reached by name, from a
+      // capability criterion (INTENTIONALLY_UNROUTABLE in the
+      // intent-reachability tripwire).
+      description:
+        "Measure a KPI: run one read op as the caller in the run's space and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person). params: the op's own (profileSlug, column, windowDays, bucket, count, trackId...). Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["op", "threshold"],
+        properties: {
+          op: {
+            type: "string",
+            enum: [
+              "entities.list",
+              "lifecycle.board",
+              "lifecycle.throughput",
+              "attention.count",
+            ],
+          },
+          params: {
+            type: "object",
+            description:
+              "The op's own params (never the space), e.g. { profileSlug: 'deal', column: 'won' }.",
+          },
+          threshold: { type: "number" },
+          comparator: {
+            type: "string",
+            enum: ["gte", "lte", "eq", "gt", "lt"],
+            description: "Default gte (at least).",
+          },
+        },
+      },
+    },
     // ── Kind + Facets (roles) — attach/detach/list over the one facet door ──
     {
       name: "entity_facet.attach",
@@ -881,7 +976,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       intent: null,
       description:
-        "Run one recipe of a tool INSTALLED on one of the person's computers (media-ffmpeg's loudness-normalize, reframe-crop, …), on that computer, with nobody at the keyboard. `capability` is the tool's key, `recipe` the recipe's name (the tool's approved recipes; an unknown name is refused with the list), `params` its values: a `file` param takes a pod file id (a file entity you can read), an `output` param a bare file name with an extension (\"voice-loud.m4a\"). `computer` names one (\"mac\", its name or id); omitted, the one where the tool is installed and checked. Never sent to a computer where the tool is missing or failed its check: that is refused with the next step (synap_request_installation). QUEUES the run: returns { status: 'queued', hostJobId, computer, recipe }; the run's log and files land on that host job and in the asking session's room. The files are the person's, in the run's space.",
+        "Run one recipe of a tool INSTALLED on one of the person's computers (media-ffmpeg's loudness-normalize, reframe-crop, …), on that computer, with nobody at the keyboard. `capability` is the tool's key, `recipe` the recipe's name (the tool's approved recipes; an unknown name is refused with the list), `params` its values: a `file` param takes a pod file id (a file entity you can read), an `output` param a bare file name with an extension (\"voice-loud.m4a\"). `computer` names one (\"mac\", its name or id); omitted, the one where the tool is installed and checked. Never sent to a computer where the tool is missing or failed its check: that is refused with the next step (synap_request_installation). QUEUES the run: returns { status: 'queued', hostJobId, computer, recipe }; the run's log and files land on that host job and in the asking session's room. The files are the person's, in the run's space. A READ recipe (one that declares effect read) is waited for up to 10 s: { status: 'done', output (what it printed, JSON when it printed JSON), timing }, or the queued answer with stillRunning: true.",
       parameters: {
         type: "object",
         required: ["capability", "recipe"],
@@ -972,19 +1067,185 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         },
       },
     },
+    // ── Search inside a library — the verb form of synap_search_library ─────
+    {
+      name: "library.search",
+      kind: "builtin",
+      scope: "pod",
+      intent: "search_library",
+      description:
+        'Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (library "personal": what the person kept). The same search as the MCP tool synap_search_library, for playbooks and run_capability. ' +
+        "Use when: you look for an item in a library you found with find (catalog libraries) or ask's libraries pointer. Don't use when: you look for anything else in the pod (ask). " +
+        "A library on a computer is searched there by its read recipe (library-search), waited for up to 10 s; past that the library answers searched:false with a hostJobId: call again with that hostJobId for its rows. " +
+        "Returns { libraries[]: { id, title, storage, searched, reason? }, rows[]: { key, itemId?, title, kind, values, why, score, library, location: { open | url | path }, licence? }, count }. " +
+        'Args: library (an id, or "personal") or kind (every library of that item kind); query (words); filters ([{field, operator, value}], the item fields); limit (1-50, default 10); hostJobId (a pending computer search).',
+      parameters: {
+        type: "object",
+        properties: {
+          library: { type: "string" },
+          kind: { type: "string" },
+          query: { type: "string" },
+          filters: { type: "array", items: { type: "object" } },
+          limit: { type: "number" },
+          hostJobId: { type: "string" },
+        },
+      },
+    },
+    // ── Add to a library — the write door of a library ─────────────────────
+    {
+      name: "library.add",
+      kind: "builtin",
+      scope: "pod",
+      // DECLARED none: no member of the intent vocabulary means "add an item
+      // to a library" (L2 of the library-recording wave; the founder may add
+      // one later, which is a vocabulary change on both sides).
+      intent: null,
+      description:
+        "Add ONE item to a library (an entity wearing the library role). A write: an agent's call is a proposal the person approves. " +
+        "You must be able to edit the library (its owner, an editor of its space). " +
+        "A library on a computer: `path` names a file already on that computer, relative to _incoming/ under the library's location (no .., no absolute path, no backslash, no leading -); its engine's write recipe (the role's addVerb, default library-add; it must declare answer: json) indexes it there with `meta` (an object of values the engine records; screenlib requires startedAt). " +
+        "Or `source: { fileId }` names a POD file instead: the computer's runner downloads it and the recipe receives it as its `file` param (type file); with `temporary: true` (your own file) the pod deletes it once the engine confirmed the add, keeps it if the add failed, and deletes it after 7 days anyway (at most 100 files / 20 GB of yours in flight). The door waits up to 10 s; past that it answers added:false with a hostJobId: read it with library.add_status. " +
+        "A library in the pod: `itemId` names an entity you can read, of the library's item kind; it becomes part_of the library (store a file first with store_file). A provider library is not added to here. " +
+        "An add that did not happen (the recipe failed, the engine refused, the computer sent no answer, the library or its tool is not ready) is refused with why; added:false is only still running (hostJobId), already held by the engine, or a link waiting for review. " +
+        "Returns { added, library: { id, title, storage, itemCount, indexedAt }, row? (the engine's row: key, title, kind, values, location: { path }), itemId?, hostJobId?, reason? (when added is false) }. " +
+        "Args: library (an id from find, catalog libraries); path or source + meta (computer) or itemId (pod).",
+      parameters: {
+        type: "object",
+        required: ["library"],
+        properties: {
+          library: { type: "string" },
+          path: { type: "string" },
+          source: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              fileId: { type: "string" },
+              temporary: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+          meta: { type: "object" },
+          itemId: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "library.add_status",
+      kind: "builtin",
+      scope: "pod",
+      intent: null,
+      description:
+        "Read an add to a computer library that was still running when library.add answered (added:false with a hostJobId). Reads only: your own add, of that library. " +
+        "Returns the same answer library.add gives once it is done: { added, library, row?, hostJobId, reason? }; still running: added:false, read again in a few seconds. " +
+        "Args: library, hostJobId (both required).",
+      parameters: {
+        type: "object",
+        required: ["library", "hostJobId"],
+        properties: {
+          library: { type: "string" },
+          hostJobId: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    },
+    // ── Read a public JSON API on an allowed host ────────────────────────────
+    {
+      name: "http.get_json",
+      kind: "builtin",
+      scope: "pod",
+      intent: "fetch_record",
+      description:
+        "GET a public JSON API that needs no key (open data: company registers, public records) and return the parsed JSON. " +
+        "Only hosts on the pod's allow-list, https only, public addresses only, on every redirect too; no credentials or cookies are sent. " +
+        "Use when: an open API answers what you need. Don't use when: you read a web page (web.read), or the API needs a key (install its tool). " +
+        "A host not on the list is refused with what to do: ask for it with http.allow_host, which files a proposal the person approves. " +
+        "Returns { status: ok, url, contentType, bytes, truncated, json } (json is cut with a marker past about 60,000 characters) or { status: refused, reason, message, allowedHosts? }. " +
+        "Args: url (required, https); query (optional: name → value, added to the URL); headers (optional: Accept, Accept-Language only).",
+      parameters: {
+        type: "object",
+        required: ["url"],
+        properties: {
+          url: { type: "string" },
+          query: { type: "object", additionalProperties: true },
+          headers: { type: "object", additionalProperties: true },
+        },
+      },
+    },
+    {
+      name: "http.allow_host",
+      kind: "builtin",
+      scope: "pod",
+      // An agent never adds a host itself: no rule or grant runs this verb on
+      // its own, so an agent's run is always a proposal the person approves.
+      metadata: { proposeOnly: true },
+      description:
+        "Ask to add a host to the pod's allow-list for http.get_json (e.g. recherche-entreprises.api.gouv.fr). " +
+        "For an agent this ALWAYS files a proposal the person approves; it never adds the host itself. A pod admin's own run adds it at once. " +
+        "Returns { status: allowed, host, alreadyAllowed } once applied. Args: host (required: the name only, no scheme, port or path); reason (optional: why it is needed, shown on the proposal and kept with the host).",
+      parameters: {
+        type: "object",
+        required: ["host"],
+        properties: {
+          host: {
+            type: "string",
+            description:
+              "The host name to allow, the name only (no https://, port or path), e.g. recherche-entreprises.api.gouv.fr.",
+          },
+          reason: {
+            type: "string",
+            description:
+              "Why it is needed: shown to the person who approves, and kept with the host on the pod's list.",
+          },
+        },
+      },
+    },
+    // ── Close an AI report on the Control Plane by its merged PR ─────────────
+    {
+      name: "agent_report.mark_fixed",
+      kind: "builtin",
+      scope: "pod",
+      // No member of the intent vocabulary means "close a report on the CP".
+      intent: null,
+      // An agent never closes a report itself: its run is always a proposal
+      // the person approves, re-run as that person.
+      metadata: { proposeOnly: true },
+      description:
+        "Close the Control Plane AI report behind a finding, naming the merged Synap-core/backend PR that fixed it; the CP replies to the reporting agent and resolves the report. " +
+        "Only the operator's pod, run by a pod admin: for an agent this ALWAYS files a proposal the person approves. " +
+        "The report id is read from the finding (cpTicketId), and the PR must already be recorded as an output (ref.url) on a session whose subject is that finding; otherwise it is refused with what is missing. " +
+        "Returns { status: fixed, reportId, pr, url, mergedAt, resolved, repliedOnly }. Args: findingId (required), pr (required: the PR number).",
+      parameters: {
+        type: "object",
+        required: ["findingId", "pr"],
+        properties: {
+          findingId: {
+            type: "string",
+            description:
+              "The finding entity whose AI report is closed (it carries the report id as cpTicketId).",
+          },
+          pr: {
+            type: "integer",
+            description:
+              "The merged Synap-core/backend PR number, as recorded on the finding's session.",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
     {
       name: "inbound_source.connect",
       kind: "builtin",
       scope: "pod",
       description:
-        "Connect a space's inbound webhook source to the site that posts to it (a contact form on Vercel): the pod creates the source (or replaces its secret), sets its URL (Config) and its secret (Secret, write-only) as environment variables on the host project, and redeploys production. ALWAYS files a proposal `webhook/inbound_source.connect`, for anyone, and does nothing else; a pod admin approves it on the console. The secret goes from the pod to the host directly: no agent or person ever sees it, so never ask a person to paste one. Checked before filing: PUBLIC_URL set, the Vercel capability installed and enabled (with vercel_upsert_env), the project found, and no same-named source unless replaceExistingSecret. Returns { status: 'proposed', proposalId } or { success: false, error } naming the fix.",
+        "Connect a space's inbound webhook source to the sender that posts to it, so the pod creates the source (or replaces its secret) and hands its URL and secret to the host itself. host vercel (default; a site's contact form): sets the URL (Config) and the secret (Secret, write-only) as environment variables on the Vercel project, and redeploys production; args project, urlEnvKey, secretEnvKey (required), teamId, target, redeploy. host github: creates an organization webhook on the GitHub organization `org` sending `events` (GitHub's event names, '*' = every event) to the source's URL, signed with its secret, or updates the hook already posting to that URL (never a second one), then pings it; args org, events (required). ALWAYS files a proposal `webhook/inbound_source.connect`, for anyone, and does nothing else; a pod admin approves it on the console. The secret goes from the pod to the host directly: no agent or person ever sees it, so never ask a person to paste one. Checked before filing: PUBLIC_URL set, the host's capability installed and enabled for the whole pod (vercel; github-webhooks for GitHub), the host's target found (the Vercel project; the GitHub organization's webhooks readable), and no same-named source unless replaceExistingSecret. Returns { status: 'proposed', proposalId } or { success: false, error } naming the fix.",
       parameters: {
         type: "object",
-        required: ["name", "project", "urlEnvKey", "secretEnvKey"],
+        required: ["name"],
         properties: {
           workspaceId: { type: "string", format: "uuid" },
           name: { type: "string" },
-          host: { type: "string", enum: ["vercel"] },
+          host: { type: "string", enum: ["vercel", "github"] },
           project: { type: "string" },
           teamId: { type: "string" },
           urlEnvKey: { type: "string" },
@@ -994,6 +1255,8 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
             enum: ["production", "preview", "development"],
           },
           redeploy: { type: "boolean" },
+          org: { type: "string" },
+          events: { type: "array", items: { type: "string" } },
           replaceExistingSecret: { type: "boolean" },
           reasoning: { type: "string" },
         },
@@ -1049,7 +1312,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "Author a NEW marketplace package: generate its skeleton and SAVE it on the pod as a draft `document` entity you can open and edit (the CLI equivalent writes a file to disk, which an agent door cannot). category defaults to 'workspace' (a workspace template); cell/view/workflow/capability produce a standalone package file. 'skill' is refused — the Control Plane's package schema has no standalone slot for one; scaffold a capability and edit its skills[] instead. Goes through the governed entities.create door, so an agent call may come back { status: 'proposed' } — that is SUCCESS, it is queued for review. Pass projectId to file it into a project, or omit it and the door resolves one. Returns { status, entityId, url, proposalId?, slug, category, fileName, summary } — NOT the definition body; open the url to edit it, then `synap market validate` / `synap market publish`.",
+        "Author a NEW marketplace package: generate its skeleton and SAVE it on the pod as a draft `document` entity you can open and edit (the CLI equivalent writes a file to disk, which an agent door cannot). category defaults to 'workspace' (a workspace template); cell/view/workflow/capability/skill produce a standalone package file. A capability that calls an outside service: pass auth: 'api-key' for a key kept in the pod's vault; for OAuth through Nango or an MCP server, and for what the person must do, load_skill('system/synap-market/connect-a-capability') first. Goes through the governed entities.create door, so an agent call may come back { status: 'proposed' } — that is SUCCESS, it is queued for review. Pass projectId to file it into a project, or omit it and the door resolves one. Returns { status, entityId, url, proposalId?, slug, category, fileName, summary, connect? } — NOT the definition body; open the url to edit it, then `synap market validate` / `synap market publish`.",
       parameters: {
         type: "object",
         required: ["slug"],
@@ -1057,8 +1320,16 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           slug: { type: "string" },
           category: {
             type: "string",
-            enum: ["workspace", "cell", "view", "workflow", "capability"],
+            enum: [
+              "workspace",
+              "cell",
+              "view",
+              "workflow",
+              "capability",
+              "skill",
+            ],
           },
+          auth: { type: "string", enum: ["none", "api-key"] },
           workspaceId: { type: "string", format: "uuid" },
           projectId: { type: "string", format: "uuid" },
         },
@@ -1280,6 +1551,24 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "document.generate",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "Generate a record's document from the template it pins: the record holds the template's id in one of its properties; the template is a record whose body is the Markdown template and whose `template-config` property is the schema plus `bindings`, one per declared field: { from: 'title' } (the record's title), { from: 'property', property } (one of its properties) or { from: 'reference', property, kind? } (the title of the record that property names, of that kind when given). The result replaces the record's body. Only while the record's status is in the open lifecycle category: any other status is refused, as are no template or several, an unreadable template or reference, a reference of another kind, an empty template, a broken config, a body-less record, and a bound `currency` the template is not written for. When the template refuses the data, nothing is written and you get { status: 'not_rendered', missing, invalid, problems }. Otherwise { status: 'rendered', documentId, misses, write }: the body is replaced through the document patch door, so an agent's write is a proposal (write.status 'proposed' is success).",
+      parameters: {
+        type: "object",
+        properties: {
+          entityId: {
+            type: "string",
+            format: "uuid",
+            description: "The record whose body is generated.",
+          },
+        },
+        required: ["entityId"],
+      },
+    },
+    {
       name: "governance.recommend_tighten",
       kind: "builtin",
       scope: "pod",
@@ -1324,6 +1613,54 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "pod_health.read_section",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal health read: reached by name, from a
+      // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
+      // intent-reachability tripwire). A limited key names it at
+      // /capabilities/execute, gated on `health.read`
+      // (FENCED_RAW_VERB_PERMISSIONS, access/grant-door-fence.ts).
+      description:
+        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one. A key whose access is limited reads it once it holds the permission 'health.read'; without it, it gets { status: 'withheld', section, reason, allowed, permission: 'health.read', request } (request = the access request already filed: give the person its url, one approval, then go on), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["section"],
+        properties: {
+          section: {
+            type: "string",
+            enum: ["work", "reactions"],
+            description: "The health section to read.",
+          },
+        },
+      },
+    },
+    {
+      name: "perf.report",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal load read: reached by name, from a
+      // playbook stage's tools, an automation or synap_run_capability
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). Not
+      // admitted for a limited key (FENCED_RAW_VERB_PERMISSIONS omits it).
+      description:
+        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time of the pod's database from pg_stat_statements, snapshotted every 10 minutes (execution and planning time and calls over every statement, and the top statements with calls, time, mean, share of the total and, for a plain query, its normalized SQL text; a utility statement's text is never shown), whether an interval swallowed a stopped job (covered.longIntervals), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, with a full-access key; anyone else is refused. Args: since, until (ISO times). Read-only.",
+      parameters: {
+        type: "object",
+        properties: {
+          since: {
+            type: "string",
+            description:
+              "Window start, ISO time (default: one hour before until).",
+          },
+          until: {
+            type: "string",
+            description: "Window end, ISO time (default: now).",
+          },
+        },
+      },
+    },
+    {
       name: "governance.recommend_tighten_posture",
       kind: "builtin",
       scope: "pod",
@@ -1344,7 +1681,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        'Make a scanned PDF searchable: OCR adds an invisible text layer over each page image. Use when: a PDF\'s text cannot be selected or searched. Don\'t use when: the PDF already has text and you want its words (pdf.to_markdown). Runs on the pod\'s own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); languages (Tesseract codes, default ["eng"], e.g. ["eng","fra"]); mode (skip-text: only pages with no text, the default; force-ocr: every page). Can take minutes.',
+        'Make a scanned PDF searchable: OCR adds an invisible text layer over each page image. Use when: a PDF\'s text cannot be selected or searched. Don\'t use when: the PDF already has text and you want its words (pdf.to_markdown). Runs on the pod\'s own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); languages (Tesseract codes, default ["eng"], e.g. ["eng","fra"]); mode (skip-text: only pages with no text, the default; force-ocr: every page). Can take minutes.',
       parameters: {
         type: "object",
         required: ["fileId"],
@@ -1367,7 +1704,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Make a PDF smaller. Use when: a PDF is too heavy to send or store. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); level (1 lightest \u2026 9 strongest, default 5).",
+        "Make a PDF smaller. Use when: a PDF is too heavy to send or store. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); level (1 lightest \u2026 9 strongest, default 5).",
       parameters: {
         type: "object",
         required: ["fileId"],
@@ -1384,7 +1721,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Join 2 to 20 PDFs into one, in the order given. The sources are kept as they are. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileIds (2-20 pod PDF files, in order).",
+        "Join 2 to 20 PDFs into one, in the order given. The sources are kept as they are. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileIds (2-20 pod PDF files, in order).",
       parameters: {
         type: "object",
         required: ["fileIds"],
@@ -1405,7 +1742,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        'Cut a PDF into parts at the pages given: each listed page ends a part ("1-3,5", "all" for one file per page, or "2n"). The parts come back as ONE ZIP of PDF files, stored as one file (mimeType application/zip). Runs on the pod\'s own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); pages (required).',
+        'Cut a PDF into parts at the pages given: each listed page ends a part ("1-3,5", "all" for one file per page, or "2n"). The parts come back as ONE ZIP of PDF files, stored as one file (mimeType application/zip). Runs on the pod\'s own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); pages (required).',
       parameters: {
         type: "object",
         required: ["fileId", "pages"],
@@ -1422,7 +1759,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Black out words in a PDF for good: the pages are turned into images after redaction, so the hidden text cannot be recovered (and the result's text is no longer selectable). Use when: a PDF must be shared without names, numbers or other terms. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); terms (1-50 words or phrases, one per entry, no newlines); useRegex (terms are regular expressions); wholeWord (match whole words only).",
+        "Black out words in a PDF for good: the pages are turned into images after redaction, so the hidden text cannot be recovered (and the result's text is no longer selectable). Use when: a PDF must be shared without names, numbers or other terms. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file); terms (1-50 words or phrases, one per entry, no newlines); useRegex (terms are regular expressions); wholeWord (match whole words only).",
       parameters: {
         type: "object",
         required: ["fileId", "terms"],
@@ -1446,7 +1783,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Turn a pod file into a PDF: an Office document (Word, Excel, PowerPoint, OpenDocument, RTF, CSV, text), an image (PNG, JPEG, GIF, WebP, BMP, TIFF), an HTML page or a Markdown file. Any other type is refused ([UNSUPPORTED_TYPE]). Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (the pod file).",
+        "Turn a pod file into a PDF: an Office document (Word, Excel, PowerPoint, OpenDocument, RTF, CSV, text), an image (PNG, JPEG, GIF, WebP, BMP, TIFF), an HTML page or a Markdown file. Any other type is refused (reasonCode UNSUPPORTED_TYPE). Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (the pod file).",
       parameters: {
         type: "object",
         required: ["fileId"],
@@ -1462,12 +1799,28 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Turn a PDF's text into a new Markdown file (headings, lists and tables kept where the engine finds them). Use when: you need a PDF's words to read, quote or edit. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file).",
+        "Turn a PDF's text into a new Markdown file (headings, lists and tables kept where the engine finds them). Use when: you need a PDF's words to read, quote or edit. Runs on the pod's own PDF engine; the file never leaves the pod. The source is never changed: the result is a NEW file, linked to its source by a derived_from relation. If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly. Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, link: linked|proposed|failed|pending, links[], note? }; link is pending while the new file itself awaits review. Args: fileId (a pod PDF file).",
       parameters: {
         type: "object",
         required: ["fileId"],
         properties: {
           fileId: { type: "string", format: "uuid" },
+        },
+      },
+    },
+    {
+      name: "pdf.from_document",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal file transform: reached by name
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
+      description:
+        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is not text is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
+      parameters: {
+        type: "object",
+        required: ["documentId"],
+        properties: {
+          documentId: { type: "string", format: "uuid" },
         },
       },
     },
@@ -1478,7 +1831,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Read a PDF's facts: pages, metadata, encryption and permissions, fonts, images, forms, compliance (PDF/A). READ-ONLY: creates nothing; runs on the pod's own PDF engine and the file never leaves the pod. If the engine is off or not answering, nothing runs and the error says so ([PDF_ENGINE_OFF] / [PDF_ENGINE_DOWN]). Returns { fileId, info } (the engine's JSON report). Args: fileId (a pod PDF file).",
+        "Read a PDF's facts: pages, metadata, encryption and permissions, fonts, images, forms, compliance (PDF/A). READ-ONLY: creates nothing; runs on the pod's own PDF engine and the file never leaves the pod. If the engine is off or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN). Returns { fileId, info } (the engine's JSON report). Args: fileId (a pod PDF file).",
       parameters: {
         type: "object",
         required: ["fileId"],

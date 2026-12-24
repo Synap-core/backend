@@ -96,6 +96,19 @@ describe("podCpAuthHeaders", () => {
     });
   });
 
+  it("no legacy named = no fallback: a pod with no enrollment gets null, whatever credential it holds", async () => {
+    expect(process.env.SYNAP_POD_INTERNAL_KEY).toBe("test-internal-key");
+    expect(await podCpAuthHeaders({ purpose: "github" })).toBeNull();
+    expect(await podCpAuthHeaders({ purpose: "reports" })).toBeNull();
+  });
+
+  it("the reports door gets a pod JWT whose purpose is reports", async () => {
+    writeFileSync(ENROLL, JSON.stringify({ podId: "pod-1" }));
+    const auth = await podCpAuthHeaders({ purpose: "reports" });
+    expect(auth?.via).toBe("pod-jwt");
+    expect(decode(auth!.bearer).payload.purpose).toBe("reports");
+  });
+
   it("an enrolled pod signs a fresh pod JWT per call, for the recorded CP issuer and the purpose", async () => {
     writeFileSync(
       ENROLL,

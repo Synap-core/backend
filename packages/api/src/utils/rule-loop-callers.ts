@@ -21,7 +21,7 @@
  *      site that forgets to wire cannot re-open the fork silently.
  *
  * Each caller routes to its EXISTING canonical door — `insertSkillGoverned`,
- * `materializeApprovedAutomation`, `createRuleGoverned`. They are lazily
+ * `materializeAutomationForPrincipal`, `createRuleGoverned`. They are lazily
  * imported so this module keeps no static edge to the skills / automations
  * routers (both import back into proposals).
  */
@@ -37,13 +37,17 @@ import type {
   CellDefineCaller,
   RendererBindCaller,
   CompositeUpdateCaller,
+  WorkspaceCreateCaller,
+  KindDefineCaller,
+  LifecycleDeclareCaller,
 } from "./materialize-composite.js";
+import { statusAtCreate } from "@synap-core/types/units";
 import { buildCompositeUpdateCaller } from "./composite-update-caller.js";
 // Type-only: no runtime edge, so the lazy-import cycle guard above still holds.
-import type { materializeApprovedAutomation } from "../routers/automations.js";
+import type { materializeAutomationForPrincipal } from "../routers/automations.js";
 
 type AutomationDatabase = Parameters<
-  typeof materializeApprovedAutomation
+  typeof materializeAutomationForPrincipal
 >[0]["database"];
 
 export interface RuleLoopCallerContext {
@@ -56,16 +60,19 @@ export interface RuleLoopCallerContext {
    * auto-grant rather than filing a second proposal.
    */
   userId: string;
+  /** Owner of the automations it makes: the proposal's subject, else `userId`. */
+  ownerUserId?: string | null;
   /** Workspace the materialized config belongs to (null = pod-wide). */
   workspaceId: string | null;
   /** Audit provenance, e.g. "rule_loop_approval" / "rule_loop_capture". */
   auditSource: string;
   /**
-   * Who AUTHORED the batch's skills, and whether a person approved it. The
-   * writes above run as `userId` with no agent, so the born-approved rule
-   * (`skillBornApproved`) must be told the real author: an agent's skill in a
-   * batch that auto-applied (a governance rule, its own space) is born
-   * unapproved, exactly as the direct `skills.create` door leaves it. Required,
+   * Who AUTHORED the batch's skills and automations, and whether a person
+   * approved it. The writes above run as `userId` with no agent, so the
+   * born-approved rule (`skillBornApproved`) and the automation status
+   * (`automationStatusAtCreate`) must be told the real author: an agent's
+   * skill or automation in a batch that auto-applied (a governance rule, its
+   * own space) is born off, exactly as the direct doors leave it. Required,
    * so no call site can forget it: an absent author read as "a trusted human"
    * was the bypass.
    */
@@ -86,10 +93,206 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
   cellCaller: CellDefineCaller;
   rendererCaller: RendererBindCaller;
   updateCaller: CompositeUpdateCaller;
+  workspaceCaller: WorkspaceCreateCaller;
+  kindCaller: KindDefineCaller;
+  lifecycleCaller: LifecycleDeclareCaller;
 } {
   const { database, userId, workspaceId, auditSource, skillAuthor } = ctx;
+  const ownerUserId = ctx.ownerUserId ?? userId;
+
+  // The applying principal must be a member of every space a step lands in:
+  // review authority reads only the proposal's own space, so a step naming
+  // another space is floored here, on the approver.
+  const membershipIn = async (spaceId: string) => {
+    const { getWorkspaceMembership } = await import("@synap/database");
+    const membership = await getWorkspaceMembership(
+      database as Parameters<typeof getWorkspaceMembership>[0],
+      spaceId,
+      userId
+    );
+    if (!membership) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "No workspace access",
+      });
+    }
+    return membership;
+  };
+
+  // A domain is built only by an approved plan: its rows are the proposal's.
+  const domainProposalId = (op: string): string => {
+    if (!ctx.sourceProposalId) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `${op} applies only from an approved plan`,
+      });
+    }
+    return ctx.sourceProposalId;
+  };
 
   return {
+    // A domain's SPACE, through the one plain space door (`workspaces.create`,
+    // as the approver: the creator becomes its owner). One space per domain:
+    // a space of that name already there is reused when the approver is in
+    // it (a retried approval finds the space its first attempt made), and
+    // refused when it is anybody else's.
+    workspaceCaller: {
+      create: async ({ name, description, relationDefs }) => {
+        domainProposalId("create_workspace");
+        // The space's own relation types ride the approval of this plan: an
+        // approved plan is the governed schema change, so they are written
+        // directly. `repo.create` updates a slug already there, so a retried
+        // approval converges.
+        const writeRelationDefs = async (spaceId: string) => {
+          if (!relationDefs?.length) return;
+          const { RelationDefRepository } = await import("@synap/database");
+          const repo = new RelationDefRepository(
+            database as ConstructorParameters<typeof RelationDefRepository>[0]
+          );
+          for (const d of relationDefs) {
+            await repo.create({
+              slug: d.slug,
+              displayName: d.displayName,
+              ...(d.description ? { description: d.description } : {}),
+              workspaceId: spaceId,
+              userId,
+              ...(d.inverseLabel
+                ? { uiHints: { inverseLabel: d.inverseLabel } }
+                : {}),
+              ...(d.isDirectional !== undefined
+                ? { isDirectional: d.isDirectional }
+                : {}),
+            });
+          }
+        };
+        const { findWorkspaceIdentityConflict, getWorkspaceMembership } =
+          await import("@synap/database");
+        const held = await findWorkspaceIdentityConflict(
+          database as Parameters<typeof findWorkspaceIdentityConflict>[0],
+          { name }
+        );
+        if (held) {
+          const member = await getWorkspaceMembership(
+            database as Parameters<typeof getWorkspaceMembership>[0],
+            held.existingWorkspaceId,
+            userId
+          );
+          if (!member) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: `create_workspace "${name}": a space of this name already exists and is not yours`,
+            });
+          }
+          await writeRelationDefs(held.existingWorkspaceId);
+          return { id: held.existingWorkspaceId, linked: true };
+        }
+        const { workspacesRouter } = await import("../routers/workspaces.js");
+        const out = await workspacesRouter
+          .createCaller({
+            db: database,
+            authenticated: true as const,
+            userId,
+          } as unknown as Parameters<typeof workspacesRouter.createCaller>[0])
+          .create({ name, ...(description ? { description } : {}) });
+        if (out.status !== "created") {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `create_workspace "${name}" did not apply (${out.status})`,
+          });
+        }
+        await writeRelationDefs(out.workspaceId);
+        return { id: out.workspaceId, linked: false };
+      },
+    },
+
+    // A KIND and its fields, through the `profile/create` executor's apply
+    // (`materializeKindCreate`), as the approver, owned by the proposal. A
+    // kind of that slug already there is linked only when this proposal made
+    // it (a retried approval); anybody else's refuses.
+    kindCaller: {
+      define: async (kindOp) => {
+        const proposalId = domainProposalId("define_kind");
+        const home = kindOp.workspaceId ?? workspaceId;
+        if (!home) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `define_kind "${kindOp.slug}" needs a space: name one (workspaceRef) or file the plan into one`,
+          });
+        }
+        const { checkFieldSpec } =
+          await import("../routers/hub-protocol/define-profile.js");
+        const checked = kindOp.fields.map(checkFieldSpec);
+        const refused = checked.flatMap((c) => ("entry" in c ? [c.entry] : []));
+        if (refused.length > 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `define_kind "${kindOp.slug}": ${refused
+              .map((e) => `${String(e.slug ?? "field")}: ${String(e.error)}`)
+              .join("; ")}`,
+          });
+        }
+        const { slugifyPropertyKey } = await import("@synap/database");
+        const { materializeKindCreate } =
+          await import("../routers/proposals/executors/profile.js");
+        const uiHints = {
+          ...(kindOp.icon ? { icon: kindOp.icon } : {}),
+          ...(kindOp.description ? { description: kindOp.description } : {}),
+        };
+        const made = await materializeKindCreate({
+          userId,
+          workspaceId: home,
+          proposalId,
+          agentAuthored: !!skillAuthor.agentUserId,
+          duplicateReviewed: false,
+          profile: {
+            slug: slugifyPropertyKey(kindOp.slug) || kindOp.slug,
+            displayName: kindOp.displayName,
+            profileKind: "kind",
+            ...(Object.keys(uiHints).length > 0 ? { uiHints } : {}),
+            ...(kindOp.entityScope ? { entityScope: kindOp.entityScope } : {}),
+          },
+          kindFields: checked.flatMap((c) => ("field" in c ? [c.field] : [])),
+        });
+        if (!made.profileId || !made.slug) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `define_kind "${kindOp.slug}" did not apply`,
+          });
+        }
+        if (made.existing && made.existingOwnerId !== proposalId) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `define_kind: a kind "${made.slug}" already exists here; approval never adopts it`,
+          });
+        }
+        return { id: made.profileId, slug: made.slug, linked: made.existing };
+      },
+    },
+
+    // A kind's LIFECYCLE, through the lifecycle declaration's approval half
+    // (`applyKindLifecycle`): the preflight and the authority floor re-run on
+    // the approver, the field and the declaration in one transaction.
+    lifecycleCaller: {
+      declare: async (lifecycleOp) => {
+        const proposalId = domainProposalId("declare_lifecycle");
+        const { applyKindLifecycle } =
+          await import("../services/lifecycle/declare-kind-lifecycle.js");
+        const applied = await applyKindLifecycle({
+          approverUserId: userId,
+          sourceProposalId: proposalId,
+          input: {
+            profileId: lifecycleOp.profileId,
+            ...(lifecycleOp.property ? { property: lifecycleOp.property } : {}),
+            options: lifecycleOp.options,
+            ...(lifecycleOp.initialStatus
+              ? { initialStatus: lifecycleOp.initialStatus }
+              : {}),
+          },
+        });
+        return { propertyDefId: applied.propertyDefId };
+      },
+    },
+
     // A playbook's UI: the generated cell, through the ONE cell door
     // (`defineCell` runs the mount and sandbox checks again on the source
     // the reviewer approved). Never overwrites a cell of the same key that
@@ -109,6 +312,9 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
             message: `create_cell: "${contentKind}" is not a content kind (${CONTENT_KINDS.join(", ")})`,
           });
         }
+        if (cellOp.workspaceId && cellOp.workspaceId !== workspaceId) {
+          await membershipIn(cellOp.workspaceId);
+        }
         const existing = await readStoredCellContent({
           name: cellOp.name,
           workspaceId: cellOp.workspaceId,
@@ -117,6 +323,20 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           throw new TRPCError({
             code: "CONFLICT",
             message: `create_cell: a cell "${cellTypeKeyFor(cellOp.name)}" already exists here; approval never overwrites it`,
+          });
+        }
+        // Approving makes the cell live: an owner or admin of its space (a
+        // pod admin for a pod-wide one) only (founder, 7 Dec 2026).
+        const { cellLiveRefusal } =
+          await import("../services/cells/cell-live-authority.js");
+        const notLive = await cellLiveRefusal(
+          userId,
+          cellOp.workspaceId ?? null
+        );
+        if (notLive) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: `create_cell: ${notLive.error}`,
           });
         }
         const defined = await defineCell({
@@ -269,46 +489,65 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
 
     automationCaller: {
       create: async (automationOp) => {
-        const { materializeApprovedAutomation } =
+        const { materializeAutomationForPrincipal } =
           await import("../routers/automations.js");
-        // `materializeApprovedAutomation` runs
-        // `prepareAutomationForMaterialization` — the ONE existing flow
-        // validator (services/automations/validate-flow.ts). An invalid
-        // flowDefinition throws here.
-        //
-        // The `status: "draft"` stated below IS the "materialize DISABLED"
-        // guarantee: `automations.status` (not an `enabled` column) decides
-        // whether a trigger can fire. `materializeApprovedAutomation` keeps a
-        // STATED status (it no longer forces draft), so this call must state it.
+        const { withoutServerOwnedAutomationMetadata } =
+          await import("../services/automations/server-metadata.js");
+        // The trigger config is the op's own (`triggerConfig`, the door's
+        // place for it), else the one INSIDE the flow
+        // (`flowDefinition.triggerConfig`). The preflight
+        // (`validatePlanOperations`) refuses an EVENT automation without
+        // `triggerConfig.eventPattern`, so `{}` here is only ever a cron /
+        // webhook / manual trigger that needs none.
         const flow = automationOp.flowDefinition as {
-          nodes?: unknown;
-          edges?: unknown;
           triggerConfig?: Record<string, unknown>;
         } | null;
-        const stableId = randomUUID();
-        const created = await materializeApprovedAutomation({
+        if (
+          automationOp.workspaceId &&
+          automationOp.workspaceId !== workspaceId
+        ) {
+          await membershipIn(automationOp.workspaceId);
+        }
+        const created = await materializeAutomationForPrincipal({
           database,
           definition: {
-            workspaceId,
+            workspaceId: automationOp.workspaceId ?? workspaceId,
             name: automationOp.name,
             ...(automationOp.description
               ? { description: automationOp.description }
               : {}),
             triggerType: automationOp.triggerType,
-            // The op carries its trigger config INSIDE the flow
-            // (`flowDefinition.triggerConfig`). The preflight
-            // (`validatePlanOperations`) refuses an EVENT automation without
-            // `triggerConfig.eventPattern`, so `{}` here is only ever a
-            // cron / webhook / manual trigger that needs none.
-            triggerConfig: flow?.triggerConfig ?? {},
+            triggerConfig:
+              automationOp.triggerConfig ?? flow?.triggerConfig ?? {},
             flowDefinition: automationOp.flowDefinition as {
               nodes: Array<Record<string, unknown>>;
               edges: Array<Record<string, unknown>>;
             },
-            status: "draft",
+            // The rest of the door's body, as the op wrote it: its
+            // `dataContract` and other metadata (server-owned keys are never
+            // the caller's, as at `automations.create`), its state.
+            ...(automationOp.metadata
+              ? {
+                  metadata: withoutServerOwnedAutomationMetadata(
+                    automationOp.metadata
+                  ),
+                }
+              : {}),
+            ...(automationOp.state ? { state: automationOp.state } : {}),
+            // A batch no person reviewed (a direct capture, an import) writes
+            // drafts: its ops may be structured from pasted content.
+            status: !skillAuthor.personApproved
+              ? "draft"
+              : automationOp.enabled === undefined
+                ? undefined
+                : automationOp.enabled
+                  ? "active"
+                  : "draft",
           },
-          agentUserId: userId,
-          stableId,
+          createdBy: ownerUserId,
+          agentUserId: skillAuthor.agentUserId,
+          personApproved: skillAuthor.personApproved,
+          stableId: randomUUID(),
         });
         if (!created) {
           throw new TRPCError({
@@ -344,48 +583,52 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
       },
     },
 
-    // A DRAFT process (`create_playbook`), through the EXISTING
+    // A process (`create_playbook`), through the EXISTING
     // `playbooks.create` door — the same caller shape the playbook approval
     // executor builds (`executors/playbook.ts`), membership-floored. No
     // agentUserId: the governance decision was already made for the graph, so
     // the re-entrant door grants instead of filing a second proposal.
     playbookCaller: {
       create: async (playbookOp) => {
-        if (!workspaceId) {
+        const playbookWorkspaceId = playbookOp.workspaceId ?? workspaceId;
+        if (!playbookWorkspaceId) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message:
               "create_playbook needs a workspace: a process lives in a space.",
           });
         }
-        const { getWorkspaceMembership } = await import("@synap/database");
-        const membership = await getWorkspaceMembership(
-          database as Parameters<typeof getWorkspaceMembership>[0],
-          workspaceId,
-          userId
-        );
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
+        const membership = await membershipIn(playbookWorkspaceId);
+        // The one birth decision. A batch no person reviewed may be
+        // structured from pasted content, so it is judged as an agent's.
+        const status = statusAtCreate({
+          requested: playbookOp.status,
+          personApproved: skillAuthor.personApproved,
+          actorIsAgent: true,
+        });
         const { playbooksRouter } = await import("../routers/playbooks.js");
         const caller = playbooksRouter.createCaller({
           db: database,
           authenticated: true as const,
           userId,
-          workspaceId,
+          workspaceId: playbookWorkspaceId,
           workspaceRole: membership.role,
         } as unknown as Parameters<typeof playbooksRouter.createCaller>[0]);
+        // The whole definition, passed through: the door parses it with its
+        // own schema (stages, outputs, activators, criteria...). The plan's
+        // own keys (`op`, `ref`, `subjectProfileRef`, `workspaceRef`,
+        // `workspaceId`) never reach it; the status is this caller's.
+        const { planPlaybookDefinition } =
+          await import("../services/capture-agent/capture-plan.js");
+        const { status: _asked, ...body } = planPlaybookDefinition(playbookOp);
         const created = await caller.create({
+          ...(body as Omit<
+            Parameters<typeof caller.create>[0],
+            "status" | "name" | "goalTemplate"
+          >),
           name: playbookOp.name,
-          ...(playbookOp.description
-            ? { description: playbookOp.description }
-            : {}),
           goalTemplate: playbookOp.goalTemplate,
-          subjectProfile: playbookOp.subjectProfile,
-          status: "draft",
+          status,
         });
         if (created.status !== "created" || !created.playbook) {
           throw new TRPCError({
@@ -393,7 +636,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
             message: `create_playbook did not apply (${created.status})`,
           });
         }
-        return { id: created.playbook.id };
+        return { id: created.playbook.id, status };
       },
     },
 
@@ -408,28 +651,12 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
     // list live. Kinds: the op's slugs, else the members' own kinds.
     viewCaller: {
       create: async (viewOp) => {
-        const {
-          getWorkspaceMembership,
-          ProfileResolutionService,
-          entities,
-          inArray,
-        } = await import("@synap/database");
+        const { ProfileResolutionService, entities, inArray } =
+          await import("@synap/database");
         const viewWorkspaceId = viewOp.workspaceId ?? workspaceId;
-        let workspaceRole = "owner";
-        if (viewWorkspaceId) {
-          const membership = await getWorkspaceMembership(
-            database as Parameters<typeof getWorkspaceMembership>[0],
-            viewWorkspaceId,
-            userId
-          );
-          if (!membership) {
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: "No workspace access",
-            });
-          }
-          workspaceRole = membership.role;
-        }
+        const workspaceRole = viewWorkspaceId
+          ? (await membershipIn(viewWorkspaceId)).role
+          : "owner";
 
         const scopeProfileIds = new Set<string>();
         if (viewOp.scopeProfileSlugs?.length) {
@@ -465,6 +692,30 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           });
         }
 
+        // A view with a stable key (an import's views): the one the pod
+        // already holds under that key, in that space and project pin, is
+        // reused, never made twice (a re-import finds what its first run made).
+        if (viewOp.stableKey) {
+          const { views, and, eq, isNull, drizzleSql } =
+            await import("@synap/database");
+          const [held] = await database
+            .select({ id: views.id })
+            .from(views)
+            .where(
+              and(
+                viewWorkspaceId
+                  ? eq(views.workspaceId, viewWorkspaceId)
+                  : isNull(views.workspaceId),
+                viewOp.projectId
+                  ? eq(views.projectId, viewOp.projectId)
+                  : isNull(views.projectId),
+                drizzleSql`${views.metadata} ->> 'importKey' = ${viewOp.stableKey}`
+              )
+            )
+            .limit(1);
+          if (held) return { id: held.id, linked: true };
+        }
+
         const { viewsRouter } = await import("../routers/views.js");
         const caller = viewsRouter.createCaller({
           db: database,
@@ -480,6 +731,12 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           scopeProfileIds: [...scopeProfileIds],
           ...(viewOp.entityIds.length > 0
             ? { query: { entityIds: viewOp.entityIds } }
+            : viewOp.filters?.length
+              ? { query: { filters: viewOp.filters } }
+              : {}),
+          ...(viewOp.projectId ? { projectId: viewOp.projectId } : {}),
+          ...(viewOp.stableKey
+            ? { metadata: { importKey: viewOp.stableKey } }
             : {}),
           config: {
             ...(viewOp.config ?? {}),

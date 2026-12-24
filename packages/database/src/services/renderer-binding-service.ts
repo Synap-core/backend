@@ -60,6 +60,8 @@ export interface RendererBindingKey {
   userId?: string | null;
   /** REQUIRED for `scopeKind: 'workspace'`; must be absent otherwise. */
   workspaceId?: string | null;
+  /** REQUIRED for `scopeKind: 'project'` (0487); must be absent otherwise. */
+  projectId?: string | null;
   /** Entity subjects: the profile slug. Everything else: the object-nav kind. */
   subjectKind: string;
   /** `null`/omitted = the whole KIND. A value pins ONE object. */
@@ -98,12 +100,21 @@ export type RevokeRendererBindingInput = RendererBindingKey & {
  */
 function assertBindingShape(key: RendererBindingKey): void {
   const { scopeKind, userId, workspaceId } = key;
+  const projectId = key.projectId ?? null;
   if (scopeKind === "user" && !userId) {
     throw new Error("renderer binding: scope 'user' requires a userId");
   }
   if (scopeKind === "workspace" && !workspaceId) {
     throw new Error(
       "renderer binding: scope 'workspace' requires a workspaceId"
+    );
+  }
+  if (scopeKind === "project" && !projectId) {
+    throw new Error("renderer binding: scope 'project' requires a projectId");
+  }
+  if (scopeKind !== "project" && projectId) {
+    throw new Error(
+      `renderer binding: scope '${scopeKind}' must not carry a projectId`
     );
   }
   if (scopeKind !== "user" && userId) {
@@ -200,6 +211,9 @@ function activeRowWhere(key: RendererBindingKey) {
     sql`coalesce(${rendererBindings.workspaceId}::text, '') = ${
       key.workspaceId ?? ""
     }`,
+    sql`coalesce(${rendererBindings.projectId}::text, '') = ${
+      key.projectId ?? ""
+    }`,
     eq(rendererBindings.subjectKind, key.subjectKind),
     sql`coalesce(${rendererBindings.subjectId}, '') = ${key.subjectId ?? ""}`,
     eq(rendererBindings.contentKind, key.contentKind),
@@ -252,6 +266,8 @@ async function bindOnce(
         userId: input.scopeKind === "user" ? (input.userId ?? null) : null,
         workspaceId:
           input.scopeKind === "workspace" ? (input.workspaceId ?? null) : null,
+        projectId:
+          input.scopeKind === "project" ? (input.projectId ?? null) : null,
         subjectKind: input.subjectKind,
         subjectId: input.subjectId ?? null,
         contentKind: input.contentKind,

@@ -10,8 +10,11 @@
  *   suspect — the newest backup run saw a data drop (0 users / entities
  *             halved): it was kept aside and NOT pushed. Most urgent: the live
  *             pod may have lost its data.
- *   failed  — the newest backup run failed, or the newest restore drill went
- *             red (a backup that does not restore is not a backup).
+ *   failed  — the newest backup run failed, the newest restore drill went
+ *             red (a backup that does not restore is not a backup), or the
+ *             newest daily read check (kind `integrity`, migration 0517)
+ *             found rows Postgres cannot read (finding b5cac3b8: the next
+ *             dump of that table will fail, and a copy of it may be wrong).
  *   stale   — no successful backup within STALE_AFTER_MS.
  *   never   — no backup run was ever recorded.
  *   ok      — otherwise. `offsite` says whether that success reached the
@@ -49,7 +52,10 @@ export interface BackupRunSummary {
   fingerprint: string | null;
   /** Restored fingerprint (drills only). */
   drillFingerprint: string | null;
-  /** Short reason for a failed / suspect run. Withheld from the public route. */
+  /**
+   * Short reason for a failed / suspect run; for a read check, the tables
+   * read or the unreadable rows. Withheld from the public route.
+   */
   detail: string | null;
 }
 
@@ -60,8 +66,26 @@ export interface BackupStatus {
   lastBackup: BackupRunSummary | null;
   lastSuccess: BackupRunSummary | null;
   lastDrill: BackupRunSummary | null;
+  /** The newest daily read check (deploy/pgdata-safety.sh backup_integrity). */
+  lastIntegrity: BackupRunSummary | null;
+  /** The newest runs, backups and drills, newest first (at most RECENT_RUNS). */
+  recent: BackupRunEntry[];
+  /**
+   * How often a backup runs, as the ledger shows it: the median gap between
+   * the newest backup runs, in minutes; null with fewer than three runs. Read
+   * from what ran, never from a setting the pod cannot see.
+   */
+  cadenceMinutes: number | null;
   staleAfterHours: number;
 }
+
+/** One run of the ledger, with what it was. */
+export interface BackupRunEntry extends BackupRunSummary {
+  kind: "backup" | "drill";
+}
+
+/** How many runs `recent` carries. */
+export const RECENT_BACKUP_RUNS = 5;
 
 function iso(v: Date | string): string {
   return (v instanceof Date ? v : new Date(v)).toISOString();
@@ -81,6 +105,27 @@ function summarize(row: BackupRunDbRow | undefined): BackupRunSummary | null {
   };
 }
 
+/**
+ * The median gap between the newest backup runs (newest first), in whole
+ * minutes; null with fewer than three runs. A skipped or failed run counts:
+ * the loop ran.
+ */
+export function backupCadenceMinutes(
+  backupsNewestFirst: ReadonlyArray<BackupRunDbRow>
+): number | null {
+  const times = backupsNewestFirst
+    .slice(0, 7)
+    .map((r) => +new Date(r.started_at));
+  if (times.length < 3) return null;
+  const gaps = times
+    .slice(1)
+    .map((t, i) => times[i] - t)
+    .filter((g) => g > 0)
+    .sort((a, b) => a - b);
+  if (gaps.length < 2) return null;
+  return Math.round(gaps[Math.floor(gaps.length / 2)] / 60_000);
+}
+
 /** Pure projection. `rows` may come in any order. */
 export function projectBackupStatus(
   rows: ReadonlyArray<BackupRunDbRow>,
@@ -93,11 +138,18 @@ export function projectBackupStatus(
   const lastBackup = summarize(backups[0]);
   const lastSuccess = summarize(backups.find((r) => r.status === "ok"));
   const lastDrill = summarize(newestFirst.find((r) => r.kind === "drill"));
+  const lastIntegrity = summarize(
+    newestFirst.find((r) => r.kind === "integrity")
+  );
 
   let status: BackupHealth;
   if (!lastBackup) status = "never";
   else if (lastBackup.status === "suspect") status = "suspect";
-  else if (lastBackup.status === "failed" || lastDrill?.status === "failed")
+  else if (
+    lastBackup.status === "failed" ||
+    lastDrill?.status === "failed" ||
+    lastIntegrity?.status === "failed"
+  )
     status = "failed";
   else if (
     !lastSuccess ||
@@ -106,12 +158,22 @@ export function projectBackupStatus(
     status = "stale";
   else status = "ok";
 
+  const recent = newestFirst
+    .filter((r) => r.kind === "backup" || r.kind === "drill")
+    .slice(0, RECENT_BACKUP_RUNS)
+    .map((r) => ({
+      ...(summarize(r) as BackupRunSummary),
+      kind: r.kind as BackupRunEntry["kind"],
+    }));
   return {
     status,
     offsite: Boolean(lastSuccess?.snapshotId),
     lastBackup,
     lastSuccess,
     lastDrill,
+    lastIntegrity,
+    recent,
+    cadenceMinutes: backupCadenceMinutes(backups),
     staleAfterHours: BACKUP_STALE_AFTER_MS / 3_600_000,
   };
 }

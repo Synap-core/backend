@@ -29,6 +29,17 @@ export const RUNNER_STATES = [
 ] as const;
 export type RunnerState = (typeof RUNNER_STATES)[number];
 
+/**
+ * THE live window: a runner reads as LIVE while it was seen within this many
+ * seconds and did not say `ended`. One number for the pod's SQL rule
+ * (`runnerLiveSql`, @synap/database) and every client that re-reads a
+ * runner's `lastSeenAt` (the session room model). A watcher that keeps
+ * re-waiting is stamped every minute, a worker's run by its worker's
+ * heartbeat every minute; one 90-second wait (the max) plus the gap before
+ * the next fits inside it.
+ */
+export const RUNNER_LIVE_WINDOW_SECONDS = 150;
+
 /** A word a LIVE runner says (an ended one says nothing about now). */
 export type LiveRunnerState = Exclude<RunnerState, "ended">;
 
@@ -75,3 +86,30 @@ export function runnerStateRank(state: string | null | undefined): number {
   const i = RUNNER_STATE_ORDER.indexOf(state as LiveRunnerState);
   return i === -1 ? RUNNER_STATE_ORDER.length : i;
 }
+
+/**
+ * How a worker's run ENDED, as its last call says (`X-Synap-Run-Verdict`,
+ * recorded on its `session_runners` row, 0497), each with what it means.
+ */
+const RUN_VERDICT_ENDS = {
+  done: "it finished its work",
+  blocked: "it stopped on something only a person can clear",
+  failed: "it broke, or ended badly without a verdict",
+} as const;
+export type RunVerdict = keyof typeof RUN_VERDICT_ENDS;
+/**
+ * Every verdict. Not a session or run STATUS set (the status-lists tripwire's
+ * concern): it is what a worker's run says of itself as it ends, whatever
+ * becomes of its session.
+ */
+export const RUN_VERDICTS = Object.keys(
+  RUN_VERDICT_ENDS
+) as ReadonlyArray<RunVerdict>;
+
+/**
+ * Which program launched a run's process, from the program half of its
+ * `X-Synap-Runner` header (`synap-worker/<v>` → `worker`; 0497). Text on the
+ * row, so a new launcher needs no migration; an unknown program records none.
+ */
+export const RUN_LAUNCHERS = ["worker", "waker", "bridge"] as const;
+export type RunLauncher = (typeof RUN_LAUNCHERS)[number];

@@ -29,10 +29,10 @@
  * "Advanced", collapsed, last.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Spinner, Textarea, addToast } from "@heroui/react";
 import { Check, Info, X } from "lucide-react";
-import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
+import { AdminAdvancedPanel } from "../../../_lib/object/advanced-panel";
 import { formatRelative, formatTimestamp } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import {
@@ -81,6 +81,8 @@ import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { DRAWER_CATALOGS, NAME_MARK, drawerT } from "./drawer-copy";
 import type { AskSlot } from "./ask-detail";
 import type { ReviewDetail } from "./review-rows";
+import { ResourceRowError } from "../../components/resource-row";
+import { personError } from "../../../_lib/person-error";
 
 /** Where the viewer is and who they are — the anti-phishing half of a decision. */
 export interface ReviewViewer {
@@ -88,7 +90,14 @@ export interface ReviewViewer {
   identity?: string;
 }
 
-type DrawerDetail = Exclude<ReviewDetail, { kind: "open" }>;
+/**
+ * What the drawer decides: everything but a door out ("open") and a request
+ * to widen a key, which its own page decides (`/access/requests/<id>`).
+ */
+export type DrawerDetail = Exclude<
+  ReviewDetail,
+  { kind: "open" | "access-request" }
+>;
 
 export interface OpenReview {
   detail: DrawerDetail;
@@ -148,6 +157,9 @@ export function ReviewDrawer({ open, ...rest }: ReviewFrameProps) {
             noun={open.noun}
             title={open.title}
             sentence={open.sentence ?? null}
+            // The modal drawer moves focus in: to an ask's question, so the
+            // answer is the next Tab stop.
+            focusOnOpen={open.detail.kind === "ask"}
           />
         ) : undefined
       }
@@ -222,12 +234,19 @@ function RequestHeader({
   noun,
   title,
   sentence,
+  focusOnOpen = false,
 }: {
   family?: RequestFamily;
   noun?: string;
   title: string;
   sentence: string | null;
+  /** Take focus when drawn, and again for each new title. */
+  focusOnOpen?: boolean;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusOnOpen) heading.current?.focus();
+  }, [focusOnOpen, title]);
   return (
     <header className="flex min-w-0 flex-1 flex-col gap-1.5">
       <div className="flex min-w-0 items-start gap-3">
@@ -236,7 +255,11 @@ function RequestHeader({
             <RequestKindTile family={family} noun={noun ?? title} />
           </span>
         )}
-        <h2 className="line-clamp-3 min-w-0 break-words font-heading text-[24px] font-medium leading-tight text-foreground">
+        <h2
+          ref={heading}
+          tabIndex={focusOnOpen ? -1 : undefined}
+          className="line-clamp-3 min-w-0 break-words rounded-sm font-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-[24px] font-medium leading-tight text-foreground"
+        >
           {title}
         </h2>
       </div>
@@ -481,9 +504,17 @@ function Loading({ label }: { label: string }) {
   );
 }
 
-function Unreadable({ message }: { message: string }) {
+function Unreadable({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
   return (
-    <p className="py-8 text-center text-[12.5px] text-status-down">{message}</p>
+    <div className="py-4">
+      <ResourceRowError message={message} onRetry={onRetry} />
+    </div>
   );
 }
 
@@ -686,7 +717,6 @@ function ProposalBody({
       sourceExits={sourceExits}
       sourceState={sourceState}
       workspaceName={workspaceName}
-      identity={viewer.identity}
       onDecided={() => {
         afterDecision();
         void query.refetch();
@@ -747,12 +777,10 @@ function AgentConnectBody({
       />
       <WhyApproval>{t("agent.needsApproval")}</WhyApproval>
       {step.kind === "error" && (
-        <Alert color="danger" title={t("agent.failed")}>
-          {step.message}
-        </Alert>
+        <ResourceRowError message={personError(step, t("agent.failed"))} />
       )}
       <AgentConnectDecision agent={agent} agentType={facts.agentType} />
-      <AdvancedPanel
+      <AdminAdvancedPanel
         ids={[
           { label: rt("detail.proposalId"), value: proposalId },
           { label: t("agent.keyId"), value: facts.keyId },
@@ -797,7 +825,7 @@ function IssuerBody({
       if (err.data?.code === "CONFLICT") {
         addToast({
           title: t("decide.alreadyDecided"),
-          description: err.message,
+          description: personError(err),
           color: "default",
         });
         void utils.trustedIssuers.list.invalidate();
@@ -805,7 +833,7 @@ function IssuerBody({
         onClose();
         return;
       }
-      addToast({ title, description: err.message, color: "danger" });
+      addToast({ title, description: personError(err), color: "danger" });
     };
   // With the proof of presence: an issuer's reach on the pod is governance (W3).
   const approve = useApproveIssuer(
@@ -832,7 +860,12 @@ function IssuerBody({
   if (list.isLoading) return <Loading label={t("issuer.loading")} />;
   const issuer = list.data?.find((i) => i.id === issuerId);
   if (list.error || !issuer)
-    return <Unreadable message={t("issuer.unreadable")} />;
+    return (
+      <Unreadable
+        message={t("issuer.unreadable")}
+        onRetry={() => void list.refetch()}
+      />
+    );
   const via = (issuer.initialRequestData as { requestedVia?: unknown } | null)
     ?.requestedVia;
 
@@ -897,7 +930,7 @@ function IssuerBody({
           />
         </>
       )}
-      <AdvancedPanel
+      <AdminAdvancedPanel
         ids={[
           { label: t("issuer.id"), value: issuer.id },
           { label: t("issuer.url"), value: issuer.issuerUrl },
@@ -944,7 +977,12 @@ function AppRequestBody({
   if (request.isLoading) return <Loading label={t("app.loading")} />;
   const data = request.data;
   if (request.error || !data)
-    return <Unreadable message={t("app.unreadable")} />;
+    return (
+      <Unreadable
+        message={t("app.unreadable")}
+        onRetry={() => void request.refetch()}
+      />
+    );
   const isPending = data.status === "pending";
 
   // An account link: the decision is about a person, not an origin.
@@ -966,9 +1004,10 @@ function AppRequestBody({
         ) : null}
         <ConnectionRequestDetails data={data} isPending={isPending} />
         {review.actionError && (
-          <Alert color="danger" title={t("decide.failed")}>
-            {review.actionError}
-          </Alert>
+          <ResourceRowError
+            message={t("decide.failed")}
+            hint={<p className="text-[12.5px]">{review.actionError}</p>}
+          />
         )}
         {isPending && data.canReview ? (
           <DecideButtons
@@ -982,7 +1021,7 @@ function AppRequestBody({
             minReason={3}
           />
         ) : null}
-        <AdvancedPanel
+        <AdminAdvancedPanel
           ids={[
             { label: t("app.requestId"), value: data.id },
             { label: t("app.appId"), value: data.clientId },
@@ -1022,9 +1061,10 @@ function AppRequestBody({
         </Alert>
       )}
       {review.actionError && (
-        <Alert color="danger" title={t("decide.failed")}>
-          {review.actionError}
-        </Alert>
+        <ResourceRowError
+          message={t("decide.failed")}
+          hint={<p className="text-[12.5px]">{review.actionError}</p>}
+        />
       )}
       {isPending && data.canReview ? (
         <DecideButtons
@@ -1036,7 +1076,7 @@ function AppRequestBody({
           minReason={3}
         />
       ) : null}
-      <AdvancedPanel
+      <AdminAdvancedPanel
         ids={[
           { label: t("app.requestId"), value: data.id },
           { label: t("app.appId"), value: data.clientId },

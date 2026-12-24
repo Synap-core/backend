@@ -125,11 +125,12 @@ function summarizeCapability(definition: Def): MarketInstallSummary {
   }
   return {
     workspace: "optional",
-    adds: [
-      ...part("capability", [def]),
-      ...part("tool", asArray(def.tools)),
-      ...part("skill", asArray(def.skills)),
-    ],
+    // A person installs ONE tool (the capability) and gets its actions (its
+    // verbs, `skills[]`). Its `tools[]` rows are how it connects (a provider,
+    // a key, each way to connect a row of its own): plumbing, never a second
+    // or third "tool" in the preview (founder dogfood of B1, 10 Dec 2026).
+    // `verb` is the vocabulary's token for an action (`resolveObjectNoun`).
+    adds: [...part("capability", [def]), ...part("verb", asArray(def.skills))],
     notices,
     params: paramsOf(def),
   };

@@ -17,14 +17,24 @@ export function CopyButton({
   copiedLabel = "Copied",
   size = "sm",
   variant = "flat",
+  color = "default",
   ariaLabel,
+  onResult,
 }: {
   text: string;
   label: string;
   copiedLabel?: string;
   size?: "sm" | "md";
-  variant?: "flat" | "light";
+  variant?: "flat" | "light" | "solid";
+  /** `primary` = the dialog's ONE filled act. */
+  color?: "default" | "primary";
   ariaLabel?: string;
+  /**
+   * Told whether the clipboard took the text: a caller that must say so
+   * (a live region, a failure line) hears it here; the button itself still
+   * reads "Copied" only on success.
+   */
+  onResult?: (ok: boolean) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -32,8 +42,10 @@ export function CopyButton({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
+      onResult?.(true);
     } catch {
       // A rejected clipboard write must not say "Copied".
+      onResult?.(false);
     }
   };
   const Icon = copied ? Check : Copy;
@@ -41,6 +53,7 @@ export function CopyButton({
     <Button
       size={size}
       variant={variant}
+      color={color}
       radius="md"
       startContent={<Icon className="h-3.5 w-3.5" />}
       onPress={() => void copy()}
@@ -82,5 +95,6 @@ export function ErrorNote({
 
 /** The technical detail of a caught error, for "Copy details" only. */
 export function errorDetail(err: unknown): string {
+  // raw-detail: only ever handed to "Copy details", never drawn
   return err instanceof Error ? err.message : String(err);
 }

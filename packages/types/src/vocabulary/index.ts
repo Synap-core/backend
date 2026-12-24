@@ -58,6 +58,9 @@ import type { NeedsYouBucket } from "../needs-you/buckets.js";
 import type { NeedsYouFold } from "../needs-you/rule.js";
 import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
+import type { DeviceStatus } from "../device-manifest/index.js";
+import type { CliUpdateRefusal } from "../host-jobs/index.js";
+import type { RunEndResult } from "../run-activity/live.js";
 import type { ProcessNeed } from "../processes/read.js";
 import { canonicalNeedSlug, parseNeedRef } from "../needs/index.js";
 import type {
@@ -80,6 +83,7 @@ import type {
   PullRequestChecks,
   PullRequestState,
 } from "../events/pr-state.js";
+import type { PlanStepOutcome } from "../proposals/index.js";
 
 /**
  * The object-kind identity registry lives in `./object-kinds` and is re-exported
@@ -89,12 +93,16 @@ import type {
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
+export * from "./object-tones.js";
 
 /** AI tool name → label, in three moods (`resolveToolLabel`). */
 export * from "./tool-labels.js";
 
 /** The shell's destination words and the Inbox's filters (founder 2A / 3A). */
 export * from "./destinations.js";
+
+/** Why an agent's run cannot start: code, held or transient, words, the door that clears it. */
+export * from "./cannot-run-words.js";
 
 /** A document embed's noun and label (`resolveEmbedWords`, over `describeEmbed`). */
 export * from "./embed-words.js";
@@ -111,6 +119,9 @@ export * from "./event-family-words.js";
 /** Where a grant reaches: "Everywhere in your pod", "Sales and Finance" (`resolvePlaceLabel`). */
 export * from "./place-words.js";
 
+/** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
+export * from "./document-format-words.js";
+
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
 
@@ -119,6 +130,12 @@ export * from "./package-words.js";
 
 /** A draft decided in place: its state from the proposal's status, approve / discard (`./draft-words.ts`). */
 export * from "./draft-words.js";
+
+/** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
+export * from "./kind-words.js";
+
+/** THE search grammar: scopes, signs, phrases, filters, negation and kind words of a typed query (`./search-grammar.ts`). */
+export * from "./search-grammar.js";
 
 /**
  * Words a sentence-cased token must still spell the way people write them —
@@ -363,6 +380,10 @@ const ACTION_VERB_ROWS = {
   // shape, not an act, and humanized it leaked as a verb ("Graph …").
   "capture.graph": { imperative: "Capture", past: "Captured" },
   "import.graph": { imperative: "Import", past: "Imported" },
+  // What a capture's request does, said of what it keeps ("Save 3
+  // decisions", `proposals/readings/capture.ts`): a person reads that the
+  // agent saves what it learned, not that it imports a graph (plan 3.2).
+  save: { imperative: "Save", past: "Saved" },
   send: { imperative: "Send", past: "Sent", progressive: "Sending" },
   // The draft decisions' words are defined ONCE, in `./draft-words.ts` (a
   // dependency-free leaf the SDK vendors for generated apps): approve here and
@@ -424,8 +445,10 @@ const ACTION_VERB_ROWS = {
   // they cannot pay; `upgrade` also covers renewing a plan that has no AI.
   top_up: { imperative: "Top up", past: "Topped up" },
   upgrade: { imperative: "Upgrade", past: "Upgraded" },
-  ask_admin: { imperative: "Ask admin", past: "Asked admin" },
+  ask_admin: { imperative: "Ask an admin", past: "Asked an admin" },
   fix_payment: { imperative: "Fix payment", past: "Fixed payment" },
+  // The pod reached the monthly AI spending limit its owner set.
+  raise_limit: { imperative: "Raise the limit", past: "Raised the limit" },
   // Put a REJECTED proposal back in the queue — the inverse of reject. Without
   // a row `resolveActionLabel("reopen", …)` fell through to `humanizeToken`,
   // which has no tense and only spelled "Reopen" by luck.
@@ -527,6 +550,10 @@ const ACTION_VERB_ROWS = {
   // taking them back out (a `belongs_to_project` link delete). One verb pair
   // for the act a person names "filing"; never "Link"/"Delete".
   file_entities: { imperative: "File", past: "Filed" },
+  // A computer's ask that an agent already working on it also wear a role
+  // (`agent/wear_role`, 0530). With the preposition below it reads "Add a
+  // role for "Claude Code on devbox"": the role itself is the reading's body.
+  wear_role: { imperative: "Add a role", past: "Added a role" },
   // An agent's held-writes pack (`agent/held_writes`, past its daily write
   // ceiling): a state the writes are in, not a verb a person performs, so both
   // moods read the same. Titled as a LEAD (`ACTION_TITLE_LEADS`): "Writes held
@@ -722,6 +749,12 @@ const ACTION_VERB_ROWS = {
   // The design door (`design.apply`, matched on its last segment): an
   // agent's ops applied to a design. Humanized, the receipt said "Apply".
   apply: { imperative: "Apply", past: "Applied" },
+  // A board change (`whiteboard/update_shapes`, `delete_shapes`): without rows
+  // the proposalType humanized to "Update shapes" in every language, composed
+  // `Update shapes Whiteboard "…"`. Like `section_update`, the verb names the
+  // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
+  update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
+  delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -752,6 +785,9 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   session_narrative_update: "of",
   refresher_section_update: "in",
   widen_scopes: "for",
+  wear_role: "for",
+  update_shapes: "in",
+  delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**
@@ -935,6 +971,9 @@ export const LINEAGE_EDGE_LABELS: Readonly<
   // the add-on runs through its base. From the base's side the row is the
   // add-on that extends it.
   extends: { outgoing: "Add-on of", incoming: "Extended by" },
+  // <anchor> --attaches--> view|document|cell_instance: a screen
+  // put on the object. From the surface's side the row is the object it is on.
+  attaches: { outgoing: "Shows", incoming: "Shown on" },
 };
 
 export function resolveLineageEdgeLabel(
@@ -1012,9 +1051,7 @@ const OBJECT_NOUN_ROWS = {
   // The D3 nouns of making and connecting (founder, 2026-10-31, decision
   // 985a59a8, plan appendix dd15a7b0 M5). None is a registry kind: each names
   // an object the registry has no row for, so each is a backend-only noun.
-  // A skill rule, the standing instruction a person writes for agents (D2).
-  // "Automation" is the `automation` kind; the two never share a word.
-  rule: "Rule",
+  // (A skill rule, "Rule", became a registry kind with Know-how, 11 Dec 2026.)
   // Something you open IN Synap (a built-in surface, a space's own front end:
   // CRM, Calendar). The outside software holding a grant is the `application`
   // kind, "Connected app" (N4).
@@ -1028,10 +1065,20 @@ const OBJECT_NOUN_ROWS = {
   // A card bound to a kind's slot (a renderer binding) is a "Display" (N2).
   // Renderer stays an engine word.
   renderer: "Display",
+  // A renderer BUNDLE as a package (`RENDERER_BUNDLE_KIND`, decision
+  // d69849d3: a pod holds several "packs"): what a `market.install` of one
+  // asks the person to install. Humanized it read "Renderer bundle", and its
+  // install request read "Install Tool" (finding bc420849).
+  "renderer-bundle": "Renderer pack",
   // "Room" is the conversation only; the intake review is a "Review" (DP8,
   // plan appendix e7308ad5).
   room: "Room",
   review: "Review",
+  // The intake type (`INTAKE_TYPES`) a code host brings in: "What comes in:
+  // Code activity". A mass noun: one and several read the same. Generic on
+  // purpose (rules/agnostic-backend): a code host's package names its own
+  // pull requests and checks in its words, never this door.
+  "code-activity": "Code activity",
   // One devbox gate job a session ran (`devboxJobs` on the session read,
   // backend#637): what a person reads as "its test runs", never a job's name
   // (D-R4). Humanized it read "Test run" in every locale.
@@ -1041,6 +1088,50 @@ const OBJECT_NOUN_ROWS = {
   // each until the person's yes. A session by kind, but the person names it
   // by its role ("Start an orchestrator"); `orchestrated_by` is its edge.
   orchestrator: "Orchestrator",
+  // The surface bodies the registry has no kind for (`SurfaceBody`,
+  // `@synap-core/types/surfaces`): an object's Surfaces list names each by
+  // its body (`surfaceBodyLabel`). A `view` row of type bento or whiteboard,
+  // a `document` of type html, a published Site.
+  html: "HTML artifact",
+  bento: "Bento",
+  whiteboard: "Whiteboard",
+  site: "Site",
+  // The kinds of a device (`DEVICE_KINDS`, `@synap-core/types/device-manifest`)
+  // that the registry has no kind for: the Devices page names a device's kind
+  // through `resolveObjectNoun(kind)`. `computer` is an alias of `machine`
+  // (OBJECT_KIND_ALIASES): one word for a computer.
+  vm: "Virtual machine",
+  container: "Container",
+  cloud_server: "Cloud server",
+  storage: "Storage",
+  phone: "Phone",
+  printer: "Printer",
+  camera: "Camera",
+  sensor: "Sensor",
+  // `other` keeps the word it humanized to, so no other "other" token reads
+  // differently; only its French is new.
+  other: "Other",
+  // The subjects a person gives a machine or an agent from the key editor
+  // (`GRANT_SUBJECT_CATALOG`, Access in pod admin P0, 29 Nov 2026) that the
+  // registry has no kind for. Each humanized to the same English before; the
+  // row gives it its French.
+  // A role worn by a record (the `facet` subject, "Users see Role, not
+  // Facet"). Not the `role` grant subject's stored role definitions' kind.
+  role: "Role",
+  // What is installed on a person's computers (`installations`, 0409).
+  installation: "Installation",
+  // A person's own settings and what they last opened (`user_preferences`).
+  preference: "Preference",
+  // The `skill` grant subject: the instructions an agent loads (and the runs
+  // of a box skill). The `skill` KIND reads "Tool" (founder D2), as does the
+  // `tool` subject (integrations), so a permission row needs the word the
+  // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
+  agent_skill: "Skill",
+  // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
+  // `object` marker kind of markdown-core): until the lookup names it, an
+  // unlabelled one reads as this noun. It humanized to "Object" before; the
+  // row gives it its French.
+  object: "Object",
 } satisfies Readonly<Record<string, string>>;
 
 export const OBJECT_NOUNS: Readonly<Record<string, string>> = OBJECT_NOUN_ROWS;
@@ -1074,15 +1165,34 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   "ui-design": "UI designs",
   okr: "OKRs",
   verb: "Actions",
-  rule: "Rules",
   app: "Apps",
   connection: "Accounts",
   profile: "Kinds",
   renderer: "Displays",
+  "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
+  "code-activity": "Code activity",
   test_run: "Test runs",
   orchestrator: "Orchestrators",
+  html: "HTML artifacts",
+  bento: "Bentos",
+  whiteboard: "Whiteboards",
+  site: "Sites",
+  vm: "Virtual machines",
+  container: "Containers",
+  cloud_server: "Cloud servers",
+  storage: "Storage",
+  phone: "Phones",
+  printer: "Printers",
+  camera: "Cameras",
+  sensor: "Sensors",
+  other: "Others",
+  role: "Roles",
+  installation: "Installations",
+  preference: "Preferences",
+  agent_skill: "Skills",
+  object: "Objects",
 };
 
 // A backend-only noun never shares a slug with a registry kind: both live in
@@ -1353,6 +1463,10 @@ export function buildObjectActionTitle(params: {
   // reaching it were written by the pod, in English.
   const verbEn = resolveActionLabel(actionToken, mood, "en");
   const verb = resolveActionLabel(actionToken, mood, locale);
+  // A name that is already the door's sentence for this verb (`Create
+  // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
+  // wrapping it again read "Create Create Knowledge …".
+  if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
     return lead ? t("vocabulary.title.lead", { verb, name: lead }) : verb;
@@ -1478,16 +1592,23 @@ const BUILD_TAG_TOKEN =
   /^(?:(?:local|build)-[0-9a-f]{7,}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{12,})$/i;
 
 /**
- * One word that is a machine token, not a name. Narrow ON PURPOSE — a false
- * positive deletes a real name from the title a person approves:
+ * THE door for "is this string a machine token, not a name a person can
+ * read" — one word only. Every surface that is about to show a stored name
+ * (a session title, a graph neighbour's name) asks this instead of keeping
+ * its own id pattern. Narrow ON PURPOSE — a false positive deletes a real
+ * name from what a person reads:
  *   - a UUID, a build tag (above);
  *   - a dotted id whose last segment is a known ACTION (`entity.create`,
  *     `gmail.send`) — so `report.pdf`, `synap.live`, `j.doe` stay names;
- *   - a snake_case slug only when the object is a Tool, whose identity IS its
- *     key (`routines_horizon`) — `meeting_notes` names a document.
+ *   - a snake_case slug only when `noun` is the Tool noun, whose identity IS
+ *     its key (`routines_horizon`) — `meeting_notes` names a document. With
+ *     no `noun` a snake_case slug is a name.
+ * Surrounding whitespace is ignored; an empty string is not a token (an
+ * empty name is the caller's own case).
  */
-function isMachineToken(text: string, noun: string): boolean {
-  if (/\s/.test(text)) return false;
+export function isMachineToken(raw: string, noun = ""): boolean {
+  const text = raw.trim();
+  if (!text || /\s/.test(text)) return false;
   if (UUID_TOKEN.test(text) || BUILD_TAG_TOKEN.test(text)) return true;
   if (DOTTED_TOKEN.test(text)) {
     return text.slice(text.lastIndexOf(".") + 1) in ACTION_VERBS;
@@ -1496,6 +1617,28 @@ function isMachineToken(text: string, noun: string): boolean {
     SNAKE_TOKEN.test(text) &&
     noun !== "" &&
     noun === resolveObjectNoun("capability")
+  );
+}
+
+/**
+ * `<Verb> [<Noun>] "<name>"[ + N more]`: the shape a title door writes, handed
+ * back as an object's name. Needs the verb, an optional one-or-two-word noun
+ * and a closing quote, so "Create landing page" stays a name.
+ */
+function isDoorSentence(
+  name: string | null | undefined,
+  verbEn: string
+): boolean {
+  const text = (name ?? "").trim();
+  if (!verbEn || !text.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)) {
+    return false;
+  }
+  const quoted = text
+    .slice(verbEn.length + 1)
+    .match(/^(?:[^"\s]+ ){0,2}"(.+)"(?: \+ \d+ more)?$/);
+  // A verb inside the quotes is the nested echo `nameSlot` already unwraps.
+  return (
+    !!quoted && !quoted[1]!.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)
   );
 }
 
@@ -1768,6 +1911,9 @@ const STATUS_LABEL_ROWS = {
   // owing the person an open slot (automation_runs / playbook_runs). Not
   // failed, not running — waiting on the human.
   waiting_on_you: "Waiting on you",
+  // An agent whose key or connect request waits on a person (the Agents
+  // list's one word for it: words only where the reader is needed).
+  needs_your_ok: "Needs your OK",
   // connection sync phases (K2 `SyncPhase`, `connection-sync.ts`). `failed` is
   // shared with the run lifecycle above. `mapping` is what the user sees happen
   // — records matched against what is already in Synap — not the mapper's name.
@@ -1816,6 +1962,8 @@ const STATUS_LABEL_ROWS = {
   enabled: "Enabled",
   disabled: "Disabled",
   active: "Active",
+  // A healthy key, computer or agent: the name of its quiet dot.
+  works: "Works",
   paused: "Paused",
   draft: "Draft",
   archived: "Archived",
@@ -1910,10 +2058,15 @@ const STATUS_LABEL_ROWS = {
   public: "Public",
   // AI AVAILABILITY (`AiAvailabilityKind`, `@synap-core/types/ai-availability`)
   // — the short state chip. Headlines and CTAs live in that module's copy deck.
+  // `suspended` says what the payer does, as the deck's title does: humanized,
+  // "Suspended" named no cause. `account_inactive` is the `not_entitled` chip
+  // when AI was switched off rather than left out of the plan.
   credits_low: "Low credits",
   credits_empty: "Out of credits",
+  limit_reached: "Monthly limit reached",
   not_entitled: "No AI plan",
-  suspended: "Suspended",
+  account_inactive: "AI turned off",
+  suspended: "Payment needed",
   budget_paused: "Paused",
   provider_issue: "AI issue",
   service_down: "AI offline",
@@ -1938,6 +2091,13 @@ const STATUS_LABEL_ROWS = {
   // operation COMPLETED and deliberately changed nothing (an acknowledged
   // no-op door, an idempotent re-apply that matched 0 rows). Not a failure.
   no_effect: "No change",
+  // A session closed with required work still open (`sessionClosedAs`
+  // not_done): it ended, it did not deliver.
+  not_done: "Not done",
+  // An automation the pod stopped on a fault (`automations.status` error).
+  stopped_on_error: "Stopped on error",
+  // A run that reached its budget or step limit: nothing broke.
+  stopped_at_limit: "Stopped at its limit",
   // A run or step whose effect a GOVERNANCE verdict refused
   // (`automation_runs.status`, `automation_step_runs.status`): a calm outcome,
   // not a failure; its unit state is `blocked` on a rule (`units/state.ts`).
@@ -1951,6 +2111,12 @@ const STATUS_LABEL_ROWS = {
   moving: "Moving",
   unvalidated_bet: "Not validated",
   validated: "Validated",
+  // How a session's worker run ENDED, as a person reads it: what it left
+  // behind (`runEndResult`, `run-activity/live.ts`; finding 6a5973e9). Keyed
+  // `run_<result>` so a run's end never reads as the session's own status.
+  run_delivered: "Ended: delivered",
+  run_blocked: "Ended: blocked",
+  run_no_result: "Ended: no result",
 } satisfies Readonly<Record<string, string>>;
 
 export const STATUS_LABELS: Readonly<Record<string, string>> =
@@ -2323,7 +2489,7 @@ export function resolveCaptureDoorLabel(
  * so it names what the person can do ("Needs the file"), not a failure.
  * `title_only` says what Build will use, not what is missing.
  */
-export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
+const IMPORT_STATUS_ROWS = {
   // Phase
   collecting: "Collecting",
   curating: "Curating",
@@ -2340,14 +2506,56 @@ export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> = {
   later: "Later",
   exclude: "Excluded",
   excluded: "Excluded",
-};
+  // Where an item of an import RUN stands (`focusSessions.importRun`), in the
+  // order its page lists them: what needs the person first.
+  failed: "Failed",
+  proposed: "Waiting for your review",
+  needs_a_home: "Needs a home",
+  waiting: "Not created yet",
+  skipped: "Skipped",
+  created: "Created",
+  // Why an item of a run failed or was skipped (its `reason`).
+  ai_not_configured: "AI isn’t set up on this pod",
+  file_unreadable: "Its file couldn’t be read",
+  ai_no_answer: "The AI didn’t answer",
+  ai_budget_spent: "The AI budget is spent",
+  ai_unavailable: "AI is unavailable",
+  not_read: "Couldn’t be read",
+  approval_failed: "Couldn’t apply",
+  source_gone: "No longer in the pod",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  expired: "Expired",
+  reverted: "Reverted",
+  // A re-import's changed item, and one it found missing.
+  updated: "Updated",
+  not_applied: "Not applied",
+  missing: "Missing from the source",
+  // How an import handled a folder (`corpusMap` handling, the run's folders).
+  "folder-note": "Folder note",
+  tag: "Tag",
+} as const;
 
+/** The import state rows, exactly typed: the keys of `importStatus.*`. */
+export type ImportStatusLabelRows = typeof IMPORT_STATUS_ROWS;
+
+export const IMPORT_STATUS_LABELS: Readonly<Record<string, string>> =
+  IMPORT_STATUS_ROWS;
+
+/**
+ * An import state's word, in `locale` (else the ambient catalog locale),
+ * through `importStatus.<token>`; an unknown token humanizes, never leaks.
+ */
 export function resolveImportStatusLabel(
-  status: string | null | undefined
+  status: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!status) return "";
+  const token = status.trim().toLowerCase();
+  if (!Object.hasOwn(IMPORT_STATUS_ROWS, token)) return humanizeToken(status);
   return (
-    IMPORT_STATUS_LABELS[status.trim().toLowerCase()] ?? humanizeToken(status)
+    translatedWord(`importStatus.${token}`, catalogLocaleOf(locale)) ??
+    IMPORT_STATUS_ROWS[token as keyof ImportStatusLabelRows]
   );
 }
 
@@ -2535,6 +2743,7 @@ export const WAIT_KIND_LABELS = {
   try_it: "To try",
   access: "Access",
   decide: "Your decision",
+  agent_not_running: "Agent not running",
   their_reply: "Their reply",
   their_document: "Their document",
   signature: "Signature",
@@ -2572,6 +2781,78 @@ export const STEP_RUNNER_KIND_LABELS = {
 
 /** The step runner rows, exactly typed: the keys of the `stepRunner.*` catalog. */
 export type StepRunnerKindLabelRows = typeof STEP_RUNNER_KIND_LABELS;
+
+/**
+ * A STEP'S FIELDS as a person reads them on the step panel (pod admin's
+ * process and automation pages; founder-approved mockup, 9 Dec 2026). Keyed
+ * by the stored field: a playbook stage's `goal`, `runner`, `tools` (with its
+ * `requires`), `expectedOutputs`, `subjectStatus` and `onApproved`; an
+ * automation flow node's `expression`, `cases` and the fields that say what
+ * it does. A step's GATE has its own
+ * words (`trackStepGateLabel`, `@synap-core/types/units`).
+ */
+export const STEP_FIELD_LABELS = {
+  name: "Name",
+  goal: "Instruction",
+  runner: "Worked by",
+  tools: "Uses",
+  expectedOutputs: "Makes",
+  subjectStatus: "Moves it to",
+  onApproved: "Once approved",
+  expression: "Looks at",
+  cases: "Branches",
+  // What an automation step DOES (founder, 14 Dec 2026): the fields of its
+  // flow node (`@synap-core/types/automations` `AutomationNode` `data`).
+  outputType: "Does",
+  profileSlug: "Kind",
+  entityId: "Record",
+  title: "Title",
+  dedupeBy: "Matched by",
+  properties: "Sets",
+  filter: "Where",
+  limit: "At most",
+  when: "If",
+  ifTrue: "Then",
+  ifFalse: "Otherwise",
+  checks: "Requires",
+  duration: "Waits",
+  prompt: "Prompt",
+  inputMapping: "Inputs",
+  paramsMapping: "Parameters",
+  payloadMapping: "Passes on",
+  playbookId: "Runs",
+  automationId: "Starts",
+  verbId: "Action",
+  skillId: "Skill",
+  method: "Method",
+  url: "Calls",
+  headers: "Headers",
+  body: "Body",
+  mode: "Mode",
+  goalOverride: "Goal",
+} as const satisfies Readonly<Record<string, string>>;
+
+/** The step field rows, exactly typed: the keys of the `stepField.*` catalog. */
+export type StepFieldLabelRows = typeof STEP_FIELD_LABELS;
+
+/**
+ * A device's status, the read verdict `deriveDeviceStatus` (`DEVICE_STATUSES`,
+ * `@synap-core/types/device-manifest`). Its own door, not `STATUS_LABELS`:
+ * `unknown` here is a device that never reported (so it says that, where the
+ * generic status reads "Unknown"), and `retired` is a device the person
+ * removed ("Removed", the group the Devices page folds it into). Keyed by
+ * EVERY status.
+ */
+export const DEVICE_STATUS_LABELS = {
+  online: "Online",
+  offline: "Offline",
+  degraded: "Degraded",
+  unknown: "Not reported yet",
+  retired: "Removed",
+} as const satisfies Readonly<Record<DeviceStatus, string>>;
+
+/** The device status rows, exactly typed: the keys of the `deviceStatus.*` catalog. */
+export type DeviceStatusLabelRows = typeof DEVICE_STATUS_LABELS;
 
 /**
  * A NEED's name (0426, `NEEDS` in `@synap-core/types/needs`): what a process
@@ -2627,6 +2908,7 @@ export const INTENT_LABELS = {
   download_media: "Download media",
   provision_compute: "Start a cloud machine",
   release_compute: "Stop a cloud machine",
+  search_library: "Search a library",
 } as const;
 
 /** The intent rows, exactly typed: the keys of the `intent.*` catalog. */
@@ -2751,6 +3033,41 @@ export function resolveStepRunnerLabel(
   return (
     translatedWord(`stepRunner.${key}`, catalogLocaleOf(opts?.locale)) ??
     STEP_RUNNER_KIND_LABELS[key as keyof StepRunnerKindLabelRows]
+  );
+}
+
+/**
+ * The label of a step's field (`goal` → "Instruction", `cases` →
+ * "Branches"), in `opts.locale` (else the ambient catalog locale), through
+ * `stepField.<field>`. An unknown field humanizes; none is "".
+ */
+export function resolveStepFieldLabel(
+  field: string | null | undefined,
+  opts?: { locale?: Locale }
+): string {
+  if (!field) return "";
+  if (!Object.hasOwn(STEP_FIELD_LABELS, field)) return humanizeToken(field);
+  return (
+    translatedWord(`stepField.${field}`, catalogLocaleOf(opts?.locale)) ??
+    STEP_FIELD_LABELS[field as keyof StepFieldLabelRows]
+  );
+}
+
+/**
+ * A device's status (`online`, `offline`, `degraded`, `unknown`), in
+ * `opts.locale` (else the ambient catalog locale), through
+ * `deviceStatus.<status>`. An unknown token humanizes; none is "".
+ */
+export function resolveDeviceStatusLabel(
+  status: string | null | undefined,
+  opts?: { locale?: Locale }
+): string {
+  if (!status) return "";
+  const key = status.trim().toLowerCase();
+  if (!Object.hasOwn(DEVICE_STATUS_LABELS, key)) return humanizeToken(status);
+  return (
+    translatedWord(`deviceStatus.${key}`, catalogLocaleOf(opts?.locale)) ??
+    DEVICE_STATUS_LABELS[key as keyof DeviceStatusLabelRows]
   );
 }
 
@@ -2991,6 +3308,24 @@ export function resolveTrackMoveLabel(
   locale?: Locale
 ): string {
   const word = resolveTrackStatusLabel(status);
+  return word
+    ? sentences(catalogLocaleOf(locale))("vocabulary.track.moveTo", {
+        status: word.toLowerCase(),
+      })
+    : "";
+}
+
+/**
+ * A thing's move to its next status, named by where it goes ("Move to
+ * approved"): the button of a step only a person takes (a design's
+ * approval). `statusLabel` is the option's own label, read off its lifecycle;
+ * the same sentence as a goal's move (`resolveTrackMoveLabel`).
+ */
+export function resolveStatusMoveLabel(
+  statusLabel: string | null | undefined,
+  locale?: Locale
+): string {
+  const word = statusLabel?.trim();
   return word
     ? sentences(catalogLocaleOf(locale))("vocabulary.track.moveTo", {
         status: word.toLowerCase(),
@@ -3249,6 +3584,10 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   code: "Code",
   flowDefinition: "Steps",
   triggerConfig: "Trigger",
+  // A playbook's.
+  goalTemplate: "Goal",
+  subjectProfile: "What it works on, and when it starts",
+  "metadata.goal": "Goal settings",
   providerSpec: "Provider",
   config: "Settings",
   query: "Query",
@@ -3264,6 +3603,13 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   practices: "Skills its agents get",
   toolProfile: "Tools its agents start with",
   toolGroups: "Tool groups its agents start with",
+  mcp: "Where it reads its MCP servers",
+  accepts: "Work it takes",
+  run: "How its runs are read",
+  requires: "Sign-in check",
+  launch: "How a person starts it",
+  reopen: "How a conversation is reopened",
+  doors: "How it reaches the pod",
 };
 
 export function resolvePackageFieldLabel(key: string): string {
@@ -3443,6 +3789,18 @@ export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   session_ended: "Job ended",
   /** A proposed decision a person wrote asked them with no agent behind it. */
   not_asked: "Not asked by anyone",
+  /** A playbook param's value arrived by another door, so its question is moot. */
+  param_supplied: "Value already given",
+  /** Nobody answered by its `lapsesAt`: it went back to the agent with its stated default. */
+  lapsed: "No answer in time",
+  /** Its `resolvesWhen` event happened: it closed by itself, no answer written. */
+  resolved: "Closed by itself",
+  /** Folded into an open question on the same subject. */
+  merged: "Merged into another question",
+  /** The answer reached it from elsewhere (the same subject, a decided decision). */
+  answered_elsewhere: "Answered elsewhere",
+  /** Dropped on purpose: a lapsed question whose default is to drop it, or dropped by the person. */
+  dropped: "Dropped",
 };
 
 /** The human label for a retired reason; unknown values humanize, never leak. */
@@ -3849,6 +4207,180 @@ export function resolveDoNotContactRefusal(params: {
 }
 
 /**
+ * Why a NAMED agent cannot take a person's work: THE route's refusals
+ * (`route.ts` `RouteRefusal`) plus `wrong_work`, the hand-off's (decision
+ * a47cab7b: the session's work protocol is not one the agent's template
+ * accepts and its computer takes).
+ */
+export const ROUTE_REFUSAL_REASONS = [
+  "paused",
+  "not_owned",
+  "wrong_reach",
+  "not_member",
+  "wrong_work",
+] as const;
+export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
+
+/**
+ * A work protocol (`@synap-core/types/agents` `WORK_PROTOCOLS`: `code`,
+ * `work-folder`) as the work it names, mid-sentence ("code work"). An
+ * unknown one humanizes.
+ */
+export function resolveWorkProtocolLabel(
+  protocol: string,
+  opts?: { locale?: Locale }
+): string {
+  const t = sentences(catalogLocaleOf(opts?.locale));
+  if (protocol === "code") return t("vocabulary.workProtocol.code");
+  if (protocol === "work-folder")
+    return t("vocabulary.workProtocol.work-folder");
+  return humanizeToken(protocol).toLowerCase();
+}
+
+/**
+ * The person's "my orchestrator may hand work without asking" switch for one
+ * space, as the ONE sentence a surface shows beside it (`enabled` = the
+ * switch). `who` is the orchestrator's name (Synap AI by default).
+ */
+export function resolveOrchestratorHandOffLine(p: {
+  enabled: boolean;
+  who: string;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  return p.enabled
+    ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
+    : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/**
+ * The card of an open access request (plan aad5dabc S1): 'For "<work>", API
+ * key "K" needs: Run tools', or without the lead when no blocked work is on
+ * file. `needs` are the permissions' own labels (`permissionLabel`), shown
+ * as given; `more` counts the ones left out.
+ */
+export function resolveAccessWidenTitle(p: {
+  key: string;
+  work?: string | null;
+  needs: readonly string[];
+  more: number;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const needs = p.needs.join(", ");
+  const work = p.work?.trim();
+  return work
+    ? t("vocabulary.accessWiden.needsFor", {
+        work,
+        key: p.key,
+        needs,
+        more: p.more,
+      })
+    : t("vocabulary.accessWiden.needs", { key: p.key, needs, more: p.more });
+}
+
+/** Why the switch refused a caller: only the person sets it. */
+export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
+  locale?: Locale;
+}): string {
+  return sentences(catalogLocaleOf(opts?.locale))(
+    "vocabulary.orchestratorHandOff.personOnly"
+  );
+}
+
+/**
+ * A route refusal as the ONE sentence a person (or the AI relaying it)
+ * reads. `who` is the agent's name. For `wrong_work`, `work` is the
+ * session's protocol and `takes` what the agent may be handed
+ * (`allowedWorkProtocols`): with nothing allowed the sentence says the two
+ * sides have nothing in common. There are two protocols, so an agent that
+ * cannot take `work` takes at most the other one.
+ */
+export function resolveRouteRefusalLine(p: {
+  reason: RouteRefusalReason;
+  who: string;
+  work?: string | null;
+  takes?: readonly string[] | null;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const who = p.who;
+  switch (p.reason) {
+    case "paused":
+      return t("vocabulary.refusal.route.paused", { who });
+    case "not_owned":
+      return t("vocabulary.refusal.route.not_owned", { who });
+    case "wrong_reach":
+      return t("vocabulary.refusal.route.wrong_reach", { who });
+    case "not_member":
+      return t("vocabulary.refusal.route.not_member", { who });
+    case "wrong_work": {
+      const work = resolveWorkProtocolLabel(p.work ?? "", p);
+      const other = (p.takes ?? []).find((x) => x !== p.work);
+      return other
+        ? t("vocabulary.refusal.route.wrong_work", {
+            who,
+            work,
+            takes: resolveWorkProtocolLabel(other, p),
+          })
+        : t("vocabulary.refusal.route.wrong_work.none", { who, work });
+    }
+  }
+}
+
+/**
+ * Why "Update now" (`machines.updateCli`) refused a click
+ * ({@link CliUpdateRefusal}), one sentence per reason: the door's message
+ * and any surface that words its `reasonCode` read this one place.
+ */
+export function resolveCliUpdateRefusalLine(p: {
+  reason: CliUpdateRefusal;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  switch (p.reason) {
+    case "installs_off":
+      return t("vocabulary.refusal.cliUpdate.installs_off");
+  }
+}
+
+/**
+ * Why `machines.setTrustedFolders` refused a folder (`isTrustedFolderPath`):
+ * what a trusted folder must be.
+ */
+export function resolveTrustedFolderRefusalLine(
+  opts: { locale?: Locale } = {}
+): string {
+  return sentences(catalogLocaleOf(opts.locale))(
+    "vocabulary.refusal.trustedFolder"
+  );
+}
+
+/**
+ * The word for ONE step of "Approve the plan", by the pod's answer for it
+ * ({@link PlanStepOutcome}). Only `failed` has a step word: the pod refused
+ * the step and it stays pending ("Not approved"), the same word on the desk
+ * and the phone. The other outcomes are never a step's word: the surfaces
+ * count them in their own sentences ("Approved 2 of 3", the steps not tried),
+ * so they read null here, never a second word beside that copy.
+ */
+export function resolvePlanStepOutcomeLabel(
+  outcome: "failed",
+  opts?: { locale?: Locale }
+): string;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null;
+export function resolvePlanStepOutcomeLabel(
+  outcome: PlanStepOutcome,
+  opts?: { locale?: Locale }
+): string | null {
+  if (outcome !== "failed") return null;
+  return sentences(catalogLocaleOf(opts?.locale))("vocabulary.planStep.failed");
+}
+
+/**
  * Who holds a slot that was HANDED to an agent (`delegatedTo`, an agent TYPE
  * token) — past mood, because the hand-off already happened. ONE spelling for
  * the session page's outcome row, the hand-off toast and Relay's owed rows.
@@ -3865,6 +4397,49 @@ export function resolveHandedToLabel(
 }
 
 /**
+ * How a session's worker run ENDED, in words (`SessionLiveEnd`, the packet's
+ * and the status read's `live.ended`): "Ended: blocked (<reason>)" when the
+ * run gave its reason (0537), else its status row ("Ended: blocked",
+ * `run_<result>`). The reason is content: shown as the run wrote it, never
+ * translated.
+ */
+export function resolveRunEndLabel(
+  end: { result: RunEndResult; reason?: string | null },
+  locale?: Locale
+): string {
+  const reason = end.reason?.trim();
+  if (!reason) return resolveStatusLabel(`run_${end.result}`, locale);
+  const key = `vocabulary.runEnded.${end.result}.reason` as const;
+  return sentences(catalogLocaleOf(locale))(key, { reason });
+}
+
+/** A person's (or their orchestrator's) act on a session's running agent. */
+export type ChildRunAct = "stop" | "takeover" | "reassign";
+
+/**
+ * The room line of an act on a session's running agent (plan 50e1ee8e W2,
+ * "child acts"), past mood: "Stopped by Ana", "Taken over by Ana", "Handed
+ * to Codex". `name` is who acted (stop, take over) or the agent the work was
+ * handed to (reassign); blank reads as "someone", never an id.
+ */
+export function resolveChildActRoomLine(
+  act: ChildRunAct,
+  name: string | null | undefined,
+  locale?: Locale
+): string {
+  const t = sentences(catalogLocaleOf(locale));
+  const who = name?.trim() || t("vocabulary.childAct.someone");
+  switch (act) {
+    case "stop":
+      return t("vocabulary.childAct.stopped", { name: who });
+    case "takeover":
+      return t("vocabulary.childAct.takenOver", { name: who });
+    case "reassign":
+      return t("vocabulary.handedTo", { name: who });
+  }
+}
+
+/**
  * A job's child jobs folded on its Activity line: "3 jobs started from here"
  * (plan 5207fbb6, `@synap-core/types/work-view` `jobBranches`
  * `descendants`). A child job is a Job, never a "branch" on screen.
@@ -3876,6 +4451,48 @@ export function resolveJobsStartedHereLabel(
   return sentences(catalogLocaleOf(locale))("vocabulary.job.startedHere", {
     n,
   });
+}
+
+/** A person's role in a space (`workspace_members.role`, `@synap-core/types/grants` `MEMBER_ROLES`). */
+export type MemberRoleWord = "owner" | "admin" | "editor" | "viewer";
+
+const MEMBER_ROLE_WORDS: readonly MemberRoleWord[] = [
+  "owner",
+  "admin",
+  "editor",
+  "viewer",
+];
+
+/**
+ * A person's role, in ONE word on every screen (Permissions › Roles, People):
+ * Owner · Admin · Editor · Viewer. A role the vocabulary does not know
+ * humanizes rather than leaks.
+ */
+export function resolveMemberRoleLabel(
+  role: MemberRoleWord | (string & {}),
+  locale?: Locale
+): string {
+  if (!(MEMBER_ROLE_WORDS as readonly string[]).includes(role))
+    return humanizeToken(role);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.memberRole.${role as MemberRoleWord}`
+  );
+}
+
+/** The four levels of access a holder has in one area (`@synap-core/types/grants`). */
+export type AccessLevelWord = "none" | "see" | "change" | "full";
+
+/**
+ * A level's ONE word, on every access screen (founder, 29 Nov 2026): the
+ * segment of the level control, the mark beside an area, the summary.
+ * None · See · Change · Full ("Full" = changing, deleting and approving in
+ * that area; the red "Full access" chip is only for everything).
+ */
+export function resolveAccessLevelLabel(
+  level: AccessLevelWord,
+  locale?: Locale
+): string {
+  return sentences(catalogLocaleOf(locale))(`vocabulary.accessLevel.${level}`);
 }
 
 // ─── The one-line aim of a sitting (decision D3, 2026-10-23) ────────────────
@@ -3918,6 +4535,7 @@ export const SPACE_BRIEF_FIELD_LABELS: Readonly<
   rules: "Rules",
   skills: "Skills",
   fetch: "Where to look",
+  intents: "Requests it takes",
 };
 
 /** The label for a brief field; an unknown key humanizes rather than leaks. */
@@ -4019,46 +4637,42 @@ export function resolveNextRungOutcomeLabel(
 }
 
 /**
- * What an agent × work MATRIX cell's mark says (`@synap-core/types/agent-matrix`):
- * the words beside ✓ / ? / — / ◐, and a screen reader's whole answer. Keyed by
- * `MatrixMark`, so a new mark is a BUILD error here until it is named.
- */
-export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
-  auto: "Acts",
-  ask: "Asks first",
-  off: "Off",
-  mixed: "Mixed",
-};
-
-/**
  * How one tool action runs (`@synap-core/types/governance-rules`
- * `ActionRunMode`): the words of the choice on a tool's page and of "Approve
- * always". Keyed by the mode, so a new mode is a BUILD error until it is named.
+ * `ActionRunMode`): the words of the choice on a tool's page, of "Approve
+ * always" and of every exception. ONE vocabulary (founder, 10–11 Dec 2026):
+ * Asks first · Goes ahead · Never. Keyed by the mode, so a new mode is a
+ * BUILD error until it is named. English; `resolveActionRunModeLabel` takes
+ * a locale (the catalog's `vocabulary.actionRunMode.*`).
  */
 export const ACTION_RUN_MODE_LABELS: Readonly<Record<ActionRunMode, string>> = {
-  auto: "Runs on its own",
+  auto: "Goes ahead",
   ask: "Asks first",
   never: "Never",
 };
 
 /** An action run mode's words; an unknown mode humanizes rather than leaks. */
 export function resolveActionRunModeLabel(
-  mode: ActionRunMode | (string & {})
+  mode: ActionRunMode | (string & {}),
+  locale?: Locale
 ): string {
-  return (
-    (ACTION_RUN_MODE_LABELS as Readonly<Record<string, string>>)[mode] ??
-    humanizeToken(mode)
+  if (!Object.hasOwn(ACTION_RUN_MODE_LABELS, mode)) return humanizeToken(mode);
+  return sentences(catalogLocaleOf(locale))(
+    `vocabulary.actionRunMode.${mode as ActionRunMode}`
   );
 }
 
-/** A matrix mark's words; an unknown mark humanizes rather than leaks. */
+/**
+ * What an agent × work MATRIX cell's mark says (`@synap-core/types/agent-matrix`):
+ * a verdict reads the run mode's words (`off` = never, one word everywhere);
+ * only `mixed` is the matrix's own. An unknown mark humanizes.
+ */
 export function resolveMatrixMarkLabel(
-  mark: MatrixMark | (string & {})
+  mark: MatrixMark | (string & {}),
+  locale?: Locale
 ): string {
-  return (
-    (MATRIX_MARK_LABELS as Readonly<Record<string, string>>)[mark] ??
-    humanizeToken(mark)
-  );
+  if (mark === "mixed")
+    return sentences(catalogLocaleOf(locale))("vocabulary.matrixMark.mixed");
+  return resolveActionRunModeLabel(mark === "off" ? "never" : mark, locale);
 }
 
 /**
@@ -4079,12 +4693,17 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "admin-actions": "Admin actions always ask",
     "force-propose": "A change of scope or identity",
     "project-filing": "Filing into a project",
+    "agent-set-off-automation": "Your automation, set off by an AI",
+    "withdraws-persons-ask": "Withdrawing a step that waits on you",
+    "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",
     "agent-schema-definition": "Defining a new kind",
     "agent-structure-write": "Changing how the pod works",
     "destructive-actions-hard-floor": "Destructive actions always ask",
+    "irreversible-act": "Can't be undone, always asks",
     "user-observation-inference": "An inference about a person",
     "per-capability-governance": "The tool's own setting",
     "agent-owned-workspace-destructive": "Destructive in an agent's space",
@@ -4096,6 +4715,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "arbitrary-execution": "Running code on the pod",
     "human-only-status": "A status only a person sets",
     "lifecycle-terminal": "Closing it (done or lost)",
+    "born-final": "Starting it in a final status",
     "lifecycle-reopen": "Reopening it by starting work",
     "host-asks-first": "Its computer asks first",
   };
@@ -4128,6 +4748,7 @@ export const FILTER_OPERATOR_LABELS: Readonly<Record<FilterOperator, string>> =
     not_equals: "is not",
     contains: "contains",
     not_contains: "does not contain",
+    starts_with: "starts with",
     in: "is any of",
     not_in: "is none of",
     greater_than: "is greater than",
@@ -4205,22 +4826,33 @@ export function resolveAgentReachLabel(
  * Can the pod get an agent working now, as a mark's words (the roster's
  * `wake.state`, `agentUsers.roster`). Keyed by `AgentWakeState`;
  * `agents/wake.ts` holds the compile-time floor that a new state cannot ship
- * without its words.
+ * without its words. Words a person reads: an agent STARTS, it is never
+ * "woken" (founder decision e324f1be: no sleep metaphor).
  */
 export const AGENT_WAKE_STATE_LABELS = {
-  awake: "Awake",
-  can_wake: "Can wake",
-  cant_wake: "Can't wake",
+  awake: "Ready",
+  can_wake: "Can start",
+  cant_wake: "Can’t start",
 } as const;
 
-/** A wake state's words; an unknown state humanizes rather than leaks. */
+/** The wake state rows, exactly typed: the keys of `agentWake.state.*`. */
+export type AgentWakeStateLabelRows = typeof AGENT_WAKE_STATE_LABELS;
+
+/**
+ * A wake state's words, in `locale` (else the ambient catalog locale),
+ * through `agentWake.state.<state>`; an unknown state humanizes rather than
+ * leaks.
+ */
 export function resolveAgentWakeStateLabel(
-  state: string | null | undefined
+  state: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!state) return "";
+  if (!Object.hasOwn(AGENT_WAKE_STATE_LABELS, state))
+    return humanizeToken(state);
   return (
-    (AGENT_WAKE_STATE_LABELS as Readonly<Record<string, string>>)[state] ??
-    humanizeToken(state)
+    translatedWord(`agentWake.state.${state}`, catalogLocaleOf(locale)) ??
+    AGENT_WAKE_STATE_LABELS[state as keyof AgentWakeStateLabelRows]
   );
 }
 
@@ -4254,17 +4886,27 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   no_computer: "No computer",
   no_waker: "Nothing can start it yet",
   computer_offline: "Computer offline",
-  wakes_off: "Waking is off",
+  cli_outdated: "Synap out of date",
+  wakes_off: "Starting agents is off",
 } as const;
 
-/** A wake refusal's words; an unknown one humanizes rather than leaks. */
+/** The wake refusal rows, exactly typed: the keys of `agentWake.refusal.*`. */
+export type AgentWakeRefusalLabelRows = typeof AGENT_WAKE_REFUSAL_LABELS;
+
+/**
+ * A wake refusal's words, in `locale` (else the ambient catalog locale),
+ * through `agentWake.refusal.<why>`; an unknown one humanizes rather than
+ * leaks.
+ */
 export function resolveAgentWakeRefusalLabel(
-  why: string | null | undefined
+  why: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!why) return "";
+  if (!Object.hasOwn(AGENT_WAKE_REFUSAL_LABELS, why)) return humanizeToken(why);
   return (
-    (AGENT_WAKE_REFUSAL_LABELS as Readonly<Record<string, string>>)[why] ??
-    humanizeToken(why)
+    translatedWord(`agentWake.refusal.${why}`, catalogLocaleOf(locale)) ??
+    AGENT_WAKE_REFUSAL_LABELS[why as keyof AgentWakeRefusalLabelRows]
   );
 }
 
@@ -4283,22 +4925,66 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
   no_template_wake:
     "Its program cannot be started by a computer. It works when someone opens it.",
   no_computer:
-    "It is on no computer. Run the Synap worker for it on the computer that has its program.",
+    "It is on no computer. Move it onto the computer that has its program.",
   no_waker:
-    "Nothing on its computer starts agents yet. Run the Synap worker for it on that computer.",
+    "Nothing on its computer starts agents yet. Set that computer up to start its agents.",
   computer_offline:
     "Its computer is offline. Turn it on, or start Synap on it.",
+  cli_outdated:
+    "Synap on its computer is too old to start it. Update Synap on that computer.",
   wakes_off:
-    "Waking agents is turned off on its computer. Turn it back on there.",
+    "Its computer is set not to start agents. Turn that back on there.",
 } as const;
 
-/** A wake refusal's fix; an unknown reason gets none rather than a guess. */
+/** The wake fix rows, exactly typed: the keys of `agentWake.fix.*`. */
+export type AgentWakeRefusalFixRows = typeof AGENT_WAKE_REFUSAL_FIXES;
+
+/**
+ * A wake refusal's fix, in `locale` (else the ambient catalog locale),
+ * through `agentWake.fix.<why>`; an unknown reason gets none rather than a
+ * guess. The door the sentence names is the surface's (pod admin:
+ * `wakeFixDoor`).
+ */
 export function resolveAgentWakeRefusalFix(
-  why: string | null | undefined
+  why: string | null | undefined,
+  locale?: Locale
 ): string | null {
-  if (!why) return null;
+  if (!why || !Object.hasOwn(AGENT_WAKE_REFUSAL_FIXES, why)) return null;
   return (
-    (AGENT_WAKE_REFUSAL_FIXES as Readonly<Record<string, string>>)[why] ?? null
+    translatedWord(`agentWake.fix.${why}`, catalogLocaleOf(locale)) ??
+    AGENT_WAKE_REFUSAL_FIXES[why as keyof AgentWakeRefusalFixRows]
+  );
+}
+
+/**
+ * How an agent runs (`AgentRunsOn`, `@synap-core/types/agents`): the three
+ * groups of the Agents list (founder, 10–11 Dec 2026). Never "internal" or
+ * "external". `agents/runs-on.ts` is the rule; a new value ships with its
+ * words (`agentRunsOn.<value>`).
+ */
+export const AGENT_RUNS_ON_LABELS = {
+  managed: "Managed by Synap",
+  computer: "On a computer",
+  self: "Connects by itself",
+} as const;
+
+/** The runs-on rows, exactly typed: the keys of `agentRunsOn.*`. */
+export type AgentRunsOnLabelRows = typeof AGENT_RUNS_ON_LABELS;
+
+/**
+ * How an agent runs, in `locale` (else the ambient catalog locale), through
+ * `agentRunsOn.<value>`; an unknown value humanizes rather than leaks.
+ */
+export function resolveAgentRunsOnLabel(
+  runsOn: string | null | undefined,
+  locale?: Locale
+): string {
+  if (!runsOn) return "";
+  if (!Object.hasOwn(AGENT_RUNS_ON_LABELS, runsOn))
+    return humanizeToken(runsOn);
+  return (
+    translatedWord(`agentRunsOn.${runsOn}`, catalogLocaleOf(locale)) ??
+    AGENT_RUNS_ON_LABELS[runsOn as keyof AgentRunsOnLabelRows]
   );
 }
 
@@ -4383,6 +5069,7 @@ export const SESSION_POST_INTENT_LABELS = {
   handoff: "Handoff",
   done: "Done",
   fyi: "FYI",
+  reply: "Reply",
 } as const;
 
 /** An intent's words; an unknown intent humanizes rather than leaks. */
@@ -4461,8 +5148,15 @@ export const vocabularyEn = buildVocabularyEn({
   runnerStates: RUNNER_STATE_LABELS,
   waitKinds: WAIT_KIND_LABELS,
   stepRunners: STEP_RUNNER_KIND_LABELS,
+  stepFields: STEP_FIELD_LABELS,
+  deviceStatuses: DEVICE_STATUS_LABELS,
   needs: NEED_LABELS,
   intents: INTENT_LABELS,
+  agentWakeStates: AGENT_WAKE_STATE_LABELS,
+  agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
+  agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
+  agentRunsOn: AGENT_RUNS_ON_LABELS,
+  importStatuses: IMPORT_STATUS_ROWS,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */
@@ -4485,3 +5179,11 @@ function vocabularyT(locale: Locale): TFunction<VocabularyEn> {
   }
   return t;
 }
+
+export {
+  foundKindToken,
+  foundObjectNoun,
+  foundObjectProse,
+  foundObjectSubtitle,
+  type FoundObjectLike,
+} from "./found-object.js";

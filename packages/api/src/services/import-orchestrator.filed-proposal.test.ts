@@ -34,6 +34,16 @@ const h = vi.hoisted(() => ({
   propose: vi.fn(),
 }));
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   assembleStructureContext: vi.fn(async () => ({
@@ -93,7 +103,8 @@ vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
 vi.mock("../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: h.propose,
 }));
-vi.mock("../import/import-deep.js", () => ({
+vi.mock("../import/import-deep.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   deepStructureImportItems: vi.fn(),
   makeGraphResolver: () => async () => null,
 }));

@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * Review one template update (Review template, page grammar §1): the change
- * first (a summary of marks, then one card per changed field), then what
- * applying does, with ONE named primary in a decision bar pinned to the
- * window ("Update skill"), "Not now" and "Stop updates". After applying, a
- * receipt with Undo and the next update in the queue.
+ * Review one template update, in the guided install's frame (design b6e873ea
+ * §6, slice S1, on today's update data): the step rail beside one main column,
+ * ONE step at a time. What's new (the versions and what each state counts) →
+ * Review the update (one card per changed field, the records it would touch,
+ * what applying does, and ONE named primary in a decision bar pinned to the
+ * window: "Update skill", with "Not now" and "Stop updates") → Updated (a
+ * receipt with Undo and the next update in the queue).
  *
  * Every state is said, never guessed: loading (the page's shape), a failed
  * read (Try again; never "no update"), gone (no update waits for this
@@ -25,11 +27,12 @@ import { Suspense, useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { navHref, navLabel } from "../../../../../lib/console-nav";
-import { useT } from "../../../../../lib/i18n/locale-provider";
 import {
-  Breadcrumbs,
-  ObjectHeader,
-} from "../../../../_lib/object/object-header";
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
+import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
   PageFallback,
@@ -38,6 +41,9 @@ import {
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
 import { catalogKindLabel } from "../../_lib/catalog-model";
+import { en as installEn, fr as installFr } from "../../_lib/install-copy";
+import { updateSteps, type UpdateStepKey } from "../../_lib/install-flow-model";
+import { StepPosition, StepRail } from "../../_lib/step-rail";
 import {
   choiceKey,
   type PackageUpdatePlan,
@@ -46,26 +52,35 @@ import {
   type PackageUpdateSummary,
 } from "../_lib/contract";
 import { en, fr } from "../_lib/copy";
+import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
 import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
-import { stateCountLabel, summaryMark } from "../_lib/update-words";
+import {
+  actionChangeWords,
+  stateCountLabel,
+  summaryMark,
+} from "../_lib/update-words";
 import {
   applyInput,
   catalogDefinitionRefusalOf,
+  type ChoiceId,
+  type Decision,
   decisionOf,
   fieldMark,
   groupMark,
+  hasNews,
+  editsOf,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
   queuePosition,
+  readableVersion,
   recommendedChoice,
   stateCounts,
   updateFailureOf,
-  type ChoiceId,
-  type Decision,
 } from "../_lib/updates-model";
 import {
   useApplyPackageUpdate,
@@ -77,6 +92,8 @@ import {
 } from "../_lib/use-package-updates";
 
 const CATALOGS = { en, fr };
+/** The frame's words (the rail and the step names) are the guided install's. */
+const FRAME_CATALOGS = { en: installEn, fr: installFr };
 
 /** The Updates tab, where "Not now" and "Back to updates" go. */
 const UPDATES_HREF = navHref("marketplace", { tab: "updates" });
@@ -182,14 +199,21 @@ function ReviewUpdate({
   onReload: () => void;
 }) {
   const t = useT(CATALOGS);
+  const tf = useT(FRAME_CATALOGS);
   const { holds } = useUpdateHolds();
   const [chosen, setChosen] = useState<Record<string, ChoiceId>>(() =>
     initialChoices(plan)
   );
   const [edits, setEdits] = useState<Record<string, string>>({});
-  // The changes to records the person ticked, by id (`acceptDataChanges`).
-  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
+  // What the person ticked, by id: changes to records (`acceptDataChanges`)
+  // and to what a space already holds (`acceptItems`).
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(() =>
+    initialAccepted(plan)
+  );
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
+  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>(
+    hasNews(plan) ? "news" : "reviewUpdate"
+  );
   const [stopping, setStopping] = useState(false);
   const apply = useApplyPackageUpdate();
   const detach = useDetachPackage();
@@ -231,44 +255,96 @@ function ReviewUpdate({
     }
   }
 
-  const header = (
-    <ObjectHeader
-      kind={plan.kind}
-      noun={
-        <span className="flex flex-wrap items-center gap-2">
-          {outcome.kind === "receipt" && outcome.result.status === "applied" ? (
-            <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
-          ) : (
-            <UpdateMark mark={groupMark(group)} label={markLabel} />
-          )}
-          <span>{kindWord}</span>
-        </span>
-      }
-      title={plan.name}
-      summary={
-        outcome.kind === "receipt" || outcome.kind === "stopped"
-          ? null
-          : reviewSummary(t, group, kindWord, isWholePackage(plan))
-      }
-      breadcrumb={[
-        { label: navLabel("marketplace"), href: navHref("marketplace") },
-        { label: t("review.trail"), href: UPDATES_HREF },
-        { label: plan.name },
-      ]}
-      primaryAction={queue && <Queue queue={queue} />}
-    />
+  const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
+  const header = {
+    kind: plan.kind,
+    noun: (
+      <span className="flex flex-wrap items-center gap-2">
+        {outcome.kind === "receipt" && outcome.result.status === "applied" ? (
+          <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
+        ) : (
+          <UpdateMark mark={groupMark(group)} label={markLabel} />
+        )}
+        <span>{kindWord}</span>
+      </span>
+    ),
+    title: plan.name,
+    summary: finished ? null : reviewSummary(t, group, kindWord, plan),
+    breadcrumb: [
+      { label: navLabel("marketplace"), href: navHref("marketplace") },
+      { label: t("review.trail"), href: UPDATES_HREF },
+      { label: plan.name },
+    ],
+    primaryAction: queue && <Queue queue={queue} />,
+  };
+
+  const from = readableVersion(plan.installedVersion);
+  const to = readableVersion(plan.latestVersion);
+  const versions = from && to ? { from, to } : null;
+  const at: UpdateStepKey = finished ? "updated" : step;
+  const steps = updateSteps(tf, {
+    at,
+    from: versions?.from ?? null,
+    to: versions?.to ?? null,
+    news: hasNews(plan),
+  });
+  const STEP_LABEL = {
+    news: tf("step.news"),
+    reviewUpdate: tf("step.reviewUpdate"),
+    updated: tf("step.updated"),
+  } satisfies Record<UpdateStepKey, string>;
+  const position = steps.findIndex((s) => s.state === "current");
+
+  /** The frame: header, the rail, and the one step the column shows. */
+  const frame = (body: ReactNode) => (
+    <PageShell width="wide" className="flex flex-col gap-5">
+      <ObjectPage
+        header={header}
+        railLabel={tf("rail.label")}
+        rail={
+          <StepRail
+            steps={steps.map((s) => ({ ...s, label: STEP_LABEL[s.key] }))}
+            words={{
+              title: tf("rail.updating", { name: plan.name }),
+              change: tf("rail.change"),
+              done: tf("rail.done"),
+              attention: tf("rail.attention"),
+              reassure: finished ? null : tf("rail.reassure.update"),
+            }}
+          />
+        }
+      >
+        <section
+          aria-labelledby="update-step"
+          className="flex flex-col gap-5"
+          data-update-step={at}
+        >
+          <StepPosition
+            text={tf("rail.position", {
+              n: position + 1,
+              total: steps.length,
+              label: STEP_LABEL[at],
+            })}
+          />
+          <h2
+            id="update-step"
+            className="text-[16px] font-medium tracking-tight text-foreground"
+          >
+            {STEP_LABEL[at]}
+          </h2>
+          {body}
+        </section>
+      </ObjectPage>
+    </PageShell>
   );
 
   if (outcome.kind === "receipt" || outcome.kind === "stopped") {
-    return (
-      <PageShell className="flex flex-col gap-5">
-        {header}
-        <Receipt
-          plan={plan}
-          outcome={outcome}
-          next={list ? nextAfter(list, plan.slug, holds) : null}
-        />
-      </PageShell>
+    return frame(
+      <Receipt
+        plan={plan}
+        outcome={outcome}
+        next={list ? nextAfter(list, plan.slug, holds) : null}
+      />
     );
   }
 
@@ -278,52 +354,105 @@ function ReviewUpdate({
   );
   const severalParts = plan.rows.length > 1;
 
-  return (
-    <PageShell className="flex flex-col gap-5">
-      {header}
+  const conflict = outcome.kind === "conflict" && (
+    <Notice tone="warning">
+      {t("review.conflict")}{" "}
+      <Button size="sm" variant="flat" radius="md" onPress={onReload}>
+        {t("review.conflict.reload")}
+      </Button>
+    </Notice>
+  );
 
-      {outcome.kind === "conflict" && (
-        <Notice tone="warning">
-          {t("review.conflict")}{" "}
-          <Button size="sm" variant="flat" radius="md" onPress={onReload}>
-            {t("review.conflict.reload")}
-          </Button>
-        </Notice>
-      )}
-
-      {/* The change first: what each state counts, then each field. */}
-      <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-        {stateCounts(plan.counts).map(({ state, count }) => (
-          <UpdateMark
-            key={state}
-            mark={fieldMark(state)}
-            label={stateCountLabel(t, state, count)}
-          />
-        ))}
-        {plan.installedVersion && plan.latestVersion && (
-          <span className="text-[12px] text-foreground/65 sm:ml-auto">
-            {t("review.version")}{" "}
-            <span className="font-mono">
-              {plan.installedVersion} → {plan.latestVersion}
-            </span>
-          </span>
+  if (step === "news") {
+    // What's new: the versions and what each state counts; the fields
+    // themselves, and their choices, are the next step.
+    return frame(
+      <>
+        {conflict}
+        {(stateCounts(plan.counts).length > 0 || versions) && (
+          <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+            {stateCounts(plan.counts).map(({ state, count }) => (
+              <UpdateMark
+                key={state}
+                mark={fieldMark(state)}
+                label={stateCountLabel(t, state, count)}
+              />
+            ))}
+            {versions && (
+              <span className="text-[12px] text-foreground/65 sm:ml-auto">
+                {t("review.version")}{" "}
+                <span className="font-mono">
+                  {versions.from} → {versions.to}
+                </span>
+              </span>
+            )}
+          </section>
         )}
-      </section>
+        {/* The catalog's own notes on what this version brings. */}
+        <UpdateNotes notes={plan.notes} />
+        {sameRest > 0 && (
+          <p className="text-[12.5px] text-foreground/65">
+            {t("review.sameRest", { n: sameRest })}
+          </p>
+        )}
+        {plan.actions && <ActionChanges t={t} actions={plan.actions} brief />}
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          className="w-fit"
+          onPress={() => {
+            setStep("reviewUpdate");
+            window.scrollTo({ top: 0 });
+          }}
+        >
+          {tf("where.continue")}
+        </Button>
+      </>
+    );
+  }
 
+  return frame(
+    <>
+      {conflict}
+
+      {/* A capability's update, said as actions, and what it can break. */}
+      {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
+
+      {/* A space's update: what it adds, renames and keeps, before it runs. */}
+      {plan.spaces?.map((space) => (
+        <SpaceChanges
+          key={space.workspaceId}
+          t={t}
+          space={space}
+          ticked={accepted}
+          disabled={busy}
+          onTick={(id, on) =>
+            setAccepted((prev) => {
+              const next = new Set(prev);
+              if (on) next.add(id);
+              else next.delete(id);
+              return next;
+            })
+          }
+        />
+      ))}
+
+      {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
         const changed = row.fields.filter((f) => f.state !== "same");
-        // A part with nothing changed says nothing (OMIT): it is counted in
-        // the "same" line below.
+        // A part with nothing changed says nothing (OMIT): What's new
+        // counted it in its "same" line.
         if (changed.length === 0) return null;
         return (
           <section key={row.rowId} className="flex flex-col gap-3">
             {severalParts && (
-              <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+              <h3 className="text-[14px] font-medium tracking-tight text-foreground">
                 {row.name}{" "}
                 <span className="font-normal text-foreground/60">
                   · {catalogKindLabel(row.rowKind)}
                 </span>
-              </h2>
+              </h3>
             )}
             {changed.map((field) => {
               const key = choiceKey(row.rowId, field.key);
@@ -349,18 +478,12 @@ function ReviewUpdate({
         );
       })}
 
-      {sameRest > 0 && (
-        <p className="text-[12.5px] text-foreground/65">
-          {t("review.sameRest", { n: sameRest })}
-        </p>
-      )}
-
       {(plan.dataChanges?.count ?? 0) > 0 && plan.dataChanges && (
         <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+            <h3 className="text-[14px] font-medium tracking-tight text-foreground">
               {t("records.title")}
-            </h2>
+            </h3>
             <span className="text-[12px] text-foreground/65">
               {t("records.meta")}
             </span>
@@ -449,17 +572,27 @@ function ReviewUpdate({
       )}
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-[14px] font-medium tracking-tight text-foreground">
+        <h3 className="text-[14px] font-medium tracking-tight text-foreground">
           {t("after.title")}
-        </h2>
+        </h3>
         <ul className="flex list-disc flex-col gap-1 pl-5 text-[12.5px] leading-relaxed text-foreground/75">
           {isWholePackage(plan) ? (
             <>
               <li>
-                {t("after.package.add", { kind: kindWord.toLowerCase() })}
+                {t("after.package.add", {
+                  kind: kindWord.toLowerCase(),
+                  edits: editsOf(plan),
+                })}
               </li>
               <li>{t("after.package.stamp")}</li>
-              <li>{t("after.package.noUndo")}</li>
+              {/* A renderer bundle keeps the version it replaces on the pod. */}
+              <li>
+                {plan.kind === "renderer-bundle"
+                  ? t("after.undo")
+                  : t("after.package.noUndo", {
+                      edits: editsOf(plan),
+                    })}
+              </li>
             </>
           ) : (
             <>
@@ -492,7 +625,101 @@ function ReviewUpdate({
         confirmColor="warning"
         isPending={detach.isPending}
       />
-    </PageShell>
+    </>
+  );
+}
+
+/**
+ * A capability update said as actions (`plan.actions`): what it adds,
+ * changes and removes, names one disclosure away, then each change that can
+ * break something on the pod, with a door to it. `brief` (What's new) says
+ * the counts and the warning only.
+ */
+function ActionChanges({
+  t,
+  actions,
+  brief = false,
+}: {
+  t: TFunction<typeof en>;
+  actions: NonNullable<PackageUpdatePlan["actions"]>;
+  brief?: boolean;
+}) {
+  const locale = useConsoleLocale();
+  const words = actionChangeWords(t, actions, locale);
+  if (words.unread) {
+    return <p className="text-[12.5px] text-status-stale">{words.unread}</p>;
+  }
+  const warning =
+    words.breaking.length > 0 ? (
+      <p className="flex items-center gap-1.5 text-[13px] font-medium text-status-stale">
+        <CircleAlert size={14} aria-hidden />
+        {t("actions.breaking", { n: words.breaking.length })}
+      </p>
+    ) : null;
+  if (brief) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-[12.5px] text-foreground/75">
+          {words.lines.length > 0
+            ? words.lines.map((l) => l.text).join(" · ")
+            : t("actions.none")}
+        </p>
+        {warning}
+      </div>
+    );
+  }
+  return (
+    <section className="flex flex-col gap-2" data-action-changes>
+      <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+        {t("actions.title")}
+      </h3>
+      {words.lines.length === 0 ? (
+        <p className="text-[12.5px] text-foreground/70">{t("actions.none")}</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {words.lines.map((line) => (
+            <li key={line.key} className="flex flex-col gap-1">
+              <span className="text-[13px] text-foreground">{line.text}</span>
+              <details className="pl-3">
+                <summary className="w-fit cursor-pointer rounded-sm text-[12px] text-primary">
+                  {t("actions.seeThem")}
+                </summary>
+                <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-foreground/70">
+                  {line.items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+      {warning && (
+        <div className="flex flex-col gap-2 rounded-lg bg-status-stale/15 p-3">
+          {warning}
+          {words.breaking.map((b) => (
+            <div key={b.action} className="flex flex-col gap-1">
+              <span className="text-[12.5px] text-foreground">{b.text}</span>
+              <ul className="flex flex-col gap-0.5 pl-3">
+                {b.usedBy.map((u) => (
+                  <li key={u.key}>
+                    <Link
+                      href={u.href}
+                      className="text-[12.5px] text-primary hover:underline"
+                    >
+                      {u.text}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <p className="text-[12px] text-foreground/70">
+            {t("actions.breakingNote")}
+          </p>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -500,11 +727,14 @@ function reviewSummary(
   t: TFunction<typeof en>,
   group: ReturnType<typeof summaryMark>["group"],
   kind: string,
-  whole: boolean
+  plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
-  if (whole && group !== "consent" && group !== "approval") {
-    return t("review.summary.package", { kind: k });
+  if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
+    return t("review.summary.package", {
+      kind: k,
+      edits: editsOf(plan),
+    });
   }
   switch (group) {
     case "choice":
@@ -620,7 +850,12 @@ function DecisionBar({
         : decision.blocked === "records"
           ? t("bar.records")
           : isWholePackage(plan)
-            ? t("bar.package")
+            ? t(
+                plan.spaces?.some((s) => s.choices?.length)
+                  ? "bar.ticked"
+                  : "bar.package",
+                { edits: editsOf(plan) }
+              )
             : [
                 decision.primary === "keep"
                   ? t("bar.nothing")
@@ -692,6 +927,71 @@ function DecisionBar({
   );
 }
 
+/** The pod's own lines for one space (`PackageUpdatePlan.spaces`). */
+function SpaceChanges({
+  t,
+  space,
+  ticked,
+  disabled,
+  onTick,
+}: {
+  t: TFunction<typeof en>;
+  space: NonNullable<PackageUpdatePlan["spaces"]>[number];
+  ticked: ReadonlySet<string>;
+  disabled: boolean;
+  onTick: (id: string, on: boolean) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-2" data-space-changes>
+      <h3 className="type-row-title font-medium tracking-tight text-foreground">
+        {t("space.title", { name: space.name })}
+      </h3>
+      <dl className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+        {space.changes.map((change) => (
+          <div key={change.path} className="flex flex-col gap-0.5">
+            <dt className="type-meta text-foreground/65">{change.label}</dt>
+            {(Array.isArray(change.after) ? change.after : [change.after]).map(
+              (line) => (
+                <dd key={String(line)} className="type-caption text-foreground">
+                  {String(line)}
+                </dd>
+              )
+            )}
+          </div>
+        ))}
+      </dl>
+      {space.choices && space.choices.length > 0 && (
+        <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
+          <legend className="pb-1 type-meta text-foreground/75">
+            {t("space.choices")}
+          </legend>
+          {space.choices.map((choice) => (
+            <label
+              key={choice.id}
+              className="flex w-fit items-start gap-2 type-caption text-foreground"
+            >
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={ticked.has(choice.id)}
+                onChange={(e) => onTick(choice.id, e.target.checked)}
+              />
+              <span className="flex flex-col">
+                {choice.label}
+                {choice.note && (
+                  <span className="type-meta text-foreground/65">
+                    {choice.note}
+                  </span>
+                )}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
 /** After the decision: what happened, Undo, and where to go next. */
 function Receipt({
   plan,
@@ -733,10 +1033,10 @@ function Receipt({
   } else if (outcome.result.status === "proposed") {
     headline = t("receipt.proposed");
     // One request opens itself; several (one per row) are in Requests.
-    const ids = outcome.result.proposalIds;
+    const [only, ...others] = outcome.result.proposalIds;
     request =
-      ids.length === 1
-        ? `/proposal/${encodeURIComponent(ids[0]!)}`
+      only !== undefined && others.length === 0
+        ? `/proposal/${encodeURIComponent(only)}`
         : navHref("review");
   } else {
     const r = outcome.result.receipt;
@@ -748,7 +1048,9 @@ function Receipt({
       version: r?.toVersion ?? plan.latestVersion ?? "",
     });
     detail = isWholePackage(plan)
-      ? [t("receipt.package"), outcome.result.warning].filter(Boolean).join(" ")
+      ? [t("receipt.package", { edits: editsOf(plan) }), outcome.result.warning]
+          .filter(Boolean)
+          .join(" ")
       : outcome.changedNothing || changed.length === 0
         ? t("receipt.nothing")
         : t("receipt.changed", { fields: changed.join(", ") });

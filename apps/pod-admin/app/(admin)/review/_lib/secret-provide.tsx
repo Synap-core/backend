@@ -13,10 +13,11 @@
  *   3. [Give for this job] [Refuse…], then one quiet line: who can read
  *      it for how long, and that it stays on the pod.
  *
- * What the agent declared (For · Used by · On) and where a new secret is
- * added sit behind "More about this request" (`SecretFacts`, drawn by the
- * story's depth). One of the person's EXISTING secrets only: a new one is
- * added in the app (founder default B2 covers proposal cards only).
+ * What the agent declared (For · Used by · On) sits behind "More about this
+ * request" (`SecretFacts`, drawn by the story's depth). One of the person's
+ * saved secrets, or a NEW one typed here ("Add a new secret": the shared
+ * `NewSecretForm`, saved in their vault through `secretsVault.create`, then
+ * picked as the one to give; P2 slice 5).
  */
 
 import { useState, type ReactNode } from "react";
@@ -28,10 +29,11 @@ import { REQUEST_CATALOGS, jobNoun } from "../../../_lib/request/copy";
 import { InDecisionBar } from "../../../_lib/request/decision-footer";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import {
-  OpenInAppLink,
-  SECTION_LABEL,
-  type ProvideControlProps,
-} from "./ask-kit";
+  NewSecretForm,
+  type CreatedSecret,
+} from "../../../_lib/secret/new-secret-field";
+import { NEW_SECRET_CATALOGS } from "../../../_lib/secret/copy";
+import { SECTION_LABEL, type ProvideControlProps } from "./ask-kit";
 import {
   secretCard,
   type SecretCardView,
@@ -78,17 +80,23 @@ export function SecretProvide({
   refuse,
 }: ProvideControlProps & { sheet: SecretSheet }) {
   const t = useT(REQUEST_CATALOGS);
+  const st = useT(NEW_SECRET_CATALOGS);
   const [ref, setRef] = useState(sheet.initialRef ?? "");
   const [changing, setChanging] = useState(!sheet.initialRef);
   const [uses, setUses] = useState(sheet.uses);
+  const [adding, setAdding] = useState(false);
+  // A secret typed here: picked at once, named until the sheet reads it.
+  const [created, setCreated] = useState<CreatedSecret | null>(null);
   const card = secretCard(sheet, ref || null, uses);
   const picked = sheet.choices.find((c) => c.ref === ref) ?? null;
-  const has = sheet.choices.length > 0;
+  const pickedName =
+    picked?.name ?? (created && created.vaultRef === ref ? created.name : null);
+  const has = sheet.choices.length > 0 || created !== null;
   const MARK = "\u0001";
   const name = (
     <>
-      <strong className="font-semibold">{picked?.name ?? sheet.name}</strong>
-      {has && (
+      <strong className="font-semibold">{pickedName ?? sheet.name}</strong>
+      {sheet.choices.length > 0 && (
         <>
           {" · "}
           <button
@@ -130,7 +138,7 @@ export function SecretProvide({
       <p className="text-[15px] leading-relaxed text-foreground">
         {withName(sentence, MARK, name)}
       </p>
-      {has && changing && (
+      {sheet.choices.length > 0 && changing && !adding && (
         <Select
           aria-label={ASK_COPY.providePickSecret}
           placeholder={ASK_COPY.providePickSecret}
@@ -169,10 +177,37 @@ export function SecretProvide({
           )}
         </p>
       )}
-      {!has && (
+      {!has && !adding && (
         <p data-secret-none="" className="text-[13.5px] text-foreground/85">
           {t("secret.none")}
         </p>
+      )}
+      {adding ? (
+        <NewSecretForm
+          initialName={sheet.name}
+          onCancel={() => setAdding(false)}
+          onCreated={(secret) => {
+            setCreated(secret);
+            setRef(secret.vaultRef);
+            setChanging(false);
+            setAdding(false);
+          }}
+        />
+      ) : (
+        (changing || !has) && (
+          <div>
+            <Button
+              size="sm"
+              variant="flat"
+              className="min-h-11"
+              isDisabled={busy}
+              data-secret-add=""
+              onPress={() => setAdding(true)}
+            >
+              {st("new.open")}
+            </Button>
+          </div>
+        )
       )}
       {card.canPickUses && (
         <div className="flex flex-col gap-1.5">
@@ -230,43 +265,38 @@ export function SecretProvide({
 }
 
 /**
- * What the agent declared (For · Used by · On) and where a new secret is
- * added: the depth of a secret ask, behind "More about this request".
+ * Does `SecretFacts` draw anything: did the agent declare a purpose? The ONE
+ * test, read by the fold's own (`askHasDepth`).
  */
-export function SecretFacts({
-  sheet,
-  sessionId,
-}: {
-  sheet: SecretSheet;
-  sessionId: string;
-}) {
+export function secretHasFacts(
+  sheet: SecretSheet | null
+): sheet is SecretSheet & { purpose: NonNullable<SecretSheet["purpose"]> } {
+  return !!sheet?.purpose;
+}
+
+/**
+ * What the agent declared (For · Used by · On): the depth of a secret ask,
+ * behind "More about this request". Nothing when it declared no purpose.
+ */
+export function SecretFacts({ sheet }: { sheet: SecretSheet }) {
   const t = useT(REQUEST_CATALOGS);
+  if (!secretHasFacts(sheet)) return null;
   const p = sheet.purpose;
-  const facts: Array<[string, string]> = p
-    ? [
-        [t("secret.for"), p.for],
-        [t("secret.usedBy"), p.action ? `${p.tool} (${p.action})` : p.tool],
-        ...(p.on ? ([[t("secret.on"), p.on]] as Array<[string, string]>) : []),
-      ]
-    : [];
+  const facts: Array<[string, string]> = [
+    [t("secret.for"), p.for],
+    [t("secret.usedBy"), p.action ? `${p.tool} (${p.action})` : p.tool],
+    ...(p.on ? ([[t("secret.on"), p.on]] as Array<[string, string]>) : []),
+  ];
   return (
     <div data-secret-facts="" className="flex flex-col gap-3">
-      {facts.length > 0 && (
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
-          {facts.map(([label, value]) => (
-            <div key={label} className="flex min-w-0 flex-col gap-0.5">
-              <dt className="text-[12.5px] text-foreground/75">{label}</dt>
-              <dd className="break-words text-[14px] text-foreground">
-                {value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-foreground/80">
-        {ASK_COPY.provideAddSecretInApp}
-        <OpenInAppLink sessionId={sessionId} />
-      </p>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
+        {facts.map(([label, value]) => (
+          <div key={label} className="flex min-w-0 flex-col gap-0.5">
+            <dt className="text-[12.5px] text-foreground/75">{label}</dt>
+            <dd className="break-words text-[14px] text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

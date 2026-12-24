@@ -1,6 +1,7 @@
 /**
  * `supersedes` at the Hub REST door (plan 8032a127 D3): the routes of
- * {@link SUPERSEDES_DOORS} file the request through `fileSuperseding`, the
+ * `supersedesDoors()` (`routers/mcp/define-tool.ts`) file the request
+ * through `fileSuperseding`, the
  * SAME function the MCP adapter calls. The Intelligence Service reaches the
  * pod only through Hub REST, and Ask AI wakes it on a failed proposal it did
  * not author (it may not revise it): without this door it could only file
@@ -99,6 +100,15 @@ async function withSupersedesReply(
   slot: SupersedesSlot
 ): Promise<void> {
   if (!(c.res.headers.get("content-type") ?? "").includes("application/json"))
+    return;
+  // An answer of the write wrapper (`guarded-write.ts`), not of this call's
+  // run: a write still running (202 pending, its filing not made yet) or the
+  // replay of an earlier call. Its filing is said where it is read.
+  if (
+    c.res.headers.get("X-Idempotent-Replay") === "true" ||
+    (c.res.status === 202 &&
+      (c.res.headers.get("Location") ?? "").startsWith("/api/hub/operations/"))
+  )
     return;
   let answer: unknown;
   try {

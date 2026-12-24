@@ -52,6 +52,14 @@ const FROZEN: Record<string, number> = {
   // Layer-2 dedup queries `event` by (start-window, title) — `event` is a pure
   // PRIMARY kind (no role/facet wearers), the sanctioned literal-kind case.
   "packages/api/src/services/event-sync/run-gcal-import.ts": 1,
+  // The fal bookmark backfill (an OPERATOR pass over one space, many owners, one
+  // keyset-paged query): `bookmark` is the PRIMARY kind the fal verbs created
+  // (a role-wearer of `bookmark` is not what they made), and `post` only
+  // decides which of a bookmark's EXISTING links become a `media_for` edge: a
+  // role-wearer of `post` is a link NOT made, never a wrong one. The per-owner
+  // door (`profileSlugScopeCondition(..., resolveFacetVisibilityScope(user))`)
+  // does not fit a space-wide pass; the sanctioned literal-kind case.
+  "packages/api/src/services/media-copy/backfill-fal-bookmark-media.ts": 2,
   "packages/api/src/utils/assert-known-profile-slug.ts": 1, // JSDoc: names the row-blind fallback it deliberately preserves, not code
   "packages/api/src/utils/user-scoped.ts": 1, // JSDoc example, not code
   "packages/database/src/repositories/entity-repository.ts": 1,
@@ -88,6 +96,15 @@ const FROZEN: Record<string, number> = {
   // role/facet wearers — the sanctioned literal-kind case, same shape as
   // event-sync's `event` dedup above. A false positive, not debt.
   "packages/api/src/services/duplicates/find-duplicate-candidates.ts": 1,
+  // Lane D1b (design 490b7334): the app record reads filter
+  // eq(entities.type, APP_KIND): `app` is a system PRIMARY kind no role is
+  // ever worn as (an app is never a hat on a person or company), the same
+  // sanctioned literal-kind case as `event` above. `made-on-pod.ts` lists the
+  // records (and, for the reader's "Record it as yours" offers, the reader's
+  // own records, backend#1704); `propose-app-from-playbook.ts` finds a
+  // playbook's own record.
+  "packages/api/src/services/made-on-pod.ts": 2,
+  "packages/api/src/services/playbook-app/propose-app-from-playbook.ts": 1,
 };
 
 function tsFilesUnderSrc(pkgRoot: string, acc: string[]): void {
