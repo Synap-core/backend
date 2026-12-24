@@ -1278,7 +1278,11 @@ export async function applyPackagePostWorkspace(
       automations: body.automations,
       playbooks: body.playbooks,
     }).catch((e: unknown) => {
-      moved.push({ status: "error", message: (e as Error).message });
+      moved.push({
+        name: "Schedules moved into a playbook",
+        status: "error",
+        message: (e as Error).message,
+      });
       return [];
     });
     const stop = async (m: (typeof old)[number]) => {

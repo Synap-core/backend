@@ -576,7 +576,14 @@ describe("a template re-apply keeps an existing automation's status", () => {
       },
     };
     const V1 = {
-      playbooks: [{ name: "Brief", goalTemplate: "Brief the day" }],
+      playbooks: [
+        {
+          name: "Brief",
+          goalTemplate: "Brief the day",
+          // A draft's schedule does not run.
+          status: "active" as const,
+        },
+      ],
       automations: [old],
       _meta: { slug: "acme/pack" },
     };
@@ -593,7 +600,8 @@ describe("a template re-apply keeps an existing automation's status", () => {
       applyPackagePostWorkspace({
         workspaceId: WS,
         userId: PERSON,
-        body: body as never,
+        // The apply writes the ids it finds into the body it is given.
+        body: structuredClone(body) as never,
       });
     const status = async () =>
       (
