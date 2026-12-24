@@ -22,6 +22,7 @@ import {
   resolveIntelligenceService,
   type TranscriptionStatus,
 } from "@synap/intelligence-client";
+import { SPEECH_CLIP_MAX_BYTES } from "./clip-limits.js";
 import { deriveDictationEngines, readDictationSources } from "./engines.js";
 import { probePodEngine, type PodEngineStatus } from "./pod-engine-client.js";
 import {
@@ -33,7 +34,7 @@ import {
 const logger = createLogger({ module: "media-transcribe" });
 
 /** Matches the IS / Groq / OpenAI upload ceiling. */
-export const MAX_TRANSCRIBE_BYTES = 25 * 1024 * 1024;
+export const MAX_TRANSCRIBE_BYTES = SPEECH_CLIP_MAX_BYTES;
 
 /** Whole-request ceiling, enforced BEFORE `parseBody` buffers anything: the
  *  audio cap plus room for the multipart envelope. The exact per-file check
