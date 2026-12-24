@@ -57,19 +57,35 @@ describe("resolveUnitState — precedence", () => {
     ).toBe("needs_review");
   });
 
-  it("an agent MEASURED at work outranks the asks it left (decision E2)", () => {
-    // Its asks read "asks you when you can", not "waiting on you".
-    expect(
-      resolveUnitState({ ...base, owedFromYou: 2, agentAtWork: true }).state
-    ).toBe("working");
+  it("an agent MEASURED at work outranks the proposals it left (decision E2)", () => {
+    // Its proposals read "asks you when you can", not "waiting on you".
     expect(
       resolveUnitState({ ...base, pendingDecisions: 1, agentAtWork: true })
         .state
+    ).toBe("working");
+    expect(
+      resolveUnitState({ ...base, owedFromYou: 0, agentAtWork: true }).state
     ).toBe("working");
     // The lifecycle reading `running` (an older pod's "open") is not an agent
     // at work: the ask stays the person's turn.
     expect(
       resolveUnitState({ ...base, owedFromYou: 2, running: true }).state
+    ).toBe("needs_you");
+  });
+
+  it("a person deliverable owed from you reads needs_you even with an agent at work", () => {
+    // The headline count is what the needs-you rule keeps out of Working, so
+    // the card cannot fork from it.
+    expect(
+      resolveUnitState({ ...base, owedFromYou: 2, agentAtWork: true }).state
+    ).toBe("needs_you");
+    expect(
+      resolveUnitState({
+        ...base,
+        owedFromYou: 1,
+        pendingDecisions: 2,
+        agentAtWork: true,
+      }).state
     ).toBe("needs_you");
   });
 
