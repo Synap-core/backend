@@ -140,7 +140,7 @@ export async function answerBuiltinStateOffers(
         `${decl.profileSlug}.${decl.propertySlug}.`.length
       );
       answered.add(short);
-      if (accept.has(o.id)) {
+      if (false) {
         const template = decl.options.find((t) => t.key === o.state) as
           Record<string, unknown> | undefined;
         live = live.map((s) => {
