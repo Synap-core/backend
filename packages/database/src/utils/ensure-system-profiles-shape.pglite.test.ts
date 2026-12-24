@@ -214,4 +214,24 @@ describe("fields newer than v1.2.13 on a pod with no record of its fields", () =
       "answerQuote",
     ]);
   }, 120_000);
+
+  it("a shape that cannot be read judges nothing and records nothing; the next start does", async () => {
+    await makeOld({ proofBefore: [PROOF] });
+    await pglite.pg.exec("drop table pod_settings");
+    const r = await start();
+    expect(await newOnes()).toEqual([]);
+    expect(r.fieldsUnproven).toBeUndefined();
+    // The kind is not marked as judged: its record is still absent.
+    expect(
+      ((await decision()).uiHints as Record<string, unknown>).systemFieldsGiven
+    ).toBeUndefined();
+
+    await pglite.pg.exec(ddlFor(schema.podSettings as any));
+    await setShape({ proofBefore: [PROOF] });
+    await start();
+    expect((await newOnes()).sort()).toEqual([
+      "answerMessageId",
+      "answerQuote",
+    ]);
+  }, 120_000);
 });

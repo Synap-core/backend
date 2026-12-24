@@ -958,6 +958,8 @@ export const SYSTEM_PROFILE_SLUGS: ReadonlySet<string> = new Set([
 
 /** What the pod says about the built-in shape (see `builtin-shape.ts`). */
 export interface BuiltinShapeRead {
+  /** False when the read failed: no field is judged by shape, none is recorded. */
+  known: boolean;
   /** The highest shape a good start stored, or null (every pod before this). */
   stored: number | null;
   /** Migrations of `SHAPE_PROOF_MIGRATIONS` this pod had not applied before. */
@@ -989,6 +991,7 @@ async function readBuiltinShape(db: any): Promise<BuiltinShapeRead> {
     BUILTIN_SHAPE_SETTINGS_KEY
   ] as { ordinal?: unknown; proofBefore?: unknown } | undefined;
   return {
+    known: true,
     stored: typeof raw?.ordinal === "number" ? raw.ordinal : null,
     proofBefore: new Set(
       Array.isArray(raw?.proofBefore)
@@ -1122,6 +1125,7 @@ async function linkDeclaredFields(input: {
       ])
     );
     const needed = neededSystemFields(link.profileSlug);
+    let undecided = false;
 
     for (const prop of link.propertySlugs) {
       const propertyDefId = input.resolveDefId(link.profileSlug, prop.slug);
@@ -1143,6 +1147,19 @@ async function linkDeclaredFields(input: {
             field: prop.slug,
             parts,
           });
+        continue;
+      }
+      // The shape could not be read: this field is neither brought in nor
+      // judged, and the kind is not recorded as judged (below), so the next
+      // start judges it.
+      if (
+        stamp === null &&
+        prop.since !== undefined &&
+        !input.shape.known &&
+        !isNew &&
+        !needed.has(prop.slug)
+      ) {
+        undecided = true;
         continue;
       }
       const arrives =
@@ -1167,7 +1184,7 @@ async function linkDeclaredFields(input: {
       });
       linksCreated++;
     }
-    await record(link.profileSlug);
+    if (!undecided) await record(link.profileSlug);
   }
   return { linksCreated, linksWaiting, fieldsUnproven };
 }
@@ -1415,9 +1432,14 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
   let profilesCreated = 0;
   let propertiesCreated = 0;
   let linksCreated = 0;
-  // What the pod says about the built-in shape; a failed read stays "not
-  // known" (nothing newer arrives) and is never turned into "nothing there".
-  let shape: BuiltinShapeRead = { stored: null, proofBefore: new Set() };
+  // What the pod says about the built-in shape. A failed read stays "not
+  // known": no field is judged by shape and no kind is recorded as judged, so
+  // the next start judges them; it is never turned into "the pod stored nothing".
+  let shape: BuiltinShapeRead = {
+    known: false,
+    stored: null,
+    proofBefore: new Set(),
+  };
   const defsWaiting: NonNullable<EnsureSystemProfilesResult["defsWaiting"]> =
     [];
   const scopeWaiting: NonNullable<EnsureSystemProfilesResult["scopeWaiting"]> =
@@ -1437,8 +1459,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
   try {
     shape = await readBuiltinShape(db);
   } catch {
-    // Not known: a field newer than the pod's last start then stays away,
-    // which is the safe side; it is never read as "the pod stored nothing".
+    // Stays `known: false` (see above).
   }
   try {
     // 1. Create system property definitions
@@ -4116,7 +4137,7 @@ export async function ensureDevplaneProfiles(): Promise<EnsureSystemProfilesResu
       createdProfiles,
       newProfileSlugs: extraKindsNew,
       // No DevPlane field carries a `since`: nothing here is judged by shape.
-      shape: { stored: null, proofBefore: new Set() },
+      shape: { known: true, stored: null, proofBefore: new Set() },
       resolveDefId: (_profileSlug, propSlug) =>
         createdPropertyDefs.get(propSlug),
     });

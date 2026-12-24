@@ -10,9 +10,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { SYSTEM_PROFILE_PROPERTY_LINKS } from "./ensure-system-profiles.js";
-import { BUILTIN_SHAPE, SHAPE_PROOF_MIGRATIONS } from "./builtin-shape.js";
+import {
+  BUILTIN_SHAPE,
+  BUILTIN_SHAPE_SETTINGS_KEY,
+  SHAPE_PROOF_MIGRATIONS,
+} from "./builtin-shape.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const baseline = new Set<string>(
@@ -35,9 +40,13 @@ describe("built-in fields newer than v1.2.13 say when they shipped", () => {
     const missing = declared
       .filter((d) => !baseline.has(d.key) && d.since === undefined)
       .map((d) => d.key);
-    expect(missing, `add \`since: ${BUILTIN_SHAPE}\` to: ${missing}`).toEqual(
-      []
-    );
+    // The guard cannot tell that a release has shipped since the last `since`.
+    // If one has, raise BUILTIN_SHAPE (builtin-shape.ts) first and give these
+    // the new number; otherwise give them the current one.
+    expect(
+      missing,
+      `add \`since\` (now ${BUILTIN_SHAPE}; raise BUILTIN_SHAPE first if a release shipped since the last one) to: ${missing}`
+    ).toEqual([]);
   });
 
   it("a `since` is only on a new field, and never above the shape", () => {
@@ -62,5 +71,34 @@ describe("built-in fields newer than v1.2.13 say when they shipped", () => {
         d.provedBy
       ).toBe(true);
     }
+  });
+
+  it("the migration runner ships alone: its built file imports nothing local, and holds the same constants", () => {
+    // `migrate.js` is packaged as ONE file (the desktop app), so a sibling
+    // import stops every desktop pod from starting. Read the file as it is
+    // built, not a list of names.
+    const source = readFileSync(join(here, "../scripts/migrate.ts"), "utf8");
+    const built = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText;
+    const specifiers = [
+      ...built.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g),
+    ].map((m) => m[1]!);
+    expect(specifiers.length).toBeGreaterThan(2);
+    expect(specifiers.filter((x) => x.startsWith("."))).toEqual([]);
+
+    expect(built).toContain(
+      `const BUILTIN_SHAPE_SETTINGS_KEY = "${BUILTIN_SHAPE_SETTINGS_KEY}"`
+    );
+    const listed = [
+      ...(
+        /const SHAPE_PROOF_MIGRATIONS[^=]*=\s*\[([^\]]*)\]/.exec(built)?.[1] ??
+        ""
+      ).matchAll(/"([^"]+)"/g),
+    ].map((m) => m[1]);
+    expect(listed).toEqual([...SHAPE_PROOF_MIGRATIONS]);
   });
 });

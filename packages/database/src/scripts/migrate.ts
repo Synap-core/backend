@@ -21,10 +21,6 @@ import postgres from "postgres";
 import { readFileSync, readdirSync, existsSync } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import {
-  BUILTIN_SHAPE_SETTINGS_KEY,
-  SHAPE_PROOF_MIGRATIONS,
-} from "../utils/builtin-shape.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -326,6 +322,13 @@ async function applyMigration(
     throw error;
   }
 }
+
+// Equal to `utils/builtin-shape.ts` (pinned by `builtin-shape.test.ts`); kept in
+// THIS file for the same reason as the guard above: it ships alone.
+const BUILTIN_SHAPE_SETTINGS_KEY = "builtinShape";
+const SHAPE_PROOF_MIGRATIONS: readonly string[] = [
+  "0571_session_evaluations_criterion.sql",
+];
 
 /**
  * Store, ONCE, which proof migrations the pod had not applied before this run.
