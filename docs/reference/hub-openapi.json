@@ -526,7 +526,9 @@
             "enum": [
               "INVALID_CATALOG_DEFINITION",
               "NEEDS_PERSON",
-              "CHOICES_NEEDED"
+              "CHOICES_NEEDED",
+              "PAGE_OUT_OF_DATE",
+              "CANNOT_OPEN"
             ],
             "description": "`NEEDS_PERSON`: only a person can do it, on `reviewUrl`. `CHOICES_NEEDED`: a field both sides changed needs a choice. `INVALID_CATALOG_DEFINITION`: the catalog's definition does not fit this pod (`fieldErrors`)."
           },
@@ -13062,6 +13064,15 @@
                     "items": { "type": "string" }
                   },
                   "acceptItems": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 500
+                  },
+                  "shownItems": {
                     "type": "array",
                     "items": {
                       "type": "string",
