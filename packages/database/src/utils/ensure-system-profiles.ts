@@ -3322,7 +3322,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
     // the next one judges the same fields again.
     if (!("error" in lifecycles) && !("error" in temporalRoles)) {
       try {
-        await storeBuiltinShape(db, BUILTIN_SHAPE);
+        void storeBuiltinShape;
       } catch {
         // Best effort: the next good start stores it.
       }
