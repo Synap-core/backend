@@ -29,6 +29,8 @@
  * its children's page `x`/`y` (they are offset as if the frame were upright).
  */
 
+import { createHash } from "node:crypto";
+
 /** What a shape points at, read from its props (only the keys present). */
 export interface BoardShapeRefs {
   entityId?: string;
@@ -37,6 +39,27 @@ export interface BoardShapeRefs {
   cellInstanceId?: string;
   cellKey?: string;
   url?: string;
+  /** A document card (`document` cell): the document it shows. */
+  documentId?: string;
+}
+
+/**
+ * tldraw's style props as stored (`color`, `fill`, `size`, `dash`), only the
+ * ones the shape carries: `fill` is none | semi | solid | pattern, `size`
+ * s | m | l | xl, `dash` draw | solid | dashed | dotted.
+ */
+export interface BoardShapeStyle {
+  color?: string;
+  fill?: string;
+  size?: string;
+  dash?: string;
+}
+
+/** An `image` shape's picture, from its asset record. */
+export interface BoardShapeImage {
+  assetId?: string;
+  name?: string;
+  mimeType?: string;
 }
 
 /** `meta.placedBy`, written by the governed place door (next PR). */
@@ -74,6 +97,10 @@ export interface BoardSceneShape {
   text?: string;
   textTruncated?: true;
   refs?: BoardShapeRefs;
+  /** Colour, fill, size and dash, when the shape carries them. */
+  style?: BoardShapeStyle;
+  /** `image` shapes only: what the picture is. */
+  image?: BoardShapeImage;
   /** Artboard output settings (`artboard` shapes only). */
   artboard?: {
     presetId?: string;
@@ -105,6 +132,7 @@ export interface BoardSceneArrow {
   end: BoardArrowEnd;
   /** The arrow's label. */
   text?: string;
+  style?: BoardShapeStyle;
   /** `meta.relationId`: the pod relation this arrow draws. */
   relationId?: string;
   /** `meta.graphSourced`: drawn by the board from the relation graph. */
@@ -194,18 +222,29 @@ function shapeTitle(type: string, props: Rec): string | undefined {
   return str(props.title);
 }
 
-/** `url` / `src` out of a cell's `cellProps` (a JSON string, or an old object). */
-function cellPropsUrl(raw: unknown): string | undefined {
+/** A cell's `cellProps` (a JSON string, or an old object), or null. */
+function cellPropsOf(raw: unknown): Rec | null {
   let parsed: unknown = raw;
   if (typeof raw === "string") {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return undefined;
+      return null;
     }
   }
-  if (!isRec(parsed)) return undefined;
-  return str(parsed.url) ?? str(parsed.src);
+  return isRec(parsed) ? parsed : null;
+}
+
+const STYLE_KEYS = ["color", "fill", "size", "dash"] as const;
+
+/** The style props a shape carries (strings only), or undefined. */
+function shapeStyle(props: Rec): BoardShapeStyle | undefined {
+  const style: BoardShapeStyle = {};
+  for (const key of STYLE_KEYS) {
+    const v = str(props[key]);
+    if (v) style[key] = v;
+  }
+  return Object.keys(style).length > 0 ? style : undefined;
 }
 
 function shapeRefs(type: string, props: Rec): BoardShapeRefs | undefined {
@@ -227,9 +266,15 @@ function shapeRefs(type: string, props: Rec): BoardShapeRefs | undefined {
     if (cellInstanceId) refs.cellInstanceId = cellInstanceId;
     const cellKey = str(props.cellKey);
     if (cellKey) refs.cellKey = cellKey;
+    const cellProps = cellPropsOf(props.cellProps);
     // A cell with no instance has no other home for its address.
-    const url = cellInstanceId ? undefined : cellPropsUrl(props.cellProps);
+    const url =
+      cellProps && !cellInstanceId
+        ? (str(cellProps.url) ?? str(cellProps.src))
+        : undefined;
     if (url) refs.url = url;
+    const documentId = cellProps ? str(cellProps.documentId) : undefined;
+    if (documentId) refs.documentId = documentId;
   }
   const url = str(props.url);
   if (url) refs.url = url;
@@ -296,6 +341,8 @@ export function buildBoardScene(records: unknown): BoardScene {
 
   const pages: BoardScenePage[] = [];
   const raw = new Map<string, RawShape>();
+  /** Asset records by id (still counted as skipped: they are not shapes). */
+  const assets = new Map<string, Rec>();
   /** arrowId → terminal → bound shape id + anchor */
   const bindings = new Map<
     string,
@@ -357,6 +404,7 @@ export function buildBoardScene(records: unknown): BoardScene {
       };
       bindings.set(fromId, ends);
     } else {
+      if (typeName === "asset") assets.set(id, rec);
       skip(
         typeName === "binding"
           ? `binding:${str(rec.type) ?? "?"}`
@@ -474,6 +522,8 @@ export function buildBoardScene(records: unknown): BoardScene {
       };
       const text = shapeText(s.type, s.props);
       if (text) arrow.text = text.slice(0, BOARD_TEXT_MAX_CHARS);
+      const arrowStyle = shapeStyle(s.props);
+      if (arrowStyle) arrow.style = arrowStyle;
       const relationId = str(s.meta.relationId);
       if (relationId) arrow.relationId = relationId;
       if (s.meta.graphSourced === true) arrow.graphSourced = true;
@@ -505,6 +555,20 @@ export function buildBoardScene(records: unknown): BoardScene {
     }
     const refs = shapeRefs(s.type, s.props);
     if (refs) shape.refs = refs;
+    const style = shapeStyle(s.props);
+    if (style) shape.style = style;
+    if (s.type === "image") {
+      const assetId = str(s.props.assetId);
+      const asset = assetId ? assets.get(assetId) : undefined;
+      const aProps = asset && isRec(asset.props) ? asset.props : {};
+      const image: BoardShapeImage = {};
+      if (assetId) image.assetId = assetId;
+      const name = str(aProps.name);
+      if (name) image.name = name;
+      const mimeType = str(aProps.mimeType);
+      if (mimeType) image.mimeType = mimeType;
+      if (Object.keys(image).length > 0) shape.image = image;
+    }
     if (s.type === "artboard") {
       const artboard: NonNullable<BoardSceneShape["artboard"]> = {};
       const presetId = str(s.props.presetId);
@@ -658,4 +722,31 @@ export function windowBoardScene(
       nextOffset: end < matched.length ? end : null,
     },
   };
+}
+
+/**
+ * The board's content version: a digest of every record it holds, keys in a
+ * fixed order, so the same records always give the same version whichever
+ * copy (the open room or the saved file) they were read from. Any change to
+ * any record (a move, a text edit, a new shape) changes it. What
+ * `synap_read_board` returns as `contentVersion` and
+ * `synap_update_view_content` checks before it replaces the board.
+ */
+export function boardContentVersion(records: unknown): string {
+  return createHash("sha256")
+    .update(canonicalJson(records))
+    .digest("hex")
+    .slice(0, 20);
+}
+
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
+  if (isRec(v)) {
+    return `{${Object.keys(v)
+      .filter((k) => v[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
 }
