@@ -39,7 +39,7 @@ export function controlsOf(
   actions: readonly ConnectionAction[]
 ): ConnectionControls {
   return {
-    filled: actions.includes("reconnect") ? "reconnect" : null,
+    filled: null,
     menu: MENU_ORDER.filter((a) => actions.includes(a)).map((action) => ({
       action,
       destructive: DESTRUCTIVE.includes(action),
