@@ -21,7 +21,10 @@ import {
   updateCredential,
 } from "../../../services/capabilities/capability-connections.js";
 
-import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
+import {
+  checkPermissionOrPropose,
+  proposedMessageFor,
+} from "../../../utils/permission-check.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 
@@ -404,8 +407,10 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
           status: "proposed" as const,
           proposalId: perm.proposalId,
           reviewUrl: perm.reviewUrl,
-          message:
-            "Removing this credential was proposed: it is removed once its owner approves it.",
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Removing this credential was proposed: it is removed once its owner approves it."
+          ),
         });
       }
       const result = await removeCredential({
