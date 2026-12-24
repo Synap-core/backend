@@ -559,7 +559,6 @@ async function renameTicked(
  */
 export async function applyItemChoices(input: {
   userId: string;
-  packageSlug: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
 }): Promise<string[]> {
@@ -593,13 +592,13 @@ export async function applyItemChoices(input: {
     });
   }
   const warnings: string[] = [];
-  for (const { workspaceId, items } of input.spaces)
+  for (const { workspaceId, packageSlug, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
       warnings.push(
         ...(await takeOverItem(move, {
           workspaceId,
-          packageSlug: input.packageSlug,
+          packageSlug,
           userId: input.userId,
           ticked,
         }))

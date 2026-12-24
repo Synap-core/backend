@@ -512,30 +512,30 @@ export async function applyTemplate(
   /** What this apply left for the person to choose, one line each. */
   let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
-    waiting =
-      input.itemChoicesMade ||
-      outcome === "unchanged" ||
-      // Just made: it has everything, and nothing of a person's.
-      outcome === "created" ||
-      !identity.packageSlug
-        ? []
-        : itemsWaiting(
-            await readTemplateItems({
-              workspaceId,
-              packageSlug: identity.packageSlug,
-              definition: layerOne?.resyncedDefinition ?? definition,
-              playbooks: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).playbooks,
-              capabilities: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).capabilities,
-              rules: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).rules,
-              userId,
-            })
-          );
+    const layerTwo = (layerOne?.packageDefinition ??
+      callerBody) as LayerTwoBody;
+    if (
+      !input.itemChoicesMade &&
+      outcome !== "unchanged" &&
+      identity.packageSlug
+    ) {
+      const items = await readTemplateItems({
+        workspaceId,
+        packageSlug: identity.packageSlug,
+        definition: layerOne?.resyncedDefinition ?? definition,
+        playbooks: layerTwo.playbooks,
+        capabilities: layerTwo.capabilities,
+        rules: layerTwo.rules,
+        userId,
+      });
+      waiting = itemsWaiting(
+        // Just made: nothing of a person's to ask about. An item that sits in
+        // another template still waits there.
+        outcome === "created"
+          ? { ...items, names: [], left: [], reach: [] }
+          : items
+      );
+    }
     return finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
       {

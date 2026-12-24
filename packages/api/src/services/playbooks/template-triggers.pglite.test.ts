@@ -220,10 +220,15 @@ beforeAll(async () => {
 }, 120_000);
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from links; delete from automations; delete from skills; delete from playbooks; delete from workspaces;`
+    `delete from links; delete from automations; delete from skills; delete from playbooks; delete from workspace_members; delete from workspaces;`
   );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Ops',$2,'{}'::jsonb)`,
+    [WS, U]
+  );
+  // The app deletes a rule for a person of the space.
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
     [WS, U]
   );
 });

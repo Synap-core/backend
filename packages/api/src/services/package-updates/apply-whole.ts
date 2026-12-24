@@ -255,7 +255,6 @@ export async function applyWholeUpdateAsPerson(
       warnings.push(
         ...(await applyItemChoices({
           userId,
-          packageSlug: pkg.slug,
           ids,
           spaces: await readItems(),
         }))
