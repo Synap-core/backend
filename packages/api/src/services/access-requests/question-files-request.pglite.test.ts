@@ -452,6 +452,10 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
     h.admins.add(OWNER);
   });
 
+  // A hosted agent's key never holds more than its computer's (the clip).
+  const holdsHealth = (w: { macKey: string; mac: string }) =>
+    grant(w.macKey, w.mac, ["health.read"]);
+
   const allow = (id: string, levels?: Record<string, string>) =>
     accessRouter
       .createCaller({
@@ -464,6 +468,7 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
 
   it("closes the key's open question for that permission, with a receipt; not another permission, another key, or a question with choices", async () => {
     const w = await world();
+    await holdsHealth(w);
     const other = await world();
     const mine = permissionQuestion();
     const otherPermission = permissionQuestion({
@@ -506,12 +511,25 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
 
   it("leaves open a question that names no permission, posed where the key was refused nothing", async () => {
     const w = await world();
+    await holdsHealth(w);
     const unnamed = permissionQuestion({ blockerKey: undefined });
     const s = await sessionWith([unnamed]);
     await askedBy(w.agent, s, unnamed.label, w.agentKey);
     await read(w.agentKey, await sessionWith([]), [permissionQuestion()]);
     const [open] = await openRequests(w.agentKey);
     await allow(open!.id);
+    expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
+  });
+
+  it("an Allow its computer's limit cut back: the key does not hold it, so the question stays", async () => {
+    const w = await world();
+    const q = permissionQuestion();
+    const s = await sessionWith([q]);
+    await askedBy(w.agent, s, q.label, w.agentKey);
+    await read(w.agentKey, await sessionWith([]), [q]);
+    const [open] = await openRequests(w.agentKey);
+    await allow(open!.id);
+    expect(await openRequests(w.agentKey)).toEqual([]);
     expect((await slotsOf(s))[0]?.retiredAt).toBeUndefined();
   });
 
@@ -555,6 +573,7 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
 
   it("the same agent's other key: its question stays, and so does one whose key is not on file", async () => {
     const w = await world();
+    await holdsHealth(w);
     const keyB = await addKey(w.agent, "claude-code, second key");
     await grant(keyB, w.agent, ["entity.read", "entity.create"]);
     const q = permissionQuestion();
@@ -605,6 +624,7 @@ describe("Allow closes the questions that waited on it (step 2)", () => {
 
   it("closes a question of a session the key was refused in, even with no name on it", async () => {
     const w = await world();
+    await holdsHealth(w);
     const s = await sessionWith([
       permissionQuestion({ blockerKey: undefined }),
     ]);
