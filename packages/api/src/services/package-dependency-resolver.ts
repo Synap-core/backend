@@ -87,7 +87,10 @@ import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
 } from "./capabilities/create-from-definition.js";
-import { findContainerByAddress } from "./capabilities/container-address.js";
+import {
+  SYNAP_CATALOG,
+  findInstalledFor,
+} from "./capabilities/container-address.js";
 import { createHubProtocolCallerContext } from "../routers/hub-protocol/utils.js";
 import { createLogger } from "@synap-core/core";
 
@@ -502,9 +505,10 @@ async function assertSourceRequiresResolvable(
       present = !!row;
     } else if (kind === "capability") {
       present =
-        !!(await findContainerByAddress(db, {
+        !!(await findInstalledFor(db, {
           templateKey: dep.slug,
           workspaceId: null,
+          source: sourceId,
         })) ||
         (await loadCapabilityTemplate(dep.slug).then(
           () => true,
@@ -587,6 +591,31 @@ async function installWorkspaceFromSource(
 }
 
 /**
+ * `require` means PRESENT: a container already installed at this template's
+ * address for the whole pod, or in the space being installed into, is `found`
+ * and left alone. Re-applying it pod-wide would mint a second container beside
+ * a space's own (an add-on in that space would then bind to the new,
+ * unconnected one).
+ */
+const capabilityPresent = async (
+  slug: string,
+  workspaceId: string | null,
+  sourceId: string | undefined
+) =>
+  (await findInstalledFor(db, {
+    templateKey: slug,
+    workspaceId: null,
+    source: sourceId,
+  })) ??
+  (workspaceId
+    ? await findInstalledFor(db, {
+        templateKey: slug,
+        workspaceId,
+        source: sourceId,
+      })
+    : undefined);
+
+/**
  * Ensure a `kind:'capability'` dependency is present on the pod for `userId`.
  *
  * A capability dependency is a SIBLING artifact (not a workspace overlay): a
@@ -616,7 +645,9 @@ async function ensureCapabilityDependencyPresent(
   resolved: Map<string, ResolveResult>,
   installed: ResolvedPackageDependency[],
   agentUserId: string | undefined,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /** The catalog of the package that requires it. */
+  sourceId: string | undefined
 ): Promise<ResolveResult> {
   // Namespaced cache key so a capability slug never collides with a workspace
   // subtype slug in the SHARED `resolved` map (diamond dedup across members).
@@ -636,19 +667,7 @@ async function ensureCapabilityDependencyPresent(
     return res;
   };
 
-  // `require` means PRESENT: a container already installed at this template's
-  // address for the whole pod, or in the space being installed into, is
-  // `found` and left alone. Re-applying it pod-wide would mint a second
-  // container beside a space's own (an add-on in that space would then bind
-  // to the new, unconnected one).
-  const present =
-    (await findContainerByAddress(db, {
-      templateKey: slug,
-      workspaceId: null,
-    })) ??
-    (workspaceId
-      ? await findContainerByAddress(db, { templateKey: slug, workspaceId })
-      : undefined);
+  const present = await capabilityPresent(slug, workspaceId, sourceId);
   if (present) {
     return record({
       action: "found",
@@ -687,7 +706,8 @@ async function ensureCapabilityDependencyPresent(
     const r = await createCapabilityFromDefinition(
       definition as Parameters<typeof createCapabilityFromDefinition>[0],
       {},
-      ctx
+      ctx,
+      { catalogSource: SYNAP_CATALOG }
     );
     return record({
       action: "installed",
@@ -1028,7 +1048,9 @@ async function ensureWorkspaceDependencyPresent(
           resolved,
           installed,
           agentUserId,
-          null
+          null,
+          // A Synap template requires from Synap's catalog only.
+          undefined
         );
         continue;
       }
@@ -1243,6 +1265,8 @@ export async function resolveCapabilityDependencies(input: {
   userId: string;
   agentUserId?: string;
   workspaceId?: string | null;
+  /** The added source the capability comes from; none = Synap's catalog. */
+  source?: string;
 }): Promise<ResolvedPackageDependency[]> {
   const installed: ResolvedPackageDependency[] = [];
   const resolved = new Map<string, ResolveResult>();
@@ -1255,7 +1279,8 @@ export async function resolveCapabilityDependencies(input: {
         resolved,
         installed,
         input.agentUserId,
-        input.workspaceId ?? null
+        input.workspaceId ?? null,
+        input.source
       );
       continue;
     }
@@ -1340,6 +1365,12 @@ async function ensureCapabilityFromSource(
     });
     return res;
   };
+  if (await capabilityPresent(slug, workspaceId, fromSource)) {
+    return record({
+      action: "found",
+      message: `Capability "${slug}" is already installed.`,
+    });
+  }
   try {
     const { applyMarketInstall } =
       await import("./capabilities/marketplace-install.js");
@@ -1423,7 +1454,8 @@ export async function resolvePackageDependencies(
           resolved,
           installed,
           input.agentUserId,
-          input.workspaceId ?? null
+          input.workspaceId ?? null,
+          sourceId
         );
       }
       assertRequiredPresent(
