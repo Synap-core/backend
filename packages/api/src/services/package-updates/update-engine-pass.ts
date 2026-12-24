@@ -14,16 +14,13 @@ import {
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
+import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
 import {
   forAnyReader,
   readTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
-
-export interface TemplateAutomationLike {
-  [key: string]: unknown;
-}
 
 export async function readUpdateEnginePass(
   input: Parameters<typeof templateLayersFor>[0] & {
@@ -39,7 +36,7 @@ export async function readUpdateEnginePass(
   const layers = await templateLayersFor(input);
   const layerOne = layers.layerOne as unknown as WorkspaceDefinitionInput;
   const layerTwo = layers.layerTwo as unknown as {
-    automations?: TemplateAutomationLike[];
+    automations?: DeclaredAutomation[];
     playbooks?: Array<{ name: string } & Record<string, unknown>>;
   };
   const read = await readTemplateItems({
@@ -48,7 +45,7 @@ export async function readUpdateEnginePass(
     definition: layerOne,
     playbooks: layerTwo.playbooks,
     capabilities: layers.layerTwo.capabilities,
-    automations: layerTwo.automations as never,
+    automations: layerTwo.automations,
     rules: layers.layerTwo.rules,
     removedItems: layers.layerTwo.removedItems,
     userId: input.userId,
@@ -66,10 +63,7 @@ export async function readUpdateEnginePass(
     ...elsewhere,
     ...(elsewhere.automations
       ? {
-          automations: withoutAutomationsOn(
-            elsewhere.automations as never,
-            types
-          ).kept,
+          automations: withoutAutomationsOn(elsewhere.automations, types).kept,
         }
       : {}),
   };
