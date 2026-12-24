@@ -85,7 +85,7 @@ export function recordMappedFact(
     data: obs.data,
     userId: landing.userId,
     workspaceId: landing.workspaceId,
-    trust: "asserted",
+    trust: "system",
     ...(obs.occurredAt ? { occurredAt: obs.occurredAt } : {}),
   });
 }
