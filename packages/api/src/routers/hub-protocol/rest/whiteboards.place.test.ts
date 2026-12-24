@@ -1157,13 +1157,22 @@ describe("the ids a call names are checked, and the card shows the row", () => {
     ];
     await place({
       resources: [
-        { kind: "cellInstance", cellInstanceId: CELL, cellKey: "spoofed" },
+        {
+          kind: "cellInstance",
+          cellInstanceId: CELL,
+          cellKey: "spoofed",
+          title: "Fake title",
+          props: { metric: "arr" },
+        },
       ],
     });
-    expect(m.applies[0].put[0].props).toMatchObject({
+    // The reference only: no name, the caller's or the row's, and no settings.
+    expect(m.applies[0].put[0].props).toEqual({
+      w: expect.any(Number),
+      h: expect.any(Number),
       cellInstanceId: CELL,
       cellKey: "kpi",
-      title: "Revenue",
+      cellProps: "{}",
     });
   });
 });
