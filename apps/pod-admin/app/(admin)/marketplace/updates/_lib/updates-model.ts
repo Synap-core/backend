@@ -612,6 +612,7 @@ export function hasNews(
 const REPLACED_ROWS = [
   "updatePreview.automationsReplaced",
   "updatePreview.choicesChanged",
+  "updatePreview.layerTwoReplaced",
 ];
 
 /**

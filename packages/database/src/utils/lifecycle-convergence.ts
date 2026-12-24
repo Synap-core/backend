@@ -13,9 +13,9 @@
  * refusal: the pod's own declaration wins by design; template health reports
  * the mismatch.
  *
- * A kind or role left out (`report.profiles.leftOut`) is not converged either:
- * the space lacks what the version declares until a person shares it, so its
- * line says that, in words (it is shown in the update's result).
+ * A kind or role left out (`report.profiles.leftOut`) is not here: it waits for
+ * a person's yes or no like every other item (`templateWaits`), and a no lets
+ * the version land.
  *
  * Returns one line per refusal (`lifecycle:<kind>: <reason>`, the shape of a
  * layer-2 failure line); `[]` = converged. A report without the field (older
@@ -24,9 +24,6 @@
 export function layerOneUnconvergedLines(
   report:
     | {
-        profiles?: {
-          leftOut?: ReadonlyArray<{ name: string }>;
-        };
         properties?: {
           lifecycles?: {
             refused: ReadonlyArray<{ profile: string; reason: string }>;
@@ -36,18 +33,7 @@ export function layerOneUnconvergedLines(
     | null
     | undefined
 ): string[] {
-  const leftOut = report?.profiles?.leftOut ?? [];
-  return [
-    ...(report?.properties?.lifecycles?.refused ?? []).map(
-      (r) => `lifecycle:${r.profile}: ${r.reason}`
-    ),
-    // One line for all of them: the sentence a person reads caps its lines.
-    ...(leftOut.length > 0
-      ? [
-          `left out, because this space does not use them: ${leftOut
-            .map((l) => `"${l.name}"`)
-            .join(", ")}. Share them with this space, then update again`,
-        ]
-      : []),
-  ];
+  return (report?.properties?.lifecycles?.refused ?? []).map(
+    (r) => `lifecycle:${r.profile}: ${r.reason}`
+  );
 }

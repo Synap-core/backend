@@ -279,7 +279,9 @@ export async function spaceDataChanges(
 
 /** The preview's rows the page draws as tick boxes instead. */
 const CHOICE_ROWS = new Set(
-  ["names", "itemsMoved", "itemsArchivable"].map((p) => `updatePreview.${p}`)
+  ["names", "leftForThem", "itemsMoved", "itemsArchivable"].map(
+    (p) => `updatePreview.${p}`
+  )
 );
 
 /**

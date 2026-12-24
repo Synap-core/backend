@@ -40,6 +40,7 @@ import {
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   templateNamesOffered,
+  templateWaits,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import {
@@ -191,9 +192,12 @@ export async function reconcileInstalledPacks(opts: {
         });
         continue;
       }
-      // A name the pack changed waits for an update a person accepts, and
-      // the version must not claim it (`templateNamesOffered`).
-      const namesOffered = templateNamesOffered(report);
+      // What the pack changed waits for an update a person accepts, and the
+      // version must not claim it.
+      const namesOffered = [
+        ...templateNamesOffered(report),
+        ...templateWaits(report, state?.declinedItems),
+      ];
       if (namesOffered.length > 0) {
         out.push({
           slug,

@@ -1,6 +1,7 @@
 /**
- * What a template changed about an item the pod already HOLDS, and the person
- * decides: its names, an item it takes over from another template, one it no
+ * What a template update leaves for the person to decide: a new name for an
+ * item the space holds, an item they removed (or that may be), a type more
+ * spaces would use, an item it takes over from another template, one it no
  * longer ships (`template-item-moves.ts`). One read, one apply:
  *
  *   readSpaceTemplateItems  what waits on one space. The page's tick boxes, the
@@ -16,12 +17,17 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  answerTemplateItems,
   applyTemplateNames,
   db,
   eq,
   isUniqueViolation,
   readTemplateNames,
   readTemplateState,
+  reconcileWorkspaceFromDefinition,
+  templateItemChoiceId,
+  type TemplateItemLeft,
+  type WorkspaceDefinitionInput,
   rememberDeclinedItems,
   TemplateNameMovedError,
   WorkspaceIdentityConflictError,
@@ -30,6 +36,7 @@ import {
   type TemplateNamesSource,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
@@ -38,6 +45,7 @@ import {
   planItemMoves,
   planRemovedItems,
   takeOverItem,
+  withoutItemsElsewhere,
   type RemovedTemplateItem,
   type TemplateItemDouble,
   type TemplateItemMove,
@@ -45,6 +53,8 @@ import {
 
 export interface TemplateItems {
   names: TemplateNameChange[];
+  /** Items an accepted update does not bring by itself, with why. */
+  left: LeftItem[];
   moves: TemplateItemMove[];
   removed: RemovedTemplateItem[];
   /** Views that cannot be moved: a second copy is made here. */
@@ -55,9 +65,63 @@ export interface TemplateItems {
   unread: string | null;
 }
 
+export interface LeftItem {
+  /** Its tick box (`templateItemChoiceId`) and its key on the record. */
+  id: string;
+  key: string;
+  why: TemplateItemLeft;
+  label: string;
+  /** They were asked before and left it. */
+  declined: boolean;
+}
+
 export interface SpaceTemplateItems {
   workspaceId: string;
+  packageSlug: string;
   items: TemplateItems;
+}
+
+/**
+ * What the accepted re-sync would leave, by its own dry run. It gets the
+ * template as the apply does: without the items that wait in another one.
+ */
+async function readLeftItems(
+  workspaceId: string,
+  packageSlug: string | undefined,
+  definition: TemplateNamesSource
+): Promise<Pick<TemplateItems, "left" | "settled">> {
+  if (!packageSlug) return { left: [], settled: [] };
+  const [ws] = await db
+    .select({ ownerId: workspaces.ownerId, settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (!ws) return { left: [], settled: [] };
+  const report = await reconcileWorkspaceFromDefinition({
+    workspaceId,
+    userId: ws.ownerId,
+    definition: definition as WorkspaceDefinitionInput,
+    installedByPackage: packageSlug,
+    accepted: "update",
+    dryRun: true,
+    movedViewsChecked: true,
+    validateFlow: unfilteredAiFanoutError,
+  });
+  // A stub's report may carry none; the real one always does.
+  const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
+  const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
+  const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
+  const here = { ...items.held, ...items.added };
+  return {
+    left: Object.entries(items.left).map(([key, { why, label }]) => ({
+      id: idOf(key),
+      key,
+      why,
+      label,
+      declined: declined.has(idOf(key)),
+    })),
+    settled: Object.keys(here).map(idOf),
+  };
 }
 
 export async function readTemplateItems(input: {
@@ -112,12 +176,23 @@ export async function readTemplateItems(input: {
           removedItems: input.removedItems,
         })
       : { removed: [], settled: [] };
+  const left = await readLeftItems(
+    workspaceId,
+    packageSlug,
+    withoutItemsElsewhere(input.definition, moved.moves)
+  );
   return {
     names: names.changes,
+    left: left.left,
     moves: moved.moves,
     removed: gone.removed,
     doubles: moved.doubles,
-    settled: [...names.settled, ...moved.settled, ...gone.settled],
+    settled: [
+      ...names.settled,
+      ...left.settled,
+      ...moved.settled,
+      ...gone.settled,
+    ],
     unread: names.unread,
   };
 }
@@ -173,6 +248,7 @@ export async function readSpaceTemplateItems(
   const { layerOne, layerTwo } = await templateLayersFor({ slug, workspaceId });
   return {
     workspaceId,
+    packageSlug: slug,
     items: await readTemplateItems({
       workspaceId,
       packageSlug: slug,
@@ -239,6 +315,13 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
                   : "This may be a name you chose: tick it only if you want the new one",
               }),
       })),
+    // Never ticked for them: each undoes a removal, or widens who reaches a type.
+    ...items.left.map((l) => ({
+      id: l.id,
+      label: l.label,
+      suggested: false,
+      note: LEFT_NOTE[l.why],
+    })),
     ...items.moves
       .filter((m) => m.refused === null)
       .flatMap((m) => [
@@ -271,15 +354,28 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
   ];
 }
 
+const LEFT_NOTE: Record<TemplateItemLeft, string> = {
+  removed: "You removed it: tick it to bring it back",
+  unsure: "New, or removed by you: tick it if you want it",
+  access:
+    "It is already on your pod, in another space: tick it to let the people of this space use it too",
+  waits: "New in the template",
+};
+
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
+  const settled = new Set(
+    items.left.filter((l) => l.why === "removed" || l.declined).map((l) => l.id)
+  );
   // One it no longer ships stays as it is: nothing waits on that.
   return [
     ...itemChoices({
       ...items,
       moves: items.moves.map((m) => ({ ...m, own: [] })),
       removed: [],
-    }).map((c) => `Waits for your choice: ${c.label}`),
+    })
+      .filter((c) => !settled.has(c.id))
+      .map((c) => `Waits for your choice: ${c.label}`),
     ...items.moves.flatMap((m) =>
       m.refused === null
         ? []
@@ -353,14 +449,15 @@ async function renameTicked(
 }
 
 /**
- * Write the ticked names and moves. Every rename lands, or none does. The
+ * Write the ticked names and moves. Every rename lands, or none does. A left
+ * item is answered on the space's record, which the template's own apply then
+ * reads. The
  * moves then run one by one: one that stops leaves the earlier ones done, and
  * the same ticks sent again finish the rest. Returns what the person must
  * know after it (an approval that lapsed).
  */
 export async function applyItemChoices(input: {
   userId: string;
-  packageSlug: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
 }): Promise<string[]> {
@@ -375,21 +472,30 @@ export async function applyItemChoices(input: {
     })
   );
   await renameTicked(input.userId, names, spaceOf);
-  for (const { workspaceId, items } of input.spaces)
+  for (const { workspaceId, packageSlug, items } of input.spaces) {
+    if (items.left.length > 0)
+      await answerTemplateItems(db, {
+        workspaceId,
+        packageSlug,
+        left: Object.fromEntries(items.left.map((l) => [l.key, l])),
+        ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
+      });
     await rememberDeclinedItems(db, workspaceId, {
-      offered: items.names
-        .filter((n) => n.outcome === "offered")
-        .map((n) => n.id),
+      offered: [
+        ...items.names.filter((n) => n.outcome === "offered"),
+        ...items.left,
+      ].map((n) => n.id),
       ticked,
     });
+  }
   const warnings: string[] = [];
-  for (const { workspaceId, items } of input.spaces)
+  for (const { workspaceId, packageSlug, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
       warnings.push(
         ...(await takeOverItem(move, {
           workspaceId,
-          packageSlug: input.packageSlug,
+          packageSlug,
           userId: input.userId,
           ticked,
         }))

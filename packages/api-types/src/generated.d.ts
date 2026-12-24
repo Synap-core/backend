@@ -18507,18 +18507,26 @@ export interface PropertyRelationResolutionReport {
 	}>;
 }
 /**
- * One pass's reading: what the space held before it, and what the pass added
- * (would add, in a dry run). The value is a state's label, "" for anything
- * else and for a label that is not the template's.
+ * Why a pass left an item the template declares and the space does not hold:
+ *   removed — the template gave it, so a person removed it;
+ *   unsure  — the space is older than the record: new or removed, not known;
+ *   waits   — new, and only an update a person accepts brings it;
+ *   access  — it exists elsewhere on the pod, and using it here would widen
+ *             who reaches it.
+ */
+export type TemplateItemLeft = "access" | "removed" | "unsure" | "waits";
+/**
+ * One pass's reading: what the space held before it, what the pass added
+ * (would add, in a dry run) and what it left. The value is a state's label, ""
+ * for anything else and for a label that is not the template's.
  */
 export interface TemplateItemsSeen {
 	held: Record<string, string>;
 	added: Record<string, string>;
-	/**
-	 * Declared, not here, and not brought: a kind that lives in another space
-	 * (reaching it is not having been given it), a block whose view is gone.
-	 */
-	absent: string[];
+	left: Record<string, {
+		label: string;
+		why: TemplateItemLeft;
+	}>;
 	/** The template's views and the names it gave them before. */
 	views: ReadonlyArray<{
 		formerNames: readonly string[];
@@ -18711,7 +18719,7 @@ export interface ReconcileReport {
 		deferred: string[];
 		/**
 		 * Declared kinds and roles that exist on the pod and this space cannot
-		 * use, left that way (see `ReconcileOptions.shareExisting`). Absent = none.
+		 * use, left that way (see `ReconcileOptions.accepted`). Absent = none.
 		 */
 		leftOut?: Array<{
 			name: string;
@@ -18926,8 +18934,15 @@ export interface ReconcileReport {
 		created: string[];
 		skipped: string[];
 	};
-	/** What the space held of the template before this pass, and what it added. */
+	/** Held before this pass, added by it, and left with why. */
 	items: TemplateItemsSeen;
+	/** Changes to what the space holds that wait for a yes, one line each. */
+	waiting: string[];
+	/**
+	 * What an accepted pass brings or changes that no other list of this report
+	 * names, one line each: a dry run's are shown to the person before their yes.
+	 */
+	alsoChanged: string[];
 	/**
 	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
 	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,

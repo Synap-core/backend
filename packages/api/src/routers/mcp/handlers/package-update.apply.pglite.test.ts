@@ -209,6 +209,12 @@ import { buildProposalChanges } from "../../proposals/changes.js";
 import { proposalExecRegistry } from "../../proposals/execution-registry.js";
 import type { ProposalExecutorArgs } from "../../proposals/execution-registry.js";
 import { registerWorkspaceExecutors } from "../../proposals/executors/workspace.js";
+import { previewSpaceTemplateUpdate } from "../../../services/package-updates/space-update-preview.js";
+import { spaceUpdatePreviewRows } from "../../../services/package-updates/space-update-preview-rows.js";
+import {
+  LAYER_TWO_KEYS,
+  type LayerTwoKey,
+} from "../../../services/template-apply/layer-two-keys.js";
 
 const CP = "https://cp.example.test";
 process.env.CONTROL_PLANE_URL = CP; // the official catalog's source key
@@ -452,6 +458,7 @@ describe("an agent updates an installed space through synap_apply_package_update
         added: [{ profile: "change", slug: "state" }],
       },
       views: { added: ["Changes by state"], skipped: [], deferred: [] },
+      alsoChanged: ['Home block "clock"'],
     };
 
     const out = await reply(callTool({ slug, expectedVersion: "h-v2" }));
@@ -474,9 +481,12 @@ describe("an agent updates an installed space through synap_apply_package_update
       via: "package-updates.apply",
       packageSlug: slug,
     });
-    // Nothing applied: only the dry run reconciled, the stamp and the
-    // automation are as they were.
-    expect(h.reconciles).toEqual([{ dryRun: true, workspaceId: ws }]);
+    // Nothing applied: only dry runs reconciled (the lines, the boxes), the
+    // stamp and the automation are as they were.
+    expect(h.reconciles.length).toBeGreaterThan(0);
+    expect(h.reconciles).toEqual(
+      h.reconciles.map(() => ({ dryRun: true, workspaceId: ws }))
+    );
     expect(await stampOf(ws)).toBe("h-v1");
     const { rows: autos } = await q<{ status: string; description: string }>(
       `select status, description from automations where workspace_id = $1`,
@@ -497,6 +507,7 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(byLabel["Kinds added"]).toEqual(["Change"]);
     expect(byLabel["Fields added"]).toEqual(["State (Change)"]);
     expect(byLabel["Views added"]).toEqual(["Changes by state"]);
+    expect(byLabel["Also added or changed"]).toEqual(['Home block "clock"']);
     expect(byLabel["Automations replaced by the template's copy"]).toEqual([
       "Triage inbox: this space's copy differs from the template (description) and is overwritten; it stays paused",
     ]);
@@ -504,6 +515,102 @@ describe("an agent updates an installed space through synap_apply_package_update
     expect(byLabel["Existing records"]).toMatch(/^None changed/);
     // Not the whole package's definition bag.
     expect(card.map((c) => c.path)).not.toContain("definition");
+  });
+
+  /** One item per kind, and what a person reads of it. */
+  const LAYER_TWO_ITEMS: Partial<
+    Record<LayerTwoKey, { item: Record<string, unknown>; said: string }>
+  > = {
+    capabilities: { item: { templateKey: "voice-calls" }, said: "Voice calls" },
+    automations: { item: TRIAGE, said: "Triage inbox" },
+    playbooks: { item: ADDED, said: ADDED.name },
+    loops: {
+      item: { definition: { key: "round", name: "Weekly round" } },
+      said: "Weekly round",
+    },
+    cells: {
+      item: { key: "map", name: "Pipeline map", code: "new code" },
+      said: "Pipeline map",
+    },
+    actionPlacements: {
+      item: {
+        profileSlug: "deal",
+        surface: "entity-detail",
+        kind: "capability",
+        ref: "calls.start",
+        label: "Call them",
+      },
+      said: "Call them",
+    },
+    rules: {
+      item: { key: "sunday", intent: "Never call on Sunday" },
+      said: "Never call on Sunday",
+    },
+    skills: {
+      item: { slug: "system/synap/creative-director", mode: "always" },
+      said: "Creative director",
+    },
+  };
+
+  it("every kind the second layer applies is said by name before the yes, one line per item", async () => {
+    const slug = "builder-second-layer";
+    await q(
+      `insert into skills (id, slug, name, kind, body, approved, status)
+       values ($1,'system/synap/creative-director','creative-director','instruction','b',true,'active')`,
+      [randomUUID()]
+    );
+    // From the applier's own list: a kind added there with no line fails here.
+    const items = LAYER_TWO_KEYS.map((key) => ({
+      key,
+      ...(LAYER_TWO_ITEMS[key] ?? {
+        item: { key, name: `One of ${key}` },
+        said: `One of ${key}`,
+      }),
+    }));
+    h.templates.set(
+      slug,
+      template(
+        slug,
+        "h-v2",
+        Object.fromEntries(items.map(({ key, item }) => [key, [item]]))
+      )
+    );
+    const ws = await installedSpace(slug);
+    const linesNow = async () => {
+      const preview = await previewSpaceTemplateUpdate({
+        userId: OWNER,
+        workspaceId: ws,
+        slug,
+        installedVersion: "h-v1",
+        targetVersion: "h-v2",
+        body: {},
+      });
+      expect(preview.unread).toBeUndefined();
+      return spaceUpdatePreviewRows(preview)!;
+    };
+    const lines = (await linesNow()).flatMap((r) =>
+      Array.isArray(r.after) ? (r.after as string[]) : []
+    );
+    for (const { key, said } of items)
+      expect(
+        lines.filter((l) => l.includes(said)),
+        `${key}: ${lines.join(" | ")}`
+      ).toHaveLength(1);
+
+    // Reading writes nothing, and a cell changed on this space says so.
+    expect(
+      (await q(`select id from skills where workspace_id = $1`, [ws])).rows
+    ).toEqual([]);
+    await q(
+      `insert into widget_definitions (id, workspace_id, type_key, name, renderer_source)
+       values ($1,$2,$3,'Pipeline map','my own code')`,
+      [randomUUID(), ws, `cell:${slug}:map`]
+    );
+    expect(
+      (await linesNow()).find(
+        (r) => r.path === "updatePreview.layerTwoReplaced"
+      )?.after
+    ).toEqual(['Cell "Pipeline map"']);
   });
 
   it("a second call while the first waits on the person files nothing", async () => {

@@ -52,6 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       append: async () => undefined,
       emitCompleted: async () => undefined,
     },
+    // Layer 1's own dry run is not under test: nothing is left there.
+    reconcileWorkspaceFromDefinition: async () => ({
+      items: { held: {}, added: {}, left: {}, views: [] },
+    }),
     preflightWorkspaceFromDefinition: async () => ({
       dryRun: true,
       ok: true,
@@ -803,6 +807,7 @@ describe("a playbook that changes template, or leaves one", () => {
     more: { userId?: string; removedItems?: unknown } = {}
   ) => ({
     workspaceId: WS,
+    packageSlug: SLUG,
     items: await readTemplateItems({
       workspaceId: WS,
       packageSlug: SLUG,
@@ -815,7 +820,6 @@ describe("a playbook that changes template, or leaves one", () => {
   const take = (spaces: Array<Awaited<ReturnType<typeof itemsOf>>>) =>
     applyItemChoices({
       userId: OWNER,
-      packageSlug: SLUG,
       ids: spaces.flatMap(({ items }) => itemChoices(items).map((c) => c.id)),
       spaces,
     });
@@ -960,7 +964,6 @@ describe("a playbook that changes template, or leaves one", () => {
     const ids = [move.id, `carry:automation:${taken}`];
     const warnings = await applyItemChoices({
       userId: OWNER,
-      packageSlug: SLUG,
       ids,
       spaces: [waits],
     });

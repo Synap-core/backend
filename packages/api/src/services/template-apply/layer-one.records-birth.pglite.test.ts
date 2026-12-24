@@ -189,6 +189,7 @@ it("an item the build did not make is not recorded as given: the next pass bring
     userId: OWNER,
     definition: definition as never,
     installedByPackage: "studio-two",
+    accepted: "update",
   });
   expect((await recordNow()).given).toHaveProperty([key]);
 });

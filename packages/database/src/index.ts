@@ -456,6 +456,8 @@ export {
   reconcileWorkspaceFromDefinition,
   homeTileKey,
   nextWorkspaceCapabilities,
+  templateLinkKey,
+  templateLinkWords,
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
@@ -485,11 +487,17 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  accessKey,
+  answerTemplateItems,
   carryFormerNames,
+  hasTemplateRecord,
   nextTemplateGiven,
   recordTemplateGiven,
+  templateItemChoiceId,
   templateItemKey,
+  templateWaits,
   type TemplateGiven,
+  type TemplateItemLeft,
   type TemplateItemsSeen,
 } from "./utils/template-given.js";
 export {

@@ -5,6 +5,9 @@
  * Rows rule out: a removed item dropped from the record, so that it reads as
  * new; an item an older space lacks listed as given or as new; a new item of a
  * later version read as removed; one extension's record written over another's.
+ * And (founder, 23 Dec 2026) a start that changes anything but new types and
+ * new fields, an accepted update that brings back a removal or widens who
+ * reaches a type without its own yes.
  * What a birth records: `layer-one.records-birth.pglite.test.ts` (@synap/api).
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
@@ -41,12 +44,31 @@ vi.mock("../client-pg.js", async () => {
   return { db, sql, getDb: async () => db };
 });
 
-import { PgTable } from "drizzle-orm/pg-core";
+vi.mock("@synap/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/storage")>()),
+  storage: {
+    upload: async (key: string, content: string | Buffer) => ({
+      url: `mem://${key}`,
+      path: key,
+      size: String(content).length,
+    }),
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+  },
+}));
+
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
+import { ProfileRepository } from "../repositories/profile-repository.js";
+import { eventRepository } from "../repositories/event-repository.js";
+import { PropertyDefRepository } from "../repositories/property-def-repository.js";
+import { ViewRepository } from "../repositories/view-repository.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import {
+  answerTemplateItems,
   templateItemKey as key,
+  templateWaits,
   type TemplateGiven,
 } from "./template-given.js";
 
@@ -114,18 +136,18 @@ async function space(): Promise<string> {
   );
   return id;
 }
-/** A pass; `accepted` as an update a person said yes to. */
+/** A pass; with no `accepted`, a pod start. */
 const pass = (
   workspaceId: string,
   definition: unknown,
-  opts: { accepted?: boolean; by?: string } = {}
+  opts: { accepted?: "update" | "install"; by?: string } = {}
 ) =>
   reconcileWorkspaceFromDefinition({
     workspaceId,
     userId: USER,
     definition: definition as never,
     installedByPackage: opts.by ?? "tpl",
-    stampNames: !!opts.accepted,
+    accepted: opts.accepted,
   });
 async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   const [row] = await q<{ r: TemplateGiven }>(
@@ -134,16 +156,60 @@ async function recordOf(id: string, by = "tpl"): Promise<TemplateGiven> {
   );
   return row!.r;
 }
-const dropField = (kind: string, slug: string) =>
-  q(
-    `delete from property_defs where slug = $2 and profile_id in (select id from profiles where slug = $1)`,
+/** Taken away as the app does it: both doors write through these. */
+const dropField = async (kind: string, slug: string) => {
+  const [def] = await q<{ id: string }>(
+    `select d.id from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = $2`,
     [kind, slug]
   );
+  await new PropertyDefRepository(h.db as never).delete(def!.id);
+};
+const dropViews = async (id: string, type?: string) => {
+  const repo = new ViewRepository(h.db as never, eventRepository);
+  for (const v of await q<{ id: string }>(
+    `select id from views where workspace_id = $1 and ($2::text is null or type = $2)`,
+    [id, type ?? null]
+  ))
+    await repo.delete(v.id, USER);
+};
+
+const fields = async (kind: string) =>
+  (
+    await q<{ slug: string }>(
+      `select distinct d.slug from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 order by 1`,
+      [kind]
+    )
+  ).map((r) => r.slug);
+
+/** Every row of every table, without what a write only touches. */
+async function wholeDatabase(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const value of Object.values(schema)) {
+    if (!(value instanceof PgTable)) continue;
+    const { name } = getTableConfig(value);
+    if (name === "events" || name === "event_outbox") continue;
+    const rows = await q<Record<string, unknown>>(
+      `select * from "${name}"`
+    ).catch(() => []);
+    for (const row of rows) {
+      const { updated_at: _at, ...rest } = row;
+      const settings = rest.settings as Record<string, unknown> | undefined;
+      if (name === "workspaces" && settings) {
+        const { templateGiven: _r, ...kept } = settings;
+        rest.settings = kept;
+      }
+      out.set(`${name}:${JSON.stringify(rest)}`, name);
+    }
+  }
+  return out;
+}
 
 describe("what a template gave a space", () => {
-  it("an accepted pass lists every item it brings, states with their labels", async () => {
+  it("an install lists every item it brings, states with their labels", async () => {
     const id = await space();
-    await pass(id, template("alpha", { fields: ["note"] }), { accepted: true });
+    await pass(id, template("alpha", { fields: ["note"] }), {
+      accepted: "install",
+    });
     expect(await recordOf(id)).toEqual({
       given: {
         [key.kind("alpha")]: "",
@@ -162,19 +228,20 @@ describe("what a template gave a space", () => {
   it("a field the person deleted stays listed after a start", async () => {
     const id = await space();
     const t = template("bravo", { fields: ["note"] });
-    await pass(id, t, { accepted: true });
+    await pass(id, t, { accepted: "install" });
     await dropField("bravo", "note");
-    // The same template without the field: the pass neither sees nor adds it.
-    await pass(id, template("bravo"));
+    await pass(id, t);
+    await pass(id, t, { accepted: "update" });
     expect((await recordOf(id)).given).toHaveProperty([
       key.field("bravo", "note"),
     ]);
+    expect(await fields("bravo")).toEqual(["name", "stage"]);
   });
 
   it("on a space older than the record, what it lacks is unsure, and what a later version adds is new", async () => {
     const id = await space();
     const v1 = template("charlie", { fields: ["note"] });
-    await pass(id, v1, { accepted: true });
+    await pass(id, v1, { accepted: "install" });
     await dropField("charlie", "note");
     await q(
       `update workspaces set settings = settings - 'templateGiven' where id = $1`,
@@ -190,12 +257,13 @@ describe("what a template gave a space", () => {
     await pass(id, template("charlie", { fields: ["note", "size"] }));
     const later = await recordOf(id);
     expect(later.given).toHaveProperty([key.field("charlie", "size")]);
-    expect(later.unsure).not.toContain(key.field("charlie", "size"));
+    expect(later.unsure).toEqual([key.field("charlie", "note")]);
+    expect(await fields("charlie")).toEqual(["name", "size", "stage"]);
   });
 
   it("a label the person changed is not recorded as the template's", async () => {
     const id = await space();
-    await pass(id, template("delta"), { accepted: true });
+    await pass(id, template("delta"), { accepted: "install" });
     await q(
       `update workspaces set settings = settings - 'templateGiven' where id = $1`,
       [id]
@@ -211,8 +279,8 @@ describe("what a template gave a space", () => {
 
   it("two extensions on one space keep separate lists", async () => {
     const id = await space();
-    await pass(id, template("echo"), { accepted: true, by: "one" });
-    await pass(id, template("foxtrot"), { accepted: true, by: "two" });
+    await pass(id, template("echo"), { accepted: "install", by: "one" });
+    await pass(id, template("foxtrot"), { accepted: "install", by: "two" });
     expect((await recordOf(id, "one")).given).toHaveProperty([
       key.kind("echo"),
     ]);
@@ -227,7 +295,7 @@ describe("what a template gave a space", () => {
   it("a kind of another space stays unsure, start after start: it was never given here", async () => {
     const other = await space();
     const id = await space();
-    await pass(other, template("hotel"), { accepted: true, by: "theirs" });
+    await pass(other, template("hotel"), { accepted: "install", by: "theirs" });
     for (const start of [1, 2, 3]) {
       await pass(id, template("hotel"));
       const { given, unsure } = await recordOf(id);
@@ -242,7 +310,7 @@ describe("what a template gave a space", () => {
 
     // The same on a space the pod knows already.
     const known = await space();
-    await pass(known, template("india"), { accepted: true });
+    await pass(known, template("india"), { accepted: "install" });
     for (const start of [1, 2, 3]) {
       await pass(known, template("hotel"));
       expect((await recordOf(known)).unsure, `start ${start}`).toContain(
@@ -260,7 +328,7 @@ describe("what a template gave a space", () => {
       bentoViewBlocks: [{ viewName: name, pos: { x: 0, y: 0, w: 2, h: 2 } }],
       layoutConfig: { sidebarItems: [{ kind: "view", viewName: name }] },
     });
-    await pass(id, named("Apps"), { accepted: true });
+    await pass(id, named("Apps"), { accepted: "install" });
     const before = await recordOf(id);
     for (const k of [
       key.view("Apps"),
@@ -270,17 +338,13 @@ describe("what a template gave a space", () => {
       expect(before.given).toHaveProperty([k]);
 
     // Deleted, then made again by hand: another row, the same item.
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await pass(id, named("Apps"));
     expect(Object.keys((await recordOf(id)).given).sort()).toEqual(
       Object.keys(before.given).sort()
     );
 
-    await q(`delete from views where workspace_id = $1 and type = 'table'`, [
-      id,
-    ]);
+    await dropViews(id, "table");
     await pass(id, named("All software", ["Apps"]));
     const after = await recordOf(id);
     for (const k of [
@@ -301,8 +365,8 @@ describe("what a template gave a space", () => {
     });
     for (const between of [true, false]) {
       const id = await space();
-      await pass(id, named("Apps"), { accepted: true });
-      const drop = () => q(`delete from views where workspace_id = $1`, [id]);
+      await pass(id, named("Apps"), { accepted: "install" });
+      const drop = () => dropViews(id);
       await drop();
       if (between) {
         await pass(id, named("Software", ["Apps"]));
@@ -326,5 +390,456 @@ describe("what a template gave a space", () => {
       dryRun: true,
     });
     expect(await recordOf(id)).toBeNull();
+  });
+});
+
+describe("a pod start asks first", () => {
+  /**
+   * The next version differs from the first in every row at once. Types are
+   * the pod's, so each test brings its own (`added`).
+   */
+  const versions = (added: string) => {
+    const V1 = {
+      ...template("mike", { fields: ["note"] }),
+      workspaceCapabilities: ["one"],
+    };
+    const V2 = {
+      ...V1,
+      workspaceCapabilities: ["two"],
+      profiles: [
+        ...template("mike", {
+          fields: ["note", "size"],
+          states: [
+            ["open", "Opened"],
+            ["won", "Won"],
+          ],
+        }).profiles,
+        {
+          slug: added,
+          displayName: added,
+          properties: [field("name")],
+        },
+      ],
+      views: [...V1.views, { name: "Second list", type: "whiteboard" }],
+      bentoLayout: [
+        ...V1.bentoLayout,
+        { widgetType: "notes", pos: { x: 2, y: 0, w: 2, h: 2 }, config: {} },
+      ],
+      layoutConfig: {
+        sidebarItems: [
+          ...V1.layoutConfig.sidebarItems,
+          { kind: "profile", profileSlug: added },
+        ],
+      },
+      documents: [{ slug: "guide", title: "Guide", content: "# Guide" }],
+    };
+    return { V1, V2 };
+  };
+
+  it("adds the new type and the new field, and touches nothing else in the database", async () => {
+    const { V1, V2 } = versions("november");
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    const before = await wholeDatabase();
+    const report = await pass(id, V2);
+    const after = await wholeDatabase();
+
+    expect([...before.keys()].filter((k) => !after.has(k))).toEqual([]);
+    const added = [...after].filter(([k]) => !before.has(k)).map(([, t]) => t);
+    expect([...new Set(added)].sort()).toEqual([
+      "profile_properties",
+      "profiles",
+      "property_defs",
+    ]);
+    expect(await fields("mike")).toEqual(["name", "note", "size", "stage"]);
+    expect(await fields("november")).toEqual(["name"]);
+    // And says what waits, so its version is not recorded as reached.
+    const waits = templateWaits(report).join("\n");
+    for (const line of [
+      "Space setting",
+      "States of",
+      "Won",
+      "Second list",
+      "notes",
+      "Menu item",
+      "Guide",
+    ])
+      expect(waits).toContain(line);
+  });
+
+  it("the accepted update then brings the rest", async () => {
+    const { V1, V2 } = versions("papa");
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    await pass(id, V2);
+    const report = await pass(id, V2, { accepted: "update" });
+    expect(templateWaits(report)).toEqual([]);
+    expect(report.views.added).toEqual(["Second list"]);
+    expect(report.documents.added).toEqual(["guide"]);
+    expect(report.home.blocksAdded).toHaveLength(1);
+    expect(report.layout.sidebarItemsAdded).toHaveLength(1);
+    expect((await pass(id, V2)).waiting).toEqual([]);
+  });
+
+  /** `V2` changes what is said about fields and links the space already has. */
+  const said = (kind: string) => {
+    const person = { slug: "owner", label: "Owner", valueType: "entity_id" };
+    const amount = { slug: "amount", label: "Amount", valueType: "number" };
+    const type = (extra: unknown[], more = {}) => ({
+      slug: kind,
+      displayName: kind,
+      properties: extra,
+      ...more,
+    });
+    const link = {
+      sourceProfileSlug: kind,
+      targetProfileSlug: kind,
+      type: "follows",
+    };
+    const relationDefs = [{ slug: "follows", displayName: "Follows" }];
+    return {
+      V1: { profiles: [type([person, amount])] },
+      V2: {
+        profiles: [
+          type(
+            [
+              { ...person, targetProfileSlug: kind, relation: "follows" },
+              { ...amount, role: "amount" },
+            ],
+            { presentation: { family: "record" } }
+          ),
+        ],
+        relationDefs,
+        entityLinks: [link],
+      },
+    };
+  };
+
+  it("a look, a role, a target and a link on what the space has are said and wait, and one yes brings them", async () => {
+    const { V1, V2 } = said("quebec");
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    const before = await wholeDatabase();
+    const start = await pass(id, V2);
+    expect([...(await wholeDatabase()).keys()].sort()).toEqual(
+      [...before.keys()].sort()
+    );
+    const changes = [
+      'How "quebec" looks',
+      '"Amount" (quebec) is its amount',
+      '"Owner" (quebec) points to "quebec"',
+    ];
+    expect(templateWaits(start).sort()).toEqual(
+      [
+        ...changes,
+        'Link "quebec" to "quebec" (Follows)',
+        'Kind of link "Follows"',
+      ].sort()
+    );
+
+    // Everything the yes writes is on the page before it.
+    const shown = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: V2 as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    expect(shown.entityLinks.added).toEqual(["quebec->quebec:follows"]);
+    expect(shown.alsoChanged.sort()).toEqual(
+      [
+        ...changes,
+        '"Owner" (quebec) links records ("Follows")',
+        'Kind of link "Follows"',
+      ].sort()
+    );
+
+    await pass(id, V2, { accepted: "update" });
+    expect(
+      await q(
+        `select d.slug, d.target_profile_id = p.id as aimed, d.relation_def_id is not null as linked, pp.semantic_role as role
+         from property_defs d join profiles p on p.id = d.profile_id
+         join profile_properties pp on pp.property_def_id = d.id
+         where p.slug = 'quebec' order by 1`
+      )
+    ).toEqual([
+      { slug: "amount", aimed: null, linked: false, role: "amount" },
+      { slug: "owner", aimed: true, linked: true, role: null },
+    ]);
+    expect(templateWaits(await pass(id, V2))).toEqual([]);
+  });
+
+  it("a link comes alone only with a new type or a new field", async () => {
+    const link = (
+      sourceProfileSlug: string,
+      targetProfileSlug: string,
+      type: string
+    ) => ({ sourceProfileSlug, targetProfileSlug, type });
+    const type = (slug: string, properties: unknown[] = [field("name")]) => ({
+      slug,
+      displayName: slug,
+      properties,
+    });
+    const id = await space();
+    await pass(
+      id,
+      { profiles: [type("romeo"), type("sierra")] },
+      { accepted: "install" }
+    );
+    const start = await pass(id, {
+      profiles: [
+        type("romeo", [
+          field("name"),
+          {
+            slug: "lead",
+            label: "Lead",
+            valueType: "entity_id",
+            relation: "led_by",
+          },
+        ]),
+        type("sierra"),
+        type("tango"),
+      ],
+      relationDefs: ["near", "led_by", "about"].map((slug) => ({
+        slug,
+        displayName: slug,
+      })),
+      entityLinks: [
+        link("romeo", "sierra", "near"),
+        link("romeo", "sierra", "led_by"),
+        link("tango", "romeo", "about"),
+      ],
+    });
+    expect(start.entityLinks.added.sort()).toEqual([
+      "romeo->sierra:led_by",
+      "tango->romeo:about",
+    ]);
+    expect(templateWaits(start).sort()).toEqual([
+      'Kind of link "near"',
+      'Link "romeo" to "sierra" (near)',
+    ]);
+  });
+
+  it("a dry run says every Home block, menu item, setting and brief change the yes writes", async () => {
+    const { V1, V2 } = versions("uniform");
+    const id = await space();
+    await pass(id, V1, { accepted: "install" });
+    const whole = {
+      ...V2,
+      onboarding: { purpose: "Sell more" },
+      workspaceSubtype: "sales",
+      bentoViewBlocks: [
+        { viewName: "Second list", pos: { x: 0, y: 2, w: 2, h: 2 } },
+      ],
+    };
+    const shown = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: whole as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    expect(shown.alsoChanged.sort()).toEqual([
+      'Home block "Second list"',
+      'Home block "notes"',
+      'Menu item "uniform"',
+      'Space setting "Workspace capabilities": two',
+      'Space setting "Workspace subtype": sales',
+      "The space's brief: Purpose",
+    ]);
+    const done = await pass(id, whole, { accepted: "update" });
+    expect(done.home.blocksAdded).toHaveLength(2);
+    expect(done.alsoChanged.sort()).toEqual(shown.alsoChanged.sort());
+  });
+
+  it("a type, a view, a Home block and a menu item the person removed stay removed, and a tick brings one back", async () => {
+    const id = await space();
+    const t = template("oscar", { fields: ["note"] });
+    await pass(id, t, { accepted: "install" });
+    await dropField("oscar", "note");
+    await dropViews(id, "table");
+    await q(
+      `update views set config = '{"layout":"bento","blocks":[]}'::jsonb where workspace_id = $1`,
+      [id]
+    );
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{layout,sidebarItems}', '[]') where id = $1`,
+      [id]
+    );
+    await pass(id, t);
+    const report = await pass(id, t, { accepted: "update" });
+    expect(await fields("oscar")).toEqual(["name", "stage"]);
+    expect(
+      Object.entries(report.items.left)
+        .map(([k, { why }]) => `${why} ${k.split(":")[0]}`)
+        .sort()
+    ).toEqual([
+      "removed field",
+      "removed home",
+      "removed menu",
+      "removed view",
+    ]);
+    expect(templateWaits(report)).toEqual([]);
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: report.items.left,
+      ticked: (k) => k === key.field("oscar", "note"),
+    });
+    await pass(id, t, { accepted: "update" });
+    expect(await fields("oscar")).toEqual(["name", "note", "stage"]);
+    expect(
+      await q(
+        `select id from views where workspace_id = $1 and type = 'table'`,
+        [id]
+      )
+    ).toEqual([]);
+  });
+
+  it("a new board on a type the person deleted is left out, and the rest of the update lands", async () => {
+    const id = await space();
+    const kept = { slug: "victor", displayName: "victor", properties: [] };
+    const gone = { slug: "whiskey", displayName: "whiskey", properties: [] };
+    const V1 = { profiles: [kept, gone] };
+    await pass(id, V1, { accepted: "install" });
+    const [row] = await q<{ id: string }>(
+      `select id from profiles where slug = 'whiskey'`
+    );
+    await new ProfileRepository(h.db as never).delete(row!.id);
+
+    const V2 = {
+      ...V1,
+      views: [
+        { name: "Gone board", type: "kanban", scopeProfileSlug: "whiskey" },
+        // On a type no template of the pod declares any more.
+        { name: "Lost board", type: "kanban", scopeProfileSlug: "nowhere" },
+        { name: "Kept board", type: "kanban", scopeProfileSlug: "victor" },
+      ],
+      layoutConfig: {
+        sidebarItems: [
+          { kind: "profile", profileSlug: "whiskey" },
+          { kind: "profile", profileSlug: "victor" },
+        ],
+      },
+    };
+    await pass(id, V2);
+    const report = await pass(id, V2, { accepted: "update" });
+    expect(report.views).toMatchObject({
+      added: ["Kept board"],
+      deferred: ["Gone board", "Lost board"],
+    });
+    // The steps after the views ran too.
+    expect(report.layout.sidebarItemsAdded).toEqual(["profile:victor"]);
+    expect(templateWaits(report)).toEqual([]);
+    expect(
+      await q(`select id from profiles where slug = 'whiskey' and is_active`)
+    ).toEqual([]);
+  });
+
+  it("a path whose field stays out is not declared, and the update finishes; a tick brings both", async () => {
+    const id = await space();
+    const withPath = {
+      profiles: [
+        {
+          slug: "pathfinder",
+          displayName: "Pathfinder",
+          properties: [
+            field("name"),
+            {
+              slug: "phase",
+              label: "Phase",
+              valueType: "string",
+            },
+            { ...field("code"), role: "reference" },
+          ],
+          lifecycle: {
+            property: "phase",
+            options: [
+              { key: "todo", label: "To do", category: "open" },
+              { key: "done", label: "Done", category: "done" },
+            ],
+            initialStatus: "todo",
+          },
+        },
+      ],
+    };
+    await pass(id, withPath, { accepted: "install" });
+    await dropField("pathfinder", "phase");
+    await dropField("pathfinder", "code");
+    await q(
+      `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+      [id]
+    );
+    const phase = key.field("pathfinder", "phase");
+
+    const dry = await reconcileWorkspaceFromDefinition({
+      workspaceId: id,
+      userId: USER,
+      definition: withPath as never,
+      installedByPackage: "tpl",
+      accepted: "update",
+      dryRun: true,
+    });
+    const unticked = await pass(id, withPath, { accepted: "update" });
+    for (const report of [dry, unticked]) {
+      expect(report.items.left[phase]?.why).toBe("unsure");
+      expect(report.properties.lifecycles).toMatchObject({
+        declared: [],
+        refused: [],
+      });
+      expect(report.properties.roles?.refused ?? []).toEqual([]);
+      expect(report.properties.roles?.declared ?? []).toEqual([]);
+      expect(report.alsoChanged.join()).not.toMatch(/path|status/i);
+    }
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: unticked.items.left,
+      ticked: (k) => k === phase,
+    });
+    const ticked = await pass(id, withPath, { accepted: "update" });
+    expect(ticked.properties.lifecycles).toMatchObject({
+      declared: [{ profile: "pathfinder", property: "phase" }],
+      refused: [],
+    });
+  });
+
+  it("a type that exists in another space is never shared here without its own yes", async () => {
+    const other = await space();
+    const id = await space();
+    const reach = async () =>
+      q(`select scope, workspace_id from profiles where slug = 'kilo'`).then(
+        async (rows) => [
+          rows,
+          await q(`select 1 from space_access where workspace_id = $1`, [id]),
+        ]
+      );
+    await pass(other, template("kilo"), { accepted: "install", by: "theirs" });
+    await pass(id, template("lima"), { accepted: "install" });
+    const both = {
+      ...template("lima"),
+      profiles: [...template("lima").profiles, ...template("kilo").profiles],
+    };
+    const before = await reach();
+    await pass(id, both);
+    const report = await pass(id, both, { accepted: "update" });
+    expect(await reach()).toEqual(before);
+    expect(report.items.left).toMatchObject({
+      [key.kind("kilo")]: { why: "access" },
+    });
+
+    await answerTemplateItems(h.db, {
+      workspaceId: id,
+      packageSlug: "tpl",
+      left: report.items.left,
+      ticked: () => true,
+    });
+    const allowed = await pass(id, both, { accepted: "update" });
+    expect(allowed.items.left).toEqual({});
+    expect(await reach()).not.toEqual(before);
   });
 });

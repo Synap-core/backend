@@ -85,6 +85,7 @@ const apply = (over: Partial<ReconcileOptions> = {}) =>
     workspaceId: HOME,
     userId: OWNER,
     definition: DEFINITION as never,
+    accepted: "update",
     ...over,
   });
 
@@ -269,7 +270,7 @@ describe("a kind this pass creates", () => {
 
 describe("a first install onto a space", () => {
   it("shares the kinds and roles it declares, as a person asked", async () => {
-    const report = await apply({ shareExisting: true });
+    const report = await apply({ accepted: "install" });
     expect(report.profiles.leftOut).toBeUndefined();
     expect(await spacesOf(GUEST)).toEqual([HOME]);
     expect(await spacesOf(RECIPE)).toEqual([HOME, OTHER].sort());

@@ -77,6 +77,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => db,
     // The real reader is bound to the database package's own connection.
     getCatalogSyncStamps: async () => ({}),
+    // What the re-sync leaves for a person has its own suite.
+    reconcileWorkspaceFromDefinition: async () => ({
+      items: { held: {}, added: {}, left: {} },
+    }),
     pendingTemplateDataChanges: async () => h.pending,
     runConsentedDataChanges: async (_sql: unknown, keys: string[]) => {
       h.ranOps.push([...keys]);
@@ -910,9 +914,10 @@ describe("the names a person takes", () => {
     const take = (userId: string) =>
       applyItemChoices({
         userId,
-        packageSlug: "brand-library",
         ids,
-        spaces: [{ workspaceId: WS_BRAND, items }],
+        spaces: [
+          { workspaceId: WS_BRAND, packageSlug: "brand-library", items },
+        ],
       });
     await Promise.all([take(OWNER), take(SOMEONE)]);
     expect(await names()).toEqual(NEW);

@@ -47,6 +47,8 @@ export interface SpaceUpdateChanges {
   playbooksKept: Array<{ name: string; fields: string[] }>;
   /** Names the template changed. Absent on a preview stored before it was read. */
   names?: TemplateNameChange[];
+  /** Removed here, or widening who reaches a type: only a person's own tick. */
+  leftForThem?: string[];
   /** Items taken over from another template. */
   itemsMoved?: Array<{
     what: "playbook" | "view";
@@ -67,6 +69,10 @@ export interface SpaceUpdateChanges {
   choicesChanged?: string[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
+  /** The rest of what the update writes on the space, one line each. */
+  alsoChanged?: string[];
+  /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
+  layerTwo?: { applied: string[]; replaced: string[] };
 }
 
 export interface SpaceUpdatePreview {
@@ -202,6 +208,14 @@ export function spaceUpdatePreviewRows(
       )
     );
   }
+  if (c.leftForThem?.length) {
+    changed = true;
+    row(
+      "leftForThem",
+      "Not brought by this update (a person takes each on the update's page)",
+      c.leftForThem
+    );
+  }
   for (const [path, label, items] of added) {
     if (items.length === 0) continue;
     changed = true;
@@ -262,6 +276,22 @@ export function spaceUpdatePreviewRows(
       "choicesChanged",
       "Lists of choices updated (yours are kept, labels follow the template)",
       c.choicesChanged
+    );
+  }
+  if (c.alsoChanged?.length) {
+    changed = true;
+    row("alsoChanged", "Also added or changed", c.alsoChanged);
+  }
+  if (c.layerTwo?.applied.length) {
+    changed = true;
+    row("layerTwo", "Also set up from the template", c.layerTwo.applied);
+  }
+  if (c.layerTwo?.replaced.length) {
+    changed = true;
+    row(
+      "layerTwoReplaced",
+      "Replaced by the template's copy (this space's differs)",
+      c.layerTwo.replaced
     );
   }
   if (c.fieldsLeft.length > 0) {

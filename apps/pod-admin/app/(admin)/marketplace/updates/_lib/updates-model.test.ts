@@ -423,6 +423,8 @@ describe("what the page says about your edits", () => {
     expect(edits("viewsAdded", "automationsReplaced")).toBe("replaced");
     // A person's own label on a choice follows the template's.
     expect(edits("choicesChanged")).toBe("replaced");
+    expect(edits("layerTwo")).toBe("kept");
+    expect(edits("layerTwoReplaced")).toBe("replaced");
     expect(edits("automationsReplaced", "unread")).toBe("unread");
   });
 
