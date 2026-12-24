@@ -759,6 +759,7 @@ export async function followPlaybook(
     before: outputsBefore,
     after: outputsAfter,
     agentUserId,
+    declaredByPlaybook: true,
   });
 
   await dispatchNeedsYou(txResult.needsYou);
