@@ -382,12 +382,15 @@ describe("a declared record's later source change lands, on the real writers", (
       properties: { artist: "Ana", plays: 10 },
       workspace_id: WS,
     });
-    const [link] = await q<{ nango_connection_id: string }>(
+    const [link] = await q<{
+      nango_connection_id: string;
+      sync_hash: string | null;
+    }>(
       `select nango_connection_id, sync_hash from entity_external_links where entity_id = $1 and provider = 'acme-music'`,
       [made.id]
     );
     expect(link!.nango_connection_id).toBe(CONN);
-    // The approval stamped what the source wrote, by value.
+    // The creating run stamped what the source wrote, by value.
     expect(link!.sync_hash).toMatch(/"v":1/);
 
     await new Promise((r) => setTimeout(r, 15));
