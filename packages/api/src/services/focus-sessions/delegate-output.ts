@@ -74,7 +74,12 @@ import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type { OweExecutor } from "@synap/events";
-import { findSlotIndex } from "./slot-keys.js";
+import {
+  findSlotIndex,
+  slotRefAt,
+  stampTargets,
+  type SlotRef,
+} from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
 import { gateAgentHandOff } from "./agent-hand-off.js";
@@ -264,7 +269,12 @@ export async function delegateExpectedOutput(
   // the requested one untouched: the door reported a delegation it never made.
   const stamped = await updateExpectedOutputsLocked(
     session.id,
-    (current) => stampDelegated(current, slot.label, agentType),
+    (current) =>
+      stampDelegated(
+        current,
+        slotRefAt(outputs, outputs.indexOf(slot)),
+        agentType
+      ),
     {
       actor: workUnitActorOf(session.userId, actingAgent),
       reason: `Handed to ${agentType}.`,
@@ -304,13 +314,13 @@ export async function delegateExpectedOutput(
  */
 export function stampDelegated(
   outputs: ExpectedOutput[],
-  label: string,
+  ref: string | SlotRef,
   agentType: string,
   now: Date = new Date()
 ): ExpectedOutput[] {
-  const at = findSlotIndex(outputs, { label });
+  const hit = stampTargets(outputs, ref);
   return outputs.map((o, i) => {
-    if (i !== at) return o;
+    if (!hit.has(i)) return o;
     const { returnedReason: _r, returnedAt: _a, ...rest } = o;
     return {
       ...rest,

@@ -205,6 +205,41 @@ export function declaredSlotKey(
   return DECLARED_SLOT_KEY_RE.test(key) && !taken.has(key) ? key : undefined;
 }
 
+/** A slot a door picked: its key (stored or derived) and its label. */
+export type SlotRef = { key?: string | null; label?: string | null };
+
+/** The ref of slot `index`: what a stamp needs to hit THAT slot, not a namesake. */
+export function slotRefAt(slots: readonly unknown[], index: number): SlotRef {
+  return { key: slotKeyAt(slots, index), label: labelOf(slots[index]) };
+}
+
+/**
+ * The indexes a stamp writes, given what the door has: a ref carrying a KEY
+ * hits exactly the slot `findSlotIndex` resolves (labels are not unique, so a
+ * door that picked the SECOND namesake by key must stamp it, not the first); a
+ * bare label hits every slot still in play under it, and only when none is, the
+ * withdrawn ones (a record never shadows or absorbs a live slot).
+ */
+export function stampTargets(
+  slots: readonly unknown[],
+  ref: string | SlotRef
+): Set<number> {
+  if (typeof ref !== "string" && ref.key?.trim()) {
+    const at = findSlotIndex(slots, ref);
+    return new Set(at === -1 ? [] : [at]);
+  }
+  const label = normalizeExpectedLabel(
+    typeof ref === "string" ? ref : ref.label
+  );
+  if (!label) return new Set();
+  const named: number[] = [];
+  slots.forEach((s, i) => {
+    if (normalizeExpectedLabel(labelOf(s)) === label) named.push(i);
+  });
+  const live = named.filter((i) => !isRetiredSlot(slots[i]));
+  return new Set(live.length ? live : named);
+}
+
 /** A slot the agent or the pod withdrew (`retiredAt` stamped). */
 export function isRetiredSlot(o: unknown): boolean {
   return (o as { retiredAt?: unknown } | null | undefined)?.retiredAt != null;

@@ -61,6 +61,7 @@
  * logged and the message the person sent still stands.
  */
 
+import { slotRefAt } from "./slot-keys.js";
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import {
@@ -2842,7 +2843,7 @@ async function withdrawRelayedQuestion(p: {
           if ("refused" in again || current[again.index]!.owner !== "human") {
             return null;
           }
-          return stampUnblocked(current, current[again.index]!.label);
+          return stampUnblocked(current, slotRefAt(current, again.index));
         },
         { executor: tx }
       ));
@@ -3107,7 +3108,7 @@ export async function correctRelayedAnswer(p: {
             // No push: they are the one who just said "Not what I said".
             return stampBlocked(
               current,
-              live.label,
+              slotRefAt(current, again.index),
               live.blockedReason ?? "decision",
               answer.question ?? live.why ?? null,
               now,
