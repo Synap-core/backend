@@ -32,10 +32,11 @@
  * not be read is `unknown`, never "not there".
  */
 
+import { createLogger } from "@synap-core/core";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   isPackOff,
-  lifecycleRefusalLines,
+  layerOneUnconvergedLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   templateNamesOffered,
@@ -52,11 +53,14 @@ import {
 } from "./playbooks/reconcile-installed-playbooks.js";
 import type { ResolvedWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
 import { leaveAsIsAtStart } from "./template-apply/start-left-as-is.js";
+import { labelUnlabelledRows } from "./extensions/label-unlabelled.js";
 import {
   classifyTemplateLifecycle,
   type TemplateCatalogView,
   type TemplateLifecycle,
 } from "./template-health.js";
+
+const logger = createLogger({ module: "reconcile-installed-packs" });
 
 export interface InstalledPackReconcileOutcome {
   slug: string;
@@ -89,6 +93,8 @@ export async function reconcileInstalledPacks(opts: {
   settings: Record<string, unknown> | null;
   /** The cache-first resolver (injected so boot can share its per-slug memo). */
   resolve: (slug: string) => Promise<ResolvedWorkspaceTemplate | null>;
+  /** The profiles this pod start created so far (`ReconcileOptions`). */
+  createdInPass?: Set<string>;
   /**
    * The template catalog view (`resolveTemplateCatalog`) used to say WHY an
    * overlay did not resolve. `null` = the caller's read of it FAILED — every
@@ -149,6 +155,7 @@ export async function reconcileInstalledPacks(opts: {
         ),
         mergeCapabilities: true,
         installedByPackage: slug,
+        createdInPass: opts.createdInPass,
       });
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,
@@ -174,7 +181,7 @@ export async function reconcileInstalledPacks(opts: {
       }
       // A lifecycle the pack declares that layer 1 could not declare did not
       // converge either: same hold, said with its reasons.
-      const lifecycleRefusals = lifecycleRefusalLines(report);
+      const lifecycleRefusals = layerOneUnconvergedLines(report);
       if (lifecycleRefusals.length > 0) {
         out.push({
           slug,
@@ -227,6 +234,26 @@ export async function reconcileInstalledPacks(opts: {
     userId: opts.ownerId,
     packs: advanced,
   });
+  // Old rows of these packs that can be PROVED theirs get the package label,
+  // so the extension's switch follows them by it and not by their name. Every
+  // boot, whether a pack's version moved or not (idempotent: a labelled row is
+  // never read again); a pack that is off or cannot be read is not reconciled
+  // above, but the pass still counts what it declares. Never fails the boot.
+  try {
+    const labelled = await labelUnlabelledRows(opts.workspaceId, {
+      resolve: opts.resolve,
+    });
+    if (labelled.labelled.length > 0)
+      logger.info(
+        { workspaceId: opts.workspaceId, labelled: labelled.labelled },
+        "Old extension rows labelled with their package"
+      );
+  } catch (err) {
+    logger.warn(
+      { err, workspaceId: opts.workspaceId },
+      "Labelling old extension rows failed (non-fatal)"
+    );
+  }
   return out;
 }
 

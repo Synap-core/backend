@@ -3423,6 +3423,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "official",
     addedBy: "0526_agent_templates_official.sql",
   },
+  // The logo and the way to connect of a template (0575): every
+  // agent_templates select reads them, so their absence would 500 the roster,
+  // the templates door and the grid.
+  {
+    table: "agent_templates",
+    column: "mark",
+    addedBy: "0575_agent_templates_mark_connect.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "connect",
+    addedBy: "0575_agent_templates_mark_connect.sql",
+  },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {
     table: "agent_duties",
@@ -3929,6 +3942,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "server_faults",
     column: "causes",
     addedBy: "0392_server_faults.sql",
+  },
+  // When the standing rules were last served to an agent that connects
+  // (0564, K2 W1). Absence means every stamp fails (logged): the rules still
+  // reach the agent, and Know-how cannot say when they last did.
+  {
+    table: "agent_standing_served",
+    column: "version",
+    addedBy: "0564_agent_standing_served.sql",
   },
   // Perf report (0570): the 10-minute statement snapshot writes the baseline
   // and intervals, every API process flushes MCP tool timings, and

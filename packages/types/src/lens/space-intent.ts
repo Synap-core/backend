@@ -829,6 +829,22 @@ export interface AlsoHereProfileInput {
   profileKind: "kind" | "role";
 }
 
+/**
+ * A profile's PLURAL as a title. Its own words keep their deliberate casing
+ * ("UI designs"), sentence-cased like every title ("decisions" → "Decisions");
+ * only a nameless profile falls back to the slug's vocabulary noun.
+ */
+export function profilePlural(p: {
+  slug: string;
+  name: string;
+  plural?: string | null;
+}): string {
+  return sentenceCaseLabel(
+    p.plural?.trim() ||
+      (p.name.trim() ? pluralizeNoun(p.name) : resolveObjectNounPlural(p.slug))
+  );
+}
+
 /** One "Also here" chip — a door to that kind's list NARROWED to the space. */
 export interface AlsoHereChip {
   profileSlug: string;
@@ -870,15 +886,7 @@ export function alsoInKinds(
     seen.add(p.slug);
     out.push({
       profileSlug: p.slug,
-      // The profile's own words keep their deliberate casing ("UI designs"),
-      // sentence-cased like every title ("decisions" → "Decisions"); only a
-      // nameless profile falls back to the slug's vocabulary noun.
-      title: sentenceCaseLabel(
-        p.plural?.trim() ||
-          (p.name.trim()
-            ? pluralizeNoun(p.name)
-            : resolveObjectNounPlural(p.slug))
-      ),
+      title: profilePlural(p),
       count,
       workspaceId: space.workspaceId,
     });

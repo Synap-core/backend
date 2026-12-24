@@ -36,7 +36,10 @@ export interface KindOverviewLike {
     otherName: string;
   }>;
   spaceIds: readonly string[];
+  /** The processes whose subject is this kind. */
   processes: ReadonlyArray<{ id: string; name: string; status: string }>;
+  /** The processes that declare this kind as an output. */
+  madeBy: ReadonlyArray<{ id: string; name: string; status: string }>;
 }
 
 /** A kind's own page. The slug is its identity: twins on one slug share it. */

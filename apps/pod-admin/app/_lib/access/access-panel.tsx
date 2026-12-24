@@ -67,6 +67,7 @@ export function AccessPanel({
   appPageHref,
   onByKind,
   onChange,
+  changeLabel,
   title,
   lead,
   everyArea = false,
@@ -85,6 +86,8 @@ export function AccessPanel({
    * and where), since what it may do IS that one grant (decision 9bd40dfc).
    */
   onChange?: () => void;
+  /** The Change button's words when the page names the act ("Change role"). */
+  changeLabel?: string;
   /** The card's title when the page names it otherwise (an agent's "Role"). */
   title?: string;
   /**
@@ -121,7 +124,7 @@ export function AccessPanel({
         variant="flat"
         onPress={() => (onChange ? onChange() : setEditing(true))}
       >
-        {t("access.panel.change")}
+        {changeLabel ?? t("access.panel.change")}
       </Button>
     ) : reading?.changeDoor === "app-page" && appPageHref ? (
       <Button as={Link} href={appPageHref} size="sm" radius="md" variant="flat">

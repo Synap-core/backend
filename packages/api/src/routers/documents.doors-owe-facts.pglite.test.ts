@@ -1,6 +1,7 @@
 /**
  * The document doors OWE their fact in the write's own transaction (durable
- * events E-gamma), each through its REAL door on PGlite with every
+ * events E-gamma; the patch, approval and restore doors are driven in
+ * `documents.history-on-timeline`), each through its REAL door on PGlite with every
  * @synap/database table and the REAL event outbox (0502):
  *   - `documents.update`, `documents.delete` and `documents.versions.promote`:
  *     one `event_outbox` row of the door's type, and its ONE `events` row is
@@ -20,9 +21,9 @@
  * can be read).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -273,5 +274,52 @@ describe("documents.versions.promote owes its fact in the release's transaction"
     expect(version!.kind).not.toBe("release");
     expect(await owedOf(doc.id)).toEqual([]);
     expect(completedAudits("release")).toEqual([]);
+  });
+});
+
+/**
+ * EVERY caller of the content-write door owes, or is named here with why it
+ * writes no new content. A new door that writes a version without a fact was
+ * how a page's edits never reached its timeline.
+ */
+describe("every file that claims a document revision owes its fact", () => {
+  const PACKAGES = resolve(HERE, "../../..");
+  const NO_FACT: Record<string, string> = {
+    // Checkpoint-only: the content does not change.
+    "api/src/services/document-patch/draft-merge.ts": "checkpoint",
+    // One-time maintenance, not a person's or an agent's edit.
+    "api/src/services/document-title/backfill-title-heading.ts": "backfill",
+    "database/src/scripts/backfill-yjs-version-rows.ts": "checkpoint",
+    // The door itself.
+    "database/src/utils/claim-document-revision.ts": "door",
+  };
+
+  const callers = ["api/src", "database/src", "jobs/src"].flatMap((root) =>
+    (readdirSync(resolve(PACKAGES, root), { recursive: true }) as string[])
+      .map((f) => resolve(PACKAGES, root, f))
+      .filter((f) => f.endsWith(".ts") && !/\.test\.ts$|__tests__/.test(f))
+      .map((f) => ({
+        file: relative(PACKAGES, f),
+        source: readFileSync(f, "utf8"),
+      }))
+      .filter((f) => /\bclaimDocumentRevision\(/.test(f.source))
+  );
+
+  it("finds the known doors", () => {
+    expect(callers.map((c) => c.file)).toEqual(
+      expect.arrayContaining([
+        "api/src/routers/documents.ts",
+        "api/src/routers/proposals/apply-approval.ts",
+        "api/src/services/document-patch/apply-document-patch.ts",
+        "jobs/src/workers/snapshot-worker.ts",
+      ])
+    );
+  });
+
+  it("each one owes, unless it is named as writing no new content", () => {
+    const silent = callers
+      .filter((c) => !NO_FACT[c.file] && !/\boweEvent\(/.test(c.source))
+      .map((c) => c.file);
+    expect(silent).toEqual([]);
   });
 });

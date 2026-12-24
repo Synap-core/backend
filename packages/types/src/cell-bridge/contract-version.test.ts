@@ -160,6 +160,8 @@ import {
  * `resources.recentOpened`, `launcher.get`).
  * 59 adds the show message's `items`, the frame's item message and from 59
  * also an item's fields and the most items a show carries (`commandBarItem`).
+ * 60 adds what a board places: the reads `cellInstances.get` and `page.read`,
+ * and the error code `ANSWER_TOO_LARGE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -221,6 +223,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   58: "28b16290b6214e4ab7f48db8df6f818d3800cbc32c37e02bd2d05dfcad1f9b1e",
   // 59: the test's own shape code run with tsx on the merge (the Mac runs no tests).
   59: "367bfcf2fd389a3bb411a9d2b0e18a683a8c0fb00ed6f61bcd261e15aeeb73e5",
+  // 60: computed from this file's own shape on the Mac; the devbox run checks it.
+  60: "7246a22a78163f20a5df0b1c5971e772a56478adefb7f2daa002158f6b790242",
 };
 
 describe("the frame contract's version", () => {
@@ -341,6 +345,16 @@ describe("the frame contract's version", () => {
     expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain("synap:command-bar:item");
   });
 
+  it("is at least 60 from what a board places on (one placed cell, a page's own reads)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(60);
+    expect(CELL_BRIDGE_READ_OPS["cellInstances.get"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["page.read"]).toEqual([
+      "documentId",
+      "op",
+      "params",
+    ]);
+  });
+
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(29);
     expect(CELL_BRIDGE_READ_OPS["entities.count"]).toEqual([
@@ -379,6 +393,8 @@ describe("the frame contract's version", () => {
       "FORBIDDEN",
       "BAD_REQUEST",
       "FRAME_READ_UNDECLARED",
+      // Frame contract 60.
+      "ANSWER_TOO_LARGE",
     ]);
   });
 

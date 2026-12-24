@@ -29,6 +29,7 @@
  * (`linkAgentToTemplate`). Nothing here throws to its caller.
  */
 
+import type { OwedEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   and,
@@ -253,30 +254,30 @@ async function ensureAsk(
       .where(eq(focusSessions.id, sessionId));
   }
   const wanted = agents.map((a) => a.id).sort();
-  const write: { before: ExpectedOutput[]; after: ExpectedOutput[] | null } = {
-    before: [],
-    after: null,
-  };
-  await updateExpectedOutputsLocked(sessionId, (current) => {
-    write.before = current;
-    const next = nextAskOutputs(current);
-    write.after =
-      next && fileAskList(current, next, { door: "agent_template" });
-    return write.after;
-  });
+  const { dispatchNeedsYou, oweSessionNeedsYou } =
+    await import("../focus-sessions/needs-you-raised.js");
   // A pass nobody is watching hands the person a question: tell them, once.
   // `newlyOwedSlots` counts only a NEW card; keeping the open one current
   // (an agent joins or leaves it) or retiring it is not news.
-  if (write.after) {
-    const { notifySessionNeedsYou } =
-      await import("../focus-sessions/notify-needs-you.js");
-    await notifySessionNeedsYou({
-      sessionId,
-      byAgent: true,
-      recipientUserId: ownerId,
-      reason: { kind: "slots", before: write.before, after: write.after },
-    });
-  }
+  let needsYou: OwedEvent | null = null;
+  await updateExpectedOutputsLocked(
+    sessionId,
+    (current) => {
+      const next = nextAskOutputs(current);
+      return next && fileAskList(current, next, { door: "agent_template" });
+    },
+    {
+      owe: async (tx, slots) => {
+        needsYou = await oweSessionNeedsYou(tx, {
+          sessionId,
+          byAgent: true,
+          recipientUserId: ownerId,
+          reason: { kind: "slots", ...slots },
+        });
+      },
+    }
+  );
+  await dispatchNeedsYou(needsYou);
   return sessionId;
 
   function nextAskOutputs(current: ExpectedOutput[]): ExpectedOutput[] | null {

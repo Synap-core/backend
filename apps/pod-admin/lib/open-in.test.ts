@@ -7,6 +7,7 @@ import {
   pairLink,
   publisherExit,
   joinedDoors,
+  objectDoorExit,
 } from "./open-in";
 
 const ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -57,6 +58,14 @@ describe("openIn — every object opens on a page pod admin serves", () => {
       id: "cell:synap-renderers:board",
     });
     expect(exit.href).toBe("/open/cell/cell%3Asynap-renderers%3Aboard");
+  });
+});
+
+describe("objectDoorExit — the grouped decisions row", () => {
+  it("opens Review's set page with its ids, never an object page", () => {
+    expect(objectDoorExit({ kind: "decision-set", id: "a,b" }).href).toBe(
+      "/review?decisions=a,b"
+    );
   });
 });
 

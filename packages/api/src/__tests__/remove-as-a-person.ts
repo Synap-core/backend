@@ -1,0 +1,39 @@
+/**
+ * Take a thing away as a person does, through the app's own door. A SQL
+ * `delete` proves less: some doors keep the row.
+ *
+ * What each door does: a board, a field, a rule, a skill and a command lose
+ * their row; a playbook is archived; a type is retired (its row stays, off);
+ * an automation is ARCHIVED by one door and loses its row by the other; a menu
+ * entry or a Home block leaves the list it is in.
+ */
+import type { Context } from "../types/context.js";
+
+export type AutomationDoor = "archive" | "delete";
+export const AUTOMATION_DOORS: AutomationDoor[] = ["archive", "delete"];
+
+/** Every automation the person still has, or the ones of that name. */
+export async function removeAutomations(
+  userId: string,
+  door: AutomationDoor,
+  name?: string
+): Promise<void> {
+  const { and, automations, db, eq, ne } = await import("@synap/database");
+  const { automationsRouter } = await import("../routers/automations.js");
+  const rows = await db
+    .select({ id: automations.id })
+    .from(automations)
+    .where(
+      and(
+        ne(automations.status, "archived"),
+        ...(name ? [eq(automations.name, name)] : [])
+      )
+    );
+  if (rows.length === 0) throw new Error("no automation to take away");
+  const caller = automationsRouter.createCaller({
+    db,
+    authenticated: true,
+    userId,
+  } as unknown as Context);
+  for (const { id } of rows) await caller[door]({ id });
+}

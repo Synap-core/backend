@@ -3,11 +3,11 @@
 /**
  * What an AI agent may do, on its page in Agents (founder, 19 Dec 2026: one
  * way for EVERY AI, not only Synap AI). The rows are `AccessPanel`'s; its
- * Change opens the ONE access chooser (`AgentAccessChooser`): presets first,
- * Normal for an agent with no grant yet, the area levels one step under
- * Customise. Saved as the agent's one limit: every live key it holds, through
- * `access.change {kind: 'grants'}` with the agent as the holder (BE-3,
- * decision 5), then its posture.
+ * main action, Change role, opens the ONE access chooser
+ * (`AgentAccessChooser`): the roles, Normal for an agent with no grant yet,
+ * the area levels one step under Customise. A role is saved as the agent's
+ * one limit: every live key it holds, through `access.change {kind: 'role'}`
+ * (BE-3, decision 5), then its posture.
  *
  * The chooser starts from what the agent holds now: its live keys' grants as
  * `apiKeys.list` serves them to the person it acts for. When that list holds
@@ -18,11 +18,13 @@
  */
 
 import { useMemo, useState, type ReactNode } from "react";
+import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { AccessPanel } from "./access-panel";
 import { useHolderAccess } from "./access-summary";
 import { AgentAccessChooser } from "./agent-access-chooser";
 import { agentLiveGrants, type ListedKey } from "./agent-access-model";
+import { ACCESS_CATALOGS } from "./copy";
 
 export function AgentAccess({
   agentUserId,
@@ -36,6 +38,7 @@ export function AgentAccess({
   lead?: ReactNode;
   everyArea?: boolean;
 }) {
+  const t = useT(ACCESS_CATALOGS);
   const utils = trpc.useUtils();
   const holder = { kind: "agent", id: agentUserId } as const;
   const [choosing, setChoosing] = useState(false);
@@ -60,6 +63,7 @@ export function AgentAccess({
       <AccessPanel
         holder={holder}
         onChange={chooses ? () => setChoosing(true) : undefined}
+        changeLabel={chooses ? t("access.panel.changeRole") : undefined}
         title={title}
         lead={lead}
         everyArea={everyArea}

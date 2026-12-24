@@ -3,8 +3,9 @@
 /**
  * The ONE preset row (founder, 19 Dec 2026: "one way for all agents, base
  * defaults, override by exception"), as the two shapes a screen draws it:
- *  - `PresetRadio`: "How much" as a radio, each choice with its line (the
- *    access chooser, an app's consent, an access request's "Allow less");
+ *  - `PresetRadio`: one choice as a radio, each with its line (the access
+ *    chooser's role list, an app's consent, an access request's "Allow
+ *    less");
  *  - `PresetChip`: one chip per row, its choices in a menu (each agent row
  *    of a device approval).
  * The screen passes only the presets it can store (`agent-access-model`);
