@@ -110,7 +110,7 @@ codeHostEventsRouter.post(
       return c.json({ error: "Invalid or expired token" }, 401);
     }
     c.set("claims", claims.data);
-    await next();
+    return next();
   },
   bodyLimit({
     maxSize: MAX_BODY_BYTES,
