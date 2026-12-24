@@ -769,9 +769,10 @@ function templateTypeKeys(type: {
     ...(lifecycle ? [templateItemKey.path(kind)] : []),
     ...(type.properties ?? []).flatMap((p) => [
       templateItemKey.field(kind, p.slug),
-      ...((lifecycle?.property === p.slug && lifecycle.initialStatus) ||
-      (p.constraints as { defaultValue?: unknown } | undefined)?.defaultValue !=
-        null
+      ...((lifecycle?.property === p.slug
+        ? lifecycle.initialStatus
+        : (p.constraints as { defaultValue?: unknown } | undefined)
+            ?.defaultValue) != null
         ? [templateItemKey.starts(kind, p.slug)]
         : []),
       ...(p.role ? [templateItemKey.role(kind, p.slug)] : []),
@@ -1755,10 +1756,11 @@ export async function reconcileWorkspaceFromDefinition(
     const startOf = (
       prop: NonNullable<typeof resolvedProperties>[number]
     ): unknown =>
-      (prop.slug === profile.lifecycle?.property
+      // For a path, its first status alone: nothing reads the field's own copy.
+      prop.slug === profile.lifecycle?.property
         ? profile.lifecycle.initialStatus
-        : undefined) ??
-      (prop.constraints as Record<string, unknown> | undefined)?.defaultValue;
+        : (prop.constraints as Record<string, unknown> | undefined)
+            ?.defaultValue;
     /** The path's first status, when the space already had a starting value. */
     let pathStart: { take: boolean; value: unknown } | undefined;
     /** The states its field has after this pass, the person's own included. */
@@ -2059,6 +2061,9 @@ export async function reconcileWorkspaceFromDefinition(
             !link &&
             !!record?.given[templateItemKey.path(profile.slug)];
           if (isPath) pathStates = mergedOptions ?? liveOptions;
+          // It becomes the path: the start it has goes with it.
+          if (isPath && !link && !pathTaken && here != null)
+            pathStart = { take: false, value: here };
           if (
             says != null &&
             !pathTaken &&
