@@ -6555,6 +6555,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"
   ON "inbound_deliveries" ("source", "user_id", "delivery_id")
   WHERE "subscription_id" IS NULL AND "delivery_id" IS NOT NULL;
 
+-- 0576: a source that belongs to a service (`github`), and what a delivery of
+-- such a source became (mirrors 0576_inbound_source_service.sql).
+ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "service" text;
+ALTER TABLE "inbound_deliveries" ADD COLUMN IF NOT EXISTS "arrival" jsonb;
+
 -- 0358b: document passages — a document body as recall-sized units, each with
 -- its own vector, and the per-document state the revision sweep reads (mirrors
 -- 0358b_document_passages.sql). Read only through the owning entity.
