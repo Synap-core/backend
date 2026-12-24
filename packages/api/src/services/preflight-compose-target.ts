@@ -60,7 +60,6 @@ import { qualifiedPackageId } from "@synap-core/types/marketplace-source";
 import {
   findSpaceMadeFrom,
   isWorkspaceCompose,
-  NOT_THERE_YET,
   resolveLanding,
   type DependencySpace,
 } from "./landing-space.js";
