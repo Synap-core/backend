@@ -1023,6 +1023,23 @@ export interface WorkspaceSettings {
   template?: TemplateState;
 
   /**
+   * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+   * writer): the version accepted (`null` = one waits, none was recorded) and
+   * the names of what the space was given, so one a person removed is never
+   * brought back. Server-owned.
+   */
+  baseDefaults?: {
+    version: string | null;
+    /** Versions the pod moved past: never offered again after a rollback. */
+    superseded?: string[];
+    given: {
+      automations: string[];
+      commands: string[];
+      relationDefs: string[];
+    };
+  };
+
+  /**
    * What each template or extension gave the space, by package slug
    * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
    * key to a state's label, "" for anything else. `unsure`: declared by the

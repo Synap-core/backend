@@ -22,7 +22,9 @@ const h = vi.hoisted(() => ({
   reconcileInstalledPacks: vi.fn(),
   applyTemplateRules: vi.fn(),
   finishBootConvergence: vi.fn(),
-  reconcileBaseDefaults: vi.fn(async (_i: Record<string, unknown>) => "ok"),
+  noteBaseDefaultsAtStart: vi.fn(
+    async (_i: Record<string, unknown>) => "current"
+  ),
   rulesConverged: true,
 }));
 
@@ -101,7 +103,9 @@ vi.mock("@synap/api", () => ({
   readOverlayLedger: () => [],
   applyTemplateRules: h.applyTemplateRules,
   templateRulesConverged: () => h.rulesConverged,
-  reconcileBaseDefaults: h.reconcileBaseDefaults,
+  baseDefaultsVersion: () => "h-base",
+  isSuperseded: () => false,
+  noteBaseDefaultsAtStart: h.noteBaseDefaultsAtStart,
   finishBootConvergence: h.finishBootConvergence,
 }));
 
@@ -165,13 +169,13 @@ describe("reconcileWorkspacesToTemplates — template rules", () => {
     });
   });
 
-  it("runs the pod's own defaults as a start: no automation is created or taken back", async () => {
-    h.reconcileBaseDefaults.mockClear();
+  it("applies none of Synap's defaults: it only notes where the space stands", async () => {
+    h.noteBaseDefaultsAtStart.mockClear();
     await reconcileWorkspacesToTemplates();
-    expect(h.reconcileBaseDefaults).toHaveBeenCalledTimes(1);
-    expect(h.reconcileBaseDefaults.mock.calls[0]![0]).toMatchObject({
+    expect(h.noteBaseDefaultsAtStart).toHaveBeenCalledTimes(1);
+    expect(h.noteBaseDefaultsAtStart.mock.calls[0]![0]).toMatchObject({
       workspaceId: "ws-brand",
-      atStart: true,
+      userId: "owner-1",
     });
   });
 
