@@ -10,8 +10,10 @@
  */
 import {
   and,
+  automations,
   capabilities,
   db,
+  drizzleSql,
   eq,
   inArray,
   isNull,
@@ -19,6 +21,7 @@ import {
   liveLinkWhere,
   or,
   skills,
+  templateTextPrint,
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
@@ -28,21 +31,37 @@ import {
   type DefinitionSkillRow,
 } from "../capabilities/capability-drift.js";
 
+import {
+  changeAutomationsGiven,
+  readAutomationsGiven,
+  whyAutomationLeft,
+} from "../capabilities/automations-given.js";
+
 type SkillScope = NonNullable<(typeof skills.$inferSelect)["scope"]>;
 
-export interface SkillReach {
-  /** Its tick box: the skill and what it would become. */
+export type SkillReach = {
+  /** Its tick box: the thing and what it would become. */
   id: string;
-  skillId: string;
   label: string;
-  set: { scope: SkillScope } | { agentTypes: string[] | null };
-}
+} & (
+  | {
+      skillId: string;
+      set: { scope: SkillScope } | { agentTypes: string[] | null };
+    }
+  /** An automation of the capability the space lacks (`automations-given`). */
+  | {
+      automation: { containerId: string; name: string };
+    }
+);
 
 export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   id: r.id,
   label: r.label,
   suggested: false,
-  note: "Today fewer can use it: tick it only if you want this",
+  note:
+    "set" in r
+      ? "Today fewer can use it: tick it only if you want this"
+      : "New, or removed by you: tick it if you want it",
 });
 
 /** What one capability's definition would let more people or agents do. Pure. */
@@ -109,6 +128,7 @@ export async function readSkillReach(
   const out: SkillReach[] = [];
   for (const ref of refs) {
     if (ref.containerIds.length === 0) continue;
+    out.push(...(await missingAutomations(ref)));
     // Two reads: a link keeps its ids as text, a skill's is a uuid.
     const edges = await db
       .select({ id: links.fromId })
@@ -153,6 +173,57 @@ export async function readSkillReach(
   return out;
 }
 
+/** The automations its definition lists, and a person deleted or may have. */
+async function missingAutomations(ref: CapabilityRef): Promise<SkillReach[]> {
+  const containers = await db
+    .select({
+      id: capabilities.id,
+      workspaceId: capabilities.workspaceId,
+      metadata: capabilities.metadata,
+    })
+    .from(capabilities)
+    .where(inArray(capabilities.id, [...ref.containerIds]));
+  if (containers.length === 0) return [];
+  const definition = ref.definition ?? (await catalogCapability(ref.slug));
+  const listed = (
+    (definition?.capability ?? definition) as
+      { automations?: Array<{ name?: unknown }> } | undefined
+  )?.automations?.flatMap((a) => (typeof a.name === "string" ? [a.name] : []));
+  if (!listed?.length) return [];
+  const named = await db
+    .select({ name: automations.name, workspaceId: automations.workspaceId })
+    .from(automations)
+    .where(
+      inArray(
+        drizzleSql<string>`lower(${automations.name})`,
+        listed.map((n) => n.toLowerCase())
+      )
+    );
+  const out: SkillReach[] = [];
+  for (const c of containers) {
+    // Where the capability itself lives, and nowhere else.
+    const here = new Set(
+      named
+        .filter((a) => a.workspaceId === c.workspaceId)
+        .map((a) => a.name.toLowerCase())
+    );
+    const given = readAutomationsGiven(c.metadata);
+    for (const name of listed) {
+      const why = here.has(name.toLowerCase())
+        ? null
+        : whyAutomationLeft(given, name);
+      // One they deleted for sure stays away, with no question.
+      if (why === "unsure")
+        out.push({
+          id: `automation:${c.id}:${templateTextPrint(name)}`,
+          label: `Automation "${name}"`,
+          automation: { containerId: c.id, name },
+        });
+    }
+  }
+  return out;
+}
+
 /** The same, for the capabilities a space's template sets up. */
 export async function readTemplateSkillReach(
   workspaceId: string,
@@ -192,12 +263,30 @@ export async function readTemplateSkillReach(
   );
 }
 
+/**
+ * What the person answered about the missing automations, before the
+ * capability is applied: a ticked one counts as new, another as deleted.
+ */
+export async function answerMissingAutomations(
+  reach: readonly SkillReach[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  for (const r of reach) {
+    if (!("automation" in r)) continue;
+    const { containerId, name } = r.automation;
+    await changeAutomationsGiven(containerId, (before) => {
+      const { [name]: _was, ...rest } = before ?? {};
+      return ticked.has(r.id) ? rest : { ...rest, [name]: "given" };
+    });
+  }
+}
+
 export async function widenSkills(
   reach: readonly SkillReach[],
   ticked: ReadonlySet<string>
 ): Promise<void> {
   for (const r of reach)
-    if (ticked.has(r.id))
+    if ("set" in r && ticked.has(r.id))
       await db
         .update(skills)
         .set({ ...r.set, updatedAt: new Date() })

@@ -382,6 +382,23 @@ export async function listUndeliveredOwedOf(
   return rows.map((r) => r.id);
 }
 
+/**
+ * The data of a fact still owed (or parked), or `null` once its `events` row
+ * holds it. For a fact's own reader that may ask before the delivery: read
+ * this FIRST, then the log, so a delivery between the two hides nothing.
+ */
+export async function undeliveredOwedData(
+  db: Db,
+  id: string
+): Promise<Record<string, unknown> | null> {
+  const [row] = await db
+    .select({ payload: eventOutbox.payload })
+    .from(eventOutbox)
+    .where(and(eq(eventOutbox.id, id), isNull(eventOutbox.emittedAt)))
+    .limit(1);
+  return row?.payload.data ?? null;
+}
+
 /** The rows of these ids in owe order (`seq`), for an inline dispatch. */
 export async function orderOwedEvents(
   db: Db,

@@ -283,6 +283,9 @@ describe("TRIPWIRE: the writers of `skills`", () => {
     "services/rules/create.ts",
     "services/rules/update.ts",
     "services/skills/update-skill-governed.ts",
+    // A worker's rule follows its goal to another project (its key and scope,
+    // in `metadata`): the move says why.
+    "services/tracks/goal-move-apply.ts",
   ];
   const API_SRC = resolve(HERE, "../../api/src");
   const walk = (dir: string): string[] =>

@@ -77,6 +77,13 @@ export interface TemplatePackEntry {
   /** The pack version that CONVERGED; `null` = recorded, not yet earned. */
   version: string | null;
   installedAt: string;
+  /**
+   * The version being installed for the FIRST time, set when the pack is first
+   * recorded and cleared when a version is earned. Only an apply of that same
+   * version passes as a first install; any other (or an old pack recorded
+   * without a version) is an update and is held for consent.
+   */
+  firstInstall?: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
   /** An apply of it began and has not finished: accepted again, it does. */
@@ -1046,11 +1053,13 @@ export interface WorkspaceSettings {
    * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
    * key to a state's label, "" for anything else. `unsure`: declared by the
    * template and not on a space older than the record, so nobody can tell new
-   * from removed. Server-owned.
+   * from removed. `knows`: the kinds of key the software that wrote it kept
+   * (absent = the first ones); a key of another kind that is not listed says
+   * nothing. Server-owned.
    */
   templateGiven?: Record<
     string,
-    { given: Record<string, string>; unsure: string[] }
+    { given: Record<string, string>; unsure: string[]; knows?: string[] }
   >;
 
   // ─── Provenance & provisioning status ────────────────────────────────────────

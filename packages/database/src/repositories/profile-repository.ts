@@ -985,6 +985,24 @@ export async function moveProfileHome(
 }
 
 /**
+ * Merge marks into a type's `ui_hints` that say where it comes from (which
+ * template named it). The type itself was not modified: its date does not move
+ * and nobody is told.
+ */
+export async function markProfile(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  marks: Record<string, string>
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      uiHints: sql`coalesce(${profiles.uiHints}, '{}'::jsonb) || ${JSON.stringify(marks)}::jsonb`,
+    })
+    .where(eq(profiles.id, profileId));
+}
+
+/**
  * THE ONE write of a profile's `ui_hints.presentation` (a kind's presentation
  * family + media source, declared on its catalog profile — config, not
  * renderer code — and stored in `uiHints` so no migration is needed).
@@ -1048,6 +1066,21 @@ export async function setProfilePresentation(
     .where(writable)
     .returning({ id: profiles.id });
   return rows.length > 0;
+}
+
+/** What a type says it is for: that key only, every other hint is kept. */
+export async function setProfileDescription(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  description: string
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('description', ${description}::text)`,
+      updatedAt: new Date(),
+    })
+    .where(eq(profiles.id, profileId));
 }
 
 /**

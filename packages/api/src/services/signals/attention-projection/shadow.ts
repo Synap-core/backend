@@ -372,6 +372,7 @@ export async function compareNeedsYouShadow(
     ...s,
     id: storedId(s.id),
     groupKey: s.groupKey && storedId(s.groupKey),
+    causeKey: s.causeKey && storedId(s.causeKey),
   }));
   const liveIds = new Set(signals.map((s) => s.id));
   const tableIds = new Set(table.map((r) => r.attentionKey));
@@ -392,9 +393,7 @@ export async function compareNeedsYouShadow(
     };
   }
   const liveKeys = new Set(
-    signals.map((s) =>
-      distinctKeyOf({ attentionKey: s.id, groupKey: s.groupKey })
-    )
+    signals.map((s) => distinctKeyOf({ ...s, attentionKey: s.id }))
   );
   const tableKeys = new Set(table.map(distinctKeyOf));
   const onlyLive = missingFrom(liveIds, tableIds);

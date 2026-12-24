@@ -41,6 +41,9 @@ import {
   upsertPack,
   withPack,
   hasTemplateRecord,
+  addTemplateGiven,
+  templateItemKey,
+  firstInstallMark,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
   type TemplatePackEntry,
@@ -55,6 +58,8 @@ import { ExtensionOffError } from "./extension-off.js";
 import {
   applyDefinitionSeeds,
   definitionSeedEntities,
+  seedKey,
+  type DefinitionSeedEntity,
   type DefinitionSeedRelation,
   type DefinitionSeedResult,
 } from "./definition-seeds.js";
@@ -185,7 +190,9 @@ export function overlayDefinitionForIdentifiedBase(
  * Layer `definition` ADDITIVELY onto the base workspace. Throws
  * `ComposeBaseNotFoundError` / `ComposeOverlayError` (callers map to their own
  * status codes). An overlay that is switched OFF on this space is refused before
- * any write: the `ComposeOverlayError`'s cause is an `ExtensionOffError`.
+ * any write: the `ComposeOverlayError`'s cause is an `ExtensionOffError`. One
+ * switched off while it was being layered on ends the same way, with what was
+ * added put away.
  */
 export async function composeOntoBaseWorkspace(
   input: ComposeOntoBaseInput
@@ -245,7 +252,12 @@ export async function composeOntoBaseWorkspace(
       await upsertPack(
         db,
         composeTargetWorkspaceId,
-        { slug: overlaySlug!, started: true },
+        {
+          slug: overlaySlug!,
+          started: true,
+          // The entry is born here: the mark is only taken by a new one.
+          firstInstall: firstInstallMark(input.overlay),
+        },
         { userId }
       );
     const report = await reconcileWorkspaceFromDefinition({
@@ -278,7 +290,7 @@ export async function composeOntoBaseWorkspace(
       // in the transaction that records the pack.
       const handBack = async (record?: PackRecord) => {
         const { handBackToComposed } = await import("./extensions/switch.js");
-        await handBackToComposed({
+        return handBackToComposed({
           workspaceId: composeTargetWorkspaceId,
           slug: overlaySlug,
           userId,
@@ -286,22 +298,49 @@ export async function composeOntoBaseWorkspace(
           ...(record ? { record } : {}),
         });
       };
+      let recorded: TemplatePackEntry[] | undefined;
       if (anotherIsOff(baseState?.packs)) {
-        await handBack(
+        recorded = await handBack(
           records
             ? (packs) =>
-                withPack(packs, { slug: overlaySlug }, new Date().toISOString())
+                withPack(
+                  packs,
+                  {
+                    slug: overlaySlug,
+                    firstInstall: firstInstallMark(input.overlay),
+                  },
+                  new Date().toISOString()
+                )
             : undefined
         );
       } else if (records) {
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug },
+          { slug: overlaySlug, firstInstall: firstInstallMark(input.overlay) },
           { userId }
         );
+        recorded = written?.packs;
         // One switched off while this compose was running.
-        if (anotherIsOff(written?.packs)) await handBack();
+        if (anotherIsOff(recorded)) recorded = await handBack();
+      }
+      // This one was: what was just added is put away with the rest of it, and
+      // the compose ends as one of an extension that is off, so its processes
+      // are not installed over the switch.
+      if (
+        records &&
+        recorded?.some((p) => p.slug === overlaySlug && isPackOff(p))
+      ) {
+        const { keepComposedOff } = await import("./extensions/switch.js");
+        if (
+          await keepComposedOff({
+            workspaceId: composeTargetWorkspaceId,
+            slug: overlaySlug,
+            userId,
+            definition,
+          })
+        )
+          throw new ExtensionOffError(overlaySlug, baseWs.id);
       }
     }
     // Seeds — adopt what the base already holds, create only what is missing.
@@ -317,6 +356,8 @@ export async function composeOntoBaseWorkspace(
         identityStamped: stampIdentity,
         ...(pendingPack ? { pendingPack } : {}),
       };
+    // The pass weighed each one, unless this is the space's own template.
+    const weighed = recordPack && !stampIdentity ? report.items : undefined;
     const seeds = await applyDefinitionSeeds({
       database: db,
       eventRepo: eventRepository,
@@ -326,7 +367,23 @@ export async function composeOntoBaseWorkspace(
       relations: (
         definition as { suggestedRelations?: DefinitionSeedRelation[] }
       ).suggestedRelations,
+      ...(weighed
+        ? {
+            mayCreate: (s: DefinitionSeedEntity) =>
+              templateItemKey.seed(s) in weighed.added,
+          }
+        : {}),
     });
+    if (weighed)
+      await addTemplateGiven(db, {
+        workspaceId: composeTargetWorkspaceId,
+        packageSlug: overlaySlug!,
+        // Only what is there: one that failed is tried again next time.
+        keys: seedList
+          .filter((s) => (s.refKey ?? seedKey(s)) in seeds.entityIds)
+          .map((s) => templateItemKey.seed(s)),
+        listed: false,
+      });
     return {
       ...report,
       seeds,

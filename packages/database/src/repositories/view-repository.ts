@@ -59,6 +59,14 @@ export interface UpdateViewInput {
   metadata?: Record<string, unknown>;
 }
 
+export class ViewNotFoundError extends Error {
+  override name = "ViewNotFoundError";
+}
+/** A board of records whose types are not here: it would show nothing. */
+export class ViewShowsNothingError extends Error {
+  override name = "ViewShowsNothingError";
+}
+
 export class ViewRepository extends BaseRepository<
   View,
   CreateViewInput,
@@ -85,7 +93,9 @@ export class ViewRepository extends BaseRepository<
       category === "structured" &&
       (!data.scopeProfileIds || data.scopeProfileIds.length === 0)
     ) {
-      throw new Error("scopeProfileIds is required for structured views");
+      throw new ViewShowsNothingError(
+        "scopeProfileIds is required for structured views"
+      );
     }
 
     const [view] = await this.db
@@ -181,7 +191,7 @@ export class ViewRepository extends BaseRepository<
       .returning();
 
     if (!view) {
-      throw new Error("View not found");
+      throw new ViewNotFoundError("View not found");
     }
 
     // Emit completed event
@@ -201,7 +211,7 @@ export class ViewRepository extends BaseRepository<
       .returning({ id: views.id, workspaceId: views.workspaceId });
 
     if (result.length === 0) {
-      throw new Error("View not found");
+      throw new ViewNotFoundError("View not found");
     }
 
     // Emit completed event. Must carry workspaceId — the realtime bridge
