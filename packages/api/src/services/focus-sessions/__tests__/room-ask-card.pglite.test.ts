@@ -4,6 +4,8 @@
  * 'question'` + `slotLabel`), and the `post_message` path, which already wrote
  * one, gets no second. Also the births with no slot door: an approved session
  * start, a stage entry, a playbook followed and a start from a playbook.
+ * The ONE writer is the room projector: `deliver()` runs its reactor for what
+ * the doors owed, before every room read.
  *
  * Real: the slot doors, THE locked slot writer, `updateFocusSession`, the
  * `synap_ask_person` handler and `postChannelMessage`. Stubbed: governance
@@ -27,6 +29,8 @@ const h = vi.hoisted(() => {
       before?: unknown;
       after?: unknown;
     }>,
+    /** Sessions an agent's door handed something over on (needs-you fact). */
+    handedOff: [] as string[],
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -102,8 +106,12 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: async () => undefined,
 }));
 vi.mock("../needs-you-raised.js", () => ({
-  oweSessionNeedsYou: async (_tx: unknown, p: { reason: { kind: string } }) => {
+  oweSessionNeedsYou: async (
+    _tx: unknown,
+    p: { sessionId: string; byAgent?: boolean; reason: { kind: string } }
+  ) => {
     h.needsYou.push(p.reason);
+    if (p.byAgent) h.handedOff.push(p.sessionId);
     return null;
   },
   dispatchNeedsYou: async () => undefined,
@@ -136,12 +144,20 @@ const { proposalExecRegistry } =
 const { mergeEnteredStageSlots } = await import("../stage-slots.js");
 const { followPlaybook } = await import("../follow-playbook.js");
 const { createFocusSession } = await import("../create-session.js");
-const { postRoomAskCards } = await import("../room-ask-card.js");
+const { projectRoomAsks, roomAskProjectorReactor } =
+  await import("../room-projector.js");
+const { roomProjectorInline } =
+  await import("../../../__tests__/room-projector-inline.js");
 const { oweSlotsAsked, newQuestionIds } =
   await import("../slot-asked-event.js");
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+
+const deliver = roomProjectorInline(
+  (sql, params) => q(sql, params),
+  h.handedOff
+);
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const BOT = "44444444-4444-4444-8444-444444444444";
@@ -164,14 +180,20 @@ async function seed(slots: unknown[]) {
 }
 const agentSlot = () => [{ kind: "document", label: LABEL }];
 
-const room = async (channelId: string) =>
+/** The room's messages, once the projector has heard what is owed. */
+const room = async (channelId: string) => {
+  await deliver();
+  return rowsOf(channelId);
+};
+const rowsOf = async (channelId: string) =>
   (
     await h.client!.query<{
+      id: string;
       content: string;
       author_type: string;
       metadata: { roomPost?: Record<string, unknown> };
     }>(
-      `select content, author_type, metadata from messages where channel_id = $1`,
+      `select id, content, author_type, metadata from messages where channel_id = $1`,
       [channelId]
     )
   ).rows;
@@ -216,7 +238,7 @@ describe("every ask lands in the room", () => {
     expect(card.content).toContain("EU or US?");
   });
 
-  it("fileAsk with a typed ask; a re-pose keeps the one card", async () => {
+  it("fileAsk with a typed ask; a re-pose is the next version of the same card", async () => {
     const { sessionId, channelId } = await seed(agentSlot());
     const file = (prompt: string) =>
       fileAsk({
@@ -228,9 +250,14 @@ describe("every ask lands in the room", () => {
         agentUserId: BOT,
       });
     await file("Use the EU account?");
+    const first = await expectOneCard(channelId);
+    expect(first.content).toContain("Use the EU account?");
     await file("Use the EU account for billing?");
+    // CONTROL: with no `editRoomAskCard` the old words and version stay.
     const card = await expectOneCard(channelId);
-    expect(card.content).toContain("Use the EU account?");
+    expect(card.id).toBe(first.id);
+    expect(card.content).toContain("Use the EU account for billing?");
+    expect(card.metadata.roomPost).toMatchObject({ askVersion: 2 });
   });
 
   it("update_session: an outcome an agent hands the person", async () => {
@@ -291,16 +318,24 @@ describe("every ask lands in the room", () => {
       required: true,
       check: { kind: "human" },
     } as never;
-    await updateExpectedOutputsLocked(sessionId, (current) =>
-      fileAskList(
-        current,
-        withEscalationSlot(
+    await updateExpectedOutputsLocked(
+      sessionId,
+      (current) =>
+        fileAskList(
           current,
-          criterion,
-          "Failed twice"
-        ) as ExpectedOutput[],
-        { door: "criterion_escalation" }
-      )
+          withEscalationSlot(
+            current,
+            criterion,
+            "Failed twice"
+          ) as ExpectedOutput[],
+          { door: "criterion_escalation" }
+        ),
+      // The escalation door owes the ask in this transaction (`record.ts`).
+      {
+        owe: async (tx, slots) => {
+          await oweSlotsAsked(tx, { userId: OWNER, sessionId, ...slots });
+        },
+      }
     );
     const [row] = (
       await q<{ expected_outputs: ExpectedOutput[] }>(
@@ -636,20 +671,120 @@ describe("every ask lands in the room", () => {
     const card = await expectOneCard(channelId);
     expect(card.metadata.roomPost).toMatchObject({ slotKey: "billing" });
 
-    await postRoomAskCards({
-      sessionId,
-      before: [],
-      after: [
-        {
-          kind: "document",
-          label: "Payment account",
-          key: "billing",
-          owner: "human",
-          askedBy: BOT,
-          owedSince: new Date().toISOString(),
-        } as ExpectedOutput,
-      ],
+    await q(
+      `update focus_sessions
+          set expected_outputs = jsonb_set(expected_outputs, '{0,label}', '"Payment account"')
+        where id = $1`,
+      [sessionId]
+    );
+    await projectRoomAsks(sessionId);
+    await expectOneCard(channelId);
+  });
+});
+
+describe("the room projector", () => {
+  const owedSlot = (extra: Record<string, unknown> = {}) => ({
+    kind: "document",
+    key: "billing",
+    label: LABEL,
+    owner: "human",
+    blockedReason: "decision",
+    why: "EU or US?",
+    askedBy: BOT,
+    owedSince: new Date(Date.now() - 1000).toISOString(),
+    ...extra,
+  });
+  /** A card written before cards named their slot's key. */
+  const insertCard = async (channelId: string, roomPost: object) => {
+    const id = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, routed_teammate_id, metadata, timestamp)
+       values ($1, $2, 'assistant', 'ai_agent', 'My own words', $3, $4, $5::jsonb, now() - interval '1 hour')`,
+      [id, channelId, OWNER, BOT, JSON.stringify({ roomPost })]
+    );
+    return id;
+  };
+
+  it("a door only owes the fact: the card is the projector's", async () => {
+    const { channelId } = await seed(agentSlot());
+    await blockExpectedOutput({
+      sessionId: (
+        await q<{ id: string }>(
+          `select id from focus_sessions where channel_id = $1`,
+          [channelId]
+        )
+      ).rows[0]!.id,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      blockedReason: "decision",
+      ask: ASK,
+      agentUserId: BOT,
     });
+    expect(await rowsOf(channelId)).toHaveLength(0);
+    await expectOneCard(channelId);
+  });
+
+  it("concurrent redeliveries post one card", async () => {
+    const { sessionId, channelId } = await seed([owedSlot()]);
+    const redeliver = () =>
+      roomAskProjectorReactor.handler(
+        {
+          subjectType: "focus_session",
+          action: "slot_asked",
+          subjectId: sessionId,
+          userId: OWNER,
+          data: {},
+        },
+        {} as never
+      );
+    // CONTROL: with no `idempotencyKey` each delivery posts its own.
+    await Promise.all([redeliver(), redeliver()]);
+    await expectOneCard(channelId);
+  });
+
+  it("a card with no key is adopted, not doubled; an agent's words stay", async () => {
+    const { sessionId, channelId } = await seed([owedSlot({ askVersion: 2 })]);
+    const id = await insertCard(channelId, {
+      kind: "question",
+      slotLabel: LABEL,
+    });
+    // CONTROL: matching by key only posts a second card.
+    await projectRoomAsks(sessionId);
+    const card = await expectOneCard(channelId);
+    expect(card.id).toBe(id);
+    expect(card.content).toBe("My own words");
+    expect(card.metadata.roomPost).toMatchObject({
+      slotKey: "billing",
+      askVersion: 2,
+    });
+  });
+
+  it("an approval card is never touched", async () => {
+    const { sessionId, channelId } = await seed([owedSlot({ askVersion: 2 })]);
+    const roomPost = {
+      kind: "question",
+      slotLabel: LABEL,
+      confirmationId: "call-1",
+    };
+    await insertCard(channelId, roomPost);
+    await projectRoomAsks(sessionId);
+    const card = await expectOneCard(channelId);
+    expect(card.metadata.roomPost).toEqual(roomPost);
+  });
+
+  it("a planned session asks nothing until it starts", async () => {
+    const { sessionId, channelId } = await seed([owedSlot()]);
+    const setStatus = (status: string) =>
+      q(`update focus_sessions set status = $2 where id = $1`, [
+        sessionId,
+        status,
+      ]);
+    await setStatus("forming");
+    // CONTROL: with the planned check dropped this posts.
+    await projectRoomAsks(sessionId);
+    expect(await rowsOf(channelId)).toHaveLength(0);
+    await setStatus("active");
+    await projectRoomAsks(sessionId);
     await expectOneCard(channelId);
   });
 });

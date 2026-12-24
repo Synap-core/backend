@@ -246,7 +246,6 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
-import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -890,6 +889,8 @@ export const expectedOutputWireSchema = z.object({
   // same round-trip reason as `owedSince`.
   askedBy: z.string().optional(),
   askCause: AskCauseSchema.optional(),
+  // How often the ask was revised (`stampAskProvenance`), never authored.
+  askVersion: z.number().int().positive().optional(),
   // The relation type written output → subject on satisfy. DECLARED (a
   // playbook slot's own declaration carried onto the session), never stamped.
   relationToSubject: z.string().max(80).optional(),
@@ -1119,6 +1120,9 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // dress its own as the person's decision note.
   "askedBy",
   "askCause",
+  // The ask's revision count (`stampAskProvenance`). An agent that could
+  // author it would rewrite the room's card at will, or freeze it.
+  "askVersion",
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
@@ -4821,14 +4825,6 @@ const applySessionUpdate = async (
     notAsked,
     context: askContext,
     onFile: onFile.filter((f) => f.skipped),
-  });
-
-  // Its question cards in the room (`outputsBefore` empty = nothing posed).
-  await postRoomAskCards({
-    sessionId,
-    before: outputsBefore,
-    after: outputsAfter,
-    agentUserId,
   });
 
   await dispatchNeedsYou(needsYouOwed);

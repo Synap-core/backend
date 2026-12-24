@@ -146,7 +146,12 @@ export function stampAskProvenance(
   const askCause = provenance.askCause ?? undefined;
   return after.map((o) => {
     if (!posedNow(o)) return o;
-    const { askedBy: _was, askCause: _wasCause, ...rest } = o;
+    const {
+      askedBy: _was,
+      askCause: _wasCause,
+      askVersion: _wasVersion,
+      ...rest
+    } = o;
     // RE-POSED while still owed, by an agent or the person: new words, same
     // question. Its provenance stays (who handed it to the person, or what
     // raised it) and its stakes never fall, so rewording another's question,
@@ -154,15 +159,22 @@ export function stampAskProvenance(
     // own (which its asker may withdraw at once, `isOwnAsk`). A system
     // producer re-posing (`askCause`) names its cause as before.
     const was = priorOf(o);
-    if (was && isOwedSlot(was, before) && !askCause) {
-      return keepCommitment(was, {
+    const reposed = was && isOwedSlot(was, before) ? was : undefined;
+    // A revised ask is its next version; a newly posed one starts over.
+    const version = reposed
+      ? { askVersion: (reposed.askVersion ?? 1) + 1 }
+      : {};
+    if (reposed && !askCause) {
+      return keepCommitment(reposed, {
         ...rest,
+        ...version,
         ...(was.askedBy ? { askedBy: was.askedBy } : {}),
         ...(was.askCause ? { askCause: was.askCause } : {}),
       });
     }
     return {
       ...rest,
+      ...version,
       ...(askedBy ? { askedBy } : {}),
       ...(askCause ? { askCause } : {}),
     };

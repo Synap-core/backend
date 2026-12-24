@@ -170,7 +170,6 @@ import {
   stepTimePatch,
 } from "@synap-core/types/units";
 import { isUuid } from "@synap-core/types/property-render";
-import { postRoomAskCards } from "./room-ask-card.js";
 
 const logger = createLogger({ module: "focus-sessions/create-session" });
 
@@ -2027,15 +2026,6 @@ export async function createFocusSession(
       [],
       sessionOut.expectedOutputs as ExpectedOutput[] | null
     ),
-  });
-
-  // A question born with the session is in its room from the start.
-  await postRoomAskCards({
-    sessionId: sessionOut.id,
-    before: [],
-    after: (sessionOut.expectedOutputs ?? []) as ExpectedOutput[],
-    agentUserId,
-    declaredByPlaybook: !!playbook,
   });
 
   await dispatchOwed(outcome.asked ?? []);

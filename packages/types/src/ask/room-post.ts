@@ -81,7 +81,7 @@ export interface RoomPostMeta {
    */
   confirmationId?: string;
   /**
-   * The pod's copy of an ask already on its slot (`postRoomAskCards`). The
+   * The pod's copy of an ask already on its slot (the room projector). The
    * slot carries the debt: the copy is not the agent's to settle at close.
    */
   slotCopy?: true;

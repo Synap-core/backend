@@ -394,6 +394,12 @@ export interface InstantiateInput {
   /** Owed in the row insert's transaction (a run's hand-off to the person). */
   owe?: (tx: OweExecutor, session: FocusSession) => Promise<unknown>;
   /**
+   * Takes the born asks' `slot_asked` facts instead of delivering them here:
+   * a caller that mints the room after this returns delivers them then, so
+   * the room projector finds a room.
+   */
+  holdAsked?: (owed: OwedEvent[]) => void;
+  /**
    * Born from this KEPT version of the playbook, not its live definition (a
    * step that `uses` it is pinned, spec 7111934d §3.2): its stages, slots,
    * criteria, params and goal template. Absent ⇒ the live definition.
@@ -872,7 +878,8 @@ export async function instantiateSessionRow(
           return row;
         });
   if (!session) return null;
-  await dispatchOwed(asked);
+  if (input.holdAsked) input.holdAsked(asked);
+  else await dispatchOwed(asked);
 
   // BIRTH STAGE = SUBJECT STATUS, the direct start's rule (backend#862): the
   // run was born into its first stage, so that stage's `subjectStatus` moves

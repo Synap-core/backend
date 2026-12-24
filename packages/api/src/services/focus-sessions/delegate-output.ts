@@ -82,7 +82,6 @@ import { gateAgentHandOff } from "./agent-hand-off.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { carrySlotKeys } from "./slot-keys.js";
-import { postRoomAskCards } from "./room-ask-card.js";
 
 const logger = createLogger({ module: "focus-sessions/delegate-output" });
 
@@ -376,7 +375,6 @@ export async function updateExpectedOutputsLocked(
 ): Promise<boolean> {
   // A caller's transaction nests (a savepoint); the pod's database opens one.
   const runner = (mover.executor ?? db) as typeof db;
-  let slots: { before: ExpectedOutput[]; after: ExpectedOutput[] } | undefined;
   const wrote = await runner.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -425,14 +423,8 @@ export async function updateExpectedOutputsLocked(
       proposalId: mover.proposalId ?? null,
     });
     if (mover.owe) await mover.owe(tx, { before: current, after: next });
-    slots = { before: current, after: next };
     return true;
   });
-  // Every ask lands in the room, after commit. Inside a caller's transaction
-  // there is no "after" here, so nothing is posted.
-  if (wrote && slots && !mover.executor) {
-    await postRoomAskCards({ sessionId, ...slots });
-  }
   return wrote;
 }
 

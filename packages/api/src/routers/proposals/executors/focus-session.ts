@@ -71,12 +71,12 @@ import {
   AskResolvesWhenSchema,
 } from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
-import { postRoomAskCards } from "../../../services/focus-sessions/room-ask-card.js";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
 import {
   askerOnSlot,
   oweSlotsAsked,
 } from "../../../services/focus-sessions/slot-asked-event.js";
+import { projectRoomAsksAfterApproval } from "../../../services/focus-sessions/room-projector.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
 import { applyUnitBlockerEdits } from "../../../services/links/unit-blockers.js";
@@ -614,7 +614,6 @@ export function registerFocusSessionExecutors(): void {
             : await insertProposedSession(t, correlationHolder),
         };
       });
-      await dispatchOwed(asked);
       const twin = claimed.twin;
       if (twin) {
         await transitionProposal(db, {
@@ -671,6 +670,9 @@ export function registerFocusSessionExecutors(): void {
             criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
             handedRole: handedRolePatch(proposedRoster, approvedRole),
+            holdAsked: (owed) => {
+              asked = [...asked, ...owed];
+            },
           })
         : claimed.rows;
 
@@ -693,7 +695,7 @@ export function registerFocusSessionExecutors(): void {
         const grades = await fileDeclaredGradeSlots(created.id, {
           asked: { userId, agentUserId: null },
         });
-        await dispatchOwed(grades.askedOwed);
+        asked = [...asked, ...grades.askedOwed];
       }
       const effect: ProposalEffect = {
         applied: "verified",
@@ -894,16 +896,10 @@ export function registerFocusSessionExecutors(): void {
         });
       }
 
-      // A question born with the session is in its room from the start (the
-      // direct door's rule), once the room exists.
-      if (created) {
-        await postRoomAskCards({
-          sessionId: created.id,
-          before: [],
-          after: (created.expectedOutputs ?? []) as ExpectedOutput[],
-          agentUserId: proposal.agentUserId,
-        });
-      }
+      // The ask facts go out once the room exists: the room projector writes
+      // the cards off them, and a session with no room gets none.
+      await dispatchOwed(asked);
+      if (created) await projectRoomAsksAfterApproval(created.id);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -1861,6 +1857,8 @@ async function instantiateApprovedPlaybook(args: {
   startedByAgentId: string | null;
   /** The role its handed agents wear (`handedRolePatch`), checked at approval. */
   handedRole: Record<string, Record<string, string>>;
+  /** The born asks' facts, delivered by the caller once the room exists. */
+  holdAsked: (owed: OwedEvent[]) => void;
 }) {
   const { innerData } = args;
   if (!args.workspaceId) {
@@ -1875,6 +1873,7 @@ async function instantiateApprovedPlaybook(args: {
   });
   const row = await instantiateSessionRow({
     id: args.sessionId,
+    holdAsked: args.holdAsked,
     criteria: mergeWithinCap(
       args.ownCriteria,
       collectPlaybookCriteria(playbook),
@@ -2037,6 +2036,7 @@ async function applyProposedOutputMutations(
     },
     { proposalId }
   );
+  await projectRoomAsksAfterApproval(sessionId);
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
   if (retiredReport && retiredReport.result !== "retired") {

@@ -41,6 +41,7 @@ import {
   oweMessageEvent,
   and,
   eq,
+  isNull,
   focusSessions,
   drizzleSql,
 } from "@synap/database";
@@ -87,13 +88,13 @@ export interface PostChannelMessageParams {
    */
   agentUserId?: string;
   /**
-   * Pod-internal (`postRoomAskCards`): this question is the room's COPY of an
+   * Pod-internal (the room projector): this question is the room's COPY of an
    * ask already on its slot. Files nothing, claims no run, pushes nobody.
    */
   slotCopy?: boolean;
   /**
    * Pod-internal: the slot's key and ask version, from a caller that already
-   * holds the slot (`postRoomAskCards`). An agent's own question resolves it
+   * holds the slot (the room projector). An agent's own question resolves it
    * here (`checkRoomQuestionSlot`).
    */
   slotRef?: RoomPostSlotRef;
@@ -426,7 +427,7 @@ async function editOpenSlotQuestion(
     if (replayed) return null;
   }
 
-  const { findOpenQuestion, openRoomQuestionConditions } =
+  const { findOpenQuestion } =
     await import("../focus-sessions/session-answer.js");
   let open: Awaited<ReturnType<typeof findOpenQuestion>> = null;
   for (const slotLabel of slotNames) {
@@ -436,38 +437,99 @@ async function editOpenSlotQuestion(
   if (!open || open.confirmationId) return null;
   const messageId = open.id;
 
-  const { oweEvent, dispatchOwed } = await import("@synap/events");
-  const owed = await db.transaction(async (tx) => {
-    const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
-    const rows = await tx
-      .update(messages)
-      .set({
-        content,
-        hash: computeMessageHash(messageId, content),
-        editedAt: new Date(),
-        // Whoever asked last may withdraw it and is woken by the answer.
-        routedTeammateId: agentUserId,
-        routedSource: RoutedSource.DIRECT,
-        metadata: slotRef ? withRoomPostSlotRef(unrelayed, slotRef) : unrelayed,
-      })
-      // Still open: answered or closed meanwhile ⇒ this is a new question.
-      .where(and(eq(messages.id, messageId), ...openRoomQuestionConditions()))
-      .returning({ id: messages.id });
-    if (rows.length === 0) return null;
-    // The edit's fact (search re-index), as the person's own edit door owes.
-    return oweEvent(tx, {
-      subjectType: "channel_message",
-      action: "update",
-      subjectId: messageId,
+  const owed = await db.transaction((tx) =>
+    editRoomAskCard(tx, {
+      messageId,
+      channelId,
       userId,
-      data: { channelId },
-      delivery: "full",
-    });
-  });
+      content,
+      slotRef,
+      // Whoever asked last may withdraw it and is woken by the answer.
+      routedTeammateId: agentUserId,
+    })
+  );
   if (!owed) return null;
-  await dispatchOwed(owed);
-  emitPodMessageChanged({ channelId, messageId, change: "edited" });
+  await announceRoomAskCardEdit(owed, { channelId, messageId });
   return messageId;
+}
+
+type RoomAskCardTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * THE one in-place edit of a room question card (this door, and the room
+ * projector when a slot's ask moves to a new version). Still open: a card
+ * answered, closed or deleted meanwhile is left alone (`null`). A relay
+ * waiting for the person's tap answered the old version, so it is dropped.
+ * Without `content` the words stay (an agent's own card): only its slot ref
+ * moves. Returns what the edit owes; after the commit, hand it to
+ * {@link announceRoomAskCardEdit}.
+ */
+export async function editRoomAskCard(
+  tx: RoomAskCardTx,
+  p: {
+    messageId: string;
+    channelId: string;
+    userId: string;
+    content?: string;
+    /** The slot's key and ask version; `undefined` leaves the card's ref. */
+    slotRef?: RoomPostSlotRef;
+    routedTeammateId?: string;
+  }
+) {
+  const unrelayed = drizzleSql`${messages.metadata} #- ${`{${ROOM_POST_META_KEY},pendingRelay}`}::text[]`;
+  const rows = await tx
+    .update(messages)
+    .set({
+      ...(p.content !== undefined
+        ? {
+            content: p.content,
+            hash: computeMessageHash(p.messageId, p.content),
+            editedAt: new Date(),
+          }
+        : {}),
+      ...(p.routedTeammateId
+        ? {
+            routedTeammateId: p.routedTeammateId,
+            routedSource: RoutedSource.DIRECT,
+          }
+        : {}),
+      metadata: p.slotRef
+        ? withRoomPostSlotRef(unrelayed, p.slotRef)
+        : unrelayed,
+    })
+    // Not `openRoomQuestionConditions`: the pod's own card of an agent-less
+    // ask is not agent-authored, and must be editable too.
+    .where(
+      and(
+        eq(messages.id, p.messageId),
+        isNull(messages.deletedAt),
+        drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`,
+        drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'answer')`,
+        drizzleSql`NOT ((${messages.metadata}->${ROOM_POST_META_KEY}) ? 'closed')`
+      )
+    )
+    .returning({ id: messages.id });
+  if (rows.length === 0) return null;
+  const { oweEvent } = await import("@synap/events");
+  // The edit's fact (search re-index), as the person's own edit door owes.
+  return oweEvent(tx, {
+    subjectType: "channel_message",
+    action: "update",
+    subjectId: p.messageId,
+    userId: p.userId,
+    data: { channelId: p.channelId },
+    delivery: "full",
+  });
+}
+
+/** Deliver an {@link editRoomAskCard} edit and tell the room's readers. */
+export async function announceRoomAskCardEdit(
+  owed: NonNullable<Awaited<ReturnType<typeof editRoomAskCard>>>,
+  p: { channelId: string; messageId: string }
+): Promise<void> {
+  const { dispatchOwed } = await import("@synap/events");
+  await dispatchOwed(owed);
+  emitPodMessageChanged({ ...p, change: "edited" });
 }
 
 /**
