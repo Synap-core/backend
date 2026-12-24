@@ -1222,6 +1222,9 @@ export interface WorkspaceSettings {
         at: string;
         id: string;
         lines: string[];
+        /** Ids of the boxes they were shown, and of those they ticked. */
+        choices?: string[];
+        ticked?: string[];
       };
     }
   >;

@@ -13,6 +13,7 @@ import {
   workspaces,
   type WorkspaceSettings,
 } from "@synap/database";
+import type { AdminAsk } from "./admin-asks.js";
 
 /** One update of a template at a time, whoever accepts it. */
 export const UPDATE_LOCK = "space-update";
@@ -63,26 +64,40 @@ export async function recordHalf(
     .where(eq(workspaces.id, at.workspaceId));
 }
 
+/** What waits for a pod admin: what a yes takes, and what is asked one by one. */
+export interface AdminHalf {
+  lines: string[];
+  asks: AdminAsk[];
+}
+
 /**
  * The admin's answer still covers what waits: something they were not shown
  * is not answered.
  */
 export const answerFor = (
   answer: AdminAnswer | undefined,
-  lines: readonly string[]
+  { lines, asks }: AdminHalf
 ): "yes" | "no" | undefined =>
-  answer && lines.every((l) => answer.lines.includes(l))
+  answer &&
+  lines.every((l) => answer.lines.includes(l)) &&
+  asks.every((a) => answer.choices?.includes(a.id))
     ? answer.said
     : undefined;
 
 /** Names one part to an admin without naming its space. */
 export const partId = (
   at: { workspaceId: string; slug: string; version: string },
-  lines: readonly string[]
+  { lines, asks }: AdminHalf
 ): string =>
   createHash("sha256")
     .update(
-      JSON.stringify([at.workspaceId, at.slug, at.version, [...lines].sort()])
+      JSON.stringify([
+        at.workspaceId,
+        at.slug,
+        at.version,
+        [...lines].sort(),
+        ...asks.map((a) => a.id).sort(),
+      ])
     )
     .digest("hex")
     .slice(0, 32);

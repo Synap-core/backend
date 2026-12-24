@@ -21,6 +21,7 @@ import {
   eq,
   isNull,
   readTemplateState,
+  rememberDeclinedItems,
   withAdvisoryLock,
   workspaces,
 } from "@synap/database";
@@ -39,7 +40,6 @@ import {
   applyItemChoices,
   archiveItemChoices,
   assertItemChoices,
-  itemChoices,
   ownItems,
   readSpaceTemplateItems,
   templateLayersFor,
@@ -52,7 +52,10 @@ import {
   readHalves,
   recordHalf,
   UPDATE_LOCK,
+  type AdminAnswer,
+  type AdminHalf,
 } from "./update-halves.js";
+import { takenByYes } from "./admin-asks.js";
 import {
   pendingSpaceDataChanges,
   spaceDataChanges,
@@ -133,18 +136,24 @@ export async function ownerPlan(
   ownerId: string,
   pkg: InstalledPackage,
   workspaceId: string
-): Promise<PackageUpdatePlan> {
+): Promise<{ plan: PackageUpdatePlan; half: AdminHalf }> {
   const { items } = await readSpaceTemplateItems(
     pkg.slug,
     workspaceId,
     ownerId
   );
-  return wholePackagePlan(pkg, () => true, ownerId, {
+  const { forAdmin, asks } = await ownItems(items, workspaceId);
+  const plan = await wholePackagePlan(pkg, () => true, ownerId, {
     forAdmin: [
       ...(await waitsForAdmin(ownerId, pkg, workspaceId)),
-      ...(await ownItems(items, workspaceId)).forAdmin,
+      ...forAdmin,
     ],
   });
+  const lines = plan.forAdmin ?? [];
+  return {
+    plan: { ...plan, forAdmin: [...lines, ...asks.map((a) => a.label)] },
+    half: { lines, asks },
+  };
 }
 
 /** The pod's sentence for the last apply, with the cause it recorded. */
@@ -167,13 +176,13 @@ export async function getOwnSpaceUpdatePlan(
   input: OwnerCall
 ): Promise<PackageUpdatePlan> {
   const { userId, pkg } = await ownedUpdate(ctx, input);
-  const plan = await ownerPlan(userId, pkg, input.workspaceId);
+  const { plan, half } = await ownerPlan(userId, pkg, input.workspaceId);
   const said = await readHalves(
     input.workspaceId,
     pkg.slug,
     pkg.latestVersion ?? ""
   );
-  const admin = said.admin && answerFor(said.admin, plan.forAdmin ?? []);
+  const admin = said.admin && answerFor(said.admin, half);
   // Both answered and still here: why, for the one whose space it is.
   const unfinished =
     admin && !said.owner ? await whyUnfinished(input.workspaceId) : null;
@@ -201,42 +210,69 @@ const landedOn = async (slug: string, workspaceId: string): Promise<boolean> =>
 
 /**
  * Write the space's update as its owner, who holds the right to write in it.
- * `admin`: what a pod admin said of the part every space reads. Their "yes"
- * writes that part too, and only the `lines` they were shown.
+ * `answer`: what a pod admin said of the part every space reads. Their "yes"
+ * writes that part too: the `lines` they were shown, and the boxes they ticked.
  */
 async function writeAsOwner(input: {
   ownerId: string;
   pkg: InstalledPackage;
   workspaceId: string;
   held: readonly string[];
-  admin?: "yes" | "no";
+  /** `said: "no"` with nothing shown: nothing was left for an admin. */
+  answer?: Pick<AdminAnswer, "said" | "choices" | "ticked">;
   itemChoicesMade: boolean;
 }) {
-  const { ownerId, pkg, workspaceId, held, admin } = input;
+  const { ownerId, pkg, workspaceId, held, answer } = input;
+  const admin = answer?.said;
   const notes: string[] = [];
-  if (admin === "yes") {
+  if (admin === "yes")
     await runAgreedDataChanges(
       pkg.slug,
       (await pendingSpaceDataChanges(pkg.slug))
         .filter((c) => !c.destructive && held.includes(c.description))
         .map((c) => c.opKey)
     );
+  if (answer) {
     const { items } = await readSpaceTemplateItems(
       pkg.slug,
       workspaceId,
       ownerId
     );
-    const { shared } = await ownItems(items, workspaceId);
-    // Theirs alone: the owner's own lines are not answered by this yes.
-    const ids = itemChoices(shared).map((c) => c.id);
-    if (ids.length > 0)
+    // Theirs alone: the owner's own lines are not answered here.
+    const { shared, asks } = await ownItems(items, workspaceId);
+    const shown = asks.filter((a) => answer.choices?.includes(a.id));
+    const ticked = new Set(answer.ticked);
+    const taken = admin === "yes" ? takenByYes(shared) : [];
+    // Only what they were shown is answered; the rest stays a question.
+    const answered = new Set([...taken, ...shown.map((a) => a.itemId)]);
+    const of = <T extends { id: string }>(list: T[]) =>
+      list.filter((item) => answered.has(item.id));
+    if (answered.size > 0)
       notes.push(
         ...(await applyItemChoices({
           userId: ownerId,
-          ids,
-          spaces: [{ workspaceId, packageSlug: pkg.slug, items: shared }],
+          ids: [
+            ...taken,
+            ...shown.filter((a) => ticked.has(a.id)).map((a) => a.itemId),
+          ],
+          spaces: [
+            {
+              workspaceId,
+              packageSlug: pkg.slug,
+              items: {
+                ...shared,
+                names: of(shared.names),
+                left: of(shared.left),
+                reach: of(shared.reach),
+              },
+            },
+          ],
         }))
       );
+    await rememberDeclinedItems(db, workspaceId, {
+      offered: shown.map((a) => a.id),
+      ticked,
+    });
   }
   // Dynamic import: the workspaces router pulls a large graph.
   const { installTemplateFromCatalog } =
@@ -258,12 +294,13 @@ export async function finishBothHalves(input: {
   ownerId: string;
   pkg: InstalledPackage;
   workspaceId: string;
-  admin: "yes" | "no";
-  lines: readonly string[];
+  /** None: nothing was left for an admin to answer. */
+  answer: AdminAnswer | undefined;
 }): Promise<boolean> {
   await writeAsOwner({
     ...input,
-    held: input.lines,
+    answer: input.answer ?? { said: "no" },
+    held: input.answer?.lines ?? [],
     // The owner ticked theirs when they accepted.
     itemChoicesMade: true,
   });
@@ -319,14 +356,15 @@ async function applyOwnUnderLock(
   assertItemChoices(ids, [space]);
   // An admin who answered first was shown every line: nothing else is theirs.
   const admin = said.admin
-    ? answerFor(
-        said.admin,
-        (await ownerPlan(userId, pkg, workspaceId)).forAdmin ?? []
-      )
+    ? answerFor(said.admin, (await ownerPlan(userId, pkg, workspaceId)).half)
     : undefined;
   const held = admin
     ? said.admin!.lines
-    : [...(await waitsForAdmin(userId, pkg, workspaceId)), ...own.forAdmin];
+    : [
+        ...(await waitsForAdmin(userId, pkg, workspaceId)),
+        ...own.forAdmin,
+        ...own.asks.map((a) => a.label),
+      ];
   const ticked = input.acceptItems
     ? await applyItemChoices({
         userId,
@@ -339,7 +377,7 @@ async function applyOwnUnderLock(
     pkg,
     workspaceId,
     held,
-    admin,
+    ...(admin ? { answer: said.admin } : {}),
     itemChoicesMade: input.acceptItems !== undefined,
   });
   if (ids.length > 0)

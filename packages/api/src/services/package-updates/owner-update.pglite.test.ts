@@ -138,7 +138,11 @@ vi.mock("../playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async () => undefined,
 }));
 
-import { runWithActingAgent, TEMPLATE_RECORD_KINDS } from "@synap/database";
+import {
+  runWithActingAgent,
+  TEMPLATE_RECORD_KINDS,
+  templateItemKey,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   applyOwnSpaceUpdate,
@@ -718,6 +722,9 @@ describe("the owner of a space accepts its update", () => {
     expect(split.forAdmin).toEqual([
       'Kind "Old" becomes "New"',
       'Kind "Old" becomes "New"',
+    ]);
+    // Touched, or nobody can tell: never in the single yes.
+    expect(split.asks.map((a) => a.label)).toEqual([
       "Start",
       "Later",
       'Skill "Send" can be used by everyone on the pod',
@@ -1108,5 +1115,315 @@ describe("an update that also reaches every space is answered in two halves", ()
     h.layerTwoFails = null;
     await accept();
     expect(await offered()).toBe(false);
+  });
+});
+
+describe("in the admin's half, what somebody of the space touched has its own box", () => {
+  const POD = randomUUID();
+  const OFFER = randomUUID();
+  const STATUS = randomUUID();
+  const SEED = { profileSlug: "deal", title: "First deal" };
+  type Says = { label?: string; terms?: string; seed?: string; about: string };
+  const release = async (version: string, says: Says) => {
+    const definition = {
+      ...IN_THE_SPACE,
+      profiles: [
+        IN_THE_SPACE.profiles[0]!,
+        {
+          slug: "offer",
+          displayName: "Offer",
+          scope: "shared",
+          // Nobody touched it: every yes takes it.
+          description: says.about,
+          properties: [
+            {
+              slug: "status",
+              label: "Status",
+              valueType: "string",
+              enumOptions: [{ key: "draft", label: says.label ?? "Draft" }],
+              enumValues: ["draft"],
+            },
+            ...(says.terms
+              ? [{ slug: "terms", label: says.terms, valueType: "string" }]
+              : []),
+          ],
+        },
+      ],
+      ...(says.seed
+        ? { suggestedEntities: [{ ...SEED, properties: { note: says.seed } }] }
+        : {}),
+    };
+    h.catalog.set("crm", {
+      source: "cache",
+      version,
+      dependencies: [],
+      workspaceDefinition: definition,
+      packageDefinition: { _meta: { slug: "crm" }, ...definition },
+    });
+    await q(`update cp_catalog_cache set version = $1 where slug = 'crm'`, [
+      version,
+    ]);
+  };
+  const setRecord = (given: Record<string, string>, unsure: string[] = []) =>
+    q(`update workspaces set settings = settings || $2::jsonb where id = $1`, [
+      MINE,
+      JSON.stringify({
+        templateGiven: {
+          crm: {
+            given: {
+              "kind:deal": "",
+              "kind:offer": "",
+              [templateItemKey.field("offer", "status")]: "",
+              [templateItemKey.state("offer", "status", "draft")]: "Draft",
+              ...given,
+            },
+            unsure,
+            knows: TEMPLATE_RECORD_KINDS,
+          },
+        },
+      }),
+    ]);
+  /** The template is an extension of the space: only those bring records. */
+  const asExtension = () =>
+    q(
+      `update workspaces set package_slug = 'base', settings = settings || $2::jsonb where id = $1`,
+      [
+        MINE,
+        JSON.stringify({
+          packageSlug: "base",
+          template: {
+            slug: "base",
+            version: "b-1",
+            state: "active",
+            packs: [{ slug: "crm", version: "h-1" }],
+          },
+        }),
+      ]
+    );
+
+  beforeEach(async () => {
+    await q(`delete from entities`);
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod Admin',$2,'pod-admin','{"systemSlug":"pod-admin"}'::jsonb)`,
+      [POD, BOB]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [randomUUID(), POD, BOB]
+    );
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, profile_kind, entity_scope, is_active, origin, ui_hints) values ($1,'offer','Offer','shared',$2,'kind','pod',true,'template','{"nameFromPackage":"crm"}'::jsonb)`,
+      [OFFER, MINE]
+    );
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+      [OFFER, MINE]
+    );
+    await q(
+      `insert into property_defs (id, slug, value_type, profile_id, constraints, ui_hints) values ($1,'status','string',$2,'{"enum":["draft"],"enumOptions":[{"key":"draft","label":"Draft"}]}'::jsonb,'{"label":"Status"}'::jsonb)`,
+      [STATUS, OFFER]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle) values ($1,$2,false,0,false)`,
+      [OFFER, STATUS]
+    );
+  });
+
+  const TOUCHED = {
+    "an edited label": {
+      says: { label: "Sketch" },
+      later: { label: "Outline" },
+      label: 'State "Sketch" (Offer)',
+      note: "Changed in a space you cannot see",
+      touch: async () => {
+        await setRecord({});
+        await q(
+          `update property_defs set constraints = '{"enum":["draft"],"enumOptions":[{"key":"draft","label":"Private words"}]}'::jsonb where id = $1`,
+          [STATUS]
+        );
+      },
+      here: async () =>
+        (
+          await q<{ l: string }>(
+            `select constraints #>> '{enumOptions,0,label}' as l from property_defs where id = $1`,
+            [STATUS]
+          )
+        ).map((x) => x.l),
+      left: ["Private words"],
+      taken: ["Sketch"],
+    },
+    "a removed field": {
+      says: { terms: "Terms" },
+      later: { terms: "Conditions" },
+      label: 'Field "Terms" (Offer)',
+      note: "Removed in a space you cannot see",
+      touch: () => setRecord({ [templateItemKey.field("offer", "terms")]: "" }),
+      here: async () =>
+        (
+          await q<{ slug: string }>(
+            `select slug from property_defs where slug = 'terms'`
+          )
+        ).map((x) => x.slug),
+      left: [],
+      taken: ["terms"],
+    },
+    "a starting record, new or removed": {
+      says: { seed: "one" },
+      later: null,
+      label: 'Starting record "First deal"',
+      note: "New, or removed in a space you cannot see",
+      touch: async () => {
+        await asExtension();
+        await setRecord({}, [templateItemKey.seed(SEED)]);
+      },
+      here: async () =>
+        (await q<{ title: string }>(`select title from entities`)).map(
+          (x) => x.title
+        ),
+      left: [],
+      taken: ["First deal"],
+    },
+  } as const;
+  const part = async () => (await listPackageUpdates({ userId: BOB })).parts[0];
+  const say = async (acceptItems?: string[], answer: "yes" | "no" = "yes") =>
+    answerAdminPart(as(BOB), {
+      id: (await part())!.id,
+      answer,
+      ...(acceptItems ? { acceptItems } : {}),
+    });
+  const own = (expectedVersion: string) =>
+    applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems: [] });
+  const about = async () =>
+    (
+      await q<{ said: string }>(
+        `select ui_hints->>'description' as said from profiles where id = $1`,
+        [OFFER]
+      )
+    )[0]!.said;
+
+  describe.each(Object.entries(TOUCHED))("%s", (_name, t) => {
+    beforeEach(async () => {
+      await t.touch();
+      await release("h-2", { ...t.says, about: "One" });
+    });
+
+    it("is a box with its reason, and never one of the lines", async () => {
+      const shown = (await part())!;
+      expect(shown.choices).toEqual([
+        {
+          id: expect.any(String),
+          label: t.label,
+          note: t.note,
+          suggested: false,
+        },
+      ]);
+      expect(shown.lines).not.toContain(t.label);
+      expect(shown.lines).toHaveLength(1);
+      const sent = JSON.stringify(shown);
+      for (const hidden of ["Private words", "Space of crm", MINE, ANN])
+        expect(sent).not.toContain(hidden);
+      // Its owner reads that it waits too.
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).forAdmin
+      ).toContainEqual(t.label);
+    });
+
+    it.each(["the owner first", "the admin first"])(
+      "the single yes leaves it and takes the rest; it is asked again only once the template changes it (%s)",
+      async (order) => {
+        const both = async (version: string) => {
+          if (order === "the owner first") await own(version);
+          const r = await say([]);
+          if (order === "the admin first") await own(version);
+          return r;
+        };
+        expect((await both("h-2")).outcome).toMatch(/^(added|agreed)$/);
+        expect(await t.here()).toEqual(t.left);
+        expect(await about()).toBe("One");
+        expect(await offered()).toBe(false);
+
+        await release("h-3", { ...t.says, about: "Two" });
+        const next = (await part())!;
+        expect(next.lines).toHaveLength(1);
+        expect(next).not.toHaveProperty("choices");
+        await both("h-3");
+        expect(await t.here()).toEqual(t.left);
+        expect(await about()).toBe("Two");
+        expect(await offered()).toBe(false);
+
+        // Nothing but what they left: the admin is not asked at all.
+        await release("h-4", { ...t.says, about: "Two" });
+        expect(await part()).toBeUndefined();
+        await own("h-4");
+        expect(await t.here()).toEqual(t.left);
+        expect(await offered()).toBe(false);
+
+        if (!t.later) return;
+        await release("h-5", { ...t.later, about: "Two" });
+        expect((await part())!.choices).toHaveLength(1);
+      }
+    );
+
+    it.each(["the owner first", "the admin first"])(
+      "ticked, it is written once (%s)",
+      async (order) => {
+        if (order === "the owner first") await own("h-2");
+        const [box] = (await part())!.choices!;
+        await say([box!.id]);
+        if (order === "the admin first") {
+          expect(await t.here()).toEqual(t.left);
+          await own("h-2");
+        }
+        expect(await t.here()).toEqual(t.taken);
+        expect(await offered()).toBe(false);
+        await release("h-3", { ...t.says, about: "Two" });
+        expect(await part()).not.toHaveProperty("choices");
+        await own("h-3");
+        await say([]);
+        expect(await t.here()).toEqual(t.taken);
+      }
+    );
+
+    it("a no leaves it, and is remembered", async () => {
+      await own("h-2");
+      expect(await say(undefined, "no")).toEqual({ outcome: "left-out" });
+      expect(await t.here()).toEqual(t.left);
+      expect(await offered()).toBe(false);
+      await release("h-3", { ...t.says, about: "Two" });
+      expect(await part()).not.toHaveProperty("choices");
+    });
+  });
+
+  it("a yes with no list, or a box that was not shown: refused, and nothing is kept", async () => {
+    await TOUCHED["a removed field"].touch();
+    await release("h-2", { terms: "Terms", about: "One" });
+    await own("h-2");
+    for (const boxes of [undefined, ["another"]])
+      await expect(say(boxes)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await part())!.choices).toHaveLength(1);
+    expect(await about()).toBeNull();
+  });
+
+  it("a box alone, left unticked: left out, and the update is done", async () => {
+    await TOUCHED["a removed field"].touch();
+    await release("h-2", { terms: "Terms", about: "One" });
+    await own("h-2");
+    await say([]);
+    await release("h-3", { terms: "Conditions", about: "One" });
+    expect(await part()).toMatchObject({ lines: [] });
+    await own("h-3");
+    expect(await offered()).toBe(true);
+    expect(await say([])).toEqual({ outcome: "left-out" });
+    expect(await offered()).toBe(false);
+  });
+
+  it("a starting record known to be removed is not asked, nor brought back", async () => {
+    await asExtension();
+    await setRecord({ [templateItemKey.seed(SEED)]: "" });
+    await release("h-2", { seed: "one", about: "One" });
+    await own("h-2");
+    expect(await part()).not.toHaveProperty("choices");
+    await say([]);
+    expect(await q(`select id from entities`)).toEqual([]);
   });
 });

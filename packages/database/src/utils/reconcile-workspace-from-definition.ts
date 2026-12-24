@@ -1394,13 +1394,15 @@ export async function reconcileWorkspaceFromDefinition(
     why: TemplateItemLeft,
     label: string,
     now?: string,
-    says?: string
+    says?: string,
+    plain?: string
   ): false => {
     report.items.left[key] = {
       why,
       label,
       ...(now ? { now } : {}),
-      ...(says && opts.readsGiven ? { says } : {}),
+      ...(says ? { says } : {}),
+      ...(plain && plain !== label ? { plain } : {}),
     };
     return false;
   };
@@ -1433,10 +1435,19 @@ export async function reconcileWorkspaceFromDefinition(
     what: "type" | "other",
     label: string,
     /** No other list of the report names it: `alsoChanged` does. */
-    unlisted = false
+    unlisted = false,
+    /** The item as the template declares it. */
+    declared?: unknown
   ): boolean => {
     const why = whyLeft(key);
-    if (why) return leave(key, why, label);
+    if (why)
+      return leave(
+        key,
+        why,
+        label,
+        undefined,
+        declared ? templateTextPrint(stableStringify(declared)) : undefined
+      );
     if (!accepted && what === "other") return leave(key, "waits", label);
     report.items.added[key] = "";
     if (accepted && unlisted) report.alsoChanged.push(label);
@@ -1481,7 +1492,7 @@ export async function reconcileWorkspaceFromDefinition(
     // The template says what it said before: the person's simply stays.
     if (given === says) return false;
     if (!here && given !== undefined)
-      return leave(key, given ? "removed" : "unsure", line);
+      return leave(key, given ? "removed" : "unsure", line, undefined, says);
     if (here && given !== here)
       return leave(key, given ? "edited" : "maybe-edited", line, here, says);
     if (onShared) {
@@ -2327,6 +2338,11 @@ export async function reconcileWorkspaceFromDefinition(
             const label =
               weighed!.states.find((o) => o.key === k.key)?.label ?? k.key;
             const state = `State "${label}" (${profile.displayName})`;
+            const theirs = tplOptions?.find((o) => o.key === k.key)?.label;
+            const plain =
+              k.part === "label"
+                ? `State "${k.next}" (${profile.displayName})`
+                : `State "${theirs ?? k.key}" (${profile.displayName}), ${resolvePackageFieldLabel(k.part)}: "${k.next}"`;
             if (k.cleared) {
               leave(
                 templateItemKey.statePart(
@@ -2336,7 +2352,10 @@ export async function reconcileWorkspaceFromDefinition(
                   k.key
                 ),
                 k.cleared === "sure" ? "removed" : "unsure",
-                `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.next}"`
+                `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.next}"`,
+                undefined,
+                k.next,
+                plain
               );
               continue;
             }
@@ -2347,7 +2366,8 @@ export async function reconcileWorkspaceFromDefinition(
                 ? `${state} becomes "${k.next}"`
                 : `${state}, ${resolvePackageFieldLabel(k.part)}: "${k.now}" becomes "${k.next}"`,
               k.now,
-              k.next
+              k.next,
+              plain
             );
           }
           const mergedOptions = weighed
@@ -2531,7 +2551,9 @@ export async function reconcileWorkspaceFromDefinition(
         !mayAdd(
           fieldKey,
           "type",
-          `Field "${prop.label ?? prop.slug}" (${profile.displayName})`
+          `Field "${prop.label ?? prop.slug}" (${profile.displayName})`,
+          false,
+          prop
         )
       )
         continue;
@@ -4074,7 +4096,7 @@ export async function reconcileWorkspaceFromDefinition(
       const key = templateItemKey.seed(seed);
       if (here.has(key)) hold(key);
       else if (whyLeft(key) !== "removed")
-        mayAdd(key, "other", `Starting record "${seed.title}"`, true);
+        mayAdd(key, "other", `Starting record "${seed.title}"`, true, seed);
     }
   }
 

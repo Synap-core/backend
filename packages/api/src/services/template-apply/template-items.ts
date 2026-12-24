@@ -59,6 +59,11 @@ import {
   type SkillReach,
 } from "../package-updates/skill-reach.js";
 import {
+  adminAsks,
+  takenByYes,
+  type AdminAsk,
+} from "../package-updates/admin-asks.js";
+import {
   planItemMoves,
   planRemovedItems,
   takeOverItem,
@@ -96,6 +101,9 @@ export interface LeftItem {
   now?: string;
   /** What a yes writes on the record under its key. */
   answer?: string;
+  /** See `TemplateItemsSeen.left`. */
+  says?: string;
+  plain?: string;
   /** A yes changes what other spaces read too, or may. */
   shared?: true;
   /** What a tick does, when the reason alone would say it wrong. */
@@ -190,7 +198,7 @@ async function readLeftItems(
     } else here[key] = "";
   return {
     left: Object.entries(items.left).map(
-      ([key, { why, label, now, answer, shared }]) => ({
+      ([key, { why, label, now, answer, shared, says, plain }]) => ({
         id: idOf(key),
         key,
         why,
@@ -200,6 +208,8 @@ async function readLeftItems(
         ...(now ? { now } : {}),
         ...(answer ? { answer } : {}),
         ...(shared ? { shared } : {}),
+        ...(says ? { says } : {}),
+        ...(plain ? { plain } : {}),
         ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
       })
     ),
@@ -476,8 +486,10 @@ export async function ownItems(
   workspaceId: string
 ): Promise<{
   items: TemplateItems;
-  /** Its lines. The kinds are said by the re-sync itself (`heldForAdmin`). */
+  /** What nobody touched. The kinds are said by the re-sync (`heldForAdmin`). */
   forAdmin: string[];
+  /** What somebody of the space touched, or may have: each has its own box. */
+  asks: AdminAsk[];
   /** The changes left to a pod admin, and nothing else. */
   shared: TemplateItems;
 }> {
@@ -516,17 +528,24 @@ export async function ownItems(
     const theirs = all.filter((item) => !stays?.(item, own));
     mine[list] = all.filter((item) => !theirs.includes(item));
     shared[list] = theirs;
-    // The use of another space's type is said by the pass itself, by its name.
-    forAdmin.push(
-      ...theirs
-        .filter((item) => (item as { why?: string }).why !== "access")
-        .map(adminLine)
-    );
   }
+  const theirs = shared as unknown as TemplateItems;
+  const taken = new Set(takenByYes(theirs));
+  // The use of another space's type is said by the pass itself, by its name.
+  forAdmin.push(
+    ...[...theirs.names, ...theirs.left]
+      .filter(
+        // The use of another space's type is said by the pass, by its name.
+        (item) =>
+          taken.has(item.id) && !("why" in item && item.why === "access")
+      )
+      .map(adminLine)
+  );
   return {
     items: mine as unknown as TemplateItems,
     forAdmin,
-    shared: shared as unknown as TemplateItems,
+    asks: await adminAsks(theirs, workspaceId),
+    shared: theirs,
   };
 }
 

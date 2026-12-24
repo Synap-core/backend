@@ -132,8 +132,10 @@ export interface TemplateItemsSeen {
       answer?: string;
       /** A yes changes what other spaces read too, or may. */
       shared?: true;
-      /** What the template says there. Only when read for the record. */
+      /** What the template says there: a no holds until it changes. */
       says?: string;
+      /** The line in the template's words alone, when `label` has a person's. */
+      plain?: string;
     }
   >;
   /**

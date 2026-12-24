@@ -219,12 +219,17 @@ export interface SpaceToName {
  */
 export interface PackageUpdatePart {
   id: string;
+  /** What nobody touched: a yes takes all of it. */
   lines: string[];
+  /** What a person of the space removed or changed, or may have. */
+  choices?: PackageUpdateItemChoice[];
 }
 
 export const answerPackageUpdatePartInputSchema = z.object({
   id: z.string().min(1).max(64),
   answer: z.enum(["yes", "no"]),
+  /** With a yes to a part that has `choices`: those ticked, `[]` for none. */
+  acceptItems: z.array(z.string().max(64)).max(1000).optional(),
 });
 
 /**
