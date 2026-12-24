@@ -71,10 +71,7 @@ import {
   type PacketDevboxJobItem,
 } from "../session-notify.js";
 import { deriveSlotKeys } from "../slot-keys.js";
-import {
-  sessionFactSpecSchema,
-  type SessionFactSpec,
-} from "./session-facts-spec.js";
+import { sessionFactSpecSchema } from "./session-facts-spec.js";
 
 /** A commit of a repo. */
 interface CommitRef {
@@ -630,31 +627,11 @@ export async function readSessionFact(
   }
 
   const since = prFactsSinceFor([session.createdAt]);
-  const all = await readSessionPullRequests(session, since);
-  const mine = narrowTo(all, session.expectedOutputs, criterion.outputKey);
-  // An outcome's `ref` is the agent's to write, so it may choose WHICH of the
-  // session's pull requests answers; it may never choose a smaller proof. A
-  // narrowing that leaves one out cannot bind, and one that leaves all out
-  // (a foreign `ref`) answers nothing.
-  const narrowed = mine.length < all.length;
-  if (narrowed && mine.length === 0) {
-    return {
-      met: null,
-      detail:
-        "The output this check points at names no pull request of this session.",
-    };
-  }
-  const answer = await answerFrom(session, fact, job, mine, since);
-  return narrowed && answer.bound ? { ...answer, bound: false } : answer;
-}
-
-async function answerFrom(
-  session: FactSession,
-  fact: SessionFactSpec["fact"],
-  job: string | undefined,
-  mine: SessionPullRequest[],
-  since: Date
-): Promise<SessionFactAnswer> {
+  const mine = narrowTo(
+    await readSessionPullRequests(session, since),
+    session.expectedOutputs,
+    criterion.outputKey
+  );
   const prs = mine.map((p) => p.pr);
   if (prs.length === 0 && fact !== "gate" && fact !== "negative_control") {
     return {
