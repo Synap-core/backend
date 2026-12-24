@@ -418,6 +418,11 @@ export interface PackageUpdateItemChoice {
   suggested: boolean;
   /** A yes also changes it in the other spaces that use it: the page says so. */
   reachesOthers?: true;
+  /**
+   * They said no to it before, and the template says the same since: folded,
+   * still theirs to tick, and never counted as a choice.
+   */
+  saidNo?: true;
 }
 
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */

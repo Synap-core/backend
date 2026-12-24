@@ -2334,7 +2334,7 @@ export async function reconcileWorkspaceFromDefinition(
                     absentStates.add(`${prop.slug}.${o.key}`);
                     return leave(itemKey, "unsure", line);
                   }
-                  if (mayAdd(itemKey, "other", line)) {
+                  if (mayAdd(itemKey, "other", line, false, o)) {
                     addState(prop.slug, o);
                     return true;
                   }
@@ -3036,7 +3036,7 @@ export async function reconcileWorkspaceFromDefinition(
       notShown(view.name, viewKinds);
       continue;
     }
-    if (!mayAdd(viewKey, "other", `View "${view.name}"`)) continue;
+    if (!mayAdd(viewKey, "other", `View "${view.name}"`, false, view)) continue;
     report.views.added.push(view.name);
     if (!dryRun) {
       const scopeProfileIds = view.scopeProfileSlugs

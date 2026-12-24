@@ -97,9 +97,12 @@ export interface TemplateItemMove {
     name: string;
     refused: string | null;
     warnings: string[];
+    /** They said no to it before (`withTheirNos`). */
+    declined?: boolean;
   }>;
   /** What the move lets lapse (an automation's approval). */
   warnings: string[];
+  declined?: boolean;
 }
 
 /** A view the new template makes again, because the old one cannot be moved. */
@@ -557,6 +560,7 @@ export interface RemovedTemplateItem {
    * changed it, kept; `no-archive`: a view, kept.
    */
   state: "offer" | "edited" | "no-archive";
+  declined?: boolean;
 }
 
 /** What this space still holds of the items its template removed. Reads only. */

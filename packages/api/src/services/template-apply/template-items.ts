@@ -23,13 +23,18 @@ import {
   eq,
   inArray,
   isUniqueViolation,
+  leftSays,
   ownKind,
   profiles,
   readTemplateNames,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
+  saidNoTo,
+  saysPrint,
   templateItemChoiceId,
   templateItemKey,
+  templateTextPrint,
+  undatedNos,
   type TemplateItemLeft,
   type WorkspaceDefinitionInput,
   rememberDeclinedItems,
@@ -47,6 +52,7 @@ import {
 import { readMovedSchedules } from "../automations/moved-schedules.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 
@@ -61,6 +67,7 @@ import {
 import {
   adminAsks,
   reachesOthers,
+  saidNo,
   takenByYes,
   type AdminAsk,
 } from "../package-updates/admin-asks.js";
@@ -79,7 +86,7 @@ export interface TemplateItems {
   /** Items an accepted update does not bring by itself, with why. */
   left: LeftItem[];
   /** Skills the template lets more people or agents use, and their answer. */
-  reach: Array<SkillReach & { declined: boolean }>;
+  reach: Array<SkillReach & { declined?: boolean }>;
   moves: TemplateItemMove[];
   removed: RemovedTemplateItem[];
   /** Views that cannot be moved: a second copy is made here. */
@@ -111,7 +118,7 @@ export interface LeftItem {
   /** What a tick does, when the reason alone would say it wrong. */
   note?: string;
   /** They were asked before and left it. */
-  declined: boolean;
+  declined?: boolean;
 }
 
 export interface SpaceTemplateItems {
@@ -132,10 +139,8 @@ async function readLeftItems(
     Parameters<typeof readTemplateItems>[0],
     "playbooks" | "automations" | "rules"
   >
-): Promise<
-  Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
-> {
-  const none = { left: [], settled: [], declined: new Set<string>() };
+): Promise<Pick<TemplateItems, "left" | "settled">> {
+  const none = { left: [], settled: [] };
   if (!packageSlug) return none;
   const [ws] = await db
     .select({ ownerId: workspaces.ownerId, settings: workspaces.settings })
@@ -155,7 +160,6 @@ async function readLeftItems(
   });
   // A stub's report may carry none; the real one always does.
   const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
-  const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
   const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
   const here: Record<string, string> = { ...items.held, ...items.added };
   const rowOf = new Map<string, string>();
@@ -175,6 +179,7 @@ async function readLeftItems(
       items.left[key] = {
         why: verdict as TemplateItemLeft,
         label: `Automation "${automation.name}"`,
+        says: templateTextPrint(stableStringify(automation)),
       };
       if (row) rowOf.set(key, row.id);
     }
@@ -205,7 +210,6 @@ async function readLeftItems(
         key,
         why,
         label,
-        declined: declined.has(idOf(key)),
         ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
         ...(now ? { now } : {}),
         ...(answer ? { answer } : {}),
@@ -222,7 +226,6 @@ async function readLeftItems(
         ? [idOf(key), idOf(key.replace("state:", "label:"))]
         : [idOf(key)]
     ),
-    declined,
   };
 }
 
@@ -343,7 +346,7 @@ export async function readTemplateItems(input: {
           removedItems: input.removedItems,
         })
       : { removed: [], settled: [] };
-  const { declined, ...left } = await readLeftItems(
+  const left = await readLeftItems(
     workspaceId,
     packageSlug,
     withoutItemsElsewhere(input.definition, moved.moves),
@@ -355,10 +358,13 @@ export async function readTemplateItems(input: {
       rules: input.rules,
     }
   );
-  const reach = (
-    await readTemplateSkillReach(workspaceId, input.capabilities)
-  ).map((r) => ({ ...r, declined: declined.has(r.id) }));
-  return {
+  const reach = await readTemplateSkillReach(workspaceId, input.capabilities);
+  const [ws] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return withTheirNos(readTemplateState(ws?.settings)?.declinedItems ?? [], {
     names: names.changes,
     left: left.left,
     reach,
@@ -372,7 +378,102 @@ export async function readTemplateItems(input: {
       ...gone.settled,
     ],
     unread: names.unread,
+  });
+}
+
+/** What the template says of each change offered, by list: a no is said to it. */
+const SAYS = {
+  names: (n: TemplateNameChange) => saysPrint(n.to),
+  left: (l: LeftItem) => leftSays(l),
+  reach: (r: SkillReach) => saysPrint(r.label),
+  moves: (m: TemplateItemMove) => saysPrint(m.to),
+  own: (a: TemplateItemMove["own"][number]) => saysPrint(a.name),
+  removed: (r: RemovedTemplateItem) => saysPrint(r.name),
+};
+
+/** Every change offered, with what the template says of it. */
+const offeredOf = (
+  items: TemplateItems
+): Array<{ id: string; says: string }> => {
+  const of = <T extends { id: string }>(list: T[], says: (i: T) => string) =>
+    list.map((i) => ({ id: i.id, says: says(i) }));
+  return [
+    ...of(
+      items.names.filter((n) => n.outcome === "offered"),
+      SAYS.names
+    ),
+    ...of(items.left, SAYS.left),
+    ...of(items.reach, SAYS.reach),
+    ...of(
+      items.moves.filter((m) => m.refused === null),
+      SAYS.moves
+    ),
+    ...of(
+      items.moves.flatMap((m) => m.own.filter((a) => a.refused === null)),
+      SAYS.own
+    ),
+    ...of(
+      items.removed.filter((r) => r.state === "offer"),
+      SAYS.removed
+    ),
+  ];
+};
+
+/** Marks each change they said no to, while the template says the same. */
+function withTheirNos(
+  nos: readonly string[],
+  items: TemplateItems
+): TemplateItems {
+  const no = new Set(
+    offeredOf(items)
+      .filter(({ id, says }) => saidNoTo(nos, id, says))
+      .map(({ id }) => id)
+  );
+  const mark = <T extends { id: string }>(list: T[]): T[] =>
+    list.map((i) => ({ ...i, declined: no.has(i.id) }));
+  return {
+    ...items,
+    names: mark(items.names),
+    left: mark(items.left),
+    reach: mark(items.reach),
+    moves: mark(items.moves).map((m) => ({ ...m, own: mark(m.own) })),
+    removed: mark(items.removed),
   };
+}
+
+/**
+ * Give each no said before its value was kept the value of today, once, at a
+ * start: from then on a change of the template opens the line again. A space
+ * with a template that does not resolve now waits for the next start.
+ */
+export async function dateOldNos(space: {
+  id: string;
+  ownerId: string;
+  settings: unknown;
+}): Promise<number> {
+  const undated = new Set(
+    undatedNos(readTemplateState(space.settings)?.declinedItems ?? [])
+  );
+  if (undated.size === 0) return 0;
+  const { templateSlugsOf } = await import("../template-health.js");
+  const { resolveWorkspaceTemplate } =
+    await import("../capabilities/resolve-workspace-template.js");
+  const today = new Map<string, string>();
+  for (const slug of templateSlugsOf(space.settings)) {
+    if (!(await resolveWorkspaceTemplate(slug))) return 0;
+    const { items } = await readSpaceTemplateItems(
+      slug,
+      space.id,
+      space.ownerId
+    );
+    for (const { id, says } of offeredOf(items)) today.set(id, says);
+  }
+  await rememberDeclinedItems(db, space.id, {
+    // Not offered today: nothing to have said no to. Offered later, it opens.
+    offered: [...undated].map((id) => ({ id, says: today.get(id) ?? "" })),
+    ticked: new Set(),
+  });
+  return undated.size;
 }
 
 /**
@@ -547,7 +648,7 @@ export async function ownItems(
   return {
     items: mine as unknown as TemplateItems,
     forAdmin,
-    asks: await adminAsks(theirs, workspaceId),
+    asks: adminAsks(theirs, workspaceId),
     shared: theirs,
   };
 }
@@ -607,6 +708,7 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         id: n.id,
         label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
         suggested: n.suggested,
+        ...saidNo(n),
         ...(n.sameName || n.otherSpaces
           ? noteOf([
               ...(n.sameName
@@ -639,10 +741,12 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
           ? "Given up here: tick it to use it again"
           : LEFT_NOTE[l.why]),
       ...reachesOthers(l),
+      ...saidNo(l),
     })),
     ...items.reach.map((r) => ({
       ...skillReachChoice(r),
       reachesOthers: true as const,
+      ...saidNo(r),
     })),
     ...items.moves
       .filter((m) => m.refused === null)
@@ -652,6 +756,7 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
           label: `${NOUN[m.what]} "${m.from}" comes here from ${m.fromSpaceName}${m.to === m.from ? "" : `, and becomes "${m.to}"`}`,
           // It leaves a space the person may still use it in: their call.
           suggested: false,
+          ...saidNo(m),
           ...noteOf(moveNotes(m)),
         },
         ...m.own
@@ -660,6 +765,7 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
             id: a.id,
             label: `Your automation "${a.name}" comes with "${m.from}"`,
             suggested: false,
+            ...saidNo(a),
             ...noteOf([
               `Not ticked, it stays in ${m.fromSpaceName} and keeps running the playbook from there`,
               ...a.warnings,
@@ -672,6 +778,7 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         id: r.id,
         label: `Archive the playbook "${r.name}": the template no longer has it`,
         suggested: false,
+        ...saidNo(r),
       })),
   ];
 }
@@ -839,11 +946,7 @@ export async function applyItemChoices(input: {
     await answerMissingAutomations(items.reach, ticked);
     await widenSkills(items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
-      offered: [
-        ...items.names.filter((n) => n.outcome === "offered"),
-        ...items.left,
-        ...items.reach,
-      ].map((n) => n.id),
+      offered: offeredOf(items),
       ticked,
     });
   }

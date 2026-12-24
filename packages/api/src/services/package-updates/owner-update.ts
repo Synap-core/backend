@@ -21,7 +21,6 @@ import {
   eq,
   isNull,
   readTemplateState,
-  rememberDeclinedItems,
   withAdvisoryLock,
   workspaces,
 } from "@synap/database";
@@ -149,10 +148,17 @@ export async function ownerPlan(
       ...forAdmin,
     ],
   });
-  const lines = plan.forAdmin ?? [];
+  const half = {
+    lines: plan.forAdmin ?? [],
+    asks: asks.filter((a) => !a.saidNo),
+    folded: asks.filter((a) => a.saidNo),
+  };
   return {
-    plan: { ...plan, forAdmin: [...lines, ...asks.map((a) => a.label)] },
-    half: { lines, asks },
+    plan: {
+      ...plan,
+      forAdmin: [...half.lines, ...half.asks.map((a) => a.label)],
+    },
+    half,
   };
 }
 
@@ -269,17 +275,6 @@ async function writeAsOwner(input: {
           ],
         }))
       );
-    await rememberDeclinedItems(db, workspaceId, {
-      offered: [
-        ...shown.map((a) => a.id),
-        // Not seen before their no: it does not hold this version, and is
-        // asked with the next (its own id is not among the remembered).
-        ...(admin === "no"
-          ? asks.filter((a) => !shown.includes(a)).map((a) => a.itemId)
-          : []),
-      ],
-      ticked,
-    });
   }
   // Dynamic import: the workspaces router pulls a large graph.
   const { installTemplateFromCatalog } =
@@ -370,7 +365,7 @@ async function applyOwnUnderLock(
     : [
         ...(await waitsForAdmin(userId, pkg, workspaceId)),
         ...own.forAdmin,
-        ...own.asks.map((a) => a.label),
+        ...own.asks.filter((a) => !a.saidNo).map((a) => a.label),
       ];
   const ticked = input.acceptItems
     ? await applyItemChoices({

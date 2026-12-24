@@ -153,6 +153,7 @@ import {
 import { answerAdminPart } from "./admin-part.js";
 import {
   assertItemChoices,
+  dateOldNos,
   ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
@@ -1353,6 +1354,14 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       ...(shownItems === null ? {} : { shownItems: shown }),
     });
   };
+  /** The boxes still asked, and those folded as refused before. */
+  const boxes = async () => {
+    const all = (await part())?.choices ?? [];
+    return {
+      asked: all.filter((c) => !c.saidNo),
+      folded: all.filter((c) => c.saidNo),
+    };
+  };
   const own = (expectedVersion: string) =>
     applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems: [] });
   const about = async () =>
@@ -1408,7 +1417,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         await release("h-3", { ...t.says, about: "Two" });
         const next = (await part())!;
         expect(next.lines).toHaveLength(1);
-        expect(next).not.toHaveProperty("choices");
+        expect(await boxes()).toMatchObject({
+          asked: [],
+          folded: [{ label: t.label, suggested: false, saidNo: true }],
+        });
         await both("h-3");
         expect(await t.here()).toEqual(t.left);
         expect(await about()).toBe("Two");
@@ -1423,9 +1435,34 @@ describe("in the admin's half, what somebody of the space touched has its own bo
 
         if (!t.later) return;
         await release("h-5", { ...t.later, about: "Two" });
-        expect((await part())!.choices).toHaveLength(1);
+        expect(await boxes()).toMatchObject({
+          asked: [{ label: expect.any(String) }],
+          folded: [],
+        });
       }
     );
+
+    it("left once, they change their mind: ticked in the fold, it is written", async () => {
+      await own("h-2");
+      await say([]);
+      await release("h-3", { ...t.says, about: "Two" });
+      await own("h-3");
+      const [folded] = (await boxes()).folded;
+      expect(await say([folded!.id])).toEqual({ outcome: "added" });
+      expect(await t.here()).toEqual(t.taken);
+      expect(await offered()).toBe(false);
+    });
+
+    it("folded and not opened, it holds nothing and stays refused", async () => {
+      await own("h-2");
+      await say([]);
+      await release("h-3", { ...t.says, about: "Two" });
+      await own("h-3");
+      expect(await say([], "yes", [])).toEqual({ outcome: "added" });
+      expect(await t.here()).toEqual(t.left);
+      await release("h-4", { ...t.says, about: "Three" });
+      expect((await boxes()).folded).toHaveLength(1);
+    });
 
     it.each(["the owner first", "the admin first"])(
       "ticked, it is written once (%s)",
@@ -1453,7 +1490,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await t.here()).toEqual(t.left);
       expect(await offered()).toBe(false);
       await release("h-3", { ...t.says, about: "Two" });
-      expect(await part()).not.toHaveProperty("choices");
+      expect(await boxes()).toMatchObject({
+        asked: [],
+        folded: [{ label: t.label }],
+      });
     });
   });
 
@@ -1594,7 +1634,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await about()).toBe("One");
       expect(await offered()).toBe(false);
       await release("h-3", { label: "Sketch", terms: "Terms", about: "Two" });
-      expect(await part()).not.toHaveProperty("choices");
+      expect(await boxes()).toMatchObject({
+        asked: [],
+        folded: [{ id: box.field }],
+      });
     }
   );
 
@@ -1607,7 +1650,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     expect(await about()).toBeNull();
     expect(await offered()).toBe(false);
     await release("h-3", { label: "Sketch", terms: "Terms", about: "Two" });
-    expect((await part())!.choices!.map((c) => c.id)).toEqual([box.field]);
+    expect(await boxes()).toMatchObject({
+      asked: [{ id: box.field }],
+      folded: [{ id: box.label }],
+    });
   });
 
   it("a page that does not say what it showed answers no box", async () => {
@@ -1665,7 +1711,12 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       await say([]);
       expect(await offered()).toBe(false);
       await release("h-3", { seed: "one", about: "Two" });
-      expect(await box()).toBeUndefined();
+      // Refused, it is folded; made, there is nothing left to say.
+      expect(await box()).toEqual(
+        said === "ticked"
+          ? undefined
+          : expect.objectContaining({ saidNo: true })
+      );
       await answers("h-3", []);
       await say([]);
       expect(await records()).toEqual(made);
@@ -1679,6 +1730,165 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       await answers("h-2", []);
       await say([]);
       expect(await records()).toEqual([]);
+    });
+  });
+
+  describe("on the page of the whole space and of its owner, a no is folded", () => {
+    const BUDGET = 'Field "Budget" (Deal)';
+    const VIEW = 'View "All deals"';
+    /** Another version: `budget` and `view` are what the template says there. */
+    const serve = async (version: string, must = false, view = "table") => {
+      const definition = {
+        ...IN_THE_SPACE,
+        profiles: [
+          {
+            ...IN_THE_SPACE.profiles[0]!,
+            properties: [
+              {
+                slug: "budget",
+                label: "Budget",
+                valueType: "number",
+                required: must,
+              },
+              {
+                slug: `new_${version.slice(2)}`,
+                label: version,
+                valueType: "string",
+              },
+            ],
+          },
+        ],
+        views: [{ name: "All deals", type: view, scopeProfileSlug: "deal" }],
+      };
+      h.catalog.set("crm", {
+        source: "cache",
+        version,
+        dependencies: [],
+        workspaceDefinition: definition,
+        packageDefinition: { _meta: { slug: "crm" }, ...definition },
+      });
+      await q(`update cp_catalog_cache set version = $1 where slug = 'crm'`, [
+        version,
+      ]);
+    };
+    const pages = {
+      "the owner's page": async () =>
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces![0]!.choices!,
+      "the whole-space page": async () =>
+        (await getPackageUpdatePlan("crm", { userId: ANN })).spaces!.find(
+          (s) => s.workspaceId === MINE
+        )!.choices!,
+    };
+    const accepts = (expectedVersion: string, acceptItems: string[]) =>
+      applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems });
+    const nos = async () =>
+      (
+        await q<{ d: string[] | null }>(
+          `select settings #> '{template,declinedItems}' as d from workspaces where id = $1`,
+          [MINE]
+        )
+      )[0]!.d ?? [];
+    const here = async () => [
+      ...(await mine()).fields,
+      ...(await mine()).views,
+    ];
+
+    beforeEach(async () => {
+      await setRecord({
+        [templateItemKey.field("deal", "budget")]: "",
+        [templateItemKey.view("All deals")]: "",
+      });
+      await serve("h-2");
+    });
+
+    describe.each(Object.entries(pages))("%s", (_page, read) => {
+      const lines = async () =>
+        (await read()).map((c) => [c.label, c.saidNo ?? false]).sort();
+
+      it("two versions in a row ask it once; a change of the template opens that line alone", async () => {
+        expect(await lines()).toEqual([
+          [BUDGET, false],
+          [VIEW, false],
+        ]);
+        await accepts("h-2", []);
+        for (const version of ["h-3", "h-4"]) {
+          await serve(version);
+          // Nothing to choose, and it still waits for its yes.
+          expect(await lines()).toEqual([
+            [BUDGET, true],
+            [VIEW, true],
+          ]);
+          expect(await offered()).toBe(true);
+          await accepts(version, []);
+          expect(await offered()).toBe(false);
+        }
+        await serve("h-5", true);
+        expect(await lines()).toEqual([
+          [BUDGET, false],
+          [VIEW, true],
+        ]);
+        await accepts("h-5", []);
+        await serve("h-6", true, "list");
+        expect(await lines()).toEqual([
+          [BUDGET, true],
+          [VIEW, false],
+        ]);
+        expect(await here()).not.toContain("budget");
+        expect(await here()).not.toContain("All deals");
+      });
+
+      it("they change their mind: ticked in the fold, it is made", async () => {
+        await accepts("h-2", []);
+        await serve("h-3");
+        const folded = (await read()).find((c) => c.label === BUDGET)!;
+        await accepts("h-3", [folded.id]);
+        expect(await here()).toContain("budget");
+        expect(await here()).not.toContain("All deals");
+        await serve("h-4");
+        expect(await lines()).toEqual([[VIEW, true]]);
+      });
+
+      it("a no from before its value was kept: a start gives it today's, and a later change opens it", async () => {
+        await accepts("h-2", []);
+        const old = (await nos()).filter((d) => !d.includes("="));
+        expect(old).toHaveLength(2);
+        const [space] = await q<{ settings: Record<string, unknown> }>(
+          `update workspaces set settings = jsonb_set(settings, '{template,declinedItems}', $2::jsonb) where id = $1 returning settings`,
+          [MINE, JSON.stringify([...old, "item:gone"])]
+        );
+        await serve("h-3");
+        expect(await lines()).toEqual([
+          [BUDGET, true],
+          [VIEW, true],
+        ]);
+        const at2 = { id: MINE, ownerId: ANN, settings: space!.settings };
+        expect(await dateOldNos(at2)).toBe(3);
+        const [after] = await q<{ settings: unknown }>(
+          `select settings from workspaces where id = $1`,
+          [MINE]
+        );
+        // Once: the next start has nothing left to date.
+        expect(await dateOldNos({ ...at2, settings: after!.settings })).toBe(0);
+        await serve("h-4", true);
+        expect(await lines()).toEqual([
+          [BUDGET, false],
+          [VIEW, true],
+        ]);
+      });
+    });
+
+    it("a template that does not resolve at that start dates nothing", async () => {
+      await accepts("h-2", []);
+      const old = (await nos()).filter((d) => !d.includes("="));
+      const [space] = await q<{ settings: unknown }>(
+        `update workspaces set settings = jsonb_set(settings, '{template,declinedItems}', $2::jsonb) where id = $1 returning settings`,
+        [MINE, JSON.stringify(old)]
+      );
+      h.catalog.delete("crm");
+      expect(
+        await dateOldNos({ id: MINE, ownerId: ANN, settings: space!.settings })
+      ).toBe(0);
+      expect(await nos()).toEqual(old);
     });
   });
 });

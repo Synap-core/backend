@@ -153,10 +153,12 @@ async function finish(
 
 /** The same, as an admin reads it: the lines, and no space. */
 export const partsForAdmins = async (): Promise<PackageUpdatePart[]> =>
-  (await waitingParts()).map(({ id, open: { lines, asks } }) => ({
+  (await waitingParts()).map(({ id, open: { lines, asks, folded } }) => ({
     id,
     lines,
-    ...(asks.length > 0 ? { choices: asks.map(shownAsk) } : {}),
+    ...(asks.length + folded.length > 0
+      ? { choices: [...asks, ...folded].map(shownAsk) }
+      : {}),
   }));
 
 /** A pod admin's answer. The door proved they are one. */
@@ -206,7 +208,7 @@ async function answerUnderLock(
   // Answered, and still here: the space's owner has not finished theirs.
   if (part.adminSaid) return { outcome: "already-waits" };
   const { workspaceId, version, lines, pkg, open, answer: before } = part;
-  const boxes = new Set(open.asks.map((a) => a.id));
+  const boxes = new Set([...open.asks, ...open.folded].map((a) => a.id));
   const shown = new Set(shownItems);
   if (
     [...shown].some((s) => !boxes.has(s)) ||

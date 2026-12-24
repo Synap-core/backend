@@ -7,13 +7,7 @@
  * neither the space nor its id.
  */
 import { createHash } from "node:crypto";
-import {
-  db,
-  eq,
-  readTemplateState,
-  workspaces,
-  type TemplateItemLeft,
-} from "@synap/database";
+import type { TemplateItemLeft } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 import type {
   LeftItem,
@@ -59,37 +53,39 @@ export const takenByYes = (shared: Shared): string[] => [
   ...shared.left.filter(untouched).map((l) => l.id),
 ];
 
+/** The mark of a change they said no to, on every page that lists it. */
+export const saidNo = (i: { declined?: boolean }): { saidNo?: true } =>
+  i.declined ? { saidNo: true } : {};
+
 /**
- * The boxes, but for those an admin already left unticked. `id` covers what
- * the template says: it is asked again once the template changes it.
+ * The boxes. `id` covers what the template says, so an answer never goes to
+ * another version of the line. One already refused is marked, and folded.
  */
-export async function adminAsks(
-  shared: Shared,
-  workspaceId: string
-): Promise<AdminAsk[]> {
+export function adminAsks(shared: Shared, workspaceId: string): AdminAsk[] {
   const ask = (
-    itemId: string,
+    item: { id: string; declined?: boolean },
     says: readonly (string | undefined)[],
     label: string,
     note: string,
     reaches: { reachesOthers?: true } = {}
   ): AdminAsk => ({
     id: createHash("sha256")
-      .update(JSON.stringify([workspaceId, itemId, label, ...says]))
+      .update(JSON.stringify([workspaceId, item.id, label, ...says]))
       .digest("hex")
       .slice(0, 32),
-    itemId,
+    itemId: item.id,
     label,
     note,
     suggested: false,
     ...reaches,
+    ...saidNo(item),
   });
-  const asks = [
+  return [
     ...shared.names
       .filter((n) => n.outcome === "offered" && !n.suggested)
       .map((n) =>
         ask(
-          n.id,
+          n,
           [],
           // Offered only over a name the template itself gave before.
           `Kind "${n.from}" becomes "${n.to}"`,
@@ -104,7 +100,7 @@ export async function adminAsks(
       .filter((l) => !untouched(l))
       .map((l) =>
         ask(
-          l.id,
+          l,
           [l.says, l.answer],
           l.plain ?? l.label,
           l.why === "access"
@@ -116,23 +112,11 @@ export async function adminAsks(
         )
       ),
     ...shared.reach.map((r) =>
-      ask(
-        r.id,
-        [],
-        r.label,
-        "set" in r ? "Today fewer can use it" : NOT_KNOWN,
-        { reachesOthers: true }
-      )
+      ask(r, [], r.label, "set" in r ? "Today fewer can use it" : NOT_KNOWN, {
+        reachesOthers: true,
+      })
     ),
   ];
-  if (asks.length === 0) return [];
-  const [row] = await db
-    .select({ settings: workspaces.settings })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
-  const declined = new Set(readTemplateState(row?.settings)?.declinedItems);
-  return asks.filter((a) => !declined.has(a.id));
 }
 
 /** One as an admin's page reads it. */
