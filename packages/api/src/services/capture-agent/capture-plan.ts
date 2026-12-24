@@ -105,7 +105,7 @@ export const CAPTURE_PLAN_KEYS = [
 ] as const;
 
 /** What a `create_workspace` step carries and the apply reads (`CompositeCreateWorkspaceOp`). */
-const WORKSPACE_STEP_KEYS: ReadonlySet<string> = new Set([
+export const WORKSPACE_STEP_KEYS: ReadonlySet<string> = new Set([
   "op",
   "ref",
   "name",
