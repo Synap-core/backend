@@ -168,11 +168,13 @@ export function boardContentReferences(stored: unknown): Rec {
   if (!isRec(stored)) return {};
   const { elements: _unread, ...content } = stored;
   if (isRec(content.store)) {
-    // An older body nests the records once more (`store.store`).
+    // An older body nests the records once more (`store.store`), and may hold
+    // what was drawn since beside them.
+    const { store: nested, ...outer } = content.store;
     return {
       ...content,
-      store: isRec(content.store.store)
-        ? { ...content.store, store: boardReferences(content.store.store) }
+      store: isRec(nested)
+        ? { ...boardReferences(outer), store: boardReferences(nested) }
         : boardReferences(content.store),
     };
   }

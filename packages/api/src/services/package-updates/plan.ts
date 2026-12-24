@@ -43,6 +43,7 @@ import {
   type PackageUpdatePlan,
   type PackageUpdateList,
   type PackageUpdateSummary,
+  type PackageUpdateWaitsFor,
 } from "@synap-core/types/package-updates";
 import { resolvePackageFieldLabel } from "@synap-core/types/vocabulary";
 
@@ -66,8 +67,11 @@ import {
   type InstalledPackage,
 } from "./standing.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
+import { waitsForOf } from "./space-writers.js";
+import { readHalves } from "./update-halves.js";
 import {
   itemChoices,
+  ownItems,
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { spaceUpdatePreviewRows } from "./space-update-preview-rows.js";
@@ -204,6 +208,26 @@ export async function readableBy(
   return (id) => ids.has(id);
 }
 
+/** No pod admin may accept it, in any space it waits in (`waitsForOf`). */
+function waitsForIn(
+  p: InstalledPackage,
+  who: ReadonlyMap<string, PackageUpdateWaitsFor>
+): { waitsFor?: PackageUpdateWaitsFor } {
+  // Synap's own defaults are a pod admin's, on every space.
+  if (p.kind !== "workspace" || p.slug === BASE_DEFAULTS_SLUG) return {};
+  const each = p.workspaceIds.map((id) => who.get(id));
+  if (each.length === 0 || each.includes(undefined)) return {};
+  return { waitsFor: each.includes("owner") ? "owner" : "nobody" };
+}
+
+/** Every space it waits in was answered by its owner. */
+async function ownersAnswered(p: InstalledPackage): Promise<boolean> {
+  for (const id of p.workspaceIds)
+    if (!(await readHalves(id, p.slug, p.latestVersion ?? "")).owner)
+      return false;
+  return true;
+}
+
 const nameFor = (p: InstalledPackage, readable: Readable): string =>
   p.namedBy && !readable(p.namedBy.workspaceId) ? p.namedBy.otherwise : p.name;
 
@@ -218,7 +242,14 @@ export async function getPackageUpdatePlan(
       (p) => p.slug === slug && packageUpdateComparedBy(p.kind) === "package"
     );
     if (whole)
-      return wholePackagePlan(whole, await readableBy(viewer), viewer?.userId);
+      return {
+        ...(await wholePackagePlan(
+          whole,
+          await readableBy(viewer),
+          viewer?.userId
+        )),
+        ...waitsForIn(whole, await waitsForOf(whole.workspaceIds)),
+      };
   }
   const planned = await planPackageRows(slug);
   const fields = planned.flatMap((p) => p.fields);
@@ -297,7 +328,9 @@ async function spaceChanges(
   p: InstalledPackage,
   hasDataChanges: boolean,
   readable: Readable,
-  readerId: string | undefined
+  readerId: string | undefined,
+  /** Read for the space's owner: what it leaves for a pod admin goes here. */
+  forAdmin?: string[]
 ): Promise<NonNullable<PackageUpdatePlan["spaces"]>> {
   if (p.workspaceIds.length === 0 || !p.latestVersion) return [];
   const { db, inArray, workspaces } = await import("@synap/database");
@@ -334,26 +367,32 @@ async function spaceChanges(
       });
       continue;
     }
-    const rows = spaceUpdatePreviewRows(
-      await previewSpaceTemplateUpdate({
-        userId: readerId ?? ws.ownerId,
-        workspaceId: ws.id,
-        slug: p.slug,
-        installedVersion: p.installedVersion,
-        targetVersion: p.latestVersion,
-        body: (resolved?.packageDefinition ?? {}) as unknown as Record<
-          string,
-          unknown
-        >,
-      })
-    );
+    const preview = await previewSpaceTemplateUpdate({
+      userId: readerId ?? ws.ownerId,
+      workspaceId: ws.id,
+      slug: p.slug,
+      installedVersion: p.installedVersion,
+      targetVersion: p.latestVersion,
+      body: (resolved?.packageDefinition ?? {}) as unknown as Record<
+        string,
+        unknown
+      >,
+      withinSpace: !!forAdmin,
+    });
+    forAdmin?.push(...(preview.forAdmin ?? []));
+    const rows = spaceUpdatePreviewRows(preview);
     // Not read is not "none": then the page has no boxes, sends no list, and
     // the update stays offered.
     const choices = await (
       p.slug === BASE_DEFAULTS_SLUG // they name nothing a space holds
         ? Promise.resolve([])
         : readSpaceTemplateItems(p.slug, ws.id, readerId ?? ws.ownerId).then(
-            ({ items }) => itemChoices(items)
+            async ({ items }) =>
+              itemChoices(
+                forAdmin
+                  ? (await ownItems(items, ws.id, readerId ?? ws.ownerId)).items
+                  : items
+              )
           )
     ).catch((err: unknown) => {
       logger.warn(
@@ -379,11 +418,17 @@ async function spaceChanges(
   return out;
 }
 
-/** A whole-package update: its versions, what it changes, its data changes. */
-async function wholePackagePlan(
+/**
+ * A whole-package update: its versions, what it changes, its data changes.
+ * `readerId`: the person asking, who is told what THEY may move. `forOwner`:
+ * read for the owner of its one space, with what waits for a pod admin beside
+ * it (`owner-update.ts`).
+ */
+export async function wholePackagePlan(
   p: InstalledPackage,
   readable: Readable,
-  readerId: string | undefined
+  readerId: string | undefined,
+  forOwner?: { forAdmin: string[] }
 ): Promise<PackageUpdatePlan> {
   if (p.hasUpdate !== true) {
     throw new TRPCError({
@@ -396,10 +441,13 @@ async function wholePackagePlan(
             : `Cannot compare "${p.slug}" with the catalog: ${p.reason ?? "unknown reason"}`,
     });
   }
-  const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];
+  // Records of every space: never the owner of one's to agree to.
+  const items =
+    p.kind === "workspace" && !forOwner ? await spaceDataChanges(p.slug) : [];
+  const forAdmin = forOwner ? [...forOwner.forAdmin] : undefined;
   const spaces =
     p.kind === "workspace"
-      ? await spaceChanges(p, items.length > 0, readable, readerId)
+      ? await spaceChanges(p, items.length > 0, readable, readerId, forAdmin)
       : [];
   // A renderer bundle's release notes: what the newest version brings.
   const notes =
@@ -413,9 +461,11 @@ async function wholePackagePlan(
   const choices =
     p.kind === "capability"
       ? await readSkillReach([{ slug: p.slug, containerIds: p.containerIds }])
-          .then((reach) =>
+          .then(async (reach) =>
             // With no reader it is the pod's own look: every line.
-            (readerId ? askedOf(reach, readerId) : reach).map(skillReachChoice)
+            (readerId ? await askedOf(reach, readerId) : reach).map(
+              skillReachChoice
+            )
           )
           .catch((err: unknown) => {
             logger.warn(
@@ -436,6 +486,7 @@ async function wholePackagePlan(
     ...(actions ? { actions } : {}),
     ...(choices ? { choices } : {}),
     ...(p.kind === "workspace" ? { spaces } : {}),
+    ...(forAdmin ? { forAdmin: [...new Set(forAdmin)] } : {}),
     rows: [],
     ...(items.length > 0
       ? {
@@ -504,6 +555,11 @@ export async function listPackageUpdates(
     ...p,
     name: nameFor(p, readable),
   }));
+  const who = await waitsForOf([
+    ...new Set(
+      packages.filter((p) => p.hasUpdate).flatMap((p) => p.workspaceIds)
+    ),
+  ]);
   const updates: PackageUpdateSummary[] = [];
   const unreadable: PackageUpdateList["unreadable"] = [];
 
@@ -518,6 +574,9 @@ export async function listPackageUpdates(
       continue;
     }
     if (!p.hasUpdate) continue;
+    // Its owner answered: what is left is listed as the pod's part.
+    if (waitsForIn(p, who).waitsFor === "owner" && (await ownersAnswered(p)))
+      continue;
     try {
       if (packageUpdateComparedBy(p.kind) === "package") {
         const dataChanges =
@@ -535,6 +594,7 @@ export async function listPackageUpdates(
           counts: { ...NO_FIELDS },
           dataChanges,
           needs: deriveWholePackageNeeds(dataChanges),
+          ...waitsForIn(p, who),
           reviewUrl: packageUpdateReviewPath(p.slug),
         });
         continue;
@@ -562,8 +622,10 @@ export async function listPackageUpdates(
   }
   // A person is asked; the pod's own read has nobody to ask.
   const toName = viewer ? await spacesToName(readable) : [];
+  const { partsForAdmins } = await import("./admin-part.js");
   return {
     updates,
+    parts: await partsForAdmins(viewer?.userId),
     unreadable,
     ...(toName.length > 0 ? { spacesToName: toName } : {}),
     installed: packages.map(toStanding),

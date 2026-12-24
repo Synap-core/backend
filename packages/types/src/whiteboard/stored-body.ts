@@ -1,71 +1,83 @@
 /**
- * The records in a board's stored JSON body. What a board may look like is
- * NAMED here, from everything that ever wrote one; anything else throws, with
- * the reason, and is a failed read: a board opened empty because its file was
- * damaged is one stroke away from replacing that file.
+ * The records in a board's stored JSON body. A body with valid records OPENS;
+ * what else is in it is left out, and named to the caller. One with no record
+ * is an empty board only in the forms a board is saved in; anything else
+ * throws, with the reason, and is a failed read: a board opened empty because
+ * its file was damaged is one stroke away from replacing that file.
  *
  *   `{}`                         a new board;
- *   `{ store: records, … }`      a saved one. `store: {}` is an emptied board
- *                                (the place door removed its last shape);
- *   `{ store: { store: records, schema } }`
+ *   `{ store: records, … }`      a saved one. `store: {}` is an emptied board;
+ *   `{ store: { store: records, schema }, … }`
  *                                tldraw's snapshot saved where its records go;
+ *                                a room then kept what was drawn beside it, so
+ *                                both are read and the outer record wins;
  *   records, bare                also beside `elements`;
  *   `{ category: "canvas", … }`  the content door's body, sent no records.
  */
 type Records = Record<string, unknown>;
 
+export interface StoredBoardBody {
+  records: Records;
+  /** The names of what the body holds and the board does not read. */
+  ignored: string[];
+}
+
 const isObject = (v: unknown): v is Records =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** What the content door stores beside the records (`ViewContentSchema`). */
-const BESIDE = new Set(["version", "category", "elements", "embeddedEntities"]);
-
-const refused = (why: string) =>
-  new Error(`the stored body is not a board: ${why}`);
-const named = (keys: string[]) =>
-  JSON.stringify(keys.slice(0, 5).map((key) => key.slice(0, 40)));
-
 /**
- * `map` when it holds records and nothing else (an old null is skipped). The
- * content door never checked a record, so one under a tldraw id (`shape:…`)
- * counts without its `typeName` too.
+ * The content door never checked a record, so one under a tldraw id
+ * (`shape:…`) counts without its `typeName` too.
  */
-function recordsOnly(map: Records, where: string): Records {
-  const present = Object.entries(map).filter(([, v]) => v !== null);
-  const others = present.filter(
-    ([key, v]) =>
-      !isObject(v) ||
-      (typeof v.typeName !== "string" && !/^[a-z_]+:./.test(key))
-  );
-  if (others.length > 0)
-    throw refused(
-      `${where} holds more than records: ${named(others.map(([key]) => key))}`
-    );
-  if (present.length === 0) throw refused(`${where} holds no record`);
-  return Object.fromEntries(present);
+const isRecord = (key: string, v: unknown): boolean =>
+  isObject(v) && (typeof v.typeName === "string" || /^[a-z_]+:./.test(key));
+
+/** What the doors store beside the records; no board ever read it. */
+const BESIDE = new Set(["version", "category", "embeddedEntities"]);
+
+function readMap(map: Records): StoredBoardBody {
+  const outer: Records = {};
+  const ignored: string[] = [];
+  let inner: Records = {};
+  const nested = "store" in map;
+  for (const [key, v] of Object.entries(map)) {
+    if (isRecord(key, v)) outer[key] = v;
+    else if (key === "store") {
+      const read = isObject(v) ? readMap(v) : null;
+      if (read) {
+        inner = read.records;
+        ignored.push(...read.ignored);
+      } else ignored.push(key);
+    } else if (key === "elements" && Array.isArray(v)) {
+      if (v.length > 0) ignored.push(key);
+    } else if (v !== null && !BESIDE.has(key) && !(nested && key === "schema"))
+      ignored.push(key);
+  }
+  // Two stores in one body: what the outer one replaces is left out.
+  for (const key of Object.keys(outer))
+    if (
+      key in inner &&
+      JSON.stringify(inner[key]) !== JSON.stringify(outer[key])
+    )
+      ignored.push(key);
+  return { records: { ...inner, ...outer }, ignored };
 }
 
-export function storedBoardRecords(body: unknown): Records {
+export function readStoredBoardBody(body: unknown): StoredBoardBody {
+  const refused = (why: string) =>
+    new Error(`the stored body is not a board: ${why}`);
   if (!isObject(body)) throw refused("it is not an object");
-  if ("store" in body) {
-    const { store } = body;
-    if (!isObject(store)) throw refused("its store is not an object");
-    if (Object.keys(store).length === 0) return {};
-    const snapshot =
-      isObject(store.store) &&
-      Object.keys(store).every((key) => key === "store" || key === "schema");
-    return snapshot
-      ? recordsOnly(store.store as Records, "the snapshot in its store")
-      : recordsOnly(store, "its store");
-  }
-  if (Object.keys(body).length === 0) return {};
-  const rest = Object.fromEntries(
-    Object.entries(body).filter(([key]) => !BESIDE.has(key))
-  );
-  if (Object.keys(rest).length > 0) return recordsOnly(rest, "it");
-  if (body.category !== "canvas")
-    throw refused(`it holds no record, only ${named(Object.keys(body))}`);
-  if (Array.isArray(body.elements) && body.elements.length > 0)
-    throw refused("it holds an old list of elements and no record");
-  return {};
+  const read = readMap(body);
+  if (Object.keys(read.records).length > 0) return read;
+  if (read.ignored.length > 0)
+    throw refused(
+      `it holds no record, but ${JSON.stringify(read.ignored.slice(0, 5).map((key) => key.slice(0, 40)))}`
+    );
+  const { store } = body;
+  const empty =
+    Object.keys(body).length === 0 ||
+    body.category === "canvas" ||
+    (isObject(store) && !("store" in store));
+  if (!empty) throw refused("it holds no record and is no empty board");
+  return read;
 }

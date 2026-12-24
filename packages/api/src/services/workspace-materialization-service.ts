@@ -228,6 +228,8 @@ export interface MaterializeWorkspaceCoreInput {
    * `reconcileWorkspaceFromDefinition`).
    */
   targetWorkspaceId?: string;
+  /** The space's owner accepts it: nothing it requires is installed here. */
+  withinSpace?: boolean;
   // ── Idempotent-create passthrough (used only when !deferCreate && no compose) ──
   proposalId?: string;
   workspaceName?: string;
@@ -271,7 +273,9 @@ export async function materializeWorkspaceCore(
       // Bounded boundary cast: the definition is structurally a superset of the
       // slice the resolver reads (`dependencies` / `workspaceSubtype` / `_meta`)
       // — the same cast both doors performed at this call.
-      definition: definition as unknown as PackageDependencyResolverDefinition,
+      definition: (input.withinSpace
+        ? { ...definition, dependencies: [] }
+        : definition) as unknown as PackageDependencyResolverDefinition,
       userId,
       agentUserId,
       selfSlug,
@@ -326,6 +330,7 @@ export async function materializeWorkspaceCore(
         slug: input.packageSlug ?? selfSlug,
         version: input.packageVersion,
       },
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
     return {
       status: "composed",
@@ -348,6 +353,7 @@ export async function materializeWorkspaceCore(
   // the idempotent create below, which reuses it.
   const packSlug = input.packageSlug ?? selfSlug;
   if (
+    !input.withinSpace &&
     (await isPackInstall(definition, packSlug)) &&
     !(packSlug && (await findLegacyPackWorkspace(packSlug, userId)))
   ) {

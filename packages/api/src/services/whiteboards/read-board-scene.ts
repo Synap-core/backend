@@ -30,7 +30,7 @@ import {
   boardReferences,
   boardRoomId,
   boardStoreMapName,
-  storedBoardRecords,
+  readStoredBoardBody,
 } from "@synap-core/types/whiteboard";
 import type { YjsRoomStateReply } from "@synap/events/realtime-schemas";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
@@ -253,7 +253,8 @@ async function readStoredRecords(
         legacy: true,
       };
     }
-    return { records: storedBoardRecords(JSON.parse(body)), legacy: false };
+    const { records } = readStoredBoardBody(JSON.parse(body));
+    return { records, legacy: false };
   } catch (err) {
     logger.warn({ err, documentId }, "board stored file unreadable");
     throw new BoardSceneReadError(

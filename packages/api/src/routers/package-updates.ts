@@ -5,7 +5,9 @@
  * `services/package-updates/` (the Hub REST `/package-updates` routes call the
  * same functions), so pod admin, the CLI and agents read one plan.
  *
- * Pod admins only: an update changes what the pod's agents load. Writes go
+ * Pod admins only: an update changes what the pod's agents load. The two
+ * `…ForSpace` doors are the exception: the owner of ONE space reads and
+ * accepts its update, written in that space alone (`owner-update.ts`). Writes go
  * through each row's own governed `.update` door as the caller, so an agent's
  * apply or undo is filed as a proposal there.
  */
@@ -15,14 +17,19 @@ import { TRPCError } from "@trpc/server";
 import { getActingAgentUserId } from "@synap/database";
 import {
   applyPackageUpdateInputSchema,
+  applySpacePackageUpdateInputSchema,
   detachPackageInputSchema,
   pausePackageUpdatesInputSchema,
+  answerPackageUpdatePartInputSchema,
+  notNowPackageUpdateInputSchema,
+  spacePackageUpdateInputSchema,
   undoPackageUpdateInputSchema,
 } from "@synap-core/types/package-updates";
 
 import {
   router,
   podAdminProcedure,
+  protectedProcedure,
   requireFreshAuthentication,
 } from "../trpc.js";
 import {
@@ -35,6 +42,13 @@ import {
   applyPackageUpdate,
   undoPackageUpdate,
 } from "../services/package-updates/apply.js";
+import {
+  applyOwnSpaceUpdate,
+  getOwnSpaceUpdatePlan,
+  sayNotNow,
+  skipOwnSpaceUpdate,
+} from "../services/package-updates/owner-update.js";
+import { answerAdminPart } from "../services/package-updates/admin-part.js";
 import { listPackageUpdateReceipts } from "../services/package-updates/receipts.js";
 import { detachStandaloneConfigSource } from "../services/capabilities/reconcile-standalone-configs-to-templates.js";
 import { setRendererBundleUpdatesPaused } from "../services/renderers/renderer-bundle-updates.js";
@@ -64,6 +78,36 @@ export const packageUpdatesRouter = router({
     .use(requireFreshAuthentication)
     .input(applyPackageUpdateInputSchema)
     .mutation(({ ctx, input }) => applyPackageUpdate(ctx, input)),
+
+  /** One space's update, as its owner may accept it. */
+  getForSpace: protectedProcedure
+    .input(spacePackageUpdateInputSchema)
+    .query(({ ctx, input }) => getOwnSpaceUpdatePlan(ctx, input)),
+
+  /** Its owner accepts it: that space alone is written. */
+  applyForSpace: protectedProcedure
+    .use(requireFreshAuthentication)
+    .input(applySpacePackageUpdateInputSchema)
+    .mutation(({ ctx, input }) => applyOwnSpaceUpdate(ctx, input)),
+
+  /** The owner refuses this version for their space. */
+  skipForSpace: protectedProcedure
+    .input(applySpacePackageUpdateInputSchema)
+    .mutation(({ ctx, input }) => skipOwnSpaceUpdate(ctx, input)),
+
+  /**
+   * A pod admin answers for what a private space's update brings to every
+   * space (`list.parts`), without entering that space.
+   */
+  answerPart: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(answerPackageUpdatePartInputSchema)
+    .mutation(({ ctx, input }) => answerAdminPart(ctx, input)),
+
+  /** "Not now": the caller is told no more of this version. */
+  notNow: protectedProcedure
+    .input(notNowPackageUpdateInputSchema)
+    .mutation(({ ctx, input }) => sayNotNow(ctx, input)),
 
   /**
    * Say which template an old space has (`spacesToName`). It applies nothing:

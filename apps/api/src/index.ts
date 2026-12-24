@@ -773,7 +773,12 @@ function applyPackageUpdateOpen(
   const admin = configuredPodAdminBase();
   c.header("Cache-Control", "private, no-store");
   if (!admin.ok) return c.text("This pod has no admin website", 404);
-  const target = packageUpdateOpenTarget(type, id, admin.base.toString());
+  const target = packageUpdateOpenTarget(
+    type,
+    id,
+    admin.base.toString(),
+    c.req.query("space")
+  );
   return target ? c.redirect(target, 302) : c.text("Invalid deep link", 400);
 }
 

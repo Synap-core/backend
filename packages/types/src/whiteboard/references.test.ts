@@ -243,6 +243,7 @@ describe("a board as references", () => {
       },
       { ...BOARD, elements: [{ text: "COPY old list" }] },
       { store: { store: BOARD, schema: { v: 1 } } },
+      { store: { ...BOARD, store: BOARD, schema: { v: 1 } } },
       BOARD,
     ]) {
       const out = JSON.stringify(boardContentReferences(content));

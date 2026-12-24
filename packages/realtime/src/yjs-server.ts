@@ -56,6 +56,7 @@ import {
 } from "@synap/storage/interface";
 import {
   boardText,
+  forgetBoardOnDisk,
   hasSavedBoard,
   isBoardOnDisk,
   markWhiteboardLoadFailed,
@@ -279,7 +280,7 @@ export async function authorizeTicketRoomAccess(
 /** Tldraw store snapshot format: Record<id, record> */
 type TldrawStoreSnapshot = Record<string, unknown>;
 
-/** Per room: its file as loaded, still holding names, until a copy is kept. */
+/** Per room: its file as loaded, when the next save leaves something of it out. */
 const originalToKeep = new WeakMap<Y.Doc, Buffer>();
 
 /** What one whiteboard save did (`saveWhiteboardRoom`). */
@@ -451,6 +452,13 @@ class DatabasePersistence {
             // A pre-fix save may have persisted a `synap-room.loadError` key
             // in this body: it means nothing here (the flag is server-side).
             stripWhiteboardLoadErrorKey(ydoc);
+            // Only the board's records: an old room saved more among them.
+            writeAsReferences(ydoc, () => {
+              for (const key of [...yMap.keys()])
+                if (!(key in stored.records)) yMap.delete(key);
+              for (const [key, val] of Object.entries(stored.records))
+                if (!yMap.has(key)) yMap.set(key, val);
+            });
           } else {
             writeAsReferences(ydoc, () => {
               for (const [key, val] of Object.entries(stored.records)) {
@@ -462,8 +470,13 @@ class DatabasePersistence {
           // not a change to save. The file as it is goes aside before the
           // first save that replaces it.
           noteBoardOnDisk(ydoc, boardText(yMap), false);
-          if (boardBodyHoldsCopies(content))
+          if (stored.ignored.length > 0 || boardBodyHoldsCopies(content))
             originalToKeep.set(ydoc, contentBuffer);
+          if (stored.ignored.length > 0) {
+            console.warn(
+              `[Yjs] Whiteboard ${roomName} holds more than its records, left out of the room: ${JSON.stringify(stored.ignored.slice(0, 10).map((key) => key.slice(0, 40)))}`
+            );
+          }
           console.log(
             `[Yjs] Loaded whiteboard from MinIO${stored.state ? " (legacy Yjs)" : ""} for ${roomName} (${yMap.size} records)`
           );
@@ -651,7 +664,7 @@ class DatabasePersistence {
     // not on every ~10s save — one bounded snapshot per editing session, so
     // overwrites stay recoverable without unbounded per-save storage bloat.
 
-    // The file as it was before names were taken out of it is kept once. No
+    // A file that holds more than this save writes is kept once as it was. No
     // copy, no save: the next one tries again.
     const original = originalToKeep.get(ydoc);
     if (original) {
@@ -669,6 +682,9 @@ class DatabasePersistence {
     }
 
     // --- Upload with retry (3 attempts, exponential backoff) ---
+    // From here the file may be the new one, whatever is answered: a change
+    // undone after a failure must be saved too.
+    forgetBoardOnDisk(ydoc);
     let uploadOk = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -830,7 +846,9 @@ class DatabasePersistence {
               current.toString("utf-8"),
               documentId
             );
-            if (Object.keys(records).length > 0) {
+            // A board's page and document are records too: only a shape is
+            // something on it.
+            if (Object.keys(records).some((id) => id.startsWith("shape:"))) {
               const backupKey = `${doc.storageKey}.bak`;
               await storage.upload(backupKey, current, {
                 contentType: "application/json",
