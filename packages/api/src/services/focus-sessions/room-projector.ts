@@ -148,7 +148,7 @@ export async function projectRoomAsks(sessionId: string): Promise<void> {
   // A planned session asks nothing until it starts (its start is a fact too);
   // an ended one gets no new card.
   if (
-    isPlannedSessionStatus(session.status) ||
+    false ||
     (TERMINAL_SESSION_STATUSES as readonly string[]).includes(session.status)
   ) {
     return;
