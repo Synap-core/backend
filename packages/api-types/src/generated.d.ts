@@ -37942,6 +37942,8 @@ export type ReachFrom = {
 	kind: "person";
 	userId: string;
 };
+/** How standing rules get to an agent that connects (W3 adds `prompt`). */
+export type ReachSentBy = "session-start";
 /** How an agent receives know-how. */
 export type ReachDelivery = "connects" | "turn";
 export interface ReachItem {
@@ -37981,6 +37983,16 @@ export interface ReachItem {
 	 */
 	draft?: true;
 	/**
+	 * An agent that connects: the pod sends it this rule's words, and when.
+	 * `session-start`: in the replies it gets when it starts work (K2 W1).
+	 * A record of sending, never of a model following them.
+	 */
+	sentBy?: ReachSentBy;
+	/** With `sentBy`: the rule changed after the last words were sent. */
+	editedSinceSent?: true;
+	/** An every-turn skill: named to it at start, loaded on request. */
+	namedAtStart?: true;
+	/**
 	 * Rules only: the rule's FACT skill (the `documents` edge, `services/rules/
 	 * lineage.ts`) is turned off (not approved, or not active), so the know-how
 	 * the rule leans on reaches no agent. The rule's own words still reach as
@@ -38012,6 +38024,8 @@ interface AgentReach$1 {
 		name: string;
 		slug: string;
 	} | null;
+	/** An agent that connects: when standing rules were last sent to it (ISO). */
+	lastSentAt?: string;
 	skills: ReachItem[];
 	rules: ReachItem[];
 	/** The person's own skills and rules, counted for a viewer who is not them. */
@@ -38046,9 +38060,15 @@ export interface ReachesNow {
 		blockedBy?: "skill-off";
 		delivery: ReachDelivery;
 		demoted?: true;
+		editedSinceSent?: true;
 		factSkillId?: string;
+		/** With `sentBy`: when standing rules were last sent to it (ISO). */
+		lastSentAt?: string;
 		name: string | null;
+		namedAtStart?: true;
 		reaches: "always" | "when-it-fits";
+		/** See `ReachItem.sentBy`. */
+		sentBy?: ReachSentBy;
 		skipped?: "no-room" | "too-long";
 		/**
 		 * A person's own Synap AI (`isPersonalAgent`), drawn as the AI tile,
@@ -38076,9 +38096,8 @@ export type EveryTurnCause = {
 	slug: string;
 };
 /**
- * What one agent gets of one item. An agent that connects from outside is
- * `on-request` today; sending it rules will make some of those `pushed`.
- *   - `pushed`: in every turn.
+ * What one agent gets of one item.
+ *   - `pushed`: in every turn, or (an agent that connects) sent at start.
  *   - `on-request`: loaded when the work calls for it, or when the agent asks.
  *   - `not-sent`: it applies, but the turn leaves its words out (no room).
  */
@@ -38791,6 +38810,86 @@ export type SyncCounts = {
 	 */
 	unchanged?: number;
 };
+declare const ServiceConnectionSchema: z.ZodObject<{
+	account: z.ZodNullable<z.ZodString>;
+	binding: z.ZodNullable<z.ZodString>;
+	href: z.ZodNullable<z.ZodString>;
+	id: z.ZodString;
+	intakes: z.ZodArray<z.ZodObject<{
+		lastArrivalAt: z.ZodNullable<z.ZodString>;
+		mode: z.ZodEnum<{
+			feed: "feed";
+			pull: "pull";
+			push: "push";
+		}>;
+		state: z.ZodEnum<{
+			failing: "failing";
+			live: "live";
+			needs_moving: "needs_moving";
+			needs_you: "needs_you";
+			paused: "paused";
+		}>;
+		type: z.ZodString;
+	}, z.core.$strip>>;
+	kind: z.ZodEnum<{
+		account: "account";
+		feed: "feed";
+		key: "key";
+		webhook: "webhook";
+	}>;
+	name: z.ZodString;
+	ownerUserId: z.ZodNullable<z.ZodString>;
+	provider: z.ZodString;
+	state: z.ZodEnum<{
+		failing: "failing";
+		live: "live";
+		needs_moving: "needs_moving";
+		needs_you: "needs_you";
+		paused: "paused";
+	}>;
+	store: z.ZodEnum<{
+		code_host: "code_host";
+		connection: "connection";
+		source_config: "source_config";
+		tool_webhook: "tool_webhook";
+		webhook_subscription: "webhook_subscription";
+	}>;
+	workspaceId: z.ZodNullable<z.ZodString>;
+}, z.core.$strip>;
+export type ServiceConnection = z.infer<typeof ServiceConnectionSchema>;
+declare const CONNECTION_ACTIONS: readonly [
+	"reconnect",
+	"disconnect",
+	"rotate",
+	"remove",
+	"pause",
+	"resume",
+	"refresh"
+];
+export type ConnectionAction = (typeof CONNECTION_ACTIONS)[number];
+export interface UsedByItem {
+	id: string;
+	name: string;
+	kind: "capability" | "tool";
+}
+export type UsedBy = {
+	items: UsedByItem[];
+	status: "ok";
+} | {
+	status: "unavailable";
+};
+export interface ConnectionRead {
+	connection: ServiceConnection;
+	/** The service step of a breadcrumb: its key and name. */
+	service: {
+		key: string;
+		name: string;
+	};
+	usedBy: UsedBy;
+	actions: ConnectionAction[];
+	/** When it was last used (a key read, or the latest arrival); null = never / not kept. */
+	lastUsedAt: string | null;
+}
 declare const INTAKE_ARRIVALS: readonly [
 	"pull",
 	"push",
@@ -38905,7 +39004,8 @@ export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
 declare const INTAKE_OFFER_STATES: readonly [
 	"connected",
 	"installed",
-	"installable"
+	"installable",
+	"not_offered"
 ];
 export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
 export interface IntakeOffer {
@@ -38917,6 +39017,8 @@ export interface IntakeOffer {
 	name: string;
 	state: IntakeOfferState;
 	connect: "broker" | "none" | "vault";
+	/** Who acts when it cannot be connected yet (`not_offered`). */
+	setupBy?: "pod_admin";
 	arrival: IntakeArrival;
 	/** Every intake type it brings, in the closed list's order. */
 	intakes: IntakeTypeKey[];
@@ -54467,6 +54569,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					url: null;
 				};
 			};
+		}>;
+		connection: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+			};
+			meta: object;
+			output: ConnectionRead;
 		}>;
 		connections: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
