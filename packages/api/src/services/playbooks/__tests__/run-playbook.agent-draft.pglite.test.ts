@@ -496,6 +496,7 @@ describe("a run SAYS the inputs it started with that nobody gave", () => {
         from: "subject.market",
       });
     const withSubject = async () => {
+      await q(`delete from entities where id = $1`, [SUBJECT]);
       await q(
         `insert into entities (id, user_id, workspace_id, type, title, properties)
          values ($1, $2, $3, 'company', 'Acme', $4::jsonb)`,
