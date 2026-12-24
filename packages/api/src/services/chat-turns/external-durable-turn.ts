@@ -119,6 +119,8 @@ export function wrapUpstreamStreamWithTurnLifecycle(input: {
   leadingSseFrame?: string;
   keepRunningWhenClientGoes?: boolean;
   onChunk?: (chunk: Uint8Array) => void;
+  /** Called right after a chunk was handed to the client's stream (timing only). */
+  onDelivered?: (chunk: Uint8Array) => void;
   beforeFinish?: (outcome: "completed" | "failed") => Promise<void>;
 }): ReadableStream<Uint8Array> {
   const reader = input.upstream.getReader();
@@ -188,7 +190,9 @@ export function wrapUpstreamStreamWithTurnLifecycle(input: {
           const { done, value } = await reader.read();
           if (done) break;
           input.onChunk?.(value);
-          if (!deliver(controller, value) && !input.keepRunningWhenClientGoes) {
+          const handed = deliver(controller, value);
+          if (handed) input.onDelivered?.(value);
+          if (!handed && !input.keepRunningWhenClientGoes) {
             finishOnce("failed", "client disconnected");
             await reader.cancel().catch(() => undefined);
             return;

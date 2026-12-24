@@ -9,7 +9,7 @@
  *
  *   marks  request_received (0), prepared (every refusal passed, the turn reserved), is_called (the request to the AI
  *          service sent), is_responded (its headers back), first_event (its first bytes), first_token (the first
- *          answer text), ended (the stream finished)
+ *          answer text received), first_token_sent (that chunk handed to the client's stream), ended (the stream finished)
  *   steps  each preparation step's own duration: target, gate, model_check, overrides, personality, thread_create,
  *          durable_turn, resolve_is, agent_user, delegation
  *

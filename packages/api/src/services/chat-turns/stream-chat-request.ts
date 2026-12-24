@@ -711,6 +711,11 @@ async function runChatStream<E extends Env>(
         timer.mark("first_token");
       }
     },
+    // The chunk that carried the first text, handed to the client's stream: with `first_token` it says whether the pod
+    // held the text (the two marks differ) or passed it on at once.
+    onDelivered: () => {
+      if (sawFirstText) timer.mark("first_token_sent");
+    },
     beforeFinish: async (outcome) => {
       timer.finish(outcome, 200);
       const { text, completed } = reply.result();
