@@ -146,7 +146,7 @@ beforeAll(async () => {
   );
   await q(
     `insert into source_configs (id, user_id, workspace_id, provider_type, name, config, enabled, metadata) values ($1, $2, null, 'rss-direct', 'A feed', '{"url":"https://example.com/f.xml"}'::jsonb, true, '{}'::jsonb)`,
-    [FEED, MEMBER]
+    [FEED, ADMIN]
   );
 }, 120_000);
 
@@ -219,11 +219,16 @@ describe("connectors.connection: one read for every kind", () => {
     expect(asAdmin.actions).toEqual(["rotate", "pause", "remove"]);
   });
 
-  it("a feed: its owner may remove it", async () => {
-    const r = await caller(MEMBER).connection({ id: FEED });
+  it("a feed is a pod-level source: its owner, a pod admin, may remove it; a member does not see it", async () => {
+    h.admins.add(ADMIN);
+    const r = await caller(ADMIN).connection({ id: FEED });
     expect(r.connection.kind).toBe("feed");
     expect(r.actions).toEqual(["remove"]);
     expect(r.usedBy).toEqual({ status: "ok", items: [] });
+    h.admins.clear();
+    await expect(caller(MEMBER).connection({ id: FEED })).rejects.toMatchObject(
+      { code: "NOT_FOUND" }
+    );
   });
 });
 
