@@ -2,10 +2,9 @@
  * Proposal Reviewed Notifier Worker
  *
  * When a proposal is approved, rejected or withdrawn, posts a system message
- * to its session's room, so the session's record holds it, and to the channel
- * where the proposal originated (`threadId`, else its source message's
- * channel) when that is another one, so agents waiting there for approval can
- * continue their work. One line per channel.
+ * back to the channel where the proposal originated (`threadId`, else its
+ * source message's channel), else to its session's room, so the room records
+ * it and agents waiting for approval can continue their work.
  */
 
 import type PgBoss from "pg-boss";
@@ -122,34 +121,28 @@ export async function handleProposalReviewedNotify(
       return;
     }
 
-    // The origin channel: threadId IS the channelId, fall back to sourceMessageId lookup
-    let originId: string | null = proposal.threadId ?? null;
+    // Resolve channelId: threadId IS the channelId, fall back to sourceMessageId lookup
+    let channelId: string | null = proposal.threadId ?? null;
 
-    if (!originId && proposal.sourceMessageId) {
+    if (!channelId && proposal.sourceMessageId) {
       const [msg] = await db
         .select({ channelId: messages.channelId })
         .from(messages)
         .where(eq(messages.id, proposal.sourceMessageId))
         .limit(1);
-      originId = msg?.channelId ?? null;
+      channelId = msg?.channelId ?? null;
     }
 
-    let roomId: string | null = null;
-
-    if (proposal.sessionId) {
+    if (!channelId && proposal.sessionId) {
       const [session] = await db
         .select({ channelId: focusSessions.channelId })
         .from(focusSessions)
         .where(eq(focusSessions.id, proposal.sessionId))
         .limit(1);
-      roomId = session?.channelId ?? null;
+      channelId = session?.channelId ?? null;
     }
 
-    const channelIds = [...new Set([originId, roomId])].filter(
-      (id): id is string => !!id
-    );
-
-    if (channelIds.length === 0) {
+    if (!channelId) {
       logger.info(
         { proposalId },
         "No channelId resolved for proposal — skipping notify"
@@ -162,78 +155,64 @@ export async function handleProposalReviewedNotify(
       status
     );
     const actorUserId = proposal.createdBy ?? proposal.agentUserId ?? "system";
+    // Keyed on the decision: a retry meets the primary key and writes nothing.
+    const messageId = deterministicUuidV5(
+      `proposal-reviewed:${proposalId}:${status}`
+    );
+    const hash = computeMessageHash(messageId, content);
     const metadata = { proposalDecision: { proposalId, outcome: status } };
 
-    for (const [index, channelId] of channelIds.entries()) {
-      // Keyed on the decision: a retry meets the primary key and writes nothing.
-      // The first channel keeps the key of the decision alone, so a job run
-      // again never repeats a line already written; a second one adds its own.
-      const key = `proposal-reviewed:${proposalId}:${status}`;
-      const messageId = deterministicUuidV5(
-        index === 0 ? key : `${key}:${channelId}`
+    const inserted = await db
+      .insert(messages)
+      .values({
+        id: messageId,
+        channelId,
+        role: MessageRole.SYSTEM,
+        authorType: MessageAuthorType.BOT,
+        messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
+        content,
+        userId: actorUserId,
+        previousHash: "",
+        hash,
+        metadata: metadata as (typeof messages.$inferInsert)["metadata"],
+      })
+      .onConflictDoNothing({ target: messages.id })
+      .returning({ id: messages.id });
+
+    if (inserted.length === 0) {
+      logger.info(
+        { proposalId, channelId },
+        "Notification already sent — skipping"
       );
-      const hash = computeMessageHash(messageId, content);
-
-      // One channel failing must not keep the line out of the other.
-      try {
-        const inserted = await db
-          .insert(messages)
-          .values({
-            id: messageId,
-            channelId,
-            role: MessageRole.SYSTEM,
-            authorType: MessageAuthorType.BOT,
-            messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
-            content,
-            userId: actorUserId,
-            previousHash: "",
-            hash,
-            metadata: metadata as (typeof messages.$inferInsert)["metadata"],
-          })
-          .onConflictDoNothing({ target: messages.id })
-          .returning({ id: messages.id });
-
-        if (inserted.length === 0) {
-          logger.info(
-            { proposalId, channelId },
-            "Notification already sent — skipping"
-          );
-          continue;
-        }
-
-        emitRealtimeEvent({
-          event: EventNames.CHAT_MESSAGE,
-          data: {
-            threadId: channelId,
-            message: {
-              id: messageId,
-              threadId: channelId,
-              role: MessageRole.SYSTEM,
-              authorType: MessageAuthorType.BOT,
-              content,
-              userId: actorUserId,
-              timestamp: new Date(),
-              previousHash: "",
-              hash,
-              metadata,
-            },
-            userId: actorUserId,
-          },
-          channelId,
-          userId: actorUserId,
-        });
-
-        logger.info(
-          { proposalId, channelId, status },
-          "Proposal reviewed notification posted to channel"
-        );
-      } catch (err) {
-        logger.warn(
-          { err, proposalId, channelId },
-          "proposal-reviewed-notifier failed (non-fatal)"
-        );
-      }
+      return;
     }
+
+    emitRealtimeEvent({
+      event: EventNames.CHAT_MESSAGE,
+      data: {
+        threadId: channelId,
+        message: {
+          id: messageId,
+          threadId: channelId,
+          role: MessageRole.SYSTEM,
+          authorType: MessageAuthorType.BOT,
+          content,
+          userId: actorUserId,
+          timestamp: new Date(),
+          previousHash: "",
+          hash,
+          metadata,
+        },
+        userId: actorUserId,
+      },
+      channelId,
+      userId: actorUserId,
+    });
+
+    logger.info(
+      { proposalId, channelId, status },
+      "Proposal reviewed notification posted to channel"
+    );
   } catch (err) {
     // Swallow — fire-and-forget semantics
     logger.warn(
