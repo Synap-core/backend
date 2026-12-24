@@ -745,6 +745,11 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
       filed: MAX_ITEMS_PER_ACTION,
       truncated: { merge_entities: 3 },
     });
+    if (out.status !== "proposed") return;
+    // The three cut are the LAST three the agent named, and it is told which.
+    expect(out.cutRefs).toEqual(
+      many.slice(MAX_ITEMS_PER_ACTION).map((m) => M_REF(m.subjectId))
+    );
   });
 
   it("supersedes ITS OWN undecided analysis pack past the window; the cron never touches an analysis pack", async () => {
