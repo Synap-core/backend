@@ -75,3 +75,34 @@ describe("frontmatter aliases", () => {
     expect(proposal.references[0]!.targetTempId).toBe("t1");
   });
 });
+
+describe("a note's own leading Date line dates it", () => {
+  const date = (content: string) =>
+    obsidianNoteToImportItem("Other/Meeting.md", content).metadata.date;
+
+  it("06/09/2023 is read day first, under a heading too", () => {
+    expect(date("Date: 06/09/2023\n\n1. Counter strap development  ")).toBe(
+      "2023-09-06"
+    );
+    expect(date("# Sync\n\ndate : 6 September 2023  \n")).toBe("2023-09-06");
+    // A part over 12 decides the order by itself.
+    expect(date("Date: 09/13/2023")).toBe("2023-09-13");
+  });
+  it("the frontmatter date wins over the line", () => {
+    expect(date("Date: 06/09/2023")).toBe("2023-09-06");
+    expect(date("---\ndate: 2024-03-06\n---\nDate: 06/09/2023")).toEqual(
+      new Date("2024-03-06")
+    );
+  });
+  it("a line after other text is ignored", () => {
+    expect(date("Date: 06/09/2023\nAgenda.")).toBe("2023-09-06");
+    expect(date("Agenda.\nDate: 06/09/2023")).toBeUndefined();
+  });
+  it("a line that is not one real date is ignored", () => {
+    expect(date("Date: 28/02/2023")).toBe("2023-02-28");
+    expect(date("Date: 31/02/2023")).toBeUndefined();
+    expect(date("Date: 13/13/2023")).toBeUndefined();
+    expect(date("Date: to be agreed")).toBeUndefined();
+    expect(date("Date: 13/09/2023 - 14/09/2023")).toBeUndefined();
+  });
+});

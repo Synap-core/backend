@@ -108,6 +108,41 @@ describe("PropertyValidationService.validateEntityCreateForProposal", () => {
     expect(res.unmodeled.map((u) => u.key)).toEqual(["knowledgeform"]);
   });
 
+  it("a decision answer is saved when the person took `rationale` and `alternatives` off the type: kept, reported, never refused", async () => {
+    vi.spyOn(
+      ProfileResolutionService.prototype,
+      "getEffectiveProperties"
+    ).mockResolvedValue([
+      prop("summary"),
+      prop("decisionStatus"),
+      prop("decidedAt"),
+    ]);
+
+    // What the decision answer door writes (`decision-from-answer.ts`).
+    const res = await svc.validateProperties(
+      {
+        summary: "Ship it",
+        decisionStatus: "accepted",
+        decidedAt: "2026-12-24T10:00:00Z",
+        rationale: "Because",
+        alternatives: "Wait",
+      },
+      "p-decision",
+      "ws-1"
+    );
+
+    expect(res.valid).toBe(true);
+    expect(res.errors).toEqual([]);
+    expect(res.normalized).toMatchObject({
+      rationale: "Because",
+      alternatives: "Wait",
+    });
+    expect(res.unmodeled.map((u) => u.key).sort()).toEqual([
+      "alternatives",
+      "rationale",
+    ]);
+  });
+
   it("keeps the server-derived workedIn keys (0468) and never reports them as unmodeled", async () => {
     vi.spyOn(
       ProfileResolutionService.prototype,

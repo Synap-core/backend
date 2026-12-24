@@ -171,6 +171,7 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       installedAt: typeof e.installedAt === "string" ? e.installedAt : "",
       ...(str(e.firstInstall) ? { firstInstall: str(e.firstInstall)! } : {}),
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
+      ...(e.started === true ? { started: true as const } : {}),
     });
   }
   return out;
@@ -354,7 +355,13 @@ export function firstInstallMark(
  */
 export function withPack(
   packs: TemplatePackEntry[] | undefined,
-  pack: { slug: string; version?: string | null; firstInstall?: string },
+  /** `started`: set at the start of an apply; a version, or `false`, ends it. */
+  pack: {
+    slug: string;
+    version?: string | null;
+    started?: boolean;
+    firstInstall?: string;
+  },
   now: string
 ): TemplatePackEntry[] {
   const list = packs ?? [];
@@ -375,6 +382,10 @@ export function withPack(
         }
       : {}),
     ...(existing?.off !== undefined ? { off: existing.off } : {}),
+    ...((pack.started ??
+    (pack.version === undefined && existing?.started === true))
+      ? { started: true as const }
+      : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -575,7 +586,12 @@ export async function writeTemplateState(
 export function upsertPack(
   db: any,
   workspaceId: string,
-  pack: { slug: string; version?: string | null; firstInstall?: string },
+  pack: {
+    slug: string;
+    version?: string | null;
+    started?: boolean;
+    firstInstall?: string;
+  },
   opts: WriteTemplateStateOptions = {}
 ): Promise<TemplateState | null> {
   return writeTemplateState(

@@ -7,10 +7,16 @@
  * 128px tile, and a big empty placeholder tile on a card with nothing to draw.
  */
 import { Box } from "lucide-react";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CardPreviewView, typeMark } from "./card-preview";
-import { GALLERY_GRID, GALLERY_TILE, GalleryCard } from "./gallery-card";
+import {
+  GALLERY_GRID,
+  GALLERY_MASONRY,
+  GALLERY_TILE,
+  GalleryCard,
+} from "./gallery-card";
 
 describe("GALLERY_GRID", () => {
   it("is a bounded auto-fill grid of at least 16rem, never a fixed column count", () => {
@@ -107,5 +113,31 @@ describe("GalleryCard: one anatomy", () => {
     const html = draw({ title: "A title that is far too long to fit" });
     expect(html).toContain('title="A title that is far too long to fit"');
     expect(html).toContain("truncate");
+  });
+});
+
+describe("GALLERY_MASONRY", () => {
+  it("is CSS multi-column of at least 16rem, each card unbroken, never a grid", () => {
+    expect(GALLERY_MASONRY).toContain("columns-[16rem]");
+    expect(GALLERY_MASONRY).toContain("break-inside-avoid");
+    expect(GALLERY_MASONRY).not.toMatch(/\bgrid\b/);
+  });
+
+  it("the Building blocks cells wall uses it (reachability), the all-compact galleries keep the grid", () => {
+    const cells = readFileSync(
+      new URL("../display/blocks/cells/cells-page.tsx", import.meta.url),
+      "utf8"
+    );
+    expect(cells).toContain("className={GALLERY_MASONRY}");
+    expect(cells).not.toContain("className={GALLERY_GRID}");
+    for (const rel of [
+      "../documents/_lib/documents-page.tsx",
+      "../display/views/_lib/views-tab.tsx",
+      "../tools/_lib/tools-list.tsx",
+    ]) {
+      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(src, rel).toContain("GALLERY_GRID");
+      expect(src, rel).not.toContain("GALLERY_MASONRY");
+    }
   });
 });

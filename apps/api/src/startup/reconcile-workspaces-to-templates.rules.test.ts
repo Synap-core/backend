@@ -95,6 +95,8 @@ vi.mock("@synap/api", () => ({
   }),
   leaveAsIsAtStart: () => false,
   templateGuessOf: () => null,
+  // Its own suite: installed-template.pglite.test.ts (@synap/api).
+  installedForStart: async () => ({}),
   orderWorkspacesByTemplateDependencies: <T>(items: T[]) => items,
   reconcileWorkspacePlaybooksToTemplate:
     h.reconcileWorkspacePlaybooksToTemplate,

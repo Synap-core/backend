@@ -21,7 +21,10 @@ const { lensLookup } = vi.hoisted(() => ({ lensLookup: vi.fn() }));
 
 vi.mock("../client-pg.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../client-pg.js")>()),
-  getDb: async () => ({}),
+  // Nothing was deleted on this pod.
+  getDb: async () => ({
+    select: () => ({ from: () => ({ where: async () => [] }) }),
+  }),
 }));
 
 vi.mock("../repositories/profile-repository.js", () => ({

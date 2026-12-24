@@ -28,7 +28,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import type { GrantRole } from "@synap-core/types/grants";
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
-import { navHref } from "../../../lib/console-nav";
+import { navHref, personHref } from "../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
@@ -211,6 +211,7 @@ function PermissionsInner() {
                           id: m.id,
                           name: m.name,
                           kind: "person" as const,
+                          href: personHref(m.id),
                         }))}
                       />
                       <span>{label}</span>
