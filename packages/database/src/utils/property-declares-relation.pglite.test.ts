@@ -285,6 +285,82 @@ describe("a template property declares the relation it creates", () => {
     expect(report.waiting).toEqual([]);
   });
 
+  it.each([
+    ["with a category", true],
+    ["without one", false],
+  ])(
+    "a new space on a type it reuses: a field that starts on a state %s becomes the path as the re-sync decides it",
+    async (_what, sorted) => {
+      const tag = uniq();
+      const kind = `${tag}-story`;
+      const def = (path: boolean) => ({
+        workspaceName: `Space ${tag} ${path}`,
+        profiles: [
+          {
+            slug: kind,
+            displayName: "Story",
+            scope: "shared",
+            properties: [
+              {
+                slug: "stage",
+                label: "Stage",
+                valueType: "string",
+                enumValues: ["draft", "mine"],
+                enumOptions: [
+                  { key: "draft", category: "open" },
+                  {
+                    key: "mine",
+                    label: "Mine",
+                    ...(sorted ? { category: "active" } : {}),
+                  },
+                ],
+                constraints: { defaultValue: "mine" },
+              },
+            ],
+            ...(path
+              ? {
+                  // It names no first status.
+                  lifecycle: {
+                    property: "stage",
+                    options: [{ key: "draft", category: "open" }],
+                  },
+                }
+              : {}),
+          },
+        ],
+      });
+      const build = (path: boolean) =>
+        createWorkspaceFromDefinition({
+          definition: def(path) as never,
+          userId: USER,
+          packageSlug: `pkg-${tag}-${path}`,
+          createdBy: "provisioning",
+        });
+      const first = await build(false);
+      const stage = async () =>
+        (
+          await q(
+            `select l.default_value #>> '{}' as start, l.is_lifecycle as path from profile_properties l
+               join property_defs d on d.id = l.property_def_id join profiles p on p.id = d.profile_id
+              where p.slug = $1 and d.slug = 'stage'`,
+            [kind]
+          )
+        )[0];
+      expect(first.notAdded).toBeUndefined();
+      const second = await build(true);
+      expect(await stage()).toEqual(
+        sorted ? { start: "mine", path: true } : { start: null, path: false }
+      );
+      expect(second.notAdded).toEqual(
+        sorted
+          ? undefined
+          : [
+              'The path of "Story": new ones start as "Mine", which has no category yet',
+            ]
+      );
+    }
+  );
+
   it("the reconcile writes it on an existing space, and a re-apply is a pure read", async () => {
     const tag = uniq();
     const ws = await create(tag, [campaignProp(tag)]);

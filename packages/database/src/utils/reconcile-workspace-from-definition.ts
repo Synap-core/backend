@@ -50,7 +50,7 @@
  */
 
 import { createHash } from "crypto";
-import { isLifecycleCategory } from "./lifecycle-model.js";
+import { startOfNewPath } from "../services/lifecycle/start-of-new-path.js";
 import {
   accessKey,
   carryFormerNames,
@@ -2207,13 +2207,24 @@ export async function reconcileWorkspaceFromDefinition(
       lifecycleFolded = false;
     // A state the person removed is not where new things start, and a start
     // they chose stays theirs, one of their own states included.
-    const kept = pathStart && !pathStart.take ? pathStart.value : undefined;
-    const keptState = [
-      ...(normalizeEnumOptions(profile.lifecycle?.options) ?? []),
-      ...(pathStates ?? []),
-    ].filter((o) => o.key === kept);
-    // A path starts only on a state with a category.
-    const keptStarts = keptState.some((o) => isLifecycleCategory(o.category));
+    const starts = profile.lifecycle
+      ? startOfNewPath({
+          type: profile.displayName,
+          own: pathStart && !pathStart.take ? pathStart.value : undefined,
+          // One they cleared stays so; a state they removed is no start.
+          says:
+            (pathStart && !pathStart.take) ||
+            absentStates.has(
+              `${profile.lifecycle.property}.${profile.lifecycle.initialStatus}`
+            )
+              ? undefined
+              : profile.lifecycle.initialStatus,
+          states: [
+            ...(normalizeEnumOptions(profile.lifecycle.options) ?? []),
+            ...(pathStates ?? []),
+          ],
+        })
+      : undefined;
     // Nor has one the person took off the type.
     if (lifecycleFolded && profile.lifecycle && !isNew) {
       const { property } = profile.lifecycle;
@@ -2228,29 +2239,12 @@ export async function reconcileWorkspaceFromDefinition(
         )
       )
         lifecycleFolded = false;
-      else if (
-        keptState.length > 0 &&
-        !keptStarts &&
-        !links.some((l) => l.isLifecycle)
-      ) {
-        // The path would take their start away: the field stays as it is.
+      else if (starts?.blocked && !links.some((l) => l.isLifecycle)) {
         lifecycleFolded = false;
-        report.notAdded.push(
-          `The path of "${profile.displayName}": new ones start as "${keptState[0]!.label ?? keptState[0]!.key}", which has no category yet`
-        );
+        report.notAdded.push(starts.blocked);
       }
     }
-    const firstStatus =
-      kept !== undefined
-        ? keptStarts
-          ? (kept as string)
-          : undefined
-        : profile.lifecycle &&
-            !absentStates.has(
-              `${profile.lifecycle.property}.${profile.lifecycle.initialStatus}`
-            )
-          ? profile.lifecycle.initialStatus
-          : undefined;
+    const firstStatus = starts?.start;
     let mayDeclare = isNew;
     if (lifecycleFolded && profile.lifecycle) {
       const { property } = profile.lifecycle;

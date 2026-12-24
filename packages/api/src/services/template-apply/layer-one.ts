@@ -131,7 +131,13 @@ export interface LayerOneResult {
    * Built just now (create / resume) only: what the create core made, in the
    * definition's order — a door's seed step reads the entities positionally.
    */
-  built?: { profileIds: string[]; viewIds: string[]; entityIds: string[] };
+  built?: {
+    profileIds: string[];
+    viewIds: string[];
+    entityIds: string[];
+    /** What the build left out, and why. */
+    notAdded?: string[];
+  };
 }
 
 /**
@@ -216,11 +222,13 @@ function builtOf(result: {
   profileIds: string[];
   viewIds: string[];
   entityIds: string[];
+  notAdded?: string[];
 }): NonNullable<LayerOneResult["built"]> {
   return {
     profileIds: result.profileIds,
     viewIds: result.viewIds,
     entityIds: result.entityIds,
+    ...(result.notAdded ? { notAdded: result.notAdded } : {}),
   };
 }
 
