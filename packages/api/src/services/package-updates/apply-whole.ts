@@ -71,6 +71,7 @@ import {
   schedulesLeftOn,
   answeredItems,
   assertItemChoices,
+  assertMovable,
   assertShown,
   itemsWaiting,
   choicesMoved,
@@ -324,6 +325,7 @@ async function applyUnderLock(
       waiting.flatMap(({ items }) => items.reach),
       new Set(ids)
     );
+    await assertMovable(userId, waiting, new Set(ids));
     for (const unread of new Set(waiting.map((s) => s.items.unread)))
       if (unread)
         warnings.push(

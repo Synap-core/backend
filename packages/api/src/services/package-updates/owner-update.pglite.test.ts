@@ -767,7 +767,10 @@ describe("the owner of a space accepts its update", () => {
       "item:4",
     ])
       expect(() =>
-        assertItemChoices([id], [{ workspaceId: MINE, items: split.items }])
+        assertItemChoices(
+          [id],
+          [{ workspaceId: MINE, packageSlug: "crm", items: split.items }]
+        )
       ).toThrow(/can no longer be made/);
   });
 
@@ -2335,9 +2338,33 @@ describe("in the admin's half, what somebody of the space touched has its own bo
   });
 
   describe("what waits for a person is a box on their page", () => {
-    /** "Run it", of the template "other", is now part of this one. */
-    const movesHere = async (automation = false) => {
-      const [playbook, mine] = [randomUUID(), randomUUID()];
+    /** An automation of Ann's that runs that playbook, in its space. */
+    const runs = async (playbook: string, name = "My recap", at = THEIRS) => {
+      const id = randomUUID();
+      await q(
+        `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,$4,'cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active','{}'::jsonb)`,
+        [id, at, ANN, name]
+      );
+      if (at === THEIRS)
+        await q(
+          `insert into playbook_automations (id, playbook_id, automation_id) values ($1,$2,$3)`,
+          [randomUUID(), playbook, id]
+        );
+      return id;
+    };
+    /**
+     * "Run it", of the template "other", is now part of this one. The pod's
+     * own move door answers: Ann writes in its space, unless `seat` is false.
+     */
+    const movesHere = async (
+      o: { automations?: string[]; seat?: boolean } = {}
+    ) => {
+      const playbook = randomUUID();
+      if (o.seat !== false)
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+          [randomUUID(), THEIRS, ANN]
+        );
       await q(
         `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata) values ($1,$2,$3,'Run it','g','active','is-agent',$4::jsonb)`,
         [
@@ -2355,56 +2382,56 @@ describe("in the admin's half, what somebody of the space touched has its own bo
           }),
         ]
       );
-      if (automation) {
-        await q(
-          `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, metadata) values ($1,$2,$3,'My recap','cron','{}'::jsonb,'{"nodes":[],"edges":[]}'::jsonb,'active','{}'::jsonb)`,
-          [mine, THEIRS, ANN]
-        );
-        await q(
-          `insert into playbook_automations (id, playbook_id, automation_id) values ($1,$2,$3)`,
-          [randomUUID(), playbook, mine]
-        );
-      }
+      const own: string[] = [];
+      for (const name of o.automations ?? [])
+        own.push(await runs(playbook, name));
       publish(IN_THE_SPACE, {
         playbooks: [{ name: "Run it", goalTemplate: "g", movedFrom: "other" }],
       });
       // The pod finds it there: else every case below would prove nothing.
       const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
-      expect(items.moves.map((m) => [m.rowId, m.own.length])).toEqual([
-        [playbook, automation ? 1 : 0],
-      ]);
+      expect(
+        items.moves.map((m) => [m.rowId, m.own.length, m.refused === null])
+      ).toEqual([[playbook, own.length, o.seat !== false]]);
       return {
+        playbook,
+        own,
         move: `move:playbook:${playbook}`,
-        mine: `carry:automation:${mine}`,
+        carry: own.map((id) => `carry:automation:${id}`),
       };
     };
+    type Moves = Awaited<ReturnType<typeof movesHere>>;
+    const homes = async () =>
+      Object.fromEntries(
+        (
+          await q<{ id: string; workspace_id: string }>(
+            `select id, workspace_id from playbooks where name = 'Run it' union all select id, workspace_id from automations where id in (select automation_id from playbook_automations)`
+          )
+        ).map((x) => [x.id, x.workspace_id === MINE ? "here" : "there"])
+      );
     const field = templateItemKey.field("deal", "budget");
-    const STATES: Record<string, () => Promise<unknown>> = {
+    const STATES: Record<string, () => Promise<Moves | void>> = {
       "nothing to choose": async () => undefined,
-      "a removed field": () => setRecord({ [field]: "" }),
-      "a field that may be removed": () => setRecord({}, [field]),
-      "a view that may be removed": () =>
-        setRecord({}, [templateItemKey.view("All deals")]),
-      "a move": async () => {
-        h.refusesMove = () => null;
-        await movesHere();
-      },
-      "a move the pod refuses": async () => {
-        h.refusesMove = () => "You are not in that space.";
-        await movesHere();
-      },
-      "a move and their automation": async () => {
-        h.refusesMove = () => null;
-        await movesHere(true);
-      },
+      "a removed field": async () => void (await setRecord({ [field]: "" })),
+      "a field that may be removed": async () =>
+        void (await setRecord({}, [field])),
+      "a view that may be removed": async () =>
+        void (await setRecord({}, [templateItemKey.view("All deals")])),
+      "a move": () => movesHere(),
+      "a move the pod refuses": () => movesHere({ seat: false }),
+      "a move and their automation": () =>
+        movesHere({ automations: ["My recap"] }),
       "a move whose automation cannot come": async () => {
-        h.refusesMove = (leave) => (leave.length ? null : "It is not yours.");
-        await movesHere(true);
+        // Ann has one of that name here already.
+        await runs("", "My recap", MINE);
+        const moves = await movesHere({ automations: ["My recap"] });
+        const { items } = await readSpaceTemplateItems("crm", MINE, ANN);
+        expect(items.moves[0]!.own[0]!.refused).toContain("My recap");
+        return moves;
       },
       "a field and a move the pod refuses": async () => {
-        h.refusesMove = () => "You are not in that space.";
         await setRecord({}, [field]);
-        await movesHere();
+        return movesHere({ seat: false });
       },
       ...Object.fromEntries(
         Object.entries(TOUCHED).map(([name, t]) => [
@@ -2451,7 +2478,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         done: async () => !(await offered()),
       },
     };
-    const YES: Record<string, (ids: string[]) => Sent> = {
+    const YES: Record<string, (ids: string[]) => Sent | null> = {
       "with every box shown": (ids) => ({ acceptItems: [], shownItems: ids }),
       "with the first box alone": (ids) => ({
         acceptItems: [],
@@ -2459,6 +2486,14 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       }),
       "with no box shown": () => ({ acceptItems: [], shownItems: [] }),
       "with no list": () => ({}),
+      "with every box ticked": (ids) => ({ acceptItems: ids, shownItems: ids }),
+      ...Object.fromEntries(
+        [0, 1, 2].map((n) => [
+          `with box ${n + 1} ticked alone`,
+          (ids: string[]) =>
+            ids[n] ? { acceptItems: [ids[n]!], shownItems: ids } : null,
+        ])
+      ),
     };
 
     describe.each(Object.entries(pages))("%s", (_page, page) => {
@@ -2467,9 +2502,11 @@ describe("in the admin's half, what somebody of the space touched has its own bo
           "a yes %s is done, or leaves a box",
           async (_yes, send) => {
             await page.reader();
-            await make();
+            const moves = await make();
             const before = await page.boxes();
+            expect(before.length).toBeLessThan(4); // each is ticked alone
             const sent = send(before.map((c) => c.id));
+            if (!sent) return;
             const told = await page.yes(sent).then(
               (r) => ("warning" in r ? r.warning : undefined) ?? "",
               (err: Error) => {
@@ -2487,11 +2524,105 @@ describe("in the admin's half, what somebody of the space touched has its own bo
             );
             if (/choices? for you|for your choice/.test(told))
               expect(open).not.toEqual([]);
+            // Only what they ticked came here.
+            const here = (id: string) => sent.acceptItems?.includes(id);
+            if (moves)
+              expect(await homes()).toEqual({
+                [moves.playbook]: here(moves.move) ? "here" : "there",
+                ...Object.fromEntries(
+                  moves.own.map((id, n) => [
+                    id,
+                    here(moves.move) && here(moves.carry[n]!)
+                      ? "here"
+                      : "there",
+                  ])
+                ),
+              });
             // Every box was answered: nothing is left to ask.
             if (sent.shownItems?.length === before.length)
               expect(done).toBe(true);
           }
         );
+      });
+
+      const said = async () =>
+        JSON.stringify(
+          await q(
+            `select settings->'template' as t from workspaces where id = $1`,
+            [MINE]
+          )
+        );
+      /** The template also gave the view a new name: a second choice to write. */
+      const alsoRenames = async () => {
+        await q(
+          `insert into views (id, workspace_id, user_id, name, type, metadata) values ($1,$2,$3,'Deals','table','{"installedByPackage":"crm","nameFromTemplate":"Deals"}'::jsonb)`,
+          [randomUUID(), MINE, ANN]
+        );
+        publish(
+          {
+            ...IN_THE_SPACE,
+            views: [{ ...IN_THE_SPACE.views[0]!, formerNames: ["Deals"] }],
+          },
+          {
+            playbooks: [
+              { name: "Run it", goalTemplate: "g", movedFrom: "other" },
+            ],
+          }
+        );
+        const ids = (await page.boxes()).map((c) => c.id);
+        expect(ids.filter((id) => id.startsWith("name:view:"))).toHaveLength(1);
+        return ids;
+      };
+
+      it("an automation added after their page was drawn stays, and is no no of theirs", async () => {
+        await page.reader();
+        const { playbook, move } = await movesHere();
+        const shownItems = (await page.boxes()).map((c) => c.id);
+        const late = await runs(playbook);
+        await page.yes({ acceptItems: [move], shownItems });
+        expect(await homes()).toEqual({ [playbook]: "here", [late]: "there" });
+        expect(await said()).not.toContain(late);
+        expect(await page.done()).toBe(true);
+      });
+
+      it("a move the pod would refuse as it was ticked: nothing is written", async () => {
+        await page.reader();
+        // Each automation alone may come, not both.
+        h.refusesMove = (leave) => (leave.length ? null : "Not both.");
+        const { playbook, own } = await movesHere({
+          automations: ["My recap", "My notes"],
+        });
+        const ids = await alsoRenames();
+        expect(ids).toHaveLength(4);
+        await expect(
+          page.yes({ acceptItems: ids, shownItems: ids })
+        ).rejects.toThrow(/Not both\. Nothing was written/);
+        expect((await mine()).views).toEqual(["Deals"]);
+        expect(Object.values(await homes())).toEqual([
+          "there",
+          "there",
+          "there",
+        ]);
+        expect(own).toHaveLength(2);
+        expect(playbook).toBeTruthy();
+      });
+
+      it("a move refused only when it is made: the rest is written, and both are said", async () => {
+        await page.reader();
+        // The look before said yes; one of that name came here since.
+        h.refusesMove = () => null;
+        await movesHere({ automations: ["My recap"] });
+        await runs("", "My recap", MINE);
+        const ids = await alsoRenames();
+        const { warning } = (await page.yes({
+          acceptItems: ids,
+          shownItems: ids,
+        })) as { warning?: string };
+        expect(warning).toMatch(
+          /"Run it" did not come here, and stays in Space of other: .*The other changes you ticked were made\./
+        );
+        expect((await mine()).views).toEqual(["All deals"]);
+        expect(Object.values(await homes())).toEqual(["there", "there"]);
       });
 
       it("a move the pod refuses draws no box, and is still told", async () => {
@@ -2505,12 +2636,14 @@ describe("in the admin's half, what somebody of the space touched has its own bo
             ? await getOwnSpaceUpdatePlan(as(ANN), at)
             : await getPackageUpdatePlan("crm", { userId: ANN });
         expect(JSON.stringify(plan.spaces)).toContain(
-          "You are not in that space."
+          "you do not write the space it lives in"
         );
         const told = (await page.yes({})) as { warning?: string };
         // One without a page says it too; the owner read it on theirs.
         if (page === pages["the whole-space page"])
-          expect(told.warning).toContain("You are not in that space.");
+          expect(told.warning).toContain(
+            "you do not write the space it lives in"
+          );
         expect(await page.done()).toBe(true);
       });
     });

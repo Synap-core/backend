@@ -79,6 +79,7 @@ import {
 } from "../package-updates/admin-asks.js";
 import {
   planItemMoves,
+  refusalOf,
   planRemovedItems,
   takeOverItem,
   withoutItemsElsewhere,
@@ -427,7 +428,9 @@ const offeredOf = (
       SAYS.moves
     ),
     ...of(
-      items.moves.flatMap((m) => m.own.filter((a) => a.refused === null)),
+      items.moves.flatMap((m) =>
+        m.own.filter((a) => a.refused === null && !a.unseen)
+      ),
       SAYS.own
     ),
     ...of(
@@ -879,9 +882,15 @@ export function answeredItems(
     names: of(items.names),
     left: of(items.left),
     reach: of(items.reach),
+    // A move keeps every automation it could take: what nobody ticked stays.
     moves: items.moves
-      .map((m) => ({ ...m, own: of(m.own) }))
-      .filter((m) => seen.has(m.id) || m.own.length > 0),
+      .filter((m) => seen.has(m.id) || of(m.own).length > 0)
+      .map((m) => ({
+        ...m,
+        own: m.own.map((a) =>
+          seen.has(a.id) ? a : { ...a, unseen: true as const }
+        ),
+      })),
     removed: of(items.removed),
   };
 }
@@ -1051,16 +1060,42 @@ export async function applyItemChoices(input: {
   for (const { workspaceId, packageSlug, items } of input.spaces)
     for (const move of items.moves) {
       if (!ticked.has(move.id) || move.refused !== null) continue;
-      warnings.push(
-        ...(await takeOverItem(move, {
-          workspaceId,
-          packageSlug,
-          userId: input.userId,
-          ticked,
-        }))
-      );
+      try {
+        warnings.push(
+          ...(await takeOverItem(move, {
+            workspaceId,
+            packageSlug,
+            userId: input.userId,
+            ticked,
+          }))
+        );
+      } catch (err) {
+        // It changed since `assertMovable`. The rest is written: say so.
+        if (!(err instanceof TRPCError)) throw err;
+        warnings.push(
+          `"${move.from}" did not come here, and stays in ${move.fromSpaceName}: ${err.message} The other changes you ticked were made.`
+        );
+      }
     }
   return warnings;
+}
+
+/** Throws when the pod would refuse a ticked move. Before the first write. */
+export async function assertMovable(
+  userId: string,
+  spaces: readonly SpaceTemplateItems[],
+  ticked: ReadonlySet<string>
+): Promise<void> {
+  for (const { workspaceId, items } of spaces)
+    for (const move of items.moves) {
+      if (!ticked.has(move.id)) continue;
+      const refused = await refusalOf(move, { workspaceId, userId, ticked });
+      if (refused !== null)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `"${move.from}" cannot come here as you ticked it: ${refused} Nothing was written.`,
+        });
+    }
 }
 
 /**

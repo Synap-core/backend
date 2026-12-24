@@ -99,6 +99,8 @@ export interface TemplateItemMove {
     warnings: string[];
     /** They said no to it before (`withTheirNos`). */
     declined?: boolean;
+    /** It was not on their page: no answer to it, and it stays behind. */
+    unseen?: true;
   }>;
   /** What the move lets lapse (an automation's approval). */
   warnings: string[];
@@ -446,6 +448,33 @@ async function linkedAutomations(playbookId: string, spaceId: string) {
     }));
 }
 
+/** The person's automations that stay: every one they did not tick. */
+const leftBehind = (
+  move: TemplateItemMove,
+  ticked: ReadonlySet<string>
+): string[] => move.own.filter((a) => !ticked.has(a.id)).map((a) => a.rowId);
+
+/**
+ * Why the pod would refuse this ticked move, with just the automations ticked
+ * beside it; null when it would not. Asked before anything is written.
+ */
+export async function refusalOf(
+  move: TemplateItemMove,
+  to: { workspaceId: string; userId: string; ticked: ReadonlySet<string> }
+): Promise<string | null> {
+  if (move.fromSpaceId === to.workspaceId) return null;
+  const { refused } = await (
+    await moveDoor()
+  ).moveOutlook({
+    userId: to.userId,
+    objectType: move.what,
+    objectId: move.rowId,
+    workspaceId: to.workspaceId,
+    leave: leftBehind(move, to.ticked),
+  });
+  return refused;
+}
+
 /**
  * Take one ticked item over, as the person who ticked it. The move first, then
  * its new publisher and name in one write: stopped in between, it is here and
@@ -476,9 +505,7 @@ export async function takeOverItem(
             objectType: move.what,
             objectId: move.rowId,
             workspaceId,
-            leave: move.own
-              .filter((a) => !to.ticked.has(a.id))
-              .map((a) => a.rowId),
+            leave: leftBehind(move, to.ticked),
           })
         ).warnings;
   // Renamed only while it has the name that was shown.

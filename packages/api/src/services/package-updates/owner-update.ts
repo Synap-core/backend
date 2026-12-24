@@ -42,6 +42,7 @@ import {
   applyItemChoices,
   archiveItemChoices,
   assertItemChoices,
+  assertMovable,
   assertShown,
   itemChoices,
   itemsWaiting,
@@ -412,6 +413,7 @@ async function applyOwnUnderLock(
   const unseen = itemsWaiting(own.items, input);
   // It can refuse: before the first write.
   await assertWidenable(userId, own.items.reach, new Set(ids));
+  await assertMovable(userId, [space], new Set(ids));
   // An admin who answered first was shown every line: nothing else is theirs.
   const admin = said.admin
     ? answerFor(said.admin, (await ownerPlan(userId, pkg, workspaceId)).half)
