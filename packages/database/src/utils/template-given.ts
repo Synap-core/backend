@@ -98,6 +98,34 @@ export interface TemplateItemsSeen {
   views: ReadonlyArray<{ name: string; formerNames: readonly string[] }>;
 }
 
+/** The kind of a key: `link` of `link:a->b:c`. */
+const keyKind = (key: string) => key.slice(0, key.indexOf(":"));
+
+/**
+ * Every kind of key this software records, read off `templateItemKey`: a kind
+ * added there is on the next record by itself, and not known on every one
+ * written before it.
+ */
+export const TEMPLATE_RECORD_KINDS: readonly string[] = [
+  ...new Set(
+    Object.values(templateItemKey).map((make) =>
+      keyKind((make as (...parts: string[]) => string)("", "", "", ""))
+    )
+  ),
+].sort();
+
+/** What a record kept before it said so (`knows` absent). Never add to it. */
+const FIRST_KINDS = ["kind", "field", "state", "view", "home", "menu"];
+
+/**
+ * Would this record list the key if the template had given the item? Then one
+ * it does not list was never given; else nobody knows.
+ */
+export const recordKnows = (record: TemplateGiven, key: string): boolean => {
+  const knows = record.knows ?? FIRST_KINDS;
+  return knows.includes(keyKind(key)) || knows.includes(key);
+};
+
 /** The record under the template's names of today. Pure. */
 export function carryFormerNames(
   record: TemplateGiven,
@@ -119,7 +147,7 @@ export function carryFormerNames(
         }
         if (unsure.delete(was) && !(is in given)) unsure.add(is);
       }
-  return { given, unsure: [...unsure].sort() };
+  return { ...record, given, unsure: [...unsure].sort() };
 }
 
 /** Did this package's template ever record on the space? */
@@ -166,7 +194,12 @@ export function nextTemplateGiven(
     // The kind is here: the yes to its access is used.
     if (key.startsWith("kind:")) delete given[accessKey(key)];
   }
-  return { given, unsure: [...unsure].sort() };
+  // What it could not tell is among the unsure now: from here on it knows.
+  return {
+    given,
+    unsure: [...unsure].sort(),
+    knows: [...TEMPLATE_RECORD_KINDS],
+  };
 }
 
 /**
@@ -186,6 +219,8 @@ export async function answerTemplateItems(
   await changeRecord(db, input, (before) => {
     const given = { ...before?.given };
     const unsure = new Set(before?.unsure);
+    // Nothing recorded yet: nothing is known but what they answer here.
+    const knows = new Set(before ? (before.knows ?? FIRST_KINDS) : []);
     for (const [key, { why, answer }] of Object.entries(input.left)) {
       const yes = input.ticked(key);
       if (yes && answer) given[key] = answer;
@@ -193,10 +228,11 @@ export async function answerTemplateItems(
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
         unsure.delete(key);
-        if (!yes) given[key] = "";
+        if (yes) knows.add(key);
+        else given[key] = "";
       }
     }
-    return { given, unsure: [...unsure].sort() };
+    return { given, unsure: [...unsure].sort(), knows: [...knows] };
   });
 }
 
