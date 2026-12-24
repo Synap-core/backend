@@ -523,7 +523,7 @@ export function afterConnectHref(
   service: string,
   returnTo: string | null
 ): string {
-  return returnTo ?? flowHref({ step: "done", service, intent: flow.intent });
+  return flowHref({ step: "done", service, intent: flow.intent });
 }
 
 /** The install proposal as the connect step reads it. */
