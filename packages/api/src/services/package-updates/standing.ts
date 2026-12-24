@@ -47,6 +47,13 @@ import { readRendererBundleLatest } from "../renderers/renderer-bundle-updates.j
 import { rendererBundleName } from "../renderers/official-renderer-bundle.js";
 import { templateGuessOf } from "../template-apply/template-guess.js";
 import {
+  BASE_DEFAULTS_NAME,
+  BASE_DEFAULTS_SLUG,
+  isSuperseded,
+  latestBaseDefaultsVersion,
+  readBaseDefaults,
+} from "../template-apply/base-defaults.js";
+import {
   readOverlayLedger,
   resolveTemplateCatalog,
   templateHealthFor,
@@ -62,6 +69,8 @@ export interface InstalledPackage extends PackageStanding {
   containerIds: string[];
   /** view/skill/automation: the installed rows (the plan compares them). */
   rows: InstalledStandaloneRow[];
+  /** workspace: the space `name` is the name of, and the template's own name. */
+  namedBy?: { workspaceId: string; otherwise: string };
   /** workspace: the space's last template apply did not finish. */
   unfinished?: boolean;
 }
@@ -80,7 +89,7 @@ const SWITCHED_OFF =
   "Switched off on its space, so no update is offered. Switch it on to update it.";
 const NOT_IN_CATALOG = "This package is not in the pod's copy of the catalog.";
 const UNFINISHED =
-  "Its last update did not finish: updating it again finishes it.";
+  "Its last update stopped half way. Accept it again to finish it.";
 
 function lifecycleReason(
   lifecycle: TemplateLifecycle | null,
@@ -121,7 +130,13 @@ function merge(into: InstalledPackage, next: InstalledPackage): void {
   into.workspaceIds.push(...next.workspaceIds);
   into.containerIds.push(...next.containerIds);
   into.rows.push(...next.rows);
-  into.unfinished = into.unfinished || next.unfinished;
+  // "It stopped" is said whatever another space of the package has to say.
+  if (next.unfinished && !into.unfinished) {
+    into.unfinished = true;
+    into.hasUpdate = true;
+    into.installedVersion = next.installedVersion;
+    into.reason = next.reason;
+  }
   // An update anywhere is an update of the package; one installation that
   // could not be compared does not hide another that could.
   if (next.hasUpdate === true && into.hasUpdate !== true) {
@@ -140,6 +155,37 @@ function key(kind: InstalledPackageKind, slug: string): string {
 }
 
 /**
+ * Synap's defaults: every space has them, and accepts them as a template's
+ * update. A space the start could not record is offered them too.
+ */
+function baseDefaultsPackages(
+  active: Array<{ id: string; settings: unknown }>,
+  latestVersion: string | null
+): InstalledPackage[] {
+  const older = isSuperseded(latestVersion, active);
+  return active.map((w) => {
+    const installedVersion = readBaseDefaults(w.settings)?.version ?? null;
+    const behind =
+      latestVersion !== null && !older && installedVersion !== latestVersion;
+    return {
+      slug: BASE_DEFAULTS_SLUG,
+      kind: "workspace" as const,
+      name: BASE_DEFAULTS_NAME,
+      installedVersion,
+      latestVersion,
+      hasUpdate: latestVersion === null ? null : behind,
+      ...(latestVersion === null
+        ? { reason: "This pod's copy of Synap's defaults could not be read." }
+        : {}),
+      // An apply reaches the spaces that are behind, no other.
+      workspaceIds: behind ? [w.id] : [],
+      containerIds: [],
+      rows: [],
+    };
+  });
+}
+
+/**
  * A space's verdict. With no recorded version nothing can be compared by
  * version, but the update's page reads the space itself: it is offered.
  */
@@ -153,8 +199,11 @@ function spaceVerdict(
     : verdict(installedVersion, latestVersion, whyNoLatest);
 }
 
-/** Spaces: each one's template and the overlay packs composed onto it. */
-async function workspacePackages(): Promise<InstalledPackage[]> {
+/**
+ * Spaces: each one's template and the overlay packs composed onto it, one
+ * entry PER SPACE (`listInstalledPackages` merges them by template).
+ */
+export async function listSpacePackages(): Promise<InstalledPackage[]> {
   const rows = await db
     .select({
       id: workspaces.id,
@@ -172,7 +221,11 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       w.packageSlug ?? templateGuessOf(w)?.slug ?? []
     )
   );
-  if (slugs.length === 0) return [];
+  const defaults = baseDefaultsPackages(
+    active,
+    await latestBaseDefaultsVersion()
+  );
+  if (slugs.length === 0) return defaults;
   const catalog = await resolveTemplateCatalog(slugs);
   const names = new Map(
     (await queryCatalogCache({ kind: "workspace" })).map((e) => [
@@ -187,7 +240,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
   const claims = active.map(
     (w) => stateOf(w)?.slug ?? templateGuessOf(w)?.slug
   );
-  const out: InstalledPackage[] = [];
+  const out: InstalledPackage[] = [...defaults];
   for (const w of active) {
     const state = stateOf(w);
     const guess = templateGuessOf(w);
@@ -203,6 +256,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         slug: legacy,
         kind: "workspace",
         name: w.name,
+        namedBy: { workspaceId: w.id, otherwise: names.get(legacy) ?? legacy },
         installedVersion: null,
         latestVersion: latestLegacy,
         ...(reason
@@ -223,10 +277,12 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         w.settings
       );
       // `health.drifted` is the rule (`isTemplateDrifted` = `packageHasUpdate`)
-      // OR a last apply that did not finish, which the same apply finishes.
+      // OR a last apply that did not finish, which the same apply finishes. One
+      // that stopped before its record was written says so at any version.
       const unfinished =
         health.drifted &&
-        !packageHasUpdate(health.installedVersion, health.latestVersion);
+        (state?.state === "layer-2-not-run" ||
+          !packageHasUpdate(health.installedVersion, health.latestVersion));
       const v = unfinished
         ? { hasUpdate: true, reason: UNFINISHED }
         : spaceVerdict(
@@ -238,6 +294,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         slug,
         kind: "workspace",
         name: w.name,
+        namedBy: { workspaceId: w.id, otherwise: names.get(slug) ?? slug },
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
         ...v,
@@ -276,11 +333,13 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
         name: names.get(overlay.slug) ?? overlay.slug,
         installedVersion: health.installedVersion,
         latestVersion: health.latestVersion,
-        ...spaceVerdict(
-          health.installedVersion,
-          health.latestVersion,
-          lifecycleReason(health.lifecycle, health.replacedBy)
-        ),
+        ...(overlay.started && health.latestVersion
+          ? { hasUpdate: true, reason: UNFINISHED, unfinished: true }
+          : spaceVerdict(
+              health.installedVersion,
+              health.latestVersion,
+              lifecycleReason(health.lifecycle, health.replacedBy)
+            )),
         workspaceIds: [w.id],
         containerIds: [],
         rows: [],
@@ -437,7 +496,7 @@ async function rendererBundlePackages(): Promise<InstalledPackage[]> {
  */
 export async function listInstalledPackages(): Promise<InstalledPackage[]> {
   const all = [
-    ...(await workspacePackages()),
+    ...(await listSpacePackages()),
     ...(await capabilityPackages()),
     ...(await standalonePackages()),
     ...(await rendererBundlePackages()),

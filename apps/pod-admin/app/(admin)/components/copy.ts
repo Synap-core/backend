@@ -91,7 +91,7 @@ export const en = {
   "user.connections": "My connections",
   "user.devices": "My devices",
   "user.notifications": "My notifications",
-  "user.vault": "Accounts and secrets",
+  "user.vault": "My secrets",
   "user.review": "How I review",
   "user.plan": "Plan",
   "user.billing": "Billing",
@@ -128,6 +128,7 @@ export const en = {
   "setup.step.tools": "Add your tools",
   "setup.step.projects": "Start your first projects",
   "setup.step.apps": "The apps you can use now",
+  "setup.step.ai": "Connect your AI",
   "setup.step.access": "Keep your access",
   "setup.continue": "Continue setup",
 } as const;
@@ -207,7 +208,7 @@ export const fr: Catalog<typeof en> = {
   "user.connections": "Mes connexions",
   "user.devices": "Mes appareils",
   "user.notifications": "Mes notifications",
-  "user.vault": "Comptes et secrets",
+  "user.vault": "Mes secrets",
   "user.review": "Ma façon de valider",
   "user.plan": "Abonnement",
   "user.billing": "Facturation",
@@ -243,6 +244,7 @@ export const fr: Catalog<typeof en> = {
   "setup.step.tools": "Ajouter vos outils",
   "setup.step.projects": "Lancer vos premiers projets",
   "setup.step.apps": "Les apps que vous pouvez utiliser maintenant",
+  "setup.step.ai": "Connecter votre IA",
   "setup.step.access": "Garder votre accès",
   "setup.continue": "Reprendre la configuration",
 };

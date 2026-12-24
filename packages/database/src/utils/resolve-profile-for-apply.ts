@@ -53,6 +53,9 @@ export interface ProfileRetirement {
   mergedInto?: string;
 }
 
+/** The reason `ProfileRepository.delete` writes: a person deleted the type. */
+export const DELETED_BY_A_PERSON = "deleted";
+
 /**
  * Read a row's tombstone. Any non-null object under `ui_hints.retired` counts —
  * a malformed tombstone fails CLOSED (never revived), because reviving is the
@@ -80,6 +83,8 @@ export interface ProfileApplyResolution {
   profile: Profile | null;
   /** An existing profile was resolved and shared into this workspace. */
   reused: boolean;
+  /** The reused row was deleted here, and this call brings it back. */
+  revived?: true;
   /** An existing workspace-scoped profile was PROMOTED to shared to share it. */
   promoted: boolean;
   /**
@@ -369,7 +374,7 @@ export async function resolveProfileForApply(
       const revived = opts.dryRun
         ? { ...holder, isActive: true }
         : await profileRepo.reactivate(holder.id);
-      return { ...base, profile: revived, reused: true };
+      return { ...base, profile: revived, reused: true, revived: true };
     };
 
   const defer = async (

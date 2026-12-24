@@ -526,7 +526,9 @@
             "enum": [
               "INVALID_CATALOG_DEFINITION",
               "NEEDS_PERSON",
-              "CHOICES_NEEDED"
+              "CHOICES_NEEDED",
+              "PAGE_OUT_OF_DATE",
+              "CANNOT_OPEN"
             ],
             "description": "`NEEDS_PERSON`: only a person can do it, on `reviewUrl`. `CHOICES_NEEDED`: a field both sides changed needs a choice. `INVALID_CATALOG_DEFINITION`: the catalog's definition does not fit this pod (`fieldErrors`)."
           },
@@ -5517,6 +5519,10 @@
           "source": { "type": "string", "enum": ["live", "stored", "new"] },
           "asOf": { "type": "string" },
           "access": { "type": "string", "enum": ["read", "edit"] },
+          "contentVersion": {
+            "type": "string",
+            "description": "The version of everything the board holds as read: a whole-board write (`synap_update_view_content`, `baseContentVersion`) is refused when the board has changed since."
+          },
           "legacyFormat": { "type": "boolean", "enum": [true] },
           "scene": {
             "type": "object",
@@ -5559,7 +5565,25 @@
                         "viewType": { "type": "string" },
                         "cellInstanceId": { "type": "string" },
                         "cellKey": { "type": "string" },
-                        "url": { "type": "string" }
+                        "url": { "type": "string" },
+                        "documentId": { "type": "string" }
+                      }
+                    },
+                    "style": {
+                      "type": "object",
+                      "properties": {
+                        "color": { "type": "string" },
+                        "fill": { "type": "string" },
+                        "size": { "type": "string" },
+                        "dash": { "type": "string" }
+                      }
+                    },
+                    "image": {
+                      "type": "object",
+                      "properties": {
+                        "assetId": { "type": "string" },
+                        "name": { "type": "string" },
+                        "mimeType": { "type": "string" }
                       }
                     },
                     "artboard": {
@@ -5630,6 +5654,15 @@
                       "required": ["shapeId", "x", "y", "via"]
                     },
                     "text": { "type": "string" },
+                    "style": {
+                      "type": "object",
+                      "properties": {
+                        "color": { "type": "string" },
+                        "fill": { "type": "string" },
+                        "size": { "type": "string" },
+                        "dash": { "type": "string" }
+                      }
+                    },
                     "relationId": { "type": "string" },
                     "graphSourced": { "type": "boolean", "enum": [true] },
                     "placedBy": {
@@ -5700,6 +5733,7 @@
           "source",
           "asOf",
           "access",
+          "contentVersion",
           "scene"
         ]
       },
@@ -5766,13 +5800,16 @@
                     "html",
                     "artboard-deck",
                     "automation",
-                    "url"
+                    "url",
+                    "image",
+                    "document",
+                    "board"
                   ]
                 }
               },
               "required": ["kind"],
               "additionalProperties": {},
-              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}."
+              "description": "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card)."
             },
             "maxItems": 50
           },
@@ -5855,11 +5892,12 @@
         "type": "object",
         "properties": {
           "viewId": { "type": ["string", "null"] },
+          "documentId": { "type": ["string", "null"] },
           "title": { "type": ["string", "null"] },
           "created": { "type": "boolean" },
           "place": { "$ref": "#/components/schemas/BoardPlace" }
         },
-        "required": ["viewId", "title", "created", "place"]
+        "required": ["viewId", "documentId", "title", "created", "place"]
       },
       "BoardResolveRequest": {
         "type": "object",
@@ -7455,6 +7493,116 @@
               ]
             }
           },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": { "type": "string" },
+                "kind": { "type": "string", "enum": ["service", "address"] },
+                "provider": { "type": "string" },
+                "name": { "type": "string" },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "live",
+                    "needs_you",
+                    "paused",
+                    "failing",
+                    "needs_moving"
+                  ]
+                },
+                "connections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string" },
+                      "store": {
+                        "type": "string",
+                        "enum": [
+                          "connection",
+                          "webhook_subscription",
+                          "tool_webhook",
+                          "source_config",
+                          "code_host"
+                        ]
+                      },
+                      "provider": { "type": "string" },
+                      "kind": {
+                        "type": "string",
+                        "enum": ["account", "key", "webhook", "feed"]
+                      },
+                      "name": { "type": "string" },
+                      "account": { "type": ["string", "null"] },
+                      "binding": { "type": ["string", "null"] },
+                      "workspaceId": { "type": ["string", "null"] },
+                      "ownerUserId": { "type": ["string", "null"] },
+                      "intakes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": { "type": "string" },
+                            "mode": {
+                              "type": "string",
+                              "enum": ["pull", "push", "feed"]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "needs_you",
+                                "paused",
+                                "failing",
+                                "needs_moving"
+                              ]
+                            },
+                            "lastArrivalAt": { "type": ["string", "null"] }
+                          },
+                          "required": ["type", "mode", "state", "lastArrivalAt"]
+                        }
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "live",
+                          "needs_you",
+                          "paused",
+                          "failing",
+                          "needs_moving"
+                        ]
+                      },
+                      "href": { "type": ["string", "null"] }
+                    },
+                    "required": [
+                      "id",
+                      "store",
+                      "provider",
+                      "kind",
+                      "name",
+                      "account",
+                      "binding",
+                      "workspaceId",
+                      "ownerUserId",
+                      "intakes",
+                      "state",
+                      "href"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "key",
+                "kind",
+                "provider",
+                "name",
+                "state",
+                "connections"
+              ]
+            }
+          },
           "unavailable": {
             "type": "array",
             "items": {
@@ -7469,7 +7617,7 @@
             }
           }
         },
-        "required": ["sources", "unavailable"]
+        "required": ["sources", "services", "unavailable"]
       },
       "ConnectorSourceItems": {
         "type": "object",
@@ -10164,6 +10312,13 @@
           "run": {},
           "wake": {},
           "timeoutSeconds": { "type": ["integer", "null"] },
+          "mark": {
+            "type": ["string", "null"],
+            "description": "The service-marks id of the template's logo; null = its slug."
+          },
+          "connect": {
+            "description": "How a person connects it: COPY TEXT shown to a person (a deeplink, a command or steps), never run by the pod; null = not declared. Same shape as `connect` of the catalog's agent spec."
+          },
           "official": {
             "type": "boolean",
             "description": "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, keeping one's own wake over a catalog update, or an Undo of an applied wake update serves false (until the catalog's wake is applied again); so does a definition a person supplied. A computer re-pins a changed wake of an official template without a terminal; anything else asks."
@@ -10177,7 +10332,8 @@
           "worker",
           "tried",
           "accepts",
-          "timeoutSeconds"
+          "timeoutSeconds",
+          "mark"
         ]
       },
       "AgentTemplate": {
@@ -12908,6 +13064,15 @@
                     "items": { "type": "string" }
                   },
                   "acceptItems": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 500
+                  },
+                  "shownItems": {
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -27171,7 +27336,7 @@
         },
         "responses": {
           "200": {
-            "description": "Created credential",
+            "description": "Created credential, and which tools now read it",
             "content": {
               "application/json": {
                 "schema": {
@@ -27193,7 +27358,48 @@
                       "type": "string",
                       "enum": ["connected", "needs_reauth"]
                     },
-                    "persisted": { "type": "boolean" }
+                    "persisted": { "type": "boolean" },
+                    "keyUse": {
+                      "type": "object",
+                      "properties": {
+                        "repointed": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "proposed": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolId": { "type": "string" },
+                              "proposalId": { "type": "string" }
+                            },
+                            "required": ["toolId", "proposalId"]
+                          }
+                        },
+                        "keptFixedKey": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "failed": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolId": { "type": "string" },
+                              "reason": { "type": "string" }
+                            },
+                            "required": ["toolId", "reason"]
+                          }
+                        }
+                      },
+                      "required": [
+                        "repointed",
+                        "proposed",
+                        "keptFixedKey",
+                        "failed"
+                      ]
+                    }
                   },
                   "required": [
                     "id",
@@ -27206,7 +27412,8 @@
                     "isPodWide",
                     "provider",
                     "health",
-                    "persisted"
+                    "persisted",
+                    "keyUse"
                   ]
                 }
               }
@@ -27361,7 +27568,7 @@
       "delete": {
         "tags": ["Capabilities"],
         "summary": "Remove a capability credential",
-        "description": "Soft-deletes a credential; promotes the oldest remaining credential to default when the removed one was default. Requires hub-protocol.write.",
+        "description": "Soft-deletes a credential; promotes the oldest remaining credential to default when the removed one was default. Requires hub-protocol.write. An agent's call is filed as a proposal (202, `status: 'proposed'`) and the removal runs when the person approves it; a person's call removes at once.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27389,6 +27596,23 @@
                     "promotedDefaultId": { "type": ["string", "null"] }
                   },
                   "required": ["ok", "promotedDefaultId"]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" },
+                    "message": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
                 }
               }
             }
@@ -41935,7 +42159,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -41971,7 +42196,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42007,7 +42233,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42043,7 +42270,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42079,7 +42307,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42115,7 +42344,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42151,7 +42381,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42187,7 +42418,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42223,7 +42455,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42288,7 +42521,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42324,7 +42558,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42360,7 +42595,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42396,7 +42632,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42432,7 +42669,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42468,7 +42706,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },
@@ -42504,7 +42743,8 @@
                         "unreadable",
                         "save_failed",
                         "materialize_failed",
-                        "embed_refused"
+                        "embed_refused",
+                        "image_refused"
                       ]
                     }
                   },

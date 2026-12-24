@@ -140,6 +140,7 @@ const sourceProp = (enumValues: string[]) => ({
 
 const reconcile = (profiles: unknown[]) =>
   reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId: WS,
     userId: USER,
     definition: { profiles } as never,

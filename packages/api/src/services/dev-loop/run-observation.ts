@@ -9,6 +9,12 @@
  * stored config what a CI run or a deploy should move — configuration over
  * code.
  *
+ * FACT CHECKS: a finished run or a deploy moves no work, but may MEET a
+ * session's `session.facts` check, as a merge may: those checks are read again
+ * (`recheckFactsOf`). Only for a fact the pod recorded
+ * (`isPodRecordedFact`), and outside the posting key's grant: the pod grades
+ * its own record, and that key may do nothing but post.
+ *
  * TRUST (connected sources, slice 2): a fact whose trust is `asserted` (a
  * shared secret and nothing else) does not sweep: it files a proposal for the
  * person (`propose-asserted-pr.ts`). Keyed and system facts act as above.
@@ -42,7 +48,11 @@ import {
   DEV_LOOP_EVENT_TYPES,
   pullRequestEventSchema,
 } from "@synap-core/types";
-import { runWithGrant, type KeyGrant } from "@synap/database";
+import {
+  isPodRecordedFact,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import type { DevLoopObservationJobData } from "@synap/jobs/workers/dev-loop-worker.js";
 import {
   sweepClosedPullRequest,
@@ -52,9 +62,12 @@ import {
 import { actsOnTrust } from "../observations/accept-unverified-fact.js";
 import { proposeAssertedFact } from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
+import { recheckFactsOf } from "./recheck-criteria.js";
 
 export type DevLoopRunResult =
   | { status: "swept"; outcomes: MergeSweepOutcome[] }
+  /** A run or a deploy: the sessions whose fact checks were read again. */
+  | { status: "rechecked"; sessionIds: string[] }
   | { status: "ignored"; eventType: string }
   /** The payload no longer parses (the door validated it; a replay may not). */
   | { status: "invalid"; error: string };
@@ -80,6 +93,11 @@ export async function runDevLoopObservation(
   // job's stamp (the pod's own reading of how the fact arrived), never from
   // the payload; a job with no stamp (sent before it existed) is `keyed`.
   const unverified = !actsOnTrust(job.trust);
+  const podRecorded = isPodRecordedFact(job.data as Record<string, unknown>);
+  if (podRecorded) {
+    const sessionIds = await recheckFactsOf(job);
+    if (sessionIds) return { status: "rechecked", sessionIds };
+  }
   if (!entry && !unverified)
     return { status: "ignored", eventType: job.eventType };
   const parsed = entry ? pullRequestEventSchema.safeParse(job.data) : null;
@@ -132,6 +150,9 @@ export async function runDevLoopObservation(
         .map((o) => `${o.sessionId}/${o.slotKey}: ${o.reason ?? "unknown"}`)
         .join("; ")}`
     );
+  }
+  if (podRecorded) {
+    await recheckFactsOf(job, [...new Set(outcomes.map((o) => o.sessionId))]);
   }
   return { status: "swept", outcomes };
 }

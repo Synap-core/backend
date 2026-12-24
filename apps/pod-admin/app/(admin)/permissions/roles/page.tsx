@@ -2,15 +2,17 @@
 
 /**
  * Roles — what someone may do, by name (founder, 10–11 Dec 2026; preview
- * `pm-roles`, `pm-roles-empty`). One table, the seven areas once as column
- * headers:
+ * `pm-roles`, `pm-roles-empty`). The same grid as Who can do what, with role
+ * rows only (founder, 22 Dec 2026: one grid), the seven areas once as column
+ * headers; on a phone, a list:
  *
  *   Built-in, for agents   the pod's presets (Standard first), fixed
  *   Custom                 the roles made here (`grantRoles.list`), each
  *                          editable on its page; none yet: an INVITE to
  *                          duplicate Standard
- *   For people             Owner, Admin, Editor, Viewer: a separate system
- *                          (their spaces' roles), read-only, opening People
+ *   For people             Owner, Admin, Member: a person's pod role, with
+ *                          who holds it, read-only, opening People
+ *   In a space             Owner, Admin, Editor, Viewer: what each allows
  *
  * One filter chip, For (All · Agents · People, `?for=`). The one primary,
  * New role, creates the role and lands on its page (no wizard). Who holds a
@@ -20,12 +22,13 @@
 
 import { Button } from "@heroui/react";
 import { Plus } from "lucide-react";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useMemo, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useMemo, useState, type ReactNode } from "react";
 import type { GrantRole } from "@synap-core/types/grants";
 import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { andList, areaWord } from "../../../_lib/access/access-view";
 import { HolderStack } from "../../../_lib/access/holder-stack";
@@ -38,6 +41,8 @@ import {
   roleLevels,
   roleLine,
   roleName,
+  podRoleName,
+  spaceRoleViews,
 } from "../../../_lib/access/roles";
 import { FilterChip, ListToolbar } from "../../components/list-page";
 import {
@@ -46,11 +51,18 @@ import {
   PageShell,
 } from "../../components/page-header";
 import {
+  ResourceRow,
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
+import { AccessGrid } from "../../components/access-grid/access-grid";
+import {
+  roleOnlyRows,
+  toggleFolded,
+  type AccessGridRow,
+  type RoleSection,
+} from "../../components/access-grid/who-can-model";
 import { PERMISSIONS_CATALOGS } from "../_lib/copy";
-import { RolesTable, type RolesTableGroup } from "../_lib/roles-table";
 import { useCreateRole } from "../_lib/use-create-role";
 import { RoleHoldersMark } from "../_lib/role-holders";
 import { useRolesData } from "../_lib/use-roles";
@@ -94,6 +106,8 @@ function RolesInner() {
     people,
   } = useRolesData({ people: forWho !== "agents" });
   const newRole = useCreateRole(roles);
+  const wide = useMediaQuery(MD_UP);
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
 
   const agentHolders = (role: GrantRole): ReactNode => (
     <RoleHoldersMark
@@ -117,101 +131,127 @@ function RolesInner() {
     line: roleLine(tr, role, words),
     levels: roleLevels(role),
     href: roleHref(role.id),
-    holders: agentHolders(role),
   });
-
-  const standard = builtInRoles().find((r) => r.id === STANDARD_ROLE_ID);
-  const groups: RolesTableGroup[] = [];
+  const holderMarks = new Map<string, ReactNode>();
+  const sections: RoleSection[] = [];
+  const notes: ReactNode[] = [];
   if (forWho !== "people") {
-    groups.push({
+    for (const role of [...builtInRoles(), ...custom])
+      holderMarks.set(role.id, agentHolders(role));
+    sections.push({
       key: "built-in",
       label: t("roles.group.builtIn"),
-      rows: builtInRoles().map(agentRow),
+      roles: builtInRoles().map(agentRow),
     });
+    sections.push({
+      key: "custom",
+      label: t("roles.group.custom"),
+      roles: stored.isSuccess ? custom.map(agentRow) : [],
+    });
+    const standard = builtInRoles().find((r) => r.id === STANDARD_ROLE_ID);
     // Custom roles belong to the pod: everyone sees them, admins make them.
     // None yet: an INVITE for whoever may make one, else nothing (OMIT).
-    if (canManage || !stored.isSuccess || custom.length > 0)
-      groups.push({
-        key: "custom",
-        label: t("roles.group.custom"),
-        rows: stored.isSuccess ? custom.map(agentRow) : [],
-        after: stored.isLoading ? (
-          <ResourceRowSkeleton count={1} />
-        ) : stored.isError ? (
-          <ResourceRowError
-            message={t("home.rolesFailed")}
-            onRetry={() => void stored.refetch()}
-          />
-        ) : custom.length === 0 ? (
-          // INVITE: the person can fill it themselves.
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[13px] font-medium text-foreground">
-                {t("roles.customEmpty.title")}
-              </span>
-              <span className="text-[12.5px] text-foreground/65">
-                {t("roles.customEmpty.body")}
-              </span>
-            </div>
-            {standard && canManage ? (
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                isLoading={newRole.isPending}
-                onPress={() => newRole.run(standard)}
-              >
-                {t("roles.customEmpty.action")}
-              </Button>
-            ) : null}
+    if (stored.isLoading)
+      notes.push(<ResourceRowSkeleton key="custom" count={1} />);
+    else if (stored.isError)
+      notes.push(
+        <ResourceRowError
+          key="custom"
+          message={t("home.rolesFailed")}
+          onRetry={() => void stored.refetch()}
+        />
+      );
+    else if (custom.length === 0 && canManage)
+      // INVITE: the person can fill it themselves.
+      notes.push(
+        <div key="custom" className="flex flex-wrap items-center gap-3">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="type-caption font-medium text-foreground">
+              {t("roles.customEmpty.title")}
+            </span>
+            <span className="type-meta text-foreground/65">
+              {t("roles.customEmpty.body")}
+            </span>
           </div>
-        ) : null,
-      });
+          {standard ? (
+            <Button
+              size="sm"
+              radius="md"
+              variant="flat"
+              isLoading={newRole.isPending}
+              onPress={() => newRole.run(standard)}
+            >
+              {t("roles.customEmpty.action")}
+            </Button>
+          ) : null}
+        </div>
+      );
   }
   if (forWho !== "agents") {
-    groups.push({
+    for (const p of members.isSuccess ? people : [])
+      holderMarks.set(
+        `pod:${p.role}`,
+        p.holders.length === 0 ? (
+          <span className="text-foreground/45">{tr("role.holders.none")}</span>
+        ) : (
+          <HolderStack
+            max={3}
+            label={tr("role.holders.people", { n: p.holders.length })}
+            holders={p.holders.map((m) => ({
+              id: m.id,
+              name: m.name,
+              kind: "person" as const,
+              href: personHref(m.id),
+            }))}
+          />
+        )
+      );
+    // People by their role over the pod; a person's role is changed on the
+    // person, in People.
+    sections.push({
       key: "people",
       label: t("roles.group.people"),
-      rows: members.isSuccess
+      roles: members.isSuccess
         ? people.map((p) => ({
-            key: `member:${p.role}`,
-            name: resolveMemberRoleLabel(p.role, locale),
-            line: tr(`role.member.${p.role}.line`),
+            key: `pod:${p.role}`,
+            name: podRoleName(tr, p.role, locale),
+            line: tr(`role.pod.${p.role}.line`),
             levels: p.levels,
-            // A person's role is changed on the person, in People.
             href: navHref("members"),
-            holders:
-              p.holders.length === 0 ? (
-                <span className="text-foreground/45">
-                  {tr("role.holders.none")}
-                </span>
-              ) : (
-                <HolderStack
-                  max={3}
-                  label={tr("role.holders.people", { n: p.holders.length })}
-                  holders={p.holders.map((m) => ({
-                    id: m.id,
-                    name: m.name ?? m.email,
-                    kind: "person" as const,
-                  }))}
-                />
-              ),
           }))
         : [],
-      after: members.isLoading ? (
-        <ResourceRowSkeleton count={2} />
+    });
+    // What each role in a space allows. No holders: a person's role differs
+    // from one space to the next.
+    sections.push({
+      key: "space",
+      label: t("roles.group.space"),
+      roles: spaceRoleViews().map((v) => ({
+        key: `member:${v.role}`,
+        name: resolveMemberRoleLabel(v.role, locale),
+        line: tr(`role.member.${v.role}.line`),
+        levels: v.levels,
+        href: navHref("members"),
+      })),
+    });
+    notes.push(
+      members.isLoading ? (
+        <ResourceRowSkeleton key="people" count={2} />
       ) : members.isError ? (
         <ResourceRowError
+          key="people"
           message={t("home.peopleFailed")}
           onRetry={() => void members.refetch()}
         />
       ) : (
-        <span className="text-[12px] text-foreground/55">
+        <span key="people" className="type-meta text-foreground/55">
           {t("roles.peopleReadOnly")}
         </span>
-      ),
-    });
+      )
+    );
   }
+  const rows = roleOnlyRows(sections, folded);
+  const extra = (row: AccessGridRow) => holderMarks.get(row.key);
 
   const agentCount =
     builtInRoles().length + (stored.isSuccess ? custom.length : 0);
@@ -234,7 +274,7 @@ function RolesInner() {
               {
                 id: "people",
                 label: t("roles.filter.people"),
-                count: people.length,
+                count: people.length + spaceRoleViews().length,
               },
             ]}
           />
@@ -263,7 +303,60 @@ function RolesInner() {
           />
         </div>
       ) : null}
-      <RolesTable groups={groups} />
+      {wide ? (
+        <AccessGrid
+          rows={rows}
+          groupBy="role"
+          onToggle={(key) => setFolded((f) => toggleFolded(f, key))}
+          roleExtra={extra}
+        />
+      ) : (
+        <RolesList sections={sections} holders={holderMarks} />
+      )}
+      <div className="mt-3 flex flex-col gap-3">{notes}</div>
     </PageShell>
+  );
+}
+
+/** The Roles grid on a phone: each section's roles as rows, each a door. */
+function RolesList({
+  sections,
+  holders,
+}: {
+  sections: readonly RoleSection[];
+  holders: ReadonlyMap<string, ReactNode>;
+}) {
+  const router = useRouter();
+  return (
+    <div className="flex flex-col gap-4">
+      {sections
+        .filter((s) => s.roles.length > 0)
+        .map((s) => (
+          <section
+            key={s.key}
+            aria-label={s.label}
+            className="flex flex-col gap-1"
+          >
+            <h3 className="px-1 type-meta font-medium text-foreground/80">
+              {s.label}
+            </h3>
+            <div className="-mx-2 divide-y divide-foreground/[0.05]">
+              {s.roles.map((r) => {
+                const href = r.href;
+                return (
+                  <ResourceRow
+                    key={r.key}
+                    wrap
+                    primary={r.name}
+                    secondary={r.tag ? `${r.tag} · ${r.line}` : r.line}
+                    marks={holders.get(r.key)}
+                    onSelect={href ? () => router.push(href) : undefined}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        ))}
+    </div>
   );
 }

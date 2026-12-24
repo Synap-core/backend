@@ -26,13 +26,27 @@ import { dirname, join } from "node:path";
 
 const holder = vi.hoisted(() => ({
   db: undefined as unknown,
+  /** The raw query the event log appends through. */
+  query: undefined as
+    | undefined
+    | ((text: string, params: unknown[]) => Promise<{ rows: unknown[] }>),
   /** What the stubbed materializer does. */
   behaviour: undefined as undefined | (() => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const mocked = { ...actual };
+  const EventRepository = actual.EventRepository as new (
+    sql: unknown
+  ) => unknown;
+  // A proposal's move is logged before its reactors run.
+  const mocked = {
+    ...actual,
+    eventRepository: new EventRepository({
+      unsafe: async (text: string, params: unknown[]) =>
+        (await holder.query!(text, params)).rows,
+    }),
+  };
   Object.defineProperty(mocked, "db", {
     get: () => holder.db,
     enumerable: true,
@@ -166,6 +180,15 @@ beforeAll(async () => {
   for (const t of byName.values()) await client.exec(ddlFor(t));
   await client.exec(RUNS_MIGRATION);
   holder.db = drizzle(client, { schema });
+  holder.query = (text, params) => client.query(text, params);
+  // The approved row's bell settle is a reaction on the move, registered at
+  // boot; its delivery needs a queue.
+  (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+    send: async () => randomUUID(),
+  };
+  const { registerProposalSettleReactor } =
+    await import("../../../notifications/proposal-settle-reactor.js");
+  registerProposalSettleReactor();
   // The agent's human owner: who an agent's proposal notifies.
   await client.query(
     `insert into users (id, email, created_by_user_id) values ($1, 'agent@example.test', $2)`,

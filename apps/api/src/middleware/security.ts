@@ -828,14 +828,19 @@ const LARGER_BODY_LIMITS_MB: ReadonlyArray<readonly [RegExp, number]> = [
   // (`SOURCE_BLOB_MAX_BYTES`).
   [/^\/api\/(?:hub|hub-protocol)\/import\/store-unit\/?$/, 32],
   [/^\/api\/(?:hub|hub-protocol)\/entities\/[^/]+\/source-file\/?$/, 32],
-  // Dictation, and its Hub twin for an app's key: 25MB of audio, its own named
-  // refusal at 26MB.
+  // Dictation, and its Hub twin for an app's key: 25MB of audio
+  // (`SPEECH_CLIP_MAX_BYTES`), its own named refusal at 26MB; this 32MB is the
+  // envelope's wider allowance, kept as it is.
   [/^\/api\/media\/transcribe$/, 32],
   [/^\/api\/(?:hub|hub-protocol)\/media\/transcribe\/?$/, 32],
   // An email with its files (`MAX_MAILGUN_INBOUND_BODY`).
   [/^\/api\/webhooks\/mailgun\/[^/]+\/?$/, 40],
   // A peer's batch of events (`MAX_BODY_SIZE`, routers/sync.ts).
   [/^\/api\/sync\//, 20],
+  // A GitHub delivery forwarded by the CP: GitHub's 25MB, the door's own
+  // refusal at 26MB, read only after its token is checked
+  // (`MAX_BODY_BYTES`, routers/code-host-events.ts).
+  [/^\/api\/code-host\/events\/?$/, 26],
   // A lab pod's bundle preview (`RENDERER_BUNDLE_MAX_PACK_BYTES`).
   [/^\/api\/(?:hub|hub-protocol)\/renderer-bundles\/lab-preview\/?$/, 256],
 ];

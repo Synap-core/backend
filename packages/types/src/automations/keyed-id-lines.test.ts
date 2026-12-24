@@ -49,6 +49,31 @@ describe("parseKeyedIdLines", () => {
   });
 });
 
+describe("parseKeyedIdLines: marks around a token (finding f37c7b95)", () => {
+  it("strips the marks at each end, and only there", () => {
+    const body = [
+      "Fixes-finding: (`630ff4f7`).",
+      "Fixes-finding: **_48dbf93b_**",
+      "Fixes-finding: ``` `` (. 0b401ea3)",
+      "Fixes-finding: c79d7b`e2",
+    ].join("\n");
+    expect(parseKeyedIdLines(body, "Fixes-finding")).toEqual([
+      "630ff4f7",
+      "48dbf93b",
+      "0b401ea3",
+    ]);
+  });
+
+  it("reads a body of 65,000 marks in linear time", () => {
+    // One token of closing marks that does not end the token: the old
+    // `[`*_).]+$` retried it from every position (about 6.6 s at this size).
+    const body = `Fixes-finding: x${"`".repeat(65_000)}x 630ff4f7`;
+    const started = performance.now();
+    expect(parseKeyedIdLines(body, "Fixes-finding")).toEqual(["630ff4f7"]);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+});
+
 describe("uuidPrefixRange / idHasPrefix", () => {
   it("covers exactly the ids that start with the prefix", () => {
     expect(uuidPrefixRange("c79d7be2")).toEqual({

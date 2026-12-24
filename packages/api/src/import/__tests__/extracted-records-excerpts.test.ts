@@ -32,7 +32,7 @@ const SLUGS = new Set([
 
 const NOTE = [
   "# Store SFTs rather than NFTs",
-  "Idea: store files as SFTs.",
+  "Decision: store files as SFTs.",
   "Pros: fungible per file, cheap to mint.",
   "Cons: fewer marketplaces.",
   "",
@@ -164,13 +164,16 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
   });
 
   it("an atomic note IS the idea: a record of part of it folds, an act stays", () => {
-    const review = (slug: string, body: string) =>
+    const review = (
+      slug: string,
+      body: string,
+      excerpt = "It acts at a range of about one femtometre and is carried by gluons."
+    ) =>
       reviewExtractedRecord(
         {
           slug,
           title: "Gluons carry the strong force",
-          excerpt:
-            "It acts at a range of about one femtometre and is carried by gluons.",
+          excerpt,
         },
         sourceText(body),
         SLUGS,
@@ -180,9 +183,12 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
       keep: false,
       dropReason: "restates-note",
     });
-    expect(review("task", short).keep).toBe(true);
+    // An act is one by its passage too (rule 9).
+    const todo = "- [ ] Measure the range of the force";
+    const choice = "We decided to measure it with gluons.";
+    expect(review("task", `${short}\n${todo}`, todo).keep).toBe(true);
     expect(review("event", short).keep).toBe(true);
-    expect(review("decision", short).keep).toBe(true);
+    expect(review("decision", `${short}\n${choice}`, choice).keep).toBe(true);
     // Past the atomic size, an idea covering a part of the note stays.
     const longer = `${short}\n${"Another line of the note. ".repeat(30)}`;
     expect(review("knowledge", longer).keep).toBe(true);
@@ -253,8 +259,9 @@ describe("through deepStructureImportItems", () => {
           tempId: "a",
           profileSlug: "decision",
           title: "Store SFTs rather than NFTs",
+          // A decision states its choice (rule 9).
           excerpt:
-            "Pros: fungible per file, cheap to mint.\nCons: fewer marketplaces.",
+            "Decision: store files as SFTs.\nPros: fungible per file, cheap to mint.\nCons: fewer marketplaces.",
           properties: { decisionStatus: "accepted" },
           confidence: 1,
         },
@@ -300,6 +307,7 @@ describe("through deepStructureImportItems", () => {
           profileSlug: "knowledge",
           title: "Wallets and paymasters",
           description: "Fees can be paid by a paymaster.",
+          properties: { ek_claim: "Paymasters and fees" },
           confidence: 1,
         },
         {
@@ -307,6 +315,7 @@ describe("through deepStructureImportItems", () => {
           profileSlug: "knowledge",
           title: "Gas is sponsored",
           description: "A sponsor pays the gas.",
+          properties: { ek_claim: "Wallets and paymasters" },
           excerpt: "A sentence the note never wrote anywhere.",
           confidence: 1,
         },
@@ -315,6 +324,7 @@ describe("through deepStructureImportItems", () => {
           profileSlug: "knowledge",
           title: "Gas is relayed",
           description: "A relayer pays the gas.",
+          properties: { ek_claim: "Encryption keys and their rotation" },
           excerpt: "Another sentence the note does not hold.",
           confidence: 1,
         },

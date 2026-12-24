@@ -62,9 +62,11 @@ import {
   drizzleSql,
   liveRunStatusWhere,
   playbooks,
+  workspaces,
   stampOpenWorkerTargets,
   closeOpenRoomQuestions,
   openRoomQuestionConditions,
+  isNotSlotCopy,
   setSessionStatus,
   setRunStatus,
   oweSlotTransitions,
@@ -90,6 +92,7 @@ import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
+  WORKSPACE_MEMBERSHIP_MISS,
 } from "../../utils/permission-check.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { expireSessionEphemerals } from "../proposals/expire-lapsed-proposals.js";
@@ -367,7 +370,8 @@ async function loadAgentOpenQuestions(
       and(
         eq(messages.channelId, channelId),
         eq(messages.routedTeammateId, agentUserId),
-        ...openRoomQuestionConditions(messages)
+        ...openRoomQuestionConditions(messages),
+        isNotSlotCopy(messages)
       )
     )
     .orderBy(asc(messages.timestamp))
@@ -701,7 +705,24 @@ export async function completeFocusSession(
     ignoreSessionForcePropose: true,
   });
 
-  if ("denied" in perm && perm.denied) {
+  // The pod's own close (a reaper, a sweep) must not leave a session open
+  // forever because its space no longer exists. ONLY that case: in a space that
+  // exists, a removed member stays refused, because the membership rung returns
+  // before the space's governance rules, and the close event reaches its
+  // automations.
+  const orphanedSystemClose =
+    "denied" in perm &&
+    perm.denied &&
+    perm.reason === WORKSPACE_MEMBERSHIP_MISS &&
+    params.actor?.kind === "system" &&
+    !params.agentUserId &&
+    !!session.workspaceId &&
+    !(await db.query.workspaces.findFirst({
+      where: eq(workspaces.id, session.workspaceId),
+      columns: { id: true },
+    }));
+
+  if ("denied" in perm && perm.denied && !orphanedSystemClose) {
     throw Object.assign(new Error(perm.reason), { code: "FORBIDDEN" });
   }
   if ("proposalId" in perm) {

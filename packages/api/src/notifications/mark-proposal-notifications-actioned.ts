@@ -1,4 +1,4 @@
-import { inArray, and, eq } from "drizzle-orm";
+import { inArray, and, eq, ne } from "drizzle-orm";
 import { db } from "@synap/database";
 import { notifications } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
@@ -12,18 +12,27 @@ const logger = createLogger({ module: "proposal-notifications" });
  * "Approve / Reject" notification stayed unread forever and the bell count
  * drifted from the decisions count.
  *
- * Fire-and-forget: notifications must never break the proposal flow.
+ * After a status move, `proposal-settle-reactor.ts` is what calls this (owed
+ * with the move, retried). The other callers are a counted list that only
+ * shrinks (tripwire `proposal-settle-one-caller`).
+ *
+ * Never rejects, so an un-awaited call cannot break a proposal flow; the
+ * reactor passes `rethrow` so a failed write is retried. A row already
+ * actioned is left as it is.
  */
 export function markProposalNotificationsActioned(
-  proposalIds: readonly string[]
-): void {
-  if (proposalIds.length === 0) return;
-  db.update(notifications)
+  proposalIds: readonly string[],
+  opts: { rethrow?: boolean } = {}
+): Promise<void> {
+  if (proposalIds.length === 0) return Promise.resolve();
+  return db
+    .update(notifications)
     .set({ status: "actioned", readAt: new Date() })
     .where(
       and(
         eq(notifications.sourceType, "proposal"),
-        inArray(notifications.sourceId, [...proposalIds])
+        inArray(notifications.sourceId, [...proposalIds]),
+        ne(notifications.status, "actioned")
       )
     )
     .then(() => {
@@ -35,7 +44,8 @@ export function markProposalNotificationsActioned(
     .catch((err) => {
       logger.warn(
         { err, count: proposalIds.length },
-        "Failed to mark proposal notifications as actioned (non-fatal)"
+        "Failed to mark proposal notifications as actioned"
       );
+      if (opts.rethrow) throw err;
     });
 }

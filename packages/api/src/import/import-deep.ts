@@ -50,6 +50,7 @@ import {
   ownContentWeight,
   recordsOverCap,
   reviewExtractedRecord,
+  recordsPastSectionLimit,
   sourceText,
   type ExtractedRecordDropReason,
   type KindShape,
@@ -964,6 +965,7 @@ export async function deepStructureImportItems(
             ...(items[i].tags ?? []),
             JSON.stringify(items[i].metadata ?? {}),
           ].join("\n"),
+          noteTags: items[i].tags ?? [],
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {
@@ -975,6 +977,27 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
+    // One record per section of the note, folded like a restatement (rule 6).
+    // Only into a note made here; before the cap, which counts kept records.
+    if (srcRef) {
+      const past = recordsPastSectionLimit(
+        reviewed.map(({ e, verdict }) => ({
+          keep: verdict.keep,
+          slug: verdict.slug,
+          ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
+          excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
+        })),
+        items[i].body ?? ""
+      );
+      for (const k of past) {
+        const entry = reviewed[k]!;
+        entry.verdict = {
+          ...entry.verdict,
+          keep: false,
+          dropReason: "restates-note",
+        };
+      }
+    }
     const overCap = recordsOverCap(
       reviewed.map(({ e, verdict }) => ({
         weight: verdict.keep
@@ -990,7 +1013,11 @@ export async function deepStructureImportItems(
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
       inventedFieldsDropped += verdict.inventedFields.length;
-      if (!verdict.keep || overCap.has(k)) {
+      // A record the pod already holds is linked to it, passage or not.
+      const held =
+        verdict.describedOnly &&
+        Boolean(await opts.resolveExisting?.(verdict.slug, title));
+      if ((!verdict.keep && !held) || overCap.has(k)) {
         extractedDropped[
           verdict.keep
             ? "over-note-cap"

@@ -1181,6 +1181,21 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  // Owed FULL in the hand-over's own write (`needs-you-raised.ts`); its
+  // reactor there is what calls the push producer.
+  FOCUS_SESSION_NEEDS_YOU_RAISED: {
+    type: "focus_session.needs_you_raised.completed",
+    label: "Needs you",
+    domain: "Focus sessions",
+    description:
+      "An agent handed a session's person something: slots, a question, a relayed answer or an ask back from Later.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.NeedsYouRaisedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
   // THE blocked fact and its lift: owed FULL by ONE door (`session-blocks.ts`).
   FOCUS_SESSION_BLOCKED: {
     type: "focus_session.blocked.completed",
@@ -1205,6 +1220,22 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    waitable: true,
+  },
+
+  // Owed in the decision's own write (`access-requests/requests.ts`); its
+  // reactor (`access-block.ts`) lifts the sessions that wait on the request.
+  ACCESS_REQUEST_DECIDED: {
+    type: "access_request.decided.completed",
+    label: "Access request decided",
+    domain: "Access",
+    description: "A person allowed or dismissed an access request.",
+    subject: { type: "access_request", id: "the request" },
+    payload: P.AccessRequestDecidedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
     waitable: true,
   },
 

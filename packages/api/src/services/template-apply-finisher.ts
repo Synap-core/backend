@@ -348,16 +348,22 @@ async function finishTemplateApplyOutcome(
     (current) => {
       const now = new Date().toISOString();
       // The hold covers the space's own stamp on an update, and a pack's
-      // version only when the pack is already recorded (its update — a
-      // pack's first install converts nothing).
+      // version only when the pack is already recorded WITH a version (its
+      // update). A first install converts nothing: compose records the pack
+      // (without a version) during that same install, so a recorded slug alone
+      // is not an update.
       const versionHeld = !!hold && !!pendingVersionStamp && !built;
       const packHeld =
         !!hold &&
         !!pendingPack &&
-        !!current?.packs?.some((p) => p.slug === pendingPack.slug);
+        !!current?.packs?.some(
+          (p) =>
+            p.slug === pendingPack.slug &&
+            !(!!p.firstInstall && p.firstInstall === pendingPack.version)
+        );
       const pack =
         pendingPack && packHeld
-          ? { slug: pendingPack.slug, version: undefined }
+          ? { slug: pendingPack.slug, version: undefined, started: false }
           : pendingPack;
       if (versionHeld || packHeld) held = hold!;
       versionWasHeld = versionHeld;
@@ -384,7 +390,16 @@ async function finishTemplateApplyOutcome(
       if (input.overlay)
         return converged && pack
           ? { packs: withPack(current?.packs, pack, now), ...holdRecord }
-          : null;
+          : // It ended, and what is left waits on the person: not "stopped".
+            pack && landed.failures.length === 0 && needsSetup.length === 0
+            ? {
+                packs: withPack(
+                  current?.packs,
+                  { slug: pack.slug, started: false },
+                  now
+                ),
+              }
+            : null;
       if (converged) {
         // A space another door is still building stays "building" unless
         // this apply built it.
@@ -426,6 +441,39 @@ async function finishTemplateApplyOutcome(
     ...(failures.length > 0 ? { failures } : {}),
   };
   return { state: templateApply.state, versionStamped: false, templateApply };
+}
+
+/** The version is recorded with nothing of it applied: its owner refused it. */
+export async function recordRefusedVersion(
+  at: { workspaceId: string; slug: string; version: string },
+  userId: string
+): Promise<void> {
+  const { getDb, writeTemplateState, withPack } =
+    await import("@synap/database");
+  await writeTemplateState(
+    await getDb(),
+    at.workspaceId,
+    (current) => {
+      const { slug, version } = at;
+      if (current?.packs?.some((p) => p.slug === slug))
+        return {
+          packs: withPack(
+            current.packs,
+            { slug, version },
+            new Date().toISOString()
+          ),
+        };
+      return {
+        state: "active",
+        version,
+        pendingVersion: null,
+        proposals: null,
+        failures: null,
+        needsSetup: null,
+      };
+    },
+    { userId }
+  );
 }
 
 /**

@@ -94,6 +94,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "what an extension brought, hidden or not",
   },
+  "packages/api/src/services/extensions/label-unlabelled.ts": {
+    reads: 2,
+    why: "whether an unlabelled one was made near an install, and the rows to label by id, hidden or not",
+  },
   "packages/api/src/services/extensions/switch.ts": {
     reads: 3,
     why: "the Home, the recorded views, and which ids still exist",
@@ -134,6 +138,10 @@ const READERS: Record<string, Reader> = {
   "packages/api/src/services/move-to-space.ts": {
     reads: 1,
     why: "the row a move names",
+  },
+  "packages/api/src/services/focus-sessions/session-record-line.ts": {
+    reads: 1,
+    why: "the name of a view a session just created, by id",
   },
   "packages/api/src/services/view-trust-service.ts": {
     reads: 1,
@@ -205,12 +213,16 @@ const READERS: Record<string, Reader> = {
   },
   // ── Structure: a hidden view must be found, or it would be made twice ────
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
-    reads: 3,
-    why: "the template reconcile matches live views by name: a hidden one missed would be made a second time",
+    reads: 4,
+    why: "the template reconcile matches live views by name, and knows a renamed one: a hidden one missed would be made a second time",
+  },
+  "packages/api/src/services/template-apply/template-item-moves.ts": {
+    reads: 2,
+    why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
   },
   "packages/database/src/utils/template-names.ts": {
-    reads: 2,
-    why: "which view is which template item, and the lock on the one renamed: a hidden one is still the template's",
+    reads: 4,
+    why: "which view is which template item, the lock on the one renamed and on its space, and whether another view has its old name: a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,

@@ -2804,6 +2804,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "bento/arrange": "reversible",
   "capability/attach": "disruptive", // egress
   "capability/create": "disruptive", // egress
+  "capability/delete_credential": "disruptive", // destroy: a credential stops working
   "capability/renderer.set": "disruptive", // struct: how a capability renders everywhere
   "cell/create": "disruptive", // struct (2.09)
   "cell/define": "disruptive", // struct (2.09)
@@ -3034,6 +3035,7 @@ export const GATE_DOOR_REACH = {
   "bento/arrange": "internal",
   "capability/attach": "egress",
   "capability/create": "egress",
+  "capability/delete_credential": "destroy-hard",
   "capability/renderer.set": "struct",
   "cell/create": "struct",
   "cell/define": "struct",
@@ -3495,6 +3497,11 @@ export const GATE_WRITE_DOORS = {
   "bento/arrange": "gate",
   "capability/attach": "gate",
   "capability/create": "gate",
+  // `DELETE /capabilities/:id/credentials/:credentialId`: an agent ASKS to
+  // remove a credential; `delete` is a DESTRUCTIVE_ACTIONS token, so it always
+  // proposes. Approving removes it as the approver, who must own it
+  // (`routers/proposals/executors/capability-credential.ts`).
+  "capability/delete_credential": "gate",
   "capability/renderer.set": "gate",
   "cell/create": "gate",
   "cell/define": "gate",

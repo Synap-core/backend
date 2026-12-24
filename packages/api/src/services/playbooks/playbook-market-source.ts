@@ -47,16 +47,21 @@ import {
   readMarketSource,
   stampMarketSource,
   threeWayMergeFields,
-  type MarketSource,
 } from "../capabilities/market-source.js";
 import {
   foldPlaybookTools,
   packagePlaybookDefinitionSchema,
   type PackagePlaybookDefinition,
 } from "../../schemas/playbook-definition.js";
-import { foldProcessIntoSubjectProfile } from "../../schemas/playbook-process.js";
+import {
+  activatorKey,
+  carryProcessOver,
+  foldProcessIntoSubjectProfile,
+  readPlaybookProcess,
+} from "../../schemas/playbook-process.js";
 import { foldScheduleInput } from "../../schemas/playbook-schedule.js";
 import { DEFAULT_PLAYBOOK_WORK } from "@synap-core/types/agents";
+import { readToolsList } from "@synap/playbooks";
 
 /**
  * `metadata.goal` (what a goal template says about its goal,
@@ -113,6 +118,8 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  *  - `key`      — what the item is known by whatever its name: kept in the
  *                 source link (`marketSource.key`), never a row field.
  *  - `formerNames` — what that rename is matched by; never a row field.
+ *  - `movedFrom` — the template it came from: the installed one is taken over
+ *                 (`template-apply/template-items.ts`); never a row field.
  *  - `status`   — owner lifecycle (activate / pause / archive); a template
  *                 default must never re-activate a playbook the owner paused.
  *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself. Its
@@ -136,6 +143,7 @@ export const PLAYBOOK_UNMANAGED_FIELDS = [
   "name",
   "key",
   "formerNames",
+  "movedFrom",
   "status",
   "metadata",
   "grants",
@@ -222,6 +230,7 @@ export function stampPlaybookMarketSource(
     name?: string;
     /** Its key in the template (`packagePlaybookDefinitionSchema.key`). */
     key?: string;
+    grantsOwed?: true;
   }
 ): Record<string, unknown> {
   const baseline = {
@@ -233,7 +242,7 @@ export function stampPlaybookMarketSource(
   };
   return stampMarketSource(
     metadata,
-    buildMarketSource(withRowWork(baseline, undefined), {
+    buildMarketSource(withWork(baseline), {
       ...opts,
       created: true,
     })
@@ -241,23 +250,19 @@ export function stampPlaybookMarketSource(
 }
 
 /**
- * A baseline always records the row's `work` (0501): the template's
- * declaration, else what the row holds (a create the template declared none
- * for holds the column default). A later declaration then merges like any
- * managed field, and an owner's edit of it is kept.
+ * A baseline always records `work` (0501): the template's declaration, else
+ * the column default the created row holds. A later declaration then merges
+ * like any managed field, and an owner's edit of it is kept.
  */
-function withRowWork(
-  baseline: Record<string, unknown>,
-  rowWork: unknown
-): Record<string, unknown> {
+function withWork(baseline: Record<string, unknown>): Record<string, unknown> {
   return "work" in baseline
     ? baseline
-    : { ...baseline, work: rowWork ?? DEFAULT_PLAYBOOK_WORK };
+    : { ...baseline, work: DEFAULT_PLAYBOOK_WORK };
 }
 
 /**
  * The DB column defaults a row carries for a field the create never set. A
- * live value equal to one of these is "never authored" — ADOPT may fill it.
+ * live value equal to one of these is "never authored": the template's may fill it.
  */
 function isEmptyDefault(
   k: PlaybookManagedField | typeof GOAL_TEMPLATE_KEY,
@@ -277,7 +282,7 @@ function isEmptyDefault(
 }
 
 export type PlaybookReconcileKind =
-  "up-to-date" | "updated" | "adopted" | "foreign";
+  "up-to-date" | "updated" | "yours" | "foreign";
 
 export interface PlaybookReconcilePlan {
   kind: PlaybookReconcileKind;
@@ -297,6 +302,8 @@ export interface PlaybookReconcilePlan {
    * reverts it.
    */
   held: string[];
+  /** Entries this plan adds to its list of what it may use. */
+  toolsAdded: string[];
 }
 
 /**
@@ -369,39 +376,30 @@ function withStageRunners(
  */
 function planPodOwnedRunners(p: {
   live: Record<string, unknown>;
-  /** The template's previous values; `null` on adoption (no baseline yet). */
-  baseline: Record<string, unknown> | null;
+  /** The template's previous values. */
+  baseline: Record<string, unknown>;
   desired: Record<string, unknown>;
 }): {
   held: string[];
-  /** The top-level runner to write (adoption of an empty one), if any. */
-  adoptRunner: { value: unknown } | null;
   baselineRunner: unknown;
   liveStageRunner: (key: string) => unknown;
   baselineStageRunner: (key: string, desiredRunner: unknown) => unknown;
 } {
   const held: string[] = [];
   const changed = (d: unknown, b: unknown, l: unknown) =>
-    p.baseline === null
-      ? !deepEqual(d, l) && !isEmptyRunner(l)
-      : !deepEqual(d, b) && !deepEqual(d, l);
+    !deepEqual(d, b) && !deepEqual(d, l);
   // The playbook's runner.
   const dTop = p.desired[POD_OWNED_RUNNER];
-  const bTop = p.baseline?.[POD_OWNED_RUNNER];
+  const bTop = p.baseline[POD_OWNED_RUNNER];
   const lTop = p.live[POD_OWNED_RUNNER];
-  let adoptRunner: { value: unknown } | null = null;
   let baselineRunner: unknown = dTop;
-  if (dTop !== undefined) {
-    if (p.baseline === null && isEmptyRunner(lTop) && !isEmptyRunner(dTop)) {
-      adoptRunner = { value: dTop };
-    } else if (changed(dTop, bTop, lTop)) {
-      held.push(POD_OWNED_RUNNER);
-      baselineRunner = p.baseline === null ? lTop : bTop;
-    }
+  if (dTop !== undefined && changed(dTop, bTop, lTop)) {
+    held.push(POD_OWNED_RUNNER);
+    baselineRunner = bTop;
   }
   // Each stage's runner.
   const dStages = stageRunners(p.desired.stages);
-  const bStages = stageRunners(p.baseline?.stages);
+  const bStages = stageRunners(p.baseline.stages);
   const lStages = stageRunners(p.live.stages);
   const liveKeys = stageKeys(p.live.stages);
   const heldStages = new Set<string>();
@@ -410,32 +408,19 @@ function planPodOwnedRunners(p: {
     const d = dStages.get(key);
     const l = lStages.get(key);
     const b = bStages.get(key);
-    const differs =
-      p.baseline === null
-        ? !deepEqual(d, l)
-        : !deepEqual(d, b) && !deepEqual(d, l);
-    if (differs) {
+    if (changed(d, b, l)) {
       heldStages.add(key);
       held.push(`stages.${key}.${POD_OWNED_RUNNER}`);
     }
   }
   return {
     held,
-    adoptRunner,
     baselineRunner,
     liveStageRunner: (key) =>
       liveKeys.has(key) ? lStages.get(key) : dStages.get(key),
     baselineStageRunner: (key, desiredRunner) =>
-      heldStages.has(key)
-        ? p.baseline === null
-          ? lStages.get(key)
-          : bStages.get(key)
-        : desiredRunner,
+      heldStages.has(key) ? bStages.get(key) : desiredRunner,
   };
-}
-
-function isEmptyRunner(v: unknown): boolean {
-  return v === null || v === undefined;
 }
 
 /**
@@ -482,17 +467,72 @@ function graftStageLessons(next: unknown, liveStages: unknown): unknown {
 }
 
 /**
+ * What the pod's own save keeps on a playbook that a declaration does not say:
+ * a schedule's zone (`keepDeclaredZones`) and the process keys
+ * (`carryProcessOver`). The baseline never had them, so they would read as a
+ * person's edit and hold every later change of the schedule in silence. Said
+ * on both sides instead: nothing was edited, and the update keeps them (a
+ * schedule at a new hour keeps the zone it ran in). One the template now says
+ * itself is left to the merge. PURE.
+ */
+function sayWhatTheSaveKept(
+  base: unknown,
+  desired: unknown,
+  live: unknown
+): { base: unknown; desired: unknown } {
+  type Bag = Record<string, unknown>;
+  const isBag = (v: unknown): v is Bag =>
+    !!v && typeof v === "object" && !Array.isArray(v);
+  if (!isBag(base) || !isBag(desired) || !isBag(live)) return { base, desired };
+  // What starts it is never "kept by the save": activators the template does
+  // not have are a person's.
+  const { activators: _a, ...kept } = live;
+  const zones = new Map(
+    readPlaybookProcess(live)
+      .activators.filter((a) => a.on === "schedule" && a.timezone)
+      .map((a) => [activatorKey(a), a.timezone!])
+  );
+  const only = new Set(zones.values()).size === 1 ? [...zones.values()][0] : "";
+  const withZones = (bag: Bag, anyHour: boolean): Bag =>
+    Array.isArray(bag.activators)
+      ? {
+          ...bag,
+          activators: bag.activators.map((a: Bag) => {
+            if (a?.on !== "schedule" || a.timezone !== undefined) return a;
+            const zone =
+              zones.get(activatorKey(a as never)) || (anyHour ? only : "");
+            return zone ? { ...a, timezone: zone } : a;
+          }),
+        }
+      : bag;
+  const said = {
+    base: withZones(carryProcessOver(base, kept)!, false),
+    desired: withZones(carryProcessOver(desired, kept)!, true),
+  };
+  const namesItself = (key: "statusProperty" | "humanOnlyStatuses") =>
+    !(key in base) && key in desired;
+  const namesZone = (desired.activators as Bag[] | undefined)?.some?.(
+    (a) => a?.on === "schedule" && a.timezone !== undefined
+  );
+  const baseNamesZone = (base.activators as Bag[] | undefined)?.some?.(
+    (a) => a?.on === "schedule" && a.timezone !== undefined
+  );
+  return namesItself("statusProperty") ||
+    namesItself("humanOnlyStatuses") ||
+    (namesZone && !baseNamesZone)
+    ? { base, desired }
+    : said;
+}
+
+/**
  * Plan how an installed playbook row converges to its template element.
  *
  *  - Row carries a `marketSource` for ANOTHER package → `foreign`, untouched.
  *  - Row carries this package's `marketSource` → 3-way merge against its
  *    baseline (the ONE merge in market-source.ts).
- *  - Row has NO `marketSource` (installed before this existed, or by the old
- *    stripping doors) → ADOPT: a managed field that is still the column
- *    default, or already equals the template, advances to the template; a
- *    field holding any OTHER value is owner-owned (reported). The baseline
- *    records the template value for every managed field, so an owner-owned
- *    field stays detected on every later pass.
+ *  - Row has NO `marketSource` → `yours`, untouched: a person's own playbook
+ *    that has the template's name. (One a template installed before the link
+ *    existed looks the same: it is left as it is too.)
  *
  * `templateElement` is parsed through the package playbook schema so `desired`
  * is normalized exactly as the install's baseline was.
@@ -502,9 +542,15 @@ export function planPlaybookReconcile(args: {
   templateElement: unknown;
   packageSlug: string;
   packageVersion: string | null;
-  installedAt: string;
+  /**
+   * What starts it is the person's: they changed, paused or deleted the
+   * automation behind it (`template-triggers.ts`). Reported as their edit.
+   */
+  keepTriggers?: boolean;
+  /** They said yes to the template's: their edit of it is replaced. */
+  takeTriggers?: boolean;
 }): PlaybookReconcilePlan {
-  const { row, packageSlug, packageVersion, installedAt } = args;
+  const { row, packageSlug, packageVersion } = args;
   const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
   const source = readMarketSource(metadata);
   const none: PlaybookReconcilePlan = {
@@ -514,10 +560,10 @@ export function planPlaybookReconcile(args: {
     applied: [],
     ownerOwned: [],
     held: [],
+    toolsAdded: [],
   };
-  if (source && source.packageSlug !== packageSlug) {
-    return { ...none, kind: "foreign" };
-  }
+  if (!source) return { ...none, kind: "yours" };
+  if (source.packageSlug !== packageSlug) return { ...none, kind: "foreign" };
 
   const parsed = packagePlaybookDefinitionSchema.parse(args.templateElement);
   const desiredFull = projectPlaybookDefinition(parsed) as Record<
@@ -580,49 +626,6 @@ export function planPlaybookReconcile(args: {
     return out;
   };
 
-  if (!source) {
-    const patch: Record<string, unknown> = {};
-    const applied: string[] = [];
-    const ownerOwned: string[] = [];
-    const runners = planPodOwnedRunners({
-      live: liveFull,
-      baseline: null,
-      desired: desiredFull,
-    });
-    for (const k of managedForMerge) {
-      if (!(k in desired)) continue;
-      if (deepEqual(live[k], desired[k])) continue;
-      if (isEmptyDefault(k, live[k])) {
-        patch[k] = desired[k];
-        applied.push(k);
-      } else {
-        ownerOwned.push(k);
-      }
-    }
-    if (patch.stages !== undefined) {
-      patch.stages = graftStageLessons(
-        runnersOnto(patch.stages, runners),
-        row.stages
-      );
-    }
-    if (runners.adoptRunner) {
-      patch[POD_OWNED_RUNNER] = runners.adoptRunner.value;
-      applied.push(POD_OWNED_RUNNER);
-    }
-    const stamp: MarketSource = buildMarketSource(
-      withRowWork(baselineWithRunners(desired, runners), live.work),
-      { packageSlug, packageVersion, installedAt }
-    );
-    return {
-      kind: "adopted",
-      metadata: stampMarketSource(metadataWith(patch), stamp),
-      patch,
-      applied,
-      ownerOwned,
-      held: runners.held,
-    };
-  }
-
   // Managed set for an existing link = the baseline's keys ∪ the template's
   // current managed keys: a field the CURRENT projection manages but an older
   // baseline predates (e.g. `scope`/`stages` on a row the stripping doors
@@ -659,6 +662,17 @@ export function planPlaybookReconcile(args: {
       mergeBase.stages = readPre0419Stages(mergeBase.stages, mergeLive.stages);
     }
   }
+  const kept = sayWhatTheSaveKept(
+    mergeBase.subjectProfile,
+    desired.subjectProfile,
+    mergeLive.subjectProfile
+  );
+  if (kept.base !== undefined) mergeBase.subjectProfile = kept.base;
+  if (kept.desired !== undefined) desired.subjectProfile = kept.desired;
+  if (args.takeTriggers) mergeLive.subjectProfile = mergeBase.subjectProfile;
+  // Read as edited, it is kept, and so is the baseline's old value.
+  if (args.keepTriggers)
+    mergeLive.subjectProfile = { theirs: mergeLive.subjectProfile ?? null };
   const r = threeWayMergeFields(mergeLive, mergeBase, desired);
   const patch: Record<string, unknown> = {};
   for (const k of r.applied) patch[k] = r.merged[k];
@@ -687,6 +701,9 @@ export function planPlaybookReconcile(args: {
     applied: r.applied,
     ownerOwned: r.ownerOwned,
     held: runners.held,
+    toolsAdded: readToolsList(patch.tools).filter(
+      (t) => !readToolsList(row.tools).includes(t)
+    ),
   };
 }
 

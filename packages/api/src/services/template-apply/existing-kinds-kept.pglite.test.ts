@@ -94,6 +94,11 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { composeOntoBaseWorkspace } from "../compose-overlay.js";
 import { applyTemplate } from "./index.js";
+import {
+  applyItemChoices,
+  itemChoices,
+  readTemplateItems,
+} from "./template-items.js";
 import { applyLayerOne } from "./layer-one.js";
 
 const OWNER = randomUUID();
@@ -241,6 +246,41 @@ describe("an update that left something out", () => {
     });
   });
 
+  it("lets the version land once the person was asked and said no", async () => {
+    const { workspaceId } = await apply("declined", "v-1", {});
+    await settle(workspaceId, "v-1");
+    const read = async () => [
+      {
+        workspaceId,
+        packageSlug: "declined",
+        items: await readTemplateItems({
+          workspaceId,
+          packageSlug: "declined",
+          definition: withRecipe as never,
+          playbooks: [],
+          capabilities: undefined,
+          automations: undefined,
+          rules: undefined,
+        }),
+      },
+    ];
+    const [asked] = await read();
+    expect(itemChoices(asked!.items)).toMatchObject([
+      { label: '"Recipe" can be used in this space', suggested: false },
+    ]);
+    await applyItemChoices({
+      userId: OWNER,
+      ids: [],
+      spaces: await read(),
+    });
+
+    const result = await update("declined", "v-2");
+
+    expect(result.warning).toBeNull();
+    expect(await stateOf(workspaceId)).toMatchObject({ state: "active" });
+    expect(await usedIn()).toEqual([]);
+  });
+
   it("does the same for a pack: its name in the result, its version as before", async () => {
     const { workspaceId } = await apply("host", "v-1", {});
     await settle(workspaceId, "v-1");
@@ -252,6 +292,43 @@ describe("an update that left something out", () => {
     const packs = (await stateOf(workspaceId))?.packs;
     expect(packs).toMatchObject([{ slug: "cooking", version: "p-1" }]);
   });
+});
+
+it("a rename onto a name the space already uses says so, unticked", () => {
+  const rename = {
+    id: "name:kind:1",
+    rowId: "1",
+    what: "kind" as const,
+    key: "engagement",
+    from: "Engagement",
+    to: "Job",
+    outcome: "offered" as const,
+    suggested: false,
+    sameName: true as const,
+  };
+  const choices = (name: object) =>
+    itemChoices({
+      names: [{ ...rename, ...name }],
+      left: [],
+      reach: [],
+      moves: [],
+      removed: [],
+      doubles: [],
+      settled: [],
+      unread: null,
+    });
+  // Other spaces see the new name too: one reason never hides the other.
+  expect(choices({ otherSpaces: 2 })[0]!.note).toBe(
+    'You already have a type called "Job". 2 other spaces use this kind and will see the new name'
+  );
+  expect(choices({})).toEqual([
+    {
+      id: "name:kind:1",
+      label: 'Kind "Engagement" becomes "Job"',
+      suggested: false,
+      note: 'You already have a type called "Job"',
+    },
+  ]);
 });
 
 describe("a first install that failed", () => {
@@ -279,5 +356,56 @@ describe("a first install that failed", () => {
     await q(`delete from space_access`);
     await adopt("a-2");
     expect(await usedIn()).toEqual([]);
+  });
+});
+
+describe("an extension put back on a space where its automation was archived", () => {
+  const install = (workspaceId: string, version: string) =>
+    applyTemplate({
+      definition: {
+        workspaceName: "Alerts",
+        _meta: { slug: "alerts", version },
+        automations: [
+          {
+            key: "digest",
+            name: "Digest",
+            description: version,
+            triggerType: "manual",
+            triggerConfig: {},
+            flowDefinition: { nodes: [], edges: [] },
+          },
+        ],
+      } as never,
+      actor: { userId: OWNER },
+      source: "test",
+      targetWorkspaceId: workspaceId,
+      identity: { packageSlug: "alerts", packageVersion: version },
+    });
+
+  it("a first install brings it; one archived since stays away", async () => {
+    const { workspaceId } = await apply("office", "v-1", {});
+    await settle(workspaceId, "v-1");
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, status, trigger_type, trigger_config, flow_definition, metadata)
+       values (gen_random_uuid(), $1, $2, 'Digest', 'archived', 'manual', '{}'::jsonb, '{"nodes":[],"edges":[]}'::jsonb,
+               '{"templateKey":"digest","installedByPackage":"alerts"}'::jsonb)`,
+      [workspaceId, OWNER]
+    );
+    const statuses = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from automations where workspace_id = $1 order by status`,
+          [workspaceId]
+        )
+      ).map((r) => r.status);
+
+    await install(workspaceId, "a-1");
+    const now = await statuses();
+    expect(now).toHaveLength(2);
+    expect(now.filter((status) => status === "archived")).toHaveLength(1);
+
+    await q(`update automations set status = 'archived'`);
+    await install(workspaceId, "a-2");
+    expect(await statuses()).toEqual(["archived", "archived"]);
   });
 });

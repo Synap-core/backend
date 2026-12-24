@@ -743,11 +743,13 @@ export const eventsRouter = router({
                 : null,
             workspaceId: e.workspaceId ?? null,
             sessionId: e.sessionId ?? null,
-            actor: e.isAgent
-              ? e.agentUserId
-                ? { kind: "agent" as const, id: e.agentUserId }
-                : null
-              : e.userId
+            // `agent_user_id` names the agent that acted; the person is
+            // `user_id` (the owner). `is_agent` alone is not the test: the
+            // repository echo and the owed delivery set the id without the
+            // flag (the flag feeds the daily ungoverned-write ceiling).
+            actor: e.agentUserId
+              ? { kind: "agent" as const, id: e.agentUserId }
+              : !e.isAgent && e.userId
                 ? { kind: "person" as const, id: e.userId }
                 : null,
           })),

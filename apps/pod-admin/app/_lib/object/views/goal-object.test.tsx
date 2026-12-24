@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   home: null as unknown,
   homeError: null as unknown,
   homeAsked: [] as unknown[],
+  /** `tracks.moveState`: its last move, once it has one. */
+  moveState: undefined as unknown,
   /** `tracks.criterionPlaybooks`: what can move an open criterion. */
   playbooks: [] as unknown[],
 }));
@@ -62,12 +64,16 @@ vi.mock("../../../../lib/trpc", () => {
         acceptCriterion: mutation,
         setStatus: mutation,
         reopen: mutation,
+        moveState: query(() => h.moveState),
+        undoMove: mutation,
+        rebuildWorkers: mutation,
         criterionPlaybooks: query(() => ({
           playbooks: h.playbooks,
           subjectId: null,
         })),
       },
       playbooks: { run: mutation },
+      entities: { create: mutation, attachFacet: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
         get: query(() => ({
@@ -335,6 +341,7 @@ beforeEach(() => {
   h.sessionsAsked = [];
   h.search = "";
   h.playbooks = [];
+  h.moveState = undefined;
   h.home = null;
   h.homeError = null;
   h.homeAsked = [];
@@ -380,6 +387,26 @@ describe("GoalObject — what a goal link lands on", () => {
     const out = render();
     expect(out).not.toContain("Declare done");
     expect(out).toContain(GOAL_WORK_EN["goal.menu.aria"]);
+  });
+
+  it("just moved here: one line with Undo; a worker still paused: its line with Try again; else neither", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.moveState = {
+      undo: "yes",
+      undoUntil: null,
+      pausedWorkers: ["Weekly look"],
+    };
+    h.search = "moved=1";
+    let out = render();
+    expect(out).toContain("Moved to ");
+    expect(out).toContain("Undo");
+    expect(out).toContain("Weekly look");
+    expect(out).toContain("Try again");
+    // Opened again later: only what still needs something.
+    h.search = "";
+    h.moveState = { undo: "yes", undoUntil: null, pausedWorkers: [] };
+    out = render();
+    expect(out).not.toContain('data-testid="goal-moved"');
   });
 
   it("a claimed criterion shows its claim and the judge's Accept / Send back", () => {
@@ -790,7 +817,7 @@ describe("GoalObject — the rail and Produced", () => {
     const out = render();
     const rail = out.slice(out.indexOf('data-testid="goal-progress"'));
     expect(rail).toContain("Builder");
-    expect(rail).toContain("2 open sessions");
+    expect(rail).toContain("2 open jobs");
     expect(rail).toContain("Relay");
     expect(rail).toContain("Nothing open");
     // The rail is beside the body, not above it.

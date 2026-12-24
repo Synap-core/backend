@@ -175,7 +175,12 @@ import {
   resolveScopedSurface,
 } from "./scoped-board.js";
 import { placeOnBoard } from "./place-on-board.js";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { runWithGrant } from "@synap/database";
+import { registerWhiteboardsRoutes } from "../../routers/hub-protocol/rest/whiteboards.js";
+import { restDoorAllowed } from "../../access/grant-door-fence.js";
 import { viewReadableWhere } from "../../utils/view-visibility.js";
+import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { and, eq } from "drizzle-orm";
 import { views } from "@synap/database/schema";
 import { readFileSync } from "node:fs";
@@ -195,6 +200,15 @@ const ENTITY = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+/** The document of a board's view row: the id the board is opened by. */
+const documentOf = async (viewId: string) => {
+  const r = await q<{ document_id: string | null }>(
+    `select document_id from views where id = $1`,
+    [viewId]
+  );
+  expect(r.rows[0]?.document_id).toBeTruthy();
+  return r.rows[0]!.document_id;
+};
 /** Through the views floor, as the board's room and every list read it. */
 const readableBy = async (userId: string, viewId: string) =>
   Boolean(
@@ -305,6 +319,8 @@ describe("the board of a place: one resolver", () => {
     expect(alicePod.viewId).toBeTruthy();
     expect(bobPod.viewId).toBeTruthy();
     expect(bobPod.viewId).not.toBe(alicePod.viewId);
+    // The call that makes a board already names its document.
+    expect(alicePod.documentId).toBe(await documentOf(alicePod.viewId!));
     // Each finds their own again, never the other's.
     const aliceAgain = await resolveBoardOfPlace({
       userId: ALICE,
@@ -312,6 +328,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(aliceAgain).toEqual({
       viewId: alicePod.viewId,
+      documentId: await documentOf(alicePod.viewId!),
       title: "whiteboard",
       created: false,
       place: { kind: "pod" },
@@ -326,6 +343,7 @@ describe("the board of a place: one resolver", () => {
     expect(aliceSpace.created).toBe(true);
     expect(bobSpace).toEqual({
       viewId: aliceSpace.viewId,
+      documentId: await documentOf(aliceSpace.viewId!),
       title: "whiteboard",
       created: false,
       place: space,
@@ -353,6 +371,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(look).toEqual({
       viewId: null,
+      documentId: null,
       title: null,
       created: false,
       place: junction,
@@ -369,6 +388,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(found).toEqual({
       viewId: made.viewId,
+      documentId: await documentOf(made.viewId!),
       title: "whiteboard",
       created: false,
       place: junction,
@@ -443,6 +463,7 @@ describe("the board of a place: one resolver", () => {
     expect(alice.created).toBe(true);
     expect(bob).toEqual({
       viewId: alice.viewId,
+      documentId: await documentOf(alice.viewId!),
       title: "whiteboard",
       created: false,
       place,
@@ -546,5 +567,233 @@ describe("the place door by place", () => {
       })
     ).rejects.toMatchObject({ reason: "not_found" });
     expect(await boardCount()).toBe(before);
+  });
+});
+
+/** Hub `GET /whiteboards/:viewId/state`, the route itself, as `userId`. */
+const readState = async (
+  userId: string,
+  viewId: string,
+  keyWorkspaceId: string | null = null
+) => {
+  const app = new OpenAPIHono();
+  app.use("*", async (c, next) => {
+    for (const [k, v] of Object.entries({
+      userId,
+      scopes: ["hub-protocol.read"],
+      keyWorkspaceId,
+    }))
+      c.set(k as never, v as never);
+    await next();
+  });
+  registerWhiteboardsRoutes(app as never);
+  const res = await app.request(`/whiteboards/${viewId}/state`);
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+describe("a board says which place it is the board of (GET state)", () => {
+  const boardOf = async (
+    place: Parameters<typeof resolveBoardOfPlace>[0]["place"]
+  ) => (await resolveBoardOfPlace({ userId: ALICE, place })).viewId!;
+
+  it("answers each kind of place, the same the resolver was asked", async () => {
+    for (const place of [
+      { kind: "pod" as const },
+      { kind: "space" as const, workspaceId: SPACE },
+      { kind: "project" as const, projectId: PROJECT },
+      { kind: "junction" as const, workspaceId: SPACE, projectId: PROJECT },
+    ]) {
+      const read = await readState(ALICE, await boardOf(place));
+      expect(read.status).toBe(200);
+      expect(read.body.place).toEqual(place);
+    }
+  });
+
+  it("answers null for a view that is no place's board", async () => {
+    // An ordinary whiteboard, a place's Home and a desktop session surface.
+    for (const [type, metadata] of [
+      ["whiteboard", "{}"],
+      ["bento", '{"scopedSurface": true}'],
+      ["whiteboard", `{"scopedSurface": true, "sessionId": "${randomUUID()}"}`],
+    ]) {
+      const id = randomUUID();
+      await q(
+        `insert into views (id, type, category, name, workspace_id, project_id, user_id, metadata)
+         values ($1, $2, 'canvas', 'other', $3, $4, $5, $6::jsonb)`,
+        // A project of its own per row keeps clear of the board index.
+        [id, type, SPACE, randomUUID(), ALICE, metadata]
+      );
+      const read = await readState(ALICE, id);
+      expect(read.status).toBe(200);
+      expect(read.body.place).toBeNull();
+    }
+  });
+
+  it("tells a project member its board's place, and nobody outside", async () => {
+    const place = { kind: "project" as const, projectId: PROJECT };
+    const id = await boardOf(place);
+    expect((await readState(BOB, id)).body.place).toEqual(place);
+    for (const outsider of [CAROL, DAN])
+      expect((await readState(outsider, id)).status).toBe(404);
+  });
+
+  it("is never wider than the key: its bound space and its grant", async () => {
+    const space = { kind: "space" as const, workspaceId: SPACE };
+    const id = await boardOf(space);
+    expect((await readState(ALICE, id, SPACE)).status).toBe(200);
+    expect((await readState(ALICE, id, OTHER_SPACE)).status).toBe(404);
+
+    const grant = (permissions: string[], workspaceIds: string[]) =>
+      ({
+        scopes: [
+          { permissions, workspaceIds, projectIds: null, entityIds: null },
+        ],
+      }) as never;
+    // An app (pinned to spaces, holding view.read) reaches the door ...
+    const path = `/whiteboards/${id}/state`;
+    expect(restDoorAllowed("GET", path, grant(["view.read"], [SPACE]))).toBe(
+      true
+    );
+    expect(
+      restDoorAllowed("GET", path, grant(["entity.*.read"], [SPACE]))
+    ).toBe(false);
+    // ... and reads only the rows its grant names.
+    const inGrant = await runWithGrant(grant(["view.read"], [SPACE]), () =>
+      readState(ALICE, id)
+    );
+    expect(inGrant.body.place).toEqual(space);
+    const outside = await runWithGrant(
+      grant(["view.read"], [OTHER_SPACE]),
+      () => readState(ALICE, id)
+    );
+    expect(outside.status).toBe(404);
+  });
+});
+
+describe('0576: an old "Table" whiteboard is adopted as the pod board', () => {
+  const migration = () =>
+    readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../../database/migrations/0576_pod_board_adopts_table_whiteboard.sql"
+      ),
+      "utf8"
+    );
+  const person = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [id, `${id}@x.test`]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), SPACE, id]
+    );
+    return id;
+  };
+  /** A whiteboard as the chat app made it: view and document in a space. */
+  const oldBoard = async (
+    userId: string,
+    opts: {
+      name?: string;
+      viewAt?: string;
+      docAt?: string;
+      docDeleted?: boolean;
+    } = {}
+  ) => {
+    const viewId = randomUUID();
+    const documentId = randomUUID();
+    const viewAt = opts.viewAt ?? "2026-12-01T00:00:00Z";
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, updated_at, deleted_at) values ($1, $2, $3, $4, 'whiteboard', $5, $6)`,
+      [
+        documentId,
+        userId,
+        SPACE,
+        opts.name ?? "Table",
+        opts.docAt ?? viewAt,
+        opts.docDeleted ? viewAt : null,
+      ]
+    );
+    await q(
+      `insert into views (id, user_id, workspace_id, type, category, name, document_id, metadata, updated_at) values ($1, $2, $3, 'whiteboard', 'canvas', $4, $5, $6::jsonb, $7)`,
+      [
+        viewId,
+        userId,
+        SPACE,
+        opts.name ?? "Table",
+        documentId,
+        JSON.stringify({ entityCount: 0, createdBy: userId }),
+        viewAt,
+      ]
+    );
+    return { viewId, documentId };
+  };
+  const spaceOf = async (b: { viewId: string; documentId: string }) =>
+    (
+      await q(
+        `select v.workspace_id as view, d.workspace_id as doc from views v join documents d on d.id = v.document_id where v.id = $1 and d.id = $2`,
+        [b.viewId, b.documentId]
+      )
+    ).rows[0];
+  const inSpace = { view: SPACE, doc: SPACE };
+
+  it("the resolver finds the board last drawn on; nothing else moves; a second run changes nothing", async () => {
+    const eve = await person();
+    const frank = await person();
+    // Drawing saves the document, not the view.
+    const drawnOn = await oldBoard(eve, {
+      viewAt: "2026-12-01T00:00:00Z",
+      docAt: "2026-12-20T00:00:00Z",
+    });
+    const newerView = await oldBoard(eve, { viewAt: "2026-12-10T00:00:00Z" });
+    const otherName = await oldBoard(eve, {
+      name: "Sketch",
+      viewAt: "2026-12-22T00:00:00Z",
+    });
+    const deleted = await oldBoard(frank, { docDeleted: true });
+    // A person who already has a pod board keeps it.
+    const grace = await person();
+    const graceBoard = await resolveBoardOfPlace({
+      userId: grace,
+      place: { kind: "pod" },
+    });
+    const graceTable = await oldBoard(grace);
+    expect(await resolveDocumentRoomAccess(frank, drawnOn.documentId)).toBe(
+      "edit"
+    );
+
+    await h.client!.exec(migration());
+
+    expect(
+      await resolveBoardOfPlace({
+        userId: eve,
+        place: { kind: "pod" },
+        create: false,
+      })
+    ).toMatchObject({ viewId: drawnOn.viewId, title: "whiteboard" });
+    expect(await spaceOf(drawnOn)).toEqual({ view: null, doc: null });
+    expect(await resolveDocumentRoomAccess(eve, drawnOn.documentId)).toBe(
+      "edit"
+    );
+    // The space's members no longer reach the person's own board.
+    expect(await resolveDocumentRoomAccess(frank, drawnOn.documentId)).toBe(
+      "none"
+    );
+    for (const left of [newerView, otherName, deleted, graceTable]) {
+      expect(await spaceOf(left)).toEqual(inSpace);
+    }
+    expect(
+      (
+        await resolveBoardOfPlace({
+          userId: grace,
+          place: { kind: "pod" },
+          create: false,
+        })
+      ).viewId
+    ).toBe(graceBoard.viewId);
+
+    await h.client!.exec(migration());
+    expect(await spaceOf(newerView)).toEqual(inSpace);
   });
 });

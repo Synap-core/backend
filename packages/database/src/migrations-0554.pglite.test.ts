@@ -276,11 +276,18 @@ describe("TRIPWIRE: the writers of `skills`", () => {
     "services/capabilities/ensure-synap-core.ts",
     "services/capabilities/ensure-system-skills.ts",
     "services/capabilities/execute-capability.ts",
+    // Its home and scope only, on a person's own tick: no content column.
+    "services/capabilities/open-skill-everywhere.ts",
     "services/capabilities/set-skill-approved.ts",
+    // Scope and agents only, on a person's own tick: no content column.
+    "services/package-updates/skill-reach.ts",
     "services/reversibility/safe-revert.ts",
     "services/rules/create.ts",
     "services/rules/update.ts",
     "services/skills/update-skill-governed.ts",
+    // A worker's rule follows its goal to another project (its key and scope,
+    // in `metadata`): the move says why.
+    "services/tracks/goal-move-apply.ts",
   ];
   const API_SRC = resolve(HERE, "../../api/src");
   const walk = (dir: string): string[] =>

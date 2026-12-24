@@ -32,6 +32,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  projectTracks,
   proposals,
   eq,
   transitionProposal,
@@ -74,6 +75,10 @@ import {
   pickGoalPlacementInput,
 } from "../../../services/tracks/goal-placement.js";
 import { trackRepository } from "../../../services/tracks/track-repo.js";
+import {
+  approvedGoalHome,
+  approvedReopen,
+} from "../../../services/tracks/goal-home-input.js";
 import { readTrackFromEntity } from "../../../services/tracks/goal-source-entity.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
@@ -144,6 +149,27 @@ export function registerTrackExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      // Written by an approval that could not close this request: the goal's id
+      // was minted for it, so its row says it is done. Only close it.
+      const written =
+        typeof data.id === "string"
+          ? await db.query.projectTracks.findFirst({
+              where: eq(projectTracks.id, data.id),
+              columns: { id: true },
+            })
+          : undefined;
+      if (written) {
+        await markApproved(input.proposalId, userId);
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+        return { success: true };
+      }
+
       // The SAME door the direct path runs: both visibility floors, the scope
       // check and the write floor are re-evaluated at approval time, and the
       // method is pinned as it stands NOW. The replay must APPLY, never
@@ -188,6 +214,10 @@ export function registerTrackExecutors(): void {
         // Its parent goal and pillars: written after the birth through THE
         // dependency door, which re-checks every floor now.
         ...pickGoalPlacementInput(data),
+        // The sub-project it opens, as the person read it: checked again as
+        // the approver, then written with the goal.
+        approvedHome: approvedGoalHome(data.home),
+        approvedReopen: approvedReopen(data.home),
         // The agent the proposal's COLUMN names, for the attribution.
         approval: {
           proposalId: input.proposalId,
@@ -225,6 +255,7 @@ export function registerTrackExecutors(): void {
       }
 
       const actor = { userId };
+      const refusals: string[] = [];
       const track = await getTrack(trackId, actor);
       if (!track) {
         throw new TRPCError({
@@ -241,7 +272,49 @@ export function registerTrackExecutors(): void {
         ownerId: project.workspaceId ? undefined : project.userId,
       });
 
-      if (data.participant && typeof data.participant === "object") {
+      if (data.move && typeof data.move === "object") {
+        // To another project: everything the asker read is checked again as
+        // the approver, and only that very move is written.
+        const { toProjectId, fingerprint } = data.move as Record<
+          string,
+          unknown
+        >;
+        if (
+          typeof toProjectId !== "string" ||
+          typeof fingerprint !== "string"
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "The move in this proposal is not readable.",
+          });
+        }
+        const { finishedMove, moveGoal } =
+          await import("../../../services/tracks/goal-move-apply.js");
+        // Moved by an approval that could not close this request: only close
+        // it. The workers it left paused are tried again.
+        const done = await finishedMove(track, input.proposalId, userId);
+        const moved =
+          done ??
+          (await moveGoal({
+            trackId,
+            toProjectId,
+            fingerprint,
+            actor,
+            approval: {
+              proposalId: input.proposalId,
+              agentUserId: proposal.agentUserId ?? null,
+            },
+          }));
+        // The goal moved; a worker that could not follow yet is said.
+        if (moved.status === "moved") {
+          refusals.push(
+            ...moved.pausedWorkers.map(
+              (w) =>
+                `The worker ${w.name ? `"${w.name}"` : "of a playbook you cannot open"} is paused: ${w.why}. Try it again from the goal.`
+            )
+          );
+        }
+      } else if (data.participant && typeof data.participant === "object") {
         // WHO IS ON IT (W3): an agent's participant change, re-checked with
         // the APPROVER as the deciding person (`track-participants.ts`).
         await applyTrackParticipantProposal({
@@ -410,7 +483,7 @@ export function registerTrackExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      return { success: true, ...(refusals.length > 0 ? { refusals } : {}) };
     },
   });
 

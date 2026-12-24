@@ -95,6 +95,12 @@ vi.mock("../client-pg.js", () => {
   return { getDb: async () => db, sql: {} };
 });
 
+// The record of what a package gave a space has its own suite, on a database.
+vi.mock("./template-given.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./template-given.js")>()),
+  recordTemplateGiven: async () => undefined,
+}));
+
 const { reconcileWorkspaceFromDefinition, automationSeedHash } =
   await import("./reconcile-workspace-from-definition.js");
 
@@ -130,6 +136,7 @@ const seedHashOf = (auto: typeof AUTO): string =>
 
 async function runWith(definition: Record<string, unknown>, dryRun = false) {
   return reconcileWorkspaceFromDefinition({
+    accepted: "install",
     seedAutomations: true,
     workspaceId: "ws-1",
     userId: "user-1",
@@ -171,6 +178,7 @@ describe("reconcile: automations (version-aware)", () => {
   it("a created automation says which package installed it; an existing one is not re-stamped", async () => {
     const run = () =>
       reconcileWorkspaceFromDefinition({
+        accepted: "install",
         seedAutomations: true,
         workspaceId: "ws-1",
         userId: "user-1",
@@ -561,6 +569,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
   it("a flow the validator refuses is neither inserted nor updated, and is reported", async () => {
     existingAutomation = undefined;
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
@@ -576,6 +585,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 
     existingAutomation = { id: "a", version: 1, metadata: { seedVersion: 1 } };
     await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
@@ -587,6 +597,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 
   it("a passing validator changes nothing", async () => {
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       seedAutomations: true,
       workspaceId: "ws-1",
       userId: "user-1",
@@ -601,6 +612,7 @@ describe("reconcile: injected flow validator (AI fan-out rule)", () => {
 describe("a space template's automations are not this pass's to write", () => {
   const run = () =>
     reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId: "ws-1",
       userId: "u-1",
       definition: { flowAutomations: [AUTO] } as never,
@@ -644,6 +656,7 @@ describe("a pod start and the pod's own report automation", () => {
   });
   const start = (auto: typeof AUTO) =>
     reconcileWorkspaceFromDefinition({
+      accepted: "install",
       seedAutomations: "untouched",
       workspaceId: "ws-1",
       userId: "user-1",

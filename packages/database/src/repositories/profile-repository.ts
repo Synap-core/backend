@@ -5,6 +5,10 @@
  */
 
 import {
+  SYSTEM_STATES_GIVEN_KEY,
+  SYSTEM_STATES_LOGGED_KEY,
+} from "../utils/system-needs.js";
+import {
   KIND_NAME_STAMP_KEY,
   KIND_PACKAGE_STAMP_KEY,
 } from "../utils/template-item-name.js";
@@ -981,6 +985,24 @@ export async function moveProfileHome(
 }
 
 /**
+ * Merge marks into a type's `ui_hints` that say where it comes from (which
+ * template named it). The type itself was not modified: its date does not move
+ * and nobody is told.
+ */
+export async function markProfile(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  marks: Record<string, string>
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      uiHints: sql`coalesce(${profiles.uiHints}, '{}'::jsonb) || ${JSON.stringify(marks)}::jsonb`,
+    })
+    .where(eq(profiles.id, profileId));
+}
+
+/**
  * THE ONE write of a profile's `ui_hints.presentation` (a kind's presentation
  * family + media source, declared on its catalog profile — config, not
  * renderer code — and stored in `uiHints` so no migration is needed).
@@ -1007,7 +1029,7 @@ export async function moveProfileHome(
  * what those doors already accepted.
  */
 export async function setProfilePresentation(
-  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  db: Pick<PostgresJsDatabase<typeof schema>, "update" | "select">,
   profileId: string,
   presentation: Record<string, unknown>,
   opts: {
@@ -1017,27 +1039,48 @@ export async function setProfilePresentation(
      * `person` adds its avatar) is never flipped back on the next boot.
      */
     onlyIfAbsent?: boolean;
+    /** Answer whether it would write, and write nothing. */
+    dryRun?: boolean;
   } = {}
 ): Promise<boolean> {
   const json = JSON.stringify(presentation);
   const stored = drizzleSql`(${profiles.uiHints} -> 'presentation')`;
   const stamp = drizzleSql`(${profiles.uiHints} -> ${PRESENTATION_FROM_CATALOG_KEY}::text)`;
+  const writable = and(
+    eq(profiles.id, profileId),
+    opts.onlyIfAbsent
+      ? drizzleSql`${stored} IS NULL`
+      : drizzleSql`${stored} IS DISTINCT FROM ${json}::jsonb AND (${stored} IS NULL OR ${stored} = ${stamp})`
+  );
+  if (opts.dryRun)
+    return (
+      (await db.select({ id: profiles.id }).from(profiles).where(writable))
+        .length > 0
+    );
   const rows = await db
     .update(profiles)
     .set({
       uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('presentation', ${json}::jsonb, ${PRESENTATION_FROM_CATALOG_KEY}::text, ${json}::jsonb)`,
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(profiles.id, profileId),
-        opts.onlyIfAbsent
-          ? drizzleSql`${stored} IS NULL`
-          : drizzleSql`${stored} IS DISTINCT FROM ${json}::jsonb AND (${stored} IS NULL OR ${stored} = ${stamp})`
-      )
-    )
+    .where(writable)
     .returning({ id: profiles.id });
   return rows.length > 0;
+}
+
+/** What a type says it is for: that key only, every other hint is kept. */
+export async function setProfileDescription(
+  db: Pick<PostgresJsDatabase<typeof schema>, "update">,
+  profileId: string,
+  description: string
+): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      uiHints: drizzleSql`coalesce(${profiles.uiHints}, '{}'::jsonb) || jsonb_build_object('description', ${description}::text)`,
+      updatedAt: new Date(),
+    })
+    .where(eq(profiles.id, profileId));
 }
 
 /**
@@ -1046,6 +1089,14 @@ export async function setProfilePresentation(
  * when a caller's `uiHints` omits it.
  */
 export const PRESENTATION_FROM_CATALOG_KEY = "presentationFromCatalog";
+
+/**
+ * `ui_hints` key holding the field slugs a start has GIVEN a built-in type
+ * (`ensureSystemProfiles`). Server-owned like the stamps above: a settings save
+ * that omits it keeps it, or the next start would take a field the person took
+ * off for a new one.
+ */
+export const SYSTEM_FIELDS_GIVEN_KEY = "systemFieldsGiven";
 
 /**
  * A caller's full `uiHints` replacement, with the server-owned catalog stamps
@@ -1062,6 +1113,9 @@ export function withCatalogPresentationStamp(
   let out = next;
   for (const key of [
     PRESENTATION_FROM_CATALOG_KEY,
+    SYSTEM_FIELDS_GIVEN_KEY,
+    SYSTEM_STATES_GIVEN_KEY,
+    SYSTEM_STATES_LOGGED_KEY,
     KIND_NAME_STAMP_KEY,
     KIND_PACKAGE_STAMP_KEY,
   ]) {

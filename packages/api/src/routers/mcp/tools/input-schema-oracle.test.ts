@@ -75,6 +75,8 @@ const DOCUMENT_ANCHOR =
 const DOCUMENT_DOORS_HONEST =
   "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
 
+const BOARD_TOOLS_HONEST =
+  "the board tools say what they do (whiteboard report 42c47956, #4 #17): place takes image and document pieces and says x/y are the centre; update_view_content's version is the format (always 1) and a required baseContentVersion refuses a board changed since it was read, after the manifest was frozen";
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -148,6 +150,9 @@ const REPLY_CONVERSES =
 const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
+const STANDING_VERSION =
+  "the standing rules' version the caller already holds, so they are not sent again (K2 W1, founder decision k2-outside-agents, 22 Dec 2026), after the manifest was frozen";
+
 const FROM_ANSWER =
   "a decision recorded from the person's answer carries their words, for one tap (needs-you B5), after the manifest was frozen";
 
@@ -155,6 +160,8 @@ const BOARD_OF_A_PLACE =
   "synap_place_on_board names its board by `viewId` OR by `place` (the board of a pod, space, project or junction, made by the first placement; plan 'boards per place' S1), so `viewId` is optional, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  "synap_orient.properties.standingVersion": STANDING_VERSION,
+  "synap_start_session.properties.standingVersion": STANDING_VERSION,
   "synap_capture.properties.fromAnswer": FROM_ANSWER,
   "synap_create_entity.properties.fromAnswer": FROM_ANSWER,
   "synap_place_on_board.properties.viewId.description": BOARD_OF_A_PLACE,
@@ -341,6 +348,16 @@ const ACCEPTED: Record<string, string> = {
   ),
   ...Object.fromEntries(
     [
+      "properties.workspaces.description",
+      "properties.tracks.description",
+      "properties.relations.items.properties.type.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "a plan step names exactly the fields it takes and any other key is refused (pod session dd0d5120), after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
       "synap_capture.properties.projects.description",
       "synap_create_project.properties.evidenceEntityIds.description",
       "synap_create_project.properties.workspaceId.description",
@@ -352,8 +369,25 @@ const ACCEPTED: Record<string, string> = {
       "the object model's words (founder, 23 Dec 2026): a goal carries 2 to 5 criteria, too few evidence entities only marks a project, with no home space the create is refused, and a goal can start from a template, after the manifest was frozen",
     ])
   ),
+  ...Object.fromEntries(
+    [
+      "properties.home",
+      "properties.params.description",
+      "properties.direction.description",
+      "properties.kpi.description",
+    ].map((p) => [
+      `synap_start_track.${p}`,
+      "a goal template may open the sub-project it needs (founder, 23 Dec 2026): the start takes the person's choice of home, and the other texts are shorter to make room, after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_place_on_board.properties.resources.description": BOARD_TOOLS_HONEST,
+  "synap_place_on_board.properties.options.description": BOARD_TOOLS_HONEST,
+  "synap_update_view_content.properties.version.description":
+    BOARD_TOOLS_HONEST,
+  "synap_update_view_content.properties.baseContentVersion": BOARD_TOOLS_HONEST,
+  "synap_update_view_content.required": BOARD_TOOLS_HONEST,
   "synap_get_session.properties.detail.enum": BRIEF_READ,
   "synap_get_session.properties.detail.description": BRIEF_READ,
   "synap_create_view.properties.config.description":

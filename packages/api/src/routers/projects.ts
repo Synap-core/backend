@@ -15,11 +15,13 @@ import {
   asc,
   and,
   inArray,
+  ilike,
   isNull,
   getDb,
   or,
 } from "@synap/database";
 import { entities, relations } from "@synap/database/schema";
+import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   resolveStageCategory,
   type PlaybookStage,
@@ -48,6 +50,7 @@ import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
 import {
+  editableProjectsWhere,
   familyFields,
   readProjectFamilies,
 } from "../services/projects/project-parent.js";
@@ -145,6 +148,13 @@ export const projectsRouter = router({
       paginatedInput
         .extend({
           status: z.enum(["active", "archived", "completed"]).optional(),
+          /**
+           * Only the projects the caller can edit (a picker of where to put
+           * something).
+           */
+          editable: z.literal(true).optional(),
+          /** Words in its name. */
+          search: z.string().trim().max(200).optional(),
         })
         .optional()
     )
@@ -169,6 +179,16 @@ export const projectsRouter = router({
 
       if (input?.status) {
         conditions.push(eq(projects.status, input.status));
+      }
+      if (input?.search) {
+        conditions.push(
+          ilike(projects.name, `%${escapeLikePattern(input.search)}%`)
+        );
+      }
+      if (input?.editable) {
+        conditions.push(
+          await editableProjectsWhere(and(...conditions)!, ctx.userId)
+        );
       }
 
       const results = await db

@@ -29,6 +29,7 @@ import {
   automations,
   count,
   db,
+  drizzleSql,
   eq,
   eventRepository,
   holdEchoes,
@@ -54,6 +55,7 @@ import {
 } from "@synap/database";
 import { entities, focusSessions } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
 import { readLegacyBlock } from "@synap-core/types/blocks";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
@@ -72,11 +74,14 @@ import { convergePlaybookActivatorsSafely } from "../playbooks/playbook-activato
 import { baseOperationalDefinition } from "../template-apply/base-defaults.js";
 import {
   declaredBy,
+  liveKindsWhere,
   playbookTriggerIds,
   readExtensionContents,
   type Declared,
   type ExtensionContents,
 } from "./contents.js";
+
+const logger = createLogger({ module: "extension-switch" });
 
 type Bag = Record<string, unknown>;
 const bag = (v: unknown): Bag =>
@@ -132,7 +137,7 @@ const buttonKey = (v: unknown) => {
 };
 
 const refuse = (
-  code: "NOT_FOUND" | "PRECONDITION_FAILED",
+  code: "NOT_FOUND" | "PRECONDITION_FAILED" | "CONFLICT",
   message: string
 ): never => {
   throw new TRPCError({ code, message });
@@ -145,20 +150,45 @@ export interface SpaceExtensions {
   name: string;
   identity: string | null;
   packs: TemplatePackEntry[];
+  /** When the space's template record was last written: every write moves it. */
+  recordedAt: string;
+  archived: boolean;
 }
 
 function extensionsOf(row: {
   settings: unknown;
   packageSlug: string | null;
-}): Pick<SpaceExtensions, "identity" | "packs"> {
+}): Pick<SpaceExtensions, "identity" | "packs" | "recordedAt"> {
   const state = readTemplateState(row.settings, row);
   const identity = state?.slug ?? null;
   // The space's own template is not an extension of it, overlay or not.
   return {
     identity,
     packs: (state?.packs ?? []).filter((p) => p.slug !== identity),
+    recordedAt: state?.at ?? "",
   };
 }
+
+/**
+ * Is the space still the one that was read? What an extension brought is told
+ * apart by what the others on the space bring, so another one added, removed,
+ * switched or applied again since makes that reading wrong.
+ */
+function sameExtensions(
+  read: SpaceExtensions,
+  now: ReturnType<typeof extensionsOf>
+): boolean {
+  const key = (s: ReturnType<typeof extensionsOf>) =>
+    JSON.stringify([
+      s.identity,
+      s.recordedAt,
+      s.packs.map((p) => `${p.slug}:${isPackOff(p) ? "off" : "on"}`).sort(),
+    ]);
+  return key(read) === key(now);
+}
+
+const ARCHIVED = (name: string) =>
+  `The space "${name}" is archived, so its extensions cannot be switched. Restore it first.`;
 
 export async function readSpace(workspaceId: string): Promise<SpaceExtensions> {
   const [row] = await db
@@ -167,12 +197,18 @@ export async function readSpace(workspaceId: string): Promise<SpaceExtensions> {
       name: workspaces.name,
       settings: workspaces.settings,
       packageSlug: workspaces.packageSlug,
+      archivedAt: workspaces.archivedAt,
     })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!row) return refuse("NOT_FOUND", "Workspace not found");
-  return { id: row.id, name: row.name, ...extensionsOf(row) };
+  return {
+    id: row.id,
+    name: row.name,
+    archived: row.archivedAt != null,
+    ...extensionsOf(row),
+  };
 }
 
 type Templates = Map<string, ResolvedWorkspaceTemplate | null>;
@@ -655,12 +691,19 @@ export async function readSpaceExtensions(
       adds: {
         types: c.kinds.map(({ slug, name }) => ({ slug, name })),
         ...(await named(userId, {
-          views: c.views,
-          playbooks: c.playbooks,
+          // What a name alone matched is listed, never touched: `willPause`
+          // is false for it, and `matchedByName` says why.
+          views: [...c.views, ...c.byName.views],
+          playbooks: [...c.playbooks, ...c.byName.playbooks],
           // A playbook's own triggers are part of that process.
-          automations: c.automations.filter((a) => !a.ofPlaybook),
+          automations: [...c.automations, ...c.byName.automations].filter(
+            (a) => !a.ofPlaybook
+          ),
           item,
-          process: (p) => ({ ...item(p), willPause: p.status === "active" }),
+          process: (p) => ({
+            ...item(p),
+            willPause: p.matchedBy === "stamp" && p.status === "active",
+          }),
         })),
         homeBlocks: list(bag(home?.config).blocks).filter(c.owns.homeBlock)
           .length,
@@ -704,8 +747,10 @@ async function rowsOf(
           name: profiles.displayName,
         })
         .from(profiles)
-        .where(
-          and(inArray(profiles.slug, hidden.kinds), eq(profiles.isActive, true))
+        .where(liveKindsWhere(workspaceId, hidden.kinds))
+        // The space's own row first: it is the one the space reads.
+        .orderBy(
+          drizzleSql`(${profiles.workspaceId} is not distinct from ${workspaceId}::uuid) desc`
         )
     : [];
   const viewRows = hidden.views.length
@@ -779,6 +824,11 @@ export interface ExtensionSwitchPlan {
   preview: string;
   /** Templates that require it: said, never a block. */
   warnings: string[];
+  /**
+   * The same, for what others read later (a proposal): another space is not
+   * named, since only the person asking is known to see it.
+   */
+  sharedWarnings: string[];
 }
 
 /**
@@ -790,6 +840,8 @@ export async function planExtensionSwitch(
   userId: string
 ): Promise<ExtensionSwitchPlan> {
   const space = await readSpace(input.workspaceId);
+  if (space.archived)
+    return refuse("PRECONDITION_FAILED", ARCHIVED(space.name));
   const pack = space.packs.find((p) => p.slug === input.slug);
   if (!pack)
     return refuse(
@@ -800,7 +852,13 @@ export async function planExtensionSwitch(
     );
   const templates = await readTemplates(space);
   const name = nameOf(input.slug, templates.get(input.slug));
-  const plan = { space, name, contents: null, warnings: [] };
+  const plan = {
+    space,
+    name,
+    contents: null,
+    warnings: [],
+    sharedWarnings: [],
+  };
 
   if (isPackOff(pack) !== input.on)
     return {
@@ -851,6 +909,14 @@ export async function planExtensionSwitch(
     warnings: needed.map(
       (r) => `${r.name} (in ${r.space.name}) requires ${name}.`
     ),
+    sharedWarnings: [
+      ...new Set(
+        needed.map(
+          (r) =>
+            `${r.name} (in ${r.space.id === space.id ? space.name : "another space"}) requires ${name}.`
+        )
+      ),
+    ],
     preview: extensionReceipt({
       name,
       space: space.name,
@@ -893,6 +959,33 @@ export interface ExtensionSwitchResult {
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** The space's row, locked until the transaction ends. */
+async function lockSpace(tx: Tx, workspaceId: string) {
+  const [row] = await tx
+    .select({
+      name: workspaces.name,
+      settings: workspaces.settings,
+      packageSlug: workspaces.packageSlug,
+      archivedAt: workspaces.archivedAt,
+    })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .for("update")
+    .limit(1);
+  return row ?? refuse("NOT_FOUND", "Workspace not found");
+}
+
+const oweSpaceUpdate = (tx: Tx, workspaceId: string, userId: string) =>
+  oweEvent(tx, {
+    subjectType: "workspace",
+    action: "update",
+    subjectId: workspaceId,
+    userId,
+    workspaceId,
+    data: {},
+    delivery: "full",
+  });
 
 /** The space's own lists, read under its row lock and written back once. */
 async function editLists(
@@ -939,7 +1032,8 @@ async function editLists(
 
 /**
  * Apply a planned switch, as `userId`. The space is read again under its lock:
- * one that moved since the plan was made answers `unchanged`.
+ * one already switched since the plan was made answers `unchanged`, and one
+ * whose extensions changed is refused, since the plan was made from the others.
  */
 export async function applyExtensionSwitch(
   plan: ExtensionSwitchPlan,
@@ -969,17 +1063,11 @@ export async function applyExtensionSwitch(
 
   const echoes = holdEchoes(eventRepository);
   const done = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .select({
-        settings: workspaces.settings,
-        packageSlug: workspaces.packageSlug,
-      })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .for("update")
-      .limit(1);
-    if (!row) return refuse("NOT_FOUND", "Workspace not found");
-    const { packs } = extensionsOf(row);
+    const row = await lockSpace(tx, workspaceId);
+    if (row.archivedAt)
+      return refuse("PRECONDITION_FAILED", ARCHIVED(row.name));
+    const now = extensionsOf(row);
+    const { packs } = now;
     const pack = packs.find((p) => p.slug === slug);
     if (!pack)
       return refuse(
@@ -987,6 +1075,11 @@ export async function applyExtensionSwitch(
         `"${slug}" is not an extension of this space.`
       );
     if (isPackOff(pack) !== on) return null;
+    if (!sameExtensions(plan.space, now))
+      return refuse(
+        "CONFLICT",
+        `The extensions of ${row.name} changed meanwhile, so nothing was switched. Try again.`
+      );
     const settings = (row.settings ?? {}) as WorkspaceSettings;
     const lists = editLists.bind(
       null,
@@ -1007,6 +1100,7 @@ export async function applyExtensionSwitch(
           lists,
         })
       : await switchOff(tx, {
+          workspaceId,
           slug,
           packs,
           contents: plan.contents!,
@@ -1019,15 +1113,7 @@ export async function applyExtensionSwitch(
         (p) => change.packs.find((c) => c.slug === p.slug) ?? p
       ),
     }));
-    const owed = await oweEvent(tx, {
-      subjectType: "workspace",
-      action: "update",
-      subjectId: workspaceId,
-      userId,
-      workspaceId,
-      data: {},
-      delivery: "full",
-    });
+    const owed = await oweSpaceUpdate(tx, workspaceId, userId);
     return { ...change, owed };
   });
   if (!done) return unchanged();
@@ -1101,6 +1187,7 @@ type EditLists = (
 async function switchOff(
   tx: Tx,
   input: {
+    workspaceId: string;
     slug: string;
     packs: TemplatePackEntry[];
     contents: ExtensionContents;
@@ -1108,7 +1195,7 @@ async function switchOff(
     lists: EditLists;
   }
 ): Promise<Change> {
-  const { slug, packs, contents, userId } = input;
+  const { workspaceId, slug, packs, contents, userId } = input;
   const removed: TemplatePackOff["removed"] = {
     homeBlocks: [],
     sidebarItems: [],
@@ -1127,7 +1214,8 @@ async function switchOff(
     buttons: takeFrom("actionButtons", contents.owns.actionButton),
   });
 
-  // Only what is ACTIVE at this moment moves, and only what moved is listed.
+  // Only what is ACTIVE at this moment, and still in this space, moves, and only
+  // what moved is listed.
   const playbookIds = contents.playbooks.map((p) => p.id);
   const pausedPlaybooks = playbookIds.length
     ? await tx
@@ -1135,6 +1223,7 @@ async function switchOff(
         .set({ status: "paused", updatedAt: new Date() })
         .where(
           and(
+            eq(playbooks.workspaceId, workspaceId),
             inArray(playbooks.id, playbookIds),
             eq(playbooks.status, "active")
           )
@@ -1144,7 +1233,10 @@ async function switchOff(
   const automationIds = contents.automations.map((a) => a.id);
   const pausedAutomations = automationIds.length
     ? await setAutomationStatus(tx, {
-        where: inArray(automations.id, automationIds),
+        where: and(
+          eq(automations.workspaceId, workspaceId),
+          inArray(automations.id, automationIds)
+        ),
         from: "active",
         to: "paused",
         // A due slot left on the row would be a missed run to catch up.
@@ -1366,6 +1458,7 @@ async function restore(
         .set({ status: "active", updatedAt: new Date() })
         .where(
           and(
+            eq(playbooks.workspaceId, workspaceId),
             inArray(
               playbooks.id,
               live.playbooks.map((p) => p.id)
@@ -1381,6 +1474,7 @@ async function restore(
   for (const a of live.automations) {
     const moved = await setAutomationStatus(tx, {
       id: a.id,
+      where: eq(automations.workspaceId, workspaceId),
       from: "paused",
       to: "active",
       // The next slot from now, as `automations.activate` plans it: runs
@@ -1487,13 +1581,22 @@ async function restore(
 
 // ── Composing an extension while another is off ─────────────────────────────
 
+/** What was just composed, as the template it came from. */
+const composedTemplate = async (slug: string, definition: unknown) =>
+  ({
+    workspaceDefinition: definition,
+    // The processes and buttons are the package's, not the definition's.
+    packageDefinition:
+      (await resolveWorkspaceTemplate(slug))?.packageDefinition ?? {},
+  }) as unknown as ResolvedWorkspaceTemplate;
+
 /**
  * Hand a composed extension what it declares that another one, switched off,
  * hid or paused on the space, and record the compose (`record`, the compose
  * door's own pack write) in the SAME transaction under the space's row lock: a
  * switch running beside it reads either all of it or none. Called after the
  * compose's own merge, and does not place twice what that already placed on
- * the home or the sidebar. Safe to repeat.
+ * the home or the sidebar. Safe to repeat. Answers the packs as recorded.
  */
 export async function handBackToComposed(input: {
   workspaceId: string;
@@ -1502,33 +1605,19 @@ export async function handBackToComposed(input: {
   /** What was just composed. */
   definition: unknown;
   record?: (packs: TemplatePackEntry[]) => TemplatePackEntry[];
-}): Promise<void> {
+}): Promise<TemplatePackEntry[]> {
   const { workspaceId, slug, userId } = input;
   const contents = await readExtensionContents({
     workspaceId,
     slug,
-    extension: declaredBy({
-      workspaceDefinition: input.definition,
-      // The processes and buttons are the package's, not the definition's.
-      packageDefinition:
-        (await resolveWorkspaceTemplate(slug))?.packageDefinition ?? {},
-    } as unknown as ResolvedWorkspaceTemplate),
+    extension: declaredBy(await composedTemplate(slug, input.definition)),
     others: [],
     claim: "declared",
   });
 
   const echoes = holdEchoes(eventRepository);
   const done = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .select({
-        settings: workspaces.settings,
-        packageSlug: workspaces.packageSlug,
-      })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .for("update")
-      .limit(1);
-    if (!row) return refuse("NOT_FOUND", "Workspace not found");
+    const row = await lockSpace(tx, workspaceId);
     const shared = handBackFrom(extensionsOf(row).packs, slug, contents);
     const restored = await restore(tx, {
       workspaceId,
@@ -1545,25 +1634,120 @@ export async function handBackToComposed(input: {
         ),
       homeKey: homeContentKey,
     });
-    await writeTemplateState(tx, workspaceId, (current) => {
+    const written = await writeTemplateState(tx, workspaceId, (current) => {
       const packs = (current?.packs ?? []).map(
         (p) => shared.packs.find((c) => c.slug === p.slug) ?? p
       );
       return { packs: input.record ? input.record(packs) : packs };
     });
-    const owed = await oweEvent(tx, {
-      subjectType: "workspace",
-      action: "update",
-      subjectId: workspaceId,
-      userId,
-      workspaceId,
-      data: {},
-      delivery: "full",
-    });
-    return { resumed: restored.resumedPlaybooks, owed };
+    const owed = await oweSpaceUpdate(tx, workspaceId, userId);
+    return {
+      resumed: restored.resumedPlaybooks,
+      packs: written?.packs ?? [],
+      owed,
+    };
   });
   await echoes.flush();
   await dispatchOwed(done.owed);
   for (const playbookId of done.resumed)
     await convergePlaybookActivatorsSafely({ playbookId, userId });
+  return done.packs;
+}
+
+/** Two records of one switch-off, as one: the first, plus what came after. */
+function joinOff(first: TemplatePackOff, more: TemplatePackOff) {
+  const both = <T>(of: (o: TemplatePackOff) => T[]) => [
+    ...new Set([...of(first), ...of(more)]),
+  ];
+  return {
+    ...first,
+    hidden: {
+      kinds: both((o) => o.hidden.kinds),
+      views: both((o) => o.hidden.views),
+    },
+    paused: {
+      playbooks: both((o) => o.paused.playbooks),
+      automations: both((o) => o.paused.automations),
+    },
+    removed: {
+      homeBlocks: both((o) => o.removed.homeBlocks),
+      sidebarItems: both((o) => o.removed.sidebarItems),
+      actionButtons: both((o) => o.removed.actionButtons),
+    },
+  } satisfies TemplatePackOff;
+}
+
+/**
+ * An extension a person switched off WHILE it was being composed: the rows the
+ * compose added after the switch are hidden and paused too, and join its `off`
+ * record, so switching it on brings them back with the rest. The person's
+ * switch is the later act, so it stands. Answers whether it is still off.
+ */
+export async function keepComposedOff(input: {
+  workspaceId: string;
+  slug: string;
+  userId: string;
+  /** What was just composed. */
+  definition: unknown;
+}): Promise<boolean> {
+  const { workspaceId, slug, userId } = input;
+  const own = await composedTemplate(slug, input.definition);
+  // Read outside the lock (templates may come over HTTP), so read again when
+  // the space changed before it was taken.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const space = await readSpace(workspaceId);
+    const pack = space.packs.find((p) => p.slug === slug);
+    if (!pack || !isPackOff(pack)) return false;
+    const templates = await readTemplates(space);
+    const read = await contentsFor(space, slug, templates.set(slug, own));
+    if ("refusal" in read) {
+      logger.warn(
+        { workspaceId, extension: slug, reason: read.refusal },
+        "switched off while it was composed: what the compose added could not be told apart, so it still shows"
+      );
+      return true;
+    }
+    const echoes = holdEchoes(eventRepository);
+    const done = await db.transaction(async (tx) => {
+      const row = await lockSpace(tx, workspaceId);
+      const now = extensionsOf(row);
+      if (!sameExtensions(space, now)) return "changed" as const;
+      const first = now.packs.find((p) => p.slug === slug)!.off!;
+      // Nothing can be added to a record that cannot be read.
+      if ("unreadable" in first) return null;
+      const change = await switchOff(tx, {
+        workspaceId,
+        slug,
+        packs: now.packs,
+        contents: read.contents,
+        userId,
+        lists: (edit) =>
+          editLists(
+            tx,
+            echoes.repo,
+            workspaceId,
+            userId,
+            (row.settings ?? {}) as WorkspaceSettings,
+            edit
+          ),
+      });
+      const off = joinOff(first, change.packs[0]!.off as TemplatePackOff);
+      await writeTemplateState(tx, workspaceId, (current) => ({
+        packs: (current?.packs ?? []).map((p) =>
+          p.slug === slug ? { ...p, off } : p
+        ),
+      }));
+      return oweSpaceUpdate(tx, workspaceId, userId);
+    });
+    if (done === "changed") continue;
+    if (done) {
+      await echoes.flush();
+      await dispatchOwed(done);
+    }
+    return true;
+  }
+  return refuse(
+    "CONFLICT",
+    `The extensions of this space kept changing while "${slug}" was applied. Try again.`
+  );
 }

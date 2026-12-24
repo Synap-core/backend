@@ -395,6 +395,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "installations.maintain":
       "checks (a verify job) or removes a tool on the person's own computer: a check changes nothing, a removal only takes power away (founder, 6 Dec 2026)",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
+    "packageUpdates.answerPart":
+      "the other half of packageUpdates.applyForSpace, a pod admin's: what packageUpdates.applyUpdate writes, for the lines they were shown",
+    "packageUpdates.applyForSpace":
+      "the twin of packageUpdates.applyUpdate for a space's owner: writes in that space alone",
     "forms.create": "FOUNDER: a form whose public link posts into the pod",
     "forms.update": "FOUNDER: a form whose public link posts into the pod",
     "shares.share":

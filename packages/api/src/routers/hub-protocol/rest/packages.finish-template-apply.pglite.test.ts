@@ -28,6 +28,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   proposedName: "Qualify a lead",
+  /** What the data-change reader answers (a not-yet-agreed change). */
+  pending: [] as unknown[],
   filedProposalId: "",
   /** Spaces the layer-1 re-sync ran on. */
   resynced: [] as string[],
@@ -53,7 +55,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     // only gates `unlisted`, not drift).
     getCatalogSyncStamps: async () => ({}),
     // An update re-hit reads pending data changes (Contract C): none here.
-    pendingTemplateDataChanges: async () => [],
+    pendingTemplateDataChanges: async () => h.pending,
     // The create/resume core, following its contract (pinned on the REAL core
     // by @synap/database `create-workspace-hands-back-stamp.pglite.test.ts`):
     // the space is left "pending", the version is handed back, never written.
@@ -209,6 +211,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import { registerInstalledRoutes } from "./installed.js";
 import { registerPackagesRoutes } from "./packages.js";
 import { registerWorkspacesRoutes } from "./workspaces.js";
 import type { HubHono, HubVariables } from "./_shared.js";
@@ -241,6 +244,7 @@ function buildApp(): HubHono {
     await next();
   });
   registerPackagesRoutes(app);
+  registerInstalledRoutes(app);
   registerWorkspacesRoutes(app);
   return app;
 }
@@ -449,5 +453,133 @@ describe("the ONE finisher writes the stamp and active only on convergence", () 
     });
     expect(landed.state).toBe("converged");
     expect(await ledger()).toMatchObject({ version: "h-g", installedAt: "t0" });
+  });
+
+  it("(3b) a pack's first install (and its resume) is not held by a pending data change; an old unversioned pack and a normal update are", async () => {
+    h.pending = [
+      { opKey: "x.change", destructive: false, affected: 1, counts: {} },
+    ];
+    const converged = { playbooks: [{ name: "Grant", status: "created" }] };
+    const notYet = {
+      playbooks: [
+        { name: "Grant", status: "proposed", proposalId: randomUUID() },
+      ],
+    };
+    const record = async (id: string, packs: unknown[]) =>
+      q(
+        `update workspaces set settings = (settings - 'template') || $2::jsonb where id = $1`,
+        [id, JSON.stringify({ installedPacks: packs })]
+      );
+    const entry = async (id: string, slug: string) =>
+      (
+        (
+          (await q(`select settings from workspaces where id = $1`, [id]))
+            .rows[0] as any
+        ).settings.installedPacks as Array<{ slug: string; version?: string }>
+      ).find((p) => p.slug === slug)!;
+    const finish = async (
+      id: string,
+      version: string,
+      post: Record<string, unknown>
+    ) =>
+      finishTemplateApply({
+        workspaceId: id,
+        userId: OWNER,
+        built: false,
+        pendingPack: { slug: "pk", version },
+        definition: {},
+        post,
+      });
+    try {
+      // First install: compose recorded the pack (flagged), version pending.
+      const a = (await space()).id;
+      await record(a, [
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: "h-1" },
+      ]);
+      expect((await finish(a, "h-1", converged)).state).toBe("converged");
+      expect((await entry(a, "pk")).version).toBe("h-1");
+
+      // First install, RESUMED: the first try did not converge, the second does.
+      const b = (await space()).id;
+      await record(b, [
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: "h-1" },
+      ]);
+      await finish(b, "h-1", notYet);
+      expect((await finish(b, "h-1", converged)).state).toBe("converged");
+      expect((await entry(b, "pk")).version).toBe("h-1");
+
+      // An ABANDONED first install (h-1), then a newer version (h-2) months
+      // later: the mark names h-1 only, so h-2 is an update and is held.
+      const e = (await space()).id;
+      await record(e, [
+        { slug: "pk", version: "", installedAt: "t0", firstInstall: "h-1" },
+      ]);
+      await finish(e, "h-2", converged);
+      expect((await entry(e, "pk")).version).toBeFalsy();
+
+      // An OLD pack recorded without a version is a real update: held.
+      const c = (await space()).id;
+      await record(c, [{ slug: "pk", version: "", installedAt: "t0" }]);
+      await finish(c, "h-2", converged);
+      expect((await entry(c, "pk")).version).toBeFalsy();
+
+      // A normal update (a version, no flag): held.
+      const d = (await space()).id;
+      await record(d, [{ slug: "pk", version: "h-1", installedAt: "t0" }]);
+      await finish(d, "h-2", converged);
+      expect((await entry(d, "pk")).version).toBe("h-1");
+    } finally {
+      h.pending = [];
+    }
+  });
+
+  it("a line kept on a space before is worded for any reader, at both doors that list spaces", async () => {
+    const id = randomUUID();
+    const old = [
+      'Waits for your choice: Playbook "Our plan" comes here from Quiet room',
+      '"Our plan" cannot come from Quiet room: You cannot change it',
+    ];
+    const template = {
+      slug: SLUG,
+      version: "h-1",
+      state: "partial",
+      at: "2026-12-23T10:00:00.000Z",
+      failures: [...old, "Playbook Review: no trigger"],
+    };
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Kept',$2,$3::jsonb)`,
+      [id, OWNER, JSON.stringify({ packageSlug: SLUG, template })]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), id, OWNER]
+    );
+    try {
+      const res = await buildApp().request("/installed?kind=workspace");
+      const listed = (await res.json()) as {
+        installed: Array<Record<string, any>>;
+      };
+      expect(res.status, JSON.stringify(listed)).toBe(200);
+      const doors = [
+        await hubRow(id),
+        listed.installed.find((r) => JSON.stringify(r).includes(id)),
+      ];
+      for (const row of doors) {
+        expect(row!.templateState.failures).toHaveLength(3);
+        // The line beside them is served as it is.
+        expect(row!.templateState.failures[2]).toBe(template.failures[2]);
+        expect(JSON.stringify(row)).not.toMatch(/Quiet room|Our plan/);
+      }
+      const { rows } = await q(
+        `select settings from workspaces where id = $1`,
+        [id]
+      );
+      expect(
+        (rows[0] as { settings: Record<string, any> }).settings.template
+      ).toEqual(template);
+    } finally {
+      await q(`delete from workspace_members where workspace_id = $1`, [id]);
+      await q(`delete from workspaces where id = $1`, [id]);
+    }
   });
 });

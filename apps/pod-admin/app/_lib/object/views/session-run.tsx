@@ -53,11 +53,13 @@ import {
   addToast,
   closeToast,
 } from "@heroui/react";
+import { useEffect } from "react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
   resolveAgentWakeRefusalFix,
   resolveAgentWakeRefusalLabel,
+  resolveWaitKindLabel,
   resolveAgentWakeStateLabel,
   resolveCannotRunLine,
   resolveObjectNoun,
@@ -98,6 +100,9 @@ import {
   type RunComputer,
   type SessionRunView,
 } from "../agent-runs";
+import type { RequestRowPart } from "@synap-core/types/needs-you";
+import { sessionRunAnchor } from "../../needs-you/door-route";
+import { focusAnchor } from "../fix-anchor";
 import { objectViewsT } from "./copy";
 
 const DOOR =
@@ -117,8 +122,8 @@ export function runLineRefetchMs(view: SessionRunView): number | false {
     : false;
 }
 
-/** The section's focus target (after a hand-over the reader lands here). */
-const sectionId = (sessionId: string) => `run-${sessionId}`;
+/** The section's focus target (a hand-over, and the hand-off door, land here). */
+const sectionId = sessionRunAnchor;
 
 export function SessionRunSection({
   sessionId,
@@ -144,6 +149,11 @@ export function SessionRunSection({
 }) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
+  // Arriving by the `session:hand-off` door: the reader is put on this panel.
+  useEffect(() => {
+    if (window.location.hash === `#${sectionId(sessionId)}`)
+      focusAnchor(sectionId(sessionId));
+  }, [sessionId, view.kind]);
   if (view.kind === "none") return null;
   if (view.kind === "ended") return <EndedRun view={view} locale={locale} />;
   if (view.kind === "unhanded")
@@ -965,6 +975,90 @@ function fixDoorLabel(kind: WakeFixDoorKind | undefined): string {
 }
 
 /**
+ * Why a handed agent nobody runs can't start, as the needs-you cards read it:
+ * its wake on the roster (one cached read) and the session page's fix door.
+ */
+function useNotRunningFix(agentUserId: string) {
+  const roster = trpc.agentUsers.roster.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+  const agentHref = objectPage("agent", agentUserId);
+  const fix = roster.data
+    ? notRunningFixOf(roster.data.agents, agentUserId, {
+        agentHref,
+        computerHref,
+        marketplaceHref: navHref("marketplace"),
+      })
+    : null;
+  return { roster, agentHref, fix };
+}
+
+/**
+ * A card with door buttons about a session nobody runs: when its reason is only
+ * the generic "Agent not running", the wake's reason takes that line and its
+ * fix page is offered. A specific reason (a cannot-run sentence) stays. No
+ * `agent` = any other card: nothing is read.
+ */
+export function WithWakeReason({
+  agent,
+  holds,
+  children,
+}: {
+  agent: { agentUserId: string } | null | undefined;
+  holds: readonly RequestRowPart[];
+  children: (holds: readonly RequestRowPart[], fix: ReactNode) => ReactNode;
+}) {
+  const generic = resolveWaitKindLabel("agent_not_running");
+  const isGeneric = (p: RequestRowPart) =>
+    p.kind === "text" && p.role === "reason" && p.text === generic;
+  if (!agent || !holds.some(isGeneric)) return <>{children(holds, null)}</>;
+  return (
+    <WakeReason agentUserId={agent.agentUserId}>
+      {(words, fix) =>
+        children(
+          words
+            ? holds.map((p) =>
+                isGeneric(p) && p.kind === "text" ? { ...p, text: words } : p
+              )
+            : holds,
+          fix
+        )
+      }
+    </WakeReason>
+  );
+}
+
+function WakeReason({
+  agentUserId,
+  children,
+}: {
+  agentUserId: string;
+  children: (words: string | null, fix: ReactNode) => ReactNode;
+}) {
+  const locale = useConsoleLocale();
+  const { fix } = useNotRunningFix(agentUserId);
+  return (
+    <>
+      {children(
+        fix?.why ? resolveAgentWakeRefusalLabel(fix.why, locale) : null,
+        fix?.door ? (
+          <Button
+            as={Link}
+            href={fix.door.href}
+            size="sm"
+            radius="md"
+            variant="flat"
+          >
+            {fixDoorLabel(fix.door.kind)}
+          </Button>
+        ) : null
+      )}
+    </>
+  );
+}
+
+/**
  * What a needs-you card about a handed session nobody runs carries
  * (`agent_not_running`): why its agent can't start, the agent (a door), and
  * the session page's own fix door (`notRunningFixOf`). It reads the roster
@@ -983,18 +1077,7 @@ export function NotRunningReason({
 }) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
-  const roster = trpc.agentUsers.roster.useQuery(undefined, {
-    staleTime: 30_000,
-    retry: false,
-  });
-  const agentHref = objectPage("agent", agent.agentUserId);
-  const fix = roster.data
-    ? notRunningFixOf(roster.data.agents, agent.agentUserId, {
-        agentHref,
-        computerHref,
-        marketplaceHref: navHref("marketplace"),
-      })
-    : null;
+  const { roster, agentHref, fix } = useNotRunningFix(agent.agentUserId);
   const name =
     agent.name?.trim() ||
     (fix?.own ? nameOf(fix.own) : resolveObjectNoun("agent"));

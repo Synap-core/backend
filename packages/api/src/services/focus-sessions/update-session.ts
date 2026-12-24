@@ -18,6 +18,7 @@ import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -114,6 +115,7 @@ import {
   carrySlotKeys,
   declaredSlotKey,
   deriveSlotKeys,
+  isRetiredSlot,
   storedTwins,
 } from "./slot-keys.js";
 import {
@@ -169,10 +171,7 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import {
-  notifySessionNeedsYou,
-  settleSessionNeedsYou,
-} from "./notify-needs-you.js";
+import { settleSessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -248,6 +247,7 @@ import {
   resolveOccurredAt,
   type Hold,
 } from "@synap-core/types/lifecycle";
+import { postRoomAskCards } from "./room-ask-card.js";
 
 export interface UpdateFocusSessionParams {
   sessionId: string;
@@ -1433,9 +1433,29 @@ export function declinedReaskLabels(
     .filter((item): item is OutputItem => {
       if (!item) return false;
       const twin = twinOf(item);
-      return isIdenticalReaskOfDecline(
-        twin as ReaskSlotLite | undefined,
-        { ...twin, ...item } as ReaskSlotLite
+      if (
+        isIdenticalReaskOfDecline(
+          twin as ReaskSlotLite | undefined,
+          { ...twin, ...item } as ReaskSlotLite
+        )
+      ) {
+        return true;
+      }
+      // A refusal that STANDS on a slot since withdrawn: the same words and ask
+      // under a NEW key (no twin) are still the refused ask, never a way round it.
+      const label = normalizeExpectedLabel(item.label);
+      return current.some(
+        (s) =>
+          isRetiredSlot(s) &&
+          normalizeExpectedLabel(s?.label) === label &&
+          isIdenticalReaskOfDecline(
+            s as ReaskSlotLite,
+            {
+              ...s,
+              ...item,
+              retiredAt: undefined,
+            } as ReaskSlotLite
+          )
       );
     })
     .map((item) => item.label);
@@ -1983,6 +2003,43 @@ export function droppedAskWarnings(
 }
 
 /**
+ * A key inside `ask` that no ask mode reads (a `subjectKey` put in the ask
+ * instead of on the outcome, a misspelt field): dropped by the wire parse and never
+ * read, so named back. The wire parse (`AskSchema`) STRIPS such a key, so this
+ * reads the RAW declaration, before the parse. One sentence per slot. Pure.
+ */
+export function unknownAskKeyWarnings(item: {
+  label?: unknown;
+  ask?: unknown;
+}): string[] {
+  const ask = item.ask as { mode?: unknown } | null | undefined;
+  if (!ask || typeof ask !== "object" || typeof item.label !== "string") {
+    return [];
+  }
+  const arm = (
+    AskSchema as unknown as {
+      options?: Array<{ shape: Record<string, { value?: unknown }> }>;
+    }
+  ).options?.find((o) => o.shape?.mode?.value === ask.mode);
+  if (!arm) return [];
+  const unknown = Object.keys(ask).filter((k) => !(k in arm.shape));
+  if (unknown.length === 0) return [];
+  const named = unknown.map((k) => `\`${k}\``).join(", ");
+  const onOutcome = unknown.filter((k) =>
+    (CLIENT_DECLARABLE_OUTPUT_FIELDS as readonly string[]).includes(k)
+  );
+  return [
+    `"${item.label}": ask.${unknown.join(", ask.")} ${
+      unknown.length === 1 ? "is" : "are"
+    } not an ask field and ${unknown.length === 1 ? "was" : "were"} not read (${named}).${
+      onOutcome.length > 0
+        ? ` ${onOutcome.map((k) => `\`${k}\``).join(", ")} belong${onOutcome.length === 1 ? "s" : ""} on the outcome itself, beside \`ask\`.`
+        : ""
+    }`,
+  ];
+}
+
+/**
  * What a `completeOutput` in the patch ACTUALLY did — the report that makes the
  * governance floor below observable to whoever asked.
  *
@@ -2266,6 +2323,8 @@ export function applyOutputMutations(
     let alreadyDone = 0;
     next = next.map((o, i) => {
       if (o.label !== label && keys[i] !== label) return o;
+      // A withdrawn namesake is a record: never claimed done beside the live one.
+      if (o.retiredAt != null) return o;
       if (o.owner === "human") {
         refused += 1;
         return o;
@@ -4231,6 +4290,8 @@ const applySessionUpdate = async (
   // The agent's own question withdrawn (`retireOutput`): its fact, owed with
   // the slot write, its room question closed in the same transaction.
   let ownAskWithdrawnOwed: OwedEvent | undefined;
+  // An AGENT's hand-off to the person, owed with the slot write.
+  let needsYouOwed: OwedEvent | null = null;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -4367,7 +4428,7 @@ const applySessionUpdate = async (
         });
       }
       // The one session status write when `set` carries a status.
-      return writeSessionPatch(tx, {
+      const rows = await writeSessionPatch(tx, {
         sessionId,
         set,
         actor: workUnitActorOf(userId, agentUserId),
@@ -4380,6 +4441,13 @@ const applySessionUpdate = async (
           ? { expectedStage: existing.currentStage ?? null }
           : {}),
       });
+      needsYouOwed = await oweSessionNeedsYou(tx, {
+        sessionId,
+        byAgent: !!agentUserId,
+        agentUserId,
+        reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
+      });
+      return rows;
     })
     .catch((err: unknown) => {
       // Moved between the read above and the write: the same conflict.
@@ -4409,7 +4477,9 @@ const applySessionUpdate = async (
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
     const grades = await fileDeclaredGradeSlots(sessionId, {
       asked: { userId, agentUserId: agentUserId ?? null },
+      handOff: { byAgent: !!agentUserId, agentUserId },
     });
+    await dispatchNeedsYou(grades.needsYou);
     askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
@@ -4419,6 +4489,15 @@ const applySessionUpdate = async (
       }
       outputsAfter = grades.outputs;
     }
+  }
+  // A link this write recorded on an output says so in the room.
+  if (outputsAfter.length > 0) {
+    const { recordLinkLines } = await import("./session-record-line.js");
+    await recordLinkLines({
+      sessionId,
+      before: outputsBefore,
+      after: outputsAfter,
+    });
   }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
@@ -4804,14 +4883,15 @@ const applySessionUpdate = async (
     onFile: onFile.filter((f) => f.skipped),
   });
 
-  // An AGENT that handed the person a slot tells them — once per session
-  // window. A no-op for the person's own write and for an unchanged array.
-  await notifySessionNeedsYou({
+  // Its question cards in the room (`outputsBefore` empty = nothing posed).
+  await postRoomAskCards({
     sessionId,
-    byAgent: !!agentUserId,
+    before: outputsBefore,
+    after: outputsAfter,
     agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
   });
+
+  await dispatchNeedsYou(needsYouOwed);
 
   // The row the FOLLOW wrote wins when there was one — it is strictly later
   // than `updated` and carries the `playbookId`, the merged criteria and the
