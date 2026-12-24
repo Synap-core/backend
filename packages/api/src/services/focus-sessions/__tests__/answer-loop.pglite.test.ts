@@ -476,7 +476,11 @@ describe("the answer loop", () => {
       slotLabel: `  ${LABEL} `,
     });
     expect(await metaOf(r.messageId)).toEqual({
-      roomPost: { kind: "question", slotLabel: LABEL },
+      roomPost: {
+        kind: "question",
+        slotLabel: LABEL,
+        slotKey: expect.any(String),
+      },
     });
   });
 
@@ -486,6 +490,7 @@ describe("the answer loop", () => {
     expect((await metaOf(qid))!.roomPost).toEqual({
       kind: "question",
       slotLabel: LABEL,
+      slotKey: expect.any(String),
     });
     // A HUMAN key forging an answered question gets no marker at all.
     const res = await send(app(), "POST", `/threads/${channelId}/messages`, {

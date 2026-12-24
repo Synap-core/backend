@@ -101,6 +101,7 @@ import {
   projects,
   proposals,
   users,
+  messages,
 } from "@synap/database/schema";
 import { db, registerWaitScheduler, setSessionStatus } from "@synap/database";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
@@ -334,6 +335,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // The room projector reads the room's cards before it says a close.
+    messages,
     // The outbox a Wait change owes its fact into (`WAIT_FACT_DOOR`).
     eventOutbox,
     projects,
