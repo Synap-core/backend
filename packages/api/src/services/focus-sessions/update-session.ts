@@ -115,6 +115,7 @@ import {
   carrySlotKeys,
   declaredSlotKey,
   deriveSlotKeys,
+  isRetiredSlot,
   storedTwins,
 } from "./slot-keys.js";
 import {
@@ -1431,9 +1432,26 @@ export function declinedReaskLabels(
     .filter((item): item is OutputItem => {
       if (!item) return false;
       const twin = twinOf(item);
-      return isIdenticalReaskOfDecline(
-        twin as ReaskSlotLite | undefined,
-        { ...twin, ...item } as ReaskSlotLite
+      if (
+        isIdenticalReaskOfDecline(
+          twin as ReaskSlotLite | undefined,
+          { ...twin, ...item } as ReaskSlotLite
+        )
+      ) {
+        return true;
+      }
+      // A refusal that STANDS on a slot since withdrawn: the same words and ask
+      // under a NEW key (no twin) are still the refused ask, never a way round it.
+      const label = normalizeExpectedLabel(item.label);
+      return current.some(
+        (s) =>
+          isRetiredSlot(s) &&
+          normalizeExpectedLabel(s?.label) === label &&
+          isIdenticalReaskOfDecline(s as ReaskSlotLite, {
+            ...s,
+            ...item,
+            retiredAt: undefined,
+          } as ReaskSlotLite)
       );
     })
     .map((item) => item.label);

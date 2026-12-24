@@ -315,8 +315,14 @@ describe("tripwire: expected-output write authority", () => {
         label: LABEL,
         [field]: FORGED[field],
       } as ExpectedOutput;
+      // As in the stamp case: a key is forged over a slot still in play.
+      const stored = storedSlot();
+      if (field === "key") {
+        delete stored.retiredAt;
+        delete stored.retiredReason;
+      }
       expect(
-        () => mergeExpectedOutputs([storedSlot()], [patch]),
+        () => mergeExpectedOutputs([stored], [patch]),
         `${field} was overwritable by a client patch`
       ).toThrow(/server-stamped/i);
     }

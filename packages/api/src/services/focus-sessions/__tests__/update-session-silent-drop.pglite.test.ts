@@ -1,6 +1,5 @@
 /**
- * `update_session` never answers "updated" for an outcome it did not file
- * without saying so (finding 45163b76). The REAL `updateFocusSession` and the
+ * A new outcome is never folded into a WITHDRAWN slot (finding 45163b76). The REAL `updateFocusSession` and the
  * REAL `resolveOutcomesUpdate` (the MCP `outcomes` upsert) on PGlite.
  *
  * Stubbed, and why: the harness of `merged-asks.pglite` (membrane granted,
@@ -162,13 +161,13 @@ vi.mock("../provide-ref.js", () => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
-  unknownAskKeyWarnings,
+  declinedReaskLabels,
+  mergeExpectedOutputs,
   updateFocusSession,
 } from "../update-session.js";
-import {
-  resolveOutcomesUpdate,
-  unfiledOutcomeWarnings,
-} from "../outcome-declarations.js";
+import { resolveOutcomesUpdate } from "../outcome-declarations.js";
+import { selectSlotToAnswer } from "../answer-slot.js";
+import { askFingerprint } from "@synap-core/types/ask";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -250,86 +249,118 @@ beforeEach(async () => {
   await q(`delete from lifecycle_transition_outbox`);
 });
 
-describe("an outcome the door did not file is said, never silent", () => {
-  it("retireOutput + a new outcome in one call: the new one lands", async () => {
+describe("a new outcome never folds into a withdrawn slot", () => {
+  it("retireOutput + a new outcome of other words in one call: the new one lands", async () => {
     const id = await session();
-    expect((await sendOutcomes(id, [outcome("a")])).status).toBe("updated");
+    await sendOutcomes(id, [outcome("a")]);
     const res = await sendOutcomes(id, [outcome("a2")], { retireOutput: "a" });
     expect((await slot(id, "a"))?.retiredAt).toBeTruthy();
-    const filed = await slot(id, "a2");
-    expect(
-      filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")
-    ).toBe("card");
+    expect((await slot(id, "a2"))?.retiredAt).toBeUndefined();
+    expect(res.warnings ?? []).toEqual([]);
   });
 
-  it("the same outcome in a LATER call lands", async () => {
+  it("a new key under the SAME label as a withdrawn slot, in a later call: a live slot of its own", async () => {
     const id = await session();
     await sendOutcomes(id, [outcome("a")]);
     await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
-    const res = await sendOutcomes(id, [outcome("a2")]);
+    await sendOutcomes(id, [outcome("a2", { label: "Rotate a" })]);
     const filed = await slot(id, "a2");
-    expect(
-      filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")
-    ).toBe("card");
+    expect(filed).toBeDefined();
+    expect(filed?.retiredAt).toBeUndefined();
+    // The withdrawn record is untouched, beside it.
+    expect((await slot(id, "a"))?.retiredAt).toBeTruthy();
   });
 
-  it("a subjectKey inside the ask is named (the wire parse strips it, so the RAW declaration is read)", () => {
-    const raw = outcome("b", {
-      subjectKey: undefined,
-      ask: { mode: "act", steps: ["Rotate it"], subjectKey: SUBJECT },
-    });
-    const said = unknownAskKeyWarnings(raw).join("\n");
-    expect(said).toContain("ask.subjectKey");
-    expect(said).toContain("belongs on the outcome");
-    // A clean ask says nothing; a misspelt field is named without the hint.
-    expect(unknownAskKeyWarnings(outcome("c"))).toEqual([]);
-    expect(
-      unknownAskKeyWarnings({
-        label: "x",
-        ask: { mode: "act", stepz: [] },
-      }).join("\n")
-    ).toContain("ask.stepz");
-  });
-
-  it("an outcome that names a withdrawn slot's KEY is said, not 'updated' in silence", async () => {
+  it("an outcome under another key and the label of a LIVE slot updates that slot (no second card)", async () => {
     const id = await session();
     await sendOutcomes(id, [outcome("a")]);
     await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
-    const again = [outcome("a")];
-    const res = await sendOutcomes(id, again);
-    const said = unfiledOutcomeWarnings(
-      again as never,
-      await stored(id),
-      []
-    ).join("\n");
-    expect(res.status).toBe("updated");
-    expect(said).toContain("withdrew");
-    expect(said).toContain("NEW key");
+    await sendOutcomes(id, [outcome("a2", { label: "Rotate a" })]);
+    const before = (await stored(id)).length;
+    await sendOutcomes(id, [
+      outcome("a3", { label: "Rotate a", why: "Changed my mind" }),
+    ]);
+    expect((await stored(id)).length).toBe(before);
+    expect((await slot(id, "a2"))?.why).toBe("Changed my mind");
+    expect(await slot(id, "a3")).toBeUndefined();
   });
 
-  it("a new key under the label of a retired slot lands, or says why not", async () => {
+  it("keepUnlisted (an agent key\u2019s list): a new key over a withdrawn label is appended, the record kept", async () => {
     const id = await session();
     await sendOutcomes(id, [outcome("a")]);
     await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
-    const res = await sendOutcomes(id, [outcome("a2", { label: "Rotate a" })]);
-    const filed = await slot(id, "a2");
-    expect(
-      filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")
-    ).toBe("card");
+    const current = await stored(id);
+    const merged = mergeExpectedOutputs(
+      current as never,
+      [
+        {
+          kind: "access",
+          label: "Rotate a",
+          owner: "human",
+          blockedReason: "physical",
+          why: "again",
+          key: "a-again",
+        },
+      ] as never,
+      { keepUnlisted: true }
+    ) as ExpectedOutput[];
+    expect(merged).toHaveLength(current.length + 1);
+    expect(merged.find((o) => o.key === "a")?.retiredAt).toBeTruthy();
+    const added = merged.find((o) => o.key === "a-again");
+    expect(added?.retiredAt).toBeUndefined();
   });
 
-  it("a second session merged into the first: re-filed after a retire, it says so", async () => {
-    const first = await session();
-    await sendOutcomes(first, [outcome("a")]);
-    const second = await session();
-    const merged = await sendOutcomes(second, [outcome("a")]);
-    expect((merged.warnings ?? []).join("\n")).toContain("already asks");
-    const res = await sendOutcomes(second, [outcome("a2")], {
-      retireOutput: "a",
-    });
-    const filed = await slot(second, "a2");
+  it("the ANSWER door picks the live slot when a withdrawn namesake comes first", async () => {
+    const id = await session();
+    await sendOutcomes(id, [outcome("a")]);
+    await sendOutcomes(id, [outcome("x")], { retireOutput: "a" });
+    await sendOutcomes(id, [outcome("a2", { label: "Rotate a" })]);
+    const outputs = await stored(id);
+    // The card the person sees carries only the label.
+    const picked = selectSlotToAnswer(outputs, "Rotate a");
+    expect(picked).toEqual({ index: outputs.findIndex((o) => o.key === "a2") });
+  });
+
+  it("a refusal that stands on a since-withdrawn slot is not a way round the guard under a new key", async () => {
+    const ask = { mode: "act", steps: ["Rotate it"] } as never;
+    const refused = {
+      kind: "access",
+      label: "Rotate a",
+      owner: "agent",
+      blockedReason: "physical",
+      why: "x",
+      key: "a",
+      ask,
+      answer: {
+        text: "Refused",
+        messageId: null,
+        answeredBy: USER,
+        answeredAt: "2026-12-01T00:00:00.000Z",
+        value: { type: "declined", reason: "no" },
+        askFingerprint: askFingerprint(ask),
+      },
+      retiredAt: "2026-12-02T00:00:00.000Z",
+      retiredReason: "withdrawn",
+    } as unknown as ExpectedOutput;
+    const again = {
+      kind: "access",
+      label: "Rotate a",
+      owner: "human",
+      blockedReason: "physical",
+      why: "x",
+      key: "a-again",
+      ask,
+    } as unknown as ExpectedOutput;
+    expect(declinedReaskLabels([refused] as never, [again] as never)).toEqual([
+      "Rotate a",
+    ]);
+    // Control: another ask under the new key is not the refused one.
     expect(
-      filed && !filed.retiredAt ? "card" : (res.warnings ?? []).join("\n")
-    ).not.toBe("");
+      declinedReaskLabels(
+        [refused] as never,
+        [{ ...again, ask: { mode: "act", steps: ["Other"] } }] as never
+      )
+    ).toEqual([]);
   });
 });
+
