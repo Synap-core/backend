@@ -232,13 +232,13 @@ export interface SourceFeedPage {
 
 // ── The cursor: (time in microseconds, id), newest first ────────────────────────
 
-interface Key {
+export interface Key {
   /** Microseconds since the epoch: `events.timestamp` keeps microseconds. */
   us: bigint;
   id: string;
 }
 
-const UUID_RE =
+export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function encodeFeedCursor(key: Key): string {
@@ -267,12 +267,12 @@ function olderThan(a: Key, c: Key): boolean {
 }
 
 /** Microseconds of a column, as text (a bigint keeps them exact). */
-function usOf(column: AnyColumn): SQL<string> {
+export function usOf(column: AnyColumn): SQL<string> {
   return drizzleSql<string>`(floor(extract(epoch from ${column}) * 1000000))::bigint::text`;
 }
 
 /** `(time, id) < cursor` for a stream ordered newest first. */
-function beforeCursor(
+export function beforeCursor(
   time: typeof events.timestamp | typeof proposals.createdAt,
   id: typeof events.id | typeof proposals.id,
   cursor: Key | null
@@ -285,7 +285,7 @@ function usFromIso(iso: string): bigint {
   return BigInt(new Date(iso).getTime()) * 1000n;
 }
 
-function isoFromUs(us: bigint): string {
+export function isoFromUs(us: bigint): string {
   return new Date(Number(us / 1000n)).toISOString();
 }
 

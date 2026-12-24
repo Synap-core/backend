@@ -37,6 +37,12 @@ export const en = {
   "role.member.editor.line": "Changes what is in their spaces.",
   "role.member.viewer.line": "Sees their spaces.",
 
+  // Roles over the whole pod (Owner and Admin are the vocabulary's words).
+  "role.pod.member.name": "Member",
+  "role.pod.owner.line": "Owns the pod: everything in it.",
+  "role.pod.admin.line": "Runs the pod: everything in it.",
+  "role.pod.member.line": "Access comes from their spaces.",
+
   // A custom role with no description: what it allows, from its levels.
   "role.summary.full": "Everything in {areas}",
   "role.summary.change": "Changes {areas}",
@@ -100,6 +106,11 @@ export const fr: Catalog<typeof en> = {
   "role.member.admin.line": "Gère un espace : tout ce qu’il contient.",
   "role.member.editor.line": "Modifie ce que contiennent ses espaces.",
   "role.member.viewer.line": "Voit ses espaces.",
+
+  "role.pod.member.name": "Membre",
+  "role.pod.owner.line": "Possède le pod : tout ce qu’il contient.",
+  "role.pod.admin.line": "Gère le pod : tout ce qu’il contient.",
+  "role.pod.member.line": "Son accès vient de ses espaces.",
 
   "role.summary.full": "Tout dans {areas}",
   "role.summary.change": "Modifie {areas}",

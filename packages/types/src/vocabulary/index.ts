@@ -1467,6 +1467,8 @@ export function buildObjectActionTitle(params: {
   // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
   // wrapping it again read "Create Create Knowledge …".
   if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
+  if (actionToken === "decide" && isRealisedDecisionName(objectName ?? ""))
+    return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
     return lead ? t("vocabulary.title.lead", { verb, name: lead }) : verb;
@@ -1618,6 +1620,23 @@ export function isMachineToken(raw: string, noun = ""): boolean {
     noun !== "" &&
     noun === resolveObjectNoun("capability")
   );
+}
+
+/**
+ * The name of a proposed decision whose realising fact was seen: the whole
+ * row title ({@link buildObjectActionTitle} does not wrap it in "Decide").
+ */
+export function realisedDecisionName(ref: string, title: string): string {
+  const name = title.trim();
+  return `${REALISED_LEAD}${ref}${REALISED_ASK}${name ? ` "${name}"` : ""}`;
+}
+
+const REALISED_LEAD = "Done in ";
+const REALISED_ASK = ": accept it?";
+
+/** A {@link realisedDecisionName}. Plain string reads: a title is input. */
+function isRealisedDecisionName(name: string): boolean {
+  return name.startsWith(REALISED_LEAD) && name.includes(REALISED_ASK);
 }
 
 /**
@@ -3584,6 +3603,10 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   code: "Code",
   flowDefinition: "Steps",
   triggerConfig: "Trigger",
+  // A playbook's.
+  goalTemplate: "Goal",
+  subjectProfile: "What it works on, and when it starts",
+  "metadata.goal": "Goal settings",
   providerSpec: "Provider",
   config: "Settings",
   query: "Query",
@@ -3606,6 +3629,8 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   launch: "How a person starts it",
   reopen: "How a conversation is reopened",
   doors: "How it reaches the pod",
+  mark: "Its logo",
+  connect: "How a person connects it",
 };
 
 export function resolvePackageFieldLabel(key: string): string {
@@ -4692,6 +4717,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
+    "approved-skill-edit": "Changing a skill or rule you approved",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",

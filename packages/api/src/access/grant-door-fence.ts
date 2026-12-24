@@ -1476,6 +1476,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `/connectors/broker-diagnostics` (pod admin only) and
   // `/connectors/connections/:provider` stay unclassified: they are not the
   // health read.
+  // GET /connectors/sources/:id/items (Sources S6b): what one feed source
+  // brought. Three reads, each through the access layer's grant-aware
+  // predicate: the source (`source`), the arrival events of its subscriptions
+  // (`event`) and the records they made (`entity`). The subscription ids are
+  // read by the source's id once it is visible. A key bounded on any of the
+  // three could not see every row the route returns by the same rule, so it is
+  // declared READS: a fenced key passes only when one scope reads all three
+  // unnarrowed.
+  [route("/connectors/sources/:id/items"), READS("source", "event", "entity")],
   [/^\/connectors\/sync-status\/?$/, PERSON("tool")],
   [/^\/connectors\/providers\/?$/, PERSON("tool")],
   // Which agents the person has (id, name, agent type, presence; never a

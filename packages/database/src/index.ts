@@ -71,6 +71,7 @@ export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";
 export * from "./utils/api-usage.js";
 export * from "./utils/server-faults.js";
+export * from "./utils/perf-report.js";
 export * from "./utils/listable-entity.js";
 export * from "./utils/grant-read-hook.js";
 export * from "./utils/exposure-policy-settings.js";
@@ -398,6 +399,7 @@ export {
   upsertPack,
   removePack,
   withPack,
+  firstInstallMark,
   isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
@@ -454,12 +456,52 @@ export {
   reconcileWorkspaceFromDefinition,
   homeTileKey,
   nextWorkspaceCapabilities,
+  templateLinkKey,
+  templateLinkWords,
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
 } from "./utils/reconcile-workspace-from-definition.js";
-export { lifecycleRefusalLines } from "./utils/lifecycle-convergence.js";
+export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
+export {
+  FORMER_NAMES_MAX,
+  VIEW_NAME_STAMP_KEY,
+  TEMPLATE_ITEMS_MAX,
+  decideTemplateName,
+  pickTemplateItemRow,
+  readFormerNames,
+  sureFormerNames,
+  templateNameKey,
+  templateNamesOffered,
+  viewNameStamp,
+  type TemplateNameChange,
+} from "./utils/template-item-name.js";
+export {
+  TemplateNameMovedError,
+  applyTemplateNames,
+  readTemplateNames,
+  rememberDeclinedItems,
+  stampTemplateNames,
+  type TemplateNames,
+  type TemplateNamesSource,
+} from "./utils/template-names.js";
+export {
+  accessKey,
+  addTemplateGiven,
+  AUTOMATIONS_LISTED,
+  answerTemplateItems,
+  carryFormerNames,
+  hasTemplateRecord,
+  nextTemplateGiven,
+  recordTemplateGiven,
+  templateItemChoiceId,
+  templateItemKey,
+  templateWaits,
+  type TemplateGiven,
+  type TemplateItemLeft,
+  type TemplateItemsSeen,
+} from "./utils/template-given.js";
 export {
   readRequiredLinkMark,
   withRequiredLinkMark,
@@ -529,6 +571,7 @@ export {
   claimTransitionOutbox,
   settleTransitionOutbox,
   listDueTransitions,
+  listUndeliveredTransitionsOf,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
@@ -542,6 +585,7 @@ export {
   freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
+  undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -670,6 +714,7 @@ export {
   type SetRunStatusResult,
 } from "./services/lifecycle/run-status.js";
 export {
+  PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
   type AutomationStatusWriter,

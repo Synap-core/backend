@@ -30,7 +30,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, eq, entities } from "@synap/database";
+import { db, eq, entities, focusSessions } from "@synap/database";
 import type { ExpectedOutput, SlotAnswer, LinkInput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
@@ -143,6 +143,13 @@ export async function fileAnswerDecision(p: {
         properties,
         deleteProperties
       );
+      // "Not what I said" on a decision recorded from their answer
+      // (`cited-answer.ts`): said in the room the agent reads.
+      if (
+        existing.answerQuote &&
+        draft.properties.decisionStatus === "rejected"
+      )
+        await sayRejected(p, draft.title);
       return { status: "updated", decisionId: p.slot.decisionId };
     } catch (err) {
       return failed(err, p, "update");
@@ -195,6 +202,34 @@ export async function fileAnswerDecision(p: {
     );
   }
   return { status: "filed", decisionId, slotStamped };
+}
+
+/** Best-effort: the answer and the rejection are already recorded. */
+async function sayRejected(
+  p: { userId: string; session: { id: string } },
+  title: string
+): Promise<void> {
+  try {
+    const [row] = await db
+      .select({ channelId: focusSessions.channelId })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.session.id))
+      .limit(1);
+    if (!row?.channelId) return;
+    const { postChannelMessage } = await import("../messaging/post-message.js");
+    await postChannelMessage({
+      channelId: row.channelId,
+      content: `Not what I said. The decision “${title}” is rejected.`,
+      role: "user",
+      triggerAI: false,
+      userId: p.userId,
+    });
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: p.session.id },
+      "decision rejected, but the room line failed"
+    );
+  }
 }
 
 function failed(

@@ -123,7 +123,7 @@ import {
   newlyBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
 import {
   mergeExpectedOutputs,
   sanitizeDeclaredOutputs,
@@ -142,6 +142,7 @@ import {
   FOLLOWED_VIA_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
 } from "./follow-markers.js";
+import { postRoomAskCards } from "./room-ask-card.js";
 export {
   FOLLOWED_AT_METADATA_KEY,
   FOLLOWED_VIA_ATTACH,
@@ -539,7 +540,8 @@ export async function followPlaybook(
   // Diffed against the LOCKED base inside the transaction, so only slots THIS
   // attach blocked count — a slot already owed stays the block that filed it.
   let blockedByThisAttach: ReturnType<typeof newlyBlockedSlots> = [];
-  // The same locked base + merge, for the needs-you notification below.
+  // The slots before and after this follow, for the room's question cards
+  // posted after commit (room-ask-card).
   let outputsBefore: ExpectedOutput[] = [];
   let outputsAfter: ExpectedOutput[] = [];
   const followTx = db.transaction(async (tx) => {
@@ -714,7 +716,18 @@ export async function followPlaybook(
       definitionSnapshot: buildDefinitionSnapshot(playbook),
     });
 
+    // An AGENT's follow that landed person-owned slots (a playbook step
+    // declared `owner: "human"`, an unanswered required param) tells the
+    // person. The person following a playbook themselves is not news.
+    const needsYou = await oweSessionNeedsYou(tx, {
+      sessionId,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: currentOutputs, after: nextOutputs },
+    });
+
     return {
+      needsYou,
       updated: row,
       addedCriteria: nextCriteria.length - currentCriteria.length,
       addedOutputs: added.length,
@@ -741,15 +754,14 @@ export async function followPlaybook(
     slots: blockedByThisAttach,
   });
 
-  // An AGENT's follow that landed person-owned slots (a playbook step declared
-  // `owner: "human"`, an unanswered required param) tells the person — once
-  // per session window. The person following a playbook themselves is not news.
-  await notifySessionNeedsYou({
+  await postRoomAskCards({
     sessionId,
-    byAgent: !!agentUserId,
+    before: outputsBefore,
+    after: outputsAfter,
     agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
   });
+
+  await dispatchNeedsYou(txResult.needsYou);
 
   // GRADES DECLARED UP FRONT (W5): the playbook's criteria merged above may
   // declare grades the person gives on an output; their slots are filed now,

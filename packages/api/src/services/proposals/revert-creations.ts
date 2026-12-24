@@ -377,10 +377,21 @@ export async function revertProposalCreations(args: {
   ) => Promise<void>;
   database?: typeof db;
 }): Promise<ProposalCreationsRevert> {
-  const { proposal, plan, userId } = args;
+  const { proposal, userId } = args;
   const database = args.database ?? db;
   const record = ((proposal.data as { materialized?: unknown } | null)
     ?.materialized ?? {}) as CompleteMaterializedRecord;
+  // A session taken back out of a goal: what followed it there goes with it,
+  // and a goal that has ended refuses (`goal-filing-undo.ts`).
+  const { withGoalFilingUndo } = await import("../tracks/goal-filing-undo.js");
+  const plan = await withGoalFilingUndo(
+    args.plan,
+    // A run the pod filed was born in the goal: everything under it followed.
+    (proposal.data as { filedBecause?: unknown } | null)?.filedBecause ||
+      !record.stampedAt
+      ? null
+      : new Date(record.stampedAt)
+  );
   const outcomeOf = (result: SafeRevertResult): ProposalCreationsRevert => {
     const undone = undoneRecord(result.reverted);
     return {

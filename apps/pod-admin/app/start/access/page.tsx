@@ -5,9 +5,9 @@
  *
  * Server component. Asks the pod where this person is
  * (`onboarding.startState`): a FAILED read lands on Home with the failure
- * shown, a finished journey goes Home, and the work question comes first
- * (`stepPageDestination`). Each way is added through its own door
- * (`AccessStepForm`).
+ * shown, and the work question comes first (`accessPageDestination`); a
+ * finished journey may revisit this last chapter. Each way is added through
+ * its own door (`AccessStepForm`, `KeepYourAccess`).
  *
  * Admin-tier (the default for an unlisted path, `lib/route-policy.ts`).
  */
@@ -17,7 +17,8 @@ import { redirect } from "next/navigation";
 import { callPodQuery } from "../../../lib/pod-trpc";
 import { podHostOf } from "../_lib/pod-host";
 import { StartIsland } from "../_lib/start-island";
-import { stepPageDestination, type StartState } from "../_lib/start-model";
+import type { StartState } from "../_lib/start-model";
+import { accessPageDestination } from "./_lib/access-model";
 import { AccessStepForm } from "./AccessStepForm";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export default async function StartAccessPage() {
     undefined,
     h
   );
-  const destination = stepPageDestination(read);
+  const destination = accessPageDestination(read);
   if (destination.kind === "redirect") redirect(destination.href);
 
   const email = h.get("x-pod-admin-email");
@@ -39,7 +40,7 @@ export default async function StartAccessPage() {
       podHost={podHostOf(h)}
       identity={email ?? undefined}
     >
-      <AccessStepForm email={email || null} />
+      <AccessStepForm revisit={destination.revisit} />
     </StartIsland>
   );
 }

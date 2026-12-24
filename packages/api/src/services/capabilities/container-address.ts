@@ -15,7 +15,14 @@
  * therefore goes through `resolveOrCreateContainer`, which resolves the address
  * first and treats a lost race as a resolve rather than an error.
  */
-import { and, eq, isNull, ownerAndActor } from "@synap/database";
+import {
+  and,
+  drizzleSql,
+  eq,
+  isNull,
+  or,
+  ownerAndActor,
+} from "@synap/database";
 import type { db as Db } from "@synap/database";
 // Tables come from the schema entrypoint, operators/db from the barrel — the
 // convention every router here already follows.
@@ -31,13 +38,45 @@ export function containerScopeWhere(workspaceId: string | null | undefined) {
     : isNull(capabilities.workspaceId);
 }
 
+/** Synap's own catalog, as recorded on what it installed. */
+export const SYNAP_CATALOG = "synap";
+/** The container metadata key that records the catalog it came from. */
+export const CATALOG_SOURCE_KEY = "catalogSource";
+
 /**
- * ADDRESS first, then name. `name` is a DISPLAY string upstream is free to
- * change, and a renamed template used to mint a second container; `templateKey`
- * is the stable address the unique index is built on. Name+scope stays as the
- * fallback so a pre-0242 container (stamped in `metadata` but with a NULL
- * column) is still reused — the caller's stamp then fills the column in and it
- * converges to address-resolution on the next pass.
+ * Is a container from this catalog? A person's own definition, and a record
+ * written before the source was kept, count as Synap's: only a catalog a
+ * person added is told apart.
+ */
+export function isFromCatalog(
+  container: { metadata: unknown },
+  source: string | null | undefined
+): boolean {
+  const recorded = (container.metadata as Record<string, unknown> | null)?.[
+    CATALOG_SOURCE_KEY
+  ];
+  return (
+    (typeof recorded === "string" ? recorded : SYNAP_CATALOG) ===
+    (source ?? SYNAP_CATALOG)
+  );
+}
+
+/** The containers installed from this template key, whatever their scope. */
+export function installedFromKeyWhere(templateKey: string) {
+  return or(
+    eq(capabilities.templateKey, templateKey),
+    // One stamped before the column (0242) was filled.
+    and(
+      isNull(capabilities.templateKey),
+      drizzleSql`${capabilities.metadata}->>'templateKey' = ${templateKey}`
+    )
+  );
+}
+
+/**
+ * The container at an ADDRESS: its template key, from its catalog (`source`),
+ * in a scope. A name is a display string: only a container made by hand, with
+ * no template key, is looked up by it.
  */
 export async function findContainerByAddress(
   db: DbLike,
@@ -45,16 +84,22 @@ export async function findContainerByAddress(
     templateKey?: string | null;
     name?: string | null;
     workspaceId?: string | null;
+    source?: string | null;
   }
 ): Promise<CapabilityRow | undefined> {
   const scope = containerScopeWhere(args.workspaceId);
   if (args.templateKey) {
-    const [byAddress] = await db
+    // One by its column, or one from before it (the column wins).
+    const found = (await db
       .select()
       .from(capabilities)
-      .where(and(eq(capabilities.templateKey, args.templateKey), scope))
-      .limit(1);
-    if (byAddress) return byAddress as CapabilityRow;
+      .where(and(installedFromKeyWhere(args.templateKey), scope))
+      .limit(2)) as CapabilityRow[];
+    const byAddress =
+      found.find((c) => c.templateKey === args.templateKey) ?? found[0];
+    return byAddress && isFromCatalog(byAddress, args.source)
+      ? byAddress
+      : undefined;
   }
   if (!args.name) return undefined;
   const [byName] = await db
@@ -63,6 +108,25 @@ export async function findContainerByAddress(
     .where(and(eq(capabilities.name, args.name), scope))
     .limit(1);
   return byName as CapabilityRow | undefined;
+}
+
+/**
+ * Is the capability a package builds on, or requires, here? One from the
+ * package's own catalog counts, and so does Synap's.
+ */
+export async function findInstalledFor(
+  db: DbLike,
+  args: {
+    templateKey: string;
+    workspaceId: string | null;
+    /** The catalog of the package that asks. */
+    source: string | null | undefined;
+  }
+): Promise<CapabilityRow | undefined> {
+  const own = await findContainerByAddress(db, args);
+  return own || !args.source || args.source === SYNAP_CATALOG
+    ? own
+    : findContainerByAddress(db, { ...args, source: SYNAP_CATALOG });
 }
 
 export type ContainerInsert = {
@@ -74,6 +138,11 @@ export type ContainerInsert = {
   description?: string | null;
   templateKey?: string | null;
   metadata?: Record<string, unknown>;
+};
+
+const recordedSource = (metadata: Record<string, unknown> | undefined) => {
+  const source = metadata?.[CATALOG_SOURCE_KEY];
+  return typeof source === "string" ? source : null;
 };
 
 /**
@@ -90,6 +159,7 @@ export async function resolveOrCreateContainer(
     templateKey: values.templateKey,
     name: values.name,
     workspaceId: values.workspaceId,
+    source: recordedSource(values.metadata),
   });
   if (existing) return { container: existing, status: "reused" };
 
@@ -115,6 +185,7 @@ export async function resolveOrCreateContainer(
     templateKey: values.templateKey,
     name: values.name,
     workspaceId: values.workspaceId,
+    source: recordedSource(values.metadata),
   });
   if (raced) return { container: raced, status: "reused" };
   throw new Error(

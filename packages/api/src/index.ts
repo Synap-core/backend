@@ -67,6 +67,7 @@ export {
   getAgentIdBySlug,
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
+export { mcpToolTimings } from "./routers/mcp/tool-timings.js";
 export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
@@ -184,6 +185,9 @@ export { healthRouter } from "./routers/health.js";
 export { projectsRouter } from "./routers/projects.js";
 export { sourceConfigsRouter } from "./routers/source-configs.js";
 export { adminSourceConfigsRouter } from "./routers/admin-source-configs.js";
+// The code-host events the Control Plane forwards (POST /api/code-host/events).
+export { codeHostEventsRouter } from "./routers/code-host-events.js";
+export { registerCodeHostDeliveryHandler } from "./services/github/code-host-delivery.js";
 export {
   DeliveryService,
   type DeliveryRequest,
@@ -577,6 +581,7 @@ export {
 // widen-lane scanner) still reaches the pod owner + admins without jobs ever
 // importing api. Called from apps/api/src/index.ts.
 export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposal-reactor.js";
+export { registerProposalSettleReactor } from "./notifications/proposal-settle-reactor.js";
 // Same boot-time IoC for the session unblock notification: the close door emits
 // `focus_session.closed`, this reactor derives whether the LAST open blocker
 // just went away and notifies once. See session-unblock-reactor.ts.
@@ -712,8 +717,11 @@ export { registerClosingReportReactor } from "./services/session-document/closin
 export { registerDocumentDiagnosticsReactor } from "./services/document-patch/diagnostics-reactor.js";
 // The needs-you projection: facts that change a row queue a job; apps/api
 // fills the @synap/jobs `registerNeedsYouProjector` slot with `projectFact`.
+// Every `session.needs_you` push is its fact's reaction (needs-you-raised.ts).
+export { registerSessionNeedsYouReactor } from "./services/focus-sessions/needs-you-raised.js";
 export { registerNeedsYouProjectionReactor } from "./services/signals/attention-projection/reactor.js";
 export { projectFact as projectNeedsYouFact } from "./services/signals/attention-projection/project-subject.js";
+export { runNeedsYouShadowTick } from "./services/signals/attention-projection/shadow.js";
 export { scanBrokenAutomations } from "./services/automations/scan-broken-automations.js";
 export {
   runEventEnd,
@@ -828,7 +836,13 @@ export {
 } from "./services/reconcile-installed-packs.js";
 export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
-export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export {
+  baseDefaultsVersion,
+  isSuperseded,
+  noteBaseDefaultsAtStart,
+  reconcileBaseDefaults,
+} from "./services/template-apply/base-defaults.js";
+export { templateGuessOf } from "./services/template-apply/template-guess.js";
 export { leaveAsIsAtStart } from "./services/template-apply/start-left-as-is.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";

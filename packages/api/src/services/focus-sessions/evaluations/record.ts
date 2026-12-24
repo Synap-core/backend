@@ -33,6 +33,7 @@
  * cannot both read "1 attempt so far" and write a third.
  */
 
+import { oweSessionNeedsYou } from "../needs-you-raised.js";
 import {
   db,
   focusSessions,
@@ -55,6 +56,7 @@ import {
 import {
   CRITERION_SLOT_KIND,
   computeSessionVerdict,
+  isTerminalSessionStatus,
   latestEvaluationPerCriterion,
   resolveSessionTitle,
   type EvaluationVerdict,
@@ -106,6 +108,18 @@ export function isClippedUnmeasured(
   );
 }
 
+/** A judge grade given late to an old run (`BACKFILL_GRADE_EVIDENCE`, `@synap/jobs`). */
+function isBackfillGrade(row: {
+  evaluatorKind: string;
+  evidence?: unknown;
+}): boolean {
+  return (
+    row.evaluatorKind === "judge" &&
+    (row.evidence as { backfill?: unknown } | null | undefined)?.backfill ===
+      true
+  );
+}
+
 /**
  * THE rule for how far a criterion's non-human checks have gone, read by the
  * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
@@ -115,7 +129,8 @@ export function isClippedUnmeasured(
  * `spentAt` = the rows of the bound reached (the counted checks for
  * `attempts`, the clipped verdicts for `clipped`), never the two added: a
  * clipped verdict is not a failed check, so "checked N times and still not
- * passing" counts only the counted ones.
+ * passing" counts only the counted ones. A grade given late to an old run
+ * counts for neither: nobody was working on the criterion.
  */
 export function criterionAttempts(
   rows: ReadonlyArray<
@@ -130,7 +145,7 @@ export function criterionAttempts(
   let attempts = 0;
   let clipped = 0;
   for (const r of rows) {
-    if (r.evaluatorKind === "human") continue;
+    if (r.evaluatorKind === "human" || isBackfillGrade(r)) continue;
     if (isClippedUnmeasured(r)) clipped++;
     else attempts++;
   }
@@ -269,6 +284,23 @@ export async function recordSessionEvaluation(
       )
       .for("update");
     if (!session) return { status: "not_found" as const };
+    // An old run's late grade is read again under the row lock, after the
+    // judge answered. Meanwhile the session may have joined a goal (a pass
+    // there asks the goal's judge) or been continued (a pass could advance its
+    // live step).
+    if (isBackfillGrade(params)) {
+      const moved = session.trackId
+        ? "is in a goal now"
+        : !isTerminalSessionStatus(session.status)
+          ? "was continued"
+          : null;
+      if (moved) {
+        return {
+          status: "refused" as const,
+          reason: `This session ${moved}: an old run is not graded there.`,
+        };
+      }
+    }
 
     const criterion = readCriteria(session.criteria).find(
       (c) => c.key === criterionKey
@@ -554,11 +586,18 @@ export async function fileDeclaredGradeSlots(
      * `askedOwed` (`dispatchOwed`). Absent: none owed.
      */
     asked?: { userId: string; agentUserId: string | null };
+    /**
+     * Who hands the grade cards to the person: the needs-you fact is owed in
+     * this write's transaction, and the caller delivers `needsYou`
+     * (`dispatchNeedsYou`). Absent: the person is not told.
+     */
+    handOff?: { byAgent: boolean; agentUserId?: string | null };
   } = {}
 ): Promise<{
   filed: string[];
   outputs: ExpectedOutput[] | null;
   askedOwed: OwedEvent[];
+  needsYou?: OwedEvent | null;
   error?: string;
 }> {
   let askedOwed: OwedEvent[] = [];
@@ -583,7 +622,8 @@ export async function fileDeclaredGradeSlots(
         .map((r) => r.criterionKey)
     );
     let result: ReturnType<typeof reconcileGradeSlots> = null;
-    const asked = opts.asked;
+    const { asked, handOff } = opts;
+    let needsYou: OwedEvent | null = null;
     await updateExpectedOutputsLocked(
       sessionId,
       (current) => {
@@ -595,16 +635,25 @@ export async function fileDeclaredGradeSlots(
             })
           : null;
       },
-      asked
+      asked || handOff
         ? {
             owe: async (tx, slots) => {
-              askedOwed = await oweSlotsAsked(tx, {
-                userId: asked.userId,
-                sessionId,
-                before: slots.before,
-                after: slots.after,
-                agentUserId: asked.agentUserId,
-              });
+              if (asked) {
+                askedOwed = await oweSlotsAsked(tx, {
+                  userId: asked.userId,
+                  sessionId,
+                  before: slots.before,
+                  after: slots.after,
+                  agentUserId: asked.agentUserId,
+                });
+              }
+              if (handOff) {
+                needsYou = await oweSessionNeedsYou(tx, {
+                  sessionId,
+                  ...handOff,
+                  reason: { kind: "slots", ...slots },
+                });
+              }
             },
           }
         : {}
@@ -618,6 +667,7 @@ export async function fileDeclaredGradeSlots(
     });
     return {
       filed: written.filed,
+      needsYou,
       outputs: Array.isArray(row?.expectedOutputs)
         ? (row.expectedOutputs as ExpectedOutput[])
         : written.outputs,

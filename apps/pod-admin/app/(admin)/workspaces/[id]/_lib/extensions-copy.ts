@@ -16,6 +16,7 @@ export const en = {
   "ext.none":
     "No extensions here yet. An extension is a template added onto a space: it brings more types, views and processes.",
   "ext.none.door": "Open the Marketplace",
+  "ext.add": "Add an extension",
   "state.on": "On",
   "state.off": "Off",
   "state.offSince": "Off since {date}",
@@ -46,7 +47,7 @@ export const en = {
     "{n, plural, one {# open session continues.} other {# open sessions continue.}}",
   "requiredBy.item": "{name} (in {space})",
   "byName.why":
-    "These older items were matched by name only, so one may be your own:",
+    "These items share a name with ones this extension brings, but may be your own. They stay as they are:",
   "off.title": "Switch off {name}?",
   "off.undo": "You can switch it back on at any time.",
   "off.nothing": "It has nothing to hide or pause here.",
@@ -67,6 +68,7 @@ export const fr: Catalog<typeof en> = {
   "ext.none":
     "Aucune extension ici pour le moment. Une extension est un modèle ajouté à un espace : elle apporte d’autres types, vues et processus.",
   "ext.none.door": "Ouvrir le Marketplace",
+  "ext.add": "Ajouter une extension",
   "state.on": "Activée",
   "state.off": "Désactivée",
   "state.offSince": "Désactivée depuis le {date}",
@@ -99,7 +101,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# session ouverte continue.} other {# sessions ouvertes continuent.}}",
   "requiredBy.item": "{name} (dans {space})",
   "byName.why":
-    "Ces éléments plus anciens ont été reconnus par leur nom seulement ; l’un d’eux est peut-être à vous :",
+    "Ces éléments portent le même nom que ceux de cette extension, mais sont peut-être à vous. Ils ne changent pas :",
   "off.title": "Désactiver {name} ?",
   "off.undo": "Vous pourrez la réactiver à tout moment.",
   "off.nothing": "Elle n’a rien à masquer ni à mettre en pause ici.",

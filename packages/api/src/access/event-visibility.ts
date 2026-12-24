@@ -38,6 +38,7 @@ import {
   inArray,
   isNull,
   not,
+  notInArray,
   or,
   sql,
   type AnyColumn,
@@ -52,6 +53,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { uuidFromTextSql } from "@synap/database";
+import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -117,6 +119,8 @@ export function eventVisibleWhere(
   )!;
 
   const floor = and(
+    // Kept for one reader of its own: no general read returns it.
+    notInArray(events.type, [...OWN_READER_EVENT_TYPES]),
     workspaceFloor,
     eventSessionFloor(reader, narrowing),
     eventProjectLinkFloor(userId)

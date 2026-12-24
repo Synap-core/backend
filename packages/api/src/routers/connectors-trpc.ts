@@ -88,6 +88,7 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
 import {
@@ -118,6 +119,11 @@ import {
 } from "../services/sources/intake-offers.js";
 import type { Context } from "../types/context.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
+import {
+  isCodeHostNotConfigured,
+  readCodeHostConnections,
+} from "../services/github/code-host.js";
+import { isPersonSession } from "../services/capabilities/market-source-visibility.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
@@ -431,6 +437,24 @@ function brokerConfigured(configured: boolean): { configured?: boolean } {
 }
 
 /** The body of `connectors.providers`, also read by `connectors.intakeOffers`. */
+/**
+ * Whether the person has a GitHub installation connected (the code host's
+ * verified record). No code host configured for this pod is "not connected",
+ * not a fault; any other failure throws.
+ */
+async function readCodeHostState(userId: string) {
+  try {
+    const r = await readCodeHostConnections({
+      podUserId: userId,
+      repositories: false,
+    });
+    return { connected: r.connections.length > 0 };
+  } catch (err) {
+    if (isCodeHostNotConfigured(err)) return { connected: false };
+    throw err;
+  }
+}
+
 async function listProviders(ctx: Context & { userId: string }) {
   // The pod does not know its plan: the broker enforces limits. `tier` says
   // only who brokers — "managed" (the control plane) or "local".
@@ -753,6 +777,30 @@ export const connectorsRouter = router({
         });
       }
       return { success: true };
+    }),
+
+  /**
+   * Remove a key-only source (`connectors.sources` row with `keyOnly`): the
+   * keys of one capability held by one owner. Its id is a `secrets` id, never a
+   * broker connection id, so `disconnect` (broker list only) cannot find it.
+   * Each key goes through the capability credential-remove door. NOT_FOUND =
+   * no such live key (already removed); FORBIDDEN = not the owner and not pod
+   * admin, nothing removed.
+   */
+  removeKeySource: protectedProcedure
+    .input(z.object({ sourceId: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const out = await removeKeySource({
+        sourceId: input.sourceId,
+        actorUserId: ctx.userId,
+      });
+      if (!out.ok) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "This key source was not found. It may already be removed.",
+        });
+      }
+      return { success: true as const, removed: out.removed };
     }),
 
   /**
@@ -1406,7 +1454,10 @@ export const connectorsRouter = router({
    * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
    * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
    * (FORBIDDEN otherwise). A store whose read failed is named in `unavailable`:
-   * its rows are missing, not zero. Additive: the doors above are unchanged.
+   * its rows are missing, not zero. `services` is the same rows grouped, one
+   * entry per service (or per unattached address) with each way in as a
+   * `connections[{kind: account|key|webhook|feed, ...}]` entry. Additive: the
+   * doors above are unchanged.
    */
   sources: protectedProcedure
     .input(SourcesInputSchema)
@@ -1435,6 +1486,9 @@ export const connectorsRouter = router({
         caller: ctx,
         intake: input.intake,
         readProviders: () => listProviders(ctx),
+        ...(isPersonSession(ctx)
+          ? { readCodeHost: () => readCodeHostState(ctx.userId) }
+          : {}),
       })
     ),
 

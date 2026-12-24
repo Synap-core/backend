@@ -32,6 +32,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../../../services/capabilities/marketplace-install.js";
+import { SYNAP_CATALOG } from "../../../services/capabilities/container-address.js";
 import { assertMayApplyCapabilityDefinition } from "../../../services/capabilities/install-scope.js";
 import {
   isSetupRequiredLike,
@@ -911,7 +912,10 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
       "descriptor (inline `definition` or a seed `templateKey`) + `params`. " +
       "`{{param}}` placeholders are interpolated; each tool/skill is created " +
       "through the governed routers (proposal-gated — proposal ids are surfaced " +
-      "in `proposals`). Requires hub-protocol.write scope.",
+      "in `proposals`). An agent's re-apply that changes what an approved skill " +
+      'says, runs or reaches is proposed (`status: "proposed"` and a `note` on ' +
+      "that skill): the approved version stays in use until a person approves " +
+      "it. Requires hub-protocol.write scope.",
     request: { body: ApplyCapabilityRequestSchema },
     responses: {
       200: {
@@ -999,7 +1003,8 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
       const result = await applyCapabilityDefinition(
         definition,
         body.params,
-        ctx
+        ctx,
+        body.definition ? {} : { catalogSource: SYNAP_CATALOG }
       );
       return c.json(result, 200);
     } catch (err) {

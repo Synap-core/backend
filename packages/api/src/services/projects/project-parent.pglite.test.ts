@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   db: undefined as unknown,
   filed: [] as Array<{ data: Record<string, unknown> }>,
   owed: [] as Array<Record<string, unknown>>,
+  statements: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -277,7 +278,10 @@ beforeAll(async () => {
   client = new PGlite();
   await client.exec(pgliteAllTablesDdl());
   await client.exec(linksUniqueEdgeDdl());
-  h.db = drizzle(client, { schema });
+  h.db = drizzle(client, {
+    schema,
+    logger: { logQuery: (statement) => void h.statements.push(statement) },
+  });
   for (const id of [U, V, X]) {
     await q(`insert into users (id, email, name) values ($1,$2,'n')`, [
       id,
@@ -471,6 +475,46 @@ describe("two changes at the same moment", () => {
     // A parent deleted since the check.
     await q(`delete from projects where id = $1`, [b]);
     await expect(move(c, b)).rejects.toThrow(PARENT_PROJECT_NOT_FOUND_ERROR);
+  });
+});
+
+describe("the order of the locks", () => {
+  // The wait itself needs two connections: project-parent-locks.live.test.ts.
+  it("create, update, delete and purge take the tree before they write a row; a plain rename never takes it", async () => {
+    const parent = await project("Parent");
+    const child = await project("Child");
+    const gone = await project("Gone");
+    const purged = await project("Purged");
+    /** The door's tree locks and its writes, to any table, in order. */
+    const steps = async (door: () => Promise<unknown>) => {
+      h.statements.length = 0;
+      await door();
+      return h.statements.flatMap((s) =>
+        s.includes("pg_advisory_xact_lock")
+          ? ["tree"]
+          : /\b(insert into|update|delete from) "/.test(s)
+            ? ["write"]
+            : []
+      );
+    };
+    for (const [name, door] of [
+      ["create", () => caller().create({ name: "B", parentProjectId: parent })],
+      ["update", () => place(child, parent)],
+      ["delete", () => caller().delete({ id: gone })],
+      [
+        "purge",
+        () => rest("POST", `/projects/${purged}/purge`, { confirm: "Purged" }),
+      ],
+    ] as const) {
+      const taken = await steps(door);
+      expect(taken[0], name).toBe("tree");
+      expect(taken, name).toContain("write");
+    }
+    const renamed = await steps(() =>
+      caller().update({ id: child, name: "Renamed" })
+    );
+    expect(renamed).toContain("write");
+    expect(renamed).not.toContain("tree");
   });
 });
 

@@ -215,8 +215,8 @@ describe("/api/hub/media/transcribe", () => {
     const body = (await res.json()) as Body;
     expect(res.status, JSON.stringify(body)).toBe(200);
     expect(body).toMatchObject({ available: true, provider: "groq" });
-    // Asked as the key's person, not as the key's principal.
-    expect(h.sources).toHaveBeenLastCalledWith(OWNER);
+    // The routing reads the pod's engines, not a person's computers: no user.
+    expect(h.sources).toHaveBeenLastCalledWith();
   });
 
   it("GET never names the person's engines or computers to an app", async () => {

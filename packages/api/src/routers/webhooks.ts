@@ -33,6 +33,12 @@ import {
   rotateInboundWebhookSecret,
 } from "../services/webhooks/inbound-source.js";
 import { deleteWebhookSubscriptions } from "../services/webhooks/webhook-secret-vault.js";
+import {
+  INBOUND_DELIVERIES_DEFAULT_LIMIT,
+  INBOUND_DELIVERIES_MAX_LIMIT,
+  isRealCursorAt,
+  listInboundDeliveries,
+} from "../services/webhooks/inbound-deliveries.js";
 
 const logger = createLogger({ module: "webhooks-router" });
 
@@ -487,6 +493,34 @@ export const webhooksRouter = router({
   adminListInboundSources: podAdminProcedure
     .input(z.object({ workspaceId: z.string().uuid() }))
     .query(({ input }) => listInboundWebhookSources(input.workspaceId)),
+
+  /**
+   * What ONE inbound source received and what happened to it (pod admin):
+   * newest first, keyset-paged, never the payload. Read-only.
+   */
+  adminListInboundDeliveries: podAdminProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(INBOUND_DELIVERIES_MAX_LIMIT)
+          .default(INBOUND_DELIVERIES_DEFAULT_LIMIT),
+        cursor: z
+          .object({
+            // A `timestamptz::text` (`2026-12-22 10:00:00.123456+00`).
+            at: z
+              .string()
+              .refine(isRealCursorAt, "This cursor is not a real time"),
+            id: z.string().uuid(),
+          })
+          .optional(),
+      })
+    )
+    .query(({ input }) => listInboundDeliveries(input)),
 
   /**
    * Create an inbound source in a space (pod admin); the secret is shown

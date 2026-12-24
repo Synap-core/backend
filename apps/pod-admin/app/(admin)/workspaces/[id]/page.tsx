@@ -7,7 +7,10 @@
  * one resolution answers for its `home` subject (a cell, a page or a bento
  * bound as its start page), else an INVITATION to make one (decision
  * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
- * the same choices. The space map sits under it on the Home (the
+ * the same choices. With no Home chosen the page draws the space's default
+ * Home (`DefaultHome`, founder, 23 Dec 2026): its extensions, its types and a
+ * picture of the map in place of the live one, "Choose a Home" in the header.
+ * The space map sits under a chosen Home (the
  * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
  * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
  * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
@@ -34,13 +37,11 @@ import { trpc } from "../../../../lib/trpc";
 import { Button } from "@heroui/react";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
+import { resolveSpacePurpose } from "@synap-core/types/space-brief";
 import { formatRelative } from "@synap-core/types/value-format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { OverviewTab } from "./_lib/overview-tab";
 import { ExtensionsTab } from "./_lib/extensions-tab";
-import { MembersTab } from "./_lib/members-tab";
-import { ApiKeysTab } from "./_lib/api-keys-tab";
-import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
@@ -56,11 +57,14 @@ import {
   ChangeHomeButton,
   HomePicker,
   ScopeHome,
+  homeAccessOf,
   useHomeControl,
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
+import { DefaultHome } from "../../../_lib/scope-home/default-home/default-home";
+import { drawsDefaultHome } from "../../../_lib/scope-home/default-home/model";
 import { EditableIdentityMark } from "../../../_lib/identity-mark/editable-identity-mark";
 import { ProjectFilterMenu } from "../../../_lib/space-project-filter/project-filter-menu";
 import { useSpaceProjects } from "../../../_lib/space-project-filter/use-space-projects";
@@ -77,8 +81,10 @@ import {
   spacePageWidth,
   spaceTabShown,
   spaceReadMissing,
-  KEYS_HREF,
-  connectionsTabRedirect,
+  movedTabRedirect,
+  spaceExceptionsHref,
+  spaceKeysHref,
+  spacePeopleHref,
   spaceSourcesHref,
 } from "./_lib/space-tabs";
 
@@ -139,8 +145,8 @@ function WorkspaceDetailInner() {
   const searchParams = useSearchParams();
   const layer = parseMapLayer(searchParams.get("layer"));
   const tab = searchParams.get("tab");
-  // The Connections tab moved: its sources are the Sources page's, filtered.
-  const moved = connectionsTabRedirect(tab, id);
+  // A tab that moved: its content's home is another page, filtered.
+  const moved = movedTabRedirect(tab, id, searchParams.get("focus"));
   if (moved) redirect(moved);
   const width = spacePageWidth(tab);
   const t = useT(SPACE_MAP_CATALOGS);
@@ -165,6 +171,13 @@ function WorkspaceDetailInner() {
   // already the page's first section; with one pod admin cannot draw, the
   // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
   const homeIsSet = home.state === "cell" || home.state === "surface";
+  // Nothing chosen: the default Home, with a picture in place of the live
+  // map. A `?layer=` link asked for the map itself, so it is drawn.
+  const isDefaultHome = drawsDefaultHome(
+    home,
+    homeControl.write.state.kind === "proposed"
+  );
+  const liveMap = home.state !== "loading" && (!isDefaultHome || !!layer);
   // The project filter (`?project=`): a cell Home on the Home tab only.
   const replaceParams = useReplaceParams();
   const projects = useSpaceProjects(id);
@@ -209,29 +222,46 @@ function WorkspaceDetailInner() {
               projectFilter={projectFilter}
               holdForFilter={holdForFilter}
               onShowAll={() => setProject(null)}
+              unbound={
+                isDefaultHome && (
+                  <DefaultHome
+                    space={{
+                      id: ws.id,
+                      name: ws.name,
+                      purpose: resolveSpacePurpose(ws),
+                      canWrite:
+                        homeAccessOf(homeScope, homeControl.write) !==
+                        "read-only",
+                    }}
+                    liveMap={liveMap}
+                  />
+                )
+              }
             />
-            <section
-              aria-labelledby="scope-home-map"
-              className="flex flex-col gap-2"
-            >
-              <h2
-                id="scope-home-map"
-                className="text-small font-medium text-foreground"
+            {liveMap && (
+              <section
+                aria-labelledby="scope-home-map"
+                className="flex flex-col gap-2"
               >
-                {t("map.tab")}
-              </h2>
-              {picked && (
-                <p className="text-tiny text-foreground/65">
-                  {th("home.filter.mapNote", { project: picked.name })}
-                </p>
-              )}
-              <SpaceMap
-                anchor={{ kind: "workspace", id: ws.id }}
-                workspaceId={ws.id}
-                name={ws.name}
-                layer={layer}
-              />
-            </section>
+                <h2
+                  id="scope-home-map"
+                  className="text-small font-medium text-foreground"
+                >
+                  {t("map.tab")}
+                </h2>
+                {picked && (
+                  <p className="text-tiny text-foreground/65">
+                    {th("home.filter.mapNote", { project: picked.name })}
+                  </p>
+                )}
+                <SpaceMap
+                  anchor={{ kind: "workspace", id: ws.id }}
+                  workspaceId={ws.id}
+                  name={ws.name}
+                  layer={layer}
+                />
+              </section>
+            )}
             <HappenedSection
               scope={{ workspaceId: ws.id }}
               showAllHref={(range) =>
@@ -256,21 +286,6 @@ function WorkspaceDetailInner() {
       key: "extensions",
       label: t("space.tab.extensions"),
       content: body(ws && <ExtensionsTab workspaceId={ws.id} />),
-    },
-    members: {
-      key: "members",
-      label: t("space.tab.members"),
-      content: body(ws && <MembersTab workspaceId={ws.id} />),
-    },
-    "api-keys": {
-      key: "api-keys",
-      label: t("space.tab.apiKeys"),
-      content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
-    },
-    governance: {
-      key: "governance",
-      label: t("space.tab.governance"),
-      content: body(ws && <GovernanceTab ws={ws} />),
     },
   };
 
@@ -339,7 +354,7 @@ function WorkspaceDetailInner() {
         </div>
 
         {ws ? (
-          <div className="flex items-center gap-2 sm:shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <span className="text-[11.5px] text-foreground/65">
               {t("space.updated", {
                 when: formatRelative(ws.updatedAt, Date.now(), { locale }),
@@ -363,15 +378,37 @@ function WorkspaceDetailInner() {
             </Button>
             <Button
               as={Link}
-              href={KEYS_HREF}
+              href={spacePeopleHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.people")}
+            </Button>
+            <Button
+              as={Link}
+              href={spaceKeysHref(id)}
               size="sm"
               variant="light"
               radius="md"
             >
               {t("space.door.keys")}
             </Button>
-            {homeIsSet && (
-              <ChangeHomeButton scope={homeScope} control={homeControl} />
+            <Button
+              as={Link}
+              href={spaceExceptionsHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.exceptions")}
+            </Button>
+            {(homeIsSet || isDefaultHome) && (
+              <ChangeHomeButton
+                scope={homeScope}
+                control={homeControl}
+                first={isDefaultHome}
+              />
             )}
           </div>
         ) : null}

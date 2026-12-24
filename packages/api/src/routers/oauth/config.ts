@@ -101,7 +101,13 @@ export function parseOauthKeyInstanceId(
  * origin is EXACTLY `https://<id>.synap.live` for one of these ids is shown as
  * a "Synap app" on the consent screen; every other app is "Unverified". The
  * same exact-origin rule as the browser's hosted-app check, and the ids of the
- * Control Plane's built-in applications plus content-studio.
+ * Control Plane's built-in applications plus content-studio and chat (founder
+ * decision 7ea7ffbe, 15 Dec 2026: chat.synap.live is an official app).
+ *
+ * The Control Plane mirrors this list (`src/lib/synap-app-ids.ts`) and
+ * reserves every id as a pod name; the `synap-app-ids-reserved` tripwire pins
+ * the mirror equal at this repo's pin of control-plane-api. A new id lands in
+ * the CP mirror first, then here in the pull request that rolls that pin.
  */
 export const SYNAP_APP_IDS = [
   "crm",
@@ -111,6 +117,7 @@ export const SYNAP_APP_IDS = [
   "devplane",
   "the-arch",
   "content-studio",
+  "chat",
 ] as const;
 
 /**

@@ -28,6 +28,37 @@ const payload = {
 };
 
 describe("the review page heading", () => {
+  it("a goal's request that moves it or opens a sub-project says so, in the pod's words for this reader", () => {
+    const row = (summary: string | null) => ({
+      targetType: "track",
+      targetName: "Ship it",
+      proposalType: "update",
+      request: { summary },
+    });
+    const asked = 'Move "Ship it" from Synap to a project you cannot see';
+    const read = proposalHeading(row(asked), {
+      name: "Ship it",
+      movesTo: "Moves this goal to a project you cannot see.",
+    });
+    expect(read).toMatchObject({
+      heading: asked,
+      title: asked,
+      generic: false,
+    });
+    const opens = 'Start "Ship it" and open the sub-project "Synap: page"';
+    expect(
+      proposalHeading(
+        { ...row(opens), proposalType: "create" },
+        { name: "Ship it", subProject: "Opens the sub-project." }
+      ).title
+    ).toBe(opens);
+    // Any other update of a goal keeps the generic title.
+    expect(
+      proposalHeading(row("anything"), { name: "Ship it", direction: "x" })
+        .title
+    ).toBe('Update "Ship it"');
+  });
+
   it("a tool run reads as its action and its tool, never 'Run Tool'", () => {
     const row = {
       targetType: "capability",

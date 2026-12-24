@@ -78,6 +78,7 @@ import {
   movedFilePatch,
   type ImportedEntityNow,
   type ReimportChangedRow,
+  type ReimportMovedRow,
 } from "./import-stable-identity.js";
 import { podHoldsFileText } from "./quality-report.js";
 
@@ -108,6 +109,11 @@ export interface ImportIdentityPlan {
   linkedBySignal: ImportIdentityDecision[];
   matchedByName: ImportIdentityDecision[];
   separate: ImportIdentityDecision[];
+  /**
+   * Rows linked to the record their file was before it moved (rule 4), every
+   * one of them: what the re-run's `moved` counts (`withIdentityMoves`).
+   */
+  moved: ReimportMovedRow[];
 }
 
 /** Signal type → normalized value, from an entity's own properties. */
@@ -310,6 +316,7 @@ export function planImportIdentities(args: {
     linkedBySignal: [],
     matchedByName: [],
     separate: [],
+    moved: [],
   };
   /** What a later row of the same kind and name can match. */
   type Earlier =
@@ -382,6 +389,12 @@ export function planImportIdentities(args: {
       };
       if (moved && moved.pod.id === pod.id) {
         decision.reason = `moved from ${moved.path}`;
+        plan.moved.push({
+          path: source!,
+          entityId: pod.id,
+          title: pod.title,
+          from: moved.path,
+        });
         // Same text: the body is left out of the comparison.
         const { content: _body, ...properties } = op.properties ?? {};
         const next = movedFilePatch(

@@ -46,7 +46,7 @@ import {
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
-import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
+import { deliverOwedProposalMove } from "../../notifications/proposal-settle-reactor.js";
 import type { PropertyDecisionMap } from "@synap/database";
 import {
   storedSessionSource,
@@ -157,7 +157,8 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { documentWriteActor } from "../../services/document-patch/document-write-actor.js";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -241,6 +242,11 @@ export function emitProposalReviewed(
   if (status === "approved" || status === "rejected") {
     void deliverOwedReview(proposalId, status);
   }
+  // The bell settle and the waiting channel's message are reactions on the
+  // move itself (`proposal-settle-reactor.ts`), owed with it for every door;
+  // this only delivers them now. A pause that waits on this decision is
+  // checked by hold-resume on the same move.
+  void deliverOwedProposalMove(proposalId);
   // A null-workspace (pod-wide) proposal still needs its reviewed event so the
   // bell clears — route it to the user's room instead of a workspace room.
   // Workspace is an optional lens, never a delivery requirement.
@@ -250,24 +256,6 @@ export function emitProposalReviewed(
     data: { proposalId, status, ...(workspaceId ? { workspaceId } : {}) },
     ...(workspaceId ? { workspaceId } : { userId: userId! }),
   });
-  // "reopened" (rejected → pending) and "withdrawn" (proposer retracts a pending
-  // proposal) must NOT fire the approve/reject automation triggers or notify a
-  // waiting agent of a terminal review. A reopen leaves the pending notification
-  // (the proposal is actionable again); a withdrawal is terminal, so its pending
-  // notification is cleared. The realtime event above moves it out of / back
-  // into the pending queue on every client.
-  if (status === "reopened") return;
-  if (status === "withdrawn") {
-    markProposalNotificationsActioned([proposalId]);
-    return;
-  }
-  // Mark the corresponding notification as actioned (fire-and-forget)
-  markProposalNotificationsActioned([proposalId]);
-  // Notify the originating channel so waiting agents can continue (fire-and-forget)
-  enqueueProposalReviewedNotify(proposalId, status);
-  // A pause that waits on this decision (`until.moves: proposal:<id>`) is
-  // checked by hold-resume on the proposal's transition, which every move
-  // owes (an expiry and a withdrawal too): one check per move, not two.
 }
 
 /**
@@ -298,27 +286,6 @@ export async function deliverOwedReview(
     );
     return 0;
   }
-}
-
-/**
- * Fire-and-forget: enqueue a pg-boss job that posts a status message back to
- * the channel where the proposal originated, so agents waiting for approval
- * can resume work.
- */
-function enqueueProposalReviewedNotify(
-  proposalId: string,
-  status: string
-): void {
-  void (async () => {
-    try {
-      await getBoss().send("proposal-reviewed-notify", { proposalId, status });
-    } catch (err) {
-      logger.warn(
-        { err, proposalId },
-        "Failed to enqueue proposal-reviewed-notify (non-fatal)"
-      );
-    }
-  })();
 }
 
 /**
@@ -1427,13 +1394,15 @@ async function applyProposalApprovalInner(
             // the reading the `skill/create` executor uses too), so an agent's
             // skill is born approved, and its automation and playbook born
             // active, only by a person's approval of the batch that carries
-            // it. Read only when the batch creates one.
+            // it, and its edit of a skill stays approved. Read only when
+            // the batch carries one.
             skillAuthor: {
               agentUserId: compositeCtx.agentUserId,
               personApproved:
                 reconciledOperations.some(
                   (op) =>
                     op.op === "create_skill" ||
+                    op.op === "update_skill" ||
                     op.op === "create_automation" ||
                     op.op === "create_playbook"
                 ) && (await personIsApproving(ctx, userId)),
@@ -1662,6 +1631,16 @@ async function applyProposalApprovalInner(
           }))
         )
         .onConflictDoNothing();
+      // This path records no artifact, so it says what it created itself.
+      const { recordCreatedLine } =
+        await import("../../services/focus-sessions/session-record-line.js");
+      for (const refId of producedEntityIds) {
+        await recordCreatedLine({
+          sessionId: proposal.sessionId,
+          kind: "entity",
+          refId,
+        });
+      }
     }
     // Membership: project lens (entity → belongs_to_project → project).
     await stampProjectMembership(proposal, producedEntityIds, userId);
@@ -1873,8 +1852,34 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    // The new text and its fact commit together (durable events W-d1).
+    // The new text and its fact commit together (durable events W-d1). The
+    // fact names the person as owner and the drafting agent as actor; who
+    // decided it rides in `data.reviewedBy`.
+    const actor = await documentWriteActor(
+      db,
+      document.userId,
+      proposal.agentUserId
+        ? { kind: "ai", id: proposal.agentUserId }
+        : { kind: "user", id: userId }
+    );
     const { claimed, owed } = await db.transaction(async (tx) => {
+      // Owed BEFORE the claim, whose body upload is the last step.
+      const owedUpdate = await oweEvent(tx, {
+        subjectType: "document",
+        action: "update",
+        subjectId: proposal.targetId,
+        userId: actor.userId,
+        agentUserId: actor.agentUserId,
+        workspaceId: document.workspaceId ?? null,
+        sessionId: proposal.sessionId ?? null,
+        data: {
+          id: proposal.targetId,
+          title: document.title,
+          proposalId: input.proposalId,
+          reviewedBy: userId,
+        },
+        delivery: "full",
+      });
       const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
@@ -1893,18 +1898,7 @@ async function applyProposalApprovalInner(
           },
         }
       );
-      return {
-        claimed: revision,
-        owed: await oweEvent(tx, {
-          subjectType: "document",
-          action: "update",
-          subjectId: revision.documentId,
-          userId,
-          workspaceId: revision.workspaceId,
-          data: { id: revision.documentId, title: document.title },
-          delivery: "full",
-        }),
-      };
+      return { claimed: revision, owed: owedUpdate };
     });
 
     // Open editors hold the pre-approval text and would autosave it over this

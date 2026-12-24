@@ -436,6 +436,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // registry is process-global, and `emitSideEffects` already no-ops
       // when pg-boss is unavailable (LOCAL_MODE).
       api.registerPodWideProposalReactor();
+      // A proposal's decision, owed by its move: its bell rows are actioned
+      // and the channel it came from is told.
+      api.registerProposalSettleReactor();
       // Same seam for session dependencies: the close door emits
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
@@ -480,12 +483,18 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A fact that changes a needs-you row: one projection job (off unless
       // the pod setting `needsYouProjection` is true).
       api.registerNeedsYouProjectionReactor();
+      // An agent's hand-off to the person, owed by its write: the push.
+      api.registerSessionNeedsYouReactor();
       // A playbook run the pod ran has closed: one job grades its criteria.
       api.registerEndedRunGradeReactor();
       // An observation (`dev.*`, `ci.*`) owed by its door: its automation
       // trigger (rate-limited) and the pod's own sweep of what it acts on.
       // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
       api.registerObservationReactors();
+      // A stored code-host delivery (`inbound_deliveries`, source
+      // `github-app`) is acted on from its row by this handler, in the door's
+      // inline attempt and in the sweeper's retries, whichever process runs it.
+      api.registerCodeHostDeliveryHandler();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -844,7 +853,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
-        const { registerNeedsYouProjector } =
+        const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
           await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSignalRouter } =
           await import("@synap/jobs/utils/proactive-post.js");
@@ -1174,6 +1183,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
         registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         registerSignalRouter((input) => api.routeSignal(input));
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

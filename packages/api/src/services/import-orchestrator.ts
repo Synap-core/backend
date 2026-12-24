@@ -55,18 +55,23 @@ import {
   changedEntityIds,
   classifyImportFiles,
   describeReimport,
+  withIdentityMoves,
   importContentHash,
   importSourceProvider,
   planReimport,
   settleReimportRelations,
+  matchedNoteIds,
+  settleAgainstPod,
   stampImportSourceDocuments,
   type KeyedImportFile,
   type KnownImportedItem,
+  type ReimportMovedRow,
   type ReimportPlan,
 } from "../import/import-stable-identity.js";
 import {
   readChangedEntities,
   readImportSourceLinks,
+  readMatchedRecordEdges,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
 import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
@@ -74,6 +79,7 @@ import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
+  variantTitleKey,
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
@@ -271,6 +277,48 @@ async function readNameMatchedText(
     linkedTo: args.linkedByNameTo,
     current,
   });
+}
+
+/**
+ * A run whose notes are linked to pod records, against what the pod holds
+ * around them (`settleAgainstPod`): a record drawn before is linked, not made
+ * again, and an edge it has is not filed again. A record now linked loses what
+ * was said of the one to be made (`changedBy`, its identity verb), in place.
+ */
+async function settleAgainstMatchedRecords(
+  userId: string,
+  operations: CompositeProposalOperation[],
+  noteRefs: ReadonlyArray<string>,
+  made: {
+    changedBy?: ImportChangedBy;
+    identityResolutionByRef: Record<string, unknown>;
+  }
+): Promise<{
+  operations: CompositeProposalOperation[];
+  stats: { drawnBeforeLinked?: number; existingEdgesSkipped?: number };
+}> {
+  const entityIds = matchedNoteIds(operations, new Set(noteRefs));
+  if (entityIds.length === 0) return { operations, stats: {} };
+  const settled = settleAgainstPod(
+    operations,
+    await readMatchedRecordEdges({ userId, entityIds }),
+    variantTitleKey
+  );
+  for (const ref of settled.linkedRefs) {
+    delete made.changedBy?.[ref];
+    delete made.identityResolutionByRef[ref];
+  }
+  return {
+    operations: settled.operations,
+    stats: {
+      ...(settled.linkedRefs.size > 0
+        ? { drawnBeforeLinked: settled.linkedRefs.size }
+        : {}),
+      ...(settled.existingEdgesSkipped > 0
+        ? { existingEdgesSkipped: settled.existingEdgesSkipped }
+        : {}),
+    },
+  };
 }
 
 /** The run's line for name-matched records whose text it proposes to update. */
@@ -1019,6 +1067,7 @@ export class ImportOrchestrator {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
       linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
+      plan: { moved: ReadonlyArray<ReimportMovedRow> };
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
@@ -1287,8 +1336,25 @@ export class ImportOrchestrator {
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
     // unchanged file, every dropped item named by its entity id.
-    if (reimport)
+    if (reimport) {
       operations = settleReimportRelations(operations ?? [], reimport);
+      if (runFolds)
+        reimport.summary = withIdentityMoves(
+          reimport.summary,
+          runFolds.plan.moved
+        );
+    }
+    const matched = await settleAgainstMatchedRecords(
+      userId,
+      operations ?? [],
+      itemRefs,
+      {
+        changedBy: stats.changedBy as ImportChangedBy | undefined,
+        identityResolutionByRef: proposedIdentityResolutionByRef,
+      }
+    );
+    operations = matched.operations;
+    stats = { ...stats, ...matched.stats };
     const vault = await ImportOrchestrator.withVaultStructure(
       operations ?? [],
       {
@@ -2508,10 +2574,19 @@ export class ImportOrchestrator {
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
+      reimport.summary = withIdentityMoves(reimport.summary, ids.plan.moved);
       const settled = settleReimportRelations(reimport.operations, reimport);
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
+    const matched = await settleAgainstMatchedRecords(
+      userId,
+      [...operations],
+      items.map((_, i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`),
+      { changedBy, identityResolutionByRef: proposedIdentityResolutionByRef }
+    );
+    operations.length = 0;
+    for (const op of matched.operations) operations.push(op);
     const vault = await ImportOrchestrator.withVaultStructure([...operations], {
       userId,
       source: input.source,
@@ -2588,6 +2663,7 @@ export class ImportOrchestrator {
       inventedFieldsDropped,
       kindCorrected,
       changedBy,
+      ...matched.stats,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,

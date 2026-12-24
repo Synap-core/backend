@@ -57,6 +57,7 @@ import {
   playbookRuns,
   projects,
   links,
+  liveLinkWhere,
   views,
   documents,
   widgetDefinitions,
@@ -326,6 +327,8 @@ interface InspectContext {
    * close door (`completeFocusSession`) — not a "use" of a project it retires.
    */
   sessionIds: string[];
+  /** Sessions whose row THIS undo puts back. */
+  patchedSessionIds: string[];
   /** Links retired by THIS undo — never a "use" of a project it also retires. */
   linkIds: string[];
   /** Bindings revoked by THIS undo — never a "use" of a cell it also retires. */
@@ -785,6 +788,42 @@ async function inspectLink(
   return null;
 }
 
+/**
+ * `project --uses--> space` is an index: another session of the project in
+ * that space needs it, and a purpose a person wrote on it is theirs. The
+ * sessions this undo moves back out are not a use.
+ */
+async function usesEdgeStillNeeded(
+  tx: RevertTransaction,
+  linkId: string,
+  ctx: InspectContext
+): Promise<boolean> {
+  const [edge] = await tx
+    .select()
+    .from(links)
+    .where(and(eq(links.id, linkId), liveLinkWhere()));
+  if (
+    edge?.linkType !== "uses" ||
+    edge.fromType !== "project" ||
+    edge.toType !== "workspace"
+  )
+    return false;
+  if ((edge.metadata as { purpose?: unknown } | null)?.purpose) return true;
+  const [others] = await tx
+    .select({ n: count() })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.projectId, edge.fromId),
+        eq(focusSessions.workspaceId, edge.toId),
+        ctx.patchedSessionIds.length > 0
+          ? not(inArray(focusSessions.id, ctx.patchedSessionIds))
+          : undefined
+      )
+    );
+  return (others?.n ?? 0) > 0;
+}
+
 async function inspectProperty(
   reader: Reader,
   target: Extract<RevertTarget, { kind: "property" | "entity_body" }>
@@ -1139,6 +1178,9 @@ async function apply(
         .where(eq(projects.id, target.id));
       return;
     case "link": {
+      // An index edge something else needs since is kept: the rest of the undo
+      // stands on its own.
+      if (await usesEdgeStillNeeded(tx, target.id, ctx)) return;
       const write = await deleteLinks(
         tx,
         { ids: [target.id] },
@@ -1192,6 +1234,9 @@ export async function safeRevert(
     ),
     facetIds: opts.targets.flatMap((t) => (t.kind === "facet" ? [t.id] : [])),
     sessionIds: opts.ownSessionIds ?? [],
+    patchedSessionIds: opts.targets.flatMap((t) =>
+      t.kind === "row_patch" && t.table === "focus_session" ? [t.id] : []
+    ),
     linkIds: opts.targets.flatMap((t) => (t.kind === "link" ? [t.id] : [])),
     rendererBindingIds: opts.targets.flatMap((t) =>
       t.kind === "renderer_binding" ? [t.id] : []

@@ -104,6 +104,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../services/capabilities/marketplace-install.js";
+import { SYNAP_CATALOG } from "../services/capabilities/container-address.js";
 import { assertMayApplyCapabilityDefinition } from "../services/capabilities/install-scope.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
@@ -118,7 +119,7 @@ import {
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
 import { CAPABILITY_UPDATE_GROUP_KEY } from "../services/capabilities/notify-capability-updates.js";
 import {
-  addCredential,
+  addCredentialWithKeyUse,
   listCredentials,
   removeCredential,
   updateCredential,
@@ -718,7 +719,13 @@ export const capabilitiesRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         const userId = requireUserId(ctx.userId);
-        return addCredential({ ...input, actorUserId: userId });
+        return addCredentialWithKeyUse(
+          { ...input, actorUserId: userId },
+          async (patch) => {
+            const { toolsRouter } = await import("./tools.js");
+            return toolsRouter.createCaller(ctx).update(patch);
+          }
+        );
       }),
 
     update: protectedProcedure
@@ -969,10 +976,12 @@ export const capabilitiesRouter = router({
         workspaceId: input.workspaceId,
       });
 
-      return applyCapabilityDefinition(definition, input.params, {
-        ...ctx,
-        workspaceId: input.workspaceId,
-      });
+      return applyCapabilityDefinition(
+        definition,
+        input.params,
+        { ...ctx, workspaceId: input.workspaceId },
+        input.definition ? {} : { catalogSource: SYNAP_CATALOG }
+      );
     }),
 
   /**
