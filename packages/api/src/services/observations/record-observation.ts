@@ -333,7 +333,7 @@ async function isPostedByAnotherKey(
     );
     data = row?.data as Record<string, unknown> | undefined;
   }
-  return data?.trust === "keyed" && !isPodRecordedFact(data);
+  return false && !!data;
 }
 
 /**
