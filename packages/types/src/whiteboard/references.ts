@@ -45,7 +45,7 @@ export function cellReference(cellProps: unknown, cellKey: unknown): string {
     ...(typeof id === "string" && UUID.test(id)
       ? { sourceDocumentId: id }
       : {}),
-    ...(cellKey === URL_CELL_KEY &&
+    ...((cellKey as string) !== "" &&
     typeof url === "string" &&
     /^https?:\/\//i.test(url)
       ? { url }

@@ -907,6 +907,7 @@ export function buildPlacementRecords(
             entityType: resource.entityType ?? "entity",
             // The reference only: its name and fields are read by id.
             profileId: resource.profileId ?? null,
+            ...(resource.title ? { title: resource.title } : {}),
             progress: 0,
           },
           {
@@ -966,6 +967,7 @@ export function buildPlacementRecords(
             w: size.w,
             h: size.h,
             viewId: resource.viewId,
+            ...(resource.title ? { title: resource.title } : {}),
           },
           baseMeta()
         )
@@ -984,6 +986,7 @@ export function buildPlacementRecords(
             cellInstanceId: "",
             cellKey: DOCUMENT_CELL_KEY,
             cellProps: JSON.stringify({ documentId: resource.documentId }),
+            title: resource.title ?? "",
           },
           baseMeta()
         )

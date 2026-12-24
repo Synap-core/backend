@@ -843,7 +843,7 @@ export async function resolveBoardReferences(
       // A stored file's image is the FILE ENTITY'S CARD: each viewer reads it
       // through their own access; the board's media door draws its still.
       const file = fileById.get(r.fileId)!;
-      return { kind: "entity", entityId: file.id, entityType: "file" };
+      return { kind: "entity", entityId: file.id, entityType: "file", title: file.title };
     }
     if (r.kind === "board") {
       // Another board: a whiteboard the person reads, from this board's reach.
@@ -856,7 +856,7 @@ export async function resolveBoardReferences(
       const row = documentById.get(r.documentId);
       if (!row || !inConfined(row.workspaceId))
         throw notFound("Document", r.documentId);
-      return { kind: "document", documentId: row.id };
+      return { kind: "document", documentId: row.id, title: row.title };
     }
     if (r.kind === "entity") {
       const row = entityById.get(r.entityId);

@@ -139,7 +139,7 @@ export async function withBoardNames(
         : cell?.name;
       return name ? { ...shape, title: name } : shape;
     }
-    if (refs?.documentId) {
+    if (refs?.documentId && refs.viewId) {
       const name = documentById.get(refs.documentId)?.title;
       return name ? { ...shape, title: name } : shape;
     }
