@@ -161,6 +161,18 @@ export const recordKindLookup = {
     ];
   },
 
+  /** The names of these spaces, by id (a space no longer there has none). */
+  async spaceNames(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await (
+      await getDb()
+    )
+      .select({ id: workspaces.id, name: workspaces.name })
+      .from(workspaces)
+      .where(inArray(workspaces.id, ids));
+    return new Map(rows.map((r) => [r.id, r.name]));
+  },
+
   /** The same floor as `assertWorkspaceWrite`: editor+ member, or owner with no member row. */
   async canWrite(userId: string, workspaceId: string): Promise<boolean> {
     return (await this.writableSpaces(userId)).includes(workspaceId);
@@ -274,14 +286,84 @@ function checkKind(
 }
 
 /**
- * Where ONE connection's records of the kind land, in this order:
+ * The spaces the owner can write in that have the kind: where a person may
+ * choose to land it. A failed lookup throws; it never reads as "none".
+ */
+export async function landingCandidates(
+  kind: string,
+  owner: string
+): Promise<Array<{ space: string; found: RecordKindProperty[] }>> {
+  const candidates: Array<{ space: string; found: RecordKindProperty[] }> = [];
+  for (const space of await recordKindLookup.writableSpaces(owner)) {
+    const found = await recordKindLookup.properties(kind, space, owner);
+    if (found !== null) candidates.push({ space, found });
+  }
+  return candidates;
+}
+
+/** What the order below finds, before anyone judges it (the ONE copy of the order). */
+export type LandingSearch =
+  | {
+      via: "named";
+      space: string;
+      /** The person chose it (`intake.space`), else it is the tool row's space. */
+      chosen: boolean;
+      writable: boolean;
+      /** The kind's properties there; null = no such kind (or not looked up: not writable). */
+      found: RecordKindProperty[] | null;
+    }
+  | { via: "pod"; found: RecordKindProperty[] }
+  | {
+      via: "spaces";
+      candidates: Array<{ space: string; found: RecordKindProperty[] }>;
+    };
+
+/**
+ * Where ONE connection's records of the kind are looked for, in this order:
  *   1. the space the person chose (`intake.space`);
  *   2. else the space the tool row is used in;
  *   3. else (a pod-wide row) the kind where no space lens applies, when it is
  *      a pod-level kind;
- *   4. else the ONE space the connection's owner can write in that has the
- *      kind. None = `kind_missing`; several = a space must be chosen.
- * A named space (1, 2) must let the owner write on THIS run, every run.
+ *   4. else the spaces the connection's owner can write in that have the kind.
+ * Both `resolveLanding` (the run) and the intake read of the person's choice
+ * ask this, so the order exists once.
+ */
+export async function searchLanding(input: {
+  kind: string;
+  owner: string;
+  chosenSpace: string | null;
+  toolSpace: string | null;
+}): Promise<LandingSearch> {
+  const named = input.chosenSpace ?? input.toolSpace;
+  if (named !== null) {
+    const writable = await recordKindLookup.canWrite(input.owner, named);
+    return {
+      via: "named",
+      space: named,
+      chosen: input.chosenSpace !== null,
+      writable,
+      found: writable
+        ? await recordKindLookup.properties(input.kind, named, input.owner)
+        : null,
+    };
+  }
+  const podLevel = await recordKindLookup.properties(
+    input.kind,
+    null,
+    input.owner
+  );
+  if (podLevel !== null) return { via: "pod", found: podLevel };
+  return {
+    via: "spaces",
+    candidates: await landingCandidates(input.kind, input.owner),
+  };
+}
+
+/**
+ * Where ONE connection's records of the kind land (`searchLanding`'s order).
+ * A named space (1, 2) must let the owner write on THIS run, every run. No
+ * space has the kind = `kind_missing`; several = `space_choice` (a space must
+ * be chosen).
  */
 export async function resolveLanding(
   ctx: Pick<
@@ -292,34 +374,31 @@ export async function resolveLanding(
 ): Promise<RecordLanding> {
   const { kind } = mapping.record;
   const verb = mapping.read.verb;
-  const named = chosenSpaceOf(ctx.connectionSync?.intake) ?? ctx.workspaceId;
-  if (named !== null) {
-    if (!(await recordKindLookup.canWrite(ctx.owner, named))) {
+  const search = await searchLanding({
+    kind,
+    owner: ctx.owner,
+    chosenSpace: chosenSpaceOf(ctx.connectionSync?.intake),
+    toolSpace: ctx.workspaceId,
+  });
+  if (search.via === "named") {
+    if (!search.writable) {
       throw new SyncReadError(
         `The owner of this ${ctx.provider} connection cannot write in the space chosen for "${kind}": nothing was read or written`,
         verb,
         { errorClass: "permission" }
       );
     }
-    const found = await recordKindLookup.properties(kind, named, ctx.owner);
-    if (found === null) {
+    if (search.found === null) {
       throw new SyncReadError(
         `The kind "${kind}" does not exist in the space ${ctx.provider} is used in: nothing was read or written`,
         verb,
         { errorClass: "kind_missing" }
       );
     }
-    return checkKind(found, mapping, named);
+    return checkKind(search.found, mapping, search.space);
   }
-
-  const podLevel = await recordKindLookup.properties(kind, null, ctx.owner);
-  if (podLevel !== null) return checkKind(podLevel, mapping, null);
-
-  const candidates: Array<{ space: string; found: RecordKindProperty[] }> = [];
-  for (const space of await recordKindLookup.writableSpaces(ctx.owner)) {
-    const found = await recordKindLookup.properties(kind, space, ctx.owner);
-    if (found !== null) candidates.push({ space, found });
-  }
+  if (search.via === "pod") return checkKind(search.found, mapping, null);
+  const { candidates } = search;
   if (candidates.length === 0) {
     throw new SyncReadError(
       `The kind "${kind}" does not exist in any space the owner of this ${ctx.provider} connection can write in: nothing was read or written`,
@@ -331,10 +410,84 @@ export async function resolveLanding(
     throw new SyncReadError(
       `The kind "${kind}" exists in ${candidates.length} spaces the owner can write in: choose the space ${ctx.provider} brings "${kind}" into`,
       verb,
-      { errorClass: "conflict" }
+      { errorClass: "space_choice" }
     );
   }
   return checkKind(candidates[0]!.found, mapping, candidates[0]!.space);
+}
+
+/** Where a declared kind lands, as the person sees it (`connectors.intakeRules`). */
+export interface LandingView {
+  /**
+   * The space it lands in; null with state "resolved" = a pod-level kind.
+   * With state "choose" it is the named space that cannot take it now (a
+   * chosen space no longer writable, or no longer holding the kind), else null.
+   */
+  spaceId: string | null;
+  /** The person chose `spaceId` (`intake.space`). */
+  chosen: boolean;
+  /** Every space the owner can write in that has the kind: what they may choose. */
+  candidates: Array<{ id: string; name: string }>;
+  /** resolved: lands somewhere; choose: a space must be chosen; none: no space has the kind. */
+  state: "resolved" | "choose" | "none";
+}
+
+/**
+ * The landing of ONE connection's declared kind for the person to see,
+ * through the same order the run follows (`searchLanding`). Judges only WHERE
+ * (not whether the mapping's properties fit: the run says that). A lookup
+ * that fails throws.
+ */
+export async function readLanding(input: {
+  kind: string;
+  owner: string;
+  intake: unknown;
+  toolSpace: string | null;
+}): Promise<LandingView> {
+  const chosenSpace = chosenSpaceOf(input.intake);
+  const search = await searchLanding({
+    kind: input.kind,
+    owner: input.owner,
+    chosenSpace,
+    toolSpace: input.toolSpace,
+  });
+  const found =
+    search.via === "spaces"
+      ? search.candidates
+      : await landingCandidates(input.kind, input.owner);
+  const ids = found.map((c) => c.space);
+  const names = await recordKindLookup.spaceNames(ids);
+  const candidates = ids.map((id) => ({ id, name: names.get(id) ?? id }));
+  if (search.via === "pod") {
+    return { spaceId: null, chosen: false, candidates, state: "resolved" };
+  }
+  if (search.via === "named") {
+    if (search.writable && search.found !== null) {
+      return {
+        spaceId: search.space,
+        chosen: search.chosen,
+        candidates,
+        state: "resolved",
+      };
+    }
+    return {
+      spaceId: search.space,
+      chosen: search.chosen,
+      candidates,
+      state: candidates.length === 0 ? "none" : "choose",
+    };
+  }
+  return {
+    spaceId: candidates.length === 1 ? candidates[0]!.id : null,
+    chosen: false,
+    candidates,
+    state:
+      candidates.length === 0
+        ? "none"
+        : candidates.length === 1
+          ? "resolved"
+          : "choose",
+  };
 }
 
 // ── Refresh of a changed record: a person's edit is never overwritten ───────────

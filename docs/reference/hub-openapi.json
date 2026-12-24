@@ -7357,6 +7357,7 @@
                         "do_not_contact",
                         "rate_limited",
                         "provider_setup",
+                        "space_choice",
                         "unknown"
                       ]
                     },
@@ -7366,6 +7367,7 @@
                         "reconnect",
                         "provider_setup",
                         "permission",
+                        "choose_space",
                         "rate_limit",
                         "temporary",
                         "our_bug"

@@ -39,6 +39,12 @@ describe("remedyOf", () => {
     );
     expect(remedyOf("rate_limited", { hasDoor: false })).toBe("rate_limit");
     expect(remedyOf("transient", { hasDoor: false })).toBe("temporary");
+    expect(remedyOf("space_choice", { hasDoor: false })).toBe("choose_space");
+  });
+
+  it("a conflict stays ours: only a space to choose has its own remedy", () => {
+    expect(remedyOf("conflict", { hasDoor: false })).toBe("our_bug");
+    expect(remedyOf("conflict", { hasDoor: true })).toBe("our_bug");
   });
 
   it("a permission refusal with no door to fix it is ours, never 'ask for a permission'", () => {
@@ -66,6 +72,7 @@ describe("remedyWaits", () => {
     expect(remedyWaits("reconnect")).toBe(false);
     expect(remedyWaits("provider_setup")).toBe(false);
     expect(remedyWaits("permission")).toBe(false);
+    expect(remedyWaits("choose_space")).toBe(false);
     expect(remedyWaits("our_bug")).toBe(false);
   });
 });
