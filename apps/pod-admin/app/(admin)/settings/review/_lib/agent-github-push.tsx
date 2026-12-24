@@ -22,12 +22,11 @@
  * (`preferences.codeHostConnections` / `connectCodeHost` /
  * `disconnectCodeHost`, person-only): who is connected on which account and
  * when it was verified, the repositories each installation covers (a failed
- * read says so with Retry; passes switched off say so), with Connect and
- * Disconnect. Above both, one row of marks says what an agent push needs
+ * read says so with Retry; passes switched off say so). Connecting and
+ * disconnecting are NOT here: GitHub has ONE place, Sources (founder rule),
+ * and this card links there. Above both, one row of marks says what an agent push needs
  * (`codeHostLinks`, code-host-model.ts): the connection, the grant, passes;
  * the next missing step the person can take is the ONE filled button.
- * Connect sends the browser to GitHub; the CP's confirm page returns through
- * the pod host's `/admin/code-host` to `#code-host` here.
  */
 
 import { useEffect, useState } from "react";
@@ -54,6 +53,7 @@ import {
   type LinkState,
 } from "./code-host-model";
 import { en, fr } from "./copy";
+import { codeHostAccountHref } from "../../../../_lib/connect/provider-connect-model";
 import { personError } from "../../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
@@ -86,10 +86,6 @@ export type CodeHostState =
   | {
       kind: "ready";
       connections: CodeHostConnection[];
-      /** Connect or Disconnect in flight. */
-      pending: boolean;
-      onConnect: () => void;
-      onDisconnect: (installationId: string) => void;
       onRetry: () => void;
     };
 
@@ -155,13 +151,9 @@ function CodeHostLinksRow({ links }: { links: CodeHostLinks }) {
 /** One verified installation: who, where, when, and what it covers. */
 function CodeHostConnectionRow({
   connection: c,
-  pending,
-  onDisconnect,
   onRetry,
 }: {
   connection: CodeHostConnection;
-  pending: boolean;
-  onDisconnect: (installationId: string) => void;
   onRetry: () => void;
 }) {
   const t = useT(CATALOGS);
@@ -230,15 +222,13 @@ function CodeHostConnectionRow({
           </span>
         )}
       </div>
-      <Button
-        size="sm"
-        variant="light"
-        color="danger"
-        isDisabled={pending}
-        onPress={() => onDisconnect(c.installationId)}
+      {/* One Sources place: the account page there disconnects. */}
+      <a
+        href={codeHostAccountHref(c.installationId)}
+        className="type-caption font-medium text-primary hover:underline"
       >
-        {t("codeHost.disconnect")}
-      </Button>
+        {t("codeHost.manage")}
+      </a>
     </li>
   );
 }
@@ -273,16 +263,14 @@ function CodeHostSection({
         <span className="min-w-0 flex-1 text-[13px] text-foreground/80">
           {t("codeHost.notConnected")}
         </span>
-        <Button
-          size="sm"
-          color="primary"
-          variant={primary ? "solid" : "light"}
+        {/* Connecting is ONE place too: Sources. */}
+        <a
+          href="/sources/add"
           data-next={primary}
-          isLoading={state.pending}
-          onPress={state.onConnect}
+          className="type-caption font-medium text-primary hover:underline"
         >
           {t("codeHost.connect")}
-        </Button>
+        </a>
       </div>
     );
   }
@@ -292,8 +280,6 @@ function CodeHostSection({
         <CodeHostConnectionRow
           key={c.installationId}
           connection={c}
-          pending={state.pending}
-          onDisconnect={state.onDisconnect}
           onRetry={state.onRetry}
         />
       ))}
@@ -491,35 +477,6 @@ export function AgentGithubPushCard() {
   useEffect(() => {
     if (connections.error) redirectToLoginIfUnauthorized(connections.error);
   }, [connections.error]);
-  const connect = trpc.preferences.connectCodeHost.useMutation({
-    // GitHub's authorize page, top-level; the CP's confirm page brings the
-    // person back here (`/admin/code-host` on the pod host).
-    onSuccess: (res) => window.location.assign(res.authorizeUrl),
-    onError: (err) => {
-      if (err instanceof TRPCClientError && redirectToLoginIfUnauthorized(err))
-        return;
-      addToast({
-        title: t("codeHost.notConnectedToast"),
-        description: personError(err),
-        color: "danger",
-      });
-    },
-  });
-  const disconnect = trpc.preferences.disconnectCodeHost.useMutation({
-    onSuccess: () => {
-      void utils.preferences.codeHostConnections.invalidate();
-      addToast({ title: t("codeHost.disconnected"), color: "success" });
-    },
-    onError: (err) => {
-      if (err instanceof TRPCClientError && redirectToLoginIfUnauthorized(err))
-        return;
-      addToast({
-        title: t("codeHost.notDisconnected"),
-        description: personError(err),
-        color: "danger",
-      });
-    },
-  });
   const reason = (
     connections.error as { data?: { reasonCode?: unknown } | null } | null
   )?.data?.reasonCode;
@@ -534,10 +491,6 @@ export function AgentGithubPushCard() {
       : {
           kind: "ready",
           connections: connections.data.connections,
-          pending: connect.isPending || disconnect.isPending,
-          onConnect: () => connect.mutate(),
-          onDisconnect: (installationId) =>
-            disconnect.mutate({ installationId }),
           onRetry: () => void connections.refetch(),
         };
 

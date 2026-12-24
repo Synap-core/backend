@@ -59,6 +59,7 @@ vi.mock("../services/github/code-host.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readCodeHostConnections: vi.fn(),
   removeCodeHostConnection: vi.fn(),
+  startCodeHostConnect: vi.fn(),
 }));
 vi.mock(
   "../services/event-sync/connection-sync.js",
@@ -82,6 +83,7 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import {
   readCodeHostConnections,
   removeCodeHostConnection,
+  startCodeHostConnect,
 } from "../services/github/code-host.js";
 import type { Context } from "../types/context.js";
 
@@ -278,4 +280,39 @@ describe("a landing follows the person", () => {
     });
     expect(await landings()).toEqual([]);
   });
+});
+
+describe("preferences.connectCodeHost: where the person comes back to", () => {
+  beforeEach(() => {
+    vi.mocked(startCodeHostConnect).mockReset();
+    vi.mocked(startCodeHostConnect).mockResolvedValue({
+      authorizeUrl: "https://github.com/login/oauth/authorize?x=1",
+      expiresAt: "2030-01-01T00:00:00Z",
+    });
+  });
+
+  it("passes an allow-listed page on to the connect call", async () => {
+    await prefs(MEMBER).connectCodeHost({
+      returnTo: "/marketplace/capability/github",
+    });
+    expect(startCodeHostConnect).toHaveBeenCalledWith({
+      podUserId: MEMBER,
+      returnTo: "/marketplace/capability/github",
+    });
+  });
+
+  it("passes none when none is named (the bounce then lands on Sources)", async () => {
+    await prefs(MEMBER).connectCodeHost();
+    expect(startCodeHostConnect).toHaveBeenCalledWith({ podUserId: MEMBER });
+  });
+
+  it.each(["//evil.example", "https://evil.example", "/nowhere"])(
+    "refuses %s and starts nothing",
+    async (returnTo) => {
+      await expect(
+        prefs(MEMBER).connectCodeHost({ returnTo })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(startCodeHostConnect).not.toHaveBeenCalled();
+    }
+  );
 });

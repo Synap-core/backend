@@ -4,6 +4,8 @@ import {
   resolveServiceFamily,
   GENERIC_SERVICE_PATH,
   normalizeServiceId,
+  isCodeHostProvider,
+  safeCodeHostReturnTo,
   resolveAgentName,
   resolveServiceMark,
   resolveServiceName,
@@ -268,6 +270,37 @@ describe("serviceOwnsUrl: a provider's fix link is followed only on its own doma
     );
     expect(serviceOwnsUrl("email", "https://mail.example")).toBe(false);
   });
+});
+
+describe("isCodeHostProvider", () => {
+  it.each(["github", "GitHub", "github-app", "github-oauth"])("%s is", (id) =>
+    expect(isCodeHostProvider(id)).toBe(true)
+  );
+  it.each(["gitlab", "slack", "", null, undefined])("%s is not", (id) =>
+    expect(isCodeHostProvider(id)).toBe(false)
+  );
+});
+
+describe("safeCodeHostReturnTo", () => {
+  it.each([
+    "/sources",
+    "/sources/code_host%3A1",
+    "/marketplace/capability/github?tab=connect",
+    "/settings/review#code-host",
+  ])("allows %s", (p) => expect(safeCodeHostReturnTo(p)).toBe(p));
+  it.each([
+    "//evil.example",
+    "https://evil.example",
+    "/\\evil.example",
+    "/sources//evil",
+    "/unknown-area",
+    "sources",
+    "/sources x",
+    "/" + "a".repeat(300),
+    "",
+    undefined,
+    42,
+  ])("refuses %s", (p) => expect(safeCodeHostReturnTo(p)).toBeNull());
 });
 
 describe("service families", () => {
