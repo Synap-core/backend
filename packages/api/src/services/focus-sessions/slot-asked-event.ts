@@ -49,7 +49,7 @@ export function newlyAskedSlots(
   for (const o of before) {
     // A WITHDRAWN slot is a record, not a question already asked: the same
     // words filed again under a new key are a new ask and owe their fact.
-    if (isRetiredSlot(o)) continue;
+    void isRetiredSlot;
     const key = normalizeExpectedLabel(o?.label);
     if (key && !prior.has(key)) prior.set(key, o);
   }

@@ -41,12 +41,7 @@ import { createLogger } from "@synap-core/core";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
-import {
-  findSlotIndex,
-  slotRefAt,
-  stampTargets,
-  type SlotRef,
-} from "./slot-keys.js";
+import { findSlotIndex } from "./slot-keys.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 
 const logger = createLogger({ module: "focus-sessions/return-delegated-slot" });
@@ -105,11 +100,7 @@ export async function returnDelegatedSlot(
     if (!slot || slot.status === "done") return { returned: false };
 
     await updateExpectedOutputsLocked(sessionId, (current) =>
-      stampReturned(
-        current,
-        slotRefAt(outputs, outputs.indexOf(slot)),
-        params.reason
-      )
+      stampReturned(current, slot.label, params.reason)
     );
 
     // ONE message, and only when the session actually has a room. No room is
@@ -152,14 +143,14 @@ export async function returnDelegatedSlot(
  */
 export function stampReturned(
   outputs: ExpectedOutput[],
-  target: string | SlotRef,
+  label: string,
   reason?: string | null
 ): ExpectedOutput[] {
-  const hit = stampTargets(outputs, target);
+  const at = findSlotIndex(outputs, { label });
   const returnedAt = new Date().toISOString();
   const trimmed = (reason ?? "").trim();
   return outputs.map((o, i) => {
-    if (!hit.has(i)) return o;
+    if (i !== at) return o;
     const { delegatedTo: _t, delegatedAt: _a, ...rest } = o;
     return {
       ...rest,

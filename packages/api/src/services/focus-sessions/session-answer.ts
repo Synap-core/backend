@@ -63,7 +63,6 @@
 
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { slotKeyAt, slotRefAt } from "./slot-keys.js";
 import {
   db,
   messages,
@@ -1466,9 +1465,6 @@ export async function answerSessionSlot(p: {
   if ("refused" in chosen) return { status: chosen.refused };
   const slot = outputs[chosen.index]!;
   const label = slot.label;
-  // Every write below names the slot by KEY: labels are not unique, so its
-  // label could land the answer on a namesake.
-  const slotKey = slotKeyAt(outputs, chosen.index) ?? label;
   // Only an open question (a block's action): refused here before anything
   // is granted or posted, and again under the lock.
   if (
@@ -1657,7 +1653,7 @@ export async function answerSessionSlot(p: {
   const answered = await answerExpectedOutput({
     sessionId: session.id,
     userId: p.userId,
-    expectedLabel: slotKey,
+    expectedLabel: label,
     text,
     messageId,
     ...(question ? { question: question.content } : {}),
@@ -2538,8 +2534,6 @@ export async function relaySessionAnswer(p: {
   const chosen = label ? selectSlotToAnswer(outputs, label) : null;
   if (chosen && "refused" in chosen) return { status: chosen.refused };
   const slot = chosen ? outputs[chosen.index]! : null;
-  // What every write below re-finds the slot by (labels are not unique).
-  const slotKey = chosen ? slotKeyAt(outputs, chosen.index) : null;
 
   // 2. Still the person's? A slot with no room question that is no longer
   // owed (the person answered it, or it was never theirs) has nothing left to
@@ -2572,7 +2566,6 @@ export async function relaySessionAnswer(p: {
       now,
       question,
       slot,
-      slotKey,
       facts,
     });
   }
@@ -2685,7 +2678,7 @@ export async function relaySessionAnswer(p: {
     const stamped = await updateExpectedOutputsLocked(
       session.id,
       (current) => {
-        const again = selectSlotToAnswer(current, slotKey ?? slot.label);
+        const again = selectSlotToAnswer(current, slot.label);
         if ("refused" in again) {
           lock.refused = again.refused;
           return null;
@@ -2727,7 +2720,7 @@ export async function relaySessionAnswer(p: {
   const answered = await answerExpectedOutput({
     sessionId: session.id,
     userId: p.userId,
-    expectedLabel: slotKey ?? slot.label,
+    expectedLabel: slot.label,
     text,
     messageId: question?.id ?? null,
     ...(question ? { question: question.content } : {}),
@@ -2790,8 +2783,6 @@ async function withdrawRelayedQuestion(p: {
   now: Date;
   question: OpenQuestion | null;
   slot: ExpectedOutput | null;
-  /** The key `slot` is re-found by under the lock. */
-  slotKey: string | null;
   facts: RelayPodFacts;
 }): Promise<RelaySessionAnswerResult> {
   const note = p.note?.trim().slice(0, ASK_LIMITS.promptMaxChars);
@@ -2817,7 +2808,7 @@ async function withdrawRelayedQuestion(p: {
     by: p.agentUserId,
     note,
   };
-  const slotName = owed && p.slot ? (p.slotKey ?? p.slot.label) : null;
+  const label = owed && p.slot ? p.slot.label : null;
   const expectedLabel = p.slot?.label ?? null;
   const stamps: RoomStamps = [];
   const done = await db.transaction(async (tx) => {
@@ -2843,15 +2834,15 @@ async function withdrawRelayedQuestion(p: {
     // ONE hand-back (`stampUnblocked`) — never `retiredAt`, the deliverable
     // is still owed, now by the agent.
     const handedBack =
-      slotName !== null &&
+      label !== null &&
       (await updateExpectedOutputsLocked(
         p.sessionId,
         (current) => {
-          const again = selectSlotToAnswer(current, slotName);
+          const again = selectSlotToAnswer(current, label);
           if ("refused" in again || current[again.index]!.owner !== "human") {
             return null;
           }
-          return stampUnblocked(current, slotRefAt(current, again.index));
+          return stampUnblocked(current, current[again.index]!.label);
         },
         { executor: tx }
       ));
@@ -3075,7 +3066,6 @@ export async function correctRelayedAnswer(p: {
     const chosen = selectSlotToAnswer(outputs, p.expectedLabel);
     if ("refused" in chosen) return { status: chosen.refused };
     const label = outputs[chosen.index]!.label;
-    const slotKey = slotKeyAt(outputs, chosen.index) ?? label;
     const lock: {
       dropped?: {
         kind: "pending" | "answer";
@@ -3089,7 +3079,7 @@ export async function correctRelayedAnswer(p: {
       await updateExpectedOutputsLocked(
         session.id,
         (current) => {
-          const again = selectSlotToAnswer(current, slotKey);
+          const again = selectSlotToAnswer(current, label);
           if ("refused" in again) return null;
           const live = current[again.index]!;
           if (live.pendingRelay) {
@@ -3117,7 +3107,7 @@ export async function correctRelayedAnswer(p: {
             // No push: they are the one who just said "Not what I said".
             return stampBlocked(
               current,
-              slotRefAt(current, again.index),
+              live.label,
               live.blockedReason ?? "decision",
               answer.question ?? live.why ?? null,
               now,
