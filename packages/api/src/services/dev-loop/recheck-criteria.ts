@@ -120,7 +120,7 @@ export async function recheckSessionFacts(input: {
     await import("../focus-sessions/evaluations/session-facts.js");
   const met: string[] = [];
   for (const c of checks) {
-    if ((await readSessionFact(session, c)).met === true) met.push(c.key);
+    if ((await readSessionFact(session, c)).met !== null) met.push(c.key);
   }
   if (met.length === 0) return { graded: [] };
   const result = await evaluateSession({

@@ -407,7 +407,7 @@ export async function evaluateSession(
         });
         continue;
       }
-      if (answer.met === null || (!answer.met && spentFacts.includes(c))) {
+      if (!answer.met && spentFacts.includes(c)) {
         // No report is not a failure of the work: nothing is recorded.
         results.push({ key: c.key, status: "skipped", reason: answer.detail });
         continue;
