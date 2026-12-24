@@ -663,6 +663,18 @@ export const propertyDefsRouter = router({
 
       await propertyDefRepo.delete(input.id);
 
+      // The same event the approved retire writes: a deleted field leaves a
+      // trace on both doors (nothing reads "never had it" from silence).
+      void auditLog({
+        subjectType: "property_def",
+        action: "retire",
+        phase: "completed",
+        subjectId: input.id,
+        userId: ctx.userId,
+        workspaceId: existing.workspaceId,
+        data: { slug: existing.slug, via: "propertyDefs.delete" },
+      });
+
       logger.info(
         { propertyDefId: input.id, userId: ctx.userId },
         "Property definition deleted"
