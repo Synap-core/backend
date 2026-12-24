@@ -71,6 +71,9 @@ export const templateItemKey = {
   /** A tile's identity carries its whole config: kept as a fingerprint. */
   home: (identity: string) => `home:${templateTextPrint(identity)}`,
   menu: (identity: string) => `menu:${identity}`,
+  /** A starting record, by the title the template gives it. */
+  seed: (s: { profileSlug: string; title: string }) =>
+    `seed:${s.profileSlug}:${s.title}`,
 };
 
 /**
@@ -193,7 +196,7 @@ export function nextTemplateGiven(
 
 /** Items a pass adds, by their key; the rest of the keys say something of one. */
 const ITEM =
-  /^(kind|field|state|view|document|link|relation|home|menu|automation):/;
+  /^(kind|field|state|view|document|link|relation|home|menu|automation|seed):/;
 
 /**
  * What a space older than the record was given, from the version it last

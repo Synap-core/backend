@@ -6,6 +6,8 @@
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const h = vi.hoisted(() => {
   process.env.CONTROL_PLANE_URL = "https://cp.example.test";
@@ -48,13 +50,19 @@ import {
   reconcileWorkspaceFromDefinition,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
-import {
-  listWorkspaceTemplates,
-  toWorkspaceDefinition,
-} from "@synap-core/workspace-templates";
-
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { resolveDependencyProfiles } from "../dependency-profiles.js";
+
+/** Today's templates, from their source: the published package is an old one. */
+const TEMPLATES = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../../../../synap-app/packages/workspace-templates/src/index.ts"
+);
+type Dependency = { slug: string; relation?: string };
+let listWorkspaceTemplates: () => Array<{
+  meta: { slug: string };
+  dependencies?: Dependency[];
+}>;
+let toWorkspaceDefinition: (slug: string) => { definition: unknown };
 
 const q = async <T = Record<string, unknown>>(
   sql: string,
@@ -67,6 +75,9 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
   await ensureSystemProfiles();
+  ({ listWorkspaceTemplates, toWorkspaceDefinition } = await import(
+    /* @vite-ignore */ TEMPLATES
+  ));
 }, 120_000);
 
 /** The templates that make a space of their own, the ones others need first. */
@@ -96,14 +107,18 @@ describe("a template installed and left alone", () => {
     const slugs = spaceTemplates();
     for (const slug of slugs) {
       const definition = {
-        ...toWorkspaceDefinition(slug).definition,
+        ...(toWorkspaceDefinition(slug).definition as object),
         workspaceName: `Space ${slug}`,
       } as unknown as WorkspaceDefinitionInput;
       const made = await createWorkspaceFromDefinition({
         definition,
         userId: OWNER,
         packageSlug: slug,
-        dependencyProfiles: await resolveDependencyProfiles(definition),
+        dependencyProfiles: read.flatMap(
+          (done) =>
+            (toWorkspaceDefinition(done).definition as WorkspaceDefinitionInput)
+              .profiles ?? []
+        ) as never,
       }).catch(() => null);
       // One that cannot be made on this bare database says nothing.
       if (!made) continue;

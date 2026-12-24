@@ -65,7 +65,11 @@ import {
 } from "./template-given.js";
 import { stableStringify } from "./stable-stringify.js";
 import { getDb, sql } from "../client-pg.js";
-import { eq, and, sql as drizzleSql } from "drizzle-orm";
+import { eq, and, inArray, isNull, or, sql as drizzleSql } from "drizzle-orm";
+import {
+  entities,
+  ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY,
+} from "../schema/entities.js";
 import { automations, type FlowDefinition } from "../schema/automations.js";
 import {
   intelligenceCommands,
@@ -112,7 +116,6 @@ import { ViewRepository } from "../repositories/view-repository.js";
 import { views } from "../schema/views.js";
 import { profileRelations } from "../schema/profile-relations.js";
 import { workspaces } from "../schema/workspaces.js";
-import { entities } from "../schema/entities.js";
 import {
   convergeSpaceBrief,
   projectTemplateBrief,
@@ -805,6 +808,83 @@ export function nextWorkspaceCapabilities(
     : [...declared];
   const kept = new Set(next);
   return { next, removed: current.filter((c) => !kept.has(c)) };
+}
+
+/**
+ * Which starting records of an extension the space has, deleted ones included:
+ * by the installer's mark (`seedKey`, which a rename leaves), else by title,
+ * the applying person's own or one the installer made here. `mark`: one the
+ * installer made and never marked is marked now, so a later rename is known.
+ */
+async function readStartingRecords(
+  dbConn: any,
+  input: {
+    workspaceId: string;
+    userId: string;
+    seeds: ReadonlyArray<{ profileSlug: string; title: string }>;
+    mark: boolean;
+  }
+): Promise<Set<string>> {
+  const { workspaceId, userId, seeds } = input;
+  const keyOf = (s: { profileSlug: string; title: string }) =>
+    `${s.profileSlug}:${s.title}`;
+  const seedKeyOf = drizzleSql<
+    string | null
+  >`${entities.systemData} ->> 'seedKey'`;
+  const byInstaller = drizzleSql<boolean>`(${entities.createdByKind} = 'system' and ${entities.systemData} ->> ${ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY} = 'true')`;
+  const rows: Array<{
+    id: string;
+    type: string;
+    title: string | null;
+    mark: string | null;
+    byInstaller: boolean | null;
+  }> = await dbConn
+    .select({
+      id: entities.id,
+      type: entities.type,
+      title: entities.title,
+      mark: seedKeyOf,
+      byInstaller,
+    })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.type, [...new Set(seeds.map((s) => s.profileSlug))]),
+        or(
+          and(
+            inArray(entities.title, [...new Set(seeds.map((s) => s.title))]),
+            or(
+              eq(entities.workspaceId, workspaceId),
+              isNull(entities.workspaceId)
+            ),
+            or(
+              eq(entities.userId, userId),
+              and(eq(entities.workspaceId, workspaceId), byInstaller)
+            )
+          ),
+          and(
+            eq(entities.workspaceId, workspaceId),
+            inArray(seedKeyOf, seeds.map(keyOf))
+          )
+        )
+      )
+    );
+  const here = new Set<string>();
+  const known = new Set(seeds.map(keyOf));
+  for (const row of rows) {
+    // A marked row answers to its mark alone: its title may be a person's now.
+    const key = row.mark ?? `${row.type}:${row.title}`;
+    if (!known.has(key)) continue;
+    here.add(`seed:${key}`);
+    if (input.mark && !row.mark && row.byInstaller)
+      await dbConn
+        .update(entities)
+        .set({
+          systemData: drizzleSql`${entities.systemData} || ${JSON.stringify({ seedKey: key })}::jsonb`,
+        })
+        .where(eq(entities.id, row.id));
+  }
+  return here;
 }
 
 /**
@@ -3101,6 +3181,30 @@ export async function reconcileWorkspaceFromDefinition(
       "property relations refused — those properties link nothing"
     );
   }
+  // ── 11. An extension's starting records. Read here, created by the door that
+  // applies it (`applyDefinitionSeeds`), which creates what `added` lists. One
+  // the record has and the space lacks was renamed or deleted by a person: it
+  // stays as they left it, and nothing is said about it.
+  const seeds = (
+    (definition.suggestedEntities ??
+      (definition as { seedEntities?: unknown }).seedEntities ??
+      []) as Array<{ profileSlug: string; title: string }>
+  ).filter(() => installer && !ownTemplate);
+  if (seeds.length > 0) {
+    const here = await readStartingRecords(dbConn, {
+      workspaceId,
+      userId,
+      seeds,
+      mark: !dryRun,
+    });
+    for (const seed of seeds) {
+      const key = templateItemKey.seed(seed);
+      if (here.has(key)) hold(key);
+      else if (whyLeft(key) !== "removed")
+        mayAdd(key, "other", `Starting record "${seed.title}"`, true);
+    }
+  }
+
   const names = await readTemplateNames(dbConn, {
     workspaceId,
     packageSlug: installer,
@@ -3112,7 +3216,15 @@ export async function reconcileWorkspaceFromDefinition(
     await recordTemplateGiven(dbConn, {
       workspaceId,
       packageSlug: installer,
-      seen: report.items,
+      // A starting record is recorded once it was created (`addTemplateGiven`).
+      seen: {
+        ...report.items,
+        added: Object.fromEntries(
+          Object.entries(report.items.added).filter(
+            ([key]) => !key.startsWith("seed:")
+          )
+        ),
+      },
       install: accepted === "install",
     });
 
