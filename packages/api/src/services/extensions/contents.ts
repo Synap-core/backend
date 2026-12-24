@@ -7,9 +7,13 @@
  * A row's provenance stamp wins where there is one (playbook `metadata.
  * marketSource.packageSlug`, view and automation `metadata.installedByPackage`,
  * a rule's seed). An older row has none and matches by NAME, and says so
- * (`matchedBy: "name"`). A view the person renamed that carries no stamp is
- * therefore not the extension's any more: it stays visible. Kinds carry no
- * stamp at all, so they always match by slug.
+ * (`matchedBy: "name"`). A name proves nothing: the same name may be the
+ * person's own. So what is read to be SWITCHED OFF (`claim: "owned"`) holds
+ * only stamped rows; a row matched by name alone is listed apart, in `byName`,
+ * and stays as it is. `label-unlabelled.ts` stamps the old rows it can prove.
+ * A view the person renamed that carries no stamp is not the extension's any
+ * more either. Kinds carry no stamp the reader needs, so they always match by
+ * slug (a slug cannot be renamed).
  *
  * Reads only. `switch.ts` is the one writer.
  */
@@ -136,6 +140,16 @@ export interface ExtensionContents {
   playbooks: ExtensionProcess[];
   /** `ofPlaybook`: it starts one of the playbooks above, so it is its trigger. */
   automations: Array<ExtensionProcess & { ofPlaybook?: true }>;
+  /**
+   * Rows that carry no stamp and bear a name this extension declares: shown to
+   * the person, never hidden or paused. Empty for `claim: "declared"`, which
+   * is what a switch-on or a compose puts back, whoever installed the row.
+   */
+  byName: {
+    views: ExtensionRow[];
+    playbooks: ExtensionProcess[];
+    automations: Array<ExtensionProcess & { ofPlaybook?: true }>;
+  };
   /** Is this stored value one the extension put there? */
   owns: {
     homeBlock: (value: unknown) => boolean;
@@ -188,6 +202,21 @@ export async function playbookTriggerIds(
   return new Set(rows.map((row) => row.id));
 }
 
+/**
+ * The live kinds of these slugs a space can hold: its own, the pod's and the
+ * shared ones, never another space's own kind of the same slug. The switch
+ * records slugs by this rule and reads them back by it.
+ */
+export const liveKindsWhere = (workspaceId: string, slugs: string[]) =>
+  and(
+    inArray(profiles.slug, slugs),
+    eq(profiles.isActive, true),
+    or(
+      eq(profiles.workspaceId, workspaceId),
+      inArray(profiles.scope, [ProfileScope.SYSTEM, ProfileScope.SHARED])
+    )
+  );
+
 export async function readExtensionContents(input: {
   workspaceId: string;
   slug: string;
@@ -218,19 +247,7 @@ export async function readExtensionContents(input: {
           workspaceId: profiles.workspaceId,
         })
         .from(profiles)
-        .where(
-          and(
-            inArray(profiles.slug, slugs),
-            eq(profiles.isActive, true),
-            or(
-              eq(profiles.workspaceId, workspaceId),
-              inArray(profiles.scope, [
-                ProfileScope.SYSTEM,
-                ProfileScope.SHARED,
-              ])
-            )
-          )
-        )
+        .where(liveKindsWhere(workspaceId, slugs))
     : [];
   const kinds = new Map<string, { slug: string; name: string; id: string }>();
   // The space's own row first: it is the one the space reads.
@@ -257,7 +274,7 @@ export async function readExtensionContents(input: {
     })
     .from(views)
     .where(eq(views.workspaceId, workspaceId));
-  const ownedViews = liveViews.flatMap((v): ExtensionRow[] => {
+  const allViews = liveViews.flatMap((v): ExtensionRow[] => {
     const meta = bag(v.metadata);
     // The space's Home is the space's, whoever created it.
     if (meta.homeScope === "workspace") return [];
@@ -270,6 +287,16 @@ export async function readExtensionContents(input: {
     );
     return matchedBy ? [{ id: v.id, name: v.name, matchedBy }] : [];
   });
+  // What the switch acts on is what a stamp proves; a name alone is listed.
+  const bySwitch = <T extends { matchedBy: "stamp" | "name" }>(rows: T[]) =>
+    claim === "owned"
+      ? {
+          acts: rows.filter((r) => r.matchedBy === "stamp"),
+          byName: rows.filter((r) => r.matchedBy === "name"),
+        }
+      : { acts: rows, byName: [] as T[] };
+  const { acts: ownedViews, byName: viewsByName } = bySwitch(allViews);
+  const byNameViewIds = new Set(viewsByName.map((v) => v.id));
 
   // ── Playbooks ───────────────────────────────────────────────────────────
   const livePlaybooks = await db
@@ -286,7 +313,7 @@ export async function readExtensionContents(input: {
         ne(playbooks.status, "archived")
       )
     );
-  const ownedPlaybooks = livePlaybooks.flatMap((p): ExtensionProcess[] => {
+  const allPlaybooks = livePlaybooks.flatMap((p): ExtensionProcess[] => {
     const name = lower(p.name);
     const matchedBy = matchRow(
       claim,
@@ -299,6 +326,8 @@ export async function readExtensionContents(input: {
       ? [{ id: p.id, name: p.name, status: p.status, matchedBy }]
       : [];
   });
+  const { acts: ownedPlaybooks, byName: playbooksByName } =
+    bySwitch(allPlaybooks);
   const playbookIds = new Set(ownedPlaybooks.map((p) => p.id));
 
   // ── Automations: installed by it, compiled from its rules, or the triggers
@@ -337,7 +366,7 @@ export async function readExtensionContents(input: {
         ne(automations.status, "archived")
       )
     );
-  const ownedAutomations = liveAutomations.flatMap(
+  const allAutomations = liveAutomations.flatMap(
     (a): ExtensionContents["automations"] => {
       const row = { id: a.id, name: a.name, status: a.status };
       if (triggerIds.has(a.id))
@@ -358,6 +387,8 @@ export async function readExtensionContents(input: {
       return matchedBy ? [{ ...row, matchedBy }] : [];
     }
   );
+  const { acts: ownedAutomations, byName: automationsByName } =
+    bySwitch(allAutomations);
   const automationIds = new Set(ownedAutomations.map((a) => a.id));
 
   // ── What it put in the space's own lists ─────────────────────────────────
@@ -374,6 +405,11 @@ export async function readExtensionContents(input: {
     views: ownedViews,
     playbooks: ownedPlaybooks,
     automations: ownedAutomations,
+    byName: {
+      views: viewsByName,
+      playbooks: playbooksByName,
+      automations: automationsByName,
+    },
     owns: {
       homeBlock: (value) => {
         const raw = bag(value);
@@ -385,6 +421,7 @@ export async function readExtensionContents(input: {
           return (
             viewIds.has(block.viewId) ||
             (merged &&
+              !byNameViewIds.has(block.viewId) &&
               declaredOnlyHere("homeViews", viewName.get(block.viewId)))
           );
         return merged && declaredOnlyHere("homeTiles", homeTileKey(raw));
@@ -393,6 +430,8 @@ export async function readExtensionContents(input: {
         const item = bag(value) as unknown as SidebarItem;
         if (item.profileSlug && kinds.has(item.profileSlug)) return true;
         if (item.viewId && viewIds.has(item.viewId)) return true;
+        // A view that stays shows in the sidebar: it may be the person's own.
+        if (item.viewId && byNameViewIds.has(item.viewId)) return false;
         // A template names a view; the stored item holds the id it resolved to.
         const name = item.viewId ? viewName.get(item.viewId) : undefined;
         return declaredOnlyHere(
