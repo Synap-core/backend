@@ -81843,6 +81843,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updateContent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				baseContentVersion?: string | undefined;
 				elements?: unknown[] | undefined;
 				embeddedEntities?: string[] | undefined;
 				store?: Record<string, unknown> | undefined;
@@ -81852,6 +81853,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				broadcastSuccess: boolean;
+				contentVersion: string;
 				status: string;
 				success: boolean;
 				version: number;
