@@ -791,6 +791,27 @@ pdf_engine_converge() {
     return 0
 }
 
+# ── the dictation engine (pod session 12230630) ──────────────────────────────
+# The same shape as the PDF engine: ONE switch, SYNAP_TRANSCRIPTION_ENGINE in
+# deploy/.env, any non-empty value is on. Compose points the backend's
+# TRANSCRIPTION_URL at the `transcription` service; `synap` (install, update,
+# apply) starts it, or removes a leftover one when off (its 2 GB come back).
+# Never fatal: an engine that cannot start costs the pod's own dictation, never
+# the pod (dictation then uses the AI service, or says it is off).
+transcription_engine_enabled() { [ -n "$(_pod_agent_setting SYNAP_TRANSCRIPTION_ENGINE)" ]; }
+
+transcription_engine_converge() {
+    if transcription_engine_enabled; then
+        docker compose --profile transcription up -d --no-deps transcription \
+            || echo -e "${YELLOW}⚠️  the dictation engine did not start (SYNAP_TRANSCRIPTION_ENGINE is on): docker compose --profile transcription logs transcription${NC}"
+    elif [ -n "$(docker compose --profile transcription ps -a -q transcription 2>/dev/null)" ]; then
+        echo -e "${BLUE}  SYNAP_TRANSCRIPTION_ENGINE is off: removing transcription${NC}"
+        docker compose --profile transcription rm -sf transcription >/dev/null \
+            || echo -e "${YELLOW}⚠️  could not remove transcription: docker compose --profile transcription rm -sf transcription${NC}"
+    fi
+    return 0
+}
+
 _is_canonical_https_url() {
     local value="$1"
     local authority="${value#https://}"
@@ -3652,6 +3673,7 @@ EOF
         exit 1
     }
     pdf_engine_converge
+    transcription_engine_converge
 
     # Reapply auth schema. On a brand-new volume this is a no-op (compose's
     # depends_on already ran kratos-migrate to completion).
@@ -5789,6 +5811,7 @@ _ue_bring_up_rest() { # every non-backend service; never stops half-way
     # keep working jobs on the previous release. (On, UE_SERVICES started it.)
     split_workers_enabled || split_workers_converge || failed=1
     pdf_engine_converge
+    transcription_engine_converge
     return "$failed"
 }
 
@@ -7397,6 +7420,7 @@ cmd_apply() {
         }
         # SYNAP_PDF_ENGINE: the engine follows the switch too (never fatal).
         pdf_engine_converge
+        transcription_engine_converge
     fi
     # kratos.yml is a bind-mounted FILE: compose cannot see its content change.
     if [ "$kratos_before" != "$kratos_after" ] && printf '%s\n' "${running[@]}" | grep -qx kratos; then
