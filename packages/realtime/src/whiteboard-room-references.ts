@@ -31,9 +31,9 @@ export function writeAsReferences(doc: Y.Doc, write: () => void): void {
   const records = doc.getMap<Rec>(
     boardStoreMapName(name.slice("whiteboard-".length))
   );
+  const before = new Map(records.entries());
+  write();
   doc.transact(() => {
-    const before = new Map(records.entries());
-    write();
     const changed = [...records.entries()].filter(
       ([id, record]) => before.get(id) !== record
     );
