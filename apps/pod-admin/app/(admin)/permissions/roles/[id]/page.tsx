@@ -32,6 +32,8 @@ import {
   ACCESS_AREAS,
   AREA_LEVELS,
   areaLevelLabel,
+  parsePlace,
+  placeSpaceIds,
   setAreaLevel,
   toGrantRoleInput,
   type AccessAreaId,
@@ -190,13 +192,20 @@ function RoleBody({
   const [behind, setBehind] = useState<GrantRole["grant"] | null>(null);
   const giveToAgents = async (previous: GrantRole["grant"]) => {
     setBehind(null);
+    // Read through the one parse (a stored empty list is no place: none).
+    let previousSpaces: readonly string[] = [];
+    try {
+      previousSpaces = placeSpaceIds(parsePlace(previous, "key"));
+    } catch {
+      previousSpaces = [];
+    }
     try {
       const out = await reapply.mutateAsync({
         id: role.id,
         previous: {
           permissions: [...previous.permissions],
-          ...(previous.workspaceIds?.length
-            ? { workspaceIds: [...previous.workspaceIds] }
+          ...(previousSpaces.length
+            ? { workspaceIds: [...previousSpaces] }
             : {}),
           ...(previous.projectIds?.length
             ? { projectIds: [...previous.projectIds] }
