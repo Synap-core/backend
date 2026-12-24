@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   reconcile: vi.fn(),
   /** What the update page lists for the spaces. */
   packages: [] as unknown[],
+  /** The page's merged list (what the lookup must NOT read). */
+  merged: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -51,7 +53,10 @@ vi.mock("./space-writers.js", () => ({
     new Map(h.waits ? ids.map((id) => [id, h.waits]) : []),
 }));
 vi.mock("./standing.js", () => ({
-  listInstalledPackages: async () => h.packages,
+  listSpacePackages: async () => h.packages,
+  // The page's list merges spaces by template: one entry says "an update waits"
+  // for every space of the template as soon as ONE of them has it.
+  listInstalledPackages: async () => h.merged,
 }));
 vi.mock("../template-apply/template-items.js", () => ({
   templateLayersFor: async () => ({ layerOne: {}, layerTwo: {} }),
@@ -90,6 +95,7 @@ beforeEach(() => {
   h.writes = true;
   h.waits = undefined;
   h.state = { slug: "crm" };
+  h.merged = [];
   h.packages = [
     {
       kind: "workspace",
@@ -191,6 +197,76 @@ describe("stateWaitsHint", () => {
     h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
     expect(await ask({ userId: "agent-1" })).toBeNull();
     expect(h.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("two spaces on one template: the one that is up to date or said no keeps the plain refusal, the waiting one gets the hint", async () => {
+    const upToDate = `ws-a-${n}`;
+    const waiting = `ws-b-${n}`;
+    h.admin = true;
+    h.packages = [
+      {
+        kind: "workspace",
+        slug: "crm",
+        hasUpdate: false,
+        workspaceIds: [upToDate],
+      },
+      {
+        kind: "workspace",
+        slug: "crm",
+        hasUpdate: true,
+        workspaceIds: [waiting],
+      },
+    ];
+    h.merged = [
+      {
+        kind: "workspace",
+        slug: "crm",
+        hasUpdate: true,
+        workspaceIds: [upToDate, waiting],
+      },
+    ];
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(await ask({ workspaceId: upToDate })).toBeNull();
+    expect(h.reconcile).not.toHaveBeenCalled();
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect((await ask({ workspaceId: waiting }))?.reviewUrl).toBe(
+      "/open/update/crm"
+    );
+  });
+
+  it("the same for an extension: another space's waiting extension update is not this space's", async () => {
+    const upToDate = `ws-c-${n}`;
+    const waiting = `ws-d-${n}`;
+    h.admin = true;
+    h.state = { slug: "crm", packs: [{ slug: "crm-pack" }] };
+    h.packages = [
+      {
+        kind: "workspace",
+        slug: "crm-pack",
+        hasUpdate: false,
+        workspaceIds: [upToDate],
+      },
+      {
+        kind: "workspace",
+        slug: "crm-pack",
+        hasUpdate: true,
+        workspaceIds: [waiting],
+      },
+    ];
+    h.merged = [
+      {
+        kind: "workspace",
+        slug: "crm-pack",
+        hasUpdate: true,
+        workspaceIds: [upToDate, waiting],
+      },
+    ];
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect(await ask({ workspaceId: upToDate })).toBeNull();
+    h.rows = [...profileRow, [{ settings: {}, packageSlug: "crm" }]];
+    expect((await ask({ workspaceId: waiting }))?.reviewUrl).toBe(
+      "/open/update/crm-pack"
+    );
   });
 
   it("a state an EXTENSION's update adds is found, and the link is that extension's", async () => {

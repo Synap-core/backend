@@ -67,7 +67,7 @@ vi.mock("../../../services/package-updates/space-writers.js", () => ({
   waitsForOf: async () => new Map(),
 }));
 vi.mock("../../../services/package-updates/standing.js", () => ({
-  listInstalledPackages: async () => [
+  listSpacePackages: async () => [
     {
       kind: "workspace",
       slug: "crm",

@@ -87,14 +87,16 @@ async function readWaitingStates(
   const slug = state?.slug ?? null;
   // No template, or Synap's defaults (they add no options): nothing waits.
   if (!slug || slug === BASE_DEFAULTS_SLUG) return { slug: "", added: [] };
-  // Only an update the update page OFFERS for this space can be accepted
-  // there: one read of that page's list (`listInstalledPackages`, the rule
-  // every surface reads). A space that is up to date, where somebody removed
-  // the state, has nothing to accept: the plain refusal stands.
+  // Only an update that waits FOR THIS SPACE can be accepted there: the list
+  // with one entry per space (`listSpacePackages`, as the accept paths read it,
+  // not the page's list that merges spaces by template, where another space's
+  // waiting update would count here). A space that is up to date, that said no,
+  // or where somebody removed the state, has nothing to accept: the plain
+  // refusal stands.
   // Imported here: `standing.ts` reaches the routers, which import `trpc.ts`,
   // which imports this file (a static import is a cycle at load).
-  const { listInstalledPackages } = await import("./standing.js");
-  const listed = await listInstalledPackages();
+  const { listSpacePackages } = await import("./standing.js");
+  const listed = await listSpacePackages();
   // The space's own template, then each extension on it that is switched on.
   const slugs = [
     slug,

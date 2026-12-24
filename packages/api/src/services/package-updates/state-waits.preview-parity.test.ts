@@ -45,7 +45,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
   nextWorkspaceCapabilities: () => null,
 }));
 vi.mock("./standing.js", () => ({
-  listInstalledPackages: async () => [
+  listSpacePackages: async () => [
     {
       kind: "workspace",
       slug: "crm",
