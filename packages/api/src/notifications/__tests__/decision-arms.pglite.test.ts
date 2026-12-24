@@ -63,7 +63,7 @@ vi.mock("../../services/focus-sessions/complete-session.js", () => ({
 }));
 
 import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
-import { sessionUnblockNotifyReactor } from "../session-unblock-reactor.js";
+import { hearUnblock, unblockHears } from "../../__tests__/hear-unblock.js";
 import { resolveDecisionArms } from "../../services/focus-sessions/decision-arms.js";
 
 const OWNER = "user-owner";
@@ -139,8 +139,8 @@ async function accepted(decisionId: string) {
       category: "done",
     },
   } as never;
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 /** The close door's emit (`focus_session.closed`) for a session. */
@@ -153,8 +153,8 @@ async function closed(sessionId: string) {
     workspaceId: null,
     data: { sessionId },
   } as never;
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 const statusOf = async (id: string) =>

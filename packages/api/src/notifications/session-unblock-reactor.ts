@@ -15,12 +15,10 @@
  * delivering stays in `openBlockerIds` (marked dropped) until the dependent
  * re-plans, so the derivation above keeps this reactor silent for it.
  *
- * THE SEAM: `complete-session.ts` is the only close door, and it already emits
- * `focus_session.closed` through `emitSideEffects`. Registering a reactor off
- * that emit means the close door does not have to remember the notification —
- * the same IoC move `pod-wide-proposal-reactor.ts` makes, and for the same
- * reason (`@synap/events` cannot import `@synap/api`, so the api process
- * registers its own reactors at boot).
+ * THE SEAM (W1 S4): a close (the owed `focus_session.closed` fact), an entity's
+ * move into done and a person's answer are built-in rules
+ * (`services/reactions/unblock-effects.ts` calls the functions here). Only a
+ * goal's end is still the hand-wired reactor: `track.update` is not owed yet.
  *
  * TWO KINDS OF WAIT, ONE NOTIFICATION. A session can be waiting on another
  * either because someone DECLARED it (`blocked_by`) or because it targets an
@@ -133,14 +131,6 @@ import {
 import { AccessContext, scopedDb } from "../access/index.js";
 import { readDependencyState } from "../services/links/dependency-links.js";
 import { goalOwnerToAsk } from "../services/tracks/goal-content.js";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_CLOSE_ACTION,
-} from "../services/focus-sessions/close-event.js";
-import {
-  FOCUS_SESSION_SLOT_ANSWER_ACTION,
-  FOCUS_SESSION_SLOT_ATTEST_ACTION,
-} from "../services/focus-sessions/lifecycle-events.js";
 import {
   getSessionEdgesFor,
   openBlockerIds,
@@ -266,21 +256,18 @@ export function answerTargetMove(input: {
   return outputKey ? { kind: "recheck_output", outputKey } : null;
 }
 
-/** The answer or "I did this" event whose slot named what it re-checks. */
-function answerNamesTarget(payload: SideEffectPayload): boolean {
-  return (
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    (payload.action === FOCUS_SESSION_SLOT_ANSWER_ACTION ||
-      payload.action === FOCUS_SESSION_SLOT_ATTEST_ACTION) &&
-    !!payload.data?.unblocksTarget
-  );
-}
-
-/** Re-check what the answer named, through the existing doors. Never throws. */
-async function answerMoved(payload: SideEffectPayload): Promise<void> {
+/**
+ * Re-check what a person's answer (or "I did this") named, through the
+ * existing doors. True when a re-check ran. Never throws. Fired by
+ * `builtin:answer-rechecks-what-it-named`.
+ */
+export async function recheckAnsweredTarget(payload: {
+  subjectId: string;
+  data?: Record<string, unknown>;
+}): Promise<boolean> {
   const sessionId =
     (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-  if (!sessionId) return;
+  if (!sessionId) return false;
   try {
     const [session] = await db
       .select({
@@ -291,13 +278,13 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
       .limit(1);
-    if (!session) return;
+    if (!session) return false;
     const move = answerTargetMove({
       target: payload.data?.unblocksTarget,
       value: payload.data?.value,
       criteria: readCriteria(session.criteria),
     });
-    if (!move) return;
+    if (!move) return false;
     if (move.kind === "surface_grade") {
       const { fileDeclaredGradeSlots } =
         await import("../services/focus-sessions/evaluations/record.js");
@@ -306,7 +293,9 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
       // Once per answer: a redelivered answer (the durable outbox delivers
       // at least once) must not spend the criterion's next attempt. Checked
       // after this answer already = this answer's re-check ran.
-      if (await checkedSince(sessionId, move.criterionKey, payload)) return;
+      if (await checkedSince(sessionId, move.criterionKey, payload)) {
+        return false;
+      }
       const { reevaluateCriteria } =
         await import("../services/dev-loop/session-outcome-door.js");
       await reevaluateCriteria({
@@ -320,11 +309,13 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
         await import("../services/focus-sessions/satisfy-expected-output.js");
       await satisfyClaimsByEvidence({ sessionId, userId: session.userId });
     }
+    return true;
   } catch (error) {
     logger.error(
       { error, sessionId },
       "Failed to re-check what a person's answer named"
     );
+    return false;
   }
 }
 
@@ -335,7 +326,7 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
 async function checkedSince(
   sessionId: string,
   criterionKey: string,
-  payload: SideEffectPayload
+  payload: { data?: Record<string, unknown> }
 ): Promise<boolean> {
   const at = payload.data?.answeredAt;
   const since = typeof at === "string" ? new Date(at) : null;
@@ -354,161 +345,135 @@ async function checkedSince(
   return rows.length > 0;
 }
 
-/** The kind's OWN status move into a done category — a decision accepted. */
-function entityDelivers(payload: SideEffectPayload): boolean {
-  if (payload.subjectType !== "entity" || payload.action !== "transition") {
-    return false;
-  }
-  const d = payload.data ?? {};
-  if (d.role != null) return false;
-  const to = typeof d.to === "string" ? d.to : null;
-  const category = isLifecycleCategory(d.category) ? d.category : null;
-  return classifyDependencyBlocker("entity", to, category) === "delivered";
-}
-
+/** The ONE half still hand-wired: a goal's end rides `track.update`. */
 export const sessionUnblockNotifyReactor: Reactor = {
   id: "session-unblock-notify",
-  match: (payload) =>
-    (payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-      payload.action === FOCUS_SESSION_CLOSE_ACTION) ||
-    endsGoal(payload) ||
-    entityDelivers(payload) ||
-    answerNamesTarget(payload),
-  async handler(payload) {
-    if (payload.subjectType === "track") {
-      await goalEnded(payload);
-      return;
-    }
-    if (payload.subjectType === "entity") {
-      await entityDelivered(payload);
-      return;
-    }
-    if (
-      payload.action === FOCUS_SESSION_SLOT_ANSWER_ACTION ||
-      payload.action === FOCUS_SESSION_SLOT_ATTEST_ACTION
-    ) {
-      await answerMoved(payload);
-      return;
-    }
-    const closedId =
-      (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-    if (!closedId) return;
+  match: endsGoal,
+  handler: goalEnded,
+};
 
-    // Inbound `blocked_by` edges — the sessions that DECLARED they were
-    // waiting on this one.
-    const { unblocks } = await getSessionEdgesFor(closedId);
+/**
+ * A session CLOSED: whoever waited only on it is woken and told. Returns how
+ * many. Fired by `builtin:closed-session-unblocks-waiting`.
+ */
+export async function unblockAfterClose(closedId: string): Promise<number> {
+  // Inbound `blocked_by` edges — the sessions that DECLARED they were
+  // waiting on this one.
+  const { unblocks } = await getSessionEdgesFor(closedId);
 
-    // The closed session's goal, for the body. `complete-session.ts` DOES put
-    // `goal` on the payload, but this reads the row anyway: the payload shape
-    // is the close door's contract with the automation matcher, not with this
-    // reactor, and the row is the one authority on what the session is called.
-    // It is also the owner floor for the output-dependent read below, which is
-    // why it now runs on EVERY close rather than only on one with declared
-    // dependents — the derived half cannot be looked up without a userId.
-    const [closedRow] = await db
+  // The closed session's goal, for the body. `complete-session.ts` DOES put
+  // `goal` on the payload, but this reads the row anyway: the payload shape
+  // is the close door's contract with the automation matcher, not with this
+  // reactor, and the row is the one authority on what the session is called.
+  // It is also the owner floor for the output-dependent read below, which is
+  // why it now runs on EVERY close rather than only on one with declared
+  // dependents — the derived half cannot be looked up without a userId.
+  const [closedRow] = await db
+    .select({
+      id: focusSessions.id,
+      title: focusSessions.title,
+      goal: focusSessions.goal,
+      userId: focusSessions.userId,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, closedId))
+    .limit(1);
+  if (!closedRow) return 0;
+  // The session's NAME (title, else the goal's first line) — never the goal
+  // paragraph, which is what a notification used to quote.
+  const closed = { ...closedRow, title: resolveSessionTitle(closedRow) };
+
+  // Sessions waiting on an OUTPUT of this one. Read AFTER the close, which
+  // is why this uses `outputDependentsOf` and not the open-only reader: to
+  // the latter a closed producer is history and reports nothing. This is the
+  // set that WAS waiting a moment ago. Nothing is announced early — each
+  // dependent's own remaining waits are re-derived below.
+  const outputsWaitedOnBy = await outputDependentsOf(closedId, closed.userId);
+
+  // Sessions waiting on a step this one REPLACED (`closed --replaces--> X`):
+  // by the dependency rule they were waiting on THIS session, though no
+  // edge names it. Their remaining waits are re-derived below like any
+  // other dependent's.
+  const waitingOnReplaced = await replacedBlockerDependents(closedId);
+
+  const dependentIds = [
+    ...new Set([
+      ...unblocks,
+      ...waitingOnReplaced,
+      ...outputsWaitedOnBy.map((o) => o.dependentSessionId),
+    ]),
+  ];
+  if (dependentIds.length === 0) return 0;
+
+  const dependents = (
+    await db
       .select({
         id: focusSessions.id,
         title: focusSessions.title,
         goal: focusSessions.goal,
         userId: focusSessions.userId,
+        workspaceId: focusSessions.workspaceId,
       })
       .from(focusSessions)
-      .where(eq(focusSessions.id, closedId))
-      .limit(1);
-    if (!closedRow) return;
-    // The session's NAME (title, else the goal's first line) — never the goal
-    // paragraph, which is what a notification used to quote.
-    const closed = { ...closedRow, title: resolveSessionTitle(closedRow) };
+      .where(inArray(focusSessions.id, dependentIds))
+  ).map((d) => ({ ...d, title: resolveSessionTitle(d) }));
 
-    // Sessions waiting on an OUTPUT of this one. Read AFTER the close, which
-    // is why this uses `outputDependentsOf` and not the open-only reader: to
-    // the latter a closed producer is history and reports nothing. This is the
-    // set that WAS waiting a moment ago. Nothing is announced early — each
-    // dependent's own remaining waits are re-derived below.
-    const outputsWaitedOnBy = await outputDependentsOf(closedId, closed.userId);
+  let freed = 0;
+  for (const dependent of dependents) {
+    try {
+      // THE DERIVATION, across BOTH kinds of wait. Anything still open ⇒
+      // still blocked ⇒ stay silent. `openBlockerIds` is the ONE dependency
+      // rule (`deriveOpenBlockers`): it spans cross-kind blockers (an entity
+      // or track this session waits on) and follows `replaces`.
+      const stillOpen = await openBlockerIds(dependent.id);
+      if (stillOpen.length > 0) continue;
+      const stillWaitingOnOutputs = await openOutputBlockerIds(
+        dependent.id,
+        dependent.userId
+      );
+      if (stillWaitingOnOutputs.length > 0) continue;
+      await wakeIfPlanned(dependent.id, "a session it waited on closed");
 
-    // Sessions waiting on a step this one REPLACED (`closed --replaces--> X`):
-    // by the dependency rule they were waiting on THIS session, though no
-    // edge names it. Their remaining waits are re-derived below like any
-    // other dependent's.
-    const waitingOnReplaced = await replacedBlockerDependents(closedId);
-
-    const dependentIds = [
-      ...new Set([
-        ...unblocks,
-        ...waitingOnReplaced,
-        ...outputsWaitedOnBy.map((o) => o.dependentSessionId),
-      ]),
-    ];
-    if (dependentIds.length === 0) return;
-
-    const dependents = (
-      await db
-        .select({
-          id: focusSessions.id,
-          title: focusSessions.title,
-          goal: focusSessions.goal,
-          userId: focusSessions.userId,
-          workspaceId: focusSessions.workspaceId,
-        })
-        .from(focusSessions)
-        .where(inArray(focusSessions.id, dependentIds))
-    ).map((d) => ({ ...d, title: resolveSessionTitle(d) }));
-
-    for (const dependent of dependents) {
-      try {
-        // THE DERIVATION, across BOTH kinds of wait. Anything still open ⇒
-        // still blocked ⇒ stay silent. `openBlockerIds` is the ONE dependency
-        // rule (`deriveOpenBlockers`): it spans cross-kind blockers (an entity
-        // or track this session waits on) and follows `replaces`.
-        const stillOpen = await openBlockerIds(dependent.id);
-        if (stillOpen.length > 0) continue;
-        const stillWaitingOnOutputs = await openOutputBlockerIds(
-          dependent.id,
-          dependent.userId
-        );
-        if (stillWaitingOnOutputs.length > 0) continue;
-        await wakeIfPlanned(dependent.id, "a session it waited on closed");
-
-        const groupKey = unblockGroupKey(dependent.id, closedId);
-        const [already] = await db
-          .select({ id: notifications.id })
-          .from(notifications)
-          .where(
-            and(
-              eq(notifications.userId, dependent.userId),
-              eq(notifications.type, SESSION_UNBLOCKED_NOTIFICATION_TYPE),
-              eq(notifications.groupKey, groupKey)
-            )
+      const groupKey = unblockGroupKey(dependent.id, closedId);
+      const [already] = await db
+        .select({ id: notifications.id })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.userId, dependent.userId),
+            eq(notifications.type, SESSION_UNBLOCKED_NOTIFICATION_TYPE),
+            eq(notifications.groupKey, groupKey)
           )
-          .limit(1);
-        if (already) continue;
+        )
+        .limit(1);
+      if (already) continue;
+      freed++;
 
-        await NotificationService.create({
-          type: SESSION_UNBLOCKED_NOTIFICATION_TYPE,
-          userId: dependent.userId,
-          workspaceId: dependent.workspaceId,
-          sourceType: "system",
-          // The UNBLOCKED session is the destination — the registry's
-          // `navigate-object` action reads this as its object id.
-          sourceId: dependent.id,
-          groupKey,
-          data: {
-            sessionId: dependent.id,
-            sessionTitle: dependent.title,
-            blockerSessionId: closedId,
-            blockerTitle: closed?.title ?? "A blocking session",
-          },
-        });
-      } catch (error) {
-        logger.error(
-          { error, sessionId: dependent.id, blockerSessionId: closedId },
-          "Failed to notify session unblocked"
-        );
-      }
+      await NotificationService.create({
+        type: SESSION_UNBLOCKED_NOTIFICATION_TYPE,
+        userId: dependent.userId,
+        workspaceId: dependent.workspaceId,
+        sourceType: "system",
+        // The UNBLOCKED session is the destination — the registry's
+        // `navigate-object` action reads this as its object id.
+        sourceId: dependent.id,
+        groupKey,
+        data: {
+          sessionId: dependent.id,
+          sessionTitle: dependent.title,
+          blockerSessionId: closedId,
+          blockerTitle: closed?.title ?? "A blocking session",
+        },
+      });
+    } catch (error) {
+      logger.error(
+        { error, sessionId: dependent.id, blockerSessionId: closedId },
+        "Failed to notify session unblocked"
+      );
     }
-  },
-};
+  }
+  return freed;
+}
 
 /**
  * A goal ENDED (closed or dropped): the same "last open blocker" rule for
@@ -728,10 +693,9 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
  * (directly, or on an entity it replaced) are told once nothing else holds
  * them — the rule every blocker follows.
  */
-async function entityDelivered(payload: SideEffectPayload): Promise<void> {
-  const entityId = payload.subjectId;
-  if (!entityId) return;
-
+export async function unblockAfterEntityDelivered(
+  entityId: string
+): Promise<number> {
   // THE ROW is the authority: it must have delivered NOW (a redelivered event
   // about an entity reopened since reads its real status here).
   const [entity] = await db
@@ -745,14 +709,14 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
     .from(entities)
     .where(eq(entities.id, entityId))
     .limit(1);
-  if (!entity || entity.deletedAt) return;
+  if (!entity || entity.deletedAt) return 0;
   const category = isLifecycleCategory(entity.statusCategory)
     ? entity.statusCategory
     : null;
   if (
     classifyDependencyBlocker("entity", entity.status, category) !== "delivered"
   ) {
-    return;
+    return 0;
   }
 
   // Its arms first (P5): the branches not taken are skipped, or the owner is
@@ -798,7 +762,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
       )
     );
   const sessionIds = [...new Set(waiting.map((w) => w.id))];
-  if (sessionIds.length === 0) return;
+  if (sessionIds.length === 0) return 0;
 
   const sessions = await db
     .select({
@@ -812,6 +776,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
     .from(focusSessions)
     .where(inArray(focusSessions.id, sessionIds));
 
+  let freed = 0;
   for (const dep of sessions) {
     if (isDependencyEnded("session", dep.status)) continue;
     try {
@@ -833,6 +798,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
         )
         .limit(1);
       if (already) continue;
+      freed++;
       // Named only when the person waiting may see it.
       const [visible] = await db
         .select({ id: entities.id })
@@ -870,6 +836,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
       );
     }
   }
+  return freed;
 }
 
 /**

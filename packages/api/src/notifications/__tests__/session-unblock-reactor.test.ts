@@ -68,8 +68,8 @@ vi.mock("../NotificationService.js", () => ({
   NotificationService: { create: createMock },
 }));
 
-const { sessionUnblockNotifyReactor } =
-  await import("../session-unblock-reactor.js");
+const { hearUnblock, unblockHears } =
+  await import("../../__tests__/hear-unblock.js");
 
 const CLOSED = "closed-session";
 const DEPENDENT = "dependent-session";
@@ -92,15 +92,15 @@ beforeEach(() => {
 
 describe("session-unblock-notify reactor", () => {
   it("matches only the focus-session close event", () => {
-    expect(sessionUnblockNotifyReactor.match!(payload())).toBe(true);
+    expect(unblockHears(payload())).toBe(true);
     expect(
-      sessionUnblockNotifyReactor.match!({
+      unblockHears({
         ...payload(),
         action: "stage_changed",
       })
     ).toBe(false);
     expect(
-      sessionUnblockNotifyReactor.match!({
+      unblockHears({
         ...payload(),
         subjectType: "proposal",
       })
@@ -112,7 +112,7 @@ describe("session-unblock-notify reactor", () => {
       blockedBy: [],
       unblocks: [],
     });
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
@@ -126,7 +126,7 @@ describe("session-unblock-notify reactor", () => {
       { id: DEPENDENT, title: "waiting work", userId: "u", workspaceId: "ws" },
     ]);
     openBlockerIdsMock.mockResolvedValueOnce(["some-other-blocker"]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
@@ -156,7 +156,7 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       data: {
         sessionTitle: "Relay theme follows system",
@@ -176,7 +176,7 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]); // no existing notification for this (dependent, blocker)
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       type: "session.unblocked",
@@ -204,7 +204,7 @@ describe("session-unblock-notify reactor", () => {
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       groupKey: `session.unblocked:${DEPENDENT}:${CLOSED}`,
@@ -223,7 +223,7 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce(["other-open-producer"]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
@@ -242,7 +242,7 @@ describe("session-unblock-notify reactor", () => {
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).toHaveBeenCalledTimes(1);
   });
 
@@ -257,7 +257,7 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([{ id: "already-told" }]); // durable row from the first delivery
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
@@ -276,7 +276,7 @@ describe("session-unblock-notify reactor", () => {
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(replacedBlockerDependentsMock).toHaveBeenCalledWith(CLOSED);
     expect(createMock).toHaveBeenCalledTimes(1);
   });

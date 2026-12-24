@@ -4,6 +4,7 @@
  * the fixed order (`order`, then `id`); a rule moved here keeps its id.
  */
 import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
+import { OperationalEventTypes } from "@synap/events/event-types";
 import type { BuiltInReaction } from "../../reactions.js";
 
 /**
@@ -15,6 +16,88 @@ const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
 );
 
 export const SESSIONS_REACTIONS: readonly BuiltInReaction<"sessions">[] = [
+  {
+    // W1 S4: was the `session-needs-you` reactor on the same owed fact. The
+    // push reads the slots as they stand now, so an answered ask is silent.
+    id: "builtin:handed-to-you-is-pushed",
+    title: "What an agent hands you is pushed to you",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_NEEDS_YOU_RAISED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "push_needs_you" },
+    order: 5,
+    hearsUnchained: true,
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it an agent's hand-over is recorded and you are never told.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  // W1 S4: the three below were the durable halves of the
+  // `session-unblock-notify` reactor (a goal's end is still hand-wired there,
+  // until its `track.update` is owed). Never under the chain cap: each frees
+  // what a DECLARED wait holds, one finite link up.
+  {
+    id: "builtin:closed-session-unblocks-waiting",
+    title: "A session that closes tells whoever waited only on it",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_CLOSED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "tell_unblocked" },
+    order: 45,
+    hearsUnchained: true,
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it a planned step stays planned after what it waited on is done.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    id: "builtin:delivered-thing-unblocks-waiting",
+    title: "A decision that is taken frees the sessions waiting on it",
+    when: { subjectType: "entity", category: ["done"], ownLifecycle: true },
+    via: { link: "subject" },
+    do: { effect: "tell_unblocked" },
+    order: 46,
+    hearsUnchained: true,
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it a session keeps waiting on a decision already taken.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
+  {
+    id: "builtin:answer-rechecks-what-it-named",
+    title: "An answer re-checks the work it was said to unblock",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.FOCUS_SESSION_SLOT_ANSWERED.type,
+        OperationalEventTypes.FOCUS_SESSION_SLOT_ATTESTED.type,
+      ],
+    },
+    via: { link: "subject" },
+    do: { effect: "recheck_answer" },
+    order: 47,
+    hearsUnchained: true,
+    underChainGuard: false,
+    alwaysOn: {
+      why: "Without it your answer is recorded and the check it unblocks never runs.",
+    },
+    source: "built_in",
+    area: "sessions",
+    enabled: true,
+  },
   {
     id: "builtin:stopped-run-needs-you",
     title: "A run that stops early goes to Needs you",

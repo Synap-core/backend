@@ -305,6 +305,12 @@ describe("the owner wins", () => {
     for (const id of [
       "builtin:answer-reaches-its-question",
       "builtin:blocked-run-asks-you",
+      // W1 S4: converted reactors a pause would silently break.
+      "builtin:handed-to-you-is-pushed",
+      "builtin:decided-access-lifts-block",
+      "builtin:closed-session-unblocks-waiting",
+      "builtin:delivered-thing-unblocks-waiting",
+      "builtin:answer-rechecks-what-it-named",
     ]) {
       const r = await setReactionRuleOn({
         userId: OWNER,
