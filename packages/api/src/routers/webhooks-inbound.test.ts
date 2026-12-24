@@ -956,26 +956,12 @@ describe("mailgun inbound webhook", () => {
     expect(tooBig.status).toBe(413);
   });
 
-  // Fails with the bodyLimit middleware removed: a chunked body (no
-  // Content-Length) past the bound is buffered whole by the form parser.
-  it("refuses a CHUNKED body (no Content-Length) past the Mailgun bound", async () => {
-    const chunk = new Uint8Array(1024 * 1024);
-    let sent = 0;
-    const body = new ReadableStream<Uint8Array>({
-      pull(c) {
-        if (sent++ < 41) c.enqueue(chunk);
-        else c.close();
-      },
-    });
-    const res = await app.request(`/api/webhooks/mailgun/${MG_TOKEN}`, {
-      method: "POST",
-      headers: { "content-type": "multipart/form-data; boundary=x" },
-      body,
-      // Node's fetch needs this for a streamed request body.
-      duplex: "half",
-    } as RequestInit);
-    expect(res.status).toBe(413);
-  });
+  // A CHUNKED body (no Content-Length) past the 40 MB bound is cut by the
+  // app's streamed cap, not by this router (a route bodyLimit read the body
+  // before the token was looked up): apps/api
+  // security.streamed-body-limit.test.ts, "a door with a larger budget of its
+  // own keeps it", row /api/webhooks/mailgun/token-1. Here: nothing is read
+  // before the token matched (above).
 
   it("rejects a request missing the Mailgun signature fields", async () => {
     const form = mailgunForm();
