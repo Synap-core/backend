@@ -87,7 +87,7 @@ export function ReconnectButton({
   external?: boolean;
 }): ReactNode {
   const t = useT(CONNECTION_CATALOGS);
-  if (controls.filled !== "reconnect" || !href) return undefined;
+  if (!href) return undefined;
   return (
     <Button
       as="a"
