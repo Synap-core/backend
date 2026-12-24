@@ -316,7 +316,7 @@ export async function fireScheduledSlot(input: {
     },
     runSubjectEntityId: undefined,
     triggerConfig,
-    claimKey: `schedule:${automation.id}:${slot.getTime()}`,
+    claimKey: `schedule:${automation.id}:${slot.getTime()}${input.via === "wait" ? ":wait" : ""}`, // NEGCTL-A
     cause: null,
     tick: true,
     triggeredBy: null,
