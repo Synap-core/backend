@@ -960,7 +960,6 @@ function opRowIds(row: MaterializedOpRecord): string[] {
     row.playbookId,
     row.workspaceId,
     row.profileId,
-    row.propertyDefId,
     row.viewId,
     row.cellId,
     row.rendererBindingId,
