@@ -514,7 +514,7 @@ export function readConnectParams(params: {
     source[k] = params.get(k) ?? undefined;
   }
   const p = readLandingParams(source);
-  return { ask: p.ask, proposalId: p.proposalId, returnTo: p.returnTo };
+  return { ask: p.ask, proposalId: p.proposalId, returnTo: params.get("return") };
 }
 
 /** Where the connect step goes once the account is connected. */
