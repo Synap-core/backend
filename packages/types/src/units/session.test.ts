@@ -458,8 +458,23 @@ describe("sessionUnitInput — an agent at work outranks its asks (decision E2)"
     pendingDecisions: 0,
     now: NOW_E2,
   };
+  // The pod's headline count leaves out what the rule folds into Working, so
+  // an agent-at-work session whose ask is folded arrives with 0 owed and the
+  // proposal pending; a person deliverable arrives as owed and stays yours.
+  const folded = { ...owed, owedFromYou: 0, pendingDecisions: 1 };
 
-  it("measured at work (a turn in flight): working, its ask waits", () => {
+  it("measured at work (a turn in flight): working, its folded ask waits", () => {
+    expect(
+      resolveUnitState(
+        sessionUnitInput({
+          ...folded,
+          live: { turnInFlight: true, lastAt: null },
+        })
+      ).state
+    ).toBe("working");
+  });
+
+  it("a person deliverable owed from you stays the person's turn while an agent works", () => {
     expect(
       resolveUnitState(
         sessionUnitInput({
@@ -467,7 +482,7 @@ describe("sessionUnitInput — an agent at work outranks its asks (decision E2)"
           live: { turnInFlight: true, lastAt: null },
         })
       ).state
-    ).toBe("working");
+    ).toBe("needs_you");
   });
 
   it("not measured (an older pod) or quiet: the ask is the person's turn", () => {
@@ -495,6 +510,9 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
     pendingDecisions: 0,
     now: NOW_M6,
   };
+  // What the rule folds into Working reaches the card as 0 owed + the pending
+  // proposal (the headline count), never as an owed ask.
+  const folded = { ...owed, owedFromYou: 0, pendingDecisions: 1 };
 
   it("an agent that asked and stopped: its ask is the person's turn", () => {
     // The question post moved `lastAt` a minute ago; the agent's last WORK is
@@ -507,7 +525,7 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
     expect(stateOf({ ...owed, live })).toBe("needs_you");
     // Without the rule's clock (an older pod) the D1 liveness still decides.
     expect(
-      stateOf({ ...owed, live: { ...live, lastAgentWorkAt: undefined } })
+      stateOf({ ...folded, live: { ...live, lastAgentWorkAt: undefined } })
     ).toBe("working");
   });
 
@@ -527,7 +545,7 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
   it("agent work inside the window, or a turn in flight: working", () => {
     expect(
       stateOf({
-        ...owed,
+        ...folded,
         live: {
           turnInFlight: false,
           lastAt: ago(60_000),
@@ -537,7 +555,7 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
     ).toBe("working");
     expect(
       stateOf({
-        ...owed,
+        ...folded,
         live: { turnInFlight: true, lastAt: null, lastAgentWorkAt: null },
       })
     ).toBe("working");
@@ -586,18 +604,18 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
     // (nothing claimed), the D1 reading of an older pod.
     expect(
       stateOf({
-        ...owed,
+        ...folded,
         live: { ...ended, runner: { ...runner, live: true } },
       })
     ).toBe("working");
-    expect(stateOf({ ...owed, live: { ...ended, runner: null } })).toBe(
+    expect(stateOf({ ...folded, live: { ...ended, runner: null } })).toBe(
       "working"
     );
     expect(
       stateOf({ ...owed, live: { ...ended, lastAgentWorkAt: undefined } })
     ).toBe("needs_you");
     // A turn in flight is still an agent at work.
-    expect(stateOf({ ...owed, live: { ...ended, turnInFlight: true } })).toBe(
+    expect(stateOf({ ...folded, live: { ...ended, turnInFlight: true } })).toBe(
       "working"
     );
   });

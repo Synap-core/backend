@@ -2029,6 +2029,15 @@ export function buildKindShapes(
 export const DRAWN_BEFORE_MIN_WORDS = 4;
 /** The share of a record's title words an older record says to be the same. */
 export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
+/**
+ * The share of a passage's content words that ONE line of an older record's
+ * body says to already hold it. An older body often rewords the note ("The 2nd
+ * and 3rd generations are unstable…" for "But the other 2 generations of
+ * particles are unstable…": 10 words of 14), so runs of four words
+ * (`copiedShare`) miss it. Lines of that note the body does not hold reach two
+ * words of three at most.
+ */
+export const DRAWN_BEFORE_PASSAGE_SHARE = 0.7;
 
 /** A record an earlier import drew from the same note (rule 10). */
 export interface DrawnBeforeRecord {
@@ -2046,7 +2055,8 @@ const titleWords = (text: string): string[] =>
 /**
  * The first of `candidates` (oldest first) that the record repeats (rule 10):
  * the same title whatever its kind, its title said by the candidate's title
- * and text, or the same passage of the note. A candidate text that holds most
+ * and text, the same passage of the note, or a passage one line of the
+ * candidate's body already holds in other words. A candidate text that holds most
  * of the note (`noteText`; a stand-in made before rules 2 and 6) says
  * everything the note says, so it is evidence of no one record: it is not
  * read. Pure.
@@ -2065,6 +2075,7 @@ export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
 ): T | undefined {
   const key = titleKey(record.title);
   const words = [...new Set(titleWords(record.title))];
+  const passage = [...new Set(contentWords(record.excerpt ?? ""))];
   return candidates.find((c) => {
     if (c.title && titleKey(c.title) === key) return true;
     const texts = [
@@ -2083,9 +2094,20 @@ export function drawnBeforeMatch<T extends DrawnBeforeRecord>(
       const found = words.filter((w) => said.has(w)).length;
       if (found / words.length >= DRAWN_BEFORE_TITLE_SHARE) return true;
     }
-    return texts.some(
-      (t) =>
-        (copiedShare(record.excerpt, sourceText(t)) ?? 0) >= NEAR_COPY_SHARE
-    );
+    if (
+      texts.some(
+        (t) =>
+          (copiedShare(record.excerpt, sourceText(t)) ?? 0) >= NEAR_COPY_SHARE
+      )
+    )
+      return true;
+    const body = c.body?.content;
+    if (passage.length < DRAWN_BEFORE_MIN_WORDS) return false;
+    if (!body || !texts.includes(body)) return false;
+    return body.split("\n").some((line) => {
+      const said = new Set(contentWords(line));
+      const found = passage.filter((w) => said.has(w)).length;
+      return found / passage.length >= DRAWN_BEFORE_PASSAGE_SHARE;
+    });
   });
 }

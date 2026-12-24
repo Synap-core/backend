@@ -599,8 +599,8 @@ function commitmentSql(): SQL {
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
  * PARKED slot (A4 check 3, `parkedAt`) is in no list; on a
- * stopped session only an ask that ends with it is Stopped
- * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
+ * stopped or working session only an ask that ends with it is Stopped /
+ * Working ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
  * Review later (decision a93a7086) unless it blocks an open PR; a deliverable
  * on a quiet one goes on to the age arm.
  */
@@ -640,7 +640,7 @@ export function needsYouSlotClassSql(
       WHEN coalesce(${col(s, "status")} IN (${ENDED_STATUSES}), false)
         AND NOT coalesce(${blocksOpenPr}, false)
         THEN 'review_later'
-      WHEN ${session} = 'working' THEN 'working'
+      WHEN ${session} = 'working' AND ${SLOT_ENDS_WITH_SESSION_SQL} THEN 'working'
       WHEN slot->>'owedSince' ~ ${ISO_STAMP_PATTERN}
         AND NOT ${commitmentSql()}
         AND NOT coalesce(${blocksOpenPr}, false)
