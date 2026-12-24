@@ -408,8 +408,8 @@ async function applyOwnUnderLock(
   const ids = input.acceptItems ?? [];
   assertShown(input);
   assertItemChoices(ids, [space]);
-  const { answered, open } = answeredItems(own.items, input);
-  const unseen = itemsWaiting(open);
+  const answered = answeredItems(own.items, input);
+  const unseen = itemsWaiting(own.items, input);
   // It can refuse: before the first write.
   await assertWidenable(userId, own.items.reach, new Set(ids));
   // An admin who answered first was shown every line: nothing else is theirs.

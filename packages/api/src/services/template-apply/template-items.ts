@@ -857,33 +857,33 @@ export function schedulesLeftOn(
     );
 }
 
+const seenBoxes = (sent: {
+  acceptItems?: readonly string[];
+  shownItems?: readonly string[];
+}): ReadonlySet<string> =>
+  new Set([...(sent.shownItems ?? []), ...(sent.acceptItems ?? [])]);
+
 /**
  * What a person answered of it: the boxes that were on their page, and the
- * ticked ones. `open` is what they never saw: not a no, still a question.
+ * ticked ones. The rest is not a no: `itemsWaiting` says what is still open.
  */
 export function answeredItems(
   items: TemplateItems,
   sent: { acceptItems?: readonly string[]; shownItems?: readonly string[] }
-): { answered: TemplateItems; open: TemplateItems } {
-  const seen = new Set([
-    ...(sent.shownItems ?? []),
-    ...(sent.acceptItems ?? []),
-  ]);
-  const part = (wants: boolean): TemplateItems => {
-    const of = <I extends { id: string }>(list: I[]) =>
-      list.filter((i) => seen.has(i.id) === wants);
-    return {
-      ...items,
-      names: of(items.names),
-      left: of(items.left),
-      reach: of(items.reach),
-      moves: items.moves
-        .map((m) => ({ ...m, own: of(m.own) }))
-        .filter((m) => seen.has(m.id) === wants || m.own.length > 0),
-      removed: of(items.removed),
-    };
+): TemplateItems {
+  const seen = seenBoxes(sent);
+  const of = <I extends { id: string }>(list: I[]) =>
+    list.filter((i) => seen.has(i.id));
+  return {
+    ...items,
+    names: of(items.names),
+    left: of(items.left),
+    reach: of(items.reach),
+    moves: items.moves
+      .map((m) => ({ ...m, own: of(m.own) }))
+      .filter((m) => seen.has(m.id) || m.own.length > 0),
+    removed: of(items.removed),
   };
-  return { answered: part(true), open: part(false) };
 }
 
 /** Throws when a ticked box was not on the page that sent it. */
@@ -897,37 +897,45 @@ export function assertShown(sent: {
   if (unseen.length > 0) throw choicesMoved(unseen.length);
 }
 
-/** What an apply without choices leaves for the person, one line each. */
-export function itemsWaiting(items: TemplateItems): string[] {
+/**
+ * The questions still open for the reader: ONLY boxes the page draws
+ * (`itemChoices`), so an update never waits on something nobody can answer.
+ * `sent` is what their page showed; without it, nobody was asked yet.
+ */
+export function itemsWaiting(
+  items: TemplateItems,
+  sent: Parameters<typeof answeredItems>[1] = {}
+): string[] {
+  const seen = seenBoxes(sent);
   const settled = new Set(
-    [
-      ...items.left.filter(
+    items.left
+      .filter(
         (l) =>
           l.why === "removed" ||
           // Theirs is kept, and there is nothing more to know. Not so for an
           // old schedule: kept, it runs beside the playbook's.
-          (l.why === "edited" && !isMovedSchedule(l)) ||
-          l.declined
-      ),
-      ...items.reach.filter((r) => r.declined),
-    ].map((l) => l.id)
+          (l.why === "edited" && !isMovedSchedule(l))
+      )
+      .map((l) => l.id)
   );
-  // One it no longer ships stays as it is: nothing waits on that.
-  return [
-    ...itemChoices({
-      ...items,
-      moves: items.moves.map((m) => ({ ...m, own: [] })),
-      removed: [],
-    })
-      .filter((c) => !settled.has(c.id))
-      .map((c) => `Waits for your choice: ${c.label}`),
-    ...items.moves.flatMap((m) =>
-      m.refused === null
-        ? []
-        : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
-    ),
-  ];
+  return itemChoices({
+    ...items,
+    // Asked with its move: alone, only once the move is answered.
+    moves: items.moves.map((m) => (seen.has(m.id) ? m : { ...m, own: [] })),
+    // One it no longer ships stays as it is: nothing waits on that.
+    removed: [],
+  })
+    .filter((c) => !c.saidNo && !settled.has(c.id) && !seen.has(c.id))
+    .map((c) => `Waits for your choice: ${c.label}`);
 }
+
+/** What cannot come from another space: told, and nothing waits on it. */
+export const movesRefused = (items: TemplateItems): string[] =>
+  items.moves.flatMap((m) =>
+    m.refused === null
+      ? []
+      : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
+  );
 
 export const choicesMoved = (n: number): TRPCError =>
   packageUpdateRefusal(

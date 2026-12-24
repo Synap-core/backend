@@ -342,7 +342,7 @@ async function applyUnderLock(
           // Only what was on their page is answered.
           spaces: (await readItems()).map((s) => ({
             ...s,
-            items: answeredItems(s.items, input).answered,
+            items: answeredItems(s.items, input),
           })),
         }))
       );
@@ -351,7 +351,7 @@ async function applyUnderLock(
       waiting.every(
         (s) =>
           s.workspaceId !== workspaceId ||
-          itemsWaiting(answeredItems(s.items, input).open).length === 0
+          itemsWaiting(s.items, input).length === 0
       );
     // Dynamic import: the workspaces router pulls a large graph, and it
     // imports services that import this module's neighbours.
