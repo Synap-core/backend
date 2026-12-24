@@ -293,10 +293,14 @@ interface MaterializeContext {
 async function ensureCell(
   id: string,
   ctx: MaterializeContext,
-  create: () => Promise<{ id: string }>
-): Promise<string> {
+  create: () => Promise<{ id: string; sourceDocumentId?: string | null }>
+): Promise<{ id: string; sourceDocumentId?: string | null }> {
   const [existing] = await db
-    .select({ id: cellInstances.id, workspaceId: cellInstances.workspaceId })
+    .select({
+      id: cellInstances.id,
+      workspaceId: cellInstances.workspaceId,
+      sourceDocumentId: cellInstances.sourceDocumentId,
+    })
     .from(cellInstances)
     .where(eq(cellInstances.id, id))
     .limit(1);
@@ -307,9 +311,21 @@ async function ensureCell(
         "A cell this placement would reuse belongs to another space."
       );
     }
-    return existing.id;
+    return existing;
   }
-  return (await create()).id;
+  return create();
+}
+
+/**
+ * The page's document, written on the board's own record: a board drawn where
+ * no cell row can be read (a sandboxed frame) opens the page from it.
+ */
+function sourceOf(cell: { sourceDocumentId?: string | null }): {
+  sourceDocumentId?: string;
+} {
+  return cell.sourceDocumentId
+    ? { sourceDocumentId: cell.sourceDocumentId }
+    : {};
 }
 
 /**
@@ -374,13 +390,14 @@ export async function materializeBoardResources(
           h: r.html,
           n: r.name,
         });
-        await ensureCell(id, ctx, () =>
+        const cell = await ensureCell(id, ctx, () =>
           createHtmlCellInstance({ ...base, id, html: r.html, name: r.name })
         );
         out.push({
           kind: "cellInstance",
           cellInstanceId: id,
           cellKey: HTML_CELL_KEY,
+          props: sourceOf(cell),
           title: r.name,
           defaultSize: { ...EMBED_CELL_GRID_SIZE },
         });
@@ -434,13 +451,17 @@ export async function materializeBoardResources(
         });
       } else {
         // artboard-deck: one html-embed cell per slide.
-        const slides: Array<{ cellInstanceId: string; title?: string }> = [];
+        const slides: Array<{
+          cellInstanceId: string;
+          sourceDocumentId?: string;
+          title?: string;
+        }> = [];
         for (const [j, slide] of r.slides.entries()) {
           const id = placedCellId(ctx.placementKey, i, `slide-${j}`, {
             h: slide.html,
             n: slide.title ?? r.title,
           });
-          await ensureCell(id, ctx, () =>
+          const cell = await ensureCell(id, ctx, () =>
             createHtmlCellInstance({
               ...base,
               id,
@@ -450,6 +471,7 @@ export async function materializeBoardResources(
           );
           slides.push({
             cellInstanceId: id,
+            ...sourceOf(cell),
             ...(slide.title !== undefined ? { title: slide.title } : {}),
           });
         }

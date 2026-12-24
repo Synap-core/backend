@@ -28,14 +28,14 @@ const homeOf = (row: { targetType: string; data: unknown }) =>
       undefined)
     : undefined;
 
-/** `value` with no `home` key at any depth: a past version of the request. */
-function withoutHome(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutHome);
+/** `value` with no such key at any depth: a past version of the request. */
+export function withoutKey(value: unknown, key: string): unknown {
+  if (Array.isArray(value)) return value.map((v) => withoutKey(v, key));
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([k]) => k !== "home")
-      .map(([k, v]) => [k, withoutHome(v)])
+      .filter(([k]) => k !== key)
+      .map(([k, v]) => [k, withoutKey(v, key)])
   );
 }
 
@@ -122,7 +122,7 @@ export async function goalHomesInWords<
         data: { ...data, [GOAL_HOME_WORDS_KEY]: line },
       },
       ...("revisionHistory" in row
-        ? { revisionHistory: withoutHome(row.revisionHistory) }
+        ? { revisionHistory: withoutKey(row.revisionHistory, "home") }
         : {}),
     };
   });

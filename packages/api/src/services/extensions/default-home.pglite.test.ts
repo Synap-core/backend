@@ -13,6 +13,10 @@ vi.setConfig({ testTimeout: 60_000 });
 
 const h = vi.hoisted(() => {
   const state = {
+    /** Statements sent since a test last cleared it. */
+    sent: [] as string[],
+    /** A statement matching this fails, as a pod that lost the read. */
+    fail: null as RegExp | null,
     client: null as null | {
       exec: (sql: string) => Promise<unknown>;
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -25,6 +29,15 @@ const h = vi.hoisted(() => {
         const schema = await import("@synap/database/schema");
         const client = new PGlite();
         state.client = client as unknown as typeof state.client;
+        const query = client.query.bind(client);
+        (client as unknown as { query: typeof query }).query = ((
+          ...args: Parameters<typeof query>
+        ) => {
+          state.sent.push(args[0]);
+          if (state.fail?.test(args[0]))
+            return Promise.reject(new Error("the read was lost"));
+          return query(...args);
+        }) as typeof query;
         state.db = drizzle(client, { schema });
       }
       return state.db;
@@ -183,7 +196,7 @@ async function seed() {
   );
   for (const [slug, name, kind, hints] of [
     ["supplier", "Supplier", "kind", {}],
-    ["grant", "Grant", "kind", { icon: "coins" }],
+    ["grant", "Grant", "kind", { icon: "coins", color: "#0a7" }],
     ["backer", "Backer", "role", {}],
     ["event", "Event", "kind", {}],
     ["venue", "Venue", "kind", {}],
@@ -194,6 +207,9 @@ async function seed() {
        values ($1,$2,$3,$4,$5::jsonb,'workspace',$6,true)`,
       [id[slug], slug, name, kind, JSON.stringify(hints), WS]
     );
+  await q(`update profiles set plural = 'funding calls' where id = $1`, [
+    id.grant,
+  ]);
   await q(
     `insert into profiles (id, slug, display_name, scope, entity_scope, is_active) values ($1,'person','Person','system','pod',true)`,
     [id.person]
@@ -304,6 +320,13 @@ async function seed() {
   });
 }
 
+/** The template's declared first step, moved to another type. */
+const catalogStep = (slug: string, profile: string) =>
+  q(
+    `update cp_catalog_cache set definition = jsonb_set(definition, '{onboarding,firstStep,profile}', to_jsonb($2::text)) where slug = $1`,
+    [slug, profile]
+  );
+
 const read = (userId: string) =>
   workspacesRouter
     .createCaller({
@@ -324,7 +347,10 @@ beforeAll(async () => {
   );
 }, 120_000);
 
-beforeEach(seed);
+beforeEach(async () => {
+  h.fail = null;
+  await seed();
+});
 
 describe("workspaces.defaultHome", () => {
   it("lists extensions newest first under their own names; an off one is empty", async () => {
@@ -352,9 +378,26 @@ describe("workspaces.defaultHome", () => {
       button: GRANT_STEP.button,
     });
     expect(grants!.types).toEqual([
-      { slug: "grant", name: "Grant", icon: "coins", count: 5 },
+      {
+        slug: "grant",
+        name: "Grant",
+        // Its stored plural, else one made by the pod's own rule.
+        plural: "Funding calls",
+        icon: "coins",
+        color: "#0a7",
+        role: false,
+        count: 5,
+      },
       // A role counts the records wearing it here.
-      { slug: "backer", name: "Backer", icon: null, count: 1 },
+      {
+        slug: "backer",
+        name: "Backer",
+        plural: "Backers",
+        icon: null,
+        color: null,
+        role: true,
+        count: 1,
+      },
     ]);
     expect(grants!.recent.map((r) => r.title)).toEqual([
       "Secret grant",
@@ -418,12 +461,45 @@ describe("workspaces.defaultHome", () => {
   it("keeps the space's own types apart from the extensions'", async () => {
     const { own } = await read(OWNER);
     expect(own.types).toEqual([
-      { slug: "supplier", name: "Supplier", icon: null, count: 1 },
+      {
+        slug: "supplier",
+        name: "Supplier",
+        plural: "Suppliers",
+        icon: null,
+        color: null,
+        role: false,
+        count: 1,
+      },
     ]);
     expect(own.firstStep).toMatchObject({
       type: "supplier",
       title: "Name a supplier",
     });
+    expect(own.recent.map((r) => [r.type, r.title])).toEqual([
+      ["supplier", "Acme"],
+    ]);
+  });
+
+  it("lists the most used own type's records when the first step's has none", async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, ui_hints, scope, workspace_id, is_active)
+       values ($1,'depot','Depot','kind','{}'::jsonb,'workspace',$2,true)`,
+      [randomUUID(), WS]
+    );
+    await catalogStep("ops", "depot");
+    const { own } = await read(OWNER);
+    expect(own.firstStep?.type).toBe("depot");
+    expect(own.recent.map((r) => r.title)).toEqual(["Acme"]);
+  });
+
+  it("never DERIVES a first step from a role", async () => {
+    await q(
+      `update cp_catalog_cache set definition = definition || $1::jsonb where slug = 'grants'`,
+      [JSON.stringify({ ...profilesOf("backer", "grant"), intent: null })]
+    );
+    const [grants] = (await read(OWNER)).extensions;
+    expect(grants!.types.map((t) => t.slug)).toEqual(["backer", "grant"]);
+    expect(grants!.firstStep?.type).toBe("grant");
   });
 
   it("never passes an off extension's types as own when its record is unreadable", async () => {
@@ -463,6 +539,7 @@ describe("workspaces.defaultHome", () => {
     expect(extensions[0]).toMatchObject({
       slug: "ghost",
       name: "ghost",
+      failed: true,
       types: [],
       firstStep: null,
     });
@@ -470,6 +547,84 @@ describe("workspaces.defaultHome", () => {
       "grant",
       "backer",
     ]);
+  });
+
+  // Recents alone order by the last update.
+  const RECENTS = /from "entities"[\s\S]*order by[\s\S]*"updated_at" desc/;
+  // The live rows of the kinds a template declares, and no other profile read.
+  const BROUGHT =
+    /^select "id", "slug", "display_name", "scope", "workspace_id" from "profiles"/;
+
+  it("unread recents are said to be, never a first step to take", async () => {
+    h.fail = RECENTS;
+    const { extensions, own } = await read(OWNER);
+    expect(extensions[0]).toMatchObject({
+      slug: "grants",
+      failed: true,
+      firstStep: null,
+      recent: [],
+    });
+    // What was read stays: five grants.
+    expect(extensions[0]!.types[0]).toMatchObject({ slug: "grant", count: 5 });
+    expect(own).toMatchObject({ failed: true, firstStep: null, recent: [] });
+    expect(own.types.map((t) => t.slug)).toEqual(["supplier"]);
+    h.fail = null;
+    const again = await read(OWNER);
+    expect(again.extensions.map((e) => e.failed)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(again.own.failed).toBe(false);
+  });
+
+  it("unread kinds are never passed as the space's own", async () => {
+    h.fail = BROUGHT;
+    const { extensions, own } = await read(OWNER);
+    expect(extensions.filter((e) => e.failed).map((e) => e.slug)).toEqual([
+      "grants",
+      "venues",
+    ]);
+    expect(own.types.map((t) => t.slug)).toEqual(["supplier"]);
+    expect(own).toMatchObject({ incomplete: true, failed: false });
+  });
+
+  it("nor is a kind that may be an unreadable template's", async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, ui_hints, scope, workspace_id, is_active)
+       values ($1,'spectre','Spectre','kind','{}'::jsonb,'workspace',$2,true)`,
+      [randomUUID(), WS]
+    );
+    const slugs = async () =>
+      (await read(OWNER)).own.types.map((t) => t.slug).sort();
+    // Every extension is read: nothing else brings it, so it is the space's.
+    expect(await slugs()).toEqual(["spectre", "supplier"]);
+    await setPacks([...PACKS, pack("ghost", 4)]);
+    expect(await slugs()).toEqual(["supplier"]);
+    expect((await read(OWNER)).own.incomplete).toBe(true);
+  });
+
+  it("a kind two extensions bring is each one's, never the space's", async () => {
+    await q(
+      `update cp_catalog_cache set definition = definition || $1::jsonb where slug = 'venues'`,
+      [JSON.stringify(profilesOf("venue", "booking", "grant"))]
+    );
+    const { extensions, own } = await read(OWNER);
+    for (const e of [extensions[0]!, extensions[2]!])
+      expect(e.types.map((t) => t.slug)).toContain("grant");
+    expect(own.types.map((t) => t.slug)).toEqual(["supplier"]);
+    expect(own.incomplete).toBe(false);
+  });
+
+  it("reads no view, playbook or automation row, and the dated fields once", async () => {
+    h.sent.length = 0;
+    await read(OWNER);
+    const count = (re: RegExp) => h.sent.filter((x) => re.test(x)).length;
+    expect(count(BROUGHT)).toBe(2);
+    expect(
+      count(/"metadata"[\s\S]* from "(views|playbooks|automations)"/)
+    ).toBe(0);
+    expect(count(/pp\.temporal_role IS NOT NULL/)).toBe(1);
   });
 
   it("offers what extends this template, never one already there or retired", async () => {

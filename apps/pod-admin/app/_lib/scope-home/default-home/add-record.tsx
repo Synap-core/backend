@@ -19,10 +19,13 @@ import type { HomeFirstStep } from "./model";
 export function AddRecordButton({
   step,
   workspaceId,
+  quiet = false,
   onClosed,
 }: {
   step: HomeFirstStep;
   workspaceId: string;
+  /** Not the page's next move: its one filled button is elsewhere. */
+  quiet?: boolean;
   /** The sheet closed: the Home may hold one record more. */
   onClosed: () => void;
 }) {
@@ -44,7 +47,9 @@ export function AddRecordButton({
   return (
     <>
       <Button
-        color="primary"
+        {...(quiet
+          ? { size: "sm" as const, variant: "flat" as const }
+          : { color: "primary" as const })}
         radius="md"
         isLoading={asked && type.isLoading}
         onPress={() => {

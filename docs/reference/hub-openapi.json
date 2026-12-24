@@ -7455,6 +7455,116 @@
               ]
             }
           },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": { "type": "string" },
+                "kind": { "type": "string", "enum": ["service", "address"] },
+                "provider": { "type": "string" },
+                "name": { "type": "string" },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "live",
+                    "needs_you",
+                    "paused",
+                    "failing",
+                    "needs_moving"
+                  ]
+                },
+                "connections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string" },
+                      "store": {
+                        "type": "string",
+                        "enum": [
+                          "connection",
+                          "webhook_subscription",
+                          "tool_webhook",
+                          "source_config",
+                          "code_host"
+                        ]
+                      },
+                      "provider": { "type": "string" },
+                      "kind": {
+                        "type": "string",
+                        "enum": ["account", "key", "webhook", "feed"]
+                      },
+                      "name": { "type": "string" },
+                      "account": { "type": ["string", "null"] },
+                      "binding": { "type": ["string", "null"] },
+                      "workspaceId": { "type": ["string", "null"] },
+                      "ownerUserId": { "type": ["string", "null"] },
+                      "intakes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": { "type": "string" },
+                            "mode": {
+                              "type": "string",
+                              "enum": ["pull", "push", "feed"]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "live",
+                                "needs_you",
+                                "paused",
+                                "failing",
+                                "needs_moving"
+                              ]
+                            },
+                            "lastArrivalAt": { "type": ["string", "null"] }
+                          },
+                          "required": ["type", "mode", "state", "lastArrivalAt"]
+                        }
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "live",
+                          "needs_you",
+                          "paused",
+                          "failing",
+                          "needs_moving"
+                        ]
+                      },
+                      "href": { "type": ["string", "null"] }
+                    },
+                    "required": [
+                      "id",
+                      "store",
+                      "provider",
+                      "kind",
+                      "name",
+                      "account",
+                      "binding",
+                      "workspaceId",
+                      "ownerUserId",
+                      "intakes",
+                      "state",
+                      "href"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "key",
+                "kind",
+                "provider",
+                "name",
+                "state",
+                "connections"
+              ]
+            }
+          },
           "unavailable": {
             "type": "array",
             "items": {
@@ -7469,7 +7579,7 @@
             }
           }
         },
-        "required": ["sources", "unavailable"]
+        "required": ["sources", "services", "unavailable"]
       },
       "ConnectorSourceItems": {
         "type": "object",
@@ -10164,6 +10274,13 @@
           "run": {},
           "wake": {},
           "timeoutSeconds": { "type": ["integer", "null"] },
+          "mark": {
+            "type": ["string", "null"],
+            "description": "The service-marks id of the template's logo; null = its slug."
+          },
+          "connect": {
+            "description": "How a person connects it: COPY TEXT shown to a person (a deeplink, a command or steps), never run by the pod; null = not declared. Same shape as `connect` of the catalog's agent spec."
+          },
           "official": {
             "type": "boolean",
             "description": "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, keeping one's own wake over a catalog update, or an Undo of an applied wake update serves false (until the catalog's wake is applied again); so does a definition a person supplied. A computer re-pins a changed wake of an official template without a terminal; anything else asks."
@@ -10177,7 +10294,8 @@
           "worker",
           "tried",
           "accepts",
-          "timeoutSeconds"
+          "timeoutSeconds",
+          "mark"
         ]
       },
       "AgentTemplate": {
@@ -27171,7 +27289,7 @@
         },
         "responses": {
           "200": {
-            "description": "Created credential",
+            "description": "Created credential, and which tools now read it",
             "content": {
               "application/json": {
                 "schema": {
@@ -27193,7 +27311,48 @@
                       "type": "string",
                       "enum": ["connected", "needs_reauth"]
                     },
-                    "persisted": { "type": "boolean" }
+                    "persisted": { "type": "boolean" },
+                    "keyUse": {
+                      "type": "object",
+                      "properties": {
+                        "repointed": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "proposed": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolId": { "type": "string" },
+                              "proposalId": { "type": "string" }
+                            },
+                            "required": ["toolId", "proposalId"]
+                          }
+                        },
+                        "keptFixedKey": {
+                          "type": "array",
+                          "items": { "type": "string" }
+                        },
+                        "failed": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolId": { "type": "string" },
+                              "reason": { "type": "string" }
+                            },
+                            "required": ["toolId", "reason"]
+                          }
+                        }
+                      },
+                      "required": [
+                        "repointed",
+                        "proposed",
+                        "keptFixedKey",
+                        "failed"
+                      ]
+                    }
                   },
                   "required": [
                     "id",
@@ -27206,7 +27365,8 @@
                     "isPodWide",
                     "provider",
                     "health",
-                    "persisted"
+                    "persisted",
+                    "keyUse"
                   ]
                 }
               }

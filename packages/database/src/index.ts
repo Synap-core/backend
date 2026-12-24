@@ -399,6 +399,7 @@ export {
   upsertPack,
   removePack,
   withPack,
+  firstInstallMark,
   isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
@@ -455,6 +456,8 @@ export {
   reconcileWorkspaceFromDefinition,
   homeTileKey,
   nextWorkspaceCapabilities,
+  templateLinkKey,
+  templateLinkWords,
   sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
@@ -463,6 +466,7 @@ export {
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  VIEW_NAME_STAMP_KEY,
   TEMPLATE_ITEMS_MAX,
   decideTemplateName,
   pickTemplateItemRow,
@@ -483,11 +487,19 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  accessKey,
+  addTemplateGiven,
+  AUTOMATIONS_LISTED,
+  answerTemplateItems,
   carryFormerNames,
+  hasTemplateRecord,
   nextTemplateGiven,
   recordTemplateGiven,
+  templateItemChoiceId,
   templateItemKey,
+  templateWaits,
   type TemplateGiven,
+  type TemplateItemLeft,
   type TemplateItemsSeen,
 } from "./utils/template-given.js";
 export {
@@ -559,6 +571,7 @@ export {
   claimTransitionOutbox,
   settleTransitionOutbox,
   listDueTransitions,
+  listUndeliveredTransitionsOf,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
@@ -572,6 +585,7 @@ export {
   freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
+  undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,

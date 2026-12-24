@@ -78,6 +78,7 @@ export {
 export {
   emitSideEffects,
   fanOutSideEffects,
+  factJobId,
   enqueueDocumentPassages,
   enqueueSearchIndex,
   type SideEffectPayload,

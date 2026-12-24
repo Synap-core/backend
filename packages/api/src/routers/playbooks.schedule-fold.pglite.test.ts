@@ -60,6 +60,10 @@ import * as schema from "@synap/database/schema";
 import { playbooksRouter } from "./playbooks.js";
 import { createLoopFromDefinition } from "../services/loops/create-from-definition.js";
 import type { Context } from "../types/context.js";
+import {
+  AUTOMATION_DOORS,
+  removeAutomations,
+} from "../__tests__/remove-as-a-person.js";
 
 const OWNER = randomUUID();
 const WS = randomUUID();
@@ -150,6 +154,10 @@ beforeAll(async () => {
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The key an automation's link to its playbook conflicts on.
+  await h.client!.exec(
+    `create unique index "idx_playbook_automations_unique" on "playbook_automations" ("playbook_id", "automation_id");`
+  );
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Ops',$2,'{}'::jsonb)`,
@@ -261,4 +269,110 @@ describe("the write door folds a retired schedule input", () => {
     const { rows } = await q(`select id from automations`);
     expect(rows).toEqual([]);
   });
+
+  it("a loop leaves a playbook of the same name that is not its own as it is; its own it knows again", async () => {
+    const loop = (grants?: Array<{ kind: "skill"; id: string }>) =>
+      createLoopFromDefinition(
+        {
+          key: "panel",
+          name: "Panel",
+          playbooks: [
+            {
+              ref: "panel",
+              name: "Expert panel",
+              goalTemplate: "Ask the experts",
+              ...(grants ? { grants } : {}),
+            },
+          ],
+          triggers: [
+            {
+              name: "On a new record",
+              trigger: { type: "event", eventType: "entity.create.completed" },
+              playbookRef: "panel",
+            },
+          ],
+        },
+        {},
+        CTX as unknown as Context
+      );
+    const mine = await caller().create({
+      name: "Expert panel",
+      goalTemplate: "My own way",
+    });
+    const id = mine.playbook!.id;
+    const all = async () => ({
+      playbooks: (await q(`select * from playbooks`)).rows,
+      links: (await q(`select * from links`)).rows,
+      automations: (await q(`select * from automations`)).rows,
+    });
+    const before = await all();
+    const { created } = await loop([{ kind: "skill", id: randomUUID() }]);
+    const reason = expect.stringMatching(/already have a playbook/);
+    expect(created.playbooks).toEqual([
+      expect.objectContaining({ status: "skipped", playbookId: null, reason }),
+    ]);
+    expect(created.triggers).toEqual([
+      expect.objectContaining({ status: "skipped", reason }),
+    ]);
+    expect(await all()).toEqual(before);
+
+    await q(`delete from playbooks where id = $1`, [id]);
+    const first = await loop();
+    const again = await loop();
+    expect(again.created.playbooks).toEqual([
+      expect.objectContaining({
+        status: "reused",
+        playbookId: first.created.playbooks[0]!.playbookId,
+      }),
+    ]);
+  });
+
+  it.each(AUTOMATION_DOORS)(
+    "a loop's automation the person took away (%s) stays away, on a space with a record or without; a new one arrives",
+    async (door) => {
+      await q(`update workspaces set settings = '{}'::jsonb`);
+      const loop = (...names: string[]) =>
+        createLoopFromDefinition(
+          {
+            key: "watch",
+            name: "Watch",
+            playbooks: [
+              { ref: "watch", name: "Watch it", goalTemplate: "Watch" },
+            ],
+            triggers: names.map((name) => ({
+              name,
+              trigger: { type: "event", eventType: "entity.create.completed" },
+              playbookRef: "watch",
+            })),
+          },
+          {},
+          CTX as unknown as Context,
+          "ops"
+        );
+      const names = async () =>
+        (
+          (
+            await q(
+              `select name from automations where status <> 'archived' order by name`
+            )
+          ).rows as Array<{
+            name: string;
+          }>
+        ).map((r) => r.name);
+      await loop("A record");
+      expect(await names()).toEqual(["A record"]);
+      await removeAutomations(OWNER, door);
+      const again = await loop("A record", "B new");
+      expect(await names()).toEqual(["B new"]);
+      expect(again.created.triggers[0]).toMatchObject({
+        status: "skipped",
+        reason: expect.stringMatching(/you deleted/),
+      });
+
+      await removeAutomations(OWNER, door);
+      await q(`update workspaces set settings = settings - 'templateGiven'`);
+      for (const _ of [1, 2]) await loop("A record");
+      expect(await names()).toEqual([]);
+    }
+  );
 });

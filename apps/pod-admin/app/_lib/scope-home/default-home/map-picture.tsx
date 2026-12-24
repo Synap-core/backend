@@ -40,7 +40,7 @@ export function MapPicture({
                     key={x.slug}
                     className="flex items-center gap-3 rounded-md bg-content2 px-3 py-2 type-caption text-foreground"
                   >
-                    {x.name}
+                    {x.plural}
                     <span className="tabular-nums text-foreground/70">
                       {x.count}
                     </span>

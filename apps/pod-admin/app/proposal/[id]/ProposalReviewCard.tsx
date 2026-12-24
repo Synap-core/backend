@@ -190,6 +190,7 @@ import {
 import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
+import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
 import { personalityRequestRecord } from "./personality-request-model";
 import {
   ReleaseAsk,
@@ -984,7 +985,12 @@ export function ProposalReviewBody({
     reading.body.kind === "personality" ? reading.body.personality : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
+  // An agent's ask to move a goal: the preview its mover would read.
+  const movesTo = (payload as { movesTo?: unknown } | null)?.movesTo;
+  const goalMove =
+    p.targetType === "track" && typeof movesTo === "string" ? movesTo : null;
   const drafted: ProposedRecord[] =
+    goalMove ||
     appConnect ||
     docChanges ||
     itemList ||
@@ -1550,9 +1556,17 @@ export function ProposalReviewBody({
     !!outbound ||
     !!releaseAsk ||
     !!personality ||
+    !!goalMove ||
     records.length > 0;
   const changeView = (
     <>
+      {goalMove && (
+        <RequestedGoalMove
+          proposalId={p.id}
+          says={goalMove}
+          pending={status === "pending"}
+        />
+      )}
       {releaseAsk && <ReleaseAsk release={releaseAsk} />}
       {personality &&
         inFrame(

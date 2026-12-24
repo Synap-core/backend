@@ -33,6 +33,15 @@
  *     up through the 0567 index (the plan names `idx_artifacts_session_ref_id`).
  *     The NOT IN form reads every session (the negative control).
  *
+ *  4. THE ROSTER IS A PROBE TOO. With 2,000 sessions whose rooms all seat the
+ *     reader, the roster subplan of a 12-document read never touches
+ *     focus_sessions. The `id IN (every seated session)` form, still the
+ *     default of `sessionReadableWhere`, reads them all on top of the rest of
+ *     the plan (the negative control). The roster variations of promise 1 (FK
+ *     only, stamp only, another object type, an agent seat, an agent user, a
+ *     removed seat, a lingering seat) each differ from a real seat by ONE
+ *     predicate, so dropping any of them shows a document.
+ *
  * Cannot see: the production planner on production statistics (measured on
  * the live pod instead, PR body), or constraints the Drizzle-derived tables
  * leave out.
@@ -126,6 +135,9 @@ const COLLEAGUE = randomUUID(); // editor of WS, not seated
 const PROJ_ONLY = randomUUID(); // a viewer of PROJECT, nothing else
 const GUEST = randomUUID(); // a guest of PROJECT, nothing else
 const OUTSIDER = randomUUID(); // a known user with no access at all
+// Agents hold no space seat: each reads through its person (membershipHolderIds).
+const AGENT = randomUUID(); // COLLEAGUE's agent, seated on a room as "human"
+const AGENT_UNOWNED = randomUUID(); // an agent nobody owns
 
 const WS = randomUUID(); // the shared space
 const PRIV = randomUUID(); // the owner's own space
@@ -147,7 +159,74 @@ const D = {
   ORPHAN: randomUUID(), // a session document whose session is gone
   LABEL_NO_SESSION: randomUUID(), // the label, but no session on the artifact
   OTHER_LABEL: randomUUID(), // an output of T_SOLO under another label
+  // Session documents (in WS) of the ROSTER_CASES sessions below.
+  SEAT_BORROWED: randomUUID(),
+  SEAT_STAMP_ONLY: randomUUID(),
+  SEAT_OTHER_TYPE: randomUUID(),
+  SEAT_AGENT_KIND: randomUUID(),
+  SEAT_AGENT_USER: randomUUID(),
+  SEAT_REMOVED: randomUUID(),
+  SEAT_LINGERING: randomUUID(),
 };
+
+/**
+ * The owner's sessions whose room ALMOST seats a reader: each misses exactly
+ * one predicate of the roster branch, so nobody but the owner reads it.
+ */
+const ROSTER_CASES: Array<{
+  doc: string;
+  why: string;
+  seat: string;
+  kind?: "human" | "ai_agent";
+  type?: string;
+  /** The session's `channel_id` when it is not the room stamped for it. */
+  channelId?: string | null;
+  workspaceId?: string;
+  removed?: boolean;
+}> = [
+  {
+    doc: D.SEAT_BORROWED,
+    why: "its channel is the room of ANOTHER session, which seats the member",
+    seat: MEMBER,
+    channelId: ROOM,
+    removed: true,
+  },
+  {
+    doc: D.SEAT_STAMP_ONLY,
+    why: "a channel names the session, but is not the session's channel",
+    seat: MEMBER,
+    channelId: null,
+  },
+  {
+    doc: D.SEAT_OTHER_TYPE,
+    why: "its channel is stamped for another type of object",
+    seat: MEMBER,
+    type: "entity",
+  },
+  {
+    doc: D.SEAT_AGENT_KIND,
+    why: "the seat is not a human's",
+    seat: MEMBER,
+    kind: "ai_agent",
+  },
+  {
+    doc: D.SEAT_AGENT_USER,
+    why: "the seat says human, the user is an agent",
+    seat: AGENT,
+  },
+  {
+    doc: D.SEAT_REMOVED,
+    why: "the member was removed from the room",
+    seat: MEMBER,
+    removed: true,
+  },
+  {
+    doc: D.SEAT_LINGERING,
+    why: "the seat lingers in a space the member is not in",
+    seat: MEMBER,
+    workspaceId: PRIV,
+  },
+];
 const nameOf = new Map<string, string>(
   Object.entries(D).map(([k, v]) => [v, k])
 );
@@ -167,6 +246,15 @@ beforeAll(async () => {
       `${id}@x.test`,
     ]);
   }
+  for (const [id, person] of [
+    [AGENT, COLLEAGUE],
+    [AGENT_UNOWNED, null],
+  ] as const) {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [id, `${id}@x.test`, person]
+    );
+  }
   for (const id of [OWNER, MEMBER, COLLEAGUE]) {
     await q(
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,$3)`,
@@ -182,6 +270,8 @@ beforeAll(async () => {
     [PRIV, OWNER, "owner"],
     [WS, MEMBER, "editor"],
     [WS, COLLEAGUE, "editor"],
+    // A member row of an agent's own is not honoured: it grants nothing.
+    [WS, AGENT_UNOWNED, "editor"],
   ] as const) {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
@@ -248,6 +338,7 @@ beforeAll(async () => {
     D.ORPHAN,
     D.LABEL_NO_SESSION,
     D.OTHER_LABEL,
+    ...ROSTER_CASES.map((c) => c.doc),
   ])
     await doc(id, WS);
 
@@ -273,6 +364,33 @@ beforeAll(async () => {
   await artifact(D.ORPHAN, randomUUID(), "session-document");
   await artifact(D.LABEL_NO_SESSION, null, "session-document");
   await artifact(D.OTHER_LABEL, T_SOLO, "Term sheet");
+  for (const c of ROSTER_CASES) {
+    const session = randomUUID();
+    const room = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, channel_id, created_at, updated_at, started_at)
+       values ($1,$2,$3,'g','active','{}'::jsonb,'[]'::jsonb,$4,now(),now(),now())`,
+      [
+        session,
+        OWNER,
+        c.workspaceId ?? WS,
+        c.channelId === undefined ? room : c.channelId,
+      ]
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+       values ($1,$2,$3,'group',$4,$5,now(),now())`,
+      [room, OWNER, c.workspaceId ?? WS, c.type ?? "focus_session", session]
+    );
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1,$2,$3,$4,'member')`,
+      [randomUUID(), room, c.seat, c.kind ?? "human"]
+    );
+    // A removal deletes the seat (channel_members has no "left" state).
+    if (c.removed)
+      await q(`delete from channel_members where channel_id = $1`, [room]);
+    await artifact(c.doc, session, "session-document");
+  }
   // No ref, unreadable (missing) session: the row that, unfiltered, would put
   // a NULL in the old NOT IN set and hide every document.
   await artifact(null, randomUUID(), "session-document");
@@ -315,6 +433,29 @@ const READERS: Array<{
     access: () => AccessContext.operator({ userId: MEMBER }),
     reader: { userId: MEMBER, roster: true },
     expected: [...IN_WS_OPEN, "SESSION"].sort(),
+  },
+  {
+    name: "the seated member's key limited to the shared space",
+    access: () => AccessContext.operator({ userId: MEMBER }),
+    reader: { userId: MEMBER, roster: true },
+    grant: {
+      permissions: ["document.read", "session.read"],
+      workspaceIds: [WS],
+    },
+    expected: [...IN_WS_OPEN, "SESSION"].sort(),
+  },
+  {
+    name: "an agent user seated as a human",
+    access: () => AccessContext.operator({ userId: AGENT }),
+    reader: { userId: AGENT, roster: true },
+    // The space is COLLEAGUE's, so only `users.user_type` hides its session.
+    expected: IN_WS_OPEN,
+  },
+  {
+    name: "an agent nobody owns, with a member row of its own",
+    access: () => AccessContext.operator({ userId: AGENT_UNOWNED }),
+    reader: { userId: AGENT_UNOWNED, roster: true },
+    expected: [],
   },
   {
     name: "a member not seated",
@@ -397,6 +538,20 @@ describe("1. the correlated rule admits exactly what the NOT IN form admitted", 
     expect(seen).toContain("LABEL_NO_SESSION");
     expect(seen).toContain("OTHER_LABEL");
   });
+
+  for (const c of ROSTER_CASES) {
+    it(`${nameOf.get(c.doc)} is hidden from its seat: ${c.why}`, async () => {
+      const seen = await admitted(
+        sessionDocumentReadableWhere(documents.id, {
+          userId: c.seat,
+          roster: true,
+        })
+      );
+      expect(seen).not.toContain(nameOf.get(c.doc));
+      // The reader does read the space: the rule hides it, not an empty read.
+      expect(seen).toContain("SHARED");
+    });
+  }
 });
 
 describe("2. a read by a few ids returns the reader's full read narrowed to them", () => {
@@ -501,14 +656,42 @@ function indexesUsed(node: Record<string, unknown>): string[] {
   return kids.reduce((all, k) => [...all, ...indexesUsed(k)], here);
 }
 
+/** The plan's subtrees that are a SubPlan of their parent node. */
+function subPlans(
+  node: Record<string, unknown>
+): Array<Record<string, unknown>> {
+  const kids = (node["Plans"] as Array<Record<string, unknown>>) ?? [];
+  return kids.flatMap((k) => [
+    ...(k["Parent Relationship"] === "SubPlan" ? [k] : []),
+    ...subPlans(k),
+  ]);
+}
+
+/** Every table a plan subtree reads. */
+function relationsRead(node: Record<string, unknown>): string[] {
+  const kids = (node["Plans"] as Array<Record<string, unknown>>) ?? [];
+  return [
+    ...(node["Relation Name"] ? [String(node["Relation Name"])] : []),
+    ...kids.flatMap(relationsRead),
+  ];
+}
+
+/** The innermost SubPlans reading `channel_members`: the roster checks. */
+function rosterSubPlans(root: Record<string, unknown>) {
+  const reads = (n: Record<string, unknown>) =>
+    relationsRead(n).includes("channel_members");
+  return subPlans(root).filter((n) => reads(n) && !subPlans(n).some(reads));
+}
+
 describe("3. a read of a few documents probes their own artifacts, not every session", () => {
   const BULK = 2000;
 
   beforeAll(async () => {
-    // 2,000 session documents of 2,000 sessions of the owner's.
+    // 2,000 session documents of 2,000 sessions of the owner's, each with
+    // its own room seating MEMBER.
     await q(
-      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
-       select gen_random_uuid(), $1, $2, 'bulk', 'active', '{}'::jsonb, '[]'::jsonb, now(), now(), now()
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, channel_id, created_at, updated_at, started_at)
+       select gen_random_uuid(), $1, $2, 'bulk', 'active', '{}'::jsonb, '[]'::jsonb, gen_random_uuid(), now(), now(), now()
        from generate_series(1, ${BULK})`,
       [OWNER, WS]
     );
@@ -524,8 +707,32 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
        join (select id, row_number() over () n from focus_sessions where goal = 'bulk') s using (n)`,
       [OWNER, WS]
     );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+       select channel_id, $1, $2, 'group', 'focus_session', id, now(), now() from focus_sessions where goal = 'bulk'`,
+      [OWNER, WS]
+    );
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role)
+       select gen_random_uuid(), channel_id, $1, 'human', 'member' from focus_sessions where goal = 'bulk'`,
+      [MEMBER]
+    );
+    // The roster's own index, from the migration itself.
+    const seatIndex = readFileSync(
+      fileURLToPath(
+        new URL(
+          "../../../database/migrations/0036_channel_members.sql",
+          import.meta.url
+        )
+      ),
+      "utf8"
+    ).match(
+      /CREATE UNIQUE INDEX IF NOT EXISTS "channel_members_channel_member_unique"[\s\S]*?;/
+    );
+    if (!seatIndex) throw new Error("0036 has no channel_members unique index");
+    await h.client!.exec(seatIndex[0]);
     await h.client!.exec(
-      `analyze documents; analyze artifacts; analyze focus_sessions;`
+      `analyze documents; analyze artifacts; analyze focus_sessions; analyze channels; analyze channel_members; analyze users;`
     );
   });
 
@@ -546,6 +753,7 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
       }>
     )[0]!.Plan;
     return {
+      root,
       sessions: rowsReadFrom(root, "focus_sessions"),
       artifactIndexes: indexesUsed(root),
     };
@@ -567,5 +775,45 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
     // The NOT IN form builds the whole set: every session document's session.
     const before = await rowsReadFor(previousSessionDocumentRule(reader), ids);
     expect(before.sessions).toBeGreaterThan(BULK);
+  });
+
+  it("4. twelve documents of a seated member: the roster is probed per session, never built whole", async () => {
+    const { rows } = await q<{ ref_id: string }>(
+      `select ref_id from artifacts where props->>'expectedLabel' = 'session-document' and session_id in (select id from focus_sessions where goal = 'bulk') limit 12`
+    );
+    const ids = rows.map((r) => r.ref_id);
+    expect(ids).toHaveLength(12);
+    const reader = { userId: MEMBER, roster: true };
+    const rule = sessionDocumentReadableWhere(documents.id, reader);
+
+    // Non-vacuity: the seats are real, so each of the twelve is admitted
+    // through the roster branch (MEMBER owns none of these sessions).
+    const seen = await db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(and(inArray(documents.id, ids), rule));
+    expect(seen.map((r: { id: string }) => r.id).sort()).toEqual(
+      [...ids].sort()
+    );
+
+    const after = await rowsReadFor(rule, ids);
+    const roster = rosterSubPlans(after.root);
+    expect(roster.length).toBeGreaterThan(0);
+    for (const plan of roster)
+      expect(relationsRead(plan)).not.toContain("focus_sessions");
+
+    // The default `IN` form of the same roster: its subplan joins every
+    // seated session.
+    const before = await rowsReadFor(previousSessionDocumentRule(reader), ids);
+    expect(
+      rosterSubPlans(before.root).some((plan) =>
+        relationsRead(plan).includes("focus_sessions")
+      )
+    ).toBe(true);
+    // Not "at most twelve rows": with this fixture's statistics the planner
+    // drives the NOT EXISTS from every session-document artifact (it expects
+    // 10, there are 2,000), in both forms. What the probe removes is the
+    // roster's own read of every seated session, on top of that.
+    expect(before.sessions - after.sessions).toBeGreaterThanOrEqual(BULK);
   });
 });
