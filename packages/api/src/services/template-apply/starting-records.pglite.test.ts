@@ -210,15 +210,19 @@ describe("an extension's starting records, renamed or deleted before the first s
       await start(ws, NOW, known);
 
       const { left } = await page(ws, NOW);
+      // Not known to stay in the space: a pod admin's, in a private one.
+      const reaches = { shared: true, says: expect.any(String) };
       // The deleted row is still there to tell: it stays deleted, unasked.
       expect(left).toEqual({
         "seed:note:Renamed": {
           why: "unsure",
           label: 'Starting record "Renamed"',
+          ...reaches,
         },
         "seed:note:Erased": {
           why: "unsure",
           label: 'Starting record "Erased"',
+          ...reaches,
         },
       });
 
