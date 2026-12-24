@@ -283,6 +283,25 @@ describe("the door of each offer", () => {
     });
   });
 
+  it("the GitHub tile goes to the connect step, connected or not", () => {
+    const github = offer({
+      key: "github",
+      providerId: "github",
+      connect: "broker",
+      intakes: ["code-activity"],
+    });
+    const step = {
+      kind: "step",
+      href: "/sources/add?intent=code-activity&step=service&service=github",
+    };
+    expect(
+      offerDoor({ ...github, state: "installed" }, "code-activity")
+    ).toEqual(step);
+    expect(
+      offerDoor({ ...github, state: "connected" }, "code-activity")
+    ).toEqual(step);
+  });
+
   it("an installed vault offer opens the vault step", () => {
     expect(
       offerDoor(

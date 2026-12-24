@@ -7,6 +7,9 @@
  *   installed  the caller's visible capabilities, by `tools[].metadata.sync.kinds`
  *   providers  the broker's declared integrations (`connectors.providers`)
  *   catalog    the pod's catalog copy (`cp_catalog_cache`), capability packages
+ *   code host  GitHub, by name (it declares no sync kinds): "code activity",
+ *              connected when the code host lists an installation. Read for a
+ *              person's session only; a failed read is named as `providers`.
  *
  * Rules held here:
  *   - Each source is read on its own; a failed one is named in `unavailable`
@@ -187,6 +190,36 @@ function serviceOf(
       capabilityName: packageName,
     }),
   };
+}
+
+/** What the code host says of the caller: is an installation connected. */
+export interface CodeHostAnswer {
+  connected: boolean;
+}
+
+/**
+ * GitHub declares no sync kinds (it is not a broker account: the connect
+ * step routes it to the verified code-host connection), so neither the
+ * broker's providers nor the installed capabilities offer it. It is offered
+ * here by name, for the one type it brings (code activity), whether or not
+ * the pod has a broker.
+ */
+function offerOfCodeHost(
+  answer: CodeHostAnswer,
+  intake: IntakeTypeKey | null
+): IntakeOffer[] {
+  if (intake && intake !== "code-activity") return [];
+  return [
+    {
+      key: "github",
+      providerId: "github",
+      name: sourceDisplayName({ provider: "github", capabilityName: "GitHub" }),
+      state: answer.connected ? "connected" : "installed",
+      connect: "broker",
+      arrival: "pull",
+      intakes: ["code-activity"],
+    },
+  ];
 }
 
 const CONNECT_OF = { provider: "broker", vault: "vault" } as const;
@@ -460,6 +493,13 @@ export async function listIntakeOffers(input: {
   /** Omitted: every intake type. */
   intake?: string;
   readProviders: () => Promise<ProvidersAnswer>;
+  /**
+   * The caller's code-host connection. Omitted (an agent or a key cannot read
+   * a person's connection, nor connect one): GitHub is not offered. A pod with
+   * no code host configured answers `{connected: false}`; a failed read throws
+   * and is named in `unavailable`.
+   */
+  readCodeHost?: () => Promise<CodeHostAnswer>;
 }): Promise<IntakeOffersResult> {
   const intake = input.intake ? resolveIntakeType(input.intake)! : null;
   const failed = new Set<IntakeOfferSource>();
@@ -475,10 +515,13 @@ export async function listIntakeOffers(input: {
       return null;
     }
   };
-  const [installed, providers, catalog] = await Promise.all([
+  const [installed, providers, catalog, codeHost] = await Promise.all([
     read("installed", () => readInstalled(input.userId, intake)),
     read("providers", input.readProviders),
     read("catalog", () => readCatalog(input.caller, intake)),
+    input.readCodeHost
+      ? read("providers", input.readCodeHost)
+      : Promise.resolve(null),
   ]);
   // A broker fault, or a provider whose sync kinds are unknown, is a partial
   // read: said, never folded into "does not bring this".
@@ -498,6 +541,11 @@ export async function listIntakeOffers(input: {
   const offers = dedupe([
     ...(installed?.offers ?? []),
     ...(providers ? offersOfProviders(providers, intake) : []),
+    // A failed read still offers GitHub, as not yet connected: `unavailable`
+    // says the state could not be told.
+    ...(input.readCodeHost
+      ? offerOfCodeHost(codeHost ?? { connected: false }, intake)
+      : []),
     ...fromCatalog,
   ]);
   const registry = await read("providers", () =>

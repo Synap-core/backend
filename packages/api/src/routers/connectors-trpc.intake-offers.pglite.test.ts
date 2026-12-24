@@ -395,4 +395,67 @@ describe("connectors.intakeOffers", () => {
       theirs.offers.find((o) => o.providerId === "google")?.connectionId
     ).toBeUndefined();
   });
+
+  describe("GitHub, offered by name for code activity", () => {
+    const noBroker = async () => ({
+      nangoStatus: "ok" as const,
+      providers: [],
+    });
+    const read = (
+      readCodeHost: (() => Promise<{ connected: boolean }>) | undefined,
+      intake?: string
+    ) =>
+      listIntakeOffers({
+        userId: MEMBER,
+        caller: {},
+        ...(intake ? { intake } : {}),
+        readProviders: noBroker,
+        ...(readCodeHost ? { readCodeHost } : {}),
+      });
+
+    it("is a tile with no broker, ready to connect, brought in as code activity", async () => {
+      const res = await read(async () => ({ connected: false }));
+      expect(res.offers.find((o) => o.providerId === "github")).toMatchObject({
+        key: "github",
+        name: "GitHub",
+        state: "installed",
+        connect: "broker",
+        intakes: ["code-activity"],
+      });
+      const only = await read(
+        async () => ({ connected: false }),
+        "code-activity"
+      );
+      expect(only.offers.map((o) => o.providerId)).toContain("github");
+    });
+
+    it("is connected when the code host lists an installation", async () => {
+      const res = await read(async () => ({ connected: true }));
+      expect(res.offers.find((o) => o.key === "github")?.state).toBe(
+        "connected"
+      );
+      expect(res.unavailable).toEqual([]);
+    });
+
+    it("is left out of another type's list, and when the caller cannot read the connection", async () => {
+      expect(
+        (await read(async () => ({ connected: true }), "mail")).offers.map(
+          (o) => o.key
+        )
+      ).not.toContain("github");
+      expect((await read(undefined)).offers.map((o) => o.key)).not.toContain(
+        "github"
+      );
+    });
+
+    it("a failed read still offers it, and names the place that failed", async () => {
+      const res = await read(async () => {
+        throw new Error("cp down");
+      });
+      expect(res.offers.find((o) => o.key === "github")?.state).toBe(
+        "installed"
+      );
+      expect(res.unavailable).toContain("providers");
+    });
+  });
 });
