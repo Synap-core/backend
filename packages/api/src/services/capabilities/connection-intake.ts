@@ -40,10 +40,10 @@ import {
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
   enqueueConnectionSync,
-  getSyncKinds,
   resolveKindConfig,
   type ProviderSyncConfig,
 } from "../event-sync/connection-sync.js";
+import { syncKindsFor } from "../event-sync/declared-record-kinds.js";
 import {
   trialIntake,
   type IntakeTrial,
@@ -129,7 +129,7 @@ async function ownedSyncConnection(userId: string, connectionId: string) {
 
 /** The registered kinds of the provider that run through a mapping (the only ones rules apply to). */
 function mappedKinds(owned: Owned): string[] {
-  return getSyncKinds(owned.provider)
+  return syncKindsFor(owned.provider, owned.metadata)
     .map((h) => h.kind)
     .filter(
       (kind) =>
@@ -244,7 +244,7 @@ export async function dryRunConnectionIntake(input: {
 }): Promise<DryRunOutcome> {
   const owned = await ownedSyncConnection(input.userId, input.connectionId);
   if (!owned) return NOT_FOUND;
-  const handler = getSyncKinds(owned.provider).find(
+  const handler = syncKindsFor(owned.provider, owned.metadata).find(
     (h) => h.kind === input.kind
   );
   // The kind's mapping alone (no stored rules given: none is read).
@@ -295,6 +295,7 @@ export async function dryRunConnectionIntake(input: {
     kindConfig,
     toolId: owned.tool.id,
     toolMetadata: owned.metadata,
+    connectionSync: owned.records.get(input.kind),
   };
   const now = Date.now();
   const span = kindConfig.windowDays * DAY_MS;
@@ -355,7 +356,7 @@ export async function rereadConnectionKind(input: {
 }): Promise<RereadOutcome> {
   const owned = await ownedSyncConnection(input.userId, input.connectionId);
   if (!owned) return NOT_FOUND;
-  const handler = getSyncKinds(owned.provider).find(
+  const handler = syncKindsFor(owned.provider, owned.metadata).find(
     (h) => h.kind === input.kind
   );
   if (!handler) {
@@ -460,7 +461,7 @@ async function feedConnection(
 ): Promise<FeedConnection | null> {
   const owned = await ownedSyncConnection(userId, connectionId);
   if (!owned) return null;
-  const handlers = getSyncKinds(owned.provider);
+  const handlers = syncKindsFor(owned.provider, owned.metadata);
   return {
     connectionId: owned.connectionId,
     userId,

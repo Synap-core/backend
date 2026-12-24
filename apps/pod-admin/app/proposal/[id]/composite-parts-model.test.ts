@@ -415,3 +415,26 @@ describe("compositeItems — a record field that was empty (proposal d9eade6c)",
     expect(byKey.get("folder")!.before).toBeUndefined();
   });
 });
+
+describe("compositeItems — a vault import's reused project", () => {
+  it("is said as the project the pod holds, never as one to create", () => {
+    const [reused, made] = compositeItems(
+      {
+        ...graphWith({}),
+        updates: [],
+        projects: [
+          {
+            ref: "vproject0",
+            name: "Hashguard",
+            existingProjectId: "40c8eae1-9612-4ea1-906a-e9dcdd32f099",
+          },
+          { ref: "vproject1", name: "WineSafe" },
+        ],
+      },
+      {},
+      () => undefined
+    );
+    expect(reused).toMatchObject({ record: { op: "update" } });
+    expect(made).toMatchObject({ record: { op: "create" } });
+  });
+});

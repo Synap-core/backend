@@ -659,6 +659,7 @@ async function computeAttention(
               await notifCenterRouter.createCaller(ctx).list({
                 workspaceId: floorLens(input.workspaceId),
                 status: "unread",
+                unanswered: true,
                 limit: NOTIFICATION_SCAN_LIMIT,
                 ...(container ? { container } : {}),
               })

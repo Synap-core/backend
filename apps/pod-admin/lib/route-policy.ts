@@ -69,12 +69,11 @@ export function isSelfService(path: string): boolean {
     // reach — it only stops `pod_admin` being required to manage secrets that
     // are already yours.
     path === "/my-vault" ||
-    // Your OWN accounts and secrets (`/accounts`) and the landing every
-    // "connect your <service>" ends on (`/accounts/connect`). `connectors.*`
-    // run as the signed-in person (their own connections), `secretsVault.*`
-    // are scoped to `ctx.userId`, and `proposals.get`/`.approve` re-check the
-    // reviewer, so this grants no reach — it only stops a member being 403'd
-    // on connecting their own Gmail from Synap AI's ask.
+    // Your OWN secrets (`/accounts`) and the old connect link
+    // (`/accounts/connect`), now a redirect to "Add a source". `secretsVault.*`
+    // are scoped to `ctx.userId`, and the redirect reads nothing, so this
+    // grants no reach — it only stops a member being 403'd on an old link
+    // before it lands on Sources.
     path === "/accounts" ||
     path === "/accounts/connect" ||
     // The page of ONE of your secrets: `secretsVault.getDetailBundle`,
@@ -255,7 +254,7 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // `connectors.providers` (the caller's own connections), `apps.podApproved`
   // (what every member reads), `apps.list` (the caller's own apps),
   // `presence.factors` (the caller's own). Each is floored on the caller and
-  // the page writes nothing itself (Connect opens `/accounts/connect`, a
+  // the page writes nothing itself (Connect opens `/sources/add`, a
   // passkey `/settings/security/passkeys`, both self-service). No reach.
   "/welcome",
 ]);
@@ -277,8 +276,19 @@ const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   { parent: "/sources", except: ["add"] },
 ];
 
+/**
+ * One space's update, for its owner (`/workspaces/<id>/updates/<slug>`): its
+ * read and its write are `packageUpdates.getForSpace` / `applyForSpace`, which
+ * refuse anyone but that space's owner. No reach.
+ */
+const OWN_SPACE_UPDATE = /^\/workspaces\/[^/]+\/updates\/[^/]+$/;
+
+export function isOwnSpaceUpdatePath(path: string): boolean {
+  return OWN_SPACE_UPDATE.test(path);
+}
+
 export function isMemberConsolePath(path: string): boolean {
-  if (MEMBER_CONSOLE_PATHS.has(path)) return true;
+  if (MEMBER_CONSOLE_PATHS.has(path) || isOwnSpaceUpdatePath(path)) return true;
   return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
     if (!path.startsWith(`${parent}/`)) return false;
     const rest = path.slice(parent.length + 1);

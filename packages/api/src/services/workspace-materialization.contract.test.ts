@@ -391,7 +391,7 @@ describe.skipIf(!SCHEMA_LOADS)(
     });
 
     // ── C. reconcile applies drift, then is a no-op when already current ────
-    it("C: re-applying a capability heals a STALE (drifted) workspace, then no-ops when current", async () => {
+    it("C: re-applying a capability leaves an automation a person deleted away, makes one that was never made, then no-ops when current", async () => {
       const tag = `c-${suf}`;
       const capKey = `contract-grant-${tag}`;
       const def = grantCapabilityFixture(capKey, tag);
@@ -427,8 +427,7 @@ describe.skipIf(!SCHEMA_LOADS)(
           4
         );
 
-        // Simulate a STALE workspace: one automation is missing (drift —
-        // e.g. it was manually deleted, or an earlier partial install).
+        // One automation is gone: the capability made it, so it was deleted.
         await sql`
           DELETE FROM automations
           WHERE workspace_id = ${workspaceId} AND name = ${`grant-automation-2-${tag}`}
@@ -437,8 +436,30 @@ describe.skipIf(!SCHEMA_LOADS)(
           3
         );
 
-        // Re-install (reconcile) — the drift is HEALED: the missing
-        // automation is re-added, existing ones are reused (not duplicated).
+        // Re-install: what a person removed wins, so it stays away.
+        await applyAndExpectNoCapabilityError({
+          workspaceId,
+          userId,
+          body: { capabilities: [{ templateKey: capKey }] },
+        });
+        expect(await countAutomations(workspaceId, "grant-automation-")).toBe(
+          3
+        );
+
+        // Not on the record of what was made (an earlier install stopped
+        // before it, or the person ticked it): it is made, and the existing
+        // ones are reused, not duplicated.
+        const rows = await sql`
+          SELECT id, metadata -> 'automationsGiven' AS given FROM capabilities WHERE template_key = ${capKey}
+        `;
+        expect(rows).toHaveLength(1);
+        const gone = Object.keys(rows[0]!.given).filter((k) =>
+          k.endsWith(`grant-automation-2-${tag}`)
+        );
+        expect(gone).toHaveLength(1);
+        await sql`
+          UPDATE capabilities SET metadata = metadata #- ARRAY['automationsGiven', ${gone[0]!}]::text[] WHERE id = ${rows[0]!.id}
+        `;
         await applyAndExpectNoCapabilityError({
           workspaceId,
           userId,

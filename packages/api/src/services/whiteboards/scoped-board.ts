@@ -57,6 +57,7 @@ import {
 import { storage } from "@synap/storage";
 import { getViewCategory } from "@synap-core/types";
 import {
+  boardPlaceOf,
   boardPlaceScope,
   type BoardPlace,
   type BoardResolveReply,
@@ -111,6 +112,27 @@ export type ResolvedScopedSurface = {
 };
 export type ScopedSurfaceLookup =
   ResolvedScopedSurface | { view: null; status: "none" };
+
+const isScopedSurface = (m: unknown) =>
+  (m as Record<string, unknown> | null)?.scopedSurface === true;
+const metaSessionId = (m: unknown) =>
+  (m as Record<string, unknown> | null)?.sessionId ?? null;
+
+/**
+ * The place a view is the board of, or null when it is not a place's board (an
+ * ordinary whiteboard, a Home, a desktop session surface): the inverse of the
+ * resolver's find, for a door that holds the view. Access is the caller's job:
+ * pass only a row it has read through its own floor.
+ */
+export function boardPlaceOfView(
+  view: Pick<ViewRow, "type" | "metadata" | "workspaceId" | "projectId">
+): BoardPlace | null {
+  return view.type === "whiteboard" &&
+    isScopedSurface(view.metadata) &&
+    metaSessionId(view.metadata) === null
+    ? boardPlaceOf(view)
+    : null;
+}
 
 /** May the caller (and the key it calls with) read this place? Throws if not. */
 async function assertPlaceReadable(
@@ -198,10 +220,6 @@ export async function resolveScopedSurface(
   await assertPlaceReadable(userId, place, input.confinedWorkspaceId);
   const { workspaceId, projectId } = boardPlaceScope(place);
 
-  const isScopedSurface = (m: unknown) =>
-    (m as Record<string, unknown> | null)?.scopedSurface === true;
-  const metaSessionId = (m: unknown) =>
-    (m as Record<string, unknown> | null)?.sessionId ?? null;
   // Held in a const so the post-conflict re-read uses the EXACT same predicate.
   const scopeWhere = placeWhere(userId, type, place);
   // Session lives in metadata, not a column, so it is filtered in JS.
@@ -403,6 +421,7 @@ export function boardResolveReply(
 ): BoardResolveReply {
   return {
     viewId: found.view?.id ?? null,
+    documentId: found.view?.documentId ?? null,
     title: found.view?.name ?? null,
     created: found.status === "created",
     place,

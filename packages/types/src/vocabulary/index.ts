@@ -3578,8 +3578,8 @@ export const PACKAGE_UPDATE_NEEDS_LABELS: Readonly<
   Record<PackageUpdateNeeds, string>
 > = {
   consent: "Needs your OK",
-  choice: "Needs your choice",
-  review: "Updates on its own",
+  choice: "Has choices for you",
+  review: "Waiting for your yes",
   nothing: "Yours, nothing to update",
 };
 
@@ -3612,6 +3612,8 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   query: "Query",
   executionMode: "Run mode",
   timeoutSeconds: "Time limit",
+  // A state's (`constraints.enumOptions`).
+  tone: "Color",
   // An agent template's fields (`agent_templates`, catalog kind `agent`).
   harness: "Agent type",
   aliases: "Other agent types",

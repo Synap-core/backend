@@ -50,6 +50,7 @@ import type { PropertyDef } from "../schema/property-defs.js";
 import type { PropertyDefRepository } from "../repositories/property-def-repository.js";
 import type { RelationDefRepository } from "../repositories/relation-def-repository.js";
 import type { WorkspaceDefinitionInput } from "./create-workspace-from-definition.js";
+import { ownPropertyDef } from "./resolve-property-target-profiles.js";
 
 /** Why a declared `relation` was not written to `relation_def_id`. */
 export type PropertyRelationRefusedReason =
@@ -99,6 +100,15 @@ export interface ResolvePropertyRelationsOptions {
   relDefRepo: RelationDefRepository;
   /** Profiles owned by another space or the pod: their base defs are shared. */
   foreignProfileSlugs?: ReadonlySet<string>;
+  /**
+   * May this pass write it? Asked with the kind of link the field has now, and
+   * whether the field is on the type itself (not this space's own).
+   */
+  decide?: (
+    entry: PropertyRelationEntry,
+    now: string | null,
+    onType: boolean
+  ) => boolean;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
 }
@@ -168,18 +178,15 @@ export async function resolvePropertyRelationDefs(
         continue;
       }
 
-      // `getBySlug` falls back to a GLOBAL def (`profile_id IS NULL`); writing a
-      // relation onto it would link that slug for every kind on the pod.
-      const ownDef = (def: PropertyDef | null): PropertyDef | null =>
-        def && def.profileId === ownerProfileId ? def : null;
       let live: PropertyDef | null;
       let relDef: { id: string; workspaceId: string | null } | undefined;
       try {
-        live =
-          ownDef(
-            await propDefRepo.getBySlug(prop.slug, ownerProfileId, workspaceId)
-          ) ??
-          ownDef(await propDefRepo.getBySlug(prop.slug, ownerProfileId, null));
+        live = await ownPropertyDef(
+          propDefRepo,
+          prop.slug,
+          ownerProfileId,
+          workspaceId
+        );
         relDef =
           (await relDefRepo.getBySlug(prop.relation, workspaceId)) ?? undefined;
       } catch {
@@ -199,7 +206,10 @@ export async function resolvePropertyRelationDefs(
         refuse(entry, "property-not-entity-id");
         continue;
       }
-      if (live.relationDefId === relDefId) continue;
+      if (live.relationDefId === relDefId) {
+        opts.decide?.(entry, entry.relation, live.workspaceId == null);
+        continue;
+      }
       if (
         live.workspaceId == null &&
         relDef.workspaceId != null &&
@@ -207,6 +217,13 @@ export async function resolvePropertyRelationDefs(
       ) {
         refuse(entry, "shared-property-def");
         continue;
+      }
+
+      if (opts.decide) {
+        const now = live.relationDefId
+          ? ((await relDefRepo.getById(live.relationDefId))?.slug ?? null)
+          : null;
+        if (!opts.decide(entry, now, live.workspaceId == null)) continue;
       }
 
       const done = live.relationDefId

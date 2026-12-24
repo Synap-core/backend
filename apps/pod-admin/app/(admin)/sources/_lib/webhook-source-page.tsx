@@ -17,7 +17,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Dropdown,
@@ -44,6 +44,7 @@ import { objectPage } from "../../../_lib/object/content/markdown-model";
 import { CopyButton } from "../../../_lib/copy-button";
 import { PageShell } from "../../components/page-header";
 import { LabeledSnippet, SaveOnceBanner } from "./connection-guides";
+import type { Crumb } from "./service-page-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import { toneOfState, type CardState } from "./source-list-model";
 import { WebhookDeliveries } from "./webhook-deliveries";
@@ -62,8 +63,14 @@ export interface WebhookSourceRow {
 export function WebhookSourcePage({
   row,
   spaceName,
+  serviceCrumb,
+  extras,
 }: {
   row: WebhookSourceRow;
+  /** The connection page's shared sections (last used, what uses it). */
+  extras?: ReactNode;
+  /** The service step of the breadcrumb; null = it names no service. */
+  serviceCrumb: Crumb | null;
   /** The space's name; null = not read (the page shows the pod, never an id). */
   spaceName: string | null;
 }) {
@@ -257,6 +264,7 @@ export function WebhookSourcePage({
           ) : undefined,
           breadcrumb: [
             { label: navLabel("sources"), href: navHref("sources") },
+            ...(serviceCrumb ? [serviceCrumb] : []),
             { label: row.name },
           ],
         }}
@@ -269,6 +277,7 @@ export function WebhookSourcePage({
           canRead={canAct}
           active={active}
         />
+        {extras}
       </ObjectPage>
 
       <Modal

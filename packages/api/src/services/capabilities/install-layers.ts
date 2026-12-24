@@ -118,6 +118,29 @@ export function failedItemLines(
   return failures;
 }
 
+/**
+ * One line per automation of a capability made in a space where nobody can
+ * tell whether a person had deleted it: the capability is the pod's, and this
+ * space is not on its record yet (`automations-given`). From now on it is.
+ */
+export function madeAgainLines(
+  bag: Record<string, unknown> | null | undefined
+): string[] {
+  const caps = Array.isArray(bag?.capabilities) ? bag.capabilities : [];
+  return (
+    caps as Array<{
+      created?: { automations?: Array<{ name: string; untold?: true }> };
+    }>
+  ).flatMap((c) =>
+    (c.created?.automations ?? [])
+      .filter((a) => a.untold)
+      .map(
+        (a) =>
+          `Automation "${a.name}" was made in this space. If you had deleted it, delete it again: it then stays away.`
+      )
+  );
+}
+
 /** One line per button the update left out because the person took away what it calls. */
 export function leftOutLines(
   bag: Record<string, unknown> | null | undefined
