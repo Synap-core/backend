@@ -452,7 +452,7 @@ class DatabasePersistence {
             throw new Error("the stored body is not a tldraw store");
           }
           const yMap = ydoc.getMap(boardStoreMapName(documentId));
-          writeAsReferences(ydoc, () => {
+          ydoc.transact(() => {
             for (const [key, val] of Object.entries(store)) {
               if (val != null && typeof val === "object") {
                 yMap.set(key, val);
