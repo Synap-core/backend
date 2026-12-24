@@ -91,7 +91,7 @@ export async function typeGithubWebhookDelivery(
     case "unreadable":
       return { kind: "failed", reason: mapping.message, retry: true };
     case "unmapped":
-      return { kind: "not_used", reason: `${mapping.message}: not used yet` };
+      return { kind: "failed", reason: mapping.message, retry: false };
     case "refused":
       return {
         kind: "failed",
