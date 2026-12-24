@@ -574,6 +574,9 @@ describe("one rule, every installed kind", () => {
         WS_OPS,
         randomUUID(),
       ]);
+      await q(`delete from workspace_members where workspace_id = $1`, [
+        WS_OPS,
+      ]);
       const list = await listPackageUpdates({ userId: OWNER });
       expect(list.spacesToName).toBeUndefined();
       expect(JSON.stringify(list)).not.toContain("Old one");
@@ -1120,6 +1123,7 @@ describe("an agent key's whole-package update is filed for the person", () => {
   });
 
   it("a capability: one capability.update proposal for its containers, nothing reconciled", async () => {
+    h.capability = {};
     const ctx = agent();
     const res = await applyPackageUpdate(ctx, {
       slug: "gmail",
@@ -1336,6 +1340,26 @@ describe("a skill the new version lets more people or agents use", () => {
     await take([boxes[0]!.id]);
     expect(await skill()).toEqual({ ...NARROW, scope: "pod" });
     expect((await plan()).choices!.map((c) => c.label)).toEqual([LABELS[1]]);
+  });
+
+  it("an automation of its own that is missing is asked about; a no is remembered, a yes brings it", async () => {
+    h.capability = { automations: [{ name: "Weekly sync" }] };
+    const boxes = async () =>
+      ((await plan()).choices ?? []).map((c) => [c.label, c.note]);
+    const LINE = 'Automation "Weekly sync"';
+    expect(await boxes()).toEqual([
+      [LINE, expect.stringMatching(/^New, or removed by you/)],
+    ]);
+    // A no is an answer: it is not asked again.
+    await take([]);
+    expect(await boxes()).toEqual([]);
+    await q(
+      `update capabilities set metadata = metadata - 'automationsGiven' where id = $1`,
+      [CAP_GMAIL]
+    );
+    await take([(await plan()).choices![0]!.id]);
+    // From here on it counts as new: the apply makes it.
+    expect(await boxes()).toEqual([]);
   });
 
   it("a line that is no longer offered refuses the whole update", async () => {

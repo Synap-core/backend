@@ -49,6 +49,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
+  answerMissingAutomations,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -150,6 +151,7 @@ async function readLeftItems(
       packageSlug,
       automation,
       playbooks: body.playbooks,
+      beforeUpdate: true,
     });
     // One they archived or deleted stays away, with no question.
     if (["theirs", "runs-theirs", "removed"].includes(verdict)) continue;
@@ -466,12 +468,21 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
         id: n.id,
         label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
         suggested: n.suggested,
-        ...(n.otherSpaces
-          ? {
-              note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
-            }
+        ...(n.sameName || n.otherSpaces
+          ? noteOf([
+              ...(n.sameName
+                ? [`You already have a type called "${n.to}"`]
+                : []),
+              ...(n.otherSpaces
+                ? [
+                    `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+                  ]
+                : []),
+            ])
           : n.suggested
-            ? {}
+            ? n.menuFollows
+              ? { note: "The menu and the opening board follow" }
+              : {}
             : {
                 note: n.declined
                   ? "You kept the current name before"
@@ -519,8 +530,8 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
 }
 
 const LEFT_NOTE: Record<TemplateItemLeft, string> = {
-  removed: "You removed it: tick it to bring it back",
-  unsure: "New, or removed by you: tick it if you want it",
+  removed: "Removed here: tick it to bring it back",
+  unsure: "New, or removed here: tick it if you want it",
   access:
     "It is already on your pod, in another space: tick it to let the people of this space use it too",
   waits: "New in the template",
@@ -678,6 +689,7 @@ export async function applyItemChoices(input: {
         left: Object.fromEntries(items.left.map((l) => [l.key, l])),
         ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
       });
+    await answerMissingAutomations(items.reach, ticked);
     await widenSkills(items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
       offered: [

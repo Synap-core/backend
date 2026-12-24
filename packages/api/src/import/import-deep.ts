@@ -50,6 +50,7 @@ import {
   ownContentWeight,
   recordsOverCap,
   reviewExtractedRecord,
+  recordsPastSectionLimit,
   sourceText,
   type ExtractedRecordDropReason,
   type KindShape,
@@ -976,6 +977,27 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
+    // One record per section of the note, folded like a restatement (rule 6).
+    // Only into a note made here; before the cap, which counts kept records.
+    if (srcRef) {
+      const past = recordsPastSectionLimit(
+        reviewed.map(({ e, verdict }) => ({
+          keep: verdict.keep,
+          slug: verdict.slug,
+          ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
+          excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
+        })),
+        items[i].body ?? ""
+      );
+      for (const k of past) {
+        const entry = reviewed[k]!;
+        entry.verdict = {
+          ...entry.verdict,
+          keep: false,
+          dropReason: "restates-note",
+        };
+      }
+    }
     const overCap = recordsOverCap(
       reviewed.map(({ e, verdict }) => ({
         weight: verdict.keep

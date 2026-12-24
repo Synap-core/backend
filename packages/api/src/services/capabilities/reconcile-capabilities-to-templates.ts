@@ -33,6 +33,10 @@
  *  - `dryRun: true` computes the full report without writing anything.
  */
 
+import {
+  changeAutomationsGiven,
+  readAutomationsGiven,
+} from "./automations-given.js";
 import { CATALOG_SOURCE_KEY, SYNAP_CATALOG } from "./container-address.js";
 import { createLogger } from "@synap-core/core";
 import {
@@ -872,6 +876,17 @@ export async function reconcileCapabilitiesToTemplates(
       // template doesn't declare). A throw here (e.g. a required param this
       // reconcile has no value for) is a genuine "can't safely resolve" —
       // reported as a conflict, not forced.
+      // On a container older than the record, what is missing now may be what
+      // a person deleted: said before the pass writes the first record.
+      if (!readAutomationsGiven(metadata) && starters.automations.size > 0)
+        await changeAutomationsGiven(
+          container.id,
+          (before) =>
+            before ??
+            Object.fromEntries(
+              [...starters.automations].map((n) => [n, "unsure" as const])
+            )
+        );
       await createCapabilityFromDefinition(
         opts.applyNotifyPolicy || starterNames.length === 0
           ? cachedDef

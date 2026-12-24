@@ -89,6 +89,12 @@ import {
   findContainerByAddress,
 } from "./container-address.js";
 import {
+  changeAutomationsGiven,
+  givenAutomationKey,
+  readAutomationsGiven,
+  whyAutomationLeft,
+} from "./automations-given.js";
+import {
   catalogueAddOnVerbsOnBaseTool,
   resolveAddOnBase,
   skillsStillInBase,
@@ -504,9 +510,12 @@ export interface CreateCapabilityResult {
     }[];
     automations: {
       name: string;
-      status: "created" | "reused" | "proposed" | "error";
+      /** `kept`: the person deleted it, or may have. It is left so. */
+      status: "created" | "reused" | "proposed" | "error" | "kept";
       automationId: string | null;
       proposalId: string | null;
+      /** Made where nobody can tell whether a person had deleted it. */
+      untold?: true;
       message?: string;
     }[];
   };
@@ -1857,6 +1866,24 @@ export async function createCapabilityFromDefinition(
     }
   }
 
+  // The container, when this capability is already here (see step 5).
+  const existingContainer = await findContainerByAddress(db, {
+    templateKey: def.key,
+    name: def.name,
+    workspaceId: connWorkspaceId ?? null,
+    source: catalogSource,
+  });
+  const givenAutomations = readAutomationsGiven(existingContainer?.metadata);
+  const givenKey = (name: string) =>
+    givenAutomationKey(
+      {
+        containerSpace: connWorkspaceId ?? null,
+        space: workspaceId ?? null,
+      },
+      name
+    );
+  const elsewhere = givenKey("");
+
   // 4b. AUTOMATIONS — WHEN→THEN flows seeded alongside the capability (e.g. a
   //     cron source-ingest). Idempotent on name within scope (matches the
   //     bridge's applyAutomationTemplates idempotency). Routed through the
@@ -1902,6 +1929,21 @@ export async function createCapabilityFromDefinition(
           continue;
         }
 
+        if (
+          existingContainer &&
+          whyAutomationLeft(givenAutomations, givenKey(a.name), elsewhere) !==
+            null
+        ) {
+          createdAutomations.push({
+            name: a.name,
+            status: "kept",
+            automationId: null,
+            proposalId: null,
+            message: "deleted here, or never made: it was left out",
+          });
+          continue;
+        }
+
         const created = await automationsCaller.create({
           workspaceId: workspaceId ?? null,
           name: a.name,
@@ -1921,6 +1963,13 @@ export async function createCapabilityFromDefinition(
           status: created?.status === "proposed" ? "proposed" : "created",
           automationId: created?.id ?? null,
           proposalId: created?.proposalId ?? null,
+          ...(existingContainer &&
+          elsewhere &&
+          !Object.keys(givenAutomations ?? {}).some((k) =>
+            k.startsWith(elsewhere)
+          )
+            ? { untold: true as const }
+            : {}),
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -1970,12 +2019,6 @@ export async function createCapabilityFromDefinition(
   // this door, `capabilityContainers.create` and the proposal executor all read
   // the 0242 address the same way, so they can never disagree about what
   // "already exists" means.
-  const existingContainer = await findContainerByAddress(db, {
-    templateKey: def.key,
-    name: def.name,
-    workspaceId: connWorkspaceId ?? null,
-    source: catalogSource,
-  });
   const containerId = existingContainer
     ? existingContainer.id
     : ((
@@ -2056,6 +2099,19 @@ export async function createCapabilityFromDefinition(
         updatedAt: new Date(),
       })
       .where(eq(capabilitiesTable.id, containerId));
+    const seen = createdAutomations.filter((a) => a.status !== "error");
+    if (seen.length > 0)
+      await changeAutomationsGiven(containerId, (before) => ({
+        ...before,
+        ...Object.fromEntries(
+          seen.map((a) => [
+            givenKey(a.name),
+            a.status === "kept"
+              ? (whyAutomationLeft(before, givenKey(a.name)) ?? "unsure")
+              : ("given" as const),
+          ])
+        ),
+      }));
 
     // Attach every created tool (connections + built-ins) and skill as a member.
     //

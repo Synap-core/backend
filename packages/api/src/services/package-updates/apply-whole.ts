@@ -71,7 +71,11 @@ import {
   readSpaceTemplateItems,
 } from "../template-apply/template-items.js";
 import { pendingSpaceDataChanges, readableBy } from "./plan.js";
-import { readSkillReach, widenSkills } from "./skill-reach.js";
+import {
+  answerMissingAutomations,
+  readSkillReach,
+  widenSkills,
+} from "./skill-reach.js";
 import { askThatClosesOnUpdate, packageUpdateRefusal } from "./refusals.js";
 import { previewSpaceTemplateUpdate } from "./space-update-preview.js";
 
@@ -302,14 +306,16 @@ export async function applyWholeUpdateAsPerson(
   } else if (pkg.kind === "capability") {
     // Compared before the first write: a ticked line must still be offered.
     const ticked = new Set(input.acceptItems);
+    // A list, even an empty one, is the person's answer; no list is none.
     const reach =
-      ticked.size > 0
+      input.acceptItems !== undefined
         ? await readSkillReach([
             { slug: pkg.slug, containerIds: pkg.containerIds },
           ])
         : [];
     const gone = [...ticked].filter((id) => !reach.some((r) => r.id === id));
     if (gone.length > 0) throw choicesMoved(gone.length);
+    await answerMissingAutomations(reach, ticked);
     const report = await reconcileCapabilitiesToTemplates({
       dryRun: false,
       containerIds: pkg.containerIds,
