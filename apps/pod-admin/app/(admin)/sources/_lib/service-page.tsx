@@ -19,6 +19,7 @@ import Link from "next/link";
 import { Button } from "@heroui/react";
 import { Plug } from "lucide-react";
 import type { TFunction } from "@synap-core/types/i18n";
+import { usePathname } from "next/navigation";
 import { useMemo } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
@@ -26,6 +27,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { ServiceMark } from "../../../_lib/object/service-mark";
+import { ConnectionRow } from "../../../_lib/connections";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { StatusPill } from "../../components/status-pill";
@@ -50,6 +52,7 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
   const t = useT(SERVICE_PAGE_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
   const isAdmin = useConsoleRole() === "admin";
+  const pathname = usePathname();
   // An admin reads every member's connections; a member, their own. `mine`
   // also marks which of an admin's the caller owns.
   const mine = trpc.connectors.sources.useQuery(
@@ -200,6 +203,21 @@ export function ServicePage({ serviceKey }: { serviceKey: string }) {
           breadcrumb: [...crumbs, { label: entry.name }],
         }}
       >
+        <ConnectionRow
+          read={{
+            state: "ok",
+            connections: entry.connections,
+            partial: (read.data?.unavailable.length ?? 0) > 0,
+          }}
+          service={
+            entry.kind === "service" && entry.provider !== "generic"
+              ? entry.provider
+              : null
+          }
+          serviceName={entry.name}
+          returnTo={pathname}
+          onRetry={() => void read.refetch()}
+        />
         <ul aria-label={t("list.label")} className="flex flex-col gap-2">
           {rows.map((row) => (
             <li key={row.id}>

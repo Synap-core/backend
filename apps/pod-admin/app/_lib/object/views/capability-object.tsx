@@ -54,7 +54,7 @@
 
 import { addToast, Button, Chip, Switch } from "@heroui/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import { PRESENCE_BATCH_MAX } from "@synap-core/types/presence";
 import { resolveServiceName } from "@synap-core/types/service-marks";
@@ -136,6 +136,7 @@ import {
 } from "../../connect/provider-connect";
 import { connectActionOf } from "../../connect/provider-connect-model";
 import { useReauthOnUnauthorized } from "../use-reauth";
+import { ConnectionsOf } from "../../connections";
 import { useCreateGovernanceRule } from "../../presence/use-sensitive-actions";
 import {
   formatGraceLeft,
@@ -308,6 +309,7 @@ export function CapabilityObject({
   );
   // Its provider account (OAuth through the pod's broker), when it needs one.
   const account = modeCard?.connection;
+  const pathname = usePathname();
   const providerConnect = useProviderConnect(
     account?.required && account.kind === "provider"
       ? (account.provider ?? null)
@@ -601,12 +603,20 @@ export function CapabilityObject({
     ],
     children: (
       <>
-        {providerConnect && (
-          <ProviderConnectSection
-            connect={providerConnect}
-            viewerIsPodAdmin={viewerIsPodAdmin}
-          />
-        )}
+        {providerConnect &&
+          (providerConnect.view.kind === "connected" ? (
+            // Connected: the accounts are a row, each a door to its page; a
+            // NEW account is made in Add a source.
+            <ConnectionsOf
+              anchor={{ kind: "capability", id }}
+              returnTo={pathname}
+            />
+          ) : (
+            <ProviderConnectSection
+              connect={providerConnect}
+              viewerIsPodAdmin={viewerIsPodAdmin}
+            />
+          ))}
         {accessOff.length > 0 && (
           <AccessSection
             tools={accessOff}
