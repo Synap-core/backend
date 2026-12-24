@@ -2287,6 +2287,10 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         ),
       });
       expect(await offered()).toBe(true);
+      // Their page leads back to the boxes while their yes is not recorded.
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).answered
+      ).not.toHaveProperty("owner");
       expect(await boxOf(VIEW)).not.toHaveProperty("saidNo");
       expect(await boxOf(FIELD)).toMatchObject({ saidNo: true });
       await sent({ acceptItems: [], shownItems: [view.id] });
