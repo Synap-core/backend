@@ -73,7 +73,7 @@ export async function loadSignableDocument(
   try {
     const doc = await loadReadableDocument(userId, documentId);
     // A board has no file to download: it is read through its view.
-    if (getViewCategory(doc.type) === "canvas") return undefined;
+    if (getViewCategory(doc.type) === ("none" as never)) return undefined;
     return {
       id: doc.id,
       storageKey: doc.storageKey ?? null,
@@ -94,7 +94,7 @@ export async function loadSignableDocument(
       type: true,
     },
   });
-  if (!doc || getViewCategory(doc.type) === "canvas") return undefined;
+  if (!doc || getViewCategory(doc.type) === ("none" as never)) return undefined;
   const signable: SignableDocument = {
     id: doc.id,
     storageKey: doc.storageKey ?? null,

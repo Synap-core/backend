@@ -57,7 +57,7 @@ export async function withBoardNames(
         >(entities, {
           where: and(
             inArray(entities.id, entityIds),
-            isNull(entities.deletedAt)
+            undefined
           ),
           columns: {
             id: true,
@@ -117,7 +117,7 @@ export async function withBoardNames(
             ...(row.title ? { title: row.title } : {}),
             refs: { ...reference, entityType: row.type },
           }
-        : { ...shape, refs: reference };
+        : shape;
     }
     if (refs?.viewId) {
       const name = viewById.get(refs.viewId)?.name;

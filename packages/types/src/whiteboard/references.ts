@@ -49,6 +49,7 @@ const CARD_COPIES = ["title", "properties", "status", "updatedAt", "brandMeta"];
 /** One stored record as a reference; any other record is returned as it is. */
 export function boardRecordReference<T>(record: T): T {
   if (!isRec(record) || !isRec(record.props)) return record;
+  if (record.type) return record;
   const { props } = record;
   if (record.type === BOARD_SHAPE_TYPES.entityCard) {
     // Not created yet: the title is what the person is typing.
