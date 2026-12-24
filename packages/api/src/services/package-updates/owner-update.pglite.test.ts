@@ -5,7 +5,7 @@
  * and the catalog is served from a map.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -1132,6 +1132,8 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     seed?: string;
     lead?: boolean;
     audience?: boolean;
+    /** Its capability lets this skill be used in every space. */
+    opens?: boolean;
     about: string;
   };
   const release = async (version: string, says: Says) => {
@@ -1195,7 +1197,23 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       version,
       dependencies: [],
       workspaceDefinition: definition,
-      packageDefinition: { _meta: { slug: "crm" }, ...definition },
+      packageDefinition: {
+        _meta: { slug: "crm" },
+        ...definition,
+        ...(says.opens
+          ? {
+              capabilities: [
+                {
+                  templateKey: "mail",
+                  definition: {
+                    key: "mail",
+                    skills: [{ name: "send_mail", scope: "pod" }],
+                  },
+                },
+              ],
+            }
+          : {}),
+      },
     });
     await q(`update cp_catalog_cache set version = $1 where slug = 'crm'`, [
       version,
@@ -1562,6 +1580,152 @@ describe("in the admin's half, what somebody of the space touched has its own bo
         true,
       ],
     ]);
+  });
+
+  describe("a skill the template opens to every space", () => {
+    const LABEL =
+      'Skill "send_mail" can be used in every space, and its capability\'s tools with it';
+    /** A capability with one skill and one tool, in `home`; null = the pod's. */
+    const mail = async (home: string | null) => {
+      const [cap, skill, tool] = [randomUUID(), randomUUID(), randomUUID()];
+      await q(`delete from links; delete from skills; delete from tools`);
+      await q(
+        `insert into capabilities (id, name, workspace_id, created_by, template_key, metadata) values ($1,'Mail',$2,$3,'mail','{"templateKey":"mail"}'::jsonb)`,
+        [cap, home, ANN]
+      );
+      await q(
+        `insert into skills (id, name, kind, scope, workspace_id, user_id, approved, status, provider_spec, metadata) values ($1,'send_mail','declarative','workspace',$2,$3,true,'active','{}'::jsonb,'{}'::jsonb)`,
+        [skill, home, ANN]
+      );
+      await q(
+        `insert into tools (id, name, kind, executor, workspace_id, created_by, approved, config) values ($1,'mail','external','is-agent',$2,$3,true,'{}'::jsonb)`,
+        [tool, home, ANN]
+      );
+      for (const [type, id] of [
+        ["skill", skill],
+        ["tool", tool],
+      ])
+        await q(
+          `insert into links (id, from_type, from_id, link_type, to_type, to_id) values (gen_random_uuid(),$1,$2,'member_of','capability',$3)`,
+          [type, id, cap]
+        );
+      await setRecord({});
+      await release("h-2", { opens: true, about: "One" });
+      return { cap, skill, id: `reach:${skill}:scope:pod` };
+    };
+    beforeEach(async () => {
+      await q(`delete from capabilities`);
+    });
+    const reach = async () =>
+      (
+        await q<{ scope: string; workspace_id: string | null }>(
+          `select scope, workspace_id from skills`
+        )
+      ).map((x) => [x.scope, x.workspace_id]);
+    const HOME = [["workspace", MINE]];
+    const owners = async () =>
+      (await getOwnSpaceUpdatePlan(as(ANN), at)).spaces!.flatMap(
+        (s) => s.choices ?? []
+      );
+    const answers = (acceptItems: string[], expectedVersion = "h-2") =>
+      applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems });
+
+    it("of the space: its owner's own box, unticked, that says what goes with it", async () => {
+      const { id } = await mail(MINE);
+      expect(await owners()).toEqual([
+        {
+          id,
+          label: LABEL,
+          note: "Every space on this pod can then use it, with its tools and connection",
+          suggested: false,
+        },
+      ]);
+      // Not a word of it to an admin, nor among what waits for one.
+      expect(JSON.stringify(await part())).not.toMatch(
+        /send_mail|every space, /
+      );
+      expect(
+        (await getOwnSpaceUpdatePlan(as(ANN), at)).forAdmin
+      ).not.toContainEqual(LABEL);
+    });
+
+    it("only the owner's own tick opens it", async () => {
+      const { id } = await mail(MINE);
+      await answers([]);
+      await say([]);
+      expect(await reach()).toEqual(HOME);
+      expect(await offered()).toBe(false);
+      await release("h-3", { opens: true, about: "Two" });
+      expect(await owners()).toMatchObject([{ id, saidNo: true }]);
+      await answers([id], "h-3");
+      expect(await reach()).toEqual([["pod", null]]);
+    });
+
+    it("an admin's yes, or its id slipped into their answer, opens nothing", async () => {
+      const { id, skill } = await mail(MINE);
+      const print = createHash("sha256")
+        .update(JSON.stringify([MINE, id, LABEL]))
+        .digest("hex")
+        .slice(0, 32);
+      for (const forged of [id, skill, print])
+        for (const shown of [[], [forged]])
+          await expect(say([forged], "yes", shown)).rejects.toMatchObject({
+            code: "CONFLICT",
+          });
+      // And as if the owner sent it: they are not that.
+      await expect(
+        applyOwnSpaceUpdate(as(BOB), {
+          ...at,
+          expectedVersion: "h-2",
+          acceptItems: [id],
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await say([]);
+      await answers([]);
+      expect(await reach()).toEqual(HOME);
+    });
+
+    it("an answer kept with such an id opens nothing when the owner accepts", async () => {
+      const { id } = await mail(MINE);
+      await say([]);
+      await q(
+        `update workspaces set settings = jsonb_set(jsonb_set(settings, '{updateParts,crm,admin,ticked}', $2::jsonb), '{updateParts,crm,admin,choices}', $2::jsonb) where id = $1`,
+        [MINE, JSON.stringify([id])]
+      );
+      await answers([]);
+      expect(await reach()).toEqual(HOME);
+    });
+
+    it("what cannot be opened is refused before the update writes anything", async () => {
+      const { id, cap } = await mail(MINE);
+      await q(
+        `insert into links (id, from_type, from_id, link_type, to_type, to_id) values (gen_random_uuid(),'automation',$1,'member_of','capability',$2)`,
+        [randomUUID(), cap]
+      );
+      const before = await q(`select settings from workspaces where id = $1`, [
+        MINE,
+      ]);
+      await expect(answers([id])).rejects.toThrow(/can't be opened/);
+      expect(await reach()).toEqual(HOME);
+      expect((await mine()).fields).toEqual([]);
+      expect(
+        await q(`select settings from workspaces where id = $1`, [MINE])
+      ).toEqual(before);
+    });
+
+    it("of the whole pod: an admin's box, never the owner's", async () => {
+      const { id } = await mail(null);
+      expect(await owners()).toEqual([]);
+      await expect(answers([id])).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      const [box] = (await part())!.choices!;
+      expect(box).toMatchObject({ label: LABEL, suggested: false });
+      await answers([]);
+      expect(await reach()).toEqual([["workspace", null]]);
+      await say([box!.id]);
+      expect(await reach()).toEqual([["pod", null]]);
+    });
   });
 
   describe("a shared type a person deleted on this pod", () => {

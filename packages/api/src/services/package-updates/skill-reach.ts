@@ -52,6 +52,8 @@ export type SkillReach = {
 } & (
   | {
       skillId: string;
+      /** The space the skill lives in; null for one of the pod. */
+      home: string | null;
       set: { scope: SkillScope } | { agentTypes: string[] | null };
     }
   /** An automation of the capability the space lacks (`automations-given`). */
@@ -64,8 +66,9 @@ export const skillReachChoice = (r: SkillReach): PackageUpdateItemChoice => ({
   id: r.id,
   label: r.label,
   suggested: false,
-  note:
-    "set" in r
+  note: opensEverywhere(r)
+    ? "Every space on this pod can then use it, with its tools and connection"
+    : "set" in r
       ? "Today fewer can use it: tick it only if you want this"
       : "New, or removed by you: tick it if you want it",
 });
@@ -77,6 +80,7 @@ export function skillReachOf(
     name: string;
     scope: string | null;
     agentTypes: string[] | null;
+    workspaceId?: string | null;
   }>,
   declared: readonly DefinitionSkillRow[]
 ): SkillReach[] {
@@ -84,10 +88,12 @@ export function skillReachOf(
     const def = declared.find((d) => d.name === skill.name);
     if (!def) return [];
     const out: SkillReach[] = [];
+    const home = skill.workspaceId ?? null;
     if (def.scope && skillScopeAfterApply(def.scope, skill.scope) !== def.scope)
       out.push({
         id: `reach:${skill.id}:scope:${def.scope}`,
         skillId: skill.id,
+        home,
         label:
           def.scope === "pod"
             ? `Skill "${skill.name}" can be used in every space, and its capability's tools with it`
@@ -99,6 +105,7 @@ export function skillReachOf(
       out.push({
         id: `reach:${skill.id}:agents:${[...types].sort().join(",")}`,
         skillId: skill.id,
+        home,
         label: types.length
           ? `Skill "${skill.name}" can be used by more agents: ${types.join(", ")}`
           : `Skill "${skill.name}" can be used by every agent`,
@@ -155,6 +162,7 @@ export async function readSkillReach(
         name: skills.name,
         scope: skills.scope,
         agentTypes: skills.agentTypes,
+        workspaceId: skills.workspaceId,
       })
       .from(skills)
       .where(
@@ -287,7 +295,7 @@ export async function answerMissingAutomations(
   }
 }
 
-const opensEverywhere = (r: SkillReach) =>
+export const opensEverywhere = (r: SkillReach): boolean =>
   "set" in r && "scope" in r.set && r.set.scope === "pod";
 
 /** Throws when the ticked lines could not all be written, naming why. */

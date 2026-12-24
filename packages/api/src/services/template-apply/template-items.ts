@@ -61,6 +61,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import { fieldList } from "../package-updates/space-update-preview-rows.js";
 import {
   answerMissingAutomations,
+  opensEverywhere,
   readTemplateSkillReach,
   skillReachChoice,
   widenSkills,
@@ -568,7 +569,8 @@ type ListOf<K extends keyof TemplateItems> =
 const STAYS_IN_SPACE: {
   [K in keyof TemplateItems]?: (
     item: ListOf<K>,
-    ownKinds: ReadonlySet<string>
+    ownKinds: ReadonlySet<string>,
+    workspaceId: string
   ) => boolean;
 } = {
   names: (n, ownKinds) =>
@@ -582,7 +584,10 @@ const STAYS_IN_SPACE: {
   left: (l) =>
     !l.shared &&
     ["removed", "unsure", "edited", "maybe-edited", "waits"].includes(l.why),
-  // `reach` is not here: it lets more people or agents in.
+  // What leaves a space is its owner's alone to give: a skill that lives here,
+  // with its tools. Any other line lets more people or agents in: an admin's.
+  reach: (r, _ownKinds, workspaceId) =>
+    opensEverywhere(r) && "home" in r && r.home === workspaceId,
   moves: () => true,
   removed: () => true,
   doubles: () => true,
@@ -640,12 +645,21 @@ export async function ownItems(
   for (const [list, all] of Object.entries(items)) {
     if (NOT_CHOICES.has(list) || !Array.isArray(all)) continue;
     const stays = STAYS_IN_SPACE[list as keyof TemplateItems] as
-      ((item: unknown, ownKinds: ReadonlySet<string>) => boolean) | undefined;
-    const theirs = all.filter((item) => !stays?.(item, own));
+      | ((
+          item: unknown,
+          ownKinds: ReadonlySet<string>,
+          workspaceId: string
+        ) => boolean)
+      | undefined;
+    const theirs = all.filter((item) => !stays?.(item, own, workspaceId));
     mine[list] = all.filter((item) => !theirs.includes(item));
     shared[list] = theirs;
   }
   const theirs = shared as unknown as TemplateItems;
+  // One that leaves another space is that owner's: nobody answers it here.
+  theirs.reach = theirs.reach.filter(
+    (r) => !(opensEverywhere(r) && "home" in r && r.home !== null)
+  );
   const taken = new Set(takenByYes(theirs));
   // The use of another space's type is said by the pass itself, by its name.
   forAdmin.push(
@@ -757,7 +771,8 @@ export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
     })),
     ...items.reach.map((r) => ({
       ...skillReachChoice(r),
-      reachesOthers: true as const,
+      // Opened everywhere, its note says what that does.
+      ...(opensEverywhere(r) ? {} : { reachesOthers: true as const }),
       ...saidNo(r),
     })),
     ...items.moves
