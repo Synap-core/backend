@@ -154,6 +154,13 @@ export async function hiddenViewIdsAmong(
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * The words a list of KINDS says to an agent. Unlike a view, a hidden kind is
+ * still in that list, as `other`: this says why.
+ */
+export const hiddenKindsNote = (n: number): string =>
+  `${n} of the kinds listed ${n === 1 ? "is" : "are"} hidden in this space: the extension that brought ${n === 1 ? "it" : "them"} is switched off here. ${n === 1 ? "Its" : "Their"} records stay.`;
+
 /** The words a list door says to an agent about what it left out. */
 export const hiddenViewsNote = (n: number): string =>
   `${n} ${n === 1 ? "view is" : "views are"} not listed: the extension that brought ${n === 1 ? "it" : "them"} is switched off here. ${n === 1 ? "It still opens" : "They still open"} by id.`;

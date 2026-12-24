@@ -91,6 +91,7 @@ import { executeGuardStep } from "./steps/control-flow.js";
 import { executeOutputStep } from "./steps/output.js";
 import type { StepContext } from "./automation-executor-types.js";
 import { FIXES_FINDING_AUTOMATION as CARD } from "./__fixtures__/fixes-finding-automation.js";
+import { automationsMovingOnFact } from "./move-named-on-fact.js";
 
 const FOUNDER = randomUUID();
 const AGENT = randomUUID(); // an agent the founder created (posts dev facts)
@@ -226,6 +227,66 @@ describe("a merged PR closes the findings it names (stored automation)", () => {
     expect(fired.map((f) => [f.automationId, f.runWorkspaceId])).toEqual([
       [RULE, BUILDER],
     ]);
+  });
+
+  it("an unverified run (a code-host delivery) moves nothing and says why (finding 56960c4a)", async () => {
+    const ctx = {
+      trigger: { payload: { data: fact() }, subject: null },
+      steps: {},
+      automation: { id: RULE, state: CARD.state },
+    } as unknown as StepContext;
+    const close = CARD.flowDefinition.nodes.find((n) => n.id === "close")!;
+    const out = await executeOutputStep(
+      close.data as never,
+      ctx,
+      BUILDER,
+      {
+        automationRunId: "run-0",
+        automationId: RULE,
+        chainDepth: 0,
+        rootRunId: "run-0",
+        chainAutomationIds: [],
+        unverified: true,
+      } as never,
+      FOUNDER,
+      FOUNDER,
+      { nodeId: "close", stepRunId: "sr-0" }
+    );
+    expect(out).toMatchObject({
+      status: "unverified",
+      moved: 0,
+      outcomes: [{ entityId: FINDING, result: "unverified" }],
+    });
+    const { rows } = await h.client!.query<{
+      status: string;
+      properties: Record<string, unknown>;
+    }>(`select status, properties from entities where id = $1`, [FINDING]);
+    expect(rows[0]!.status).toBe("fixing");
+    expect(rows[0]!.properties.evidence).toBe("9 Dec: 8 findings still open");
+  });
+
+  it("the person's automation is the one an unverified merge would set off, only when its body names a record", async () => {
+    expect(
+      await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_merged",
+        data: fact(),
+      })
+    ).toEqual([CARD.name]);
+    expect(
+      await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_merged",
+        data: fact({ body: "No finding named here." }),
+      })
+    ).toEqual([]);
+    expect(
+      await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_closed",
+        data: fact(),
+      })
+    ).toEqual([]);
   });
 
   it("its steps move the named finding to fixed, with the PR in its evidence", async () => {

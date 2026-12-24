@@ -48,6 +48,7 @@ import { grantReadPredicate } from "./grant-read.js";
 import {
   and,
   eq,
+  exists,
   inArray,
   isNotNull,
   notExists,
@@ -137,6 +138,37 @@ export function sessionRosterMemberWhere(
 }
 
 /**
+ * {@link sessionRosterMemberWhere} for ONE `focus_sessions` row, as a probe
+ * correlated on that row: the same predicates as {@link rosterSeats}, with the
+ * session it joins being the outer row itself (its id is the key, so both
+ * name the same row).
+ *
+ * ONLY for a subquery whose own FROM is `focus_sessions`, built by the query
+ * builder: a relational root aliases the table (see {@link rosterSessionIds}),
+ * so every other door keeps the `IN` form. Keep the two in step.
+ */
+function rosterSeatOnSessionRow(userId: string): SQL {
+  return exists(
+    qb
+      .select({ one: sql`1` })
+      .from(channels)
+      .innerJoin(channelMembers, eq(channelMembers.channelId, channels.id))
+      .innerJoin(users, eq(users.id, channelMembers.memberId))
+      .where(
+        and(
+          // FK AND stamp, as in `rosterSeats`: each alone leaks.
+          eq(channels.id, focusSessions.channelId),
+          eq(channels.contextObjectId, focusSessions.id),
+          eq(channels.contextObjectType, SESSION_ROOM_CONTEXT_TYPE),
+          eq(channelMembers.memberId, userId),
+          eq(channelMembers.memberKind, ChannelMemberKind.HUMAN),
+          eq(users.userType, "human")
+        )
+      )
+  );
+}
+
+/**
  * Everyone who may READ `sessionId` on a human door: its owner plus each human
  * seat for which {@link sessionReadableWhere} holds (so the workspace floor
  * applies too). For fan-out (e.g. a realtime push audience) — never a grant on
@@ -201,13 +233,21 @@ export interface SessionReader {
  * - A `lens`, when given, narrows BOTH branches (a lens only ever narrows).
  */
 export function sessionReadableWhere(reader: SessionReader): SQL {
+  return readableWhere(reader, sessionRosterMemberWhere);
+}
+
+/** The body of {@link sessionReadableWhere}; `seated` is the roster's form. */
+function readableWhere(
+  reader: SessionReader,
+  seated: (userId: string) => SQL
+): SQL {
   const { userId, lens, roster = false } = reader;
   const owner = eq(focusSessions.userId, userId);
   const base = roster
     ? or(
         owner,
         and(
-          sessionRosterMemberWhere(userId),
+          seated(userId),
           workspaceLensWhere(focusSessions.workspaceId, userId, lens)
         )
       )!
@@ -336,7 +376,9 @@ export function sessionDocumentReadableWhere(
           // uncorrelated form hashed all readable sessions (56k on the
           // founder's pod) on each documents read. The reference is to
           // `artifacts`, never the outer table, so the alias issue above does
-          // not apply.
+          // not apply. The roster is a probe on that session row too: as
+          // `id IN (every seated session)` it was a hashed subplan over all
+          // sessions (~400 ms for 11 ids, live, Dec 2026).
           notExists(
             qb
               .select({ one: sql`1` })
@@ -344,7 +386,7 @@ export function sessionDocumentReadableWhere(
               .where(
                 and(
                   eq(focusSessions.id, artifacts.sessionId),
-                  sessionReadableWhere(reader)
+                  readableWhere(reader, rosterSeatOnSessionRow)
                 )
               )
           )

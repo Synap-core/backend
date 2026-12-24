@@ -78,7 +78,16 @@ import {
   toolMethodRowSpecs,
   writeToolMethodRows,
 } from "./tool-methods.js";
-import { findContainerByAddress } from "./container-address.js";
+import {
+  capabilityHome,
+  notInstalledTwiceError,
+  skillScopeAtHome,
+} from "./capability-home.js";
+import {
+  CATALOG_SOURCE_KEY,
+  SYNAP_CATALOG,
+  findContainerByAddress,
+} from "./container-address.js";
 import {
   catalogueAddOnVerbsOnBaseTool,
   resolveAddOnBase,
@@ -133,6 +142,7 @@ import {
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
 import { capabilityContainersRouter } from "../../routers/capability-containers.js";
+import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
@@ -687,6 +697,12 @@ export interface CreateCapabilityOptions {
    */
   officialSource?: boolean;
   /**
+   * The catalog the definition comes from, recorded on what it installs
+   * (`capabilityHome`). Left out: Synap's when `officialSource`, else none
+   * said (an inline definition).
+   */
+  catalogSource?: string;
+  /**
    * A PERSON is applying this definition as an update they chose: the owner's
    * "Apply" on a catalog update (pod admin, `capabilities.applyUpdates`, or
    * the approval of an agent's update proposal, which runs as the approver).
@@ -776,10 +792,21 @@ export async function createCapabilityFromDefinition(
   // construction.) Computed up-front (from RAW skills — `scope` is a fixed enum,
   // never a `{{param}}`) so the required-param guard below can look a candidate
   // secret up in the SAME scope createVaultSecret keys it by.
-  const skillScopes = (rawDef.skills ?? []).map((s) => s.scope ?? "pod");
-  const isPodScoped =
-    skillScopes.length > 0 && skillScopes.every((sc) => sc === "pod");
-  const connWorkspaceId = isPodScoped ? undefined : workspaceId;
+  //
+  // Where that is comes from ONE decision (`capabilityHome`): one already
+  // installed stays where it is.
+  const catalogSource =
+    opts.catalogSource ?? (opts.officialSource ? SYNAP_CATALOG : null);
+  const home = await capabilityHome(db, {
+    key: rawDef.key,
+    skills: rawDef.skills ?? [],
+    workspaceId: workspaceId ?? null,
+    source: catalogSource,
+  });
+  if (home.elsewhere !== undefined || home.otherCatalog) {
+    throw await notInstalledTwiceError(db, home, { name: rawDef.name, userId });
+  }
+  const connWorkspaceId = home.workspaceId ?? undefined;
 
   // Reject a missing REQUIRED param up front. Otherwise `{{param}}` interpolates
   // to "" and we would store a BLANK credential — which then reads as a falsely
@@ -954,7 +981,12 @@ export async function createCapabilityFromDefinition(
   // installed in a scope that covers it, and it declares no tool or credential
   // of its own. Its skills then `require` the BASE's tools by name, so they run
   // through the base's tool rows (services/capabilities/addon.ts).
-  const addOnBase = await resolveAddOnBase(db, rawDef, connWorkspaceId ?? null);
+  const addOnBase = await resolveAddOnBase(
+    db,
+    rawDef,
+    connWorkspaceId ?? null,
+    catalogSource
+  );
 
   const proposals: string[] = [];
 
@@ -1640,7 +1672,9 @@ export async function createCapabilityFromDefinition(
     const result = await skillsCaller.create({
       name: s.name,
       kind: s.kind ?? "code",
-      scope: s.scope ?? "pod",
+      scope: skillScopeAtHome(s.scope, home.kept) as NonNullable<
+        typeof s.scope
+      >,
       agentTypes: s.agentTypes,
       description: s.description,
       code: s.code,
@@ -1929,9 +1963,12 @@ export async function createCapabilityFromDefinition(
   //    name within scope; parts attach as `tool|skill --member_of--> capability`
   //    via the GOVERNED container router (addPart is itself idempotent —
   //    re-apply never duplicates a member).
-  const containersCaller = capabilityContainersRouter.createCaller(
-    ctx as never
-  );
+  // Marked as THE applier: the one caller `containers.create` lets carry a
+  // delivery source's event map (`metadata.deliveryFacts`).
+  const containersCaller = capabilityContainersRouter.createCaller({
+    ...(ctx as object),
+    [CAPABILITY_DEFINITION_APPLIER]: true,
+  } as never);
   let container: CreateCapabilityResult["created"]["container"] = null;
   // ADDRESS-first resolution lives in ONE place (`findContainerByAddress`) —
   // this door, `capabilityContainers.create` and the proposal executor all read
@@ -1941,6 +1978,7 @@ export async function createCapabilityFromDefinition(
     templateKey: def.key,
     name: def.name,
     workspaceId: connWorkspaceId ?? null,
+    source: catalogSource,
   });
   const containerId = existingContainer
     ? existingContainer.id
@@ -1958,6 +1996,7 @@ export async function createCapabilityFromDefinition(
           metadata: {
             ...declaredContainerMetadata(rawDef),
             templateKey: def.key,
+            ...(catalogSource ? { [CATALOG_SOURCE_KEY]: catalogSource } : {}),
             ...(rawDef.contentHash ? { contentHash: rawDef.contentHash } : {}),
           },
         })
@@ -2012,6 +2051,9 @@ export async function createCapabilityFromDefinition(
           ...existingMetadata,
           ...declaredContainerMetadata(rawDef),
           templateKey: def.key,
+          // Server-owned: what is recorded, else this catalog.
+          [CATALOG_SOURCE_KEY]:
+            existingMetadata[CATALOG_SOURCE_KEY] ?? catalogSource ?? undefined,
           ...(rawDef.contentHash ? { contentHash: rawDef.contentHash } : {}),
           ...(declaredEmits !== undefined ? { emits: declaredEmits } : {}),
         },

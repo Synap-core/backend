@@ -45,8 +45,13 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
+import {
+  failedItemLines,
+  leftOutLines,
+} from "../capabilities/install-layers.js";
 import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import { itemsWaiting, readTemplateItems } from "./template-items.js";
 
 export { planTemplateApply, type TemplateApplyAction } from "./plan.js";
@@ -508,20 +513,46 @@ export async function applyTemplate(
     layerOne?.reconciled ??
       (core.status === "composed" ? core.reconcile : undefined)
   );
+  /** What this apply left for the person to choose, one line each. */
+  let waiting: string[] = [];
   const finish = async (rest: FinishInput) => {
-    const waiting =
-      input.itemChoicesMade || outcome === "unchanged" || !identity.packageSlug
-        ? []
-        : itemsWaiting(
-            await readTemplateItems({
-              workspaceId,
-              packageSlug: identity.packageSlug,
-              definition: layerOne?.resyncedDefinition ?? definition,
-              playbooks: (
-                (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
-              ).playbooks,
-            })
-          );
+    const layerTwo = (layerOne?.packageDefinition ??
+      callerBody) as LayerTwoBody;
+    if (
+      !input.itemChoicesMade &&
+      outcome !== "unchanged" &&
+      identity.packageSlug
+    ) {
+      try {
+        const items = await readTemplateItems({
+          workspaceId,
+          packageSlug: identity.packageSlug,
+          definition: layerOne?.resyncedDefinition ?? definition,
+          playbooks: layerTwo.playbooks,
+          capabilities: layerTwo.capabilities,
+          automations: layerTwo.automations as DeclaredAutomation[] | undefined,
+          rules: layerTwo.rules,
+          userId,
+        });
+        waiting = itemsWaiting(
+          // Just made: nothing of a person's to ask about. An item that sits in
+          // another template still waits there.
+          outcome === "created"
+            ? { ...items, names: [], left: [], reach: [] }
+            : items
+        );
+      } catch (err) {
+        // Both layers are in: this must not turn them into a failed apply. Nor
+        // is it "nothing waits": the update stays offered, with the reason.
+        logger.error(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: what waits for the person could not be read"
+        );
+        waiting = [
+          "What waits for your choice could not be read. Update again to see it",
+        ];
+      }
+    }
     return finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
       {
@@ -617,11 +648,21 @@ export async function applyTemplate(
           finished,
           identity.packageSlug,
           overlay,
-          layerOneFailures
+          [
+            ...layerOneFailures,
+            ...waiting,
+            ...failedItemLines(
+              layer2.status === "applied" ? layer2.post : undefined
+            ),
+          ]
         )
       : finished?.held
         ? dataChangesHeldSentence(identity.packageSlug)
         : null;
+  // What a person took away and the update left so: nothing is unfinished.
+  const leftOut = leftOutLines(
+    layer2.status === "applied" ? layer2.post : undefined
+  );
 
   return {
     workspaceId,
@@ -640,7 +681,7 @@ export async function applyTemplate(
     ...(pendingVersionStamp ? { pendingVersionStamp } : {}),
     layer2,
     finished,
-    warning,
+    warning: [...(warning ? [warning] : []), ...leftOut].join(" ") || null,
   };
 }
 

@@ -443,6 +443,62 @@ describe("the doors: same kinds, labelled, own then used then the rest", () => {
   });
 });
 
+describe("kinds an extension that is off hides", () => {
+  const setPacks = (packs: unknown[]) =>
+    q(
+      `update workspaces set settings = settings || jsonb_build_object('template', $2::jsonb) where id = $1`,
+      [
+        HERE,
+        JSON.stringify({
+          slug: "t",
+          version: null,
+          state: "active",
+          at: "",
+          packs,
+        }),
+      ]
+    );
+  const app = () => {
+    const a: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    a.use("/*", async (c, next) => {
+      c.set("scopes", ["hub-protocol.read"]);
+      c.set("userId", ALICE);
+      await next();
+    });
+    registerProfilesRoutes(a);
+    return a.request(`/profiles?userId=${ALICE}&workspaceId=${HERE}`);
+  };
+
+  it("both agent doors say how many, over the whole list; nothing off says nothing", async () => {
+    await setPacks([
+      {
+        slug: "gigs",
+        version: null,
+        installedAt: "",
+        off: {
+          at: "t",
+          by: ALICE,
+          // One of them is not a kind this list has.
+          hidden: { kinds: ["held", "filed", "gone"], views: [] },
+          paused: { playbooks: [], automations: [] },
+          removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+        },
+      },
+    ]);
+    const page = (await mcp({ limit: 1 })) as unknown as {
+      hiddenKinds?: string;
+    };
+    expect(page.hiddenKinds).toContain("2 of the kinds listed are hidden");
+    const res = await app();
+    expect(res.headers.get("X-Synap-Hidden-Kinds")).toBe("2");
+    expect(await res.json()).toHaveLength(ALL.length);
+
+    await setPacks([]);
+    expect(await mcp({})).not.toHaveProperty("hiddenKinds");
+    expect((await app()).headers.get("X-Synap-Hidden-Kinds")).toBeNull();
+  });
+});
+
 describe("`other` blocks nothing", () => {
   it("a kind that is `other` here still creates here, and is then `used`", async () => {
     const res = (await entitiesRouter

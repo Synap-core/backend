@@ -1,25 +1,34 @@
 /**
- * What a template changed about an item the space already HOLDS, and the
- * person decides: today its names. One read, one apply:
+ * What a template update leaves for the person to decide: a new name for an
+ * item the space holds, an item they removed (or that may be), a type or a
+ * skill more would be able to use, an item it takes over from another template, one it no
+ * longer ships (`template-item-moves.ts`). One read, one apply:
  *
  *   readSpaceTemplateItems  what waits on one space. The page's tick boxes, the
  *                           preview lines and the apply all come from it.
  *   assertItemChoices       every ticked id is still offered (or already done,
  *                           so a retry passes), checked before the first write.
- *   applyItemChoices        writes the ticked ones, before the template's own
- *                           apply runs. Nothing else on the pod writes them.
+ *   applyItemChoices        writes the ticked names and moves, before the
+ *                           template's own apply runs. Nothing else on the pod
+ *                           writes them. archiveItemChoices runs after it.
  *   itemsWaiting            what an apply nobody made choices for leaves: the
  *                           apply then stays unfinished, and the update offered.
  */
 
 import { TRPCError } from "@trpc/server";
 import {
+  answerTemplateItems,
   applyTemplateNames,
   db,
   eq,
   isUniqueViolation,
   readTemplateNames,
   readTemplateState,
+  reconcileWorkspaceFromDefinition,
+  templateItemChoiceId,
+  templateItemKey,
+  type TemplateItemLeft,
+  type WorkspaceDefinitionInput,
   rememberDeclinedItems,
   TemplateNameMovedError,
   WorkspaceIdentityConflictError,
@@ -27,20 +36,225 @@ import {
   type TemplateNameChange,
   type TemplateNamesSource,
 } from "@synap/database";
+import { stampAsInstalled } from "../automations/server-metadata.js";
+import {
+  judgeTemplateAutomation,
+  type DeclaredAutomation,
+} from "../automations/template-automation-row.js";
+import { readMovedSchedules } from "../automations/moved-schedules.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { unfilteredAiFanoutError } from "@synap-core/types/automations";
+import type { Context } from "../../types/context.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
+
+import { fieldList } from "../package-updates/space-update-preview-rows.js";
+import {
+  readTemplateSkillReach,
+  skillReachChoice,
+  widenSkills,
+  type SkillReach,
+} from "../package-updates/skill-reach.js";
+import {
+  planItemMoves,
+  planRemovedItems,
+  takeOverItem,
+  withoutItemsElsewhere,
+  type RemovedTemplateItem,
+  type TemplateItemDouble,
+  type TemplateItemMove,
+} from "./template-item-moves.js";
 
 export interface TemplateItems {
   names: TemplateNameChange[];
+  /** Items an accepted update does not bring by itself, with why. */
+  left: LeftItem[];
+  /** Skills the template lets more people or agents use, and their answer. */
+  reach: Array<SkillReach & { declined: boolean }>;
+  moves: TemplateItemMove[];
+  removed: RemovedTemplateItem[];
+  /** Views that cannot be moved: a second copy is made here. */
+  doubles: TemplateItemDouble[];
   /** Ids of items that are already as the template says. */
   settled: string[];
   /** Items whose former names were not all read: their rename is not offered. */
   unread: string | null;
 }
 
+export interface LeftItem {
+  /** Its tick box (`templateItemChoiceId`) and its key on the record. */
+  id: string;
+  key: string;
+  why: TemplateItemLeft;
+  label: string;
+  /** An automation the space holds: a yes lets the template replace it. */
+  rowId?: string;
+  /** What a yes writes on the record under its key. */
+  answer?: string;
+  /** What a tick does, when the reason alone would say it wrong. */
+  note?: string;
+  /** They were asked before and left it. */
+  declined: boolean;
+}
+
 export interface SpaceTemplateItems {
   workspaceId: string;
+  packageSlug: string;
   items: TemplateItems;
+}
+
+/**
+ * What the accepted re-sync would leave, by its own dry run. It gets the
+ * template as the apply does: without the items that wait in another one.
+ */
+async function readLeftItems(
+  workspaceId: string,
+  packageSlug: string | undefined,
+  definition: TemplateNamesSource,
+  body: Pick<
+    Parameters<typeof readTemplateItems>[0],
+    "playbooks" | "automations" | "rules"
+  >
+): Promise<
+  Pick<TemplateItems, "left" | "settled"> & { declined: Set<string> }
+> {
+  const none = { left: [], settled: [], declined: new Set<string>() };
+  if (!packageSlug) return none;
+  const [ws] = await db
+    .select({ ownerId: workspaces.ownerId, settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (!ws) return none;
+  const report = await reconcileWorkspaceFromDefinition({
+    workspaceId,
+    userId: ws.ownerId,
+    definition: definition as WorkspaceDefinitionInput,
+    installedByPackage: packageSlug,
+    accepted: "update",
+    dryRun: true,
+    movedViewsChecked: true,
+    validateFlow: unfilteredAiFanoutError,
+  });
+  // A stub's report may carry none; the real one always does.
+  const items = report.items ?? { held: {}, added: {}, left: {}, views: [] };
+  const declined = new Set(readTemplateState(ws.settings)?.declinedItems);
+  const idOf = (key: string) => templateItemChoiceId(workspaceId, key);
+  const here: Record<string, string> = { ...items.held, ...items.added };
+  const rowOf = new Map<string, string>();
+  for (const automation of body.automations ?? []) {
+    const key = templateItemKey.automation(automation);
+    const { row, verdict } = await judgeTemplateAutomation({
+      workspaceId,
+      packageSlug,
+      automation,
+      playbooks: body.playbooks,
+    });
+    // One they archived or deleted stays away, with no question.
+    if (["theirs", "runs-theirs", "removed"].includes(verdict)) continue;
+    if (["create", "replace", "same"].includes(verdict)) here[key] = "";
+    else {
+      items.left[key] = {
+        why: verdict as TemplateItemLeft,
+        label: `Automation "${automation.name}"`,
+      };
+      if (row) rowOf.set(key, row.id);
+    }
+  }
+  for (const m of await readMovedSchedules({
+    workspaceId,
+    packageSlug,
+    ...body,
+  }))
+    if (m.edited) {
+      items.left[m.key] = { why: m.edited, label: m.label };
+      rowOf.set(m.key, m.automationId);
+    } else here[m.key] = "";
+  const noteOfKey = new Map<string, string>();
+  for (const { key, asks } of await readAutomationEdits(
+    { workspaceId, packageSlug, userId: ws.ownerId },
+    body
+  ))
+    if (asks) {
+      const { note, ...ask } = asks;
+      items.left[key] = { why: "edited", ...ask };
+      if (note) noteOfKey.set(key, note);
+    } else here[key] = "";
+  return {
+    left: Object.entries(items.left).map(([key, { why, label, answer }]) => ({
+      id: idOf(key),
+      key,
+      why,
+      label,
+      declined: declined.has(idOf(key)),
+      ...(rowOf.has(key) ? { rowId: rowOf.get(key) } : {}),
+      ...(answer ? { answer } : {}),
+      ...(noteOfKey.has(key) ? { note: noteOfKey.get(key)! } : {}),
+    })),
+    settled: Object.keys(here).map(idOf),
+    declined,
+  };
+}
+
+/**
+ * The template's rules and playbooks whose automation a person changed or
+ * deleted, and the template now says otherwise (`asks`); without, there is
+ * nothing to ask. Each read by the rule its applier runs.
+ */
+async function readAutomationEdits(
+  at: { workspaceId: string; packageSlug: string; userId: string },
+  body: Pick<Parameters<typeof readTemplateItems>[0], "playbooks" | "rules">
+): Promise<
+  Array<{
+    key: string;
+    asks?: { label: string; answer: string; note?: string };
+  }>
+> {
+  const out: Awaited<ReturnType<typeof readAutomationEdits>> = [];
+  if (body.rules?.length) {
+    const { applyTemplateRules } = await import("../rules/template-rules.js");
+    for (const { key, asks } of await applyTemplateRules({
+      workspaceId: at.workspaceId,
+      userId: at.userId,
+      templateSlug: at.packageSlug,
+      rules: body.rules,
+      dryRun: true,
+    }))
+      out.push({
+        key: templateItemKey.rule(key),
+        ...(asks
+          ? {
+              asks: {
+                label:
+                  asks.was === asks.says
+                    ? `Rule "${asks.says}"`
+                    : `Rule "${asks.was}" becomes "${asks.says}"`,
+                answer: asks.answer,
+              },
+            }
+          : {}),
+      });
+  }
+  if (body.playbooks?.length) {
+    const { findTemplatePlaybookRow, withSureFormerNames } =
+      await import("../playbooks/template-playbook-names.js");
+    const { planInstalledPlaybook } =
+      await import("../playbooks/template-triggers.js");
+    for (const element of await withSureFormerNames([...body.playbooks])) {
+      const row = await findTemplatePlaybookRow({ ...at, element });
+      if (!row) continue;
+      const { asks } = await planInstalledPlaybook({
+        row: row as unknown as Record<string, unknown>,
+        templateElement: element,
+        packageSlug: at.packageSlug,
+        packageVersion: null,
+      });
+      out.push({
+        key: templateItemKey.trigger((element as { name: string }).name),
+        ...(asks ? { asks } : {}),
+      });
+    }
+  }
+  return out;
 }
 
 export async function readTemplateItems(input: {
@@ -48,26 +262,86 @@ export async function readTemplateItems(input: {
   packageSlug: string | undefined;
   /** Layer 1's definition: the space's name, its kinds and views. */
   definition: TemplateNamesSource;
-  /** Layer 2's playbooks. */
+  /** Layer 2's playbooks, capabilities, automations and rules. */
   playbooks: readonly unknown[] | undefined;
+  capabilities: readonly unknown[] | undefined;
+  automations: readonly DeclaredAutomation[] | undefined;
+  rules: readonly unknown[] | undefined;
+  /** The template's `removedItems`. */
+  removedItems?: unknown;
+  /** Who would take the changes: a move they may not make is said as such. */
+  userId?: string;
 }): Promise<TemplateItems> {
   const template = { ...input.definition, playbooks: input.playbooks };
-  // The template changed no name: nothing to ask, nothing to read.
-  const renames = (v: unknown) =>
-    !!(v as { formerNames?: unknown })?.formerNames;
-  if (
-    !template.formerWorkspaceNames &&
-    ![template.profiles, template.views, template.playbooks].some((l) =>
+  const { workspaceId, packageSlug } = input;
+  // The template changed no name and moved nothing: nothing to ask, nothing to read.
+  const renames = (v: unknown) => {
+    const e = v as { formerNames?: unknown; movedFrom?: unknown } | null;
+    return !!(e?.formerNames || e?.movedFrom);
+  };
+  const named =
+    !!template.formerWorkspaceNames ||
+    [template.profiles, template.views, template.playbooks].some((l) =>
       l?.some(renames)
-    )
-  )
-    return { names: [], settled: [], unread: null };
-  const { changes, settled, unread } = await readTemplateNames(db, {
-    workspaceId: input.workspaceId,
-    packageSlug: input.packageSlug,
-    template,
-  });
-  return { names: changes, settled, unread };
+    );
+  const names = {
+    changes: [] as TemplateNameChange[],
+    settled: [] as string[],
+    unread: null as string | null,
+  };
+  if (named) {
+    Object.assign(
+      names,
+      await readTemplateNames(db, { workspaceId, packageSlug, template })
+    );
+  }
+  const moved = await planItemMoves(
+    {
+      workspaceId,
+      packageSlug,
+      playbooks: input.playbooks,
+      views: template.views,
+    },
+    input.userId
+  );
+  const gone =
+    input.removedItems && packageSlug
+      ? await planRemovedItems({
+          workspaceId,
+          packageSlug,
+          removedItems: input.removedItems,
+        })
+      : { removed: [], settled: [] };
+  const { declined, ...left } = await readLeftItems(
+    workspaceId,
+    packageSlug,
+    withoutItemsElsewhere(input.definition, moved.moves),
+    {
+      ...withoutItemsElsewhere(
+        { playbooks: input.playbooks, automations: input.automations },
+        moved.moves
+      ),
+      rules: input.rules,
+    }
+  );
+  const reach = (
+    await readTemplateSkillReach(workspaceId, input.capabilities)
+  ).map((r) => ({ ...r, declined: declined.has(r.id) }));
+  return {
+    names: names.changes,
+    left: left.left,
+    reach,
+    moves: moved.moves,
+    removed: gone.removed,
+    doubles: moved.doubles,
+    settled: [
+      ...names.settled,
+      ...left.settled,
+      ...moved.settled,
+      ...gone.settled,
+    ],
+    unread: names.unread,
+  };
 }
 
 /**
@@ -82,7 +356,13 @@ export async function templateLayersFor(input: {
 }): Promise<{
   overlay: boolean;
   layerOne: TemplateNamesSource & Record<string, unknown>;
-  layerTwo: { playbooks?: unknown[] } & Record<string, unknown>;
+  layerTwo: {
+    playbooks?: unknown[];
+    capabilities?: unknown[];
+    automations?: DeclaredAutomation[];
+    rules?: unknown[];
+    removedItems?: unknown;
+  } & Record<string, unknown>;
 }> {
   const { resolveWorkspaceTemplate } =
     await import("../capabilities/resolve-workspace-template.js");
@@ -112,16 +392,23 @@ export async function templateLayersFor(input: {
 /** What waits on one space for the update of `slug`. */
 export async function readSpaceTemplateItems(
   slug: string,
-  workspaceId: string
+  workspaceId: string,
+  userId: string
 ): Promise<SpaceTemplateItems> {
   const { layerOne, layerTwo } = await templateLayersFor({ slug, workspaceId });
   return {
     workspaceId,
+    packageSlug: slug,
     items: await readTemplateItems({
       workspaceId,
       packageSlug: slug,
       definition: layerOne,
       playbooks: layerTwo.playbooks,
+      capabilities: layerTwo.capabilities,
+      automations: layerTwo.automations,
+      rules: layerTwo.rules,
+      removedItems: layerTwo.removedItems,
+      userId,
     }),
   };
 }
@@ -133,32 +420,158 @@ const NOUN: Record<TemplateNameChange["what"], string> = {
   playbook: "Playbook",
 };
 
+const noteOf = (sentences: string[]): { note?: string } =>
+  sentences.length > 0
+    ? { note: sentences.map((s) => s.replace(/\.$/, "")).join(". ") }
+    : {};
+
+/** What a move does beside moving the item, in the order it matters. */
+function moveNotes(m: TemplateItemMove): string[] {
+  const names = (list: string[]) => list.map((n) => `"${n}"`).join(", ");
+  return [
+    ...(m.brings.length > 0
+      ? [`Its automations come too: ${names(m.brings)}`]
+      : []),
+    ...m.own
+      .filter((a) => a.refused !== null)
+      .map(
+        (a) =>
+          `Your automation "${a.name}" stays in ${m.fromSpaceName}: ${a.refused}`
+      ),
+    ...m.warnings,
+    ...(m.what === "playbook" && m.fromSpaceName
+      ? [`Its past runs stay in ${m.fromSpaceName}`]
+      : []),
+    ...(m.updates.length > 0 ? [`Also updated: ${fieldList(m.updates)}`] : []),
+    ...(m.keeps.length > 0 ? [`Your changes kept: ${fieldList(m.keeps)}`] : []),
+  ];
+}
+
 /** The choices the page draws, one per change the person may take. */
 export function itemChoices(items: TemplateItems): PackageUpdateItemChoice[] {
-  return items.names
-    .filter((n) => n.outcome === "offered")
-    .map((n) => ({
-      id: n.id,
-      label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
-      suggested: n.suggested,
-      ...(n.otherSpaces
-        ? {
-            note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
-          }
-        : n.suggested
-          ? {}
-          : {
-              note: n.declined
-                ? "You kept the current name before"
-                : "This may be a name you chose: tick it only if you want the new one",
-            }),
-    }));
+  return [
+    ...items.names
+      .filter((n) => n.outcome === "offered")
+      .map((n) => ({
+        id: n.id,
+        label: `${NOUN[n.what]} "${n.from}" becomes "${n.to}"`,
+        suggested: n.suggested,
+        ...(n.otherSpaces
+          ? {
+              note: `${n.otherSpaces} other ${n.otherSpaces === 1 ? "space uses" : "spaces use"} this kind and will see the new name`,
+            }
+          : n.suggested
+            ? {}
+            : {
+                note: n.declined
+                  ? "You kept the current name before"
+                  : "This may be a name you chose: tick it only if you want the new one",
+              }),
+      })),
+    // Never ticked for them: each undoes a removal, or widens who reaches a type.
+    ...items.left.map((l) => ({
+      id: l.id,
+      label: l.label,
+      suggested: false,
+      note: l.note ?? LEFT_NOTE[l.why],
+    })),
+    ...items.reach.map(skillReachChoice),
+    ...items.moves
+      .filter((m) => m.refused === null)
+      .flatMap((m) => [
+        {
+          id: m.id,
+          label: `${NOUN[m.what]} "${m.from}" comes here from ${m.fromSpaceName}${m.to === m.from ? "" : `, and becomes "${m.to}"`}`,
+          // It leaves a space the person may still use it in: their call.
+          suggested: false,
+          ...noteOf(moveNotes(m)),
+        },
+        ...m.own
+          .filter((a) => a.refused === null)
+          .map((a) => ({
+            id: a.id,
+            label: `Your automation "${a.name}" comes with "${m.from}"`,
+            suggested: false,
+            ...noteOf([
+              `Not ticked, it stays in ${m.fromSpaceName} and keeps running the playbook from there`,
+              ...a.warnings,
+            ]),
+          })),
+      ]),
+    ...items.removed
+      .filter((r) => r.state === "offer")
+      .map((r) => ({
+        id: r.id,
+        label: `Archive the playbook "${r.name}": the template no longer has it`,
+        suggested: false,
+      })),
+  ];
+}
+
+const LEFT_NOTE: Record<TemplateItemLeft, string> = {
+  removed: "You removed it: tick it to bring it back",
+  unsure: "New, or removed by you: tick it if you want it",
+  access:
+    "It is already on your pod, in another space: tick it to let the people of this space use it too",
+  waits: "New in the template",
+  edited: "You changed it: tick it to replace yours with the template's",
+  "maybe-edited":
+    "It may hold your changes: tick it to replace it with the template's",
+};
+
+const isMovedSchedule = (l: LeftItem): boolean =>
+  l.key.startsWith(templateItemKey.movedSchedule(""));
+
+/** The old schedules a person's update leaves on, beside the playbook's own. */
+export function schedulesLeftOn(
+  items: TemplateItems,
+  ticked: ReadonlySet<string>
+): string[] {
+  return items.left
+    .filter((l) => isMovedSchedule(l) && !ticked.has(l.id))
+    .map(
+      (l) =>
+        `Automation "${l.key.slice(templateItemKey.movedSchedule("").length)}" was changed here and stays on, beside its playbook's own schedule: both run.`
+    );
 }
 
 /** What an apply without choices leaves for the person, one line each. */
 export function itemsWaiting(items: TemplateItems): string[] {
-  return itemChoices(items).map((c) => `Waits for your choice: ${c.label}`);
+  const settled = new Set(
+    [
+      ...items.left.filter(
+        (l) =>
+          l.why === "removed" ||
+          // Theirs is kept, and there is nothing more to know. Not so for an
+          // old schedule: kept, it runs beside the playbook's.
+          (l.why === "edited" && !isMovedSchedule(l)) ||
+          l.declined
+      ),
+      ...items.reach.filter((r) => r.declined),
+    ].map((l) => l.id)
+  );
+  // One it no longer ships stays as it is: nothing waits on that.
+  return [
+    ...itemChoices({
+      ...items,
+      moves: items.moves.map((m) => ({ ...m, own: [] })),
+      removed: [],
+    })
+      .filter((c) => !settled.has(c.id))
+      .map((c) => `Waits for your choice: ${c.label}`),
+    ...items.moves.flatMap((m) =>
+      m.refused === null
+        ? []
+        : [`"${m.from}" cannot come from ${m.fromSpaceName}: ${m.refused}`]
+    ),
+  ];
 }
+
+export const choicesMoved = (n: number): TRPCError =>
+  new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: `${n} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`,
+  });
 
 /** Refuse, before anything is written, a ticked item that is not offered now. */
 export function assertItemChoices(
@@ -173,11 +586,7 @@ export function assertItemChoices(
     ])
   );
   const refused = ids.filter((id) => !known.has(id));
-  if (refused.length > 0)
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: `${refused.length} of the changes you ticked can no longer be made: something changed since this update was shown. Review it again. Nothing was written.`,
-    });
+  if (refused.length > 0) throw choicesMoved(refused.length);
 }
 
 /** The ticked renames, all or none, with the facts they owe. */
@@ -224,12 +633,19 @@ async function renameTicked(
   await dispatchOwed(owed ?? []);
 }
 
-/** Write the ticked changes: every rename lands, or none does. */
+/**
+ * Write the ticked names and moves. Every rename lands, or none does. A left
+ * item is answered on the space's record, which the template's own apply then
+ * reads. The
+ * moves then run one by one: one that stops leaves the earlier ones done, and
+ * the same ticks sent again finish the rest. Returns what the person must
+ * know after it (an approval that lapsed).
+ */
 export async function applyItemChoices(input: {
   userId: string;
   ids: readonly string[];
   spaces: readonly SpaceTemplateItems[];
-}): Promise<void> {
+}): Promise<string[]> {
   assertItemChoices(input.ids, input.spaces);
   const ticked = new Set(input.ids);
   const spaceOf = new Map<string, string>();
@@ -241,11 +657,68 @@ export async function applyItemChoices(input: {
     })
   );
   await renameTicked(input.userId, names, spaceOf);
-  for (const { workspaceId, items } of input.spaces)
+  for (const { workspaceId, packageSlug, items } of input.spaces) {
+    // Replaced by the template's own apply, which reads the mark.
+    for (const l of items.left)
+      if (l.rowId && ticked.has(l.id)) await stampAsInstalled(l.rowId);
+    if (items.left.length > 0)
+      await answerTemplateItems(db, {
+        workspaceId,
+        packageSlug,
+        left: Object.fromEntries(items.left.map((l) => [l.key, l])),
+        ticked: (key) => ticked.has(templateItemChoiceId(workspaceId, key)),
+      });
+    await widenSkills(input.userId, items.reach, ticked);
     await rememberDeclinedItems(db, workspaceId, {
-      offered: items.names
-        .filter((n) => n.outcome === "offered")
-        .map((n) => n.id),
+      offered: [
+        ...items.names.filter((n) => n.outcome === "offered"),
+        ...items.left,
+        ...items.reach,
+      ].map((n) => n.id),
       ticked,
     });
+  }
+  const warnings: string[] = [];
+  for (const { workspaceId, packageSlug, items } of input.spaces)
+    for (const move of items.moves) {
+      if (!ticked.has(move.id) || move.refused !== null) continue;
+      warnings.push(
+        ...(await takeOverItem(move, {
+          workspaceId,
+          packageSlug,
+          userId: input.userId,
+          ticked,
+        }))
+      );
+    }
+  return warnings;
+}
+
+/**
+ * Archive the ticked playbooks the template no longer has, through the
+ * governed door, once the template's own apply stopped naming them. One edited
+ * since is left.
+ */
+export async function archiveItemChoices(input: {
+  userId: string;
+  ids: readonly string[];
+  spaces: readonly SpaceTemplateItems[];
+}): Promise<void> {
+  const ticked = new Set(input.ids);
+  for (const { workspaceId, items } of input.spaces)
+    for (const item of items.removed) {
+      if (item.state !== "offer" || !ticked.has(item.id)) continue;
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      await playbooksRouter
+        .createCaller({
+          db,
+          authenticated: true,
+          userId: input.userId,
+          workspaceId,
+        } as unknown as Context)
+        .archive({
+          id: item.rowId,
+          reasoning: "The template no longer has it",
+        });
+    }
 }

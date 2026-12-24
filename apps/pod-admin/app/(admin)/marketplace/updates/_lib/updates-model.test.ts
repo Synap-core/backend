@@ -423,6 +423,8 @@ describe("what the page says about your edits", () => {
     expect(edits("viewsAdded", "automationsReplaced")).toBe("replaced");
     // A person's own label on a choice follows the template's.
     expect(edits("choicesChanged")).toBe("replaced");
+    expect(edits("layerTwo")).toBe("kept");
+    expect(edits("layerTwoReplaced")).toBe("replaced");
     expect(edits("automationsReplaced", "unread")).toBe("unread");
   });
 
@@ -467,6 +469,17 @@ describe("the changes to what a space holds", () => {
       "b",
     ]);
     expect(applyInput(p, {}, {}).acceptItems).toEqual([]);
+  });
+
+  it("a space with nothing to tick, or a private one, does not drop the other's ticks", () => {
+    const p = plan([], { spaces: [space([choice("a", true)]), space([])] });
+    expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
+  });
+
+  it("a capability's own boxes are sent too", () => {
+    const p = plan([], { choices: [choice("a", false)] });
+    expect([...initialAccepted(p)]).toEqual([]);
+    expect(applyInput(p, {}, {}, new Set(["a"])).acceptItems).toEqual(["a"]);
   });
 
   it("sends no list when a space's boxes could not be read: nothing was chosen", () => {

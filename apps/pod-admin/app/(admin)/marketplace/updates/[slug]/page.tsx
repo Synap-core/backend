@@ -412,12 +412,27 @@ function ReviewUpdate({
     );
   }
 
+  const tick = (id: string, on: boolean) =>
+    setAccepted((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
   return frame(
     <>
       {conflict}
 
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
+      <ChoiceBoxes
+        t={t}
+        choices={plan.choices}
+        ticked={accepted}
+        disabled={busy}
+        onTick={tick}
+      />
 
       {/* A space's update: what it adds, renames and keeps, before it runs. */}
       {plan.spaces?.map((space) => (
@@ -427,14 +442,7 @@ function ReviewUpdate({
           space={space}
           ticked={accepted}
           disabled={busy}
-          onTick={(id, on) =>
-            setAccepted((prev) => {
-              const next = new Set(prev);
-              if (on) next.add(id);
-              else next.delete(id);
-              return next;
-            })
-          }
+          onTick={tick}
         />
       ))}
 
@@ -851,7 +859,7 @@ function DecisionBar({
           ? t("bar.records")
           : isWholePackage(plan)
             ? t(
-                plan.spaces?.some((s) => s.choices?.length)
+                [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
                   ? "bar.ticked"
                   : "bar.package",
                 { edits: editsOf(plan) }
@@ -927,6 +935,51 @@ function DecisionBar({
   );
 }
 
+/** The changes a person takes one by one. */
+function ChoiceBoxes({
+  t,
+  choices,
+  ticked,
+  disabled,
+  onTick,
+}: {
+  t: TFunction<typeof en>;
+  choices: PackageUpdatePlan["choices"];
+  ticked: ReadonlySet<string>;
+  disabled: boolean;
+  onTick: (id: string, on: boolean) => void;
+}) {
+  if (!choices?.length) return null;
+  return (
+    <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
+      <legend className="pb-1 type-meta text-foreground/75">
+        {t("space.choices")}
+      </legend>
+      {choices.map((choice) => (
+        <label
+          key={choice.id}
+          className="flex w-fit items-start gap-2 type-caption text-foreground"
+        >
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={ticked.has(choice.id)}
+            onChange={(e) => onTick(choice.id, e.target.checked)}
+          />
+          <span className="flex flex-col">
+            {choice.label}
+            {choice.note && (
+              <span className="type-meta text-foreground/65">
+                {choice.note}
+              </span>
+            )}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 /** The pod's own lines for one space (`PackageUpdatePlan.spaces`). */
 function SpaceChanges({
   t,
@@ -960,33 +1013,15 @@ function SpaceChanges({
           </div>
         ))}
       </dl>
-      {space.choices && space.choices.length > 0 && (
-        <fieldset className="flex flex-col gap-1.5" disabled={disabled}>
-          <legend className="pb-1 type-meta text-foreground/75">
-            {t("space.choices")}
-          </legend>
-          {space.choices.map((choice) => (
-            <label
-              key={choice.id}
-              className="flex w-fit items-start gap-2 type-caption text-foreground"
-            >
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={ticked.has(choice.id)}
-                onChange={(e) => onTick(choice.id, e.target.checked)}
-              />
-              <span className="flex flex-col">
-                {choice.label}
-                {choice.note && (
-                  <span className="type-meta text-foreground/65">
-                    {choice.note}
-                  </span>
-                )}
-              </span>
-            </label>
-          ))}
-        </fieldset>
+      <ChoiceBoxes
+        t={t}
+        choices={space.choices}
+        ticked={ticked}
+        disabled={disabled}
+        onTick={onTick}
+      />
+      {space.choices?.some((c) => c.id.startsWith("move:")) && (
+        <p className="pt-1 type-meta text-foreground/65">{t("space.moves")}</p>
       )}
     </section>
   );

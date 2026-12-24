@@ -107,10 +107,10 @@ const run = (definition: unknown, opts: object = {}) =>
     userId: USER,
     definition: definition as never,
     packageSlug: "builder",
-    stampNames: true,
+    accepted: "install",
     ...opts,
   });
-const start = (definition: unknown) => run(definition, { stampNames: false });
+const start = (definition: unknown) => run(definition, { accepted: undefined });
 const read = (template: object, packageSlug = "builder") =>
   readTemplateNames(h.db, { workspaceId: WS, packageSlug, template });
 /** Everything offered, ticked. */
@@ -410,6 +410,22 @@ describe("a template renames what it named", () => {
       otherSpaces: 2,
       suggested: false,
     });
+  });
+});
+
+describe("a view that comes from another template", () => {
+  it("is not made by a pass that did not look where it is, which says it waits", async () => {
+    const moved = {
+      ...BEFORE,
+      views: [
+        ...BEFORE.views,
+        { name: "Campaigns", type: "whiteboard", movedFrom: "marketing" },
+      ],
+    };
+    expect(templateNamesOffered(await run(moved))).toEqual(["view: Campaigns"]);
+    expect(await viewNames()).toEqual(["Apps"]);
+    await run(moved, { movedViewsChecked: true });
+    expect(await viewNames()).toEqual(["Apps", "Campaigns"]);
   });
 });
 

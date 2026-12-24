@@ -173,6 +173,7 @@ describe("settings.intent — projected by the create and reconcile writers", ()
     expect((await settingsOf(workspaceId)).intent).toBeUndefined();
     const reconcile = (intent: unknown) =>
       reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId,
         userId: USER,
         definition: { workspaceSubtype: "crm", intent } as never,
@@ -200,6 +201,7 @@ describe("settings.intent — projected by the create and reconcile writers", ()
       createdBy: "provisioning",
     });
     await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       definition: { commands: [], relationDefs: [] } as never,
@@ -220,6 +222,7 @@ describe("settings.intent — projected by the create and reconcile writers", ()
       [workspaceId]
     );
     await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       packageSlug: "builder-workspace",
@@ -242,6 +245,7 @@ describe("settings.intent — projected by the create and reconcile writers", ()
       [workspaceId]
     );
     await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId,
       userId: USER,
       packageSlug: "new-template",

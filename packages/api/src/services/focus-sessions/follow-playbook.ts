@@ -142,6 +142,7 @@ import {
   FOLLOWED_VIA_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
 } from "./follow-markers.js";
+import { postRoomAskCards } from "./room-ask-card.js";
 export {
   FOLLOWED_AT_METADATA_KEY,
   FOLLOWED_VIA_ATTACH,
@@ -539,6 +540,10 @@ export async function followPlaybook(
   // Diffed against the LOCKED base inside the transaction, so only slots THIS
   // attach blocked count — a slot already owed stays the block that filed it.
   let blockedByThisAttach: ReturnType<typeof newlyBlockedSlots> = [];
+  // The slots before and after this follow, for the room's question cards
+  // posted after commit (room-ask-card).
+  let outputsBefore: ExpectedOutput[] = [];
+  let outputsAfter: ExpectedOutput[] = [];
   const followTx = db.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -651,6 +656,8 @@ export async function followPlaybook(
       { door: "follow_playbook" }
     );
     blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
+    outputsBefore = currentOutputs;
+    outputsAfter = nextOutputs;
     // A slot whose derived status moved (a param slot retired above) owes its
     // transition in this same transaction; slots that only appear owe none.
     await oweSlotTransitions(tx, {
@@ -745,6 +752,13 @@ export async function followPlaybook(
     userId,
     workspaceId: session.workspaceId ?? null,
     slots: blockedByThisAttach,
+  });
+
+  await postRoomAskCards({
+    sessionId,
+    before: outputsBefore,
+    after: outputsAfter,
+    agentUserId,
   });
 
   await dispatchNeedsYou(txResult.needsYou);

@@ -28,6 +28,7 @@ import {
 import { entities, entityPropertyIndex } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { withArticle } from "@synap-core/types/automations";
+import { profilePlural } from "@synap-core/types/lens";
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
 import { dayStartIn, startOfTodayIn } from "@synap-core/types/time";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
@@ -37,9 +38,8 @@ import { listMarketSources } from "../capabilities/market-sources.js";
 import type { ResolvedWorkspaceTemplate } from "../capabilities/resolve-workspace-template.js";
 import { withKindRelevance } from "../profiles/space-relevance.js";
 import { loadTemporalLinks } from "../time-window/read-time-window.js";
-import { declaredBy } from "./contents.js";
+import { declaredBy, readDeclaredKinds } from "./contents.js";
 import {
-  contentsFor,
   filedInSpace,
   nameOf,
   readerDb,
@@ -60,7 +60,11 @@ export interface HomeFirstStep {
 export interface HomeType {
   slug: string;
   name: string;
+  plural: string;
   icon: string | null;
+  color: string | null;
+  /** Worn by records of other types, never made. */
+  role: boolean;
   count: number;
 }
 export interface HomeRecord {
@@ -76,13 +80,23 @@ export interface HomeExtension {
   icon: string | null;
   state: "on" | "off";
   installedAt: string | null;
+  /** It could not be read in full: nothing here says it is empty. */
+  failed: boolean;
   firstStep: HomeFirstStep | null;
   types: HomeType[];
   recent: HomeRecord[];
 }
 export interface DefaultHome {
   extensions: HomeExtension[];
-  own: { types: HomeType[]; firstStep: HomeFirstStep | null };
+  own: {
+    types: HomeType[];
+    firstStep: HomeFirstStep | null;
+    recent: HomeRecord[];
+    /** Its records could not be read: nothing here says it is empty. */
+    failed: boolean;
+    /** An extension is unread, so types that may be its are left out. */
+    incomplete: boolean;
+  };
   available:
     | {
         status: "ok";
@@ -135,6 +149,8 @@ interface Reading {
   facetScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
   /** The reader's IANA zone: "today" is their day. */
   timeZone: string;
+  /** The dated fields of every kind, read once and only when asked. */
+  temporalLinks: () => ReturnType<typeof loadTemporalLinks>;
 }
 
 /** The entity conditions every record read here shares: the reader's. */
@@ -217,12 +233,22 @@ async function countTypes(
   return (type) => ({
     slug: type.slug,
     name: type.displayName,
+    plural: profilePlural({
+      slug: type.slug,
+      name: type.displayName,
+      plural: type.plural,
+    }),
     icon: str(bag(type.uiHints).icon),
+    color: str(bag(type.uiHints).color),
+    role: type.profileKind === "role",
     count: counts.get(type.id) ?? 0,
   });
 }
 
-/** The declared step when the reader resolves its type, else one derived. */
+/**
+ * The declared step when the reader resolves its type, else one derived: never
+ * from a role, which is worn, not made.
+ */
 function firstStepOf(
   r: Reading,
   template: ResolvedWorkspaceTemplate | null | undefined,
@@ -247,7 +273,8 @@ function firstStepOf(
       };
     }
   }
-  const type = types.find((t) => r.withLifecycle.has(t.id)) ?? types[0];
+  const made = types.filter((t) => t.profileKind !== "role");
+  const type = made.find((t) => r.withLifecycle.has(t.id)) ?? made[0];
   if (!type) return null;
   const noun = type.displayName.toLowerCase();
   return {
@@ -296,7 +323,7 @@ async function recentOf(r: Reading, type: KindRow): Promise<HomeRecord[]> {
   // Only an entity's own dates are indexed, so a role has none here.
   const defIds = isRole
     ? []
-    : (await loadTemporalLinks(await getDb())).links
+    : (await r.temporalLinks()).links
         .filter(
           (l) =>
             l.profileId === type.id &&
@@ -387,34 +414,53 @@ async function recentOf(r: Reading, type: KindRow): Promise<HomeRecord[]> {
   }));
 }
 
-/** The kinds an extension brought here, in the order its template lists them. */
+/**
+ * The space's own recent records: its first step's type, else its most used.
+ */
+async function ownRecent(
+  r: Reading,
+  first: KindRow | undefined,
+  kinds: KindRow[],
+  counted: (type: KindRow) => HomeType
+): Promise<HomeRecord[]> {
+  const recent = first ? await recentOf(r, first) : [];
+  if (recent.length > 0) return recent;
+  const [most] = kinds
+    .filter((k) => k.profileKind !== "role" && counted(k).count > 0)
+    .sort((a, b) => counted(b).count - counted(a).count);
+  return most ? recentOf(r, most) : [];
+}
+
+type Templates = Awaited<ReturnType<typeof readTemplates>>;
+
+/**
+ * The kinds an extension brought here, in the order its template lists them:
+ * what it declares and the space's own template does not. A kind two
+ * extensions bring is each one's, never the space's.
+ */
 async function broughtBy(
   r: Reading,
-  space: SpaceExtensions,
-  slug: string,
-  templates: Awaited<ReturnType<typeof readTemplates>>
+  template: ResolvedWorkspaceTemplate,
+  spaceKinds: ReadonlySet<string>
 ): Promise<KindRow[]> {
-  const own = templates.get(slug);
-  if (!own) return [];
-  let read = await contentsFor(space, slug, templates);
-  // Another template cannot be read: show what this one declares.
-  if ("refusal" in read)
-    read = await contentsFor(space, slug, templates, { subtract: false });
-  if ("refusal" in read) return [];
-  const order = [...declaredBy(own).kinds];
-  return [...read.contents.kinds]
-    .sort((a, b) => order.indexOf(a.slug) - order.indexOf(b.slug))
-    .flatMap(({ id }) => r.kinds.find((k) => k.id === id) ?? []);
+  const slugs = [...declaredBy(template).kinds].filter(
+    (k) => !spaceKinds.has(k)
+  );
+  const live = await readDeclaredKinds(r.workspaceId, slugs);
+  return slugs.flatMap(
+    (slug) => r.kinds.find((k) => k.id === live.get(slug)?.id) ?? []
+  );
 }
 
 async function homeExtension(
   r: Reading,
-  space: SpaceExtensions,
   pack: TemplatePackEntry,
-  templates: Awaited<ReturnType<typeof readTemplates>>
+  templates: Templates,
+  spaceKinds: ReadonlySet<string>
 ): Promise<{
   extension: HomeExtension;
-  brought: string[];
+  /** The slugs of the kinds it brought; null when that is not known. */
+  brought: string[] | null;
   /** Counted by the caller, with every other type of the read. */
   types: KindRow[];
 }> {
@@ -425,6 +471,7 @@ async function homeExtension(
     icon: str(bag(template?.packageDefinition._meta).icon),
     state: isPackOff(pack) ? "off" : "on",
     installedAt: pack.installedAt || null,
+    failed: false,
     firstStep: null,
     types: [],
     recent: [],
@@ -432,25 +479,31 @@ async function homeExtension(
   const off = pack.off;
   if (off && !("unreadable" in off))
     return { extension, brought: off.hidden.kinds, types: [] };
-  let types: KindRow[] = [];
+  let types: KindRow[] | null = null;
   try {
-    types = await broughtBy(r, space, pack.slug, templates);
+    if (!template) throw new Error("its template could not be read");
+    types = await broughtBy(r, template, spaceKinds);
     // An off record that cannot be read names nothing it hid: what the
     // template brought is still the extension's, never the space's own.
     if (isPackOff(pack))
       return { extension, brought: types.map((t) => t.slug), types: [] };
     const first = firstStepOf(r, template, types);
     if (first) {
-      extension.firstStep = first.step;
       extension.recent = await recentOf(r, first.type);
+      extension.firstStep = first.step;
     }
   } catch (err) {
+    extension.failed = true;
     logger.error(
       { err, workspaceId: r.workspaceId, extension: pack.slug },
       "an extension could not be read in full for the default Home"
     );
   }
-  return { extension, brought: types.map((t) => t.slug), types };
+  return {
+    extension,
+    brought: types?.map((t) => t.slug) ?? null,
+    types: types ?? [],
+  };
 }
 
 /**
@@ -509,7 +562,9 @@ export async function readDefaultHome(
       resolveFacetVisibilityScope(userId, workspaceId),
       personTimeZone(await getDb(), userId),
     ]);
+  let temporal: ReturnType<typeof loadTemporalLinks> | undefined;
   const reading: Reading = {
+    temporalLinks: () => (temporal ??= getDb().then(loadTemporalLinks)),
     userId,
     workspaceId,
     kinds,
@@ -533,32 +588,58 @@ export async function readDefaultHome(
     .sort((a, b) =>
       String(b.installedAt ?? "").localeCompare(String(a.installedAt ?? ""))
     );
+  const identity = space.identity ? templates.get(space.identity) : null;
+  const spaceKinds: ReadonlySet<string> = identity
+    ? declaredBy(identity).kinds
+    : new Set();
   const read = await Promise.all(
-    packs.map((pack) => homeExtension(reading, space, pack, templates))
+    packs.map((pack) => homeExtension(reading, pack, templates, spaceKinds))
   );
 
-  const brought = new Set(read.flatMap((x) => x.brought));
+  const brought = new Set(read.flatMap((x) => x.brought ?? []));
+  // With an extension unread, only what the space's own template declares is
+  // surely the space's: any other type may be that extension's.
+  const incomplete = read.some((x) => x.brought === null);
   const labelled = await withKindRelevance({ userId }, workspaceId, kinds);
   // Unlabelled rows would read as "the space has no type of its own".
   if (labelled.relevanceError) throw new Error(labelled.relevanceError);
   const ownKinds = labelled.profiles
-    .filter((k) => k.relevance === "own" && !brought.has(k.slug))
+    .filter(
+      (k) =>
+        k.relevance === "own" &&
+        !brought.has(k.slug) &&
+        (!incomplete || spaceKinds.has(k.slug))
+    )
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
-  const identity = space.identity ? templates.get(space.identity) : null;
   const counted = await countTypes(reading, [
     ...read.flatMap((x) => x.types),
     ...ownKinds,
   ]);
+  const own: DefaultHome["own"] = {
+    types: ownKinds.map(counted),
+    firstStep: null,
+    recent: [],
+    failed: false,
+    incomplete,
+  };
+  try {
+    const first = firstStepOf(reading, identity, ownKinds);
+    own.recent = await ownRecent(reading, first?.type, ownKinds, counted);
+    own.firstStep = first?.step ?? null;
+  } catch (err) {
+    own.failed = true;
+    logger.error(
+      { err, workspaceId },
+      "a space's own records could not be read for its default Home"
+    );
+  }
 
   return {
     extensions: read.map((x) => ({
       ...x.extension,
       types: x.types.map(counted),
     })),
-    own: {
-      types: ownKinds.map(counted),
-      firstStep: firstStepOf(reading, identity, ownKinds)?.step ?? null,
-    },
+    own,
     available: await availableFor(space),
   };
 }
