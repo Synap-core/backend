@@ -100,6 +100,9 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   PROVIDE_SECRET_SLOT_GRANTS_META_KEY,
   "governance",
   "clientKey",
+  // A standing session no sweep ends (`standing-sessions.ts`): a forged one
+  // would exempt any session from the reaper.
+  "standing",
   "automationChainContext",
   RUN_TURNS_META_KEY,
   HELD_RUN_META_KEY,
