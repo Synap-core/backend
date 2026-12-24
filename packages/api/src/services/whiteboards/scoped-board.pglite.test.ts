@@ -196,6 +196,15 @@ const ENTITY = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+/** The document of a board's view row: the id the board is opened by. */
+const documentOf = async (viewId: string) => {
+  const r = await q<{ document_id: string | null }>(
+    `select document_id from views where id = $1`,
+    [viewId]
+  );
+  expect(r.rows[0]?.document_id).toBeTruthy();
+  return r.rows[0]!.document_id;
+};
 /** Through the views floor, as the board's room and every list read it. */
 const readableBy = async (userId: string, viewId: string) =>
   Boolean(
@@ -306,6 +315,8 @@ describe("the board of a place: one resolver", () => {
     expect(alicePod.viewId).toBeTruthy();
     expect(bobPod.viewId).toBeTruthy();
     expect(bobPod.viewId).not.toBe(alicePod.viewId);
+    // The call that makes a board already names its document.
+    expect(alicePod.documentId).toBe(await documentOf(alicePod.viewId!));
     // Each finds their own again, never the other's.
     const aliceAgain = await resolveBoardOfPlace({
       userId: ALICE,
@@ -313,6 +324,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(aliceAgain).toEqual({
       viewId: alicePod.viewId,
+      documentId: await documentOf(alicePod.viewId!),
       title: "whiteboard",
       created: false,
       place: { kind: "pod" },
@@ -327,6 +339,7 @@ describe("the board of a place: one resolver", () => {
     expect(aliceSpace.created).toBe(true);
     expect(bobSpace).toEqual({
       viewId: aliceSpace.viewId,
+      documentId: await documentOf(aliceSpace.viewId!),
       title: "whiteboard",
       created: false,
       place: space,
@@ -354,6 +367,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(look).toEqual({
       viewId: null,
+      documentId: null,
       title: null,
       created: false,
       place: junction,
@@ -370,6 +384,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(found).toEqual({
       viewId: made.viewId,
+      documentId: await documentOf(made.viewId!),
       title: "whiteboard",
       created: false,
       place: junction,
@@ -444,6 +459,7 @@ describe("the board of a place: one resolver", () => {
     expect(alice.created).toBe(true);
     expect(bob).toEqual({
       viewId: alice.viewId,
+      documentId: await documentOf(alice.viewId!),
       title: "whiteboard",
       created: false,
       place,

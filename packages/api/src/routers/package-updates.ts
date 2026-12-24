@@ -28,7 +28,9 @@ import {
 import {
   getPackageUpdatePlan,
   listPackageUpdates,
+  readableBy,
 } from "../services/package-updates/plan.js";
+import { nameSpaceTemplate } from "../services/package-updates/space-template-choice.js";
 import {
   applyPackageUpdate,
   undoPackageUpdate,
@@ -62,6 +64,32 @@ export const packageUpdatesRouter = router({
     .use(requireFreshAuthentication)
     .input(applyPackageUpdateInputSchema)
     .mutation(({ ctx, input }) => applyPackageUpdate(ctx, input)),
+
+  /**
+   * Say which template an old space has (`spacesToName`). It applies nothing:
+   * the space's update is offered after it. A person's act, never an agent's.
+   */
+  nameTemplate: podAdminProcedure
+    .input(
+      z.object({ workspaceId: z.string().uuid(), slug: z.string().min(1) })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.userId as string;
+      if (
+        getActingAgentUserId() ??
+        (ctx as { agentUserId?: string | null }).agentUserId
+      )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only a person says which template a space has.",
+        });
+      await nameSpaceTemplate({
+        ...input,
+        userId,
+        readable: await readableBy({ userId }),
+      });
+      return { ok: true as const };
+    }),
 
   /** Take an update back within 30 days. */
   undo: podAdminProcedure

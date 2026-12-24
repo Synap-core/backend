@@ -20,6 +20,9 @@ import { readStoredEnumOptions } from "./property-enum.js";
 import { KNOWLEDGE_FORMS } from "./knowledge-contract.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 
+const OLD_DESCRIPTION =
+  "Reusable insights and cautions, with evidence and related graph entities.";
+
 const h = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("../client-pg.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -73,11 +76,13 @@ async function linksOf(profileId: string) {
     .where(eq(schema.profileProperties.profileId, profileId));
 }
 
-async function expectSpecifiedContract() {
+async function expectSpecifiedContract(oldPod = false) {
   const knowledge = await profileBySlug("knowledge");
   expect(knowledge).toBeTruthy();
   const description = (knowledge.uiHints as { description?: string })
     .description;
+  // Synap's own old text is replaced by today's on purpose
+  // (SUPERSEDED_KNOWLEDGE_DESCRIPTIONS); a person's own text is pinned below.
   expect(description).toMatch(/fact/);
   expect(description).toMatch(/caution/);
   expect(description).toMatch(/convention/);
@@ -94,26 +99,55 @@ async function expectSpecifiedContract() {
   };
 
   expect(by("knowledgeForm").required).toBe(true);
-  expect(by("knowledgeForm").constraints.enum).toEqual([
-    "fact",
-    "caution",
-    "convention",
-  ]);
-  // The seed's literal and the contract's forms are one set.
-  expect(by("knowledgeForm").constraints.enum).toEqual([...KNOWLEDGE_FORMS]);
+  if (oldPod) {
+    // The choices code writes arrive; the person's old one stays.
+    expect(by("knowledgeForm").constraints.enum).toEqual([
+      "insight",
+      "caution",
+      "fact",
+      "convention",
+    ]);
+    for (const form of KNOWLEDGE_FORMS)
+      expect(by("knowledgeForm").constraints.enum).toContain(form);
+  } else {
+    expect(by("knowledgeForm").constraints.enum).toEqual([
+      "fact",
+      "caution",
+      "convention",
+    ]);
+    // The seed's literal and the contract's forms are one set.
+    expect(by("knowledgeForm").constraints.enum).toEqual([...KNOWLEDGE_FORMS]);
+  }
 
   const claim = by("ek_claim");
-  expect(claim.required).toBe(true);
-  expect(claim.uiHints.label).toBe("Claim");
+  if (oldPod) {
+    // Not rewritten: the pod's own label and "not required" stay.
+    expect(claim.required).toBe(false);
+    expect(claim.uiHints.label).toBe("Summary");
+  } else {
+    expect(claim.required).toBe(true);
+    expect(claim.uiHints.label).toBe("Claim");
+  }
 
   const verifiedAt = by("verifiedAt");
   expect(verifiedAt.valueType).toBe("date");
   expect(verifiedAt.required).toBe(false);
 
-  const supersededBy = by("supersededBy");
-  expect(supersededBy.valueType).toBe("entity_id");
-  expect(supersededBy.defProfileId).toBe(knowledge.id);
-  expect(supersededBy.targetProfileId).toBe(knowledge.id);
+  if (oldPod) {
+    // The old pod had no knowledge `supersededBy` link and Synap does not need
+    // it back: a replacement is read from the record's own property
+    // (`supersededByOf`), and a write of the key is stored (an unmodeled
+    // property is advisory, never refused). The field is not offered on the
+    // form until the person takes the offer.
+    expect(
+      links.filter((l: { slug: string }) => l.slug === "supersededBy")
+    ).toHaveLength(0);
+  } else {
+    const supersededBy = by("supersededBy");
+    expect(supersededBy.valueType).toBe("entity_id");
+    expect(supersededBy.defProfileId).toBe(knowledge.id);
+    expect(supersededBy.targetProfileId).toBe(knowledge.id);
+  }
 
   // decision keeps the GLOBAL supersededBy, untargeted.
   const decision = await profileBySlug("decision");
@@ -160,7 +194,28 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
     await expectSpecifiedContract();
   }, 120_000);
 
-  it("converges a pod seeded by the old contract, then changes nothing", async () => {
+  it("the entity door: on a new pod a write without its claim is refused", async () => {
+    const refused = await new EntityRepository(db, {
+      append: async () => ({ id: "ev" }),
+    } as never)
+      .create(
+        {
+          profileSlug: "knowledge",
+          title: "Grants deny by default",
+          properties: { knowledgeForm: "fact" },
+          skipEvent: true,
+        } as never,
+        "u1"
+      )
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    // The refusal is the REQUIRED claim, not some other failure.
+    expect(JSON.stringify(refused)).toMatch(/ek_claim' is required/);
+  }, 120_000);
+
+  it("an old pod gets the choices code writes, keeps its own label and optional claim, then changes nothing", async () => {
     const knowledge = await profileBySlug("knowledge");
     // Rewind to the pre-narrowing state the live pods hold.
     await db
@@ -168,8 +223,7 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
       .set({
         uiHints: {
           ...(knowledge.uiHints as object),
-          description:
-            "Reusable insights and cautions, with evidence and related graph entities.",
+          description: OLD_DESCRIPTION,
         },
       })
       .where(eq(schema.profiles.id, knowledge.id));
@@ -233,7 +287,7 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
 
     const first = await ensureSystemProfiles();
     expect(first.error, first.error).toBeUndefined();
-    await expectSpecifiedContract();
+    await expectSpecifiedContract(true);
 
     const defsBefore = await db.select().from(schema.propertyDefs);
     const second = await ensureSystemProfiles();
@@ -243,31 +297,30 @@ describe("ensureSystemProfiles — narrowed Knowledge + issue", () => {
     expect(second.linksCreated).toBe(0);
     const defsAfter = await db.select().from(schema.propertyDefs);
     expect(defsAfter).toHaveLength(defsBefore.length);
-    await expectSpecifiedContract();
+    await expectSpecifiedContract(true);
   }, 120_000);
 
-  it("the entity door: a new claimless write is refused; a historic row stays updatable", async () => {
+  it("the entity door: on an old pod a claimless write is accepted; a historic row stays updatable", async () => {
     const knowledge = await profileBySlug("knowledge");
     const repo = new EntityRepository(db, {
       append: async () => ({ id: "ev" }),
     } as never);
-    // A NEW write must carry its claim (the required link).
-    const refused = await repo
-      .create(
-        {
-          profileSlug: "knowledge",
-          title: "Grants deny by default",
-          properties: { knowledgeForm: "fact" },
-          skipEvent: true,
-        } as never,
-        "u1"
-      )
-      .then(
-        () => null,
-        (e: unknown) => e
-      );
-    // The refusal is the REQUIRED claim, not some other failure.
-    expect(JSON.stringify(refused)).toMatch(/ek_claim' is required/);
+    // This pod was converged from the old contract above: its `ek_claim` link
+    // stayed optional (a start never rewrites an existing link's `required`),
+    // so a write without a claim is accepted, as on that pod before. Readers of
+    // a claim (`write-receipt`, the import structurer) take it as optional.
+    const claimless = await repo.create(
+      {
+        profileSlug: "knowledge",
+        title: "Grants deny by default",
+        properties: { knowledgeForm: "fact" },
+        skipEvent: true,
+      } as never,
+      "u1"
+    );
+    expect(
+      (claimless as { properties: Record<string, unknown> }).properties
+    ).toMatchObject({ knowledgeForm: "fact" });
     const ok = await repo.create(
       {
         profileSlug: "knowledge",

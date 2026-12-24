@@ -196,6 +196,13 @@ export interface PackageUpdateSummary {
  * whose catalog version moved, and every one whose catalog could not be read
  * (named with the reason, never folded into "nothing waiting").
  */
+/** An old space several templates could have made: a person says which. */
+export interface SpaceToName {
+  workspaceId: string;
+  name: string;
+  templates: Array<{ slug: string; name: string }>;
+}
+
 export interface PackageUpdateList {
   updates: PackageUpdateSummary[];
   unreadable: Array<{
@@ -204,6 +211,11 @@ export interface PackageUpdateList {
     name: string;
     reason: string;
   }>;
+  /**
+   * Spaces the pod cannot name the template of, for the person who may say it
+   * (`packageUpdates.nameTemplate`). Absent = none, or the pod's own read.
+   */
+  spacesToName?: SpaceToName[];
   /**
    * Every installed package with its verdict (`packageHasUpdate`), the ones
    * with no update included: what a reader lists as "up to date" or "can't

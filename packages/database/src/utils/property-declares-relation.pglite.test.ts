@@ -172,9 +172,13 @@ const campaignProp = (tag: string, relation?: string) => ({
   ...(relation ? { relation } : {}),
 });
 
-async function create(tag: string, postProps: Array<Record<string, unknown>>) {
+async function create(
+  tag: string,
+  postProps: Array<Record<string, unknown>>,
+  extra: Record<string, unknown> = {}
+) {
   const { workspaceId } = await createWorkspaceFromDefinition({
-    definition: template(tag, postProps) as never,
+    definition: template(tag, postProps, extra) as never,
     userId: USER,
     packageSlug: `pkg-${tag}`,
     createdBy: "provisioning",
@@ -269,7 +273,7 @@ describe("a template property declares the relation it creates", () => {
       [`${tag}-post`]
     );
     expect(row).toEqual({ first: "draft", required: true });
-    // Read as its first start reads it.
+    // Read as its first start reads it: no question about what nobody touched.
     const report = await reconcileWorkspaceFromDefinition({
       workspaceId,
       userId: USER,
@@ -281,6 +285,8 @@ describe("a template property declares the relation it creates", () => {
     expect(report.properties.lifecycles?.declared).toEqual([]);
     expect(report.relationDefs.created).toEqual([]);
     expect(report.entityLinks).toMatchObject({ added: [], updated: [] });
+    expect(report.items.left).toEqual({});
+    expect(report.waiting).toEqual([]);
   });
 
   it.each([
