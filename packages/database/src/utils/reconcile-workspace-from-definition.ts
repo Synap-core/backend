@@ -135,6 +135,7 @@ import {
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
+  viewNameStamp,
   type TemplateNameChange,
 } from "./template-item-name.js";
 import {
@@ -244,6 +245,12 @@ export interface ReconcileOptions {
    * `automations.rejected`.
    */
   validateFlow?: (flow: unknown) => string | null;
+  /**
+   * The caller took out of `definition` the views that still sit in another
+   * template (`withoutItemsElsewhere`, @synap/api), so a `movedFrom` view left
+   * in it is nowhere and may be made. Unset (the start-up passes), none is.
+   */
+  movedViewsChecked?: boolean;
   /**
    * Create and refresh the definition's `flowAutomations` (step 7). TRUE only
    * for the pod's own `base` defaults (`template-apply/base-defaults.ts`). A
@@ -436,7 +443,16 @@ export interface ReconcileReport {
      */
     relations?: PropertyRelationResolutionReport;
   };
-  views: { added: string[]; skipped: string[]; deferred: string[] };
+  views: {
+    added: string[];
+    skipped: string[];
+    deferred: string[];
+    /**
+     * Views that come from another template (`movedFrom`), not made because
+     * the caller did not say where they are (`movedViewsChecked`).
+     */
+    awaiting?: string[];
+  };
   /**
    * Template documents (`utils/template-documents.ts`, the installer the create
    * door shares), keyed on `metadata.templateDocument.slug` in the space.
@@ -1453,9 +1469,8 @@ export async function reconcileWorkspaceFromDefinition(
           const optionsChanged =
             !!mergedOptions &&
             stableStringify(mergedOptions) !==
-              stableStringify(
-                normalizeEnumOptions(liveConstraints?.enumOptions) ?? null
-              );
+              // A plain list of keys reads as options that say nothing more.
+              stableStringify(liveOptions ?? null);
           if (tplEnum && tplEnum.length) {
             const merged = (
               mergedOptions ??
@@ -1566,6 +1581,12 @@ export async function reconcileWorkspaceFromDefinition(
     // On a type the space has, its path and its first status are a change a
     // person sees: a start lists them, an accepted update brings them.
     const mayDeclare = !!accepted || isNew;
+    // A field left out has no path and no role: its own line says it, and a
+    // refusal here would keep the accepted update unfinished.
+    const leftOut = (slug: string) =>
+      templateItemKey.field(profile.slug, slug) in report.items.left;
+    if (profile.lifecycle && leftOut(profile.lifecycle.property))
+      lifecycleFolded = false;
     // A state the person removed is not where new things start.
     const firstStatus =
       profile.lifecycle &&
@@ -1669,7 +1690,9 @@ export async function reconcileWorkspaceFromDefinition(
     // never a reason to withhold the template stamp (a refusal is an
     // authoring error the next template version fixes).
     // A start gives a role to the fields it just added, and lists the others.
-    const withRole = (resolvedProperties ?? []).filter((p) => p.role);
+    const withRole = (resolvedProperties ?? []).filter(
+      (p) => p.role && !leftOut(p.slug)
+    );
     const justAdded = (p: { slug: string }) =>
       report.properties.added.some(
         (a) => a.profile === profile.slug && a.slug === p.slug
@@ -1776,12 +1799,6 @@ export async function reconcileWorkspaceFromDefinition(
 
   // ── 3. Views — find-or-create by name (bento/flow deferred) ─────────────────
   const installedBy = installer ? { installedByPackage: installer } : {};
-  const viewNameStamp = (metadata: unknown): string | null => {
-    const s = (metadata as Record<string, unknown> | null)?.[
-      VIEW_NAME_STAMP_KEY
-    ];
-    return typeof s === "string" ? s : null;
-  };
   const spaceViews =
     normalizedViews.length > 0
       ? await dbConn.query.views.findMany({
@@ -1819,6 +1836,13 @@ export async function reconcileWorkspaceFromDefinition(
     if (existing) {
       hold(viewKey);
       report.views.skipped.push(view.name);
+      continue;
+    }
+    if (
+      (view as { movedFrom?: unknown }).movedFrom &&
+      !opts.movedViewsChecked
+    ) {
+      (report.views.awaiting ??= []).push(view.name);
       continue;
     }
     // No type of the view is on this space: there is nothing for it to show,

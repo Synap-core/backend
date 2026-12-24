@@ -1,0 +1,11 @@
+# What the engine installs. requirements.txt is generated from this file:
+#   uv pip compile requirements.in --python-version 3.12 \
+#     --python-platform x86_64-manylinux_2_28 --only-binary :all: \
+#     --generate-hashes -o requirements.txt
+# (the arm64 resolution, aarch64-manylinux_2_28, gives the same file).
+faster-whisper==1.2.1
+# faster-whisper 1.2.1 opens audio with av.open(metadata_errors=...), which
+# PyAV 19 removed: every clip would fail to decode.
+av<19
+# faster-whisper 1.2.1 predates huggingface-hub 2.
+huggingface-hub<2

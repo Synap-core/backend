@@ -33,7 +33,7 @@
  */
 
 import type { Context } from "../../types/context.js";
-import { planPlaybookReconcile } from "./playbook-market-source.js";
+import type { TriggersOnUpdate } from "./playbook-activators.js";
 import {
   findArchivedTemplatePlaybookRow,
   findTemplatePlaybookRow,
@@ -79,8 +79,15 @@ export async function reconcileInstalledPlaybook(args: {
    * written, and reported `held`.
    */
   atStart?: boolean;
+  /**
+   * Give it the permissions this update adds to its list, and only those: one
+   * a person took away is not among them, so it stays away.
+   */
+  grant?: (added: string[]) => Promise<void>;
 }): Promise<InstalledPlaybookReconcileResult> {
-  const plan = planPlaybookReconcile(args);
+  const { planInstalledPlaybook } = await import("./template-triggers.js");
+  const plan = await planInstalledPlaybook(args);
+  const triggers: TriggersOnUpdate = plan.takesTriggers ? "take" : "keep";
   const base = {
     playbookId: args.row.id as string,
     name: (args.row.name as string) ?? "",
@@ -104,12 +111,25 @@ export async function reconcileInstalledPlaybook(args: {
     // denied/failed compile on an earlier pass, a rule its owner deleted).
     // Converge them; the write path below does it inside `playbooks.update`.
     if (!theirs && !args.dryRun) {
-      await convergeActivators(base.playbookId, args.ctx, args.atStart);
+      await convergeActivators(
+        base.playbookId,
+        args.ctx,
+        args.atStart,
+        triggers
+      );
     }
     return { ...base, kind: plan.kind };
   }
   const { playbooksRouter } = await import("../../routers/playbooks.js");
-  const res = (await playbooksRouter.createCaller(args.ctx).update({
+  // Before the row, so an update that stops in between still sees them as
+  // added. An agent's write may wait for a review: its come after.
+  const agent = !!args.ctx.agentUserId;
+  const grant = async () => {
+    if (plan.toolsAdded.length > 0) await args.grant?.(plan.toolsAdded);
+  };
+  if (!agent) await grant();
+  const ctx = { ...args.ctx, templateTriggers: triggers } as Context;
+  const res = (await playbooksRouter.createCaller(ctx).update({
     id: base.playbookId,
     ...plan.patch,
     ...(plan.metadata ? { metadata: plan.metadata } : {}),
@@ -122,6 +142,7 @@ export async function reconcileInstalledPlaybook(args: {
       kind: "proposed",
       ...(res.proposalId ? { proposalId: res.proposalId } : {}),
     };
+  if (agent) await grant();
   return { ...base, kind: plan.kind };
 }
 
@@ -129,7 +150,8 @@ export async function reconcileInstalledPlaybook(args: {
 async function convergeActivators(
   playbookId: string,
   ctx: Context,
-  atStart?: boolean
+  atStart: boolean | undefined,
+  triggers: TriggersOnUpdate
 ) {
   const userId = ctx.userId;
   if (!userId) return; // no actor to attribute a rule to — the next write converges
@@ -138,6 +160,7 @@ async function convergeActivators(
   await convergePlaybookActivatorsSafely({
     playbookId,
     userId,
+    triggers,
     ...(atStart ? { atStart } : {}),
   });
 }
@@ -152,6 +175,11 @@ export interface WorkspacePlaybooksReconcileReport {
   failed: Array<{ name: string; error: string }>;
   /** Names the template changed. This pass writes none: a rename is `offered`. */
   names?: TemplateNameChange[];
+  /**
+   * Playbooks this template takes over from another one, still there: they
+   * wait for the person, so the stamp does too.
+   */
+  moves?: string[];
 }
 
 /**
@@ -167,12 +195,13 @@ export interface WorkspacePlaybooksReconcileReport {
 export function playbookReportConverged(
   report: Pick<
     WorkspacePlaybooksReconcileReport,
-    "results" | "failed" | "missing" | "names"
+    "results" | "failed" | "missing" | "names" | "moves"
   >
 ): boolean {
   return (
     // A rename waits for an accepted update: a stamp would hide that update.
     !(report.names ?? []).some((n) => n.outcome === "offered") &&
+    !report.moves?.length &&
     report.failed.length === 0 &&
     report.missing.length === 0 &&
     report.results.every((r) => r.kind !== "proposed" && r.kind !== "held")
@@ -212,7 +241,20 @@ export async function reconcileWorkspacePlaybooksToTemplate(args: {
     atStart: true,
   } as unknown as Context;
 
-  const templatePlaybooks = await withSureFormerNames(args.templatePlaybooks);
+  const { planItemMoves, withoutItemsElsewhere } =
+    await import("../template-apply/template-item-moves.js");
+  const { moves } = args.workspaceId
+    ? await planItemMoves({
+        workspaceId: args.workspaceId,
+        packageSlug: args.packageSlug,
+        playbooks: args.templatePlaybooks,
+      })
+    : { moves: [] };
+  report.moves = moves.map((m) => m.from);
+  const templatePlaybooks = await withSureFormerNames(
+    withoutItemsElsewhere({ playbooks: args.templatePlaybooks }, moves)
+      .playbooks
+  );
   const { readTemplateNames, stampTemplateNames } =
     await import("@synap/database");
   const names = await readTemplateNames(db, {

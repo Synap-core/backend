@@ -136,6 +136,7 @@ import {
   stageRunnerSchema,
   requiresSchema,
 } from "../schemas/playbook-runner.js";
+import type { TriggersOnUpdate } from "../services/playbooks/playbook-activators.js";
 import { recordPlaybookVersion } from "../services/playbooks/playbook-versions.js";
 import { resolveStageUses } from "../services/playbooks/stage-uses.js";
 import {
@@ -379,7 +380,8 @@ async function resolveVisibleSubjectId(
   if (subj) return subj.id;
   throw new TRPCError({
     code: "NOT_FOUND",
-    message: `Subject entity ${subjectId} not found in this workspace`,
+    message:
+      "The record you chose can’t be used in this space: it is kept in another one, or it no longer exists.",
   });
 }
 
@@ -626,8 +628,19 @@ function foldScheduleOrRefuse(
  * nobody accepting anything: its activator pass may start nothing. Set on the
  * context by those passes only; no client can.
  */
-const startPassOf = (ctx: unknown): { atStart?: true } =>
-  (ctx as { atStart?: boolean }).atStart === true ? { atStart: true } : {};
+const startPassOf = (
+  ctx: unknown
+): { atStart?: true; triggers?: TriggersOnUpdate } => {
+  const { atStart, templateTriggers } = ctx as {
+    atStart?: boolean;
+    /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
+    templateTriggers?: TriggersOnUpdate;
+  };
+  return {
+    ...(atStart === true ? { atStart: true as const } : {}),
+    ...(templateTriggers ? { triggers: templateTriggers } : {}),
+  };
+};
 
 /**
  * Converge a playbook's activator rules after its definition or status landed
@@ -635,7 +648,12 @@ const startPassOf = (ctx: unknown): { atStart?: true } =>
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null; atStart?: true }
+  actor: {
+    userId: string;
+    agentUserId?: string | null;
+    atStart?: true;
+    triggers?: TriggersOnUpdate;
+  }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");

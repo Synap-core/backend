@@ -74,10 +74,16 @@ vi.mock("./capabilities/resolve-workspace-template.js", () => ({
 }));
 
 import { allSchemaTables, pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
+import {
+  AUTOMATION_DOORS,
+  removeAutomations,
+} from "../__tests__/remove-as-a-person.js";
 import { applyPackagePostWorkspace } from "./package-apply-post-workspace.js";
 import {
   applyItemChoices,
+  itemsWaiting,
   readTemplateItems,
+  schedulesLeftOn,
 } from "./template-apply/template-items.js";
 import {
   AS_INSTALLED_KEY,
@@ -87,6 +93,7 @@ import { previewSpaceTemplateUpdate } from "./package-updates/space-update-previ
 import { spaceUpdatePreviewRows } from "./package-updates/space-update-preview-rows.js";
 import {
   failedItemLines,
+  leftOutLines,
   postWorkspaceLayersConverged,
 } from "./capabilities/install-layers.js";
 import { RUNS_THEIRS } from "./automations/template-automation-row.js";
@@ -261,9 +268,11 @@ describe("a template re-apply keeps an existing automation's status", () => {
         } as never,
       });
     const names = async () =>
-      (await q<{ name: string }>(`select name from automations`)).rows.map(
-        (r) => r.name
-      );
+      (
+        await q<{ name: string }>(
+          `select name from automations where status <> 'archived'`
+        )
+      ).rows.map((r) => r.name);
     const EDIT = `update automations set trigger_config = '{"eventPattern":"mine"}'::jsonb`;
     const choices = (automations = [automation(2)]) =>
       readTemplateItems({
@@ -273,6 +282,7 @@ describe("a template re-apply keeps an existing automation's status", () => {
         playbooks: [],
         capabilities: undefined,
         automations: automations as never,
+        rules: undefined,
       });
     const answer = async (tick: boolean) => {
       const items = await choices();
@@ -315,15 +325,18 @@ describe("a template re-apply keeps an existing automation's status", () => {
       expect(await answer(false)).toEqual(["maybe-edited"]);
     });
 
-    it("deleted: not brought back, unless ticked", async () => {
-      await install(1);
-      await q(`delete from automations`);
-      await install(2);
-      expect(await names()).toEqual([]);
-      expect(await answer(true)).toEqual(["removed"]);
-      await install(2);
-      expect(await names()).toEqual(["Weekly digest"]);
-    });
+    it.each(AUTOMATION_DOORS)(
+      "taken away (%s): not brought back, unless ticked",
+      async (door) => {
+        await install(1);
+        await removeAutomations(PERSON, door);
+        await install(2);
+        expect(await names()).toEqual([]);
+        expect(await answer(true)).toEqual(["removed"]);
+        await install(2);
+        expect(await names()).toEqual(["Weekly digest"]);
+      }
+    );
 
     it("a person's own of the same name is left alone, with no box", async () => {
       await q(
@@ -377,6 +390,25 @@ describe("a template re-apply keeps an existing automation's status", () => {
         await install(2);
         expect((await row()).trigger_config.eventPattern).toBe("mine");
         expect((await choices()).left.map((l) => l.why)).toEqual(["edited"]);
+      }
+    );
+
+    it.each(AUTOMATION_DOORS)(
+      "an apply that stops half way: one taken away (%s) before the second yes stays away",
+      async (door) => {
+        // The pod stops once the automations are written, before it records
+        // that all of them are.
+        await h.client!.exec(
+          `create function trial_stop() returns trigger language plpgsql as $$ begin raise exception 'the pod stopped here'; end $$;
+           create trigger trial_stop before update on workspaces for each row
+             when ((new.settings #> '{templateGiven,acme/pack,given}') ? 'automations:') execute function trial_stop()`
+        );
+        await expect(install(1)).rejects.toThrow();
+        expect(await names()).toEqual(["Digest"]);
+        await removeAutomations(PERSON, door);
+        await h.client!.exec(`drop trigger trial_stop on workspaces`);
+        await install(1);
+        expect(await names()).toEqual([]);
       }
     );
 
@@ -473,12 +505,179 @@ describe("a template re-apply keeps an existing automation's status", () => {
       ]);
     });
 
+    it.each(AUTOMATION_DOORS)(
+      "a button on an automation the person took away (%s) is left out and named, and the rest arrives",
+      async (door) => {
+        const send = () =>
+          applyPackagePostWorkspace({
+            workspaceId: WS,
+            userId: PERSON,
+            body: {
+              automations: [automation(1)],
+              actionPlacements: [
+                {
+                  profileSlug: "deal",
+                  surface: "entity-detail",
+                  kind: "automation",
+                  ref: "Digest",
+                  label: "Send it",
+                },
+              ],
+              skills: ["system/none/none"],
+              _meta: { slug: "acme/pack" },
+            } as never,
+          });
+        expect((await send()).buttons).toBeUndefined();
+        await removeAutomations(PERSON, door);
+        const bag = await send();
+        expect(bag.buttons).toEqual([
+          {
+            name: "Send it",
+            status: "kept",
+            message:
+              door === "archive"
+                ? "its automation is archived"
+                : "its automation was deleted",
+          },
+        ]);
+        expect(leftOutLines(bag)).toEqual([
+          expect.stringMatching(/^Button "Send it" left out: its automation/),
+        ]);
+        // What comes after the buttons still ran.
+        expect(bag).toHaveProperty("skills");
+      }
+    );
+
     it("one that cannot be created is named in the result, with why", async () => {
       const bag = await install("Nowhere");
       expect(failedItemLines(bag)).toEqual([
         expect.stringMatching(/^automations:Digest: .*Nowhere/s),
       ]);
       expect((await q(`select id from automations`)).rows).toEqual([]);
+    });
+  });
+
+  describe("a schedule the template moved into its playbook", () => {
+    const old = {
+      name: "Every morning",
+      status: "active" as const,
+      triggerType: "cron" as const,
+      triggerConfig: { expression: "0 8 * * *" },
+      flowDefinition: {
+        nodes: [
+          {
+            id: "run",
+            type: "playbook_run",
+            position: { x: 0, y: 0 },
+            data: { playbookName: "Brief" },
+          },
+        ],
+        edges: [],
+      },
+    };
+    const V1 = {
+      playbooks: [{ name: "Brief", goalTemplate: "Brief the day" }],
+      automations: [old],
+      _meta: { slug: "acme/pack" },
+    };
+    const V2 = {
+      playbooks: [
+        {
+          ...V1.playbooks[0]!,
+          activators: [{ on: "schedule", cron: "0 8 * * *", mode: "propose" }],
+        },
+      ],
+      _meta: V1._meta,
+    };
+    const install = (body: object) =>
+      applyPackagePostWorkspace({
+        workspaceId: WS,
+        userId: PERSON,
+        body: body as never,
+      });
+    const status = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from automations where name = 'Every morning'`
+        )
+      ).rows[0]!.status;
+    const read = () =>
+      readTemplateItems({
+        workspaceId: WS,
+        packageSlug: "acme/pack",
+        definition: {},
+        playbooks: V2.playbooks,
+        capabilities: undefined,
+        automations: undefined,
+        rules: undefined,
+      });
+    const LINE =
+      'Automation "Every morning" is switched off: playbook "Brief" now starts on its own schedule';
+
+    beforeEach(async () => {
+      await h.client!.exec(
+        `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+      );
+      await install(V1);
+      expect(await status()).toBe("active");
+    });
+
+    it("nobody changed the old one: the page says it stops, and only one runs", async () => {
+      const preview = await previewSpaceTemplateUpdate({
+        userId: PERSON,
+        workspaceId: WS,
+        slug: "acme/pack",
+        installedVersion: null,
+        targetVersion: "2.0.0",
+        body: V2,
+      });
+      expect(preview.unread).toBeUndefined();
+      expect(preview.changes!.alsoChanged).toEqual([LINE]);
+      expect((await read()).left).toEqual([]);
+
+      const bag = await install(V2);
+      expect(bag.movedSchedules, JSON.stringify(bag)).toEqual([
+        { name: LINE, status: "updated" },
+      ]);
+      expect(await status()).toBe("paused");
+      // A person who turns it back on keeps it.
+      await q(
+        `update automations set status = 'active' where name = 'Every morning'`
+      );
+      await install(V2);
+      expect(await status()).toBe("active");
+    });
+
+    it("one a person changed is asked about, and stops only on their yes", async () => {
+      await q(
+        `update automations set trigger_config = '{"expression":"0 18 * * *"}'::jsonb where name = 'Every morning'`
+      );
+      await install(V2);
+      expect(await status()).toBe("active");
+      const items = await read();
+      expect(items.left.map((l) => [l.why, l.label])).toEqual([
+        ["edited", LINE],
+      ]);
+      // Accepted with no answer: it is listed. Left unticked: it is said.
+      expect(itemsWaiting(items)).toEqual([`Waits for your choice: ${LINE}`]);
+      expect(schedulesLeftOn(items, new Set())).toEqual([
+        expect.stringMatching(/"Every morning".*both run/),
+      ]);
+      expect(
+        schedulesLeftOn(items, new Set(items.left.map((l) => l.id)))
+      ).toEqual([]);
+      await applyItemChoices({
+        userId: PERSON,
+        ids: items.left.map((l) => l.id),
+        spaces: [{ workspaceId: WS, packageSlug: "acme/pack", items }],
+      });
+      await install(V2);
+      expect(await status()).toBe("paused");
+    });
+
+    it("the old one goes on while the playbook does not start by itself", async () => {
+      await install({ ...V1, automations: undefined });
+      expect(await status()).toBe("active");
     });
   });
 

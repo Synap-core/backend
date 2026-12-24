@@ -9,41 +9,40 @@
  *
  * Rungs, one decision each:
  *  1. Who: the AI, and the person it acts for.
- *  2. How much: the preset radio. Normal is pre-selected on a first connect
- *     (the declared AI default); Ask first; Read & suggest. Full access only
- *     for a person's own key, never for an AI.
- *  3. Where: "All spaces", or the spaces chosen, as one chip opening a menu.
- *  4. Always asks you: read-only, the kinds of act the AI preset holds only
- *     to ask (`AI_PRESET_ALWAYS_ASKS`: connecting, sharing, members), plus
- *     what its posture or the pod's Careful mode adds; the pod's mode as a
- *     door that opens in a new tab (the draft stays).
- *  5. One sentence of what Save changes, then Save (offered only when it
+ *  2. Role (founder, 22 Dec 2026): the built-in roles and the pod's own
+ *     (never Full access). The one on is the one the pod says it HOLDS
+ *     (`grantRoles.holders`); changed since, none is on and it reads
+ *     "{Role} · customised".
+ *  3. Where: "All spaces", or the spaces chosen. A role that names its spaces
+ *     locks it ("{Space} only").
+ *  4. How its writes land: a setting of its own (the agent's posture,
+ *     `WriteModeChoice`), which Read & suggest pre-sets to asking first.
+ *  5. Always asks you: read-only (`AI_PRESET_ALWAYS_ASKS`), plus what its
+ *     posture or the pod's Careful mode adds; the pod's mode as a door that
+ *     opens in a new tab (the draft stays).
+ *  6. One sentence of what Save changes, then Save (offered only when it
  *     changes something; on a first connect it is Connect).
  * Only under Customise: the area levels (`AccessEditor`), then "By kind…"
- * (`KeyPermissionsModal`, the old grid), then how its changes land (the
- * posture, `WriteModeChoice`). The grid never shows by default.
+ * (`KeyPermissionsModal`, the old grid). The grid never shows by default.
  *
- * Saved, for EVERY agent (Synap AI included), through the one write door of
- * an AI's limit: `access.change {kind: 'grants'}` with the agent as holder
- * (#2226: it writes every live key, releases the hold the fold put on a held
- * agent and clears its "Review this AI's access" row); then its posture
- * (`agentUsers.setPosture`). A key that is no agent's (a person's own) is
- * saved with `apiKeys.setGrants`. Each only when it changed, all with the
- * proof of presence. An older pod that refuses an agent's grants
- * (BAD_REQUEST) falls back to the key's own door when the chooser has the
- * key, else to the area editor. A failed save says why (`WriteRefusal`).
- * The rules are `agent-access-model`; this file only draws them. The "How
- * much" radio is the one preset row (`PresetRadio`).
+ * Saved, for EVERY agent (Synap AI included): the role through
+ * `access.change {kind: 'role'}` (the pod builds the grant, writes every live
+ * key, releases a held agent and records the role; it may file a proposal
+ * instead), then the posture (`agentUsers.setPosture`). Each only when it
+ * changed, with the proof of presence. A failed save says why
+ * (`WriteRefusal`). The rules are `agent-access-model`; this file only draws
+ * them.
  *
  * The draft lives in `AgentAccessChooser`, which stays mounted while a
  * Customise editor is open (HeroUI unmounts a closed modal's children), so
  * the person's unsaved pick, places and posture come back with them. It is
  * keyed by what is saved: when an editor saved something, the chooser
- * restarts from the new grants (every editor's close refreshes them).
+ * restarts from it.
  *
- * States: reading its posture = a skeleton; a failed read = the failure with
- * Retry, never a guessed preset; a failed spaces read keeps "All spaces" and
- * says it could not list them; By area… shows its own loading and failure.
+ * States: reading its posture or the roles = a skeleton; a failed read = the
+ * failure with Retry, never a guessed role; a failed spaces read keeps "All
+ * spaces" and says it could not list them; By area… shows its own loading and
+ * failure.
  */
 
 import {
@@ -69,6 +68,7 @@ import {
 } from "@synap-core/types/agents";
 import { podModeWords } from "@synap-core/types/governance-rules";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import type { GrantRole } from "@synap-core/types/grants";
 import { writeModeLabel } from "../../../lib/agent-writes/agent-writes";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { navHref } from "../../../lib/console-nav";
@@ -84,22 +84,31 @@ import { PresetRadio } from "./access-preset-radio";
 import { WriteModeChoice } from "../write-mode-choice";
 import { AccessEditor } from "./access-editor";
 import { useHolderAccess, type HolderRef } from "./access-summary";
-import { andList, type AccessReadingLike } from "./access-view";
+import { andList, areaWord, type AccessReadingLike } from "./access-view";
 import { ACCESS_CATALOGS } from "./copy";
 import { AGENT_ACCESS_CATALOGS } from "./agent-access-copy";
+import { useRolesData } from "../../(admin)/permissions/_lib/use-roles";
 import {
+  STANDARD_ROLE_ID,
+  heldRoleLabel,
+  roleLine,
+  roleName,
+  roleOfAgent,
+  roleWhere,
+  type HeldRole,
+} from "./roles";
+import { ROLES_CATALOGS } from "./roles-copy";
+import {
+  aiRoles,
   alwaysAsks,
-  chooserPicks,
   chooserSentence,
   chooserStart,
   chooserWrites,
-  draftOfPick,
-  isPresetRefusal,
-  pickOf,
+  pickRole,
+  roleSpaces,
   whereOfSelection,
   whereWords,
   type AccessDraft,
-  type AccessPick,
   type LiveGrant,
   type PostureChoice,
 } from "./agent-access-model";
@@ -107,23 +116,17 @@ import {
 export interface AgentAccessChooserProps {
   /**
    * The AI's one key when the screen has it (Synap AI's pod-held key): By
-   * kind… edits it, and an older pod without the agent door saves on it.
-   * A person's own key: the key the chooser sets.
+   * kind… edits it.
    */
   keyId?: string | null;
-  /**
-   * The agent whose access and posture it sets (saved through
-   * `access.change` with it as holder); null for a key that is no agent's.
-   */
-  agentUserId: string | null;
+  /** The agent whose role and posture it sets. */
+  agentUserId: string;
   /** The AI's name ("Synap AI"). */
   name: string;
   /** The person it acts for; null = the viewer ("Acts for you"). */
   actsFor?: string | null;
   /** The key's live grants, as its read serves them ([] = none yet). */
   grants: readonly LiveGrant[];
-  /** A person's own key: Full access may be offered. Never for an AI. */
-  personKey?: boolean;
   /** `dialog` (a Change button's) or `inline` (a page's own section). */
   variant?: "dialog" | "inline";
   /** The dialog's open state (it stays mounted to close). */
@@ -144,12 +147,13 @@ interface HeldDraft {
   readonly customising: boolean;
 }
 
-/** What is saved now, as one key: grants and posture. */
+/** What is saved now, as one key: grants, posture and the role held. */
 function savedKey(
   grants: readonly LiveGrant[],
-  posture: PostureChoice
+  posture: PostureChoice,
+  held: HeldRole | undefined
 ): string {
-  return JSON.stringify([grants, posture]);
+  return JSON.stringify([grants, posture, held ?? null]);
 }
 
 type Utils = ReturnType<typeof trpc.useUtils>;
@@ -160,14 +164,14 @@ type Utils = ReturnType<typeof trpc.useUtils>;
  * `synapAi.status` or `apiKeys.list`, the panels `access.*`, Needs you the
  * "Review this AI's access" row (`signals`).
  */
-function refreshAccess(utils: Utils, agentUserId: string | null) {
+function refreshAccess(utils: Utils, agentUserId: string) {
   void utils.synapAi.status.invalidate();
   void utils.access.forHolder.invalidate();
   void utils.access.refused.invalidate();
   void utils.apiKeys.list.invalidate();
   void utils.grantRoles.holders.invalidate();
   void utils.signals.invalidate();
-  if (agentUserId) void utils.agentUsers.governance.invalidate({ agentUserId });
+  void utils.agentUsers.governance.invalidate({ agentUserId });
 }
 
 export function AgentAccessChooser(props: AgentAccessChooserProps) {
@@ -195,7 +199,7 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
       variant={variant}
       held={held}
       onHeld={setHeld}
-      onAreas={holder ? () => setEditor("areas") : undefined}
+      onAreas={() => setEditor("areas")}
       onByKind={props.keyId ? () => setEditor("byKind") : undefined}
     />
   );
@@ -211,14 +215,14 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
           scrollBehavior="inside"
         >
           <ModalContent>
-            <ModalHeader className="text-[15px]">
+            <ModalHeader className="type-body">
               {t("chooser.title", { name: props.name })}
             </ModalHeader>
             {body}
           </ModalContent>
         </Modal>
       )}
-      {editor === "areas" && holder ? (
+      {editor === "areas" ? (
         <AreasEditor
           holder={holder}
           name={props.name}
@@ -242,9 +246,10 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
  * Whose reading Customise › By area edits: the one key when the screen has
  * it (Synap AI's access IS its key, decision 9bd40dfc), else the agent.
  */
-function chooserHolder(props: AgentAccessChooserProps): HolderRef | null {
-  if (props.keyId) return { kind: "key", id: props.keyId };
-  return props.agentUserId ? { kind: "agent", id: props.agentUserId } : null;
+function chooserHolder(props: AgentAccessChooserProps): HolderRef {
+  return props.keyId
+    ? { kind: "key", id: props.keyId }
+    : { kind: "agent", id: props.agentUserId };
 }
 
 /**
@@ -279,7 +284,7 @@ function AreasEditor({
       data-testid="chooser-areas-pending"
     >
       <ModalContent>
-        <ModalHeader className="text-[15px]">
+        <ModalHeader className="type-body">
           {t("chooser.title", { name })}
         </ModalHeader>
         <ModalBody>
@@ -306,20 +311,21 @@ function AreasEditor({
   );
 }
 
-/** Reads what it needs (its posture), then the form on what it has now. */
+/** Reads what it needs (its posture, the roles), then the form on it. */
 function ChooserBody(
   props: AgentAccessChooserProps & {
     variant: "dialog" | "inline";
     held: HeldDraft | null;
     onHeld: (h: HeldDraft) => void;
-    onAreas?: () => void;
+    onAreas: () => void;
     onByKind?: () => void;
   }
 ) {
   const t = useT(AGENT_ACCESS_CATALOGS);
+  const { roles, stored, held } = useRolesData({ people: false });
   const gov = trpc.agentUsers.governance.useQuery(
-    { agentUserId: props.agentUserId ?? "" },
-    { enabled: !!props.agentUserId, staleTime: 60_000, retry: false }
+    { agentUserId: props.agentUserId },
+    { staleTime: 60_000, retry: false }
   );
   const wrap = (node: ReactNode) =>
     props.variant === "dialog" ? (
@@ -327,7 +333,7 @@ function ChooserBody(
     ) : (
       <div className="flex flex-col gap-5">{node}</div>
     );
-  if (props.agentUserId && gov.isLoading)
+  if (gov.isLoading || stored.isLoading || held.isLoading)
     return wrap(
       <div
         role="status"
@@ -335,20 +341,30 @@ function ChooserBody(
         className="h-40 rounded-lg bg-foreground/[0.04] shimmer-pulse"
       />
     );
-  if (props.agentUserId && (gov.isError || !gov.data))
+  if (gov.isError || !gov.data || !stored.data || !held.data)
     return wrap(
       <ResourceRowError
         message={t("chooser.loadFailed")}
-        onRetry={() => void gov.refetch()}
+        onRetry={() => {
+          void gov.refetch();
+          void stored.refetch();
+          void held.refetch();
+        }}
       />
     );
-  const stored = (
-    gov.data as { postures?: { pod?: string | null } } | undefined
-  )?.postures?.pod;
-  const posture: PostureChoice = isAgentWriteMode(stored)
-    ? agentPostureOfWriteMode(stored)
+  const pod = (gov.data as { postures?: { pod?: string | null } }).postures
+    ?.pod;
+  const posture: PostureChoice = isAgentWriteMode(pod)
+    ? agentPostureOfWriteMode(pod)
     : null;
-  return <ChooserForm {...props} posture={posture} />;
+  return (
+    <ChooserForm
+      {...props}
+      posture={posture}
+      roles={roles}
+      heldRole={roleOfAgent(held.data.roles, props.agentUserId)}
+    />
+  );
 }
 
 function modeOfPosture(posture: PostureChoice): AgentWriteMode {
@@ -359,23 +375,26 @@ function ChooserForm(
   props: AgentAccessChooserProps & {
     variant: "dialog" | "inline";
     posture: PostureChoice;
+    roles: readonly GrantRole[];
+    heldRole: HeldRole | undefined;
     held: HeldDraft | null;
     onHeld: (h: HeldDraft) => void;
-    onAreas?: () => void;
+    onAreas: () => void;
     onByKind?: () => void;
   }
 ) {
   const t = useT(AGENT_ACCESS_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const start = useMemo(
-    () => chooserStart(props.grants, props.posture),
-    [props.grants, props.posture]
+    () => chooserStart(props.grants, props.posture, props.heldRole),
+    [props.grants, props.posture, props.heldRole]
   );
   // The draft follows what is saved: kept while it is the same (an editor
   // opened and closed with no save), restarted from it once it moved.
-  const key = savedKey(props.grants, props.posture);
+  const key = savedKey(props.grants, props.posture, props.heldRole);
   const kept = props.held?.key === key ? props.held : null;
   const draft = kept?.draft ?? start;
   const customising = kept?.customising ?? false;
@@ -414,37 +433,48 @@ function ChooserForm(
       },
       spaceName
     );
+  const offered = aiRoles(props.roles);
+  const picked = offered.find((r) => r.id === draft.role);
+  const lockedSpaces = roleSpaces(picked);
+  const roleWords = {
+    area: (id: Parameters<typeof areaWord>[1]) => areaWord(ta, id),
+    and: (items: string[]) => andList(ta, items),
+  };
+  const spacesChip = (role: GrantRole) =>
+    roleWhere(tr, roleWords.and, role.grant, spaceName).chip!;
   const chip =
-    draft.where.kind === "all"
-      ? t("chooser.where.all")
-      : t("chooser.where.only", { spaces: where(draft.where) });
+    picked && lockedSpaces
+      ? spacesChip(picked)
+      : draft.where.kind === "all"
+        ? t("chooser.where.all")
+        : t("chooser.where.only", { spaces: where(draft.where) });
+  // Held, but changed since: the pod's own word, "Normal · customised".
+  const heldNow = props.roles.find((r) => r.id === props.heldRole?.roleId);
+  const customNote =
+    props.heldRole && heldNow && props.heldRole.state !== "holds"
+      ? t("chooser.role.drifted", {
+          role: heldRoleLabel(tr, props.heldRole, heldNow),
+        })
+      : t("chooser.custom");
 
-  const pick = pickOf(draft);
-  const picks = chooserPicks({ personKey: !!props.personKey });
   const mode = podMode.data?.mode ?? null;
   const asks = alwaysAsks({ posture: draft.posture, podMode: mode });
   const modeWords = podModeWords({ locale });
-  const sentence = chooserSentence(start, draft);
-  const writes = chooserWrites(start, draft);
+  const sentence = chooserSentence(start, draft, picked);
+  const writes = chooserWrites(start, draft, picked);
   const changed = sentence.kind !== "none";
-  const presetName = (p: AccessPick) => t(`chooser.preset.${p}.name`);
   const line =
     sentence.kind === "none"
       ? t("chooser.change.none")
-      : sentence.kind === "preset"
-        ? t("chooser.change.preset", {
-            preset: presetName(sentence.pick),
+      : sentence.kind === "role"
+        ? t("chooser.change.role", {
+            role: roleName(tr, picked!),
             where: where(sentence.where),
           })
-        : sentence.kind === "custom"
-          ? t("chooser.change.custom", {
-              name: props.name,
-              where: where(sentence.where),
-            })
-          : t("chooser.change.posture", {
-              name: props.name,
-              mode: writeModeLabel(modeOfPosture(sentence.posture)),
-            });
+        : t("chooser.change.posture", {
+            name: props.name,
+            mode: writeModeLabel(modeOfPosture(sentence.posture)),
+          });
 
   /** A refusal as the person reads it: our title, the pod's typed reason. */
   function refused(err: unknown, title: string): boolean {
@@ -464,35 +494,28 @@ function ChooserForm(
     const failedTitle = t("chooser.failed", { name: props.name });
     let outcome: "applied" | "proposed" = "applied";
     try {
-      if (writes.grants)
-        outcome = await grantsWriter.save({
-          agentUserId: props.agentUserId,
-          keyId: props.keyId,
-          grants: writes.grants,
-        });
+      if (writes.role)
+        outcome = await grantsWriter.saveRole(props.agentUserId, writes.role);
     } catch (err) {
       refreshAccess(utils, props.agentUserId);
-      // An older pod with no key here sets an agent by area only: its area
-      // editor, the existing door; nothing else was sent.
-      if (isPresetRefusal(err) && props.agentUserId && props.onAreas) {
-        setError({
-          title: failedTitle,
-          detail: t("chooser.agent.byArea"),
-        });
-        props.onAreas();
-        return;
-      }
       refused(err, failedTitle);
       return;
     }
     try {
-      if (writes.posture && props.agentUserId)
+      if (writes.posture)
         await setPosture.mutateAsync({
           agentUserId: props.agentUserId,
           posture: writes.posture.value,
         });
     } catch (err) {
-      refused(err, t("chooser.postureFailed"));
+      refused(
+        err,
+        outcome === "proposed"
+          ? t("chooser.proposedWritesFailed")
+          : writes.role
+            ? t("chooser.postureFailed")
+            : failedTitle
+      );
       return;
     } finally {
       refreshAccess(utils, props.agentUserId);
@@ -500,7 +523,9 @@ function ChooserForm(
     addToast({
       title:
         outcome === "proposed"
-          ? t("chooser.proposed")
+          ? writes.posture
+            ? t("chooser.proposedWrites")
+            : t("chooser.proposed")
           : start.firstConnect
             ? t("chooser.connected", { name: props.name })
             : t("chooser.saved", { name: props.name }),
@@ -512,7 +537,7 @@ function ChooserForm(
 
   const content = (
     <>
-      <p className="flex items-center gap-1.5 text-[12.5px] text-foreground/70">
+      <p className="flex items-center gap-1.5 type-meta text-foreground/70">
         <ShieldCheck aria-hidden className="h-3.5 w-3.5 shrink-0" />
         {props.actsFor
           ? t("chooser.who", { person: props.actsFor })
@@ -520,64 +545,93 @@ function ChooserForm(
       </p>
 
       <PresetRadio
-        label={t("chooser.howMuch")}
-        value={pick}
+        label={t("chooser.role")}
+        value={picked?.id ?? null}
         isDisabled={pending}
-        customNote={t("chooser.custom")}
-        options={picks.map((p) => ({
-          id: p,
-          name: presetName(p),
-          line: t(`chooser.preset.${p}.line`),
-          recommended: p === "normal" ? t("chooser.recommended") : undefined,
-        }))}
-        onChange={(v) => {
-          const next = picks.find((p) => p === v);
-          if (next) setDraft(draftOfPick(next, draft.where));
-        }}
+        customNote={customNote}
+        options={offered.map((r) => {
+          const own = roleLine(tr, r, roleWords);
+          return {
+            id: r.id,
+            name: roleName(tr, r),
+            line: roleSpaces(r)
+              ? tr("role.summary.join", { head: own, tail: spacesChip(r) })
+              : own,
+            recommended:
+              r.id === STANDARD_ROLE_ID ? t("chooser.recommended") : undefined,
+          };
+        })}
+        onChange={(id) => setDraft((d) => pickRole(d, start, id))}
       />
 
       <div className="flex flex-col gap-1.5">
         <p className="text-small text-foreground/65">{t("chooser.where")}</p>
-        <div>
-          <Dropdown>
-            <DropdownTrigger>
-              <Button
-                size="sm"
-                radius="md"
-                variant="flat"
-                isDisabled={pending}
-                endContent={<ChevronDown aria-hidden className="h-3.5 w-3.5" />}
-                data-testid="chooser-where"
+        {lockedSpaces ? (
+          <p
+            className="type-meta text-foreground/85"
+            data-testid="chooser-where-locked"
+          >
+            {chip}
+            <span className="block type-meta text-foreground/65">
+              {t("chooser.where.locked")}
+            </span>
+          </p>
+        ) : (
+          <div>
+            <Dropdown>
+              <DropdownTrigger>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="flat"
+                  isDisabled={pending || !picked}
+                  endContent={
+                    <ChevronDown aria-hidden className="h-3.5 w-3.5" />
+                  }
+                  data-testid="chooser-where"
+                >
+                  {chip}
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu
+                aria-label={t("chooser.where.menu")}
+                selectionMode="multiple"
+                closeOnSelect={false}
+                selectedKeys={
+                  draft.where.kind === "all"
+                    ? new Set([ALL_KEY])
+                    : new Set(draft.where.ids)
+                }
+                onSelectionChange={(keys) => {
+                  const selected =
+                    keys === "all"
+                      ? [ALL_KEY]
+                      : [...keys].map((k) => String(k));
+                  setDraft((d) => ({
+                    ...d,
+                    where: whereOfSelection(d.where, selected, ALL_KEY),
+                  }));
+                }}
+                items={[
+                  { id: ALL_KEY, name: t("chooser.where.all") },
+                  ...(spaces.data ?? []).map((w) => ({
+                    id: w.id,
+                    name: w.name,
+                  })),
+                ]}
               >
-                {chip}
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu
-              aria-label={t("chooser.where.menu")}
-              selectionMode="multiple"
-              closeOnSelect={false}
-              selectedKeys={
-                draft.where.kind === "all"
-                  ? new Set([ALL_KEY])
-                  : new Set(draft.where.ids)
-              }
-              onSelectionChange={(keys) => {
-                const selected =
-                  keys === "all" ? [ALL_KEY] : [...keys].map((k) => String(k));
-                setDraft((d) => ({
-                  ...d,
-                  where: whereOfSelection(d.where, selected, ALL_KEY),
-                }));
-              }}
-              items={[
-                { id: ALL_KEY, name: t("chooser.where.all") },
-                ...(spaces.data ?? []).map((w) => ({ id: w.id, name: w.name })),
-              ]}
-            >
-              {(item) => <DropdownItem key={item.id}>{item.name}</DropdownItem>}
-            </DropdownMenu>
-          </Dropdown>
-        </div>
+                {(item) => (
+                  <DropdownItem key={item.id}>{item.name}</DropdownItem>
+                )}
+              </DropdownMenu>
+            </Dropdown>
+          </div>
+        )}
+        {!picked && !lockedSpaces ? (
+          <p className="type-meta text-foreground/65">
+            {t("chooser.where.needsRole")}
+          </p>
+        ) : null}
         {spaces.isError ? (
           <ResourceRowError
             compact
@@ -587,9 +641,26 @@ function ChooserForm(
         ) : null}
       </div>
 
+      <div className="flex flex-col gap-1.5" data-testid="chooser-writes">
+        <p className="text-small text-foreground/65">{t("chooser.writes")}</p>
+        <WriteModeChoice
+          showAll
+          label={t("chooser.writes")}
+          value={modeOfPosture(draft.posture)}
+          isDisabled={pending}
+          onChange={(m) =>
+            setDraft((d) => ({
+              ...d,
+              posture: agentPostureOfWriteMode(m),
+              postureSet: true,
+            }))
+          }
+        />
+      </div>
+
       <div className="flex flex-col gap-1.5" data-testid="chooser-asks">
         <p className="text-small text-foreground/65">{t("chooser.asks")}</p>
-        <ul className="flex flex-col gap-0.5 text-[12.5px] text-foreground/85">
+        <ul className="flex flex-col gap-0.5 type-meta text-foreground/85">
           {asks.map((a) => (
             <li key={a}>
               {a === "structure"
@@ -609,7 +680,7 @@ function ChooserForm(
           href={navHref("settings")}
           target="_blank"
           rel="noopener"
-          className="self-start rounded-sm text-[12px] text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="self-start rounded-sm type-meta text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           data-testid="chooser-mode-door"
         >
           {mode
@@ -626,7 +697,7 @@ function ChooserForm(
             radius="md"
             aria-expanded={customising}
             onPress={() => setCustomising((c) => !c)}
-            className="px-0 text-[12.5px] text-foreground/75"
+            className="px-0 type-meta text-foreground/75"
             data-testid="chooser-customise"
           >
             {customising ? t("chooser.customise.hide") : t("chooser.customise")}
@@ -637,31 +708,16 @@ function ChooserForm(
             className="flex flex-col gap-3 border-l border-foreground/10 pl-3"
             data-testid="chooser-customise-body"
           >
-            {props.onAreas ? (
-              <CustomiseDoor
-                label={t("chooser.customise.areas")}
-                line={t("chooser.customise.areas.line")}
-                onPress={props.onAreas}
-              />
-            ) : null}
+            <CustomiseDoor
+              label={t("chooser.customise.areas")}
+              line={t("chooser.customise.areas.line")}
+              onPress={props.onAreas}
+            />
             {props.onByKind ? (
               <CustomiseDoor
                 label={t("chooser.customise.byKind")}
                 line={t("chooser.customise.byKind.line")}
                 onPress={props.onByKind}
-              />
-            ) : null}
-            {props.agentUserId ? (
-              <WriteModeChoice
-                label={t("chooser.customise.posture")}
-                value={modeOfPosture(draft.posture)}
-                isDisabled={pending}
-                onChange={(m) =>
-                  setDraft((d) => ({
-                    ...d,
-                    posture: agentPostureOfWriteMode(m),
-                  }))
-                }
               />
             ) : null}
           </div>
@@ -673,7 +729,7 @@ function ChooserForm(
   const footer = (
     <>
       <p
-        className="text-[12.5px] text-foreground/85"
+        className="type-meta text-foreground/85"
         aria-live="polite"
         data-testid="chooser-sentence"
       >
@@ -738,7 +794,7 @@ function CustomiseDoor({
       <Button size="sm" variant="flat" radius="md" onPress={onPress}>
         {label}
       </Button>
-      <span className="text-[12px] text-foreground/65">{line}</span>
+      <span className="type-meta text-foreground/65">{line}</span>
     </div>
   );
 }

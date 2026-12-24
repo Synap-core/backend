@@ -159,7 +159,10 @@ import {
   settleRunTurnPersisted,
 } from "../run-turn-end.js";
 import { JUDGE_RETRY_AFTER_MS } from "../../playbooks/stage-gate.js";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  eventOutboxDedupeIndexDdl,
+  pgliteTableDdl,
+} from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IS_AGENT = "22222222-2222-4222-8222-222222222222";
@@ -322,6 +325,7 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     ]) {
       await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
     }
+    await h.client!.exec(eventOutboxDedupeIndexDdl());
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'a@example.test', 'Antoine', 'UTC', 'human', null),

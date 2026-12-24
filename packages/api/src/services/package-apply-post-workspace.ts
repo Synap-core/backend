@@ -10,6 +10,7 @@
  * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
+import type { DeclaredAutomation } from "./automations/template-automation-row.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
@@ -193,19 +194,76 @@ export interface DeferredActionPlacement {
 }
 
 /**
- * The template declares an action placement whose playbook/automation exists
- * nowhere — no row, no pending proposal. The template is incomplete; the apply
- * door answers it as a typed 422 (`reasonCode`) instead of a bare 500.
+ * A button this apply did not make, and why. `kept`: what it calls was taken
+ * away by the person, so nothing is owed. `error`: what it calls exists
+ * nowhere, so the template is incomplete and its version is not recorded.
  */
-export class TemplateIncompleteError extends Error {
-  readonly reasonCode = "TEMPLATE_INCOMPLETE" as const;
-  constructor(
-    message: string,
-    readonly missing: { kind: "playbook" | "automation"; ref: string }
-  ) {
-    super(message);
-    this.name = "TemplateIncompleteError";
+export interface ButtonLeftOut {
+  name: string;
+  status: "kept" | "error";
+  message: string;
+  reasonCode?: "TEMPLATE_INCOMPLETE";
+  missing?: { kind: "playbook" | "automation"; ref: string };
+}
+
+/**
+ * Why a button has nothing to call because a PERSON took it away: they
+ * archived its playbook, or archived or deleted its automation. Null: they
+ * did not, or it is on its way. Read by the update's page too.
+ */
+export async function placementTakenAway(
+  p: ActionPlacement,
+  at: {
+    workspaceId: string;
+    packageSlug: string | undefined;
+    /** The template's automations, by which a deleted one is known. */
+    automations: readonly DeclaredAutomation[] | undefined;
   }
+): Promise<string | null> {
+  const {
+    db,
+    and,
+    eq,
+    drizzleSql,
+    automations: automationsTable,
+  } = await import("@synap/database");
+  if (p.kind === "playbook") {
+    const { findArchivedTemplatePlaybookRow } =
+      await import("./playbooks/template-playbook-names.js");
+    return (await findArchivedTemplatePlaybookRow({
+      ...at,
+      element: { name: p.ref },
+    }))
+      ? "its playbook is archived"
+      : null;
+  }
+  const [row] = await db
+    .select({ id: automationsTable.id })
+    .from(automationsTable)
+    .where(
+      and(
+        eq(automationsTable.workspaceId, at.workspaceId),
+        eq(automationsTable.status, "archived"),
+        drizzleSql`lower(${automationsTable.name}) = lower(${p.ref})`
+      )
+    )
+    .limit(1);
+  if (row) return "its automation is archived";
+  // Its row is gone, or it was left out (it runs a playbook of the person's).
+  const automation = at.automations?.find((a) => a.name === p.ref);
+  if (!automation) return null;
+  const { judgeTemplateAutomation } =
+    await import("./automations/template-automation-row.js");
+  const { verdict } = await judgeTemplateAutomation({
+    ...at,
+    automation,
+    playbooks: undefined,
+  });
+  return verdict === "removed"
+    ? "its automation was deleted"
+    : verdict === "unsure" || verdict === "runs-theirs"
+      ? "its automation is not in this space"
+      : null;
 }
 
 /**
@@ -292,7 +350,8 @@ export async function resolvePlacementRow(
       .where(
         and(
           eq(automationsTable.name, p.ref),
-          eq(automationsTable.workspaceId, workspaceId)
+          eq(automationsTable.workspaceId, workspaceId),
+          ne(automationsTable.status, "archived")
         )
       )
       .limit(1);
@@ -307,22 +366,25 @@ export async function resolvePlacementRow(
  * row ids (workspace-scoped, the same NAME-in-scope lookup the playbooks/
  * automations reuse-checks above use); capability refs (verb keys) pass through.
  * A ref with no row whose create waits on a proposal is DEFERRED (reported,
- * not written). A ref with no row and no proposal throws
- * `TemplateIncompleteError`: the template is incomplete, and installation/
- * reconciliation fails rather than caching a CRM workspace whose primary
- * action silently disappeared.
+ * not written). One with neither is left out and named (`ButtonLeftOut`): a
+ * button never stops the rest of an update.
  */
 async function resolveActionPlacementRefs(
   placements: ActionPlacement[],
   workspaceId: string,
-  applied: Record<string, unknown>
+  applied: Record<string, unknown>,
+  template: Pick<
+    Parameters<typeof placementTakenAway>[1],
+    "packageSlug" | "automations"
+  >
 ): Promise<{
   resolved: ActionPlacement[];
   deferred: DeferredActionPlacement[];
+  leftOut: ButtonLeftOut[];
 }> {
   const resolved: ActionPlacement[] = [];
   const deferred: DeferredActionPlacement[] = [];
-  if (placements.length === 0) return { resolved, deferred };
+  const leftOut: ButtonLeftOut[] = [];
   for (const p of placements) {
     if (p.kind === "capability") {
       // Verb key — stable, resolved by executeCapability at click time.
@@ -352,12 +414,20 @@ async function resolveActionPlacementRefs(
       });
       continue;
     }
-    throw new TemplateIncompleteError(
-      `Action placement references missing ${p.kind} "${p.ref}"`,
-      { kind: p.kind, ref: p.ref }
+    const why = await placementTakenAway(p, { workspaceId, ...template });
+    leftOut.push(
+      why
+        ? { name: p.label, status: "kept", message: why }
+        : {
+            name: p.label,
+            status: "error",
+            message: `Action placement references missing ${p.kind} "${p.ref}"`,
+            reasonCode: "TEMPLATE_INCOMPLETE",
+            missing: { kind: p.kind, ref: p.ref },
+          }
     );
   }
-  return { resolved, deferred };
+  return { resolved, deferred, leftOut };
 }
 
 /** Stable identity of a placement — the idempotency key for the settings merge. */
@@ -420,6 +490,7 @@ export interface PackagePostWorkspaceBody {
     /** What the playbook is known by whatever its name (`marketSource.key`). */
     key?: string;
     formerNames?: string[];
+    movedFrom?: string;
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -561,20 +632,27 @@ export async function applyPackagePostWorkspace(
   const { workspaceId, userId, agentUserId } = input;
   const { withLivePlaybookNames, withSureFormerNames } =
     await import("./playbooks/template-playbook-names.js");
-  const declaredPlaybooks = await withSureFormerNames(
-    input.body.playbooks ?? []
-  );
+  const { planItemMoves, withoutItemsElsewhere } =
+    await import("./template-apply/template-item-moves.js");
+  // A playbook that still sits in another template is not made here twice.
+  const { moves } = await planItemMoves({
+    workspaceId: workspaceId ?? null,
+    packageSlug: input.body._meta?.slug,
+    playbooks: input.body.playbooks,
+  });
+  const sent = withoutItemsElsewhere(input.body, moves);
+  const declaredPlaybooks = await withSureFormerNames(sent.playbooks ?? []);
   // A playbook the person calls otherwise is still the one the template's
   // automations and buttons name.
   const body: PackagePostWorkspaceBody = {
     ...(workspaceId
-      ? await withLivePlaybookNames(input.body, {
+      ? await withLivePlaybookNames(sent, {
           workspaceId,
           packageSlug: input.body._meta?.slug,
           playbooks: declaredPlaybooks,
         })
-      : input.body),
-    ...(input.body.playbooks ? { playbooks: declaredPlaybooks } : {}),
+      : sent),
+    ...(sent.playbooks ? { playbooks: declaredPlaybooks } : {}),
   };
   const scopes = input.scopes ?? [];
   const result: Record<string, unknown> = {};
@@ -666,8 +744,11 @@ export async function applyPackagePostWorkspace(
     const {
       db,
       eq,
+      drizzleSql,
       playbooks: playbooksTable,
     } = await import("@synap/database");
+    const { readMarketSource } =
+      await import("./capabilities/market-source.js");
     const caller = playbooksRouter.createCaller(ctx as never);
     const pbs: unknown[] = [];
     // Package identity for the playbook source-link (`metadata.marketSource`).
@@ -680,7 +761,8 @@ export async function applyPackagePostWorkspace(
     // reuse itself (and the grants just ensured) stands.
     const reconcileReusedPlaybook = async (
       playbookId: string,
-      p: NonNullable<PackagePostWorkspaceBody["playbooks"]>[number]
+      p: NonNullable<PackagePostWorkspaceBody["playbooks"]>[number],
+      grant: (added: string[]) => Promise<void>
     ): Promise<{
       scope: string;
       reconcile?: Pick<
@@ -703,6 +785,7 @@ export async function applyPackagePostWorkspace(
           packageSlug,
           packageVersion,
           installedAt: new Date().toISOString(),
+          grant,
         });
         return {
           scope: r.applied.includes("scope") ? (p.scope ?? rowScope) : rowScope,
@@ -728,6 +811,17 @@ export async function applyPackagePostWorkspace(
         };
       }
     };
+    /** Every permission the template gives a playbook, once. */
+    const wireGrants = async (playbookId: string, grants: string[]) => {
+      await grantPlaybookLinks(playbookId, grants, workspaceId);
+      if (packageSlug && grants.length > 0)
+        await db
+          .update(playbooksTable)
+          .set({
+            metadata: drizzleSql`${playbooksTable.metadata} #- '{marketSource,grantsOwed}'`,
+          })
+          .where(eq(playbooksTable.id, playbookId));
+    };
     for (const p of body.playbooks) {
       try {
         if (workspaceId) {
@@ -748,17 +842,30 @@ export async function applyPackagePostWorkspace(
             continue;
           }
           if (existing) {
-            // Reuse still ensures grants idempotently — a re-applied package
-            // must not leave a pre-existing playbook's grants unwired.
-            await grantPlaybookLinks(
-              existing.id,
-              governanceGrantsOf(p),
-              workspaceId
-            );
+            // All of them when an install stopped before wiring any, or when
+            // no package identity says what was given before. Else only what
+            // this update adds: one a person took away stays away.
+            const owed =
+              !packageSlug ||
+              !!readMarketSource(
+                existing.metadata as Record<string, unknown> | null
+              )?.grantsOwed;
+            if (owed) await wireGrants(existing.id, governanceGrantsOf(p));
             // A re-install / version update REACHES the reused row: converge its
             // managed fields to this definition (3-way merge; owner edits are
             // reported, never overwritten). Before this, reuse-by-name meant a fixed template never reached a pod.
-            const reused = await reconcileReusedPlaybook(existing.id, p);
+            const reused = await reconcileReusedPlaybook(
+              existing.id,
+              p,
+              async (added) => {
+                if (!owed)
+                  await grantPlaybookLinks(
+                    existing.id,
+                    capabilityEntriesOf(added),
+                    workspaceId
+                  );
+              }
+            );
             // A reconcile that only FILED a proposal, or threw, did not
             // converge the row: say so at the item's top level, the one field
             // the stamp rule reads (`postWorkspaceLayersConverged`). Reported
@@ -837,6 +944,9 @@ export async function applyPackagePostWorkspace(
                 installedAt: new Date().toISOString(),
                 name: p.name,
                 key: p.key,
+                ...(governanceGrantsOf(p).length > 0
+                  ? { grantsOwed: true as const }
+                  : {}),
               })
             : p.metadata,
           status: p.status as PlaybookCreateInput["status"],
@@ -865,11 +975,7 @@ export async function applyPackagePostWorkspace(
           proposalId?: string;
         };
         if (rr.playbook?.id) {
-          await grantPlaybookLinks(
-            rr.playbook.id,
-            governanceGrantsOf(p),
-            workspaceId
-          );
+          await wireGrants(rr.playbook.id, governanceGrantsOf(p));
         }
         pbs.push({
           name: p.name,
@@ -910,6 +1016,7 @@ export async function applyPackagePostWorkspace(
         await convergePlaybookActivatorsSafely({
           playbookId,
           userId,
+          triggers: "keep",
           ...(agentUserId ? { agentUserId } : {}),
         });
       }
@@ -953,6 +1060,20 @@ export async function applyPackagePostWorkspace(
       await import("@synap/database");
     const known: string[] = [];
     let allKnown = true;
+    /**
+     * On the record as soon as it is written: after an apply that stops half
+     * way, one a person deletes is known as theirs, not as new.
+     */
+    const gaveIt = async (a: { key?: string; name: string }) => {
+      if (!workspaceId || !installedByPackage) return;
+      const { db } = await import("@synap/database");
+      await addTemplateGiven(db, {
+        workspaceId,
+        packageSlug: installedByPackage,
+        keys: [templateItemKey.automation(a)],
+        listed: false,
+      });
+    };
     // The package this apply installs (`_meta.slug`; an added source's is
     // `<source>/<slug>`), stamped on every automation it creates or reuses as
     // `metadata.installedByPackage` — what lets that same package re-install
@@ -1036,6 +1157,7 @@ export async function applyPackagePostWorkspace(
           ) {
             await stampInstalledByPackage(existing.id, installedByPackage);
             await stampAsInstalled(existing.id);
+            await gaveIt(a);
           }
           autos.push(
             (updated as { status?: string } | undefined)?.status === "proposed"
@@ -1077,6 +1199,7 @@ export async function applyPackagePostWorkspace(
         if (installedByPackage && created.status !== "proposed" && created.id) {
           await stampInstalledByPackage(created.id, installedByPackage);
           await stampAsInstalled(created.id);
+          await gaveIt(a);
         }
         autos.push(
           created.status === "proposed"
@@ -1140,6 +1263,57 @@ export async function applyPackagePostWorkspace(
     }
   }
 
+  // ── Schedules the template moved into a playbook ────────────────────────
+  if (workspaceId && body._meta?.slug && body.playbooks?.length) {
+    const packageSlug = body._meta.slug;
+    const { readMovedSchedules, startsOnItsSchedule } =
+      await import("./automations/moved-schedules.js");
+    const { addTemplateGiven, db } = await import("@synap/database");
+    const moved: unknown[] = [];
+    const old = await readMovedSchedules({
+      workspaceId,
+      packageSlug,
+      automations: body.automations,
+      playbooks: body.playbooks,
+    }).catch((e: unknown) => {
+      moved.push({ status: "error", message: (e as Error).message });
+      return [];
+    });
+    const stop = async (m: (typeof old)[number]) => {
+      // Never both off: the old one stops only once the new one is on.
+      if (m.edited || !(await startsOnItsSchedule(m.playbookId))) return;
+      const { automationsRouter } = await import("../routers/automations.js");
+      const res = (await automationsRouter
+        .createCaller(ctx as never)
+        .update({ id: m.automationId, status: "paused" })) as {
+        status?: string;
+        proposalId?: string;
+      };
+      const proposed = res?.status === "proposed";
+      if (!proposed)
+        await addTemplateGiven(db, {
+          workspaceId,
+          packageSlug,
+          keys: [m.key],
+          listed: false,
+        });
+      moved.push({
+        name: m.label,
+        status: proposed ? "proposed" : "updated",
+        ...(proposed ? { proposalId: res.proposalId } : {}),
+      });
+    };
+    for (const m of old)
+      await stop(m).catch((e: unknown) =>
+        moved.push({
+          name: m.label,
+          status: "error",
+          message: (e as Error).message,
+        })
+      );
+    if (moved.length > 0) result.movedSchedules = moved;
+  }
+
   // ── Loops ───────────────────────────────────────────────────────────────
   if (body.loops?.length) {
     const loops: unknown[] = [];
@@ -1167,14 +1341,7 @@ export async function applyPackagePostWorkspace(
         });
       }
     }
-    const failed = loops.find(
-      (entry) => (entry as { status?: string }).status === "error"
-    );
-    if (failed) {
-      throw new Error(
-        `Failed to apply a loop: ${(failed as { message?: string }).message ?? "unknown error"}`
-      );
-    }
+    // One that failed is named in the result; the rest of the update goes on.
     result.loops = loops;
   }
 
@@ -1252,11 +1419,13 @@ export async function applyPackagePostWorkspace(
   // rewritten (it used to write the whole blob read before the merge).
   if (body.actionPlacements?.length && workspaceId) {
     try {
-      const { resolved, deferred } = await resolveActionPlacementRefs(
+      const { resolved, deferred, leftOut } = await resolveActionPlacementRefs(
         body.actionPlacements,
         workspaceId,
-        result
+        result,
+        { packageSlug: body._meta?.slug, automations: body.automations }
       );
+      if (leftOut.length > 0) result.buttons = leftOut;
       // A deferred placement reports `proposed` — the ONE rule that holds the
       // version stamp (`postWorkspaceLayersConverged`), so the space stays
       // drifted and the next apply places the action once its row exists.
@@ -1315,10 +1484,10 @@ export async function applyPackagePostWorkspace(
         };
       }
     } catch (e) {
-      if (e instanceof TemplateIncompleteError) throw e;
-      throw new Error(
-        `Failed to apply action placements: ${(e as Error).message}`
-      );
+      result.actionPlacements = {
+        status: "error",
+        message: (e as Error).message,
+      };
     }
   }
 

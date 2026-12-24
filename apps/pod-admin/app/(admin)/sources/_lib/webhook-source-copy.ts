@@ -14,6 +14,16 @@ export const en = {
   "key.note":
     "Nothing is read from {name} on a schedule: data arrives only when {name} sends it.",
   "key.notePull": "This key is not read on a schedule yet, so nothing arrives.",
+  "key.remove": "Remove key",
+  "key.remove.title": "Remove {name}?",
+  "key.remove.consequence":
+    "The key is removed from the vault and {name} stops bringing data in. What it already brought stays in the pod. Adding the key again brings it back.",
+  "key.remove.confirm": "Remove key",
+  "key.remove.done": "Key removed.",
+  "key.remove.gone": "This key was already removed.",
+  "key.remove.forbidden":
+    "Only the person who added this key, or a pod admin, can remove it. Ask them to remove it.",
+  "key.remove.failed": "Couldn’t remove the key",
   "notFound.title": "This source is not here",
   "notFound.body": "It was deleted, or it belongs to another member.",
   "notFound.back": "Back to Sources",
@@ -90,6 +100,16 @@ export const fr: Catalog<typeof en> = {
     "Rien n’est lu chez {name} à intervalle régulier : les données n’arrivent que lorsque {name} les envoie.",
   "key.notePull":
     "Cette clé n’est pas encore lue à intervalle régulier, rien n’arrive donc.",
+  "key.remove": "Retirer la clé",
+  "key.remove.title": "Retirer {name} ?",
+  "key.remove.consequence":
+    "La clé est retirée du coffre et {name} n’apporte plus de données. Ce qu’elle a déjà apporté reste dans le pod. Ajouter de nouveau la clé la remet en service.",
+  "key.remove.confirm": "Retirer la clé",
+  "key.remove.done": "Clé retirée.",
+  "key.remove.gone": "Cette clé était déjà retirée.",
+  "key.remove.forbidden":
+    "Seule la personne qui a ajouté cette clé, ou un admin du pod, peut la retirer. Demandez-lui de la retirer.",
+  "key.remove.failed": "Impossible de retirer la clé",
   "notFound.title": "Cette source n’est pas ici",
   "notFound.body":
     "Elle a été supprimée, ou elle appartient à un autre membre.",
