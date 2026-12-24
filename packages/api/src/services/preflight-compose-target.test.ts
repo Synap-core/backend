@@ -4,20 +4,49 @@
  *
  * The template vocabulary is fed through the REAL `collectBaseProfileSlugs`
  * (the publish validator's rule, from @synap-core/workspace-templates); only
- * the two pod reads — `findWorkspaceBySubtype` and `resolveWorkspaceTemplate` —
+ * the two pod reads — `findDependencySpace` and `resolveWorkspaceTemplate` —
  * are replaced.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { findBase, resolveTemplate } = vi.hoisted(() => ({
+const { findBase, resolveTemplate, listed, stamped } = vi.hoisted(() => ({
+  /** What an added source lists, and the spaces by the slug they carry. */
+  listed: new Set<string>(),
+  stamped: vi.fn(async (_slug: string): Promise<string | null> => null),
   findBase: vi.fn(),
   resolveTemplate: vi.fn(),
 }));
 
 vi.mock("./package-dependency-resolver.js", () => ({
-  findWorkspaceBySubtype: (...a: unknown[]) => findBase(...a),
+  findDependencySpace: (
+    dep: { slug: string; relation?: string },
+    userId: string
+  ) => findBase(dep.slug, userId, dep.relation === "compose"),
+  sourceListsDependency: async (_kind: string, slug: string) =>
+    listed.has(slug),
 }));
+vi.mock("@synap/database", async (importOriginal) => {
+  const chain = {
+    from: () => chain,
+    innerJoin: () => chain,
+    where: (w: { queryChunks?: unknown }) => {
+      chain.asked = JSON.stringify(w, (k, v) =>
+        k === "table" ? undefined : v
+      );
+      return chain;
+    },
+    asked: "",
+    limit: async () => {
+      const id = await stamped(chain.asked);
+      return id ? [{ id }] : [];
+    },
+  };
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    db: { select: () => chain },
+  };
+});
 vi.mock("./capabilities/resolve-workspace-template.js", () => ({
   resolveWorkspaceTemplate: (...a: unknown[]) => resolveTemplate(...a),
 }));
@@ -92,6 +121,30 @@ describe("resolvePreflightComposeTarget", () => {
     const slugs = new Set(t?.baseProfileSlugs);
     expect(slugs).toEqual(new Set(["offer", "audience", "mission", "pillar"]));
     expect(slugs.has("hypothesis")).toBe(false);
+  });
+
+  it("a pack from an added source: its space is the one that source's template made, by its stamp", async () => {
+    listed.add("choir");
+    stamped.mockImplementation(async (asked) =>
+      asked.includes("songs/choir") ? "ws-choir" : null
+    );
+    // A space of the same subtype is not that template's.
+    findBase.mockResolvedValue({ id: "ws-other" });
+    const pack = {
+      definition: {
+        _meta: { tags: ["suite"] },
+        dependencies: [{ slug: "choir", relation: "require" }],
+      },
+      userId: "u1",
+      packageSlug: "songs/kit",
+    };
+    expect(
+      await resolvePreflightComposeTarget({ ...pack, source: "songs" })
+    ).toEqual({ workspaceId: "ws-choir", dependenciesFirst: true });
+    stamped.mockResolvedValue(null);
+    expect(
+      await resolvePreflightComposeTarget({ ...pack, source: "songs" })
+    ).toBeUndefined();
   });
 
   it("no compose dependency → undefined (the create door stays strict)", async () => {

@@ -11,11 +11,12 @@
  * compose base's vocabulary) had accepted — every overlay linking to its base's
  * kinds published green and could not be installed.
  *
- * Mirrors `materializeWorkspaceCore` step by step, reads only:
- *   1. `targetWorkspaceId` (`--onto`) wins over any declared compose dep —
- *      same precedence as materialize.
- *   2. A declared `compose` dep whose base the user already has (editor+,
- *      `findWorkspaceBySubtype` — the resolver's OWN lookup) → that workspace.
+ * The space comes from the apply's own rule (`resolveLanding`), reads only:
+ *   1. `targetWorkspaceId` (`--onto`) wins over any declared compose dep.
+ *   2. A declared `compose` dep whose base the user already has (editor+, the
+ *      resolver's OWN lookup) → that workspace; a pack whose primary required
+ *      space is already there → that one, with what its other dependencies
+ *      declare (`dependenciesFirst`: they are installed before it lands).
  *   Both return `{ workspaceId }`: the database preflight resolves undeclared
  *   slugs through that workspace's live lens, the same lookup reconcile's
  *   entityLink step falls back to.
@@ -33,7 +34,7 @@
  *      preflight runs the create door's cross-reference check on it too —
  *      an ok:true followed by the apply's 422 on the base was Synap report
  *      ad4b96dc (an overlay of the official `crm`).
- *   No compose at all → `undefined`: the create door resolves declared + system
+ *   A space of its own, or a pack whose space is not there yet → `undefined`: the create door resolves declared + system
  *   slugs (and its dependencies' pod-wide kinds, `resolveDependencyProfiles`),
  *   and so must the preflight.
  */
@@ -46,41 +47,97 @@ import {
   collectBaseProfileSlugs,
   type WorkspaceYaml,
 } from "@synap-core/workspace-templates";
-import { findWorkspaceBySubtype } from "./package-dependency-resolver.js";
+import {
+  findDependencySpace,
+  sourceListsDependency,
+} from "./package-dependency-resolver.js";
 import {
   resolveWorkspaceTemplate,
   type ResolvedWorkspaceTemplate,
 } from "./capabilities/resolve-workspace-template.js";
 import { resolveDependencyProfiles } from "./dependency-profiles.js";
+import { qualifiedPackageId } from "@synap-core/types/marketplace-source";
+import {
+  findSpaceMadeFrom,
+  isWorkspaceCompose,
+  NOT_THERE_YET,
+  resolveLanding,
+  type DependencySpace,
+} from "./landing-space.js";
+import type { DeclaredDependency } from "./pack-definition.js";
 
-interface DeclaredDependency {
-  slug: string;
-  kind?: string;
-  relation?: string;
+/** The space a dependency has NOW, as the dependency step would find it. */
+async function spaceNow(
+  dep: DeclaredDependency,
+  ctx: { userId: string; source?: string | null; above: readonly string[] }
+): Promise<DependencySpace> {
+  const { slug } = dep;
+  const tpl = await resolveWorkspaceTemplate(slug);
+  // One of an added source is found by its stamp, never by subtype.
+  if (
+    ctx.source &&
+    !tpl &&
+    (await sourceListsDependency("template", slug, ctx.source))
+  )
+    return (
+      (await findSpaceMadeFrom(
+        qualifiedPackageId(ctx.source, slug),
+        ctx.userId
+      )) ?? NOT_THERE_YET
+    );
+  const found = await findDependencySpace(dep, ctx.userId);
+  if (found) return found.id;
+  if (!tpl) return null;
+  if (isWorkspaceCompose(dep) || ctx.above.includes(slug)) return NOT_THERE_YET;
+  // A required overlay or pack has no space of its own: it is on another's.
+  const landing = await resolveLanding({
+    definition: {
+      ...(tpl.packageDefinition as object),
+      dependencies: tpl.dependencies as DeclaredDependency[],
+    },
+    packageSlug: slug,
+    userId: ctx.userId,
+    spaceOf: (d) =>
+      spaceNow(d, { userId: ctx.userId, above: [...ctx.above, slug] }),
+  });
+  return (landing.on !== "own" && landing.workspaceId) || NOT_THERE_YET;
 }
 
-export const isWorkspaceCompose = (d: DeclaredDependency): boolean =>
-  (d.relation ?? "require") === "compose" &&
-  (d.kind ?? "workspace") === "workspace";
-
 export async function resolvePreflightComposeTarget(input: {
-  definition: { dependencies?: DeclaredDependency[] };
+  definition: {
+    dependencies?: DeclaredDependency[];
+    _meta?: { slug?: string; tags?: unknown };
+  };
   userId: string;
   targetWorkspaceId?: string;
+  /** The slug it is installed under, when the definition does not carry it. */
+  packageSlug?: string;
+  /** The added catalog source it installs from (omitted: official). */
+  source?: string | null;
 }): Promise<PreflightComposeTarget | undefined> {
-  if (input.targetWorkspaceId) return { workspaceId: input.targetWorkspaceId };
-
-  const composeDep = (input.definition.dependencies ?? []).find(
-    isWorkspaceCompose
-  );
-  if (!composeDep) return undefined;
-
-  const existing = await findWorkspaceBySubtype(
-    composeDep.slug,
-    input.userId,
-    true
-  );
-  if (existing) return { workspaceId: existing.id };
+  const { definition, userId, source } = input;
+  const packageSlug =
+    input.packageSlug ?? (definition._meta?.slug?.trim() || undefined);
+  const landing = await resolveLanding({
+    definition,
+    packageSlug,
+    userId,
+    targetWorkspaceId: input.targetWorkspaceId,
+    spaceOf: (dep) =>
+      spaceNow(dep, {
+        userId,
+        source,
+        above: packageSlug ? [packageSlug] : [],
+      }),
+  });
+  if (landing.on === "own") return undefined;
+  if (landing.workspaceId)
+    return {
+      workspaceId: landing.workspaceId,
+      ...(landing.on === "pack" ? { dependenciesFirst: true as const } : {}),
+    };
+  const composeDep = (definition.dependencies ?? []).find(isWorkspaceCompose);
+  if (landing.on === "pack" || !composeDep) return undefined;
 
   // Base not installed: load its compose chain (read-only, cycle-guarded).
   const bases = new Map<string, WorkspaceYaml>();
