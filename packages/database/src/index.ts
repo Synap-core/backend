@@ -592,7 +592,7 @@ export {
   supersedeObservationKey,
   findObservationCopy,
   lockLegacyObservationKey,
-  findObservationCopyOfUser,
+  observationCopiesOfUser,
   recordObservationCopy,
   observationTrustRank,
   actingTrustWhere,

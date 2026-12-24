@@ -264,16 +264,20 @@ export async function lockLegacyObservationKey(
 }
 
 /**
- * The corroboration a PERSON already left on a key, whichever of their agents
- * posted it: a person's fact is recorded once for them. Its event, or none.
+ * The corroborations a PERSON already left on a key, whichever of their agents
+ * posted them, oldest first: a person's fact is recorded once for them (twice
+ * when a producer's report followed their agent's, {@link PRODUCER_KEY_STAMP}).
  */
-export async function findObservationCopyOfUser(
+export async function observationCopiesOfUser(
   db: Db | Tx,
   key: string,
   userId: string
-): Promise<{ eventId: string | null } | null> {
-  const [row] = await db
-    .select({ eventId: observationKeyCopies.eventId })
+): Promise<Array<{ eventId: string | null; createdAt: Date }>> {
+  return db
+    .select({
+      eventId: observationKeyCopies.eventId,
+      createdAt: observationKeyCopies.createdAt,
+    })
     .from(observationKeyCopies)
     .where(
       and(
@@ -281,10 +285,17 @@ export async function findObservationCopyOfUser(
         eq(observationKeyCopies.userId, userId)
       )
     )
-    .orderBy(observationKeyCopies.createdAt)
-    .limit(1);
-  return row ?? null;
+    .orderBy(observationKeyCopies.createdAt);
 }
+
+const copyOfPrincipal = (key: string, principal: ObservationPrincipal) =>
+  and(
+    eq(observationKeyCopies.key, key),
+    eq(observationKeyCopies.userId, principal.userId),
+    principal.agentUserId
+      ? eq(observationKeyCopies.agentUserId, principal.agentUserId)
+      : isNull(observationKeyCopies.agentUserId)
+  );
 
 /** The corroboration an exact principal (person and agent) left on a key. */
 export async function findObservationCopy(
@@ -295,22 +306,15 @@ export async function findObservationCopy(
   const [row] = await db
     .select({ eventId: observationKeyCopies.eventId })
     .from(observationKeyCopies)
-    .where(
-      and(
-        eq(observationKeyCopies.key, key),
-        eq(observationKeyCopies.userId, principal.userId),
-        principal.agentUserId
-          ? eq(observationKeyCopies.agentUserId, principal.agentUserId)
-          : isNull(observationKeyCopies.agentUserId)
-      )
-    )
+    .where(copyOfPrincipal(key, principal))
     .limit(1);
   return row ?? null;
 }
 
 /**
  * Keep a copy as corroboration. One per (key, principal): a second copy of the
- * same principal is not stored again (`false`). Callers hold the key's row lock
+ * same principal is not stored again (`false`), unless it is to `replace` the
+ * event of the first. Callers hold the key's row lock
  * (`claimObservationKey`), which serialises every copy of one key.
  */
 export async function recordObservationCopy(
@@ -320,9 +324,17 @@ export async function recordObservationCopy(
     eventId: string | null;
     principal: ObservationPrincipal;
     trust: string;
+    replace?: boolean;
   }
 ): Promise<boolean> {
-  if (await findObservationCopy(db, key, copy.principal)) return false;
+  if (await findObservationCopy(db, key, copy.principal)) {
+    if (!copy.replace) return false;
+    await db
+      .update(observationKeyCopies)
+      .set({ eventId: copy.eventId, trust: copy.trust })
+      .where(copyOfPrincipal(key, copy.principal));
+    return true;
+  }
   await db.insert(observationKeyCopies).values({
     key,
     eventId: copy.eventId,

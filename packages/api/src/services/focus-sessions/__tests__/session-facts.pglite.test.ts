@@ -133,7 +133,7 @@ beforeEach(async () => {
   h.sent.length = 0;
   clock = Date.now() - 60 * 60_000;
   await h.client!.exec(
-    "delete from events; delete from session_evaluations; delete from focus_sessions; delete from observation_keys;"
+    "delete from events; delete from session_evaluations; delete from focus_sessions; delete from observation_keys; delete from observation_key_copies;"
   );
 });
 
@@ -166,7 +166,12 @@ async function seed(criteria: unknown[], outputs: unknown[] = []) {
 async function post(
   type: string,
   data: Record<string, unknown>,
-  opts: { grant?: unknown; agentUserId?: string; trust?: "system" } = {}
+  opts: {
+    grant?: unknown;
+    agentUserId?: string;
+    trust?: "system";
+    userId?: string;
+  } = {}
 ): Promise<number> {
   h.sent.length = 0;
   clock += 60_000;
@@ -176,7 +181,7 @@ async function post(
       subjectRef: `${REPO}@${String(data.sha ?? data.number)}`,
       subjectType: "observation",
       data: { repo: REPO, ...data },
-      userId: USER,
+      userId: opts.userId ?? USER,
       occurredAt: new Date(clock),
       ...(opts.agentUserId ? { agentUserId: opts.agentUserId } : {}),
       ...(opts.trust ? { trust: opts.trust } : {}),
@@ -521,6 +526,25 @@ describe("what an agent types never passes the bound", () => {
     expect(await count()).toBe(before);
   });
 
+  it("the same when another person's copy holds the key", async () => {
+    const id = await spentOnRed();
+    await pushed(5, sha("b"));
+    const run = job(id, "lane", "success", sha("b"));
+    await post("ci.finished", run, { userId: "someone-else" });
+    await post("ci.finished", run, forge);
+    expect(await grades(id)).toEqual(["fail", "fail"]);
+    await post("ci.finished", run);
+    expect(await grades(id)).toEqual(["fail", "fail", "pass"]);
+    // Told again by the producer: already recorded for this person.
+    await post("ci.finished", run);
+    expect(
+      await q(
+        `select id from events where type = 'ci.finished' and data->>'sha' = $1`,
+        [sha("b")]
+      )
+    ).toHaveLength(3);
+  });
+
   it("posted evidence after the bound is still refused, even with the internal mark", async () => {
     const id = await seed([
       {
@@ -620,11 +644,11 @@ describe("the other facts", () => {
     // Reworked: the old pair says nothing of the new commit, nor does the old
     // control beside the new green.
     const rework = await seed(check);
-    await openPr(12, rework, sha("a"));
+    await openPr(12, rework, sha("8"));
     await post("ci.finished", job(rework, "lane", "success", sha("0")));
     await post("ci.finished", job(rework, "lane-neg", "failure", sha("2")));
     expect(await grades(rework)).toEqual([]);
-    await post("ci.finished", job(rework, "lane", "success", sha("a")));
+    await post("ci.finished", job(rework, "lane", "success", sha("8")));
     expect(await grades(rework)).toEqual([]);
     await post("ci.finished", job(rework, "lane-neg", "failure", sha("3")));
     expect(await grades(rework)).toEqual(["pass"]);
