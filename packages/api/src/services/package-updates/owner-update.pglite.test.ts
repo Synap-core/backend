@@ -1611,13 +1611,50 @@ describe("in the admin's half, what somebody of the space touched has its own bo
       expect(await active()).toEqual([true]);
     });
 
-    it("an admin who could never see it is asked without its name", async () => {
+    it("an admin who could never see it reads nothing of it, and it holds nothing", async () => {
       await audience(MINE);
-      const { choices } = (await part())!;
-      expect(choices).toMatchObject([
-        { label: "A type that was removed on this pod", note: NOTE },
-      ]);
-      expect(JSON.stringify(await part())).not.toMatch(/audience/i);
+      const shown = (await part())!;
+      expect(shown).not.toHaveProperty("choices");
+      expect(JSON.stringify(shown)).not.toMatch(/audience|removed/i);
+      await own("h-2");
+      expect(await say([])).toEqual({ outcome: "added" });
+      expect(await offered()).toBe(false);
+      expect(await active()).toEqual([false]);
+      // Nothing else is new: they are not asked, nor told that anything waits.
+      await release("h-3", { audience: true, about: "One" });
+      expect(await part()).toBeUndefined();
+      await own("h-3");
+      expect(await offered()).toBe(false);
+    });
+
+    it("of two admins, only the one who could see it is asked; the other's yes does not wait for it", async () => {
+      await audience(MINE);
+      // Eve only reads Ann's space, and is an admin of the pod.
+      await q(
+        `update workspace_members set role = 'viewer' where workspace_id = $1 and user_id = $2`,
+        [MINE, EVE]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+        [randomUUID(), POD, EVE]
+      );
+      const read = async (userId: string) =>
+        (await listPackageUpdates({ userId })).parts;
+      const [eves] = await read(EVE);
+      expect(eves!.choices).toMatchObject([{ label: 'Type "Audience"' }]);
+      const [bobs] = await read(BOB);
+      expect(bobs).not.toHaveProperty("choices");
+      // The id he never got is refused from him.
+      await expect(
+        say([eves!.choices![0]!.id], "yes", [eves!.choices![0]!.id])
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await own("h-2");
+      expect(await say([])).toEqual({ outcome: "added" });
+      expect(await offered()).toBe(false);
+      // Alone, it is only hers to read.
+      await release("h-3", { audience: true, about: "One" });
+      expect(await read(BOB)).toEqual([]);
+      expect(await read(EVE)).toHaveLength(1);
     });
 
     it("the owner's yes alone never brings it back, whatever the record holds", async () => {

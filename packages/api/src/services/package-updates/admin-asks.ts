@@ -13,6 +13,7 @@ import {
   templateItemKey,
   type TemplateItemLeft,
 } from "@synap/database";
+import { resolvePodAdminUserIds } from "../capabilities/pod-owner.js";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 import type {
   LeftItem,
@@ -22,8 +23,9 @@ import type {
 export interface AdminAsk extends PackageUpdateItemChoice {
   /** The id of the change itself, which holds the space's: never sent. */
   itemId: string;
-  /** The type a yes would restore: named only to one who could see it. */
+  /** The type a yes would restore, and the admins who could see it. */
   deletedType?: string;
+  readers?: string[];
 }
 
 const NOTE: Partial<Record<TemplateItemLeft, string>> = {
@@ -131,21 +133,40 @@ export function adminAsks(shared: Shared, workspaceId: string): AdminAsk[] {
   ];
 }
 
-/** One as an admin's page reads it. `reader`: who they are, on which space. */
-export async function shownAsk(
-  { itemId: _itemId, deletedType, ...choice }: AdminAsk,
-  reader: { workspaceId: string; userId?: string }
-): Promise<PackageUpdateItemChoice> {
-  const mayKnow =
-    !deletedType ||
-    (!!reader.userId &&
-      (await restorableType(
-        db,
-        deletedType,
-        reader.workspaceId,
-        reader.userId
-      )));
-  return mayKnow
-    ? choice
-    : { ...choice, label: "A type that was removed on this pod" };
+/**
+ * The boxes with who may read them: one about a type deleted on this pod is
+ * only for an admin who could see that type. No admin could: it is not asked,
+ * so it holds nothing.
+ */
+export async function withReaders(
+  asks: readonly AdminAsk[],
+  workspaceId: string
+): Promise<AdminAsk[]> {
+  if (!asks.some((a) => a.deletedType)) return [...asks];
+  const admins = await resolvePodAdminUserIds();
+  const out: AdminAsk[] = [];
+  for (const a of asks) {
+    if (!a.deletedType) {
+      out.push(a);
+      continue;
+    }
+    const readers: string[] = [];
+    for (const userId of admins)
+      if (await restorableType(db, a.deletedType, workspaceId, userId))
+        readers.push(userId);
+    if (readers.length > 0) out.push({ ...a, readers });
+  }
+  return out;
 }
+
+/** Is this box on that admin's page? */
+export const isFor = (a: AdminAsk, userId: string | undefined): boolean =>
+  !a.readers || (!!userId && a.readers.includes(userId));
+
+/** One as an admin's page reads it. */
+export const shownAsk = ({
+  itemId: _itemId,
+  deletedType: _type,
+  readers: _readers,
+  ...choice
+}: AdminAsk): PackageUpdateItemChoice => choice;

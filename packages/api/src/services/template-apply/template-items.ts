@@ -71,6 +71,7 @@ import {
   reachesOthers,
   saidNo,
   takenByYes,
+  withReaders,
   type AdminAsk,
 } from "../package-updates/admin-asks.js";
 import {
@@ -659,7 +660,7 @@ export async function ownItems(
   return {
     items: mine as unknown as TemplateItems,
     forAdmin,
-    asks: adminAsks(theirs, workspaceId),
+    asks: await withReaders(adminAsks(theirs, workspaceId), workspaceId),
     shared: theirs,
   };
 }
