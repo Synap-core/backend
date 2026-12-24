@@ -285,7 +285,7 @@ describe("a project's own board", () => {
     await expect(
       as(EDITOR).save({
         id: boardId,
-        content: { version: 2, category: "canvas", store: {} },
+        content: { version: 1, category: "canvas", store: {} },
       })
     ).resolves.toBeDefined();
     const placed = await place(EDITOR);
@@ -314,7 +314,7 @@ describe("a project's own board", () => {
     await expect(
       as(EDITOR).save({
         id: boardId,
-        content: { version: 3, category: "canvas", store: {} },
+        content: { version: 1, category: "canvas", store: {} },
         metadata: { scopedSurface: false },
       })
     ).rejects.toMatchObject(forbidden);
