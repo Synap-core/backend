@@ -23835,6 +23835,31 @@ declare const OperationalEventTypes: {
 		readonly type: "track.create.completed";
 		readonly waitable: true;
 	};
+	readonly TRACK_MOVE_RECORDED: {
+		readonly class: "fact";
+		readonly description: "What an undo of a goal's move puts back. Only the undo reads it: no list, search or sync returns it.";
+		readonly domain: "Tracks";
+		readonly label: "Goal move recorded";
+		readonly payload: import("zod").ZodObject<{
+			cuts: import("zod").ZodArray<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			fromId: import("zod").ZodString;
+			goals: import("zod").ZodArray<import("zod").ZodObject<{
+				id: import("zod").ZodString;
+				name: import("zod").ZodString;
+			}, import("zod/v4/core").$strip>>;
+			id: import("zod").ZodString;
+			mainGoalId: import("zod").ZodNullable<import("zod").ZodString>;
+			sessions: import("zod").ZodNumber;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the goal";
+			readonly type: "track";
+		};
+		readonly type: "track.move.recorded";
+		readonly waitable: false;
+	};
 	readonly TRACK_SIGNALED: {
 		readonly class: "fact";
 		readonly description: "Runs once when a paused goal is ready to be reviewed.";
