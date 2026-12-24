@@ -982,63 +982,110 @@ describe("a pod start asks first", () => {
       }
     });
 
-    it("a colour, a category or a person-only mark the person cleared stays cleared, and a tick brings it back", async () => {
+    it.each([
+      ["the record says the template gave it", "removed"],
+      ["a space older than the record", "unsure"],
+      ["the same, after a start has written one", "unsure"],
+    ])(
+      "a colour, a category or a person-only mark the person cleared stays cleared, and a tick brings it back: %s",
+      async (when, why) => {
+        const kind = `ab-cleared-${when.length}`;
+        const id = await space();
+        const option = (tone: string) => ({
+          key: "won",
+          label: "Won",
+          category: "done",
+          tone,
+          humanOnly: true,
+        });
+        const def = (tone: string) => ({
+          profiles: [
+            {
+              slug: kind,
+              displayName: "Deal",
+              properties: [
+                {
+                  ...field("stage"),
+                  enumValues: ["won", "open"],
+                  enumOptions: [
+                    option(tone),
+                    { key: "open", label: "Open", category: "open" },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+        const stored = async () =>
+          (
+            await q<{ o: unknown }>(
+              `select constraints->'enumOptions'->0 as o from property_defs d join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = 'stage'`,
+              [kind]
+            )
+          )[0]!.o;
+        await pass(id, def("green"), { accepted: "install" });
+        const bare = { key: "won", label: "Won" };
+        await q(
+          `update property_defs d set constraints = jsonb_set(constraints, '{enumOptions,0}', $2::jsonb) from profiles p
+         where p.id = d.profile_id and p.slug = $1 and d.slug = 'stage'`,
+          [kind, JSON.stringify(bare)]
+        );
+        if (why === "unsure")
+          await q(
+            `update workspaces set settings = settings - 'templateGiven' where id = $1`,
+            [id]
+          );
+        if (when.startsWith("the same")) await pass(id, def("green"));
+        const report = await pass(id, def("blue"), { accepted: "update" });
+        expect(await stored()).toEqual(bare);
+        expect(Object.values(report.items.left).map((l) => l.why)).toEqual([
+          why,
+          why,
+          why,
+        ]);
+        expect(Object.values(report.items.left).map((l) => l.label)).toContain(
+          'State "Won" (Deal), Color: "blue"'
+        );
+        // Theirs for sure: it waits for nobody. Else it is asked.
+        expect(templateWaits(report)).toHaveLength(why === "removed" ? 0 : 3);
+        await answerTemplateItems(h.db, {
+          workspaceId: id,
+          packageSlug: "tpl",
+          left: report.items.left,
+          ticked: (k) => k.startsWith("tone:"),
+        });
+        await pass(id, def("blue"), { accepted: "update" });
+        expect(await stored()).toEqual({ ...bare, tone: "blue" });
+      }
+    );
+
+    it("a colour the template starts to give a space it knows arrives, also after a start", async () => {
       const id = await space();
-      const option = (tone: string) => ({
-        key: "won",
-        label: "Won",
-        category: "done",
-        tone,
-        humanOnly: true,
-      });
-      const def = (tone: string) => ({
+      const def = (tone?: string) => ({
         profiles: [
           {
-            slug: "ab-cleared",
+            slug: "ab-new-tone",
             displayName: "Deal",
             properties: [
               {
                 ...field("stage"),
                 enumValues: ["won"],
-                enumOptions: [option(tone)],
+                enumOptions: [
+                  { key: "won", label: "Won", ...(tone ? { tone } : {}) },
+                ],
               },
             ],
           },
         ],
       });
-      const stored = async () =>
-        (
-          await q<{ o: unknown }>(
-            `select constraints->'enumOptions'->0 as o from property_defs d join profiles p on p.id = d.profile_id where p.slug = 'ab-cleared' and d.slug = 'stage'`
-          )
-        )[0]!.o;
-      await pass(id, def("green"), { accepted: "install" });
-      const bare = { key: "won", label: "Won" };
-      await q(
-        `update property_defs d set constraints = jsonb_set(constraints, '{enumOptions,0}', $1::jsonb) from profiles p
-         where p.id = d.profile_id and p.slug = 'ab-cleared' and d.slug = 'stage'`,
-        [JSON.stringify(bare)]
-      );
+      await pass(id, def(), { accepted: "install" });
+      await pass(id, def("blue"));
       const report = await pass(id, def("blue"), { accepted: "update" });
-      expect(await stored()).toEqual(bare);
-      expect(Object.values(report.items.left).map((l) => l.why)).toEqual([
-        "removed",
-        "removed",
-        "removed",
-      ]);
-      expect(Object.values(report.items.left).map((l) => l.label)).toContain(
-        'State "Won" (Deal), Color: "blue"'
+      expect(report.items.left).toEqual({});
+      const [row] = await q<{ tone: string }>(
+        `select constraints->'enumOptions'->0->>'tone' as tone from property_defs d join profiles p on p.id = d.profile_id where p.slug = 'ab-new-tone' and d.slug = 'stage'`
       );
-      // Theirs for sure: it waits for nobody.
-      expect(templateWaits(report)).toEqual([]);
-      await answerTemplateItems(h.db, {
-        workspaceId: id,
-        packageSlug: "tpl",
-        left: report.items.left,
-        ticked: (k) => k.startsWith("tone:"),
-      });
-      await pass(id, def("blue"), { accepted: "update" });
-      expect(await stored()).toEqual({ ...bare, tone: "blue" });
+      expect(row!.tone).toBe("blue");
     });
 
     it("the first status is not one the person removed, and the update still finishes", async () => {

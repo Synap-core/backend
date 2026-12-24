@@ -218,7 +218,9 @@ export async function answerTemplateItems(
       if (why === "removed" && yes) delete given[key];
       if (why === "unsure") {
         unsure.delete(key);
-        if (!yes) given[key] = "";
+        // A yes makes it new: the pass brings it.
+        if (yes) delete given[key];
+        else given[key] = "";
       }
     }
     return { given, unsure: [...unsure].sort() };

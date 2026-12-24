@@ -23,8 +23,11 @@ export interface KeptPart {
   next: string;
   /** Does the record prove the person chose it? */
   proven: boolean;
-  /** The template gave one, and the person cleared it: it says nothing here. */
-  cleared?: true;
+  /**
+   * It says nothing here: the person cleared it ("sure"), or that and a new
+   * one cannot be told apart ("unsure").
+   */
+  cleared?: "sure" | "unsure";
 }
 
 /** A part as the record keeps it and a line shows it. */
@@ -39,7 +42,7 @@ export const statePartsOf = (o: StoredEnumOption): StatePart[] =>
 export function mergeTemplateStates(input: {
   live: readonly StoredEnumOption[];
   template: readonly StoredEnumOption[];
-  /** What the template gave; "" or absent = not known. */
+  /** What the template gave; "" = not known, absent = it never gave one. */
   given: (key: string, part: StatePart) => string | undefined;
   mayAdd: (option: StoredEnumOption) => boolean;
 }): { states: StoredEnumOption[]; kept: KeptPart[] } {
@@ -66,7 +69,13 @@ export function mergeTemplateStates(input: {
         kept.push({ key: live.key, part, now, next: theirs, proven: !!given });
     }
     for (const part of statePartsOf(t)) {
-      if (live[part] !== undefined || !input.given(live.key, part)) continue;
+      if (live[part] !== undefined || part === "label") continue;
+      const given = input.given(live.key, part);
+      if (given === undefined) continue;
+      // A field none of whose states has a category never had them, and its
+      // path needs one.
+      if (!given && part === "category" && !input.live.some((o) => o.category))
+        continue;
       delete next[part];
       const theirs = statePartValue(t[part]);
       kept.push({
@@ -74,8 +83,8 @@ export function mergeTemplateStates(input: {
         part,
         now: "",
         next: theirs,
-        proven: true,
-        cleared: true,
+        proven: !!given,
+        cleared: given ? "sure" : "unsure",
       });
     }
     return next as unknown as StoredEnumOption;
