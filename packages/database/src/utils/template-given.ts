@@ -132,6 +132,8 @@ export interface TemplateItemsSeen {
       answer?: string;
       /** A yes changes what other spaces read too, or may. */
       shared?: true;
+      /** "access": this space used it before and gave it up, or may have. */
+      was?: "removed" | "unsure";
       /** What the template says there: a no holds until it changes. */
       says?: string;
       /** The line in the template's words alone, when `label` has a person's. */

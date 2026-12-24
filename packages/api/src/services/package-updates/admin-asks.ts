@@ -15,7 +15,10 @@ import {
   type TemplateItemLeft,
 } from "@synap/database";
 import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
-import type { TemplateItems } from "../template-apply/template-items.js";
+import type {
+  LeftItem,
+  TemplateItems,
+} from "../template-apply/template-items.js";
 
 export interface AdminAsk extends PackageUpdateItemChoice {
   /** The id of the change itself, which holds the space's: never sent. */
@@ -30,11 +33,21 @@ const NOTE: Partial<Record<TemplateItemLeft, string>> = {
 /** Also for a reason not said here: nobody knows it was left alone. */
 const NOT_KNOWN = "New, or removed in a space you cannot see";
 
-/** Nobody touched these: the single yes takes them. Any other is asked. */
-const UNTOUCHED: ReadonlySet<string> = new Set<TemplateItemLeft>([
-  "waits",
-  "access",
-]);
+/**
+ * Nobody touched these: the single yes takes them. Any other is asked, and so
+ * is the use of a type this space gave up, or may have.
+ */
+const untouched = (l: LeftItem): boolean =>
+  l.why === "waits" || (l.why === "access" && !l.was);
+
+/** Does a yes change the item in other spaces too? The page says it. */
+export const reachesOthers = (
+  l: Pick<LeftItem, "key" | "why" | "shared">
+): { reachesOthers?: true } =>
+  // The use of a type changes nothing elsewhere; one not made yet is nowhere.
+  l.shared && l.why !== "access" && !l.key.startsWith("kind:")
+    ? { reachesOthers: true }
+    : {};
 
 type Shared = Pick<TemplateItems, "names" | "left" | "reach">;
 
@@ -43,7 +56,7 @@ export const takenByYes = (shared: Shared): string[] => [
   ...shared.names
     .filter((n) => n.outcome === "offered" && n.suggested)
     .map((n) => n.id),
-  ...shared.left.filter((l) => UNTOUCHED.has(l.why)).map((l) => l.id),
+  ...shared.left.filter(untouched).map((l) => l.id),
 ];
 
 /**
@@ -58,7 +71,8 @@ export async function adminAsks(
     itemId: string,
     says: readonly (string | undefined)[],
     label: string,
-    note: string
+    note: string,
+    reaches: { reachesOthers?: true } = {}
   ): AdminAsk => ({
     id: createHash("sha256")
       .update(JSON.stringify([workspaceId, itemId, label, ...says]))
@@ -68,6 +82,7 @@ export async function adminAsks(
     label,
     note,
     suggested: false,
+    ...reaches,
   });
   const asks = [
     ...shared.names
@@ -86,17 +101,28 @@ export async function adminAsks(
         )
       ),
     ...shared.left
-      .filter((l) => !UNTOUCHED.has(l.why))
+      .filter((l) => !untouched(l))
       .map((l) =>
         ask(
           l.id,
           [l.says, l.answer],
           l.plain ?? l.label,
-          NOTE[l.why] ?? NOT_KNOWN
+          l.why === "access"
+            ? l.was === "removed"
+              ? "Given up in a space you cannot see"
+              : "New, or given up in a space you cannot see"
+            : (NOTE[l.why] ?? NOT_KNOWN),
+          reachesOthers(l)
         )
       ),
     ...shared.reach.map((r) =>
-      ask(r.id, [], r.label, "set" in r ? "Today fewer can use it" : NOT_KNOWN)
+      ask(
+        r.id,
+        [],
+        r.label,
+        "set" in r ? "Today fewer can use it" : NOT_KNOWN,
+        { reachesOthers: true }
+      )
     ),
   ];
   if (asks.length === 0) return [];
