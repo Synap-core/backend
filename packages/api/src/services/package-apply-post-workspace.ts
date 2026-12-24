@@ -1485,6 +1485,7 @@ export async function applyPackagePostWorkspace(
       }
     } catch (e) {
       result.actionPlacements = {
+        name: "buttons",
         status: "error",
         message: (e as Error).message,
       };

@@ -518,26 +518,29 @@ export async function applyTemplate(
   const finish = async (rest: FinishInput) => {
     const layerTwo = (layerOne?.packageDefinition ??
       callerBody) as LayerTwoBody;
-    waiting =
-      input.itemChoicesMade ||
-      outcome === "unchanged" ||
-      // Just made: it has everything, and nothing of a person's.
-      outcome === "created" ||
-      !identity.packageSlug
-        ? []
-        : itemsWaiting(
-            await readTemplateItems({
-              workspaceId,
-              packageSlug: identity.packageSlug,
-              definition: layerOne?.resyncedDefinition ?? definition,
-              playbooks: layerTwo.playbooks,
-              capabilities: layerTwo.capabilities,
-              automations: layerTwo.automations as
-                DeclaredAutomation[] | undefined,
-              rules: layerTwo.rules,
-              userId,
-            })
-          );
+    if (
+      !input.itemChoicesMade &&
+      outcome !== "unchanged" &&
+      identity.packageSlug
+    ) {
+      const items = await readTemplateItems({
+        workspaceId,
+        packageSlug: identity.packageSlug,
+        definition: layerOne?.resyncedDefinition ?? definition,
+        playbooks: layerTwo.playbooks,
+        capabilities: layerTwo.capabilities,
+        automations: layerTwo.automations as DeclaredAutomation[] | undefined,
+        rules: layerTwo.rules,
+        userId,
+      });
+      waiting = itemsWaiting(
+        // Just made: nothing of a person's to ask about. An item that sits in
+        // another template still waits there.
+        outcome === "created"
+          ? { ...items, names: [], left: [], reach: [] }
+          : items
+      );
+    }
     return finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
       {

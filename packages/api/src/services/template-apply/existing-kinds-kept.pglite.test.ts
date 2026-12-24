@@ -270,7 +270,6 @@ describe("an update that left something out", () => {
     ]);
     await applyItemChoices({
       userId: OWNER,
-      packageSlug: "declined",
       ids: [],
       spaces: await read(),
     });

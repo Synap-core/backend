@@ -618,7 +618,10 @@ describe("a template re-apply keeps an existing automation's status", () => {
       await h.client!.exec(
         `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
       );
-      await install(V1);
+      const bag = await install(V1);
+      expect(bag.automations, JSON.stringify(bag)).toMatchObject([
+        { status: "created" },
+      ]);
       expect(await status()).toBe("active");
     });
 
