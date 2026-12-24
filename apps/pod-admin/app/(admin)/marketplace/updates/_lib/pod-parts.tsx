@@ -110,6 +110,7 @@ function Part({
         )}
         <ChoiceBoxes
           title={t("parts.choices")}
+          reaches={t("space.reaches")}
           choices={shown}
           ticked={ticked}
           disabled={busy}

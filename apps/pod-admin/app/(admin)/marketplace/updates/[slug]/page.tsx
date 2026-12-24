@@ -1090,11 +1090,6 @@ function SpaceChanges({
               (line) => (
                 <dd key={String(line)} className="type-caption text-foreground">
                   {String(line)}
-                  {space.reachesOthers?.includes(String(line)) && (
-                    <span className="block type-meta text-foreground/65">
-                      {t("space.reaches")}
-                    </span>
-                  )}
                 </dd>
               )
             )}

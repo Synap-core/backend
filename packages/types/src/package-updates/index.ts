@@ -472,8 +472,6 @@ export interface PackageUpdatePlan {
     workspaceId: string;
     name: string;
     changes: ProposalReviewChange[];
-    /** Of the lines of `changes`, those that change other spaces too. */
-    reachesOthers?: string[];
     /**
      * Changes to what the space already holds (a new name), each the person's
      * to take: written only when its id is sent in `acceptItems`.

@@ -17,8 +17,8 @@ export function ChoiceBoxes({
   onTick,
 }: {
   title: string;
-  /** Said under a box whose yes changes other spaces too; absent = not said. */
-  reaches?: string;
+  /** Said under a box whose yes changes other spaces too. */
+  reaches: string;
   choices: readonly PackageUpdateItemChoice[] | undefined;
   ticked: ReadonlySet<string>;
   disabled: boolean;
@@ -46,7 +46,7 @@ export function ChoiceBoxes({
                 {choice.note}
               </span>
             )}
-            {reaches && choice.reachesOthers && (
+            {choice.reachesOthers && (
               <span className="type-meta text-foreground/65">{reaches}</span>
             )}
           </span>

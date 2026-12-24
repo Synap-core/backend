@@ -56,6 +56,7 @@ const PART = {
       label: 'States of "Stage" (Deal)',
       note: "Changed in a space you cannot see",
       suggested: false,
+      reachesOthers: true as const,
     },
   ],
 };
@@ -89,7 +90,7 @@ describe("a pod admin's half", () => {
     const labels = [...box.querySelectorAll("label")].map((l) => l.textContent);
     expect(labels).toEqual([
       'Kind "Invoice"Removed in a space you cannot see',
-      'States of "Stage" (Deal)Changed in a space you cannot see',
+      'States of "Stage" (Deal)Changed in a space you cannot seeAlso changes it in the other spaces that use it.',
     ]);
     // The list already has the page's one filled button.
     expect(box.querySelector('[data-color="primary"]')).toBeNull();

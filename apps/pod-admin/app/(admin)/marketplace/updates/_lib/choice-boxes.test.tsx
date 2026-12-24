@@ -17,7 +17,7 @@ const CHOICES = [
     reachesOthers: true as const,
   },
 ];
-const draw = (reaches?: string) =>
+const draw = (reaches: string) =>
   renderToStaticMarkup(
     <ChoiceBoxes
       title="Tick"
@@ -36,9 +36,5 @@ describe("ChoiceBoxes", () => {
     expect(out.indexOf(en["space.reaches"])).toBeGreaterThan(
       out.indexOf("You changed it")
     );
-  });
-
-  it("a page where every line does says it nowhere", () => {
-    expect(draw()).not.toContain(en["space.reaches"]);
   });
 });
