@@ -419,7 +419,7 @@ export async function evaluateSession(
           detail: answer.detail,
           ...(answer.commits ? { commits: answer.commits } : {}),
         },
-        podRecorded: true,
+        podRecorded: answer.bound === true,
       });
     } else if (c.check.kind === "capability") {
       // A NEED ref (`need:gate/fetch_record`, 0426): the verb the provider the

@@ -78,7 +78,8 @@ import {
 import { runDevLoopObservation } from "../../dev-loop/run-observation.js";
 import { evaluateSession } from "../evaluations/evaluate.js";
 import {
-  passesOnPodFact,
+  escalateFailingCriteria,
+  fileCriterionSlot,
   recordSessionEvaluation,
 } from "../evaluations/record.js";
 import { sessionCriterionSchema } from "../../../schemas/session-criteria.js";
@@ -209,6 +210,34 @@ const ci = (
   requiredChecks: { verdict },
 });
 
+/** The pull request `n` as GitHub's producer posts it: its body names `sessionId`. */
+const pull = (
+  n: number,
+  sessionId: string,
+  commit: string,
+  extra: Record<string, unknown> = {}
+) => ({
+  number: n,
+  url: `https://github.com/${REPO}/pull/${n}`,
+  sha: commit,
+  headSha: commit,
+  body: `Pod session: ${sessionId}`,
+  ...extra,
+});
+const openPr = (n: number, sessionId: string, commit: string) =>
+  post("dev.pr_opened", pull(n, sessionId, commit));
+/** A push the pod hears of: a run began on the new commit. */
+const pushed = (n: number, commit: string) =>
+  post("ci.started", { pr: n, sha: commit, workflow: "CI" });
+
+const forge = { grant: AGENT_KEY, agentUserId: AGENT };
+
+const setOutputs = (id: string, outputs: unknown[]) =>
+  q(
+    `update focus_sessions set expected_outputs = expected_outputs || $2::jsonb where id = $1`,
+    [id, JSON.stringify(outputs)]
+  );
+
 const grades = (id: string) =>
   q<{ verdict: string; evaluator_kind: string }>(
     `select verdict, evaluator_kind from session_evaluations where session_id = $1 order by attempt`,
@@ -230,9 +259,21 @@ const evaluate = (id: string, evidence?: Record<string, { passed: boolean }>) =>
     ...(evidence ? { evidence } : {}),
   });
 
+/** A live child session of `id`; returns it. */
+async function linkChild(id: string): Promise<string> {
+  const child = await seed([]);
+  await q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+     values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now())`,
+    [randomUUID(), child, id]
+  );
+  return child;
+}
+
 /** Two red gates graded at `evaluate_session`: the tries are spent, a card is filed. */
 async function spentOnRed(criteria = [factCheck({ fact: "gate" })]) {
   const id = await seed(criteria);
+  await openPr(5, id, sha("a"));
   await post("ci.finished", job(id, "lane", "failure", sha("a")));
   await evaluate(id);
   await evaluate(id);
@@ -246,6 +287,7 @@ async function spentOnRed(criteria = [factCheck({ fact: "gate" })]) {
 describe("a pod-recorded fact after the two tries", () => {
   it("a green gate passes by itself and closes the card", async () => {
     const id = await spentOnRed();
+    await pushed(5, sha("b"));
     expect(
       await post("ci.finished", job(id, "lane", "success", sha("b")))
     ).toBe(1);
@@ -260,6 +302,7 @@ describe("a pod-recorded fact after the two tries", () => {
 
   it("a red run never closes the card, and an event never spends a try", async () => {
     const id = await spentOnRed();
+    await pushed(5, sha("b"));
     await post("ci.finished", job(id, "lane", "failure", sha("b")));
     expect(await grades(id)).toEqual(["fail", "fail"]);
     expect((await cards(id))[0]!.retiredAt).toBeUndefined();
@@ -268,6 +311,45 @@ describe("a pod-recorded fact after the two tries", () => {
     for (const c of ["c", "d", "e"])
       await post("ci.finished", job(fresh, "other", "failure", sha(c)));
     expect(await grades(fresh)).toEqual([]);
+  });
+
+  it("a red on the head is not hidden by the same job's green on another commit", async () => {
+    const id = await spentOnRed();
+    await post("ci.finished", job(id, "lane", "success", sha("9")));
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["fail", "fail"]);
+  });
+
+  it("a gate before any pull request passes, but never after the two tries", async () => {
+    const fresh = await seed([factCheck({ fact: "gate" })]);
+    await post("ci.finished", job(fresh, "lane", "success", sha("a")));
+    expect(await grades(fresh)).toEqual(["pass"]);
+
+    const spent = await seed([factCheck({ fact: "gate" })]);
+    await post("ci.finished", job(spent, "lane", "failure", sha("b")));
+    await evaluate(spent);
+    await evaluate(spent);
+    await post("ci.finished", job(spent, "lane", "success", sha("c")));
+    expect(await grades(spent)).toEqual(["fail", "fail"]);
+  });
+
+  it("a pass that lands while the card is being filed leaves no card", async () => {
+    const criterion = factCheck({ fact: "gate" });
+    const id = await seed([criterion]);
+    await openPr(5, id, sha("a"));
+    await post("ci.finished", job(id, "lane", "failure", sha("a")));
+    const plain = { sessionId: id, userId: USER, agentUserId: AGENT };
+    await evaluateSession(plain);
+    await evaluateSession(plain);
+    // `evaluate_session` read "fail, fail" here; the fact then lands.
+    await pushed(5, sha("b"));
+    await post("ci.finished", job(id, "lane", "success", sha("b")));
+    expect(await grades(id)).toEqual(["fail", "fail", "pass"]);
+    expect(await fileCriterionSlot(id, criterion as never, "why")).toBe(false);
+    expect(await cards(id)).toEqual([]);
+    expect(
+      await escalateFailingCriteria({ sessionId: id, userId: USER })
+    ).toEqual([]);
   });
 
   it("one red job on the commit holds it, whatever else is green there", async () => {
@@ -293,20 +375,16 @@ describe("a pod-recorded fact after the two tries", () => {
 describe("what an agent types never passes the bound", () => {
   it("a green run posted with an agent's own key is recorded but grades nothing", async () => {
     const id = await spentOnRed();
+    await pushed(5, sha("b"));
     const forged = {
       ...job(id, "lane", "success", sha("b")),
       producerKey: true,
       trust: "system",
     };
-    expect(
-      await post("ci.finished", forged, {
-        grant: AGENT_KEY,
-        agentUserId: AGENT,
-      })
-    ).toBe(0);
+    expect(await post("ci.finished", forged, forge)).toBe(0);
     // The door kept the fact, and dropped what the payload claimed of itself.
     const [row] = await q<{ data: Record<string, unknown> }>(
-      `select data from events where data->>'sha' = $1`,
+      `select data from events where type = 'ci.finished' and data->>'sha' = $1`,
       [sha("b")]
     );
     expect(row!.data).toMatchObject({ trust: "keyed", status: "success" });
@@ -314,6 +392,99 @@ describe("what an agent types never passes the bound", () => {
     await evaluate(id);
     expect(await grades(id)).toEqual(["fail", "fail"]);
     expect((await cards(id))[0]!.retiredAt).toBeUndefined();
+  });
+
+  it("the same for checks, merged and live: an agent's copy is not read", async () => {
+    const id = await seed([
+      factCheck({ fact: "checks" }, { key: "checks" }),
+      factCheck({ fact: "merged" }, { key: "merged" }),
+      factCheck({ fact: "live" }, { key: "live" }),
+    ]);
+    await openPr(6, id, sha("a"));
+    await post("ci.finished", ci(6, sha("a"), "green"), forge);
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+    await post(
+      "dev.pr_merged",
+      pull(6, id, sha("d"), { headSha: sha("a"), intoDefault: true }),
+      forge
+    );
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+    // Really merged, but the deploy is the agent's word.
+    await post(
+      "dev.pr_merged",
+      pull(6, id, sha("d"), { headSha: sha("a"), intoDefault: true })
+    );
+    await post("dev.deployed", { target: "pod", sha: sha("d") }, forge);
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["pass"]);
+  });
+
+  it("an agent that opens the pull request's fact itself names nothing", async () => {
+    const id = await seed([factCheck({ fact: "checks" })]);
+    await post("dev.pr_opened", pull(6, id, sha("a")), forge);
+    await post("ci.finished", ci(6, sha("a"), "green"));
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+  });
+
+  it("an outcome repointed to another session's green, merged pull request proves nothing", async () => {
+    const other = await seed([]);
+    await openPr(70, other, sha("e"));
+    await post("ci.finished", ci(70, sha("e"), "green"));
+    await post(
+      "dev.pr_merged",
+      pull(70, other, sha("f"), { headSha: sha("e"), intoDefault: true })
+    );
+    const id = await seed([
+      factCheck({ fact: "checks" }, { key: "checks" }),
+      factCheck({ fact: "checks" }, { key: "own", outputKey: "pr-backend-70" }),
+      factCheck({ fact: "merged" }, { key: "merged" }),
+      factCheck({ fact: "gate" }, { key: "gate" }),
+    ]);
+    await setOutputs(id, [PR_SLOT(70)]);
+    await evaluate(id);
+    await post("ci.finished", {
+      ...ci(70, sha("e"), "green"),
+      url: "https://x.test/2",
+    });
+    await evaluate(id);
+    expect(await grades(id)).toEqual([]);
+
+    // Withdrawing the red one does not leave the session without it.
+    await openPr(71, id, sha("1"));
+    await post("ci.finished", ci(71, sha("1"), "red"));
+    await setOutputs(id, [
+      { ...PR_SLOT(71), retiredAt: new Date().toISOString() },
+    ]);
+    await evaluate(id);
+    const red = await q<{ criterion_key: string; verdict: string }>(
+      `select criterion_key, verdict from session_evaluations where session_id = $1`,
+      [id]
+    );
+    expect(red).toContainEqual({ criterion_key: "checks", verdict: "fail" });
+    expect(red.some((r) => r.verdict === "pass")).toBe(false);
+  });
+
+  it("an agent posting the same run first does not hide the real report", async () => {
+    const id = await spentOnRed();
+    await pushed(5, sha("b"));
+    const run = job(id, "lane", "success", sha("b"));
+    await post("ci.finished", run, forge);
+    expect(await grades(id)).toEqual(["fail", "fail"]);
+    expect(await post("ci.finished", run)).toBe(1);
+    expect(await grades(id)).toEqual(["fail", "fail", "pass"]);
+    // Told again by the producer, or by the agent: already recorded.
+    const count = () =>
+      q(
+        `select id from events where type = 'ci.finished' and data->>'sha' = $1`,
+        [sha("b")]
+      ).then((r) => r.length);
+    const before = await count();
+    await post("ci.finished", run);
+    await post("ci.finished", run, forge);
+    expect(await count()).toBe(before);
   });
 
   it("posted evidence after the bound is still refused, even with the internal mark", async () => {
@@ -373,19 +544,21 @@ describe("what an agent types never passes the bound", () => {
     expect(await grades(id)).toEqual(["fail", "fail"]);
   });
 
-  it("child sessions are the agent's own act: they never pass the bound", () => {
-    const of = (fact: string) =>
-      ({
-        key: "k",
-        statement: "s",
-        check: {
-          kind: "capability",
-          capability: "session.facts",
-          params: { fact },
-        },
-      }) as never;
-    expect(passesOnPodFact(of("links"), [])).toBe(false);
-    expect(passesOnPodFact(of("gate"), [])).toBe(true);
+  it("child sessions are the agent's own act: they never pass the bound", async () => {
+    const criterion = factCheck({ fact: "links" });
+    const id = await seed([criterion]);
+    for (let i = 0; i < 2; i++)
+      await recordSessionEvaluation({
+        sessionId: id,
+        userId: USER,
+        agentUserId: AGENT,
+        criterionKey: "proof",
+        verdict: "fail",
+        evaluatorKind: "capability",
+      });
+    await linkChild(id);
+    await evaluate(id);
+    expect(await grades(id)).toEqual(["fail", "fail"]);
   });
 });
 
@@ -393,8 +566,14 @@ describe("the other facts", () => {
   it("negative control: red beside its green job passes; same commit or no red gate does not", async () => {
     const check = [factCheck({ fact: "negative_control" })];
     const id = await seed(check);
+    await openPr(11, id, sha("a"));
     await post("ci.finished", job(id, "lane", "success", sha("a")));
     await post("ci.finished", job(id, "lane-neg", "failure", sha("a")));
+    // Another repo's control beside this one's green is no pair.
+    await post("ci.finished", {
+      ...job(id, "lane-neg", "failure", sha("7")),
+      repo: "Synap-core/browser",
+    });
     expect(await grades(id)).toEqual([]);
     await post(
       "ci.finished",
@@ -404,7 +583,20 @@ describe("the other facts", () => {
     await post("ci.finished", job(id, "lane-neg", "failure", sha("c")));
     expect(await grades(id)).toEqual(["pass"]);
 
+    // Reworked: the old pair says nothing of the new commit, nor does the old
+    // control beside the new green.
+    const rework = await seed(check);
+    await openPr(12, rework, sha("a"));
+    await post("ci.finished", job(rework, "lane", "success", sha("0")));
+    await post("ci.finished", job(rework, "lane-neg", "failure", sha("2")));
+    expect(await grades(rework)).toEqual([]);
+    await post("ci.finished", job(rework, "lane", "success", sha("a")));
+    expect(await grades(rework)).toEqual([]);
+    await post("ci.finished", job(rework, "lane-neg", "failure", sha("3")));
+    expect(await grades(rework)).toEqual(["pass"]);
+
     const green = await seed(check);
+    await openPr(13, green, sha("d"));
     await post("ci.finished", job(green, "lane", "success", sha("d")));
     await post("ci.finished", job(green, "lane-neg", "success", sha("e")));
     expect(await grades(green)).toEqual([]);
@@ -414,6 +606,7 @@ describe("the other facts", () => {
 
   it("checks count on the newest commit only", async () => {
     const id = await seed([factCheck({ fact: "checks" })], [PR_SLOT(7)]);
+    await openPr(7, id, sha("a"));
     await post("ci.finished", ci(7, sha("a"), "pending"));
     await post("ci.finished", ci(7, sha("a"), "green", "Depends-On"));
     expect(await grades(id)).toEqual([]);
@@ -430,6 +623,7 @@ describe("the other facts", () => {
       [factCheck({ fact: "gate", job: "lane" })],
       [PR_SLOT(8)]
     );
+    await openPr(8, id, sha("a"));
     await post("ci.finished", ci(8, sha("b"), "pending"));
     await post("ci.finished", job(id, "lane", "success", sha("a")));
     expect(await grades(id)).toEqual([]);
@@ -447,13 +641,8 @@ describe("the other facts", () => {
       ],
       [PR_SLOT(9)]
     );
-    const merge = (intoDefault: boolean, base: string) => ({
-      number: 9,
-      url: `https://github.com/${REPO}/pull/9`,
-      sha: sha("a"),
-      base,
-      intoDefault,
-    });
+    const merge = (intoDefault: boolean, base: string) =>
+      pull(9, id, sha("a"), { base, intoDefault });
     await post("dev.pr_merged", merge(false, "feat/parent"));
     expect(await grades(id)).toEqual([]);
     await post("dev.pr_merged", merge(true, "main"));
@@ -472,12 +661,7 @@ describe("the other facts", () => {
 
   it("links: a child session counts, one that was called off does not", async () => {
     const id = await seed([factCheck({ fact: "links" })]);
-    const child = await seed([]);
-    await q(
-      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
-       values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now())`,
-      [randomUUID(), child, id]
-    );
+    const child = await linkChild(id);
     await q(`update focus_sessions set status = 'cancelled' where id = $1`, [
       child,
     ]);

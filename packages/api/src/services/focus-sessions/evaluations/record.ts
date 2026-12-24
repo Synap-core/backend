@@ -239,8 +239,6 @@ export function passesOnPodFact(
 ): boolean {
   return (
     isSessionFactCheck(criterion.check) &&
-    // Child sessions are the agent's own act, so they never pass the bound.
-    criterion.check.params?.fact !== "links" &&
     prior.every((r) => {
       // Null on a row older than 0571: what it graded is unknown.
       const graded = r.criterion as CriterionCheckContract | null;
@@ -874,18 +872,49 @@ function criterionSlot(
   );
 }
 
-/** File the human-owned slot for a criterion's grade; idempotent by label. */
-async function fileCriterionSlot(
+/**
+ * File the human-owned slot for a criterion's grade; idempotent by label. The
+ * grades are read AGAIN under the session's row lock, which every grade is
+ * written under: a pass that landed since the caller read them files nothing,
+ * or its card would stand after the pass and nothing would close it. Exported
+ * for its test.
+ */
+export async function fileCriterionSlot(
   sessionId: string,
   criterion: SessionCriterion,
   why: string
 ): Promise<boolean> {
   const wanted = normalizeExpectedLabel(criterionSlotLabel(criterion));
-  return updateExpectedOutputsLocked(sessionId, (current) => {
-    const next = withEscalationSlot(current, criterion, why, wanted);
-    return next === current
-      ? null
-      : fileAskList(current, next, { door: "criterion_escalation" });
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .for("update");
+    const rows = await tx
+      .select(evaluationColumns())
+      .from(sessionEvaluations)
+      .where(
+        and(
+          eq(sessionEvaluations.sessionId, sessionId),
+          eq(sessionEvaluations.criterionKey, criterion.key)
+        )
+      )
+      .orderBy(asc(sessionEvaluations.createdAt));
+    const [latest] = latestEvaluationPerCriterion(rows);
+    if (latest?.verdict === "pass" || latest?.evaluatorKind === "human") {
+      return false;
+    }
+    return updateExpectedOutputsLocked(
+      sessionId,
+      (current) => {
+        const next = withEscalationSlot(current, criterion, why, wanted);
+        return next === current
+          ? null
+          : fileAskList(current, next, { door: "criterion_escalation" });
+      },
+      { executor: tx }
+    );
   });
 }
 

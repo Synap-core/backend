@@ -210,7 +210,12 @@ export async function supersedeObservationKey(
   db: Db | Tx,
   key: string,
   eventId: string,
-  claimant: ObservationClaimant
+  claimant: ObservationClaimant,
+  /**
+   * The claimant is a PRODUCER's key and the held claim is not
+   * ({@link PRODUCER_KEY_STAMP}): it also replaces a claim of equal trust.
+   */
+  overUnstamped = false
 ): Promise<boolean> {
   const rows = await db
     .update(observationKeys)
@@ -225,7 +230,9 @@ export async function supersedeObservationKey(
       and(
         eq(observationKeys.key, key),
         sql`${observationKeys.eventId} IS NOT NULL`,
-        sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
+        overUnstamped
+          ? sql`${rankSql(observationKeys.trust)} <= ${observationTrustRank(claimant.trust)}`
+          : sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
       )
     )
     .returning({ key: observationKeys.key });

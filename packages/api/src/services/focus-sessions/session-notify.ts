@@ -24,6 +24,7 @@ import {
   and,
   db as defaultDb,
   desc,
+  DEV_SHA_KEY_LENGTH,
   drizzleSql,
   eq,
   isNull,
@@ -134,9 +135,12 @@ export interface DevboxRunRow {
 /**
  * Pure: the runs (NEWEST FIRST) folded to one item per job, newest first.
  * A run that is not a devbox job, or lacks a repo or sha, is skipped.
+ * `perCommit`: one item per job AND commit, so a red on one commit is not
+ * hidden by the same job's later run on another (what a check is graded on).
  */
 export function foldDevboxJobs(
-  rowsNewestFirst: readonly DevboxRunRow[]
+  rowsNewestFirst: readonly DevboxRunRow[],
+  perCommit = false
 ): PacketDevboxJobItem[] {
   const byJob = new Map<string, PacketDevboxJobItem>();
   for (const r of rowsNewestFirst) {
@@ -146,12 +150,15 @@ export function foldDevboxJobs(
     const sha = clipText(d.sha);
     const status = clipText(d.status);
     if (!job || !repo || !sha || !status) continue;
-    const seen = byJob.get(job);
+    const key = perCommit
+      ? `${job} ${repo.toLowerCase()} ${sha.slice(0, DEV_SHA_KEY_LENGTH).toLowerCase()}`
+      : job;
+    const seen = byJob.get(key);
     if (seen) {
       seen.runs++;
       continue;
     }
-    byJob.set(job, {
+    byJob.set(key, {
       job,
       repo,
       sha,
@@ -189,7 +196,11 @@ export async function readSessionDevboxJobs(
   row: { id: string; expectedOutputs: unknown; createdAt: Date | string },
   opts: {
     uncapped?: boolean;
-    /** Only the runs the pod may grade a check on (`podRecordedWhere`). */
+    /**
+     * The runs a check may be graded on: posted by a producer
+     * (`podRecordedWhere`) and naming this session themselves (never through
+     * an outcome's `ref`, which an agent writes), one item per job AND commit.
+     */
     podRecorded?: boolean;
   } = {}
 ): Promise<{ total: number; items: PacketDevboxJobItem[] }> {
@@ -213,7 +224,9 @@ export async function readSessionDevboxJobs(
             opts.podRecorded ? podRecordedWhere(ev.c.data) : undefined,
             sessionDevFactWhere(
               row.id,
-              sessionPullRequestRefs(row.expectedOutputs)
+              opts.podRecorded
+                ? []
+                : sessionPullRequestRefs(row.expectedOutputs)
             ),
             eventVisibleWhere({
               userId: reader.userId,
@@ -226,7 +239,7 @@ export async function readSessionDevboxJobs(
         .limit(DEVBOX_JOB_RUNS_CAP);
     }
   );
-  const jobs = foldDevboxJobs(rows);
+  const jobs = foldDevboxJobs(rows, opts.podRecorded);
   return {
     total: jobs.length,
     items: opts.uncapped ? jobs : jobs.slice(0, DEVBOX_JOBS_TOP_N),

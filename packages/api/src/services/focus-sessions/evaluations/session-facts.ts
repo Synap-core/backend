@@ -12,19 +12,26 @@
  * An agent's own key may post a `ci.finished` too; that row is not read here,
  * because the pass this gives is accepted after the two tries (`record.ts`).
  *
- * TIED TO A COMMIT: the checks count on the pull request's newest commit only,
- * and a gate counts on that commit (before there is a pull request, on the
- * newest commit a job of the session checked).
+ * THE SESSION'S PULL REQUESTS are the ones whose own recorded fact names it on
+ * its body's `Pod session:` line, never the ones its outcomes point at: an
+ * agent writes an outcome's `ref`, and could point a spent check at any green
+ * or merged pull request, or withdraw the red one.
+ *
+ * TIED TO A COMMIT: the checks, a gate and a negative control count on the pull
+ * request's newest commit the pod knows. LIMIT: a push is no fact, so between
+ * a push and its run's `ci.started` the newest commit known is the old one.
  */
 
 import {
   and,
   db,
   desc,
+  devPrKeyOf,
   devRunPrKeyOf,
   drizzleSql,
   eq,
   focusSessions,
+  inArray,
   links,
   notInArray,
   podRecordedWhere,
@@ -36,6 +43,7 @@ import {
   ciRunCountsAsChecks,
   devboxJobOf,
   holdSettled,
+  podSessionIdFromBody,
   pullRequestKey,
   sameCommit,
   type DevLoopEventRowLike,
@@ -70,6 +78,12 @@ export interface SessionFactAnswer {
   detail: string;
   /** The commits the answer is about, when it is about some. */
   commits?: CommitRef[];
+  /**
+   * The fact is tied to a pull request that names the session: only then may a
+   * pass stand after the two tries. A gate before any pull request may have
+   * run on any commit, and a child session is the agent's own act.
+   */
+  bound?: boolean;
 }
 
 interface FactSession {
@@ -77,6 +91,12 @@ interface FactSession {
   userId: string;
   expectedOutputs: unknown;
   createdAt: Date | string;
+}
+
+/** A pull request that names the session, with the head its facts recorded. */
+interface SessionPullRequest {
+  pr: PullRequestRef;
+  facts: DevLoopEventRowLike[];
 }
 
 const NEG = "-neg";
@@ -101,6 +121,8 @@ export interface PullRequestChecksFact {
  * Pure: the required checks on the PR's newest commit, by THE rule a `pr:`
  * wait reads them with (`holdSettled`), over that commit's runs only: a green
  * on an older commit says nothing, and neither does one with a newer run going.
+ * `rows`: its CI runs and its own facts, whose `headSha` (or, opened, `sha`)
+ * is a head too.
  */
 export function pullRequestChecks(
   pr: PullRequestRef,
@@ -110,11 +132,17 @@ export function pullRequestChecks(
     r.type === DEV_LOOP_EVENT_TYPES.ciStarted;
   const runs = rows
     .flatMap((row) => {
-      const d = (row.data ?? {}) as { sha?: unknown; workflow?: unknown };
-      return typeof d.sha === "string" &&
-        ciRunCountsAsChecks(d.workflow) &&
-        devboxJobOf(d.workflow) === null
-        ? [{ row, sha: d.sha, at: new Date(row.timestamp).getTime() }]
+      const d = (row.data ?? {}) as Record<string, unknown>;
+      const isRun =
+        started(row) || row.type === DEV_LOOP_EVENT_TYPES.ciFinished;
+      const sha = isRun
+        ? d.sha
+        : (d.headSha ??
+          (row.type === DEV_LOOP_EVENT_TYPES.prOpened ? d.sha : null));
+      return typeof sha === "string" &&
+        (!isRun ||
+          (ciRunCountsAsChecks(d.workflow) && devboxJobOf(d.workflow) === null))
+        ? [{ row, sha, at: new Date(row.timestamp).getTime() }]
         : [];
     })
     // Newest first; at one instant the end of a run comes after its start.
@@ -183,18 +211,35 @@ export function gateFact(
   }
   return missing
     ? { met: null, detail: missing, commits: about }
-    : { met: true, detail: `Recorded: ${said.join("; ")}.`, commits: about };
+    : {
+        met: true,
+        detail: `Recorded: ${said.join("; ")}.`,
+        commits: about,
+        bound: heads.length > 0,
+      };
 }
 
 /**
  * Pure: did a negative control go red? A `<job>-neg` run whose GATE is red (a
- * run red for another reason tested nothing), beside its green `<job>` on
- * ANOTHER commit: one commit both green and red is a flaky test, not a control.
+ * run red for another reason tested nothing), beside its green `<job>` on the
+ * pull request's HEAD, in the same repo and on ANOTHER commit (one commit both
+ * green and red is a flaky test). It must have ended after that green: a
+ * control of an earlier version says nothing about this one.
  */
 export function negativeControlFact(
   jobs: readonly PacketDevboxJobItem[],
+  checks: readonly PullRequestChecksFact[],
   job?: string
 ): SessionFactAnswer {
+  const heads = checks.flatMap((c) =>
+    c.head ? [{ repo: c.pr.repo, sha: c.head }] : []
+  );
+  if (heads.length === 0) {
+    return {
+      met: null,
+      detail: "No pull request that names this session is recorded yet.",
+    };
+  }
   const controls = jobs.filter((j) =>
     job ? j.job === `${job}${NEG}` : j.job.endsWith(NEG)
   );
@@ -210,8 +255,14 @@ export function negativeControlFact(
     if (neg.verdict !== "failed") continue;
     if (!neg.gates.some((g) => g.status.toLowerCase() === "red")) continue;
     const base = neg.job.slice(0, -NEG.length);
-    const positive = jobs.find((j) => j.job === base);
-    if (positive?.verdict !== "passed" || onCommit(positive, neg)) continue;
+    const positive = jobs.find(
+      (j) =>
+        j.job === base &&
+        j.verdict === "passed" &&
+        sameRepo(j.repo, neg.repo) &&
+        heads.some((c) => onCommit(j, c))
+    );
+    if (!positive || onCommit(positive, neg) || neg.at < positive.at) continue;
     return {
       met: true,
       detail: `Recorded: ${neg.job} ended red on ${at(neg)}, ${base} green on ${at(positive)}.`,
@@ -219,6 +270,7 @@ export function negativeControlFact(
         { repo: neg.repo, sha: neg.sha },
         { repo: positive.repo, sha: positive.sha },
       ],
+      bound: true,
     };
   }
   return green
@@ -230,7 +282,7 @@ export function negativeControlFact(
     : {
         met: null,
         detail:
-          "No red test run of a negative control beside its green job is recorded yet.",
+          "No red test run of a negative control, after its green job on the pull request's newest commit, is recorded yet.",
       };
 }
 
@@ -261,6 +313,7 @@ export function checksFact(
         met: true,
         detail: `Recorded: the required checks are green on ${commits.map(at).join(", ")}.`,
         commits,
+        bound: true,
       };
 }
 
@@ -294,29 +347,108 @@ export function mergedFact(
   const names = prs.map(pullRequestKey).join(", ");
   return {
     met: true,
+    bound: true,
     detail: live
       ? `Recorded: a deploy contains ${names}.`
       : `Recorded: ${names} merged into the default branch.`,
   };
 }
 
+const PR_FACT_TYPES = [
+  DEV_LOOP_EVENT_TYPES.prOpened,
+  DEV_LOOP_EVENT_TYPES.prMerged,
+  DEV_LOOP_EVENT_TYPES.prClosed,
+];
+
 /**
- * The pull requests a check is about: the output it names (`outputKey`), else
- * every one the session declared and did not withdraw.
+ * The pull requests whose NEWEST recorded body names the session (see the
+ * header). Not the fact's `sessionId`: the pod may have stamped it from an
+ * outcome (`sessionForDevLoopFact`). One closed unmerged counts only when
+ * there is no other: it was replaced.
  */
-function pullRequestsOf(
+async function readSessionPullRequests(
+  session: FactSession,
+  since: Date
+): Promise<SessionPullRequest[]> {
+  const mayRead = eventVisibleWhere({ userId: session.userId, roster: false });
+  // The candidates: every PR one of whose recorded bodies holds the id.
+  const holding = await readEvents({ types: PR_FACT_TYPES, since }, (ev) =>
+    db
+      .selectDistinct({ key: drizzleSql<string>`${devPrKeyOf(ev.c.data)}` })
+      .from(ev.from)
+      .where(
+        and(
+          ev.where,
+          podRecordedWhere(ev.c.data),
+          mayRead,
+          drizzleSql`${ev.c.data}->>'body' ilike ${`%${session.id}%`}`
+        )
+      )
+  );
+  if (holding.length === 0) return [];
+  const rows: DevLoopEventRowLike[] = await readEvents(
+    { types: PR_FACT_TYPES, since },
+    (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          type: ev.c.type,
+          timestamp: ev.c.timestamp,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            podRecordedWhere(ev.c.data),
+            mayRead,
+            inArray(
+              devPrKeyOf(ev.c.data),
+              holding.map((h) => h.key)
+            )
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+  );
+  const byPr = new Map<string, SessionPullRequest>();
+  const body = new Map<string, string>();
+  for (const row of rows) {
+    const d = (row.data ?? {}) as Record<string, unknown>;
+    if (typeof d.repo !== "string" || typeof d.number !== "number") continue;
+    const pr = { repo: d.repo, number: d.number };
+    const key = pullRequestKey(pr);
+    const seen = byPr.get(key);
+    if (seen) seen.facts.push(row);
+    else byPr.set(key, { pr, facts: [row] });
+    if (!body.has(key) && typeof d.body === "string") body.set(key, d.body);
+  }
+  const named = [...byPr].flatMap(([key, p]) =>
+    podSessionIdFromBody(body.get(key)) === session.id.toLowerCase() ? [p] : []
+  );
+  const live = named.filter(
+    (p) => p.facts[0]!.type !== DEV_LOOP_EVENT_TYPES.prClosed
+  );
+  return live.length > 0 ? live : named;
+}
+
+/** The one the check's output points at, among the session's own; else all. */
+function narrowTo(
+  prs: readonly SessionPullRequest[],
   expectedOutputs: unknown,
   outputKey: string | undefined
-): PullRequestRef[] {
+): SessionPullRequest[] {
+  if (!outputKey) return [...prs];
   const slots = Array.isArray(expectedOutputs)
     ? (expectedOutputs as ExpectedOutput[])
     : [];
   const keys = deriveSlotKeys(slots);
-  return sessionPullRequestRefs(
-    slots.filter((s, i) =>
-      outputKey ? keys[i] === outputKey : s?.retiredAt == null
-    )
-  );
+  const wanted = sessionPullRequestRefs(
+    slots.filter((_, i) => keys[i] === outputKey)
+  ).map(pullRequestKey);
+  // An output that points at no pull request (a document) narrows nothing.
+  return wanted.length === 0
+    ? [...prs]
+    : prs.filter((p) => wanted.includes(pullRequestKey(p.pr)));
 }
 
 /** The recorded CI runs of one pull request, newest first. */
@@ -395,11 +527,19 @@ export async function readSessionFact(
       : { met: null, detail: "No child session is linked yet." };
   }
 
-  const prs = pullRequestsOf(session.expectedOutputs, criterion.outputKey);
-  if (prs.length === 0 && fact !== "gate" && fact !== "negative_control") {
-    return { met: null, detail: "The session records no pull request yet." };
-  }
   const since = prFactsSinceFor([session.createdAt]);
+  const mine = narrowTo(
+    await readSessionPullRequests(session, since),
+    session.expectedOutputs,
+    criterion.outputKey
+  );
+  const prs = mine.map((p) => p.pr);
+  if (prs.length === 0 && fact !== "gate" && fact !== "negative_control") {
+    return {
+      met: null,
+      detail: "No pull request that names this session is recorded yet.",
+    };
+  }
   if (fact === "merged" || fact === "live") {
     const states = await readPullRequestStates(
       prs,
@@ -421,14 +561,15 @@ export async function readSessionFact(
             { uncapped: true, podRecorded: true }
           )
         ).items;
-  if (fact === "negative_control") return negativeControlFact(jobs, job);
   const checks = await Promise.all(
-    prs.map(async (pr) =>
-      pullRequestChecks(
-        pr,
-        await readPullRequestRuns(pr, session.userId, since)
-      )
+    mine.map(async ({ pr, facts }) =>
+      pullRequestChecks(pr, [
+        ...facts,
+        ...(await readPullRequestRuns(pr, session.userId, since)),
+      ])
     )
   );
+  if (fact === "negative_control")
+    return negativeControlFact(jobs, checks, job);
   return fact === "checks" ? checksFact(checks) : gateFact(jobs, checks, job);
 }
