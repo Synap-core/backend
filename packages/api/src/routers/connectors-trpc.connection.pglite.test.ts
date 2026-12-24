@@ -8,15 +8,7 @@
  * Stubbed: the pod-admin probe (a set of ids), the sync door, the CP code-host
  * read. NOT COVERED: pod-admin rendering.
  */
-import {
-  describe,
-  it,
-  expect,
-  vi,
-  beforeAll,
-  beforeEach,
-  afterAll,
-} from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
