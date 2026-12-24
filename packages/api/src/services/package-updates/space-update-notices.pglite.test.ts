@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  db: null as unknown,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -26,6 +27,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  h.db = db;
   return {
     ...actual,
     db,
@@ -59,6 +61,7 @@ import {
 } from "./space-update-notices.js";
 import { latestBaseDefaultsVersion } from "../template-apply/base-defaults.js";
 import { listInstalledPackages } from "./standing.js";
+import { notifCenterRouter } from "../../routers/notif-center.js";
 
 const CP = "https://cp.example.test";
 process.env.CONTROL_PLANE_URL = CP;
@@ -214,19 +217,35 @@ describe("updates that wait on spaces", () => {
     });
   });
 
-  it("a newer version refreshes the notice nobody read; once read, it is new news", async () => {
+  it("reading it or clearing the bell is no answer: it stays the person's, and a newer version is news", async () => {
     await catalog("crm", "h-2");
     await syncSpaceUpdateNotices();
+    const needsYou = async () =>
+      (
+        await notifCenterRouter
+          .createCaller({
+            db: h.db,
+            userId: ADMIN,
+            authenticated: true,
+          } as never)
+          .list({ workspaceId: [], status: "unread", unanswered: true })
+      ).notifications.map((n) => n.title);
+    for (const status of ["read", "dismissed"]) {
+      await q(`update notifications set status = $1`, [status]);
+      expect(await syncSpaceUpdateNotices()).toEqual(NOTHING);
+      expect(await needsYou()).toEqual(["1 space has an update waiting"]);
+    }
     await catalog("crm", "h-3");
     expect(await syncSpaceUpdateNotices()).toEqual({
       ...NOTHING,
       refreshed: 1,
     });
-    expect(await notices()).toHaveLength(1);
-    await q(`update notifications set status = 'read'`);
-    await catalog("crm", "h-4");
-    expect(await syncSpaceUpdateNotices()).toEqual({ ...NOTHING, sent: 1 });
     expect(await open()).toEqual(["1 space has an update waiting"]);
+    expect(await notices()).toHaveLength(1);
+    await accept("h-3");
+    await syncSpaceUpdateNotices();
+    expect((await notices()).map((n) => n.status)).toEqual(["actioned"]);
+    expect(await needsYou()).toEqual([]);
   });
 
   it("closes once nothing waits: accepted, or the space archived", async () => {

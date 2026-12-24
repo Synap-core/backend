@@ -43,6 +43,7 @@ import {
   type UpdateGroup,
   type UpdateHold,
 } from "./updates-model";
+import { PodParts } from "./pod-parts";
 import {
   useApplyPackageUpdate,
   usePackageUpdateList,
@@ -83,6 +84,8 @@ export function UpdatesTab() {
 
   const { groups, current } = groupUpdates(list.data.updates, holds);
   const unreadable = list.data.unreadable;
+  // A pod older than its admin site sends none.
+  const parts = list.data.parts ?? [];
   const checked = formatRelative(list.dataUpdatedAt, Date.now(), { locale });
 
   return (
@@ -94,7 +97,9 @@ export function UpdatesTab() {
       )}
       <BatchApply list={list.data.updates} holds={holds} />
 
-      {groups.length === 0 && unreadable.length === 0 && (
+      <PodParts parts={parts} />
+
+      {groups.length === 0 && unreadable.length === 0 && parts.length === 0 && (
         <div className="flex items-center gap-2 rounded-lg px-3 py-6 text-[13px] text-foreground/75">
           <CheckCircle2
             aria-hidden

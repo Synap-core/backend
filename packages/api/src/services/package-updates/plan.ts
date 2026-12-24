@@ -65,6 +65,7 @@ import {
 } from "./standing.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { waitsForOf } from "./space-writers.js";
+import { readHalves } from "./update-halves.js";
 import {
   itemChoices,
   ownItems,
@@ -214,6 +215,14 @@ function waitsForIn(
   const each = p.workspaceIds.map((id) => who.get(id));
   if (each.length === 0 || each.includes(undefined)) return {};
   return { waitsFor: each.includes("owner") ? "owner" : "nobody" };
+}
+
+/** Every space it waits in was answered by its owner. */
+async function ownersAnswered(p: InstalledPackage): Promise<boolean> {
+  for (const id of p.workspaceIds)
+    if (!(await readHalves(id, p.slug, p.latestVersion ?? "")).owner)
+      return false;
+  return true;
 }
 
 const nameFor = (p: InstalledPackage, readable: Readable): string =>
@@ -539,6 +548,9 @@ export async function listPackageUpdates(
       continue;
     }
     if (!p.hasUpdate) continue;
+    // Its owner answered: what is left is listed as the pod's part.
+    if (waitsForIn(p, who).waitsFor === "owner" && (await ownersAnswered(p)))
+      continue;
     try {
       if (packageUpdateComparedBy(p.kind) === "package") {
         const dataChanges =
@@ -582,5 +594,11 @@ export async function listPackageUpdates(
       });
     }
   }
-  return { updates, unreadable, installed: packages.map(toStanding) };
+  const { partsForAdmins } = await import("./admin-part.js");
+  return {
+    updates,
+    parts: await partsForAdmins(),
+    unreadable,
+    installed: packages.map(toStanding),
+  };
 }

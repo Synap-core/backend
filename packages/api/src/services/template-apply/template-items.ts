@@ -194,11 +194,16 @@ export async function readSpaceTemplateItems(
 export async function ownItems(
   items: TemplateItems,
   workspaceId: string
-): Promise<{ items: TemplateItems; forAdmin: string[] }> {
+): Promise<{
+  items: TemplateItems;
+  forAdmin: string[];
+  /** The names left to a pod admin. */
+  shared: TemplateNameChange[];
+}> {
   const kinds = items.names.filter(
     (n) => n.what === "kind" && n.outcome === "offered"
   );
-  if (kinds.length === 0) return { items, forAdmin: [] };
+  if (kinds.length === 0) return { items, forAdmin: [], shared: [] };
   const own = new Set(
     (
       await db
@@ -223,6 +228,7 @@ export async function ownItems(
   return {
     items: { ...items, names: items.names.filter((n) => !shared.includes(n)) },
     forAdmin: shared.map((k) => `Kind "${k.from}" becomes "${k.to}"`),
+    shared,
   };
 }
 

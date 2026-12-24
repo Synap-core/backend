@@ -15,8 +15,8 @@
  * Every waiting space is in exactly one of the three, so none is announced
  * twice and none is lost.
  *
- * A notice is brought up to date while nobody has read it, and closes once
- * nothing waits. Reads the ONE standing (`listSpacePackages`), so it never
+ * A notice is brought up to date until it is answered: reading it, or clearing
+ * the bell, answers nothing. It closes once nothing waits for that person. Reads the ONE standing (`listSpacePackages`), so it never
  * says an update waits where the Updates page says none does. Runs after a
  * start's passes, after each catalog sync (an update can arrive between two
  * starts) and after a person's apply.
@@ -71,6 +71,8 @@ interface Wait {
   told: readonly string[];
   /** Who said "Not now" to this version: it is no longer theirs to answer. */
   notNow: readonly string[];
+  /** Its owner accepted: only the pod's part is left. */
+  ownerDone: boolean;
 }
 
 interface Told {
@@ -107,6 +109,12 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
   const byAdmins = await spacesWritableBy(admins, ids);
   const owners = await presentOwners(ids.filter((id) => !byAdmins.has(id)));
 
+  // What a private space's update brings to every space is the admins' half.
+  const { waitingParts } = await import("./admin-part.js");
+  const forPod = (owners.size > 0 ? await waitingParts() : []).flatMap((p) =>
+    own.filter((w) => w.workspaceId === p.workspaceId && w.slug === p.pkg.slug)
+  );
+
   const out: Notice[] = [];
   for (const userId of admins) {
     const open = (list: readonly Wait[]) =>
@@ -121,7 +129,8 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
     const lines = adminLines(
       countSpaces(theirs),
       countSpaces(nobody),
-      base.length > 0
+      base.length > 0,
+      forPod.length
     );
     if (!lines) continue;
     out.push({
@@ -130,13 +139,16 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
       groupKey: GROUP_KEY,
       url: packageUpdatesLink(),
       data: lines,
-      waits: [...theirs, ...nobody, ...base],
+      waits: [...theirs, ...nobody, ...base, ...forPod],
     });
   }
   for (const [workspaceId, people] of owners)
     for (const userId of people) {
       const theirs = own.filter(
-        (w) => w.workspaceId === workspaceId && !w.notNow.includes(userId)
+        (w) =>
+          w.workspaceId === workspaceId &&
+          !w.ownerDone &&
+          !w.notNow.includes(userId)
       );
       const [first] = theirs;
       if (!first) continue;
@@ -161,11 +173,14 @@ async function noticesFor(waits: readonly Wait[]): Promise<Notice[]> {
 const countSpaces = (waits: readonly Wait[]) =>
   new Set(waits.map((w) => w.workspaceId)).size;
 
+const PARTS = "Parts for the whole pod wait, from a private space";
+
 /** What an admin reads: the first line is what they can act on. */
 function adminLines(
   spaces: number,
   nobody: number,
-  defaults: boolean
+  defaults: boolean,
+  parts: number
 ): Notice["data"] | null {
   const orphans = `${nobody} private ${nobody === 1 ? "space has" : "spaces have"} no owner who can accept`;
   const base = "Synap's defaults have an update waiting";
@@ -175,6 +190,15 @@ function adminLines(
       body: [
         ADMIN_BODY,
         ...(spaces > 0 && defaults ? [`${base} too.`] : []),
+        ...(parts > 0 ? [`${PARTS}.`] : []),
+        ...(nobody > 0 ? [`${orphans}.`] : []),
+      ].join(" "),
+    };
+  if (parts > 0)
+    return {
+      title: PARTS,
+      body: [
+        "See what they add for every space, and answer when you are ready.",
         ...(nobody > 0 ? [`${orphans}.`] : []),
       ].join(" "),
     };
@@ -209,21 +233,26 @@ export async function syncSpaceUpdateNotices(): Promise<Told> {
         getNotificationDef(SPACE_UPDATE_WAITING_TYPE)!,
         notice.data
       );
-      const unread = open.find((o) => isFor(notice, o));
-      if (unread) {
-        if (news.length === 0 && unread.title === title && unread.body === body)
+      const held = open.find((o) => isFor(notice, o));
+      if (held) {
+        if (news.length === 0 && held.title === title && held.body === body)
           continue;
         await db
           .update(notifications)
           .set({
             title,
             body,
-            ...(news.length > 0 ? { createdAt: drizzleSql`now()` } : {}),
+            ...(news.length > 0
+              ? {
+                  createdAt: drizzleSql`now()`,
+                  status: NotificationStatus.UNREAD,
+                }
+              : {}),
           })
-          .where(eq(notifications.id, unread.id));
+          .where(eq(notifications.id, held.id));
         done.refreshed++;
       } else {
-        if (news.length === 0) continue; // read or deleted: they know
+        if (news.length === 0) continue; // deleted: they know
         const id = await NotificationService.create({
           type: SPACE_UPDATE_WAITING_TYPE,
           userId,
@@ -282,6 +311,7 @@ async function waitingUpdates(): Promise<Wait[]> {
       {
         name: w.name,
         told: (w.settings as WorkspaceSettings | null)?.updateNotices ?? {},
+        parts: (w.settings as WorkspaceSettings | null)?.updateParts ?? {},
       },
     ])
   );
@@ -299,6 +329,9 @@ async function waitingUpdates(): Promise<Wait[]> {
           version,
           told: before?.version === version ? before.to : [],
           notNow: before?.version === version ? (before.notNow ?? []) : [],
+          ownerDone:
+            space.parts[p.slug]?.version === version &&
+            !!space.parts[p.slug]?.owner,
         };
       })
   );
@@ -318,8 +351,11 @@ const openNotices = () =>
       and(
         eq(notifications.type, SPACE_UPDATE_WAITING_TYPE),
         inArray(notifications.status, [
+          // Read or cleared from the bell is not answered: it is still theirs.
           NotificationStatus.UNREAD,
           NotificationStatus.SNOOZED,
+          NotificationStatus.READ,
+          NotificationStatus.DISMISSED,
         ])
       )
     );
@@ -328,7 +364,7 @@ async function close(ids: string[]): Promise<number> {
   if (ids.length > 0)
     await db
       .update(notifications)
-      .set({ status: NotificationStatus.DISMISSED })
+      .set({ status: NotificationStatus.ACTIONED })
       .where(inArray(notifications.id, ids));
   return ids.length;
 }

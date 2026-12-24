@@ -7,14 +7,22 @@
  *     views, automations, playbooks, names;
  *   - what every space reads waits for a pod admin and is listed
  *     (`forAdmin`): a shared kind, a change to existing records, a capability,
- *     another package it needs. While any of it waits, the update stays
- *     offered: the version is not recorded.
+ *     another package it needs. They answer for it on their own
+ *     (`admin-part.ts`), before or after the owner; the version is recorded
+ *     once both have answered.
  *
  * The person's own act: an agent, an editor and another space's owner are
  * refused, in one sentence that says nothing about the space.
  */
 import { TRPCError } from "@trpc/server";
-import { db, and, eq, isNull, workspaces } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  isNull,
+  withAdvisoryLock,
+  workspaces,
+} from "@synap/database";
 import {
   capabilityDisplayName,
   dependencyLines,
@@ -34,8 +42,20 @@ import {
   readSpaceTemplateItems,
   templateLayersFor,
 } from "../template-apply/template-items.js";
-import { assertUpdateStillWaits } from "./apply-whole.js";
-import { spaceDataChanges, wholePackagePlan } from "./plan.js";
+import { assertUpdateStillWaits, runAgreedDataChanges } from "./apply-whole.js";
+import {
+  ALREADY_ACCEPTED,
+  answerFor,
+  landRefusedVersion,
+  readHalves,
+  recordHalf,
+  UPDATE_LOCK,
+} from "./update-halves.js";
+import {
+  pendingSpaceDataChanges,
+  spaceDataChanges,
+  wholePackagePlan,
+} from "./plan.js";
 import { actingAgentOf, refuseAgentCaller } from "./refusals.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
@@ -104,34 +124,167 @@ async function waitsForAdmin(
   ];
 }
 
+/** The update as this space's owner reads it, whoever asks for it. */
+export async function ownerPlan(
+  ownerId: string,
+  pkg: InstalledPackage,
+  workspaceId: string
+): Promise<PackageUpdatePlan> {
+  const { items } = await readSpaceTemplateItems(
+    pkg.slug,
+    workspaceId,
+    ownerId
+  );
+  return wholePackagePlan(pkg, () => true, ownerId, {
+    forAdmin: [
+      ...(await waitsForAdmin(ownerId, pkg, workspaceId)),
+      ...(await ownItems(items, workspaceId)).forAdmin,
+    ],
+  });
+}
+
 export async function getOwnSpaceUpdatePlan(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
   input: OwnerCall
 ): Promise<PackageUpdatePlan> {
   const { userId, pkg } = await ownedUpdate(ctx, input);
-  const { items } = await readSpaceTemplateItems(
-    pkg.slug,
+  const plan = await ownerPlan(userId, pkg, input.workspaceId);
+  const said = await readHalves(
     input.workspaceId,
-    userId
+    pkg.slug,
+    pkg.latestVersion ?? ""
   );
-  return wholePackagePlan(pkg, () => true, userId, {
-    forAdmin: [
-      ...(await waitsForAdmin(userId, pkg, input.workspaceId)),
-      ...(await ownItems(items, input.workspaceId)).forAdmin,
-    ],
-  });
+  const admin = answerFor(said.admin, plan.forAdmin ?? []);
+  return {
+    ...plan,
+    answered: {
+      ...(said.owner ? { owner: "yes" as const } : {}),
+      ...(admin ? { admin } : {}),
+    },
+  };
 }
 
 const withWarning = (lines: readonly string[]): { warning?: string } =>
   lines.length > 0 ? { warning: lines.join(" ") } : {};
 
+/** Is the space at this version now? Read from the one standing. */
+const landedOn = async (slug: string, workspaceId: string): Promise<boolean> =>
+  (await listSpacePackages()).every(
+    (p) =>
+      p.slug !== slug ||
+      !p.workspaceIds.includes(workspaceId) ||
+      p.hasUpdate !== true
+  );
+
+/**
+ * Write the space's update as its owner, who holds the right to write in it.
+ * `admin`: what a pod admin said of the part every space reads. Their "yes"
+ * writes that part too, and only the `lines` they were shown.
+ */
+async function writeAsOwner(input: {
+  ownerId: string;
+  pkg: InstalledPackage;
+  workspaceId: string;
+  held: readonly string[];
+  admin?: "yes" | "no";
+  itemChoicesMade: boolean;
+}) {
+  const { ownerId, pkg, workspaceId, held, admin } = input;
+  const notes: string[] = [];
+  if (admin === "yes") {
+    await runAgreedDataChanges(
+      pkg.slug,
+      (await pendingSpaceDataChanges(pkg.slug))
+        .filter((c) => !c.destructive && held.includes(c.description))
+        .map((c) => c.opKey)
+    );
+    const { items } = await readSpaceTemplateItems(
+      pkg.slug,
+      workspaceId,
+      ownerId
+    );
+    const { shared } = await ownItems(items, workspaceId);
+    if (shared.length > 0)
+      notes.push(
+        ...(await applyItemChoices({
+          userId: ownerId,
+          packageSlug: pkg.slug,
+          ids: shared.map((n) => n.id),
+          spaces: [
+            {
+              workspaceId,
+              items: { ...items, names: shared, moves: [], removed: [] },
+            },
+          ],
+        }))
+      );
+  }
+  // Dynamic import: the workspaces router pulls a large graph.
+  const { installTemplateFromCatalog } =
+    await import("../../routers/workspaces.js");
+  const reply = await installTemplateFromCatalog(
+    { userId: ownerId, agentUserId: null },
+    {
+      slug: pkg.slug,
+      workspaceId,
+      itemChoicesMade: input.itemChoicesMade,
+      withinSpace: { workspaceId, held, ...(admin ? { admin } : {}) },
+    }
+  );
+  return { reply, notes };
+}
+
+/** The owner accepted first; a pod admin answers now: the update is finished. */
+export async function finishBothHalves(input: {
+  ownerId: string;
+  pkg: InstalledPackage;
+  workspaceId: string;
+  admin: "yes" | "no";
+  lines: readonly string[];
+}): Promise<{ landed: boolean; warning?: string }> {
+  const { reply, notes } = await writeAsOwner({
+    ...input,
+    held: input.lines,
+    // The owner ticked theirs when they accepted.
+    itemChoicesMade: true,
+  });
+  return {
+    landed: await landedOn(input.pkg.slug, input.workspaceId),
+    ...withWarning([...notes, ...(reply.warning ? [reply.warning] : [])]),
+  };
+}
+
+const DONE: PackageUpdateApplyResult = {
+  status: "applied",
+  receipt: null,
+  warning: ALREADY_ACCEPTED,
+};
+
 export async function applyOwnSpaceUpdate(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
   input: ApplySpacePackageUpdateInput
 ): Promise<PackageUpdateApplyResult> {
-  const { workspaceId } = input;
+  await ownedUpdate(ctx, input);
+  const result = await withAdvisoryLock(UPDATE_LOCK, input.slug, () =>
+    applyOwnUnderLock(ctx, input)
+  );
+  const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
+  await syncSpaceUpdateNotices();
+  return result;
+}
+
+async function applyOwnUnderLock(
+  ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
+  input: ApplySpacePackageUpdateInput
+): Promise<PackageUpdateApplyResult> {
+  const { workspaceId, expectedVersion } = input;
   const { userId, pkg } = await ownedUpdate(ctx, input);
-  assertUpdateStillWaits(pkg, input.expectedVersion);
+  if (pkg.hasUpdate === false && pkg.latestVersion === expectedVersion)
+    return DONE;
+  assertUpdateStillWaits(pkg, expectedVersion);
+  const at = { workspaceId, slug: pkg.slug, version: expectedVersion };
+  const said = await readHalves(workspaceId, pkg.slug, expectedVersion);
+  if (said.owner) return DONE;
   // Read before the first write: what is ticked must still be offered.
   const read = async () => {
     const { items } = await readSpaceTemplateItems(
@@ -145,11 +298,17 @@ export async function applyOwnSpaceUpdate(
   const { own, space } = await read();
   const ids = input.acceptItems ?? [];
   assertItemChoices(ids, [space]);
-  const held = [
-    ...(await waitsForAdmin(userId, pkg, workspaceId)),
-    ...own.forAdmin,
-  ];
-  const notes = input.acceptItems
+  // An admin who answered first was shown every line: nothing else is theirs.
+  const admin = said.admin
+    ? answerFor(
+        said.admin,
+        (await ownerPlan(userId, pkg, workspaceId)).forAdmin ?? []
+      )
+    : undefined;
+  const held = admin
+    ? said.admin!.lines
+    : [...(await waitsForAdmin(userId, pkg, workspaceId)), ...own.forAdmin];
+  const ticked = input.acceptItems
     ? await applyItemChoices({
         userId,
         packageSlug: pkg.slug,
@@ -157,39 +316,67 @@ export async function applyOwnSpaceUpdate(
         spaces: [space],
       })
     : [];
-  // Dynamic import: the workspaces router pulls a large graph.
-  const { installTemplateFromCatalog } =
-    await import("../../routers/workspaces.js");
-  const reply = await installTemplateFromCatalog(
-    { userId, agentUserId: null },
-    {
-      slug: pkg.slug,
-      workspaceId,
-      itemChoicesMade: input.acceptItems !== undefined,
-      withinSpace: { workspaceId, held },
-    }
-  );
+  const { reply, notes } = await writeAsOwner({
+    ownerId: userId,
+    pkg,
+    workspaceId,
+    held,
+    admin,
+    itemChoicesMade: input.acceptItems !== undefined,
+  });
   if (ids.length > 0)
     await archiveItemChoices({
       userId,
       ids,
       spaces: [(await read()).space],
     });
-  const waits = held.length > 0 || !!reply.reconciled?.heldForAdmin?.length;
+  const waits =
+    !admin && (held.length > 0 || !!reply.reconciled?.heldForAdmin?.length);
   const ownPartFailed =
     !!reply.layers || !!reply.reconciled?.properties.lifecycles?.refused.length;
-  const { answerForNow } = await import("./space-update-notices.js");
-  await answerForNow(userId, pkg.slug, [workspaceId], input.expectedVersion);
+  // Their half is done: landed, or only an admin's answer is missing. Else it
+  // stays theirs, to finish.
+  if ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
+    await recordHalf(at, {
+      owner: { said: "yes", by: userId, at: new Date().toISOString() },
+    });
   return {
     status: "applied",
     receipt: null,
     // What waits for a pod admin was on the page they accepted (`forAdmin`):
     // a warning says only what of their own part did not land.
     ...withWarning([
+      ...ticked,
       ...notes,
       ...(reply.warning && (!waits || ownPartFailed) ? [reply.warning] : []),
     ]),
   };
+}
+
+/**
+ * The owner refuses this version: it is recorded with nothing of it applied,
+ * and a newer one is offered. What it brought for every space goes with it.
+ */
+export async function skipOwnSpaceUpdate(
+  ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
+  input: ApplySpacePackageUpdateInput
+): Promise<{ ok: true }> {
+  await ownedUpdate(ctx, input);
+  await withAdvisoryLock(UPDATE_LOCK, input.slug, async () => {
+    const { userId, pkg } = await ownedUpdate(ctx, input);
+    assertUpdateStillWaits(pkg, input.expectedVersion);
+    await landRefusedVersion(
+      {
+        workspaceId: input.workspaceId,
+        slug: pkg.slug,
+        version: input.expectedVersion,
+      },
+      userId
+    );
+  });
+  const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
+  await syncSpaceUpdateNotices();
+  return { ok: true };
 }
 
 /**

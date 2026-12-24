@@ -83,6 +83,25 @@ export function useApplyPackageUpdate(space?: string) {
   });
 }
 
+/** A pod admin's answer for what a private space's update brings to every space. */
+export function useAnswerPart() {
+  const utils = trpc.useUtils();
+  return trpc.packageUpdates.answerPart.useMutation({
+    onSettled: () => {
+      void utils.signals.invalidate();
+      return utils.packageUpdates.list.invalidate();
+    },
+  });
+}
+
+/** The owner refuses this version for their space. */
+export function useSkipUpdate() {
+  const utils = trpc.useUtils();
+  return trpc.packageUpdates.skipForSpace.useMutation({
+    onSettled: () => utils.signals.invalidate(),
+  });
+}
+
 /** "Not now": the person is told no more of this version. */
 export function useNotNow(space?: string) {
   const utils = trpc.useUtils();

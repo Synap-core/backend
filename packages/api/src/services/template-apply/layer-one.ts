@@ -94,6 +94,8 @@ export interface LayerOneInput {
    * (`ReconcileOptions.withinSpace`), and only when the template is held by it.
    */
   withinSpace?: string;
+  /** With it: a pod admin agreed to what other spaces read, so all is written. */
+  forEverySpaceToo?: boolean;
 }
 
 export interface LayerOneResult {
@@ -508,7 +510,9 @@ export async function applyLayerOne(
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
-        ...(input.withinSpace ? { withinSpace: true } : {}),
+        ...(input.withinSpace && !input.forEverySpaceToo
+          ? { withinSpace: true }
+          : {}),
         // An update of a built space shares nothing new with it.
         shareExisting: isFirstInstall(action),
       });

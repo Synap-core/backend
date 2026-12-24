@@ -71,9 +71,25 @@ export const en = {
   "review.conflict.reload": "Reload the update",
   "review.trail": "Updates",
   "review.trail.space": "This space",
+  "parts.title": "Parts for the whole pod",
+  "parts.meta": "From a private space: every space would use them",
+  "parts.yes": "Accept",
+  "parts.no": "Leave them out",
+  "parts.added": "Added. Every space can use them now.",
+  "parts.agreed": "Accepted. They come when the space’s owner says yes too.",
+  "parts.leftOut": "Left out. The space keeps the rest of its update.",
+  "parts.already": "Another admin answered first: it is done.",
+  "parts.changed":
+    "These parts changed since you opened the page. Read them again.",
+  "parts.failed": "It didn’t apply. Nothing was written.",
+  "forAdmin.agreed": "A pod admin accepted these: they come with your update.",
+  "forAdmin.leftOut":
+    "A pod admin left these out. The rest is yours to accept.",
+  "yourPart.done": "Your part is done; an admin has theirs.",
+  "bar.skip": "Skip this version",
   "forAdmin.title": "For the pod’s admin",
   "forAdmin.note":
-    "Other spaces use these too, so your update leaves them as they are. A pod admin who is in this space can take them.",
+    "Every space would use these, so a pod admin answers for them. Your update does not wait.",
   "review.summary.choose":
     "The catalog changed this {kind}, and it was also edited on your pod. Choose what to keep.",
   "review.summary.consent":
@@ -327,9 +343,28 @@ export const fr: Catalog<typeof en> = {
   "review.conflict.reload": "Recharger la mise à jour",
   "review.trail": "Mises à jour",
   "review.trail.space": "Cet espace",
+  "parts.title": "Des éléments pour tout le pod",
+  "parts.meta": "Venus d’un espace privé : tous les espaces s’en serviraient",
+  "parts.yes": "Accepter",
+  "parts.no": "Ne pas les prendre",
+  "parts.added": "Ajoutés. Tous les espaces peuvent s’en servir.",
+  "parts.agreed":
+    "Acceptés. Ils arrivent quand le propriétaire de l’espace accepte aussi.",
+  "parts.leftOut":
+    "Laissés de côté. L’espace garde le reste de sa mise à jour.",
+  "parts.already": "Un autre administrateur a déjà répondu : c’est fait.",
+  "parts.changed":
+    "Ces éléments ont changé depuis l’ouverture de la page. Relisez-les.",
+  "parts.failed": "Rien n’a été appliqué ni écrit.",
+  "forAdmin.agreed":
+    "Un administrateur du pod les a acceptés : ils arrivent avec votre mise à jour.",
+  "forAdmin.leftOut":
+    "Un administrateur du pod les a laissés de côté. Le reste vous appartient.",
+  "yourPart.done": "Votre part est faite ; un administrateur a la sienne.",
+  "bar.skip": "Passer cette version",
   "forAdmin.title": "Pour l’administrateur du pod",
   "forAdmin.note":
-    "D’autres espaces s’en servent aussi : votre mise à jour les laisse tels quels. Un administrateur du pod membre de cet espace peut les accepter.",
+    "Tous les espaces s’en serviraient : un administrateur du pod répond pour eux. Votre mise à jour n’attend pas.",
   "review.summary.choose":
     "Le catalogue a changé cet élément ({kind}), et il a aussi été modifié sur votre pod. Choisissez ce que vous gardez.",
   "review.summary.consent":

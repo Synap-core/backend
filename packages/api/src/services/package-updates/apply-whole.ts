@@ -44,6 +44,7 @@ import {
   dataChangeConsent,
   runConsentedDataChanges,
   getActingAgentUserId,
+  withAdvisoryLock,
 } from "@synap/database";
 import {
   packageUpdateReviewPath,
@@ -55,7 +56,9 @@ import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 import { reconcileCapabilitiesToTemplates } from "../capabilities/reconcile-capabilities-to-templates.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
-import type { InstalledPackage } from "./standing.js";
+import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import { spacesWritableBy } from "./space-writers.js";
+import { ALREADY_ACCEPTED, UPDATE_LOCK } from "./update-halves.js";
 import {
   acceptBaseDefaultsOn,
   BASE_DEFAULTS_NAME,
@@ -80,7 +83,7 @@ type WholeInput = Pick<
 export const PACKAGE_UPDATES_VIA = "package-updates.apply";
 
 /** The data changes a space update runs first, with the person's consent. */
-async function runAgreedDataChanges(
+export async function runAgreedDataChanges(
   slug: string,
   accept: string[] | undefined
 ): Promise<void> {
@@ -174,15 +177,32 @@ export async function applyWholePackageUpdate(
   pkg: InstalledPackage,
   input: WholeInput
 ): Promise<PackageUpdateApplyResult> {
-  assertUpdateStillWaits(pkg, input.expectedVersion);
   const userId = ctx.userId as string;
   const agentUserId =
     getActingAgentUserId() ??
     ((ctx as { agentUserId?: string | null }).agentUserId || undefined);
   if (agentUserId) {
+    assertUpdateStillWaits(pkg, input.expectedVersion);
     return fileWholePackageUpdate(userId, agentUserId, pkg, input);
   }
-  return applyWholeUpdateAsPerson(userId, pkg, input);
+  // Synap's defaults: accepting them twice changes nothing.
+  if (pkg.slug === BASE_DEFAULTS_SLUG) {
+    assertUpdateStillWaits(pkg, input.expectedVersion);
+    return applyWholeUpdateAsPerson(userId, pkg, input);
+  }
+  // One at a time: the second of two people who accept together reads what the
+  // first left, and is told it is done.
+  return withAdvisoryLock(UPDATE_LOCK, pkg.slug, async () => {
+    const { listInstalledPackages } = await import("./standing.js");
+    const now =
+      (await listInstalledPackages()).find(
+        (p) => p.kind === pkg.kind && p.slug === pkg.slug
+      ) ?? pkg;
+    if (now.hasUpdate === false && now.latestVersion === input.expectedVersion)
+      return { status: "applied", receipt: null, warning: ALREADY_ACCEPTED };
+    assertUpdateStillWaits(now, input.expectedVersion);
+    return applyWholeUpdateAsPerson(userId, now, input);
+  });
 }
 
 /**
@@ -226,6 +246,24 @@ export async function applyWholeUpdateAsPerson(
   }
 
   if (pkg.kind === "workspace") {
+    // Only where this person may write: a private space on the same template
+    // keeps waiting for its owner.
+    const waitingFor = async () =>
+      new Set(
+        (await listSpacePackages())
+          .filter((p) => p.slug === pkg.slug && p.hasUpdate === true)
+          .flatMap((p) => p.workspaceIds)
+      );
+    const writable = await spacesWritableBy(
+      [userId],
+      [...(await waitingFor())]
+    );
+    if (writable.size === 0)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only the owner of this private space can accept its update. Nothing was written.",
+      });
     // Read before the first write: what the person ticked must still be
     // offered, or nothing runs.
     const ids = input.acceptItems ?? [];
@@ -262,7 +300,7 @@ export async function applyWholeUpdateAsPerson(
     // imports services that import this module's neighbours.
     const { installTemplateFromCatalog } =
       await import("../../routers/workspaces.js");
-    for (const workspaceId of pkg.workspaceIds) {
+    for (const workspaceId of writable) {
       const reply = await installTemplateFromCatalog(
         { userId, agentUserId: null },
         {
@@ -276,6 +314,15 @@ export async function applyWholeUpdateAsPerson(
     }
     if (ids.length > 0)
       await archiveItemChoices({ userId, ids, spaces: await readItems() });
+    const left = [...(await waitingFor())].filter(
+      (id) => !writable.has(id)
+    ).length;
+    if (left > 0)
+      warnings.push(
+        left === 1
+          ? "1 private space on this template keeps waiting for its owner."
+          : `${left} private spaces on this template keep waiting for their owners.`
+      );
     // The pod's admins were told it waits: that is settled now.
     const { syncSpaceUpdateNotices } =
       await import("./space-update-notices.js");

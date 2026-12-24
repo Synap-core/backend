@@ -206,7 +206,32 @@ export interface PackageUpdateSummary {
  * whose catalog version moved, and every one whose catalog could not be read
  * (named with the reason, never folded into "nothing waiting").
  */
+/**
+ * What a private space's update brings to every space: a pod admin's half of
+ * it. Never says which space.
+ */
+export interface PackageUpdatePart {
+  id: string;
+  lines: string[];
+}
+
+export const answerPackageUpdatePartInputSchema = z.object({
+  id: z.string().min(1).max(64),
+  answer: z.enum(["yes", "no"]),
+});
+
+/**
+ * `added` with the owner's half done; `agreed`, it comes with the owner's own
+ * yes; `already`, another admin answered first; `unfinished`, still offered.
+ */
+export interface PackageUpdatePartResult {
+  outcome: "added" | "agreed" | "left-out" | "already" | "unfinished";
+  warning?: string;
+}
+
 export interface PackageUpdateList {
+  /** What waits for a pod admin alone, from spaces none of them is in. */
+  parts: PackageUpdatePart[];
   updates: PackageUpdateSummary[];
   unreadable: Array<{
     slug: string;
@@ -427,6 +452,8 @@ export interface PackageUpdatePlan {
    * waits for a pod admin. Absent = read as a pod admin.
    */
   forAdmin?: string[];
+  /** With `forAdmin`: what was already said of the two halves. */
+  answered?: { owner?: "yes"; admin?: "yes" | "no" };
   /**
    * The choice the pod recommends per `both` field, keyed `<rowId>:<field>`:
    * `catalog` when the pod's edit is already inside the catalog's text,

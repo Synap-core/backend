@@ -22,7 +22,7 @@
 import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
@@ -87,6 +87,7 @@ import {
   useDetachPackage,
   usePackageUpdateList,
   useNotNow,
+  useSkipUpdate,
   usePackageUpdatePlan,
   useUndoPackageUpdate,
   useUpdateHolds,
@@ -285,12 +286,13 @@ function ReviewUpdate({
 
   const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
   // What waits for a pod admin keeps the update open after the owner's yes.
-  const partly = (plan.forAdmin?.length ?? 0) > 0;
+  const partly = (plan.forAdmin?.length ?? 0) > 0 && !plan.answered?.admin;
+  const ownerDone = plan.answered?.owner === "yes";
   const header = {
     kind: plan.kind,
     noun: (
       <span className="flex flex-wrap items-center gap-2">
-        {outcome.kind === "receipt" && partly ? (
+        {ownerDone || (outcome.kind === "receipt" && partly) ? (
           <UpdateMark mark={groupMark("approval")} label={t("mark.partly")} />
         ) : outcome.kind === "receipt" &&
           outcome.result.status === "applied" ? (
@@ -479,7 +481,15 @@ function ReviewUpdate({
                 <li key={line}>{line}</li>
               ))}
             </ul>
-            <p className="type-meta text-foreground/65">{t("forAdmin.note")}</p>
+            <p className="type-meta text-foreground/65">
+              {t(
+                plan.answered?.admin === "yes"
+                  ? "forAdmin.agreed"
+                  : plan.answered?.admin === "no"
+                    ? "forAdmin.leftOut"
+                    : "forAdmin.note"
+              )}
+            </p>
           </div>
         </section>
       )}
@@ -889,38 +899,43 @@ function DecisionBar({
   const t = useT(CATALOGS);
   const { space, backHref } = useSpace();
   const notNow = useNotNow(space);
+  const skip = useSkipUpdate();
+  const router = useRouter();
+  const ownerDone = plan.answered?.owner === "yes";
   const blocked = decision.blocked !== null;
-  const line = plan.waitsFor
-    ? t(plan.waitsFor === "owner" ? "bar.owner" : "bar.nobody")
-    : decision.blocked === "choices"
-      ? t("bar.missing", {
-          n: decision.missing.length,
-          fields: decision.missing.join(", "),
-        })
-      : decision.blocked === "version"
-        ? t("bar.version")
-        : decision.blocked === "records"
-          ? t("bar.records")
-          : isWholePackage(plan)
-            ? t(
-                plan.spaces?.some((s) => s.choices?.length)
-                  ? "bar.ticked"
-                  : "bar.package",
-                { edits: editsOf(plan) }
-              )
-            : [
-                decision.primary === "keep"
-                  ? t("bar.nothing")
-                  : t("bar.update", { changing: decision.changing }),
-                decision.primary === "update" && decision.keeping > 0
-                  ? t("bar.keep", { keeping: decision.keeping })
-                  : null,
-                decision.recordsSkipped > 0
-                  ? t("bar.withoutRecords", { n: decision.recordsSkipped })
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+  const line = ownerDone
+    ? t("yourPart.done")
+    : plan.waitsFor
+      ? t(plan.waitsFor === "owner" ? "bar.owner" : "bar.nobody")
+      : decision.blocked === "choices"
+        ? t("bar.missing", {
+            n: decision.missing.length,
+            fields: decision.missing.join(", "),
+          })
+        : decision.blocked === "version"
+          ? t("bar.version")
+          : decision.blocked === "records"
+            ? t("bar.records")
+            : isWholePackage(plan)
+              ? t(
+                  plan.spaces?.some((s) => s.choices?.length)
+                    ? "bar.ticked"
+                    : "bar.package",
+                  { edits: editsOf(plan) }
+                )
+              : [
+                  decision.primary === "keep"
+                    ? t("bar.nothing")
+                    : t("bar.update", { changing: decision.changing }),
+                  decision.primary === "update" && decision.keeping > 0
+                    ? t("bar.keep", { keeping: decision.keeping })
+                    : null,
+                  decision.recordsSkipped > 0
+                    ? t("bar.withoutRecords", { n: decision.recordsSkipped })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
   const primaryLabel =
     decision.primary === "keep"
       ? t("bar.keepMine")
@@ -955,6 +970,27 @@ function DecisionBar({
             {t("bar.stop")}
           </Button>
         )}
+        {/* The owner's no: this version is not offered again. */}
+        {space && !ownerDone && plan.latestVersion && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            isDisabled={busy || skip.isPending}
+            onPress={() =>
+              skip.mutate(
+                {
+                  slug: plan.slug,
+                  workspaceId: space,
+                  expectedVersion: plan.latestVersion!,
+                },
+                { onSuccess: () => router.push(backHref) }
+              )
+            }
+          >
+            {t("bar.skip")}
+          </Button>
+        )}
         <Button
           as={Link}
           href={backHref}
@@ -968,7 +1004,7 @@ function DecisionBar({
         >
           {t("bar.notNow")}
         </Button>
-        {!plan.waitsFor && (
+        {!plan.waitsFor && !ownerDone && (
           <Button
             size="sm"
             color="primary"
@@ -1107,7 +1143,7 @@ function Receipt({
     const changed = [
       ...new Set((r?.changes ?? []).map((c) => packageFieldLabel(c.field))),
     ];
-    const waiting = plan.forAdmin?.length ?? 0;
+    const waiting = plan.answered?.admin ? 0 : (plan.forAdmin?.length ?? 0);
     headline =
       waiting > 0
         ? t("receipt.partly", { name: plan.name })

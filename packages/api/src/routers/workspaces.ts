@@ -114,6 +114,7 @@ import {
   installTarget,
   templateDoorReply,
   type TemplateDoorReply,
+  type TrpcTemplateApplyInput,
 } from "./workspaces/template-door.js";
 import { mcpServersProcedures } from "./workspaces/mcp-servers.js";
 import { briefProcedures } from "./workspaces/brief.js";
@@ -1942,7 +1943,7 @@ export async function installTemplateFromCatalog(
     /** See `ApplyTemplateInput.itemChoicesMade`. */
     itemChoicesMade?: boolean;
     /** See `ApplyTemplateInput.withinSpace`. */
-    withinSpace?: { workspaceId: string; held: readonly string[] };
+    withinSpace?: TrpcTemplateApplyInput["withinSpace"];
   }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(

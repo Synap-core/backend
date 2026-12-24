@@ -20,6 +20,7 @@ import {
   applySpacePackageUpdateInputSchema,
   detachPackageInputSchema,
   pausePackageUpdatesInputSchema,
+  answerPackageUpdatePartInputSchema,
   notNowPackageUpdateInputSchema,
   spacePackageUpdateInputSchema,
   undoPackageUpdateInputSchema,
@@ -43,7 +44,9 @@ import {
   applyOwnSpaceUpdate,
   getOwnSpaceUpdatePlan,
   sayNotNow,
+  skipOwnSpaceUpdate,
 } from "../services/package-updates/owner-update.js";
+import { answerAdminPart } from "../services/package-updates/admin-part.js";
 import { listPackageUpdateReceipts } from "../services/package-updates/receipts.js";
 import { detachStandaloneConfigSource } from "../services/capabilities/reconcile-standalone-configs-to-templates.js";
 import { setRendererBundleUpdatesPaused } from "../services/renderers/renderer-bundle-updates.js";
@@ -84,6 +87,20 @@ export const packageUpdatesRouter = router({
     .use(requireFreshAuthentication)
     .input(applySpacePackageUpdateInputSchema)
     .mutation(({ ctx, input }) => applyOwnSpaceUpdate(ctx, input)),
+
+  /** The owner refuses this version for their space. */
+  skipForSpace: protectedProcedure
+    .input(applySpacePackageUpdateInputSchema)
+    .mutation(({ ctx, input }) => skipOwnSpaceUpdate(ctx, input)),
+
+  /**
+   * A pod admin answers for what a private space's update brings to every
+   * space (`list.parts`), without entering that space.
+   */
+  answerPart: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(answerPackageUpdatePartInputSchema)
+    .mutation(({ ctx, input }) => answerAdminPart(ctx, input)),
 
   /** "Not now": the caller is told no more of this version. */
   notNow: protectedProcedure
