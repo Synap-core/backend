@@ -17,6 +17,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  TOOL_LABEL_OVERRIDES,
+  TOOL_VERB_MOODS,
   humanizeToken,
   isKnownToolName,
   resolveObjectNoun,
@@ -98,6 +100,115 @@ describe("resolveToolLabel — merged seeds", () => {
     }
     expect(resolveToolLabel(null)).toBe("");
     expect(isKnownToolName(undefined)).toBe(false);
+  });
+});
+
+// ─── French ──────────────────────────────────────────────────────────────────
+
+const MOODS = ["progressive", "past", "imperative"] as const;
+
+describe("resolveToolLabel — French", () => {
+  it("reads whole-name rows in the three moods, first person, plain words", () => {
+    expect(resolveToolLabel("search_unified", "progressive", "fr")).toBe(
+      "Je cherche dans vos fiches"
+    );
+    expect(resolveToolLabel("search_unified", "past", "fr")).toBe(
+      "J’ai cherché dans vos fiches"
+    );
+    expect(resolveToolLabel("search_unified", "imperative", "fr")).toBe(
+      "Chercher dans vos fiches"
+    );
+    expect(resolveToolLabel("web_search", "progressive", "fr")).toBe(
+      "Je cherche sur le web"
+    );
+    expect(resolveToolLabel("send_message_external", "past", "fr")).toBe(
+      "J’ai envoyé un message"
+    );
+  });
+
+  it("composes <verb>_<kind> with the kind's article", () => {
+    expect(resolveToolLabel("create_task", "progressive", "fr")).toBe(
+      "Je crée une tâche"
+    );
+    expect(resolveToolLabel("get_document", "past", "fr")).toMatch(
+      /^J’ai lu (le|la|l’)/
+    );
+  });
+
+  it("is English, unchanged, when no locale is passed", () => {
+    expect(resolveToolLabel("create_task")).toBe("Creating task");
+    expect(resolveToolLabel("search_unified", "past")).toBe(
+      "Searched your pod"
+    );
+  });
+
+  it("every whole-name row and every verb has French, in every mood, free of jargon", () => {
+    for (const name of Object.keys(TOOL_LABEL_OVERRIDES)) {
+      for (const mood of MOODS) {
+        const fr = resolveToolLabel(name, mood, "fr");
+        const en = resolveToolLabel(name, mood, "en");
+        expect(fr, `${name}/${mood}`).not.toBe(en);
+        expect(fr, `${name}/${mood}`).not.toMatch(
+          /\b(pod|entit|workspace|crm|agent)\b/i
+        );
+      }
+    }
+    for (const verb of Object.keys(TOOL_VERB_MOODS)) {
+      for (const mood of MOODS) {
+        const fr = resolveToolLabel(`${verb}_task`, mood, "fr");
+        expect(fr, `${verb}/${mood}`).toMatch(/\btâches?\b/i);
+        expect(fr, `${verb}/${mood}`).not.toMatch(/ing |ed /);
+      }
+    }
+  });
+
+  it("an act that waits for approval says it prepares it while it runs", () => {
+    expect(resolveToolLabel("send_message_external", "progressive", "fr")).toBe(
+      "Je prépare un message"
+    );
+    expect(resolveToolLabel("proactive_post", "progressive", "fr")).toBe(
+      "Je prépare une mise à jour"
+    );
+    expect(resolveToolLabel("delete_task", "progressive", "fr")).toBe(
+      "Je prépare la suppression de la tâche"
+    );
+    expect(resolveToolLabel("delete_task", "past", "fr")).toBe(
+      "J’ai supprimé la tâche"
+    );
+    expect(resolveToolLabel("delete_knowledge", "progressive", "fr")).toMatch(
+      /^Je prépare/
+    );
+  });
+
+  it("the tools an owner sees most have their own French, not the generic line", () => {
+    for (const name of [
+      "get_knowledge",
+      "list_knowledge",
+      "generate_deck",
+      "get_entity",
+      "list_entities",
+    ]) {
+      expect(resolveToolLabel(name, "progressive", "fr")).not.toBe(
+        "Je m’en occupe"
+      );
+    }
+    expect(resolveToolLabel("list_views", "progressive", "fr")).toBe(
+      "Je parcours vos listes"
+    );
+  });
+
+  it("a name that is not one kind, or a tool nobody named, says it is working on it", () => {
+    expect(resolveToolLabel("get_work_guidelines", "progressive", "fr")).toBe(
+      "Je m’en occupe"
+    );
+    expect(resolveToolLabel("frobnicate_thing", "progressive", "fr")).toBe(
+      "Je m’en occupe"
+    );
+    expect(resolveToolLabel("frobnicate_thing", "past", "fr")).toBe(
+      "Je m’en suis occupé"
+    );
+    // English keeps its humanized fallback.
+    expect(resolveToolLabel("frobnicate_thing")).toBe("Frobnicate thing");
   });
 });
 

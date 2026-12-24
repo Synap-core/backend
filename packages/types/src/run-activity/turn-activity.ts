@@ -39,6 +39,8 @@
  * humanized name. No local label map.
  */
 
+import { ambientCatalogLocale } from "../i18n/ambient.js";
+import { isLocale, type Locale } from "../i18n/locale.js";
 import {
   isKnownToolName,
   resolveObjectNoun,
@@ -46,6 +48,8 @@ import {
   resolveActionLabel,
   resolveStatusLabel,
   resolveToolLabel,
+  resolveUnnamedToolLabel,
+  workingLineWord,
 } from "../vocabulary/index.js";
 import type { UnitGlyph, UnitTone } from "../units/state.js";
 import { stepMark, type StepMark } from "./marks.js";
@@ -88,6 +92,12 @@ export interface TurnActivityStep extends ToolRunStep {
   timestamp?: string | Date;
   /** Producer-measured duration in ms, when it sent one. */
   duration?: number;
+  /**
+   * A stable stage key a producer may send INSTEAD of prose ("reading"): the
+   * rule then says that stage and hides the step from the item list. An
+   * unknown value is ignored, so a producer can add stages later.
+   */
+  stage?: string;
 }
 
 /**
@@ -126,6 +136,12 @@ export interface TurnActivityInput {
   completedAt?: string | Date;
   /** The clock, for a live turn's elapsed time. A parameter — this stays pure. */
   now?: Date;
+  /**
+   * The language of the words this derivation writes (the working line and
+   * the tool labels); the ambient catalog locale (English unless a client
+   * host set it) when absent.
+   */
+  locale?: Locale;
 }
 
 // ─── Output ──────────────────────────────────────────────────────────────────
@@ -170,12 +186,39 @@ export interface TurnSummary {
   reasoningCount: number;
 }
 
+/**
+ * What a working turn is doing, as data, so a host never parses text.
+ *   starting — sent, nothing received yet (or only the service's set-up)
+ *   reading  — the service is gathering context
+ *   thinking — the model is running: no tool open, no text yet
+ *   tool     — a tool is open (`label` is its progressive words)
+ *   writing  — the answer text is arriving
+ */
+export const TURN_WORKING_KEYS = [
+  "starting",
+  "reading",
+  "thinking",
+  "tool",
+  "writing",
+] as const;
+export type TurnWorkingKey = (typeof TURN_WORKING_KEYS)[number];
+
+export interface TurnWorking {
+  key: TurnWorkingKey;
+  /** The words for it, in the turn's language. Never a tool's technical name. */
+  label: string;
+  /** The open tool, for `key: "tool"` only. */
+  toolName?: string;
+}
+
 export interface TurnActivity {
   phase: TurnPhase;
   items: TurnActivityItem[];
   summary: TurnSummary;
   /** Present-tense label of what it is doing now; null unless `working`. */
   workingLabel: string | null;
+  /** The same moment as data (`workingLabel` is its `label`); null unless `working`. */
+  working: TurnWorking | null;
 }
 
 // ─── Reasoning noise ─────────────────────────────────────────────────────────
@@ -202,12 +245,49 @@ const TOOL_REASONING_PATTERNS = [
   /^invok(e|ing)\s+/,
 ];
 
+// What the intelligence service really emits before the model runs
+// (`agents/base/agent.ts`, 24 Dec 2026): "🧠 Assembling context...", then, when
+// they exist, "📚 Found N relevant memories" and "🔍 Found N related items".
+// The set-up words say `starting`; gathering context says `reading`. Only the
+// set-up and assembling lines are noise in the item list: the "Found N" lines
+// stay visible, as before.
+const STARTING_PREFIXES = ["initializing", "preparing", "setting up"];
+const READING_PREFIXES = [
+  "assembling context",
+  "loading context",
+  "context assembly",
+];
+const READING_FOUND = /^found\s+\d+\s+(relevant\s+memor|related\s+item)/;
+
+const STAGES = ["starting", "reading", "thinking"] as const;
+type TurnStage = (typeof STAGES)[number];
+
+function textKey(step: TurnActivityStep): string {
+  const text = (step.title?.trim() || step.content?.trim()) ?? "";
+  // Producers prefix emoji ("🧠 Assembling context...") — match past them.
+  return text.replace(/^[^\p{L}\p{N}]+/u, "").toLowerCase();
+}
+
+/** The stage a step names: its stable key, else the service's own prose. */
+function stageOf(step: TurnActivityStep): TurnStage | null {
+  if (step.stage !== undefined) {
+    const s = step.stage.trim().toLowerCase();
+    if ((STAGES as readonly string[]).includes(s)) return s as TurnStage;
+  }
+  if (step.type !== "thinking") return null;
+  const key = textKey(step);
+  if (STARTING_PREFIXES.some((p) => key.startsWith(p))) return "starting";
+  if (READING_PREFIXES.some((p) => key.startsWith(p))) return "reading";
+  return READING_FOUND.test(key) ? "reading" : null;
+}
+
 /** The text a reasoning row shows, or null when the step is noise / empty. */
 function reasoningText(step: TurnActivityStep): string | null {
   const text = (step.title?.trim() || step.content?.trim()) ?? "";
-  // Producers prefix emoji ("🧠 Assembling context...") — match past them.
-  const key = text.replace(/^[^\p{L}\p{N}]+/u, "").toLowerCase();
+  const key = textKey(step);
   if (!key) return null;
+  // A step with a stable stage key says it in the working line, not as a row.
+  if (step.stage !== undefined && stageOf(step) !== null) return null;
   if (HIDDEN_REASONING_PREFIXES.some((p) => key.startsWith(p))) return null;
   if (TOOL_REASONING_PATTERNS.some((p) => p.test(key))) return null;
   return text;
@@ -248,13 +328,23 @@ function targetOf(input: unknown): string | undefined {
 
 function labelFor(
   toolName: string,
-  step: TurnActivityStep | null
+  step: TurnActivityStep | null,
+  locale: Locale
 ): TurnToolLabel {
   if (isKnownToolName(toolName)) {
     return {
-      progressive: resolveToolLabel(toolName, "progressive"),
-      past: resolveToolLabel(toolName, "past"),
-      imperative: resolveToolLabel(toolName, "imperative"),
+      progressive: resolveToolLabel(toolName, "progressive", locale),
+      past: resolveToolLabel(toolName, "past", locale),
+      imperative: resolveToolLabel(toolName, "imperative", locale),
+    };
+  }
+  // The producer's title is English: in another language an unnamed tool says
+  // so in that language, never in the producer's words or its technical name.
+  if (locale !== "en") {
+    return {
+      progressive: resolveUnnamedToolLabel("progressive", locale),
+      past: resolveUnnamedToolLabel("past", locale),
+      imperative: resolveUnnamedToolLabel("imperative", locale),
     };
   }
   const authored = (step?.title?.trim() || step?.content?.trim())
@@ -309,6 +399,7 @@ function bucketState(
 
 export function deriveTurnActivity(input: TurnActivityInput): TurnActivity {
   const steps = input.steps;
+  const locale = isLocale(input.locale) ? input.locale : ambientCatalogLocale();
   const phase: TurnPhase = input.error
     ? input.error.cancelled
       ? "cancelled"
@@ -372,7 +463,7 @@ export function deriveTurnActivity(input: TurnActivityInput): TurnActivity {
         id: anchor.id,
         toolName,
         state,
-        label: labelFor(toolName, call ?? result),
+        label: labelFor(toolName, call ?? result, locale),
         ...(target !== undefined ? { target } : {}),
         ...(detail !== undefined ? { detail } : {}),
         ...(proposalId !== undefined ? { proposalId } : {}),
@@ -419,14 +510,7 @@ export function deriveTurnActivity(input: TurnActivityInput): TurnActivity {
   const open = [...tools]
     .reverse()
     .find((t) => t.state === "running" || t.state === "pending");
-  const workingLabel =
-    phase !== "working"
-      ? null
-      : open
-        ? open.label.progressive
-        : input.answering
-          ? "Writing"
-          : "Thinking";
+  const working = phase === "working" ? workingOf(input, open, locale) : null;
 
   return {
     phase,
@@ -440,8 +524,45 @@ export function deriveTurnActivity(input: TurnActivityInput): TurnActivity {
         .length,
       reasoningCount: items.filter((i) => i.kind === "reasoning").length,
     },
-    workingLabel,
+    workingLabel: working?.label ?? null,
+    working,
   };
+}
+
+/**
+ * The working moment. Precedence: an open tool, then arriving text, then the
+ * stage the turn reached. The stage starts at `starting` (nothing received),
+ * a stage step moves it (an explicit key at any time; the service's set-up
+ * and context lines only before anything else happened), and any other step
+ * (a tool, a real thought) means the model is running: `thinking`.
+ */
+function workingOf(
+  input: TurnActivityInput,
+  open: Extract<TurnActivityItem, { kind: "tool" }> | undefined,
+  locale: Locale
+): TurnWorking {
+  if (open) {
+    // A tool nobody named says "Working on it", not its producer's title.
+    const label = isKnownToolName(open.toolName)
+      ? open.label.progressive
+      : resolveUnnamedToolLabel("progressive", locale);
+    return { key: "tool", label, toolName: open.toolName };
+  }
+  if (input.answering) {
+    return { key: "writing", label: workingLineWord("writing", locale) };
+  }
+  let stage: TurnStage = "starting";
+  let substantive = false;
+  for (const step of input.steps) {
+    const named = stageOf(step);
+    if (named !== null && (step.stage !== undefined || !substantive)) {
+      stage = named;
+    } else if (named === null) {
+      substantive = true;
+      stage = "thinking";
+    }
+  }
+  return { key: stage, label: workingLineWord(stage, locale) };
 }
 
 // ─── Summary line ────────────────────────────────────────────────────────────

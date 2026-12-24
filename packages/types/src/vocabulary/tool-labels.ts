@@ -28,263 +28,72 @@
  * {@link isKnownToolName} lets a caller prefer a producer-authored title instead.
  */
 
+import type { Locale } from "../i18n/locale.js";
 import { OBJECT_KINDS, OBJECT_KIND_ALIASES } from "./object-kinds.js";
 import {
   humanizeToken,
   nounInSentence,
+  nounParams,
+  resolveNoun,
   resolveObjectNoun,
   resolveObjectNounPlural,
 } from "./index.js";
+import {
+  TOOL_LABEL_ROWS,
+  TOOL_VERB_ROWS,
+  type ToolLabelMood,
+  type ToolLabelMoods,
+} from "./tool-label-rows.js";
+import { catalogLocaleOf, sentences, translatedWord } from "./translate.js";
 
-export interface ToolLabelMoods {
-  progressive: string;
-  past: string;
-  imperative: string;
-}
-
-export type ToolLabelMood = keyof ToolLabelMoods;
+export type { ToolLabelMood, ToolLabelMoods } from "./tool-label-rows.js";
 
 /**
  * The leading verb of a `<verb>_<object>` tool name, in all three moods.
  * `get` reads as "Read": the person cares that the agent looked, not how.
+ * (The rows live in `tool-label-rows.ts`, so the catalog can key them.)
  */
-export const TOOL_VERB_MOODS: Readonly<Record<string, ToolLabelMoods>> = {
-  advance: {
-    progressive: "Advancing",
-    past: "Advanced",
-    imperative: "Advance",
-  },
-  arrange: {
-    progressive: "Arranging",
-    past: "Arranged",
-    imperative: "Arrange",
-  },
-  attach: { progressive: "Attaching", past: "Attached", imperative: "Attach" },
-  classify: {
-    progressive: "Classifying",
-    past: "Classified",
-    imperative: "Classify",
-  },
-  connect: {
-    progressive: "Connecting",
-    past: "Connected",
-    imperative: "Connect",
-  },
-  consolidate: {
-    progressive: "Consolidating",
-    past: "Consolidated",
-    imperative: "Consolidate",
-  },
-  create: { progressive: "Creating", past: "Created", imperative: "Create" },
-  delete: { progressive: "Deleting", past: "Deleted", imperative: "Delete" },
-  detach: { progressive: "Detaching", past: "Detached", imperative: "Detach" },
-  generate: {
-    progressive: "Generating",
-    past: "Generated",
-    imperative: "Generate",
-  },
-  get: { progressive: "Reading", past: "Read", imperative: "Read" },
-  link: { progressive: "Linking", past: "Linked", imperative: "Link" },
-  list: { progressive: "Listing", past: "Listed", imperative: "List" },
-  load: { progressive: "Loading", past: "Loaded", imperative: "Load" },
-  manage: { progressive: "Managing", past: "Managed", imperative: "Manage" },
-  pin: { progressive: "Pinning", past: "Pinned", imperative: "Pin" },
-  place: { progressive: "Placing", past: "Placed", imperative: "Place" },
-  promote: {
-    progressive: "Promoting",
-    past: "Promoted",
-    imperative: "Promote",
-  },
-  propose: {
-    progressive: "Proposing",
-    past: "Proposed",
-    imperative: "Propose",
-  },
-  record: { progressive: "Recording", past: "Recorded", imperative: "Record" },
-  rename: { progressive: "Renaming", past: "Renamed", imperative: "Rename" },
-  request: {
-    progressive: "Requesting",
-    past: "Requested",
-    imperative: "Request",
-  },
-  resolve: {
-    progressive: "Resolving",
-    past: "Resolved",
-    imperative: "Resolve",
-  },
-  run: { progressive: "Running", past: "Ran", imperative: "Run" },
-  save: { progressive: "Saving", past: "Saved", imperative: "Save" },
-  set: { progressive: "Setting", past: "Set", imperative: "Set" },
-  start: { progressive: "Starting", past: "Started", imperative: "Start" },
-  suggest: {
-    progressive: "Suggesting",
-    past: "Suggested",
-    imperative: "Suggest",
-  },
-  trigger: {
-    progressive: "Triggering",
-    past: "Triggered",
-    imperative: "Trigger",
-  },
-  update: { progressive: "Updating", past: "Updated", imperative: "Update" },
-};
-
-/** One row per mood, from the three stems — keeps the override table legible. */
-function moods(
-  progressive: string,
-  past: string,
-  imperative: string
-): ToolLabelMoods {
-  return { progressive, past, imperative };
-}
+export const TOOL_VERB_MOODS: Readonly<Record<string, ToolLabelMoods>> =
+  TOOL_VERB_ROWS;
 
 /**
  * Whole-name rows: tools that are not `<verb>_<object>`, or whose composed
  * label would mislead ("Searching unified"). Seeded from the four merged tables.
  */
-export const TOOL_LABEL_OVERRIDES: Readonly<Record<string, ToolLabelMoods>> = {
-  // Search — the three old tables said "your notes" / "entities" / "your
-  // workspace" for the same call. One answer: it searches the person's pod.
-  search: moods("Searching your pod", "Searched your pod", "Search your pod"),
-  search_unified: moods(
-    "Searching your pod",
-    "Searched your pod",
-    "Search your pod"
-  ),
-  search_entities: moods(
-    "Searching your pod",
-    "Searched your pod",
-    "Search your pod"
-  ),
-  search_documents: moods(
-    "Searching documents",
-    "Searched documents",
-    "Search documents"
-  ),
-  vector_search: moods(
-    "Searching by meaning",
-    "Searched by meaning",
-    "Search by meaning"
-  ),
-  memory_search: moods(
-    "Recalling memories",
-    "Recalled memories",
-    "Recall memories"
-  ),
-  remember_fact: moods("Saving to memory", "Saved to memory", "Save to memory"),
-  web_search: moods("Searching the web", "Searched the web", "Search the web"),
-  web_fetch: moods("Reading a web page", "Read a web page", "Read a web page"),
-  batch_web_fetch: moods(
-    "Reading web pages",
-    "Read web pages",
-    "Read web pages"
-  ),
-  graph_traverse: moods(
-    "Exploring connections",
-    "Explored connections",
-    "Explore connections"
-  ),
-  link_context: moods("Linking context", "Linked context", "Link context"),
-  // Delegation — the agent hands work to another agent.
-  dispatch_agent: moods(
-    "Delegating to a teammate",
-    "Delegated to a teammate",
-    "Delegate to a teammate"
-  ),
-  query_agent: moods("Asking a teammate", "Asked a teammate", "Ask a teammate"),
-  discover_tools: moods(
-    "Activating tools",
-    "Activated tools",
-    "Activate tools"
-  ),
-  run_command: moods("Running a command", "Ran a command", "Run a command"),
-  // A skill FILE is instructions the agent reads, not the runnable "Tool" the
-  // `skill` kind names — composing would say "Loading tool".
-  load_skill: moods(
-    "Loading instructions",
-    "Loaded instructions",
-    "Load instructions"
-  ),
-  // Reads whose object is not a kind.
-  get_bento_schema: moods(
-    "Reading the dashboard layout",
-    "Read the dashboard layout",
-    "Read the dashboard layout"
-  ),
-  get_workflow_place: moods(
-    "Checking the workflow",
-    "Checked the workflow",
-    "Check the workflow"
-  ),
-  get_whiteboard_state: moods(
-    "Reading the whiteboard",
-    "Read the whiteboard",
-    "Read the whiteboard"
-  ),
-  get_feed_preferences: moods(
-    "Reading feed preferences",
-    "Read feed preferences",
-    "Read feed preferences"
-  ),
-  set_track_params: moods(
-    "Setting goal parameters",
-    "Set goal parameters",
-    "Set goal parameters"
-  ),
-  focus_surface: moods(
-    "Opening a surface",
-    "Opened a surface",
-    "Open a surface"
-  ),
-  // Messaging / channels.
-  proactive_post: moods(
-    "Posting an update",
-    "Posted an update",
-    "Post an update"
-  ),
-  send_message_external: moods(
-    "Sending a message",
-    "Sent a message",
-    "Send a message"
-  ),
-  route_to_channel: moods(
-    "Routing to a channel",
-    "Routed to a channel",
-    "Route to a channel"
-  ),
-  // Inbox.
-  inbox_list_threads: moods(
-    "Listing inbox threads",
-    "Listed inbox threads",
-    "List inbox threads"
-  ),
-  inbox_get_thread: moods(
-    "Reading an inbox thread",
-    "Read an inbox thread",
-    "Read an inbox thread"
-  ),
-  inbox_enrich_thread: moods(
-    "Enriching an inbox thread",
-    "Enriched an inbox thread",
-    "Enrich an inbox thread"
-  ),
-  inbox_suggest_snippet: moods(
-    "Suggesting a reply",
-    "Suggested a reply",
-    "Suggest a reply"
-  ),
-  // Feeds / signals.
-  fetch_and_classify_signals: moods(
-    "Fetching signals",
-    "Fetched signals",
-    "Fetch signals"
-  ),
-  personalize_feed_content: moods(
-    "Personalizing your feed",
-    "Personalized your feed",
-    "Personalize your feed"
-  ),
-};
+export const TOOL_LABEL_OVERRIDES: Readonly<Record<string, ToolLabelMoods>> =
+  TOOL_LABEL_ROWS;
+
+/**
+ * Words for a tool nobody named: it reads "Working on it" ("Je m'en occupe"),
+ * never the technical name. English keeps its humanized fallback in
+ * {@link resolveToolLabel}; this is what a surface that speaks for the person
+ * (the working line) and the French rows use.
+ */
+export function resolveUnnamedToolLabel(
+  mood: ToolLabelMood = "progressive",
+  locale?: Locale
+): string {
+  return (
+    sentences(catalogLocaleOf(locale)) as unknown as (key: string) => string
+  )(`vocabulary.workingOnIt.${mood}`);
+}
+
+/** The states of the working line that are words of their own (a tool's are its label). */
+export type WorkingLineWordKey =
+  "starting" | "reading" | "thinking" | "writing";
+
+/**
+ * The working line's words ("Getting ready", "Je lis vos fiches") in `locale`
+ * (else the ambient catalog locale), through `vocabulary.working.<key>`.
+ */
+export function workingLineWord(
+  key: WorkingLineWordKey,
+  locale?: Locale
+): string {
+  return (
+    sentences(catalogLocaleOf(locale)) as unknown as (key: string) => string
+  )(`vocabulary.working.${key}`);
+}
 
 /** A tool's object segment as a kind key, singular — `views` → `view`. */
 function singularKind(object: string): string | null {
@@ -295,6 +104,39 @@ function singularKind(object: string): string | null {
     return OBJECT_KIND_ALIASES[k] ?? k;
   }
   return null;
+}
+
+const VERB_MOODS: readonly ToolLabelMood[] = [
+  "progressive",
+  "past",
+  "imperative",
+];
+
+/**
+ * A `<verb>_<kind>` tool in a locale other than English: the verb's message
+ * (`toolVerb.<verb>.<mood>`) read through the kind's noun with its grammar
+ * ("Je crée une tâche"). A name whose object is not one kind (a phrase, a
+ * word nobody curated) cannot agree, so it says it is working on it.
+ */
+function composeIn(toolName: string, locale: Locale): ToolLabelMoods | null {
+  const cut = toolName.indexOf("_");
+  if (cut <= 0) return null;
+  const verbKey = toolName.slice(0, cut);
+  if (!Object.hasOwn(TOOL_VERB_ROWS, verbKey)) return null;
+  const kind = singularKind(toolName.slice(cut + 1));
+  const t = sentences(locale) as unknown as (
+    key: string,
+    params: Record<string, string>
+  ) => string;
+  const out = {} as Record<ToolLabelMood, string>;
+  for (const mood of VERB_MOODS) {
+    const key = `toolVerb.${verbKey}.${mood}`;
+    out[mood] =
+      kind && translatedWord(key, locale) !== undefined
+        ? t(key, { ...nounParams(resolveNoun(kind, locale)) })
+        : resolveUnnamedToolLabel(mood, locale);
+  }
+  return out;
 }
 
 function compose(toolName: string): ToolLabelMoods | null {
@@ -351,10 +193,24 @@ export function isKnownToolName(toolName: string | null | undefined): boolean {
  */
 export function resolveToolLabel(
   toolName: string | null | undefined,
-  mood: ToolLabelMood = "progressive"
+  mood: ToolLabelMood = "progressive",
+  /** The catalog locale; the ambient catalog locale when absent. */
+  locale?: Locale
 ): string {
   if (!toolName) return "";
   const key = normalize(toolName);
+  const loc = catalogLocaleOf(locale);
+  if (loc !== "en") {
+    if (Object.hasOwn(TOOL_LABEL_OVERRIDES, key)) {
+      const word = translatedWord(`toolLabel.${key}.${mood}`, loc);
+      if (word !== undefined) return word;
+    } else {
+      const composed = composeIn(key, loc);
+      if (composed) return composed[mood];
+    }
+    // A tool nobody named: never its technical name.
+    if (!isKnownToolName(toolName)) return resolveUnnamedToolLabel(mood, loc);
+  }
   const row = TOOL_LABEL_OVERRIDES[key] ?? compose(key);
   return row ? row[mood] : humanizeToken(toolName);
 }

@@ -281,8 +281,15 @@ describe("deriveTurnActivity — working label and summary", () => {
       deriveTurnActivity({ steps: [call(1, "web_search")], streaming: true })
         .workingLabel
     ).toBe("Searching the web");
+    // Nothing received yet is `starting`; the model running is `thinking`.
     expect(
       deriveTurnActivity({ steps: [], streaming: true }).workingLabel
+    ).toBe("Getting ready");
+    expect(
+      deriveTurnActivity({
+        steps: [result(1, "web_search")],
+        streaming: true,
+      }).workingLabel
     ).toBe("Thinking");
     expect(
       deriveTurnActivity({ steps: [], streaming: true, answering: true })
@@ -369,6 +376,162 @@ describe("turnMark", () => {
     expect(turnMark("awaiting_approval")).toEqual({
       tone: "primary",
       glyph: "person",
+    });
+  });
+});
+
+// ─── The working line: state as data, in a language ──────────────────────────
+
+const working = (over: Partial<TurnActivityInput>) =>
+  deriveTurnActivity({ steps: [], streaming: true, ...over }).working;
+const prep = (id: string, content: string): TurnActivityStep =>
+  thinking(id, content);
+
+describe("deriveTurnActivity — working line", () => {
+  it("is null when the turn is not working, and workingLabel is its label", () => {
+    expect(working({ streaming: false })).toBeNull();
+    for (const input of [
+      { steps: [] },
+      { steps: [call(1, "web_search")] },
+      { steps: [], answering: true },
+    ] as Partial<TurnActivityInput>[]) {
+      const a = deriveTurnActivity({ streaming: true, steps: [], ...input });
+      expect(a.workingLabel).toBe(a.working!.label);
+    }
+  });
+
+  it("says each of the five states, in English by default", () => {
+    expect(working({})).toEqual({ key: "starting", label: "Getting ready" });
+    expect(working({ steps: [prep("a", "🧠 Assembling context...")] })).toEqual(
+      { key: "reading", label: "Reading your records" }
+    );
+    expect(working({ steps: [result(1, "web_search")] })).toEqual({
+      key: "thinking",
+      label: "Thinking",
+    });
+    expect(working({ steps: [call(1, "web_search")] })).toEqual({
+      key: "tool",
+      label: "Searching the web",
+      toolName: "web_search",
+    });
+    expect(working({ answering: true })).toEqual({
+      key: "writing",
+      label: "Writing",
+    });
+  });
+
+  it("says each of the five states in French", () => {
+    const locale = "fr" as const;
+    expect(working({ locale })?.label).toBe("Je me prépare");
+    expect(
+      working({ locale, steps: [prep("a", "🧠 Assembling context...")] })?.label
+    ).toBe("Je lis vos fiches");
+    expect(working({ locale, steps: [result(1, "web_search")] })?.label).toBe(
+      "Je réfléchis"
+    );
+    expect(working({ locale, steps: [call(1, "web_search")] })?.label).toBe(
+      "Je cherche sur le web"
+    );
+    expect(working({ locale, answering: true })?.label).toBe("J’écris");
+  });
+
+  it("uses the service's preparation steps for starting / reading, and still hides them as rows", () => {
+    const init = prep("i", "Initializing");
+    const ctx = prep("c", "🧠 Assembling context...");
+    expect(working({ steps: [init] })?.key).toBe("starting");
+    expect(working({ steps: [init, ctx] })?.key).toBe("reading");
+    expect(
+      working({ steps: [ctx, prep("m", "📚 Found 3 relevant memories")] })?.key
+    ).toBe("reading");
+    const a = deriveTurnActivity({ steps: [init, ctx], streaming: true });
+    expect(a.items).toEqual([]);
+    // A real thought ends the preparation: the model is running.
+    expect(
+      working({ steps: [ctx, prep("t", "Comparing the two quotes")] })?.key
+    ).toBe("thinking");
+    // Late preparation prose does not pull a running turn back.
+    expect(working({ steps: [result(1, "web_search"), ctx] })?.key).toBe(
+      "thinking"
+    );
+  });
+
+  it("keeps the 'Found N' lines visible as rows, as before", () => {
+    const a = deriveTurnActivity({
+      steps: [prep("m", "📚 Found 3 relevant memories")],
+      streaming: true,
+    });
+    expect(a.items.map((i) => i.kind)).toEqual(["reasoning"]);
+  });
+
+  it("accepts a stable stage key instead of prose, at any point, and hides that step", () => {
+    const staged = (stage: string, id = "s"): TurnActivityStep => ({
+      ...thinking(id, "Whatever the service says"),
+      stage,
+    });
+    expect(working({ steps: [staged("reading")] })?.key).toBe("reading");
+    expect(working({ steps: [staged("starting")] })?.key).toBe("starting");
+    expect(
+      working({ steps: [result(1, "web_search"), staged("reading")] })?.key
+    ).toBe("reading");
+    expect(working({ steps: [staged("thinking")] })?.key).toBe("thinking");
+    const a = deriveTurnActivity({
+      steps: [staged("reading")],
+      streaming: true,
+    });
+    expect(a.items).toEqual([]);
+    // An unknown stage is ignored: the step reads as the prose it carries.
+    const unknown = deriveTurnActivity({
+      steps: [staged("someday")],
+      streaming: true,
+    });
+    expect(unknown.working?.key).toBe("thinking");
+    expect(unknown.items.map((i) => i.kind)).toEqual(["reasoning"]);
+  });
+
+  it("follows the order: a tool opened after text says the tool, then writing or thinking again", () => {
+    const steps = [call(1, "web_search")];
+    expect(working({ steps, answering: true })?.key).toBe("tool");
+    const settled = [call(1, "web_search"), result(1, "web_search")];
+    expect(working({ steps: settled, answering: true })?.key).toBe("writing");
+    expect(working({ steps: settled, answering: false })?.key).toBe("thinking");
+  });
+
+  it("names the newest open tool", () => {
+    expect(
+      working({ steps: [call(1, "web_search"), call(2, "search_unified")] })
+    ).toEqual({
+      key: "tool",
+      label: "Searching your pod",
+      toolName: "search_unified",
+    });
+  });
+
+  it("an unknown tool reads Working on it, never its technical name", () => {
+    const unknown = call(1, "frobnicate_thing", { title: "Frobnicate thing…" });
+    expect(working({ steps: [unknown] })?.label).toBe("Working on it");
+    expect(working({ steps: [unknown], locale: "fr" })?.label).toBe(
+      "Je m’en occupe"
+    );
+  });
+
+  it("speaks the tool rows in French when asked, and in English otherwise", () => {
+    const steps = [call(1, "search_unified"), result(1, "search_unified")];
+    const fr = deriveTurnActivity({ steps, streaming: false, locale: "fr" });
+    const tool = fr.items[0] as Extract<
+      (typeof fr.items)[number],
+      { kind: "tool" }
+    >;
+    expect(tool.label).toEqual({
+      progressive: "Je cherche dans vos fiches",
+      past: "J’ai cherché dans vos fiches",
+      imperative: "Chercher dans vos fiches",
+    });
+    expect(turnToolRowLabel(tool)).toBe("J’ai cherché dans vos fiches");
+    const en = deriveTurnActivity({ steps, streaming: false });
+    expect((en.items[0] as { label: unknown }).label).toEqual({
+      progressive: "Searching your pod",
+      past: "Searched your pod",
+      imperative: "Search your pod",
     });
   });
 });
