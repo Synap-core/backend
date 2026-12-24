@@ -316,7 +316,7 @@ export async function ensureSystemLifecycles(
         ? v.filter((x): x is string => typeof x === "string")
         : [];
     const recordedOffer = strings(hints[SYSTEM_STATES_OFFERED_KEY]);
-    const declined = new Set(strings(hints[SYSTEM_STATES_DECLINED_KEY]));
+    const declined = new Set<string>();
     let offer: string[] = [];
     if (live.length > 0) {
       const missing = template
