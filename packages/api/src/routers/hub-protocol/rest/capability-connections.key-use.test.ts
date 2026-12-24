@@ -27,6 +27,9 @@ vi.mock("../../../services/capabilities/capability-connections.js", () => ({
   removeCredential: vi.fn(),
   updateCredential: vi.fn(),
 }));
+vi.mock("../../../utils/permission-check.js", () => ({
+  checkPermissionOrPropose: vi.fn(),
+}));
 vi.mock("../utils.js", () => ({
   createHubProtocolCallerContext: h.ctxOf,
 }));

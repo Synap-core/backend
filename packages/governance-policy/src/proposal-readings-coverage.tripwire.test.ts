@@ -105,6 +105,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "capability/capability.install": FIELD_DIFF,
   "capability/capability.update": FIELD_DIFF,
   "capability/create": FIELD_DIFF,
+  "capability/delete_credential": FIELD_DIFF,
   "capability/renderer.set": FIELD_DIFF,
   "capability/run": TOOL_RUN,
   "cell/create": FIELD_DIFF,
