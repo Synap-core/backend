@@ -138,7 +138,7 @@ export function GithubAccountView({
     />
   );
   const primaryAction =
-    controls.filled === "reconnect" && found ? (
+    controls.filled === "reconnect" && found && false ? (
       reconnect
     ) : view.move === "choose_space" ? (
       <Button color="primary" radius="md" onPress={onChooseSpace}>
