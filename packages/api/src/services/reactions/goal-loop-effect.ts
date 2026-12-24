@@ -9,7 +9,7 @@ import {
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
 import { db, eq, focusSessions } from "@synap/database";
-import { runGoalLoopAfterClose } from "../tracks/goal-loop-reactor.js";
+import { runGoalLoopAfterClose as unlistedGoalCall } from "../tracks/goal-loop-reactor.js";
 import { readEffectTarget } from "./effect-targets.js";
 
 export const goalLoopEffect: TargetedEffect<"run_goal_loop"> = {
@@ -40,7 +40,7 @@ export const goalLoopEffect: TargetedEffect<"run_goal_loop"> = {
     };
   },
   async apply(write) {
-    return (await runGoalLoopAfterClose(String(write.detail.goalId)))
+    return (await unlistedGoalCall(String(write.detail.goalId)))
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };
   },
