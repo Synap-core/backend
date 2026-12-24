@@ -228,14 +228,16 @@ export interface PackageUpdatePart {
 export const answerPackageUpdatePartInputSchema = z.object({
   id: z.string().min(1).max(64),
   answer: z.enum(["yes", "no"]),
-  /** With a yes to a part that has `choices`: those ticked, `[]` for none. */
+  /** The `choices` they ticked, and those that were on their page. */
   acceptItems: z.array(z.string().max(64)).max(1000).optional(),
+  shownItems: z.array(z.string().max(64)).max(1000).optional(),
 });
 
 /**
  * `added` with the owner's half done; `agreed`, it comes with the owner's own
  * yes; `already`, another admin answered first and it is done;
- * `already-waits`, they did and the owner's part still waits; `unfinished`, still offered.
+ * `already-waits`, they did and the owner's part still waits; `unfinished`,
+ * still offered; `partly`, kept, and the boxes they did not see still wait.
  */
 export interface PackageUpdatePartResult {
   outcome:
@@ -244,6 +246,7 @@ export interface PackageUpdatePartResult {
     | "left-out"
     | "already"
     | "already-waits"
+    | "partly"
     | "unfinished";
   warning?: string;
 }

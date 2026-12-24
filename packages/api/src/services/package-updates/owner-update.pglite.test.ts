@@ -1299,12 +1299,21 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     },
   } as const;
   const part = async () => (await listPackageUpdates({ userId: BOB })).parts[0];
-  const say = async (acceptItems?: string[], answer: "yes" | "no" = "yes") =>
-    answerAdminPart(as(BOB), {
-      id: (await part())!.id,
+  /** By default every box was on their page. */
+  const say = async (
+    acceptItems: string[],
+    answer: "yes" | "no" = "yes",
+    shownItems?: string[] | null
+  ) => {
+    const waits = (await part())!;
+    const shown = shownItems ?? (waits.choices ?? []).map((c) => c.id);
+    return answerAdminPart(as(BOB), {
+      id: waits.id,
       answer,
-      ...(acceptItems ? { acceptItems } : {}),
+      acceptItems,
+      ...(shownItems === null ? {} : { shownItems: shown }),
     });
+  };
   const own = (expectedVersion: string) =>
     applyOwnSpaceUpdate(as(ANN), { ...at, expectedVersion, acceptItems: [] });
   const about = async () =>
@@ -1400,7 +1409,7 @@ describe("in the admin's half, what somebody of the space touched has its own bo
 
     it("a no leaves it, and is remembered", async () => {
       await own("h-2");
-      expect(await say(undefined, "no")).toEqual({ outcome: "left-out" });
+      expect(await say([], "no")).toEqual({ outcome: "left-out" });
       expect(await t.here()).toEqual(t.left);
       expect(await offered()).toBe(false);
       await release("h-3", { ...t.says, about: "Two" });
@@ -1408,12 +1417,19 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     });
   });
 
-  it("a yes with no list, or a box that was not shown: refused, and nothing is kept", async () => {
+  it("a box that is not the part's, or ticked and not shown: refused, and nothing is kept", async () => {
     await TOUCHED["a removed field"].touch();
     await release("h-2", { terms: "Terms", about: "One" });
     await own("h-2");
-    for (const boxes of [undefined, ["another"]])
-      await expect(say(boxes)).rejects.toMatchObject({ code: "CONFLICT" });
+    const [box] = (await part())!.choices!;
+    for (const [ticked, shown] of [
+      [["another"], ["another"]],
+      [[], ["another"]],
+      [[box!.id], []],
+    ])
+      await expect(say(ticked!, "yes", shown)).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
     expect((await part())!.choices).toHaveLength(1);
     expect(await about()).toBeNull();
   });
@@ -1431,6 +1447,82 @@ describe("in the admin's half, what somebody of the space touched has its own bo
     expect(await say([])).toEqual({ outcome: "added" });
     expect(await TOUCHED["an edited label"].here()).toEqual(["Private words"]);
     expect(await offered()).toBe(false);
+  });
+
+  /** Two boxes: a label they edited, a field that is new or removed. */
+  const twoBoxes = async () => {
+    await TOUCHED["an edited label"].touch();
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{templateGiven,crm,unsure}', $2::jsonb) where id = $1`,
+      [MINE, JSON.stringify([templateItemKey.field("offer", "terms")])]
+    );
+    await release("h-2", { label: "Sketch", terms: "Terms", about: "One" });
+    const { choices } = (await part())!;
+    expect(choices).toHaveLength(2);
+    const of = (label: string) => choices!.find((c) => c.label === label)!.id;
+    return {
+      label: of(TOUCHED["an edited label"].label),
+      field: of(TOUCHED["a removed field"].label),
+    };
+  };
+  const label = TOUCHED["an edited label"].here;
+  const field = TOUCHED["a removed field"].here;
+
+  it.each(["the owner first", "the admin first"])(
+    "a yes that did not see every box is kept, and written once with the last one (%s)",
+    async (order) => {
+      const box = await twoBoxes();
+      if (order === "the owner first") await own("h-2");
+      const first = (await part())!.id;
+      expect(await say([box.label], "yes", [box.label])).toEqual({
+        outcome: "partly",
+      });
+      expect(await label()).toEqual(["Private words"]);
+      expect(await about()).toBeNull();
+      expect(await part()).toMatchObject({
+        lines: [],
+        choices: [{ id: box.field }],
+      });
+      // The same page sent twice answers nothing more.
+      expect(
+        await answerAdminPart(as(BOB), { id: first, answer: "no" })
+      ).toEqual({ outcome: "already" });
+      if (order === "the admin first") {
+        await own("h-2");
+        expect(await label()).toEqual(["Private words"]);
+      }
+      expect(await offered()).toBe(true);
+      // None of the last: what was agreed before stays agreed.
+      expect(await say([], "no")).toEqual({ outcome: "added" });
+      expect(await label()).toEqual(["Sketch"]);
+      expect(await field()).toEqual([]);
+      expect(await about()).toBe("One");
+      expect(await offered()).toBe(false);
+      await release("h-3", { label: "Sketch", terms: "Terms", about: "Two" });
+      expect(await part()).not.toHaveProperty("choices");
+    }
+  );
+
+  it("a no leaves the whole version out; a box they did not see is asked with the next", async () => {
+    const box = await twoBoxes();
+    await own("h-2");
+    expect(await say([], "no", [box.label])).toEqual({ outcome: "left-out" });
+    expect(await label()).toEqual(["Private words"]);
+    expect(await field()).toEqual([]);
+    expect(await about()).toBeNull();
+    expect(await offered()).toBe(false);
+    await release("h-3", { label: "Sketch", terms: "Terms", about: "Two" });
+    expect((await part())!.choices!.map((c) => c.id)).toEqual([box.field]);
+  });
+
+  it("a page that does not say what it showed answers no box", async () => {
+    const box = await twoBoxes();
+    await own("h-2");
+    expect(await say([], "yes", null)).toEqual({ outcome: "partly" });
+    expect((await part())!.choices!.map((c) => c.id).sort()).toEqual(
+      [box.label, box.field].sort()
+    );
+    expect(await offered()).toBe(true);
   });
 
   it("a box alone, left unticked: left out, and the update is done", async () => {

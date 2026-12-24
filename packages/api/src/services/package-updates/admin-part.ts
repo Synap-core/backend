@@ -20,6 +20,7 @@ import { presentOwners, waitsForOf } from "./space-writers.js";
 import { listSpacePackages, type InstalledPackage } from "./standing.js";
 import { shownAsk } from "./admin-asks.js";
 import {
+  notAnswered,
   answeredPart,
   answerFor,
   askOwnerAgain,
@@ -35,6 +36,8 @@ const logger = createLogger({ module: "admin-part" });
 
 interface Part extends AdminHalf {
   id: string;
+  /** What of it is still to answer: all, or the boxes they did not see. */
+  open: AdminHalf;
   pkg: InstalledPackage;
   workspaceId: string;
   version: string;
@@ -81,9 +84,13 @@ async function halvesNow(slug?: string): Promise<Part[]> {
         const by = said.owner?.by;
         const ownerId = by && others.includes(by) ? by : firstOwner;
         const { half } = await ownerPlan(ownerId, pkg, workspaceId);
+        const adminSaid = answerFor(said.admin, half);
+        const open = notAnswered(said.admin, half);
         out.push({
-          id: partId(at, half),
+          // One answered keeps the id it was answered by.
+          id: (adminSaid && said.admin?.id) || partId(at, open),
           ...half,
+          open,
           pkg,
           workspaceId,
           version,
@@ -91,7 +98,7 @@ async function halvesNow(slug?: string): Promise<Part[]> {
           ownerSaidYes: !!said.owner,
           forAdmins,
           answer: said.admin,
-          adminSaid: answerFor(said.admin, half),
+          adminSaid,
         });
       } catch (err) {
         // One space that cannot be read does not hide the others.
@@ -146,7 +153,7 @@ async function finish(
 
 /** The same, as an admin reads it: the lines, and no space. */
 export const partsForAdmins = async (): Promise<PackageUpdatePart[]> =>
-  (await waitingParts()).map(({ id, lines, asks }) => ({
+  (await waitingParts()).map(({ id, open: { lines, asks } }) => ({
     id,
     lines,
     ...(asks.length > 0 ? { choices: asks.map(shownAsk) } : {}),
@@ -187,41 +194,50 @@ interface PartAnswer {
   id: string;
   answer: "yes" | "no";
   acceptItems?: string[];
+  shownItems?: string[];
 }
 
 async function answerUnderLock(
   userId: string,
-  { id, answer, acceptItems }: PartAnswer
+  { id, answer, acceptItems, shownItems }: PartAnswer
 ): Promise<PackageUpdatePartResult> {
   const part = (await allParts()).find((p) => p.id === id);
   if (!part) return notShown(id);
   // Answered, and still here: the space's owner has not finished theirs.
   if (part.adminSaid) return { outcome: "already-waits" };
-  const { workspaceId, version, lines, pkg } = part;
-  const choices = part.asks.map((a) => a.id);
-  const ticked = answer === "yes" ? (acceptItems ?? []) : [];
-  // A page that drew no box sends no list: its yes answers none of them.
+  const { workspaceId, version, lines, pkg, open, answer: before } = part;
+  const boxes = new Set(open.asks.map((a) => a.id));
+  const shown = new Set(shownItems);
   if (
-    ticked.some((t) => !choices.includes(t)) ||
-    (answer === "yes" && choices.length > 0 && !acceptItems)
+    [...shown].some((s) => !boxes.has(s)) ||
+    acceptItems?.some((a) => !shown.has(a))
   )
     throw partChanged();
+  // Only boxes are left: the rest was agreed to, and stays so.
+  const kept = open.lines.length === 0 ? before : undefined;
+  const ticked = [
+    ...(kept?.ticked ?? []),
+    ...(answer === "yes" ? (acceptItems ?? []) : []),
+  ];
   const admin: AdminAnswer = {
-    said: answer,
+    said: kept?.said ?? answer,
     by: userId,
     at: new Date().toISOString(),
     id,
     lines,
-    ...(choices.length > 0 ? { choices, ticked } : {}),
+    choices: [...(kept?.choices ?? []), ...shown],
+    ticked,
   };
   await recordHalf({ workspaceId, slug: pkg.slug, version }, { admin });
+  // Kept, and written once, with the last box they have not seen.
+  if (!answerFor(admin, part)) return { outcome: "partly" };
   // The detail of what did not land is the space's: said to its owner alone.
   if (part.ownerSaidYes && !(await finish(part, admin)))
     return {
       outcome: "unfinished",
       warning: "The rest of this update waits in a space you cannot see.",
     };
-  if (answer === "no" || lines.length + ticked.length === 0)
+  if (admin.said === "no" || lines.length + ticked.length === 0)
     return { outcome: "left-out" };
   return { outcome: part.ownerSaidYes ? "added" : "agreed" };
 }

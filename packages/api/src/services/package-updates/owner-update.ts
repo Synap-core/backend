@@ -270,7 +270,14 @@ async function writeAsOwner(input: {
         }))
       );
     await rememberDeclinedItems(db, workspaceId, {
-      offered: shown.map((a) => a.id),
+      offered: [
+        ...shown.map((a) => a.id),
+        // Not seen before their no: it does not hold this version, and is
+        // asked with the next (its own id is not among the remembered).
+        ...(admin === "no"
+          ? asks.filter((a) => !shown.includes(a)).map((a) => a.itemId)
+          : []),
+      ],
       ticked,
     });
   }

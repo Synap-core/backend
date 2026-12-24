@@ -70,6 +70,19 @@ export interface AdminHalf {
   asks: AdminAsk[];
 }
 
+/** What of it they have not answered yet: a box they did not see, or all. */
+export function notAnswered(
+  answer: AdminAnswer | undefined,
+  { lines, asks }: AdminHalf
+): AdminHalf {
+  if (!answer || !lines.every((l) => answer.lines.includes(l)))
+    return { lines, asks };
+  return {
+    lines: [],
+    asks: asks.filter((a) => !answer.choices?.includes(a.id)),
+  };
+}
+
 /**
  * The admin's answer still covers what waits: something they were not shown
  * is not answered.
@@ -80,7 +93,9 @@ export const answerFor = (
 ): "yes" | "no" | undefined =>
   answer &&
   lines.every((l) => answer.lines.includes(l)) &&
-  asks.every((a) => answer.choices?.includes(a.id))
+  // A no leaves the whole part out: a box they did not see is asked with the
+  // next version. A yes waits until each was seen.
+  (answer.said === "no" || asks.every((a) => answer.choices?.includes(a.id)))
     ? answer.said
     : undefined;
 
