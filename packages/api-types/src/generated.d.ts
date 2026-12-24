@@ -38565,7 +38565,11 @@ export interface IntakeOffer {
 	arrival: IntakeArrival;
 	/** Every intake type it brings, in the closed list's order. */
 	intakes: IntakeTypeKey[];
-	/** The caller's connection (its page), when the broker names it. */
+	/**
+	 * The caller's connection (its page), when the broker names it: the
+	 * REGISTRY row id (`secrets.id`) the `/sources/<id>` page matches, never the
+	 * broker's own connection id.
+	 */
 	connectionId?: string;
 }
 export interface IntakeOffersResult {
