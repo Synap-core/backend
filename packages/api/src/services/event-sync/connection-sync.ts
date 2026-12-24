@@ -2010,9 +2010,7 @@ export async function runConnectionSync(opts: {
         owner: conn.userId,
         // A kind that resolves its own landing space starts from the tool
         // row's (never the caller's): who triggered a run never moves it.
-        workspaceId: handler.landingSpace
-          ? (tool.workspaceId ?? null)
-          : workspaceId,
+        workspaceId: handler.landing ? (tool.workspaceId ?? null) : workspaceId,
         connectionId: conn.id,
         runId: resumedRunId(state) ?? randomUUID(),
         kindConfig,
@@ -2043,12 +2041,14 @@ export async function runConnectionSync(opts: {
           continue;
         }
       }
-      if (handler.landingSpace) {
+      if (handler.landing) {
         // Resolved per connection and kind, on every run: everything after
         // (proposal, upsert, dedup, facts) uses THIS space.
         try {
-          ctx.workspaceId = await handler.landingSpace(ctx);
-          await patchKindState(ctx, { landedIn: ctx.workspaceId });
+          const landing = await handler.landing(ctx);
+          ctx.workspaceId = landing.workspaceId;
+          ctx.landing = landing;
+          await patchKindState(ctx, { landedIn: landing.workspaceId });
         } catch (err) {
           await run.fail(err);
           unplaced.push(run);
@@ -2695,7 +2695,7 @@ export async function getConnectionSyncStatus(input: {
           ...base,
           // A declared kind lands where the last run resolved it (null: a
           // pod-level kind), not on the tool row's space.
-          ...(handler.landingSpace && state.landedIn !== undefined
+          ...(handler.landing && state.landedIn !== undefined
             ? { workspaceId: state.landedIn }
             : {}),
           connectionId,

@@ -32,6 +32,8 @@ import { createHash } from "node:crypto";
 import {
   and,
   drizzleSql,
+  inArray,
+  membershipHolderIds,
   entities,
   entityExternalLinks,
   eq,
@@ -51,6 +53,7 @@ import { fetchDeclaredPage, mapDeclaredItems } from "./declared-sync-kind.js";
 import {
   SyncReadError,
   getSyncKinds,
+  type KindLanding,
   type SyncKindContext,
   type SyncKindHandler,
   type SyncWriteTx,
@@ -92,6 +95,8 @@ export interface RecordKindProperty {
   slug: string;
   /** `property_defs.value_type`. */
   valueType: string;
+  /** This property IS the kind's lifecycle (its status): a source never fills it. */
+  isLifecycle: boolean;
 }
 
 export const recordKindLookup = {
@@ -112,10 +117,19 @@ export const recordKindLookup = {
       profile.id,
       workspaceId
     );
-    return properties.map((p) => ({ slug: p.slug, valueType: p.valueType }));
+    return properties.map((p) => ({
+      slug: p.slug,
+      valueType: p.valueType,
+      isLifecycle: p.isLifecycle === true,
+    }));
   },
 
-  /** Every live space the person can write in: an editor+ member, or its owner with no member row. */
+  /**
+   * Every live space the person can write in: an editor+ member, or its owner
+   * with no member row. Read through the holder (`membershipHolderIds`): an
+   * agent's seat is its person's, so a connection an agent owns resolves to
+   * its person's access.
+   */
   async writableSpaces(userId: string): Promise<string[]> {
     const database = await getDb();
     const members = await database
@@ -126,13 +140,19 @@ export const recordKindLookup = {
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
       .where(
-        and(eq(workspaceMembers.userId, userId), isNull(workspaces.archivedAt))
+        and(
+          inArray(workspaceMembers.userId, membershipHolderIds(userId)),
+          isNull(workspaces.archivedAt)
+        )
       );
     const owned = await database
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(
-        and(eq(workspaces.ownerId, userId), isNull(workspaces.archivedAt))
+        and(
+          inArray(workspaces.ownerId, membershipHolderIds(userId)),
+          isNull(workspaces.archivedAt)
+        )
       );
     const memberOf = new Set(members.map((m) => m.id));
     return [
@@ -193,12 +213,7 @@ export function declaredRecordRead(
 
 // ── Where the records land ──────────────────────────────────────────────────────
 
-export interface RecordLanding {
-  /** The space the records land in (null: a pod-level kind). */
-  workspaceId: string | null;
-  /** The declared type of each property the mapping fills. */
-  valueTypes: ReadonlyMap<string, DeclaredValueType>;
-}
+export type RecordLanding = KindLanding;
 
 /** The space the person chose for this connection's kind, if any (`intake.space`). */
 export function chosenSpaceOf(intake: unknown): string | null {
@@ -223,6 +238,22 @@ function checkKind(
   if (undeclared.length > 0) {
     throw new SyncReadError(
       `The kind "${kind}" does not declare ${undeclared.join(", ")}: nothing was read or written`,
+      mapping.read.verb,
+      { errorClass: "validation" }
+    );
+  }
+  const lifecycle = new Set(
+    properties.filter((p) => p.isLifecycle).map((p) => p.slug)
+  );
+  const status = Object.keys(mapping.record.properties).filter((slug) =>
+    lifecycle.has(slug)
+  );
+  if (status.length > 0) {
+    // A status moves through its one door (`moveStatus`), never by a source's
+    // field: refused for creation and for refresh alike, both write only what
+    // the mapping fills.
+    throw new SyncReadError(
+      `The property ${status.join(", ")} is the status of the kind "${kind}": a source cannot fill it, a status moves through its own door`,
       mapping.read.verb,
       { errorClass: "validation" }
     );
@@ -304,39 +335,6 @@ export async function resolveLanding(
     );
   }
   return checkKind(candidates[0]!.found, mapping, candidates[0]!.space);
-}
-
-/** One resolution per run: a run's pages and its landing share it. */
-const LANDINGS = new Map<string, RecordLanding>();
-const LANDINGS_KEPT = 200;
-
-function landingKey(
-  ctx: Pick<SyncKindContext, "toolId" | "kind" | "connectionId" | "runId">
-): string | null {
-  return ctx.runId
-    ? `${ctx.toolId}|${ctx.kind}|${ctx.connectionId}|${ctx.runId}`
-    : null;
-}
-
-/** The landing of this run, resolved once (a failure is never kept). */
-export async function recordLandingFor(
-  ctx: SyncKindContext,
-  mapping: DeclaredRecordMapping
-): Promise<RecordLanding> {
-  const key = landingKey(ctx);
-  const hit = key ? LANDINGS.get(key) : undefined;
-  if (hit) return hit;
-  const landing = await resolveLanding(ctx, mapping);
-  if (key) {
-    LANDINGS.set(key, landing);
-    for (const old of [...LANDINGS.keys()].slice(
-      0,
-      Math.max(0, LANDINGS.size - LANDINGS_KEPT)
-    )) {
-      LANDINGS.delete(old);
-    }
-  }
-  return landing;
 }
 
 // ── Refresh of a changed record: a person's edit is never overwritten ───────────
@@ -464,22 +462,37 @@ function declaredRecordHandler(
     defaults: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
     profileSlugs: [slug],
     openableProfileSlugs: opensUpstream ? [slug] : [],
-    landingSpace: async (ctx) => {
+    landing: async (ctx) => {
       const { mapping } = declaredRecordRead(ctx);
-      return (await recordLandingFor(ctx, mapping)).workspaceId;
+      return resolveLanding(ctx, mapping);
     },
     fetchPage: async (ctx, req) => {
       const { mapping, exclude } = declaredRecordRead(ctx);
-      // Once per run (the runner resolved it before the first read).
-      await recordLandingFor(ctx, mapping);
+      // The runner resolved the landing before the first read and carries it
+      // on the context; a read with none (a dry run) checks it here, so
+      // nothing is read from a source whose kind has nowhere to land.
+      if (!ctx.landing) await resolveLanding(ctx, mapping);
       return fetchDeclaredPage(ctx, req, mapping, exclude);
     },
     mapItems: (items, ctx) => {
-      const readCtx = ctx ?? { provider, kind: key, toolMetadata };
-      const { mapping, exclude } = declaredRecordRead(readCtx);
-      const k = ctx ? landingKey(ctx) : null;
-      const types = k ? LANDINGS.get(k)?.valueTypes : undefined;
-      return mapDeclaredItems(mapping, items, provider, exclude, types);
+      // Typed values need the kind's declared types, which only the landing
+      // knows: with none, fail the kind rather than guess "text".
+      const landing = ctx?.landing;
+      if (!ctx || !landing) {
+        throw new SyncReadError(
+          `${provider} ${key}: records were mapped before their landing space was resolved`,
+          key,
+          { errorClass: "validation" }
+        );
+      }
+      const { mapping, exclude } = declaredRecordRead(ctx);
+      return mapDeclaredItems(
+        mapping,
+        items,
+        provider,
+        exclude,
+        landing.valueTypes
+      );
     },
     async refreshExisting(
       entityId: string,

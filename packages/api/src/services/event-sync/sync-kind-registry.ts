@@ -35,6 +35,7 @@ import {
 import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
 import type { db } from "@synap/database";
 import type { SyncSkipCounts } from "./sync-skips.js";
+import type { DeclaredValueType } from "./sync-mapping.js";
 import type { SkippedItem } from "./skip-samples.js";
 import type { ConnectionSyncRecord } from "./sync-state-store.js";
 
@@ -127,6 +128,20 @@ export interface SyncKindContext {
    * person's stored intake rules. Absent = none (a dry run).
    */
   connectionSync?: ConnectionSyncRecord;
+  /**
+   * Where this run's records land and the declared type of each property it
+   * fills, resolved ONCE for the run by a kind that has a `landing`
+   * (`declared-record-kinds.ts`) and carried here, never in a module-level
+   * store. Absent for a kind registered in code.
+   */
+  landing?: KindLanding;
+}
+
+export interface KindLanding {
+  /** The space the records land in (null: a pod-level kind). */
+  workspaceId: string | null;
+  /** The declared type of each property the mapping fills, by slug. */
+  valueTypes: ReadonlyMap<string, DeclaredValueType>;
 }
 
 export interface SyncFetchRequest {
@@ -174,15 +189,16 @@ export interface SyncKindHandler {
    */
   openableProfileSlugs: string[];
   /**
-   * The space this connection's records of the kind land in, resolved per
-   * connection and kind BEFORE the run reads (a kind declared as data is not
-   * homed on the tool row: its space is the person's choice, or the one space
-   * they can write to that has the kind). The runner sets `ctx.workspaceId` to
-   * it, so the proposal, the upsert, the dedup and every fact use it; a throw
-   * fails the kind where the person sees it, and nothing is read. Absent = the
-   * tool row's space (every kind registered in code).
+   * Where this connection's records of the kind land, resolved per connection
+   * and kind BEFORE the run reads (a kind declared as data is not homed on
+   * the tool row: its space is the person's choice, or the one space they can
+   * write to that has the kind), with the declared type of each property the
+   * mapping fills. The runner sets `ctx.workspaceId` and `ctx.landing` from it,
+   * so the proposal, the upsert, the dedup, the typed values and every fact
+   * use it; a throw fails the kind where the person sees it, and nothing is
+   * read. Absent = the tool row's space (every kind registered in code).
    */
-  landingSpace?(ctx: SyncKindContext): Promise<string | null>;
+  landing?(ctx: SyncKindContext): Promise<KindLanding>;
   fetchPage(
     ctx: SyncKindContext,
     req: SyncFetchRequest

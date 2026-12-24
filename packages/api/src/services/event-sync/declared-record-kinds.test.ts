@@ -77,6 +77,19 @@ function handlerFor(meta: Record<string, unknown> = metadata()) {
 
 let runCounter = 0;
 
+/** A context as the runner leaves it once the landing is resolved (text properties). */
+function landed(ctx: SyncKindContext): SyncKindContext {
+  return {
+    ...ctx,
+    landing: {
+      workspaceId: ctx.workspaceId,
+      valueTypes: new Map(
+        PROPS.map((p) => [p.slug, p.valueType as "string"] as const)
+      ),
+    },
+  };
+}
+
 function ctxFor(
   meta: Record<string, unknown> = metadata(),
   key = KEY,
@@ -129,6 +142,10 @@ function run(result: Record<string, unknown>) {
   return { kind: "run", skillId: "s", result, ackState: "applied" };
 }
 
+/** The space a handler's landing resolves to. */
+const placed = async (landing: Promise<{ workspaceId: string | null }>) =>
+  (await landing).workspaceId;
+
 const lookup = vi.fn();
 const canWrite = vi.fn();
 const writableSpaces = vi.fn();
@@ -171,7 +188,10 @@ describe("a declared record kind lands records with their mapped properties", ()
       parameters: { limit: 50 },
     });
 
-    const mapped = handler.mapItems([...first.items, ...second.items], ctx);
+    const mapped = handler.mapItems(
+      [...first.items, ...second.items],
+      landed(ctx)
+    );
     expect(mapped.skipped).toBe(0);
     const byTitle = Object.fromEntries(
       mapped.graph.entities.map((e) => [e.title, e])
@@ -196,10 +216,10 @@ describe("a declared record kind lands records with their mapped properties", ()
     const ctx = ctxFor();
     const graph = emptySyncGraph();
     for (let n = 0; n < 2; n += 1) {
-      mergeSyncGraph(graph, handler.mapItems(PAGE_1.items, ctx).graph);
+      mergeSyncGraph(graph, handler.mapItems(PAGE_1.items, landed(ctx)).graph);
     }
     expect(graph.entities).toHaveLength(2);
-    const again = handler.mapItems(PAGE_1.items, ctx).graph.entities;
+    const again = handler.mapItems(PAGE_1.items, landed(ctx)).graph.entities;
     expect(again.map((e) => e.identity.externalId)).toEqual([
       "playlist:p1",
       "playlist:p2",
@@ -223,8 +243,8 @@ describe("a declared record kind lands records with their mapped properties", ()
     };
     const [playlist, track] = declaredRecordHandlers(PROVIDER, meta);
     const item = [{ id: "7", name: "Same id" }];
-    const a = playlist!.mapItems(item, ctxFor(meta, "record.playlist"));
-    const b = track!.mapItems(item, ctxFor(meta, "record.track"));
+    const a = playlist!.mapItems(item, landed(ctxFor(meta, "record.playlist")));
+    const b = track!.mapItems(item, landed(ctxFor(meta, "record.track")));
     expect(a.graph.entities[0]!.identity.externalId).toBe("playlist:7");
     expect(b.graph.entities[0]!.identity.externalId).toBe("track:7");
   });
@@ -239,7 +259,7 @@ describe("a record that is not whole is skipped, named and counted", () => {
         { id: "no-title" },
         { id: "blank", name: "   " },
       ],
-      ctxFor()
+      landed(ctxFor())
     );
     expect(mapped.graph.entities.map((e) => e.title)).toEqual(["Fine"]);
     expect(mapped.skipped).toBe(3);
@@ -249,7 +269,7 @@ describe("a record that is not whole is skipped, named and counted", () => {
   it("the author's skipWhen is counted under its own reason", () => {
     const mapped = handlerFor().mapItems(
       [{ id: "h", name: "Hidden", hidden: true }],
-      ctxFor()
+      landed(ctxFor())
     );
     expect(mapped.graph.entities).toHaveLength(0);
     expect(mapped.skippedBy).toEqual({ "skip_when:hidden": 1 });
@@ -258,7 +278,7 @@ describe("a record that is not whole is skipped, named and counted", () => {
   it("text is bounded", () => {
     const mapped = handlerFor().mapItems(
       [{ id: "big", name: "T".repeat(5_000), about: "x".repeat(50_000) }],
-      ctxFor()
+      landed(ctxFor())
     );
     const e = mapped.graph.entities[0]!;
     expect(e.title.length).toBe(300);
@@ -268,7 +288,7 @@ describe("a record that is not whole is skipped, named and counted", () => {
   it("only text goes into a property", () => {
     const mapped = handlerFor().mapItems(
       [{ id: "n", name: "Numbers", about: 42, owner: { name: { a: 1 } } }],
-      ctxFor()
+      landed(ctxFor())
     );
     expect(mapped.graph.entities[0]!.properties).toEqual({});
   });
@@ -438,6 +458,32 @@ describe("the space decides: nothing is created, nothing is written elsewhere", 
     expect(h.executeCapability).not.toHaveBeenCalled();
   });
 
+  it("a mapping that fills the kind's status fails the kind: a status moves through its own door", async () => {
+    lookup.mockResolvedValue([
+      PROPS[0],
+      { slug: "owner", valueType: "string", isLifecycle: true },
+    ]);
+    const handler = handlerFor();
+    const err = await placed(handler.landing!(ctxFor())).catch(
+      (e: unknown) => e
+    );
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("validation");
+    expect((err as SyncReadError).message).toContain("status");
+    // Nothing is read, so nothing can be created or refreshed with it.
+    const read = await handler
+      .fetchPage(ctxFor(), INITIAL)
+      .catch((e: unknown) => e);
+    expect(read).toBeInstanceOf(SyncReadError);
+    expect(h.executeCapability).not.toHaveBeenCalled();
+  });
+
+  it("records are never mapped before their landing is resolved", () => {
+    expect(() =>
+      handlerFor().mapItems([{ id: "1", name: "T" }], ctxFor())
+    ).toThrow(/landing/);
+  });
+
   it("a kind the space does not have fails the sync kind with a clear reason", async () => {
     lookup.mockResolvedValue(null);
     const err = await handlerFor()
@@ -473,7 +519,7 @@ describe("where the records land, per connection and kind", () => {
     kindIn(SPACE_B);
     writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
     const handler = handlerFor();
-    expect(await handler.landingSpace!(podWide())).toBe(SPACE_B);
+    expect(await placed(handler.landing!(podWide()))).toBe(SPACE_B);
   });
 
   it("the page read and the write both use that space", async () => {
@@ -481,7 +527,9 @@ describe("where the records land, per connection and kind", () => {
     writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
     const handler = handlerFor();
     const ctx = podWide();
-    ctx.workspaceId = await handler.landingSpace!(ctx);
+    const landing = await handler.landing!(ctx);
+    ctx.workspaceId = landing.workspaceId;
+    ctx.landing = landing;
     await handler.fetchPage(ctx, INITIAL);
     // The run's landing is resolved once: the page read asked nothing more.
     expect(writableSpaces).toHaveBeenCalledTimes(1);
@@ -492,7 +540,7 @@ describe("where the records land, per connection and kind", () => {
     lookup.mockImplementation(async (_k: string, space: string | null) =>
       space === null ? PROPS : null
     );
-    expect(await handlerFor().landingSpace!(podWide())).toBeNull();
+    expect(await placed(handlerFor().landing!(podWide()))).toBeNull();
     expect(writableSpaces).not.toHaveBeenCalled();
   });
 
@@ -500,7 +548,9 @@ describe("where the records land, per connection and kind", () => {
     kindIn(SPACE_A, SPACE_B);
     writableSpaces.mockResolvedValue([SPACE_A, SPACE_B]);
     const handler = handlerFor();
-    const err = await handler.landingSpace!(podWide()).catch((e: unknown) => e);
+    const err = await placed(handler.landing!(podWide())).catch(
+      (e: unknown) => e
+    );
     expect(err).toBeInstanceOf(SyncReadError);
     expect((err as SyncReadError).failure.errorClass).toBe("conflict");
     expect((err as SyncReadError).message).toContain("choose the space");
@@ -516,13 +566,13 @@ describe("where the records land, per connection and kind", () => {
     const ctx = podWide({
       connectionSync: { state: {}, intake: { exclude: [], space: SPACE_A } },
     });
-    expect(await handlerFor().landingSpace!(ctx)).toBe(SPACE_A);
+    expect(await placed(handlerFor().landing!(ctx))).toBe(SPACE_A);
   });
 
   it("no space the owner can write has the kind: kind_missing", async () => {
     kindIn();
     writableSpaces.mockResolvedValue([SPACE_A]);
-    const err = await handlerFor().landingSpace!(podWide()).catch(
+    const err = await placed(handlerFor().landing!(podWide())).catch(
       (e: unknown) => e
     );
     expect((err as SyncReadError).failure.errorClass).toBe("kind_missing");
@@ -548,17 +598,17 @@ describe("where the records land, per connection and kind", () => {
     const handler = handlerFor();
     const chosen = { state: {}, intake: { exclude: [], space: SPACE_A } };
     expect(
-      await handler.landingSpace!(podWide({ connectionSync: chosen }))
+      await placed(handler.landing!(podWide({ connectionSync: chosen })))
     ).toBe(SPACE_A);
     canWrite.mockResolvedValue(false);
     await expect(
-      handler.landingSpace!(podWide({ connectionSync: chosen }))
+      placed(handler.landing!(podWide({ connectionSync: chosen })))
     ).rejects.toThrow("cannot write");
   });
 
   it("the tool row's own space is checked the same way", async () => {
     canWrite.mockResolvedValue(false);
-    await expect(handlerFor().landingSpace!(ctxFor())).rejects.toThrow(
+    await expect(placed(handlerFor().landing!(ctxFor()))).rejects.toThrow(
       "cannot write"
     );
   });
@@ -570,7 +620,9 @@ describe("where the records land, per connection and kind", () => {
         intake: { exclude: [], space: "not-a-uuid" },
       },
     });
-    await expect(handlerFor().landingSpace!(ctx)).rejects.toThrow("not valid");
+    await expect(placed(handlerFor().landing!(ctx))).rejects.toThrow(
+      "not valid"
+    );
   });
 
   it("one connection may feed different spaces for different kinds", async () => {
@@ -595,19 +647,23 @@ describe("where the records land, per connection and kind", () => {
       intake: { exclude: [], space },
     });
     expect(
-      await playlist!.landingSpace!(
-        ctxFor(meta, "record.playlist", {
-          workspaceId: null,
-          connectionSync: chose(SPACE_A),
-        })
+      await placed(
+        playlist!.landing!(
+          ctxFor(meta, "record.playlist", {
+            workspaceId: null,
+            connectionSync: chose(SPACE_A),
+          })
+        )
       )
     ).toBe(SPACE_A);
     expect(
-      await track!.landingSpace!(
-        ctxFor(meta, "record.track", {
-          workspaceId: null,
-          connectionSync: chose(SPACE_B),
-        })
+      await placed(
+        track!.landing!(
+          ctxFor(meta, "record.track", {
+            workspaceId: null,
+            connectionSync: chose(SPACE_B),
+          })
+        )
       )
     ).toBe(SPACE_B);
   });
@@ -641,6 +697,8 @@ describe("typed values", () => {
     const handler = handlerFor(meta);
     const ctx = ctxFor(meta);
     await handler.fetchPage(ctx, INITIAL);
+    // As the runner does: the landing is resolved once and carried on the context.
+    ctx.landing = await handler.landing!(ctx);
     return handler.mapItems([{ id: "1", name: "T", ...item }], ctx).graph
       .entities[0]!.properties;
   }
@@ -780,7 +838,8 @@ describe("an invalid declaration fails the kind and never falls back", () => {
     const [handler] = declaredRecordHandlers(PROVIDER, metadata(mapping));
     const ctx = ctxFor(metadata(mapping));
     if (parsed.success) {
-      const out = handler!.mapItems([item], ctx).graph.entities[0]!.properties;
+      const out = handler!.mapItems([item], landed(ctx)).graph.entities[0]!
+        .properties;
       expect(Object.keys(out)).not.toContain("__proto__");
     }
   });
@@ -806,7 +865,7 @@ describe("provider data never reaches the prototype", () => {
     const item = JSON.parse(
       '{"id":"1","name":"N","about":"ok","__proto__":"x"}'
     );
-    const mapped = handlerFor().mapItems([item], ctxFor());
+    const mapped = handlerFor().mapItems([item], landed(ctxFor()));
     expect(mapped.graph.entities[0]!.properties).toEqual({ description: "ok" });
     expect(({} as Record<string, unknown>).description).toBeUndefined();
   });
