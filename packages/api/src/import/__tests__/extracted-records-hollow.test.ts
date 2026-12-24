@@ -19,6 +19,7 @@ const NOTE = [
   "",
   "## Ambitions",
   "Create a platform of file sharing organisations for companies and libraries.",
+  "Each library keeps its own keys. Files stay readable by their owner only.",
   "",
   "## Bosons: force => 4",
   ">Each force as is own boson",

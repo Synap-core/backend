@@ -1847,16 +1847,8 @@ export function reviewExtractedRecord(
   // 7. The verified passage is the body of a record that has none of its own
   // (never of a link-only record: its link is all it is).
   if (excerpt && !content && !urlKey && !URL_KINDS.has(slug)) content = excerpt;
-  // A person or an organisation with no passage gets the one naming it, and so
-  // does the product rule 4 made of a company the model claimed.
-  const namedProduct =
-    slug !== "note" &&
-    retypedFrom !== undefined &&
-    ORGANISATION_KINDS.has(retypedFrom);
-  if (
-    !content &&
-    (slug === "person" || ORGANISATION_KINDS.has(slug) || namedProduct)
-  )
+  // A person or an organisation with no passage gets the one naming it.
+  if (!content && (slug === "person" || ORGANISATION_KINDS.has(slug)))
     content = namingPassage(record.title, source);
   // 8. No status, confidence or verdict the excerpt does not state, no
   // catch-all, no pick, tag or date the note does not state: the record
@@ -1937,7 +1929,13 @@ export function reviewExtractedRecord(
   }
   // A description is the AI's text, not the note's: alone it makes no record
   // out of a note.
-  const describedOnly = ownDescription && context.sourceTitle !== undefined;
+  // Not the product rule 4 made of a company: the note names it.
+  const namedProduct =
+    slug !== "note" &&
+    retypedFrom !== undefined &&
+    ORGANISATION_KINDS.has(retypedFrom);
+  const describedOnly =
+    ownDescription && context.sourceTitle !== undefined && !namedProduct;
   const own =
     !strippedCopy &&
     (Boolean(content) ||
