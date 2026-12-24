@@ -42,8 +42,13 @@ export function usePodRoles() {
     return (userId: string): PodRole | null => byId.get(userId) ?? null;
   }, [peopleQuery.data]);
 
+  /** The name the same read gives a person, when no shared space names them. */
+  const nameOf = (userId: string): string | null =>
+    peopleQuery.data?.holders.find((h) => h.id === userId)?.name ?? null;
+
   return {
     roleOf,
+    nameOf,
     /** The roles have been read. */
     ready: Boolean(peopleQuery.data),
     /** The reader owns the pod: the one who may change the owner and admins. */

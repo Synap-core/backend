@@ -99,7 +99,7 @@ export interface AppPerson {
 }
 
 /**
- * Who uses the app — each person opens on Members. With `onUnlink`, each row
+ * Who uses the app — each person opens on their page. With `onUnlink`, each row
  * also offers "Unlink {email}" (the caller confirms before anything happens).
  */
 export function PeopleList({
@@ -126,7 +126,7 @@ export function PeopleList({
               <div className="flex items-center gap-1">
                 <Link
                   href={personHref(p.id)}
-                  aria-label={`Open ${personName(p) ?? "this person"} on Members`}
+                  aria-label={`Open ${personName(p) ?? "this person"}’s page`}
                   className="rounded-sm px-2 text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   Members
