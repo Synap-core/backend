@@ -44,6 +44,11 @@ vi.mock(
   })
 );
 
+// The label pass reads the pod's own tables (its own test, with a database).
+vi.mock("./extensions/label-unlabelled.js", () => ({
+  labelUnlabelledRows: vi.fn(async () => ({ labelled: [], doubtful: 0 })),
+}));
+
 import { reconcileInstalledPacks } from "./reconcile-installed-packs.js";
 import type { TemplateCatalogView } from "./template-health.js";
 

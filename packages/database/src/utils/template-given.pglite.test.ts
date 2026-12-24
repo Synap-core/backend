@@ -57,6 +57,7 @@ vi.mock("@synap/storage", async (importOriginal) => ({
   },
 }));
 
+import { SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import { ProfileRepository } from "../repositories/profile-repository.js";
@@ -838,6 +839,44 @@ describe("a pod start asks first", () => {
     ).toEqual([]);
   });
 
+  it("a board not added names the types that are missing, and none when the person deleted it", async () => {
+    const id = await space();
+    const kinds = ["board-one", "board-two"];
+    const def = (...views: string[]) => ({
+      profiles: kinds.map((slug) => ({
+        slug,
+        displayName: slug,
+        properties: [field("name")],
+      })),
+      views: views.map((name) => ({
+        name,
+        type: "table",
+        scopeProfileSlugs: kinds,
+      })),
+    });
+    await pass(id, def("Mine to keep", "Deleted map"), { accepted: "install" });
+    await q(
+      `delete from views where workspace_id = $1 and name = 'Deleted map'`,
+      [id]
+    );
+    const [row] = await q<{ id: string }>(
+      `select id from profiles where slug = 'board-two'`
+    );
+    await new ProfileRepository(h.db as never).delete(row!.id);
+
+    const report = await pass(id, def("Mine to keep", "Deleted map", "New"), {
+      accepted: "update",
+    });
+    expect(report.notAdded).toEqual([
+      'View "New": it shows "board-two", which this space does not use',
+    ]);
+    expect(report.items.left[key.view("Deleted map")]).toMatchObject({
+      why: "removed",
+      label: 'View "Deleted map"',
+    });
+    expect(report.views.skipped).toEqual(["Mine to keep"]);
+  });
+
   describe("the states of a type", () => {
     type State = [string, string];
     const deal = (kind: string, states: State[], initialStatus?: string) => ({
@@ -1207,6 +1246,10 @@ describe("a pod start asks first", () => {
           {
             slug: kind,
             displayName: "Story",
+            scope: "shared",
+            semanticSlug: "story",
+            icon: "book",
+            color: "#123456",
             ...(v === 0
               ? {}
               : {
@@ -1218,6 +1261,8 @@ describe("a pod start asks first", () => {
             properties: [
               {
                 ...field("code"),
+                inputType: "text",
+                placeholder: "ABC-1",
                 ...(v === 0 ? {} : { role: of("reference", "identifier") }),
               },
               {
@@ -1226,17 +1271,51 @@ describe("a pod start asks first", () => {
                 ...pick(of("s", "l")),
               },
               { ...field("status"), enumValues: ["draft", "active"] },
+              {
+                ...field("other"),
+                valueType: "entity_id",
+                ...(v === 0
+                  ? {}
+                  : {
+                      targetProfileSlug: `${kind}-${of("a", "b")}`,
+                      relation: `${kind}_${of("r1", "r2")}`,
+                    }),
+              },
             ],
-            lifecycle: {
-              property: "status",
-              ...(v === 0 ? {} : { initialStatus: of("active", "draft") }),
-              options: [
-                { key: "draft", category: "open" },
-                { key: "active", category: "active" },
-              ],
-            },
+            ...(v === 0
+              ? {}
+              : {
+                  lifecycle: {
+                    property: "status",
+                    initialStatus: of("active", "draft"),
+                    options: [
+                      { key: "draft", category: "open" },
+                      { key: "active", category: "active" },
+                    ],
+                  },
+                }),
+          },
+          ...["a", "b"].map((one) => ({
+            slug: `${kind}-${one}`,
+            displayName: one,
+            properties: [],
+          })),
+          {
+            slug: `${kind}-role`,
+            displayName: "Role",
+            profileKind: "role",
+            applicableKinds: [kind],
+            roleCategory: "provider",
+            properties: [],
           },
         ],
+        entityLinks: ["r1", "r2"].map((type) => ({
+          sourceProfileSlug: kind,
+          targetProfileSlug: `${kind}-a`,
+          type: `${kind}_${type}`,
+          label: type,
+          ...(v > 0 && type === "r1" ? { required: true } : {}),
+        })),
       };
     };
     const link = (slug: string, column: string) => ({
@@ -1245,8 +1324,56 @@ describe("a pod start asks first", () => {
       read: `select l.${column}::text as v from profile_properties l join property_defs d on d.id = l.property_def_id
              join profiles p on p.id = d.profile_id where p.slug = $1 and d.slug = '${slug}'`,
     });
-    /** Every value an update fills in when the space has none. */
-    const VALUES = {
+    const points = (column: string, table: string, chars: number) => ({
+      clear: `update property_defs d set ${column} = null from profiles p
+              where p.id = d.profile_id and p.slug = $1 and d.slug = 'other'`,
+      read: `select right(t.slug, ${chars}) as v from property_defs d join profiles p on p.id = d.profile_id
+             left join ${table} t on t.id = d.${column} where p.slug = $1 and d.slug = 'other'`,
+    });
+    const isPath = link("status", "is_lifecycle");
+    /**
+     * Every value an update fills in when the space has none. `same`: both
+     * versions say it alike, so a proven clearing is no question at all.
+     */
+    const VALUES: Record<
+      string,
+      {
+        key: (kind: string) => string;
+        clear: string;
+        read: string;
+        next: string;
+        same?: true;
+      }
+    > = {
+      "the type a field points to": {
+        key: (kind) => key.points(kind, "other"),
+        ...points("target_profile_id", "profiles", 1),
+        next: "b",
+      },
+      "the kind of link a field writes": {
+        key: (kind) => key.links(kind, "other"),
+        ...points("relation_def_id", "relation_defs", 2),
+        next: "r2",
+      },
+      "a link's required mark": {
+        key: (kind) => key.required(`${kind}->${kind}-a:${kind}_r1`),
+        clear: `update profile_relations r set metadata = r.metadata - 'required' - 'requiredBy' from profiles p, relation_defs d
+                where p.id = r.source_profile_id and d.id = r.relation_def_id and p.slug = $1 and d.slug like '%_r1'`,
+        read: `select r.metadata->>'required' as v from profile_relations r join profiles p on p.id = r.source_profile_id
+               join relation_defs d on d.id = r.relation_def_id where p.slug = $1 and d.slug like '%_r1'`,
+        next: "true",
+        same: true,
+      },
+      "a type's path": {
+        key: (kind) => key.path(kind),
+        clear: isPath.clear.replace("= null", "= false"),
+        read: isPath.read.replace(
+          "l.is_lifecycle::text",
+          "case when l.is_lifecycle then 'true' end"
+        ),
+        next: "true",
+        same: true,
+      },
       "a type's description": {
         key: (kind: string) => key.about(kind),
         clear: `update profiles set ui_hints = ui_hints - 'description' where slug = $1`,
@@ -1278,7 +1405,7 @@ describe("a pod start asks first", () => {
         next: "identifier",
       },
     };
-    const names = Object.keys(VALUES) as Array<keyof typeof VALUES>;
+    const names = Object.keys(VALUES);
     let k = 0;
 
     it.each(
@@ -1288,7 +1415,7 @@ describe("a pod start asks first", () => {
         )
       )
     )("%s stays cleared, and is asked about (%s)", async (what, when) => {
-      const { clear, read, next, key: keyOf } = VALUES[what];
+      const { clear, read, next, same, key: keyOf } = VALUES[what]!;
       const kind = `cleared-${++k}`;
       const value = async () => (await q<{ v: string }>(read, [kind]))[0]!.v;
       const id = await space();
@@ -1304,6 +1431,10 @@ describe("a pod start asks first", () => {
 
       const report = await pass(id, def(kind, 2), { accepted: "update" });
       expect(await value()).toBeNull();
+      if (same && when === "proven") {
+        expect(report.items.left).toEqual({});
+        return;
+      }
       expect(report.items.left[keyOf(kind)]?.why).toBe(
         when === "proven" ? "removed" : "unsure"
       );
@@ -1321,6 +1452,213 @@ describe("a pod start asks first", () => {
       expect(await value()).toBe(next);
     });
 
+    /**
+     * Not a list of ours: every column of the four tables, and every key of
+     * their bags, as the schema and an install give them.
+     */
+    describe("every stored value of a type, a field and a link", () => {
+      const TABLES = {
+        // The type, and a role the same template makes.
+        profiles: "slug in ($1, $1 || '-role')",
+        property_defs: "profile_id = (select id from profiles where slug = $1)",
+        profile_properties:
+          "profile_id = (select id from profiles where slug = $1)",
+        profile_relations:
+          "source_profile_id = (select id from profiles where slug = $1)",
+      };
+      type Table = keyof typeof TABLES;
+      const TABLE_OF = {
+        profiles: schema.profiles,
+        property_defs: schema.propertyDefs,
+        profile_properties: schema.profileProperties,
+        profile_relations: schema.profileRelations,
+      };
+      interface Slot {
+        table: Table;
+        column: string;
+        /** A key of a jsonb bag. */
+        bag?: string;
+        empty: string;
+      }
+      const nameOf = (s: Slot) =>
+        `${s.table}.${s.column}${s.bag ? `.${s.bag}` : ""}`;
+      /** Rows are read by what they are, never by an id of their own. */
+      const read = async (s: Slot, kind: string) =>
+        JSON.stringify(
+          (
+            await q<{ v: unknown }>(
+              `select to_jsonb(${s.bag ? `t.${s.column}->'${s.bag}'` : `t.${s.column}`}) as v from ${s.table} t
+               where ${TABLES[s.table]} order by t.ctid`,
+              [kind]
+            )
+          )
+            .map((r) => JSON.stringify(r.v ?? null))
+            .sort()
+        );
+      const slotsOf = async (kind: string): Promise<Slot[]> => {
+        const slots: Slot[] = [];
+        for (const table of Object.keys(TABLES) as Table[]) {
+          for (const c of getTableConfig(TABLE_OF[table]).columns) {
+            // It must say something, or the database itself fills it in.
+            if (c.notNull && (!c.hasDefault || c.default instanceof SQL))
+              continue;
+            const bags =
+              c.dataType === "json"
+                ? await q<{ k: string }>(
+                    `select distinct jsonb_object_keys(${c.name}) as k from ${table}
+                     where ${TABLES[table]} and jsonb_typeof(${c.name}) = 'object'`,
+                    [kind]
+                  )
+                : [];
+            for (const { k: bag } of bags)
+              slots.push({
+                table,
+                column: c.name,
+                bag,
+                empty: `${c.name} - '${bag}'`,
+              });
+            if (bags.length === 0)
+              slots.push({
+                table,
+                column: c.name,
+                empty: !c.notNull
+                  ? "null"
+                  : `'${typeof c.default === "object" ? JSON.stringify(c.default) : String(c.default)}'`,
+              });
+          }
+        }
+        return slots;
+      };
+      const wipe = (s: Slot, kind: string) =>
+        q(
+          `update ${s.table} set ${s.column} = ${s.empty} where ${TABLES[s.table]}`,
+          [kind]
+        );
+
+      /** Written again on purpose, each with its reason. */
+      const REFILLED: Record<string, string> = {
+        "profiles.ui_hints.nameFromCatalog":
+          "the pod's own mark: the name the template gave, never shown",
+      };
+      /** No template writes them: nothing to fill in again. */
+      const NOT_THE_TEMPLATES: Record<string, string> = {
+        "profile_properties.required": "a person's rule on their field",
+        "profile_properties.temporal_role": "no word in a template",
+        "profile_relations.display_order": "no word in a template",
+        "profile_relations.property_def_id": "no word in a template",
+        "profiles.ai_posture": "a person's choice",
+        "profiles.default_dashboard_renderer": "a person's choice",
+        "profiles.default_detail_renderer": "a person's choice",
+        "profiles.default_list_renderer": "a person's choice",
+        "profiles.default_renderers": "a person's choice",
+        "profiles.default_values": "no word in a template",
+        "profiles.is_active": "off only when the type is deleted",
+        "profiles.lifecycle": "the row's own state, not what it says",
+        "profiles.parent_profile_id": "no word in a template",
+        "profiles.plural": "a person's word",
+        "profiles.synonyms": "a person's words",
+        "profiles.version": "counted by the pod",
+        "property_defs.workspace_id": "set only on a type another space made",
+      };
+
+      it("is there after an install, or named as not the template's", async () => {
+        const id = await space();
+        await pass(id, def("slots-all", 1), { accepted: "install" });
+        const empty: string[] = [];
+        for (const slot of await slotsOf("slots-all")) {
+          const said = await read(slot, "slots-all");
+          await q("begin");
+          await wipe(slot, "slots-all");
+          if ((await read(slot, "slots-all")) === said)
+            empty.push(nameOf(slot));
+          await q("rollback");
+        }
+        expect(empty.sort()).toEqual(Object.keys(NOT_THE_TEMPLATES).sort());
+      });
+
+      it("stays cleared through an accepted update, or is named with its reason", async () => {
+        const first = await space();
+        await pass(first, def("slot", 1), { accepted: "install" });
+        const refilled: string[] = [];
+        for (const [i, slot] of (await slotsOf("slot")).entries()) {
+          const name = nameOf(slot);
+          if (name in NOT_THE_TEMPLATES) continue;
+          const kind = `slot-${i}`;
+          const id = await space();
+          await pass(id, def(kind, 1), { accepted: "install" });
+          await wipe(slot, kind);
+          const cleared = await read(slot, kind);
+          try {
+            await pass(id, def(kind, 2), { accepted: "update" });
+          } catch (err) {
+            refilled.push(`${name}: ${String(err).slice(0, 80)}`);
+            continue;
+          }
+          if ((await read(slot, kind)) !== cleared) refilled.push(name);
+        }
+        expect(refilled.sort()).toEqual(Object.keys(REFILLED).sort());
+      }, 300_000);
+    });
+
+    it("the kind of link a person chose stays, and is asked about", async () => {
+      const kind = "chosen-link";
+      const { read } = VALUES["the kind of link a field writes"]!;
+      const id = await space();
+      await pass(
+        id,
+        {
+          ...def(kind, 1),
+          relationDefs: [{ slug: `${kind}_r3`, displayName: "Mine" }],
+        },
+        { accepted: "install" }
+      );
+      await q(
+        `update property_defs d set relation_def_id = (select id from relation_defs where slug = $2) from profiles p
+         where p.id = d.profile_id and p.slug = $1 and d.slug = 'other'`,
+        [kind, `${kind}_r3`]
+      );
+      const report = await pass(id, def(kind, 2), { accepted: "update" });
+      expect((await q<{ v: string }>(read, [kind]))[0]!.v).toBe("r3");
+      expect(report.items.left[key.links(kind, "other")]).toMatchObject({
+        why: "edited",
+        now: `${kind}_r3`,
+      });
+    });
+
+    it("a required mark a person set stays when the template says it is not", async () => {
+      const kind = "mine-required";
+      const { read } = VALUES["a link's required mark"]!;
+      const says = (required: boolean) => ({
+        ...def(kind, 0),
+        entityLinks: def(kind, 0).entityLinks.map((l) => ({ ...l, required })),
+      });
+      const id = await space();
+      await pass(id, says(false), { accepted: "install" });
+      await q(
+        `update profile_relations set metadata = '{"required": true}' where source_profile_id = (select id from profiles where slug = $1)`,
+        [kind]
+      );
+      await pass(id, says(false), { accepted: "update" });
+      expect((await q<{ v: string }>(read, [kind]))[0]!.v).toBe("true");
+    });
+
+    it("a first status cleared on a type another template made stays cleared too", async () => {
+      const { clear, read } = VALUES["a path's first status"]!;
+      const kind = "cleared-theirs";
+      const id = await space();
+      await pass(id, def(kind, 1), { accepted: "install" });
+      await q(
+        `update profiles set ui_hints = ui_hints || '{"nameFromPackage":"another"}'::jsonb where slug = $1`,
+        [kind]
+      );
+      await q(clear, [kind]);
+      const report = await pass(id, def(kind, 2), { accepted: "update" });
+      expect((await q<{ v: string }>(read, [kind]))[0]!.v).toBeNull();
+      expect(report.items.left[key.starts(kind, "status")]?.why).toBe(
+        "removed"
+      );
+    });
+
     it("one the template starts to say arrives with no question, also after a start", async () => {
       const id = await space();
       await pass(id, def("cleared-none", 0), { accepted: "install" });
@@ -1331,9 +1669,9 @@ describe("a pod start asks first", () => {
       expect(report.items.left).toEqual({});
       for (const what of names)
         expect(
-          (await q<{ v: string }>(VALUES[what].read, ["cleared-none"]))[0]!.v,
+          (await q<{ v: string }>(VALUES[what]!.read, ["cleared-none"]))[0]!.v,
           what
-        ).toBe(VALUES[what].next);
+        ).toBe(VALUES[what]!.next);
     });
   });
 

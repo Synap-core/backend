@@ -464,6 +464,30 @@ describe("a template renames what it named", () => {
     });
   });
 
+  it("a type's new name the space already uses for another type arrives unticked, and says so", async () => {
+    const kind = async () =>
+      (await read(AFTER)).changes.find((c) => c.what === "kind");
+    expect(await kind()).toMatchObject({ outcome: "offered", suggested: true });
+    expect(await kind()).not.toHaveProperty("sameName");
+    const other = async (workspaceId: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into profiles (id, slug, display_name, scope, workspace_id, created_at, updated_at)
+         values ($1, $2, ' software', 'workspace', $3, now(), now())`,
+        [id, `mine-${id.slice(0, 4)}`, workspaceId]
+      );
+    };
+    // Another space's own type is not seen here.
+    await other(randomUUID());
+    expect(await kind()).toMatchObject({ suggested: true });
+    await other(WS);
+    expect(await kind()).toMatchObject({
+      outcome: "offered",
+      suggested: false,
+      sameName: true,
+    });
+  });
+
   it("another package renames nothing here, and a shared kind says who shares it", async () => {
     expect((await read(AFTER, "extension")).changes).toEqual([]);
     // Nor does the space's own template rename an extension's kind and view.

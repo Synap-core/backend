@@ -63,6 +63,14 @@ export const templateItemKey = {
   look: (kind: string) => `look:${kind}`,
   /** What a field is for its type (its reference, its amount). */
   role: (kind: string, field: string) => `role:${kind}.${field}`,
+  /** The type a field points to; its value is that type. */
+  points: (kind: string, field: string) => `points:${kind}.${field}`,
+  /** The kind of link a field writes; its value is that kind of link. */
+  links: (kind: string, field: string) => `links:${kind}.${field}`,
+  /** Is a link required: "required", or "" when it is not. */
+  required: (link: string) => `required:${link}`,
+  /** The field that is a type's path; its value is that field. */
+  path: (kind: string) => `path:${kind}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
   link: (link: string) => `link:${link}`,
