@@ -993,13 +993,10 @@ function DecisionBar({
           {failedWhy ?? t("apply.failed")}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <p
-          aria-live="polite"
-          className="min-w-0 flex-1 basis-full text-[12.5px] text-foreground/80 sm:basis-auto"
-        >
-          {line}
-        </p>
+      <p aria-live="polite" className="text-[12.5px] text-foreground/80">
+        {line}
+      </p>
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {/* "Stop updates" detaches rows; a space or capability has none. */}
         {!isWholePackage(plan) && (
           <Button
