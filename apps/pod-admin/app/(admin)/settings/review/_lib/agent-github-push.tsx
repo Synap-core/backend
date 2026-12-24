@@ -225,7 +225,7 @@ function CodeHostConnectionRow({
       {/* One Sources place: the account page there disconnects. */}
       <a
         href={codeHostAccountHref(c.installationId)}
-        className="text-[13px] font-medium text-primary hover:underline"
+        className="type-caption font-medium text-primary hover:underline"
       >
         {t("codeHost.manage")}
       </a>
@@ -267,7 +267,7 @@ function CodeHostSection({
         <a
           href="/sources/add"
           data-next={primary}
-          className="text-[13px] font-medium text-primary hover:underline"
+          className="type-caption font-medium text-primary hover:underline"
         >
           {t("codeHost.connect")}
         </a>
