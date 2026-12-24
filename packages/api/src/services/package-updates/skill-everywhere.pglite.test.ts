@@ -32,6 +32,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db,
     getDb: async () => db,
     getCatalogSyncStamps: async () => ({}),
+    withAdvisoryLock: async (_a: string, _b: string, run: () => unknown) =>
+      run(),
   };
 });
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => ({
@@ -418,6 +420,13 @@ describe('the tick "can be used in every space"', () => {
       BOB,
       SEND,
     ]);
+    // To everyone in its space: his to give, though he does not own the space.
+    h.more = {
+      skills: [
+        { name: "send_mail", scope: "workspace" },
+        { name: "read_mail", scope: "pod" },
+      ],
+    };
     const boxes = async (userId: string) =>
       (await getPackageUpdatePlan("mail", { userId })).choices!.map(
         (c) => c.label
@@ -443,7 +452,7 @@ describe('the tick "can be used in every space"', () => {
             templateKey: "mail",
             definition: {
               key: "mail",
-              skills: [{ name: "send_mail", scope: "pod" }],
+              skills: [{ name: "send_mail", scope: "workspace" }],
             },
           },
         ],
