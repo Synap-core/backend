@@ -267,7 +267,12 @@ describe("an update that left something out", () => {
     expect(itemChoices(asked!.items)).toMatchObject([
       { label: '"Recipe" can be used in this space', suggested: false },
     ]);
-    await applyItemChoices({ userId: OWNER, ids: [], spaces: await read() });
+    await applyItemChoices({
+      userId: OWNER,
+      packageSlug: "declined",
+      ids: [],
+      spaces: await read(),
+    });
 
     const result = await update("declined", "v-2");
 

@@ -533,6 +533,7 @@ export async function applyTemplate(
               rules: (
                 (layerOne?.packageDefinition ?? callerBody) as LayerTwoBody
               ).rules,
+              userId,
             })
           );
     return finishWithTruth(

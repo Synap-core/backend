@@ -55,16 +55,13 @@ export const en = {
   "roles.group.builtIn": "Built-in, for agents",
   "roles.group.custom": "Custom",
   "roles.group.people": "For people",
-  "roles.col.role": "Role",
-  "roles.col.heldBy": "Held by",
-  "roles.aria": "Roles and what each allows in every area",
+  "roles.group.space": "In a space",
   "roles.noMatch": "No role matches.",
   "roles.customEmpty.title": "No custom role yet",
   "roles.customEmpty.body":
     "Start from a built-in role and change what it allows.",
   "roles.customEmpty.action": "Duplicate Normal",
-  "roles.peopleReadOnly":
-    "People’s roles come from their spaces. Change them in People.",
+  "roles.peopleReadOnly": "Change a person’s role in People.",
 
   // A role's page.
   "role.allows": "What it allows",
@@ -140,16 +137,13 @@ export const fr: Catalog<typeof en> = {
   "roles.group.builtIn": "Intégrés, pour les agents",
   "roles.group.custom": "Personnalisés",
   "roles.group.people": "Pour les personnes",
-  "roles.col.role": "Rôle",
-  "roles.col.heldBy": "Détenu par",
-  "roles.aria": "Les rôles et ce que chacun permet dans chaque domaine",
+  "roles.group.space": "Dans un espace",
   "roles.noMatch": "Aucun rôle ne correspond.",
   "roles.customEmpty.title": "Aucun rôle personnalisé",
   "roles.customEmpty.body":
     "Partez d’un rôle intégré et changez ce qu’il permet.",
   "roles.customEmpty.action": "Dupliquer Normal",
-  "roles.peopleReadOnly":
-    "Les rôles des personnes viennent de leurs espaces. Modifiez-les dans Personnes.",
+  "roles.peopleReadOnly": "Modifiez le rôle d’une personne dans Personnes.",
 
   "role.allows": "Ce qu’il permet",
   "role.never": "Jamais",

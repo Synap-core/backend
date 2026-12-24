@@ -384,6 +384,22 @@ export const RunEndedPayload = z.looseObject({
 });
 
 /**
+ * `focus_session.needs_you_raised`: an agent handed the session's person
+ * something. The slots named by `labels` are re-read when the push is made.
+ */
+export const NeedsYouRaisedPayload = z.looseObject({
+  sessionId: id,
+  reason: z.enum(["slots", "question", "relay", "back"]),
+  labels: z.array(z.string()),
+  byAgent: z.boolean(),
+  agentUserId: id.nullable(),
+  recipientUserId: id,
+  /** A room question: its room and its words, clipped. */
+  channelId: id.optional(),
+  text: z.string().optional(),
+});
+
+/**
  * `focus_session.blocked`: something stopped the session (THE blocked fact,
  * `session-blocks.ts`): what, why, the fix and who can lift it. A reason
  * written as words is redacted; never a token.

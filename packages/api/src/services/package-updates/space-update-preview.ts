@@ -51,6 +51,7 @@ import {
   withLivePlaybookNames,
   withSureFormerNames,
 } from "../playbooks/template-playbook-names.js";
+import { withoutItemsElsewhere } from "../template-apply/template-item-moves.js";
 import {
   readTemplateItems,
   templateLayersFor,
@@ -223,11 +224,24 @@ export async function previewSpaceTemplateUpdate(input: {
       automations?: TemplateAutomation[];
       playbooks?: Array<{ name: string } & Record<string, unknown>>;
     };
+    const items = await readTemplateItems({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      definition: layerOne,
+      playbooks: layerTwo.playbooks,
+      capabilities: layers.layerTwo.capabilities,
+      rules: layers.layerTwo.rules,
+      removedItems: layers.layerTwo.removedItems,
+      userId: input.userId,
+    });
+    // As the apply: an item that waits in another template is not made here.
+    const applied = withoutItemsElsewhere(layerTwo, items.moves);
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: input.workspaceId,
       userId: input.userId,
-      definition: layerOne,
+      definition: withoutItemsElsewhere(layerOne, items.moves),
+      movedViewsChecked: true,
       installedByPackage: input.slug,
       accepted: "update",
       dryRun: true,
@@ -242,16 +256,8 @@ export async function previewSpaceTemplateUpdate(input: {
       layerOne.workspaceCapabilities,
       layers.overlay
     );
-    const items = await readTemplateItems({
-      workspaceId: input.workspaceId,
-      packageSlug: input.slug,
-      definition: layerOne,
-      playbooks: layerTwo.playbooks,
-      capabilities: layers.layerTwo.capabilities,
-      rules: layers.layerTwo.rules,
-    });
-    const playbooks = await withSureFormerNames(layerTwo.playbooks ?? []);
-    const { automations } = await withLivePlaybookNames(layerTwo, {
+    const playbooks = await withSureFormerNames(applied.playbooks ?? []);
+    const { automations } = await withLivePlaybookNames(applied, {
       workspaceId: input.workspaceId,
       packageSlug: input.slug,
       playbooks,
@@ -270,6 +276,21 @@ export async function previewSpaceTemplateUpdate(input: {
       capabilitiesRemoved: capabilities?.removed ?? [],
       names: items.names,
       leftForThem: [...items.left, ...items.reach].map((l) => l.label),
+      itemsMoved: items.moves.map((m) => ({
+        what: m.what,
+        name: m.from,
+        from: m.fromSpaceName,
+        ...(m.refused ? { refused: m.refused } : {}),
+      })),
+      secondCopies: items.doubles.map((d) => ({
+        name: d.name,
+        from: d.spaceName,
+      })),
+      itemsRemoved: items.removed.map(({ what, name, state }) => ({
+        what,
+        name,
+        state,
+      })),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),
