@@ -111,7 +111,8 @@ import {
   runPathwayReplan,
   sweepPathwayReplans,
 } from "../pathway-replan.js";
-import { goalLoopReactor } from "../goal-loop-reactor.js";
+import { goalLoopReactionEffect } from "../../reactions/goal-loop-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
 
 const OWNER = "user-owner";
 const OTHER = "user-other";
@@ -429,19 +430,10 @@ describe("one pending per pathway, budgeted, never the same step twice", () => {
 });
 
 describe("its seams: the goal loop's", () => {
-  it("a step's close reaches it through the goal-loop reactor", async () => {
+  it("a step's close reaches it through the goal-loop rule", async () => {
     const g = await goal();
     const s = await step(g, { status: "cancelled" });
-    await goalLoopReactor.handler(
-      {
-        subjectType: "focus_session",
-        action: "closed",
-        subjectId: s,
-        userId: OWNER,
-        data: { sessionId: s },
-      } as never,
-      {} as never
-    );
+    await runSessionRule(goalLoopReactionEffect, s, OWNER);
     expect(h.submits).toHaveLength(1);
     expect(
       (h.submits[0]!.filedByPod as { data: { replanFor: string[] } }).data

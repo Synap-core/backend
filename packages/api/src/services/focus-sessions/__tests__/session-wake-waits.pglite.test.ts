@@ -144,11 +144,7 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import {
-  claimWait,
-  runWithActingAgent,
-  setSessionStatus,
-} from "@synap/database";
+import { claimWait, setSessionStatus } from "@synap/database";
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import type { ReactorPayload } from "@synap/events";
 import { releaseLinkWaitEffect } from "../../links/blocked-by-waits.js";
@@ -553,10 +549,12 @@ describe("a lane's news wakes its lead (D1a step 4)", () => {
         JSON.stringify({ kind: "agent", id: agentId }),
       ]
     );
+  // The fact names the closing agent (it was the ambient one, inline).
   const closedBy = (child: string, agentId: string) =>
-    runWithActingAgent(agentId, () =>
-      bindSessionNewsWakes(fact(child, "closed", { status: "closed" }))
-    );
+    bindSessionNewsWakes({
+      ...fact(child, "closed", { status: "closed" }),
+      agentUserId: agentId,
+    });
 
   it("the lead closing its own lane is no news to it: nothing is bound", async () => {
     const { lead, child } = await leadWithLane();

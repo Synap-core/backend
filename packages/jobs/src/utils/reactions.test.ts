@@ -126,6 +126,26 @@ describe("the built-in rules", () => {
         "A session that ends hands its shared card to the next that asked",
         91,
       ],
+      [
+        "builtin:ended-run-is-graded",
+        "A run that ends is graded against its criteria",
+        100,
+      ],
+      [
+        "builtin:ended-session-gets-its-report",
+        "A session that ends gets its closing report",
+        101,
+      ],
+      [
+        "builtin:session-news-wakes-who-waits",
+        "News of a run wakes the agent waiting on it",
+        102,
+      ],
+      [
+        "builtin:ended-run-moves-its-goal",
+        "A run that ends moves its goal on",
+        103,
+      ],
     ]);
   });
 
@@ -403,6 +423,8 @@ describe("the one list", () => {
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
     ]);
     expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
     expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
@@ -649,7 +671,14 @@ describe("the guards", () => {
       BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
         (r) => r.id
       )
-    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    ).toEqual([
+      LANE_ROLLUP_REACTION_ID,
+      // W1 S3: acts that replaced reactors which heard every close.
+      "builtin:ended-run-is-graded",
+      "builtin:ended-session-gets-its-report",
+      "builtin:session-news-wakes-who-waits",
+      "builtin:ended-run-moves-its-goal",
+    ]);
     const other = rule("other", { chains: true });
     const atCap = decideReactionWrites({
       source: {

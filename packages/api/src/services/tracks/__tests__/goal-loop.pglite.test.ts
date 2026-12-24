@@ -168,7 +168,8 @@ import {
 } from "@synap/database";
 import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
 import { asRunCriterion } from "../goal-run-criteria.js";
-import { goalLoopReactor } from "../goal-loop-reactor.js";
+import { goalLoopReactionEffect } from "../../reactions/goal-loop-effect.js";
+import { runSessionRule } from "../../../__tests__/session-rule.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
 const OWNER = "user-owner";
@@ -790,19 +791,12 @@ describe("the seams that run it", () => {
   it("a run of the goal closing makes it propose its next run", async () => {
     const id = await goal({});
     const closed = await run(id, "closed", [{ key: "pages", verdict: "fail" }]);
-    await goalLoopReactor.handler(
-      {
-        subjectType: "focus_session",
-        action: "closed",
-        subjectId: closed,
-        userId: OWNER,
-        workspaceId: null,
-        data: { sessionId: closed },
-      } as never,
-      {} as never
-    );
+    await runSessionRule(goalLoopReactionEffect, closed, OWNER);
     expect(loopCalls()).toHaveLength(1);
     expect((loopCalls()[0]!.data as { trackId: string }).trackId).toBe(id);
+    // The same fact again: the pending proposal holds it (one outcome).
+    await runSessionRule(goalLoopReactionEffect, closed, OWNER);
+    expect(loopCalls()).toHaveLength(1);
   });
 
   it("the hourly sweep re-checks every active goal whose loop is on", async () => {

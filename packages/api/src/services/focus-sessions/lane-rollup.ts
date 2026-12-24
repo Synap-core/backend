@@ -381,7 +381,7 @@ export async function applyLaneRollup(
   const { satisfyStageSlotsFromChild } =
     await import("./satisfy-expected-output.js");
   // The pod's act on the owner's behalf: no acting agent, no calling key's
-  // grant (`closing-report-reactor.ts`).
+  // grant (`reactions/closing-report-effect.ts`).
   const verdict = await runOutsideRequestContext(() =>
     satisfyStageSlotsFromChild({
       sessionId: write.parentSessionId,

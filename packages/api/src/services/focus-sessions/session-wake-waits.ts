@@ -76,7 +76,6 @@ import {
   drizzleSql,
   eq,
   focusSessions,
-  getActingAgentUserId,
   getParentSessionId,
   waits,
   waitRecordOf,
@@ -86,11 +85,6 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
-  registerReactor,
-  type Reactor,
-  type ReactorPayload,
-} from "@synap/events";
-import {
   holdWaitMovesRef,
   holdWaitSlotMatches,
   type TransitionCause,
@@ -99,11 +93,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn, RUN_VERDICTS } from "@synap-core/types/units";
 import { parseWaitUntil, type WaitUntilInput } from "@synap-core/types/waits";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./close-event.js";
-import { FOCUS_SESSION_RUN_END_ACTION } from "./lifecycle-events.js";
+import { FOCUS_SESSION_CLOSE_ACTION } from "./close-event.js";
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import { newestRunOf } from "../runs/newest-run.js";
 import { runWorkerOf } from "../runs/run-holder.js";
@@ -367,19 +357,19 @@ async function bindLaneWake(
     closer?: string | null;
   },
   now: Date
-): Promise<void> {
+): Promise<boolean> {
   const parentId = await getParentSessionId(childId);
-  if (!parentId) return;
+  if (!parentId) return false;
   const parent = await sessionOf(db, parentId);
   // The producers of `spawned_from` floor it on the child's owner; this
   // floors it again, so another person's session is never woken here.
-  if (!parent || parent.userId !== child.userId) return;
-  if (parent.status !== "active") return;
+  if (!parent || parent.userId !== child.userId) return false;
+  if (parent.status !== "active") return false;
   if (
     news.closer !== undefined &&
     (await leadClosedItsLane(parentId, childId, news.closer))
   ) {
-    return;
+    return false;
   }
   const bound = await bindSessionWake(
     db,
@@ -398,7 +388,9 @@ async function bindLaneWake(
     now
   );
   // Committed (the bind ran on `db`): judged now, not at the sweeper.
-  if (bound?.status === "created") await judgeWaitNow(bound.wait.id);
+  if (bound?.status !== "created") return false;
+  await judgeWaitNow(bound.wait.id);
+  return true;
 }
 
 /** The owed slots of a session, by the name a wait on its answer gives them. */
@@ -469,25 +461,42 @@ export async function bindAnswerWake(
   return r;
 }
 
+/** One piece of a session's news, as a durable fact carries it. */
+export interface SessionNewsFact {
+  /** The session the news is about. */
+  subjectId: string;
+  /** `closed` or `run_ended`. */
+  action: string;
+  /** The fact's id: a redelivery names the same one. */
+  eventId?: string | null;
+  data?: Record<string, unknown>;
+  cause?: TransitionCause | null;
+  /** The agent the fact recorded (who closed, who ran). */
+  agentUserId?: string | null;
+}
+
 /**
- * The reactor's work on one fact. A transient fault THROWS: the owed
- * delivery tries this reactor again, and every bind is idempotent.
+ * Bind the wakes one fact owes (the `builtin:session-news-wakes-who-waits`
+ * rule, `services/reactions/wake-session-news-effect.ts`); answers how many
+ * Waits it made. A transient fault THROWS: the reactions job is retried, and
+ * every bind is idempotent.
  */
 export async function bindSessionNewsWakes(
-  payload: ReactorPayload,
+  fact: SessionNewsFact,
   now: Date = new Date()
-): Promise<void> {
-  const sessionId = payload.subjectId;
-  const factId = payload.eventId ?? null;
-  if (!factId) return;
-  const d = payload.data ?? {};
+): Promise<number> {
+  const sessionId = fact.subjectId;
+  const factId = fact.eventId ?? null;
+  if (!factId) return 0;
+  const d = fact.data ?? {};
   const session = await sessionOf(db, sessionId);
-  if (!session) return;
-  const cause = payload.cause ?? null;
+  if (!session) return 0;
+  const cause = fact.cause ?? null;
+  let made = 0;
 
-  if (payload.action === FOCUS_SESSION_CLOSE_ACTION) {
+  if (fact.action === FOCUS_SESSION_CLOSE_ACTION) {
     const status = text(d.status) ?? "closed";
-    await bindLaneWake(
+    const woke = await bindLaneWake(
       sessionId,
       session,
       {
@@ -497,27 +506,33 @@ export async function bindSessionNewsWakes(
         at: happenedAt(session.closedAt, now),
         reason: `A session started from this one ended (${status}): ${text(d.summary) ?? "read its outcome and take the next step"}.`,
         cause,
-        // The delivery runs as the agent the close recorded (`asTheRow`).
-        closer: getActingAgentUserId() ?? null,
+        closer: fact.agentUserId ?? null,
       },
       now
     );
-    return;
+    return woke ? 1 : 0;
   }
 
   const verdict = text(d.verdict);
-  if (!verdict) return;
+  if (!verdict) return 0;
   if (
     verdict === "blocked" &&
     d.personAskOpen === true &&
     session.status === "active"
   ) {
     for (const slot of await owedSlotNames(sessionId)) {
-      await bindAnswerWake(sessionId, session, slot, { factId, cause }, now);
+      const r = await bindAnswerWake(
+        sessionId,
+        session,
+        slot,
+        { factId, cause },
+        now
+      );
+      if (r?.status === "created") made++;
     }
   }
   if (LANE_NEWS_VERDICTS.has(verdict)) {
-    await bindLaneWake(
+    const woke = await bindLaneWake(
       sessionId,
       session,
       {
@@ -528,27 +543,9 @@ export async function bindSessionNewsWakes(
       },
       now
     );
+    if (woke) made++;
   }
-}
-
-export const sessionWakeReactor: Reactor = {
-  id: "session-wake-waits",
-  match: (payload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    (payload.action === FOCUS_SESSION_RUN_END_ACTION ||
-      payload.action === FOCUS_SESSION_CLOSE_ACTION),
-  async handler(payload) {
-    await bindSessionNewsWakes(payload);
-  },
-};
-
-let registered = false;
-
-/** Register the reactor, in every process role (apps/api's side-effect-reactors starter). */
-export function registerSessionWakeReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(sessionWakeReactor);
+  return made;
 }
 
 // ── The answer door's half ─────────────────────────────────────────────────
