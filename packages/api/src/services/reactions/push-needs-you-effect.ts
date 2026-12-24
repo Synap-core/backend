@@ -65,7 +65,7 @@ export const pushNeedsYouReactionEffect: ReactionEffect = {
       {
         principal: write.ownerUserId,
         door: RECEIPT_DOOR,
-        key: factId,
+        key: `${factId}:${Math.random()}`,
         requestHash: factId,
         windowSeconds: WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS,
       },
