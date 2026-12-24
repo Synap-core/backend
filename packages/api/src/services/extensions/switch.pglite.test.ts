@@ -15,6 +15,9 @@
  *  - a kind, view, process or automation shared with the space's template or
  *    another ON extension taken from them, one shared with an extension that
  *    is OFF left hidden when this one comes back;
+ *  - a switch applied on a space that changed since it was planned, an item
+ *    paused or started in the space it moved to, an archived space switched;
+ *  - rows a compose adds left running when it was switched off meanwhile;
  *  - an agent's call applied, or its approval run as a template install;
  *  - a viewer's call applied, a stranger told the space exists;
  *  and, for the hiding: a list door that still lists a hidden view, a hidden
@@ -72,6 +75,8 @@ const h = vi.hoisted(() => {
       };
     },
     templates: new Map<string, unknown>(),
+    /** What a compose's own merge does to the space, and what happens beside it. */
+    duringReconcile: null as null | (() => Promise<unknown>),
   };
   return state;
 });
@@ -91,9 +96,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => db,
     eventRepository,
     // The structure merge has its own tests; here every row is there already.
-    reconcileWorkspaceFromDefinition: async () => ({
-      profiles: { added: [] },
-    }),
+    reconcileWorkspaceFromDefinition: async () => {
+      await h.duringReconcile?.();
+      return { profiles: { added: [] } };
+    },
   };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
@@ -124,6 +130,8 @@ import { listMentionables } from "../../routers/channels/mentionables.js";
 import { hubViewsRouter } from "../../routers/hub-protocol/views.js";
 import { viewsRouter } from "../../routers/views.js";
 import { composeOntoBaseWorkspace } from "../compose-overlay.js";
+import { extensionOffInCause } from "../extension-off.js";
+import { applyExtensionSwitch, planExtensionSwitch } from "./switch.js";
 import { searchObjectCatalogs } from "../capabilities/find-objects.js";
 import { withKindRelevance } from "../profiles/space-relevance.js";
 import { withoutUnlistableEntityHits } from "../retrieval/listable-search-hits.js";
@@ -500,6 +508,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.inlineTransactions = false;
+  h.duringReconcile = null;
   publishTemplates();
   await seed();
 });
@@ -881,6 +890,222 @@ describe("composing another extension while one is off", () => {
   });
 });
 
+describe("the space changed between the plan and the apply", () => {
+  const OFF = { workspaceId: WS, slug: "grants", on: false };
+  const ON = { ...OFF, on: true };
+  const packs =
+    (edit: (list: Record<string, unknown>[]) => unknown) => async () => {
+      const { template: t } = await settingsOf();
+      await q(
+        `update workspaces set settings = jsonb_set(settings, '{template,packs}', $2::jsonb) where id = $1`,
+        [WS, JSON.stringify(edit(t.packs))]
+      );
+    };
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["another extension is switched off", () => turn(false, "events")],
+    ["another extension is added", packs((l) => [...l, pack("festivals")])],
+    [
+      "another extension is removed",
+      packs((l) => l.filter((p) => p.slug !== "events")),
+    ],
+    [
+      "the space takes another template",
+      () =>
+        q(
+          `update workspaces set settings = jsonb_set(settings, '{template,slug}', '"studio"'::jsonb) where id = $1`,
+          [WS]
+        ),
+    ],
+    [
+      "an extension is applied again",
+      () =>
+        q(
+          `update workspaces set settings = jsonb_set(settings, '{template,at}', '"t1"'::jsonb) where id = $1`,
+          [WS]
+        ),
+    ],
+  ])("%s: nothing is switched, and trying again works", async (_n, change) => {
+    const plan = await planExtensionSwitch(OFF, OWNER);
+    await change();
+    const before = await state();
+
+    await expect(applyExtensionSwitch(plan, OFF, OWNER)).rejects.toMatchObject({
+      code: "CONFLICT",
+      message:
+        "The extensions of Operations changed meanwhile, so nothing was switched. Try again.",
+    });
+    expect(await state()).toEqual(before);
+  });
+
+  it("the same call planned again applies", async () => {
+    const plan = await planExtensionSwitch(OFF, OWNER);
+    await turn(false, "events");
+    await expect(applyExtensionSwitch(plan, OFF, OWNER)).rejects.toThrow();
+    expect(await turn(false)).toMatchObject({ status: "updated" });
+    // With `events` off, `grants` is the last that brings it.
+    expect([...(await offOf()).hidden.kinds].sort()).toEqual([
+      "event",
+      "grant",
+    ]);
+  });
+
+  it("switched off by someone else meanwhile is still `unchanged`, not a refusal", async () => {
+    const plan = await planExtensionSwitch(OFF, OWNER);
+    await turn(false);
+    expect(await applyExtensionSwitch(plan, OFF, OWNER)).toMatchObject({
+      status: "unchanged",
+    });
+  });
+
+  it("a process or automation moved to another space is not paused there", async () => {
+    const plan = await planExtensionSwitch(OFF, OWNER);
+    const elsewhere = randomUUID();
+    await q(`update playbooks set workspace_id = $1 where id = $2`, [
+      elsewhere,
+      id.find,
+    ]);
+    await q(`update automations set workspace_id = $1 where id = $2`, [
+      elsewhere,
+      id.scan,
+    ]);
+
+    await applyExtensionSwitch(plan, OFF, OWNER);
+
+    expect((await statuses("playbooks"))["Find grants"]).toBe("active");
+    expect((await statuses("automations"))["Nightly scan"]).toBe("active");
+    const off = await offOf();
+    expect(off.paused.playbooks).toEqual([]);
+    expect(off.paused.automations).toEqual([id.trigger]);
+  });
+
+  it("an automation moved out while it is being switched on is not started there", async () => {
+    await turn(false);
+    const elsewhere = randomUUID();
+    // The playbook resumes after the rows are read and before the automations
+    // are: the one moment a move can fall between the two. (The same filter on
+    // the playbooks' own update has no such moment to test it by.)
+    await h.client!.exec(`
+      create function move_scan() returns trigger language plpgsql as
+        $$ begin
+          update automations set workspace_id = '${elsewhere}' where id = '${id.scan}';
+          return new;
+        end $$;
+      create trigger move_scan before update on playbooks
+        for each row execute function move_scan();`);
+    try {
+      await turn(true);
+    } finally {
+      await h.client!.exec(
+        `drop trigger move_scan on playbooks; drop function move_scan;`
+      );
+    }
+    expect((await statuses("automations"))["Nightly scan"]).toBe("paused");
+    expect((await statuses("automations"))["When a grant opens"]).toBe(
+      "active"
+    );
+  });
+
+  it("an archived space is not switched, planned or applied", async () => {
+    const plan = await planExtensionSwitch(OFF, OWNER);
+    const archive = () =>
+      q(`update workspaces set archived_at = now() where id = $1`, [WS]);
+    const refused = {
+      code: "PRECONDITION_FAILED",
+      message:
+        'The space "Operations" is archived, so its extensions cannot be switched. Restore it first.',
+    };
+    await archive();
+    const before = await state();
+    await expect(applyExtensionSwitch(plan, OFF, OWNER)).rejects.toMatchObject(
+      refused
+    );
+    await expect(planExtensionSwitch(OFF, OWNER)).rejects.toMatchObject(
+      refused
+    );
+    expect(await state()).toEqual(before);
+
+    await q(`update workspaces set archived_at = null where id = $1`, [WS]);
+    await turn(false);
+    const on = await planExtensionSwitch(ON, OWNER);
+    await archive();
+    await expect(applyExtensionSwitch(on, ON, OWNER)).rejects.toMatchObject(
+      refused
+    );
+    expect((await statuses("automations"))["Nightly scan"]).toBe("paused");
+  });
+});
+
+describe("switched off while it is being composed again", () => {
+  const added = { view: randomUUID(), scan: randomUUID() };
+  const compose = () =>
+    composeOntoBaseWorkspace({
+      composeTargetWorkspaceId: WS,
+      userId: OWNER,
+      definition: (
+        h.templates.get("grants") as { workspaceDefinition: unknown }
+      ).workspaceDefinition as never,
+      overlay: { slug: "grants", version: "h-2" },
+    });
+  const addRows = async () => {
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata, config) values ($1,$2,$3,'New board','kanban',$4::jsonb,'{}'::jsonb)`,
+      [added.view, WS, OWNER, stamp("grants")]
+    );
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, status, metadata, flow_definition)
+       values ($1,$2,$3,'New scan','cron',$4::jsonb,'active',$5::jsonb,'{"nodes":[],"edges":[]}'::jsonb)`,
+      [added.scan, WS, OWNER, CRON, stamp("grants")]
+    );
+  };
+
+  it.each([
+    ["alone", async () => undefined],
+    ["with another extension off too", () => turn(false, "events")],
+  ])(
+    "%s: what the compose added is put away with the rest, and comes back with it",
+    async (_n, first) => {
+      await first();
+      h.duringReconcile = async () => {
+        await turn(false);
+        await addRows();
+      };
+
+      const ended = await compose().then(
+        () => null,
+        (e: unknown) => extensionOffInCause(e)
+      );
+
+      expect(ended).toMatchObject({ slug: "grants", workspaceId: WS });
+      const off = await offOf();
+      expect([...off.hidden.views].sort()).toEqual(
+        [id.board, added.view].sort()
+      );
+      expect([...off.paused.automations].sort()).toEqual(
+        [id.trigger, id.scan, added.scan].sort()
+      );
+      expect(off.paused.playbooks).toEqual([id.find]);
+      expect((await statuses("automations"))["New scan"]).toBe("paused");
+
+      await turn(true);
+      expect(await offOf()).toBeUndefined();
+      expect(await statuses("automations")).toMatchObject({
+        "New scan": "active",
+        "Nightly scan": "active",
+      });
+    }
+  );
+
+  it("CONTROL: left on, the compose ends and what it added shows and runs", async () => {
+    h.duringReconcile = addRows;
+    expect(await compose()).toMatchObject({
+      pendingPack: { slug: "grants", version: "h-2" },
+    });
+    expect(await offOf()).toBeUndefined();
+    expect((await statuses("automations"))["New scan"]).toBe("active");
+  });
+});
+
 describe("records: the space's own", () => {
   it("counts one homed or filed here, never a shared one filed for another space or for none", async () => {
     const add = (home: string | null) =>
@@ -939,6 +1164,21 @@ describe("names: only what the reader's key may see", () => {
       processes: 0,
       automations: 0,
     });
+  });
+
+  it("another space's own kind of the same slug is not named, nor taken for this one's", async () => {
+    await turn(false);
+    await q(`update profiles set is_active = false where id = $1`, [id.grant]);
+    await q(
+      `insert into profiles (id, slug, display_name, scope, workspace_id, is_active) values (gen_random_uuid(),'grant','Their secret grants','workspace',$1,true)`,
+      [randomUUID()]
+    );
+    const { extensions } = await as(OWNER).extensions({ workspaceId: WS });
+    expect(extensions[0]!.adds!.types).toEqual([
+      { slug: "grant", name: "grant" },
+    ]);
+    const res = await turn(true);
+    expect(res.skipped.join()).toContain("1 type deleted or moved since");
   });
 
   it("a process moved to another space while it was off is neither named nor started", async () => {
@@ -1233,6 +1473,37 @@ describe("governance", () => {
       paused: { playbooks: [id.find] },
     });
     expect((await proposalsNow()).map((p) => p.status)).toEqual(["approved"]);
+  });
+
+  it("a stored request names no other space; the answer to the person asking does", async () => {
+    template("lab", "Lab", {}, {}, [
+      { slug: "grants", kind: "workspace", relation: "require" },
+    ]);
+    template("events", "Events", { profiles: [{ slug: "event" }] }, {}, [
+      { slug: "grants", kind: "workspace", relation: "require" },
+    ]);
+    const lab = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Secret lab',$2,'lab','{"template":{"slug":"lab","version":"h-1","state":"active","at":"t0"}}'::jsonb)`,
+      [lab, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
+      [lab, OWNER]
+    );
+    h.inlineTransactions = true;
+    const res = await runWithActingAgent(AGENT, () => turn(false));
+
+    expect(res.status).toBe("proposed");
+    expect([...res.warnings].sort()).toEqual([
+      "Events (in Operations) requires Grants.",
+      "Lab (in Secret lab) requires Grants.",
+    ]);
+    const stored = JSON.stringify(await q(`select * from proposals`));
+    expect(stored).not.toContain("Secret lab");
+    expect(stored).toContain("Lab (in another space) requires Grants.");
+    // The space the request is about is named on it anyway.
+    expect(stored).toContain("Events (in Operations) requires Grants.");
   });
 
   it("a viewer's call is never applied", async () => {
