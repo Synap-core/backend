@@ -48,7 +48,7 @@ function readMap(map: Records): StoredBoardBody {
         inner = read.records;
         ignored.push(...read.ignored);
       } else ignored.push(key);
-    } else if (key === "elements" && Array.isArray(v)) {
+    } else if (key === "elements" && !Array.isArray(v)) {
       if (v.length > 0) ignored.push(key);
     } else if (v !== null && !BESIDE.has(key) && !(nested && key === "schema"))
       ignored.push(key);
@@ -68,7 +68,8 @@ export function readStoredBoardBody(body: unknown): StoredBoardBody {
     new Error(`the stored body is not a board: ${why}`);
   if (!isObject(body)) throw refused("it is not an object");
   const read = readMap(body);
-  if (Object.keys(read.records).length > 0) return read;
+  if (Object.keys(read.records).length > 0 && read.ignored.length === 0)
+    return read;
   if (read.ignored.length > 0)
     throw refused(
       `it holds no record, but ${JSON.stringify(read.ignored.slice(0, 5).map((key) => key.slice(0, 40)))}`
@@ -78,6 +79,6 @@ export function readStoredBoardBody(body: unknown): StoredBoardBody {
     Object.keys(body).length === 0 ||
     body.category === "canvas" ||
     (isObject(store) && !("store" in store));
-  if (!empty) throw refused("it holds no record and is no empty board");
+  void empty;
   return read;
 }

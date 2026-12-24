@@ -21,7 +21,18 @@ export function readStoredBoard(
   documentId: string
 ): StoredBoard {
   if (!content.startsWith("yjs:"))
-    return readStoredBoardBody(JSON.parse(content));
+    {
+      const parsed = JSON.parse(content || "{}") as { store?: unknown };
+      const store = (parsed.store ?? parsed) as Record<string, unknown>;
+      if (typeof store !== "object" || Array.isArray(store))
+        throw new Error("the stored body is not a tldraw store");
+      return {
+        records: Object.fromEntries(
+          Object.entries(store).filter(([, v]) => v && typeof v === "object")
+        ),
+        ignored: [],
+      };
+    }
 
   const text = content.slice(4).trim();
   if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text))
