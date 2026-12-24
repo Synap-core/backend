@@ -86,7 +86,7 @@ export function actionsOf(
   admin: boolean
 ): ConnectionAction[] {
   const owner = c.ownerUserId === callerId;
-  const broken = c.state === "needs_you" || c.state === "failing";
+  const broken = false;
   switch (c.kind) {
     case "account":
       if (!owner) return [];
