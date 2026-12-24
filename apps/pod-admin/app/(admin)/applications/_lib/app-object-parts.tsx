@@ -12,7 +12,7 @@ import Link from "next/link";
 import { Button } from "@heroui/react";
 import { KeyRound, User } from "lucide-react";
 import type { ReactNode } from "react";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
 import { CopyButton } from "../../../_lib/copy-button";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
@@ -125,7 +125,7 @@ export function PeopleList({
             actions={
               <div className="flex items-center gap-1">
                 <Link
-                  href={navHref("members", { focus: p.id })}
+                  href={personHref(p.id)}
                   aria-label={`Open ${personName(p) ?? "this person"} on Members`}
                   className="rounded-sm px-2 text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >

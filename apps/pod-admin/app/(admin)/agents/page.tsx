@@ -33,7 +33,7 @@ import {
   resolveObjectNounPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { agentHref, navHref } from "../../../lib/console-nav";
+import { agentHref, navHref, personHref } from "../../../lib/console-nav";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
@@ -96,8 +96,6 @@ const GROUP_DOOR: Partial<
   managed: { href: navHref("intelligence"), key: "group.managed.door" },
   computer: { href: navHref("computers"), key: "group.computer.door" },
 };
-
-const memberHref = (userId: string) => navHref("members", { focus: userId });
 
 export default function AgentsPage() {
   return (
@@ -191,7 +189,7 @@ function AgentsInner() {
       kind: "person",
       name,
       label: userId === viewerId ? t("owner.you") : name,
-      href: memberHref(userId),
+      href: personHref(userId),
     };
   };
 
