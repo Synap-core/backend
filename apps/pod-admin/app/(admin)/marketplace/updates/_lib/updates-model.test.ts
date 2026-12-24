@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
+import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates";
 import type {
   PackageUpdateField,
   PackageUpdatePlan,
@@ -466,7 +467,7 @@ describe("the changes to what a space holds", () => {
     label: id,
     suggested,
   });
-  const space = (choices?: ReturnType<typeof choice>[]) => ({
+  const space = (choices?: PackageUpdateItemChoice[]) => ({
     workspaceId: "w",
     name: "Brand",
     changes: [],
