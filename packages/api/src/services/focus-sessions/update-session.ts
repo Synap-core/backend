@@ -1981,43 +1981,6 @@ export function droppedAskWarnings(
 }
 
 /**
- * A key inside `ask` that no ask mode reads (a `subjectKey` put in the ask
- * instead of on the outcome, a misspelt field): dropped by the wire parse and never
- * read, so named back. The wire parse (`AskSchema`) STRIPS such a key, so this
- * reads the RAW declaration, before the parse. One sentence per slot. Pure.
- */
-export function unknownAskKeyWarnings(item: {
-  label?: unknown;
-  ask?: unknown;
-}): string[] {
-  const ask = item.ask as { mode?: unknown } | null | undefined;
-  if (!ask || typeof ask !== "object" || typeof item.label !== "string") {
-    return [];
-  }
-  const arm = (
-    AskSchema as unknown as {
-      options?: Array<{ shape: Record<string, { value?: unknown }> }>;
-    }
-  ).options?.find((o) => o.shape?.mode?.value === ask.mode);
-  if (!arm) return [];
-  const unknown = Object.keys(ask).filter((k) => !(k in arm.shape));
-  if (unknown.length === 0) return [];
-  const named = unknown.map((k) => `\`${k}\``).join(", ");
-  const onOutcome = unknown.filter((k) =>
-    (CLIENT_DECLARABLE_OUTPUT_FIELDS as readonly string[]).includes(k)
-  );
-  return [
-    `"${item.label}": ask.${unknown.join(", ask.")} ${
-      unknown.length === 1 ? "is" : "are"
-    } not an ask field and ${unknown.length === 1 ? "was" : "were"} not read (${named}).${
-      onOutcome.length > 0
-        ? ` ${onOutcome.map((k) => `\`${k}\``).join(", ")} belong${onOutcome.length === 1 ? "s" : ""} on the outcome itself, beside \`ask\`.`
-        : ""
-    }`,
-  ];
-}
-
-/**
  * What a `completeOutput` in the patch ACTUALLY did — the report that makes the
  * governance floor below observable to whoever asked.
  *

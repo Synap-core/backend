@@ -201,11 +201,6 @@ export function declaredSlotKey(
   return DECLARED_SLOT_KEY_RE.test(key) && !taken.has(key) ? key : undefined;
 }
 
-/** A slot the agent or the pod withdrew (`retiredAt` stamped). */
-export function isRetiredSlot(o: unknown): boolean {
-  return (o as { retiredAt?: unknown } | null | undefined)?.retiredAt != null;
-}
-
 /**
  * The stored twin of an incoming slot — by KEY first (stored or derived, the
  * same identity `findSlotIndex` resolves), then by the casefolded label — and
@@ -225,9 +220,6 @@ export function storedTwins<
   const keys = deriveSlotKeys(outputs);
   const byKey = new Map<string, T>();
   const byLabel = new Map<string, T>();
-  // The same, over the slots still in play: a WITHDRAWN slot is a record, not a
-  // twin by name (see `twinOf`).
-  const byLiveLabel = new Map<string, T>();
   const keyOf = new Map<T, string>();
   outputs.forEach((o, i) => {
     const key = keys[i];
@@ -240,9 +232,6 @@ export function storedTwins<
     // else (the delegation and satisfy doors both take the first match), so
     // this resolves it the same way rather than inventing a second answer.
     if (label && !byLabel.has(label)) byLabel.set(label, o);
-    if (label && !isRetiredSlot(o) && !byLiveLabel.has(label)) {
-      byLiveLabel.set(label, o);
-    }
   });
   return {
     twinOf: (item) => {
@@ -250,11 +239,7 @@ export function storedTwins<
       const byItsKey = key ? byKey.get(key) : undefined;
       if (byItsKey) return byItsKey;
       const label = normalizeExpectedLabel(item?.label);
-      // A slot that names its OWN key is a new slot, never a retired one's
-      // twin by label: it would be folded into the withdrawn record, stay
-      // withdrawn, and never be filed (finding 45163b76). A keyless item keeps
-      // the label match every older door relies on.
-      return label ? (key ? byLiveLabel : byLabel).get(label) : undefined;
+      return label ? byLabel.get(label) : undefined;
     },
     keyOf,
   };
